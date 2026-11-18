@@ -130,7 +130,11 @@
             shell (assoc (select-keys node [:elem :style :cdx-path]) :pos origin :label label :abbreviation graph
                          :abbreviation-axis (v/translate origin (v/normalize direction length)) :replace-source-atom? true)]
         [(cond-> (-> (m/delete-selection wired removed) (assoc-in [:nodes root] shell) m/retain-aromatic)
-           (:records document) (update :records #(mapv (fn [record] (update record :nodes set/difference hidden)) %)))
+           (m/drawing-records document)
+           (assoc :records (mapv (fn [record]
+                                   (if (some (:nodes record) hidden)
+                                     (update record :nodes #(conj (set/difference % hidden) root)) record))
+                                 (m/drawing-records document))))
          root]))))
 
 (defn external-bonds [document id]
@@ -193,8 +197,9 @@
                                              (assoc entity :ends ends :nodes (set ends))))))
                             document connections)]
     [(cond-> (-> document (update :nodes merge nodes) (update :bonds merge bonds))
-       (:records document) (update :records (fn [records]
-                                              (mapv #(if (contains? (:nodes %) id) (update % :nodes into (keys nodes)) %) records))))
+       (m/drawing-records document)
+       (assoc :records (mapv #(if (contains? (:nodes %) id) (update % :nodes into (keys nodes)) %)
+                             (m/drawing-records document))))
      (set (keys nodes))]))
 
 (defn expand [document id]

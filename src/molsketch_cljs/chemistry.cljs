@@ -336,15 +336,27 @@
                  [canvas (+ x (- right left) (* 2 (get-in canvas [:style :bond-length])))]))
              [m/blank 0] documents))))
 
+(defn sdf-record-parts [document]
+  (let [records (filterv #(map? (:properties %)) (m/drawing-records document))
+        parts (reduce (fn [parts {:keys [nodes]}]
+                        (let [{joined true separate false} (group-by #(boolean (some nodes %)) parts)]
+                          (cond-> (vec separate) (seq joined) (conj (reduce set/union joined)))))
+                      (m/components document) records)]
+    (mapv (fn [ids] [ids (filterv #(some ids (:nodes %)) records)])
+          (sort-by #(apply min %) parts))))
+
 (defn sdf-documents [document]
-  (mapv (fn [ids]
-          (let [record (some #(when (set/subset? ids (:nodes %)) %) (:records document))]
-            (cond-> (-> (m/selected-document document (set (map (fn [id] [:nodes id]) ids)))
-                        (assoc :objects {} :mol-chiral (m/component-chiral-flag document ids)))
+  (mapv (fn [[ids records]]
+          (let [record (or (first records)
+                           (some #(when (set/subset? ids (:nodes %)) %) (m/drawing-records document)))
+                title (or (:name record) (when-not (map? (:properties document)) (:name document)) "molsketch")]
+            (cond-> (-> (m/selected-document document (into #{} (map #(vector :nodes %)) ids))
+                        (assoc :objects {} :mol-chiral (m/component-chiral-flag document ids)
+                               :name title
+                               :properties (apply merge (map :properties (rseq records)))))
               (seq (:mol-sgroups document))
-              (assoc :mol-sgroups (filterv #(set/subset? (:atoms %) ids) (:mol-sgroups document)))
-              record (assoc :name (or (:name record) "molsketch") :properties (:properties record)))))
-        (m/components document)))
+              (assoc :mol-sgroups (filterv #(set/subset? (:atoms %) ids) (:mol-sgroups document))))))
+        (sdf-record-parts document)))
 
 (defn mol-label-supported? [document id]
   (and (sgroups/display-label? (get-in document [:nodes id :label]))
@@ -358,13 +370,18 @@
   (= (mol-display-geometry document) (get-in document [:mol-source :display-baseline])))
 
 (defn mol-warnings [document format]
-  (let [ids (abbreviations/expandable-ids document (m/all-items document))]
+  (let [ids (abbreviations/expandable-ids document (m/all-items document))
+        joined (when (= :sdf format) (filter #(> (count %) 1) (map second (sdf-record-parts document))))]
     (cond-> []
       (some #(not (mol-label-supported? document %)) ids)
       (conj "Some abbreviations were exported as expanded atoms and bonds. Their labels or attachment bonds could not be retained.")
       (and (some #(= :mol-sgroup-display (:kind %)) (:warnings document))
            (or (= :sdf format) (not (original-mol? document))))
-      (conj "Rewriting the connection table replaces the original abbreviation bond vectors."))))
+      (conj "Rewriting the connection table replaces the original abbreviation bond vectors.")
+      (seq joined)
+      (conj "Joined SDF records use the first imported title and any conflicting property values. Other fields are retained.")
+      (some #(> (count (set (map :mol-chiral %))) 1) joined)
+      (conj "Joined SDF records had different chiral flags. Their combined record uses the cleared flag."))))
 
 (defn mol-graph [document]
   (let [ids (abbreviations/expandable-ids document (m/all-items document))

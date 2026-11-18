@@ -72,6 +72,64 @@
     (is (= ["" "second"] (mapv :name output)))
     (is (= ["first α\nsecond line" "12.5"] [(get-in output [0 :properties "label"]) (get-in output [1 :properties "score"])]))))
 
+(deftest sdf-keeps-a-salt-and-its-data-in-one-record
+  (let [salt (assoc m/blank :name "Sodium chloride" :properties {"sample" "salt α"}
+                    :nodes {1 {:elem :Na :charge 1 :pos [0 0]} 2 {:elem :Cl :charge -1 :pos [20 0]}})
+        ethanol (assoc ethanol :name "Ethanol" :properties {"sample" "control"})
+        [salt-record alcohol-record :as parsed] (molfile/sdf-records (molfile/write-sdf [salt ethanol]))
+        combined (chemistry/combine-records parsed)
+        move #(m/transform-selection % #{[:nodes 2]} (fn [p] (v/translate p [9 5])))
+        [salt-out ethanol-out :as output] (-> combined move svg/write svg/read
+                                               chemistry/write-sdf molfile/sdf-records)
+        [single :as standalone] (molfile/sdf-records (chemistry/write-sdf (move salt-record)))
+        [legacy _ :as appended] (-> (dissoc salt-record :records)
+                                    (m/append-document alcohol-record [50 0]) first chemistry/write-sdf molfile/sdf-records)]
+    (is (= 2 (count output) (count appended)))
+    (is (= 1 (count standalone)))
+    (is (= #{{:elem :Na :charge 1} {:elem :Cl :charge -1}}
+           (set (map #(select-keys % [:elem :charge]) (vals (:nodes salt-out))))))
+    (is (= 2 (count (m/components salt-out)) (count (m/components single)) (count (m/components legacy))))
+    (is (= "Sodium chloride" (:name salt-out) (:name single) (:name legacy)))
+    (is (= {"sample" "salt α"} (:properties salt-out) (:properties single) (:properties legacy)))
+    (is (= "Ethanol" (:name ethanol-out)))
+    (is (= {"sample" "control"} (:properties ethanol-out)))))
+
+(deftest sdf-selection-and-deletion-follow-the-original-atoms
+  (let [input (assoc m/blank :name "Labelled pair" :properties {"sample" "original"}
+                    :nodes {1 {:elem :C :pos [0 0]} 2 {:elem :Cl :charge -1 :pos [20 0]}})
+        document (first (molfile/sdf-records (molfile/write-sdf [input])))
+        selected (m/selected-document document #{[:nodes 2]})
+        [replaced id] (m/add-atom (m/delete-selection document #{[:nodes 2]}) [24 12] {:elem :N})
+        [source new :as output] (molfile/sdf-records (chemistry/write-sdf replaced))]
+    (is (= #{2} (get-in selected [:records 0 :nodes])))
+    (is (= "Labelled pair" (:name (first (molfile/sdf-records (chemistry/write-sdf selected))))))
+    (is (= 2 id (count output)))
+    (is (= "Labelled pair" (:name source)))
+    (is (= #{"sample"} (set (keys (:properties source)))))
+    (is (= :N (:elem (first (vals (:nodes new))))))
+    (is (= "molsketch" (:name new)))
+    (is (empty? (:properties new)))))
+
+(deftest bonded-sdf-records-combine-data-and-report-the-merge
+  (let [atom (fn [name props chiral]
+               (assoc m/blank :name name :properties props :mol-chiral chiral
+                      :nodes {1 {:elem :C :pos [0 0]}}))
+        first-source (atom "First" {"sample" "first" "from-first" "a"} 1)
+        second-source (atom "Second" {"sample" "second" "from-second" "b"} 0)
+        document (chemistry/combine-records (molfile/sdf-records (molfile/write-sdf [first-source second-source])))
+        joined (m/connect document 1 2)
+        [record :as output] (molfile/sdf-records (chemistry/write-sdf joined))
+        warnings (chemistry/mol-warnings joined :sdf)
+        cut (m/delete-selection joined #{[:bonds (first (keys (:bonds joined)))]})]
+    (is (= 1 (count output) (count (:bonds record))))
+    (is (= 2 (count (:nodes record))))
+    (is (= "First" (:name record)))
+    (is (= {"sample" "first" "from-first" "a" "from-second" "b"} (:properties record)))
+    (is (= 0 (:mol-chiral record)))
+    (is (some #(str/includes? % "conflicting property values") warnings))
+    (is (some #(str/includes? % "different chiral flags") warnings))
+    (is (= ["First" "Second"] (mapv :name (molfile/sdf-records (chemistry/write-sdf cut)))))))
+
 (deftest chemical-loss-is-explicit
   (is (thrown-with-msg? js/Error #"Expand these labels" (chemistry/write-mol (assoc-in ethanol [:nodes 3 :label] "OEt")))))
 

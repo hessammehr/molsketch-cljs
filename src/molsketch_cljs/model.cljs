@@ -70,8 +70,24 @@
       (let [ids (component document id)]
         (recur (set/difference remaining ids) (conj result ids))) result)))
 
+(defn drawing-record [document]
+  {:name (:name document) :properties (:properties document)
+   :mol-chiral (:mol-chiral document 0) :nodes (set (keys (:nodes document)))})
+
+(defn drawing-records [document]
+  (if (contains? document :records)
+    (:records document)
+    ;; Older drawings opened from a single SDF record stored its fields here.
+    (when (map? (:properties document)) [(drawing-record document)])))
+
+(defn records-for-nodes [document ids]
+  (into [] (keep (fn [record]
+                   (let [included (set/intersection ids (:nodes record))]
+                     (when (seq included) (assoc record :nodes included)))))
+        (drawing-records document)))
+
 (defn component-chiral-flag [document ids]
-  (let [records (filter #(some ids (:nodes %)) (:records document))]
+  (let [records (filter #(some ids (:nodes %)) (drawing-records document))]
     (if (seq records)
       (if (every? #(= 1 (:mol-chiral %)) records) 1 0)
       (:mol-chiral document 0))))
@@ -235,9 +251,7 @@
                                         (:bonds document))))
           (assoc :objects (select-keys (:objects document)
                                       (keep (fn [[k id]] (when (= k :objects) id)) selection)))
-          (update :records #(vec (keep (fn [record]
-                                         (let [included (set/intersection ids (:nodes record))]
-                                           (when (seq included) (assoc record :nodes included)))) %)))
+          (assoc :records (records-for-nodes document ids))
           (dissoc :source :mol-source)
           (cond-> (or (:cdx-source document) (seq (:cdx-imports document)))
             (assoc-in [:cdx-source :partial?] true))
@@ -252,6 +266,8 @@
                                           (or (some ids (:nodes b))
                                               (contains? selection [:bonds id]))) %)))
         (update :objects #(apply dissoc % (map second (:objects selected))))
+        (cond-> (and (seq ids) (drawing-records document))
+          (assoc :records (records-for-nodes document (into #{} (remove ids) (keys (:nodes document))))))
         retain-groups retain-warnings retain-aromatic reconcile-schemes)))
 
 (defn translation? [f]
@@ -370,8 +386,9 @@
       (-> document
           (update :nodes dissoc from)
           (assoc :bonds bonds)
-          (cond-> (contains? document :records)
-            (update :records #(mapv (fn [record] (update record :nodes (fn [ids] (into #{} (map replace) ids)))) %)))
+          (cond-> (drawing-records document)
+            (assoc :records (mapv (fn [record] (update record :nodes #(into #{} (map replace) %)))
+                                  (drawing-records document))))
           (map-scheme-steps #(remap-step-items % replace identity))
           synchronize-groups retain-warnings retain-aromatic reconcile-schemes))))
 
@@ -461,9 +478,7 @@
                                                             (update :bonds #(into #{} (map (fn [id] (ids [:bonds id]))) %)))) systems)))))
                        (current-aromatic fragment))
         schemes (into {} (map (fn [[id steps]] [(ids [:schemes id]) (mapv #(remap-step % ids) steps)])) (:schemes fragment))
-        records (or (:records fragment) [{:name (:name fragment) :properties (:properties fragment)
-                                           :mol-chiral (:mol-chiral fragment 0)
-                                           :nodes (set (keys (:nodes fragment)))}])]
+        records (or (drawing-records fragment) [(drawing-record fragment)])]
     [(-> result
          (cond-> (empty? (all-items document)) (assoc :style (:style fragment)))
          (cond-> (seq aromatic) (update :aromatic (fnil into []) aromatic))
@@ -472,7 +487,8 @@
            (update :cdx-imports (fnil conj []) (cond-> {:document fragment :ids ids :offset offset}
                                                 (seq shared) (assoc :shared shared))))
          (cond-> (empty? (:nodes document)) (assoc :mol-chiral (:mol-chiral fragment 0)))
-         (update :records (fnil into []) (map #(update % :nodes (fn [nodes] (set (map node-id nodes)))) records))
+         (assoc :records (into (vec (drawing-records document))
+                               (map #(update % :nodes (fn [nodes] (into #{} (keep node-id) nodes)))) records))
          (update :warnings (fnil into [])
                  (map (fn [warning]
                         (cond-> warning (:items warning)

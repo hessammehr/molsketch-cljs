@@ -228,8 +228,9 @@
           (let [end (re-find #"(?m)^M  END[^\S\n]*$" record)]
             (when-not end (fail "An SDF record has no connection table" {}))
             (let [offset (+ (str/index-of record end) (count end))
-                  properties (sdf-properties (subs record offset))]
-              (assoc (read (subs record 0 offset)) :properties properties))))
+                  properties (sdf-properties (subs record offset))
+                  document (assoc (read (subs record 0 offset)) :properties properties)]
+              (assoc document :records [(m/drawing-record document)]))))
         (remove str/blank? (str/split (str/replace text "\r\n" "\n") #"(?m)^\$\$\$\$[^\S\n]*\n?"))))
 
 (defn write-sdf [documents]
