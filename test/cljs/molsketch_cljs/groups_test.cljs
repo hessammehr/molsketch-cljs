@@ -2,6 +2,7 @@
   (:require [cljs.test :refer-macros [deftest is]]
             [clojure.set :as set]
             [clojure.string :as str]
+            ["fs" :as fs]
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.formats.cdx :as cdx]
@@ -49,6 +50,9 @@
     (is (= #{[:groups inner-id] [:objects 6]} (get-in outer [:groups outer-id])))
     (is (= outer (-> outer native/write native/read) (-> outer svg/write svg/read)))
     (is (str/includes? (svg/write outer) (str "data-group-id=\"" outer-id "\"")))
+    (is (not (str/includes? xml "Integral=")))
+    (is (str/includes? xml "InterpretChemically=\"no\""))
+    (is (= [0] (get-in (chemdraw/write reopened) (conj (get-in reopened [:objects 6 :cdx-path]) :properties 0x708))))
     (is (= (:groups outer) (:groups reopened) (:groups binary)))
     (is (= xml (cdxml/write reopened)))
     (is (= selected restored-selection))
@@ -80,3 +84,10 @@
                   {8 #{[:nodes 1]} 9 #{[:nodes 1]}}
                   {8 #{[:nodes 77]}}]]
     (is (thrown-with-msg? js/Error #"invalid group membership" (native/read (pr-str (assoc reaction :groups groups)))))))
+
+(deftest chem-draw-saved-ungrouped-reaction-keeps-its-caption
+  (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/grouped-reaction-native-ungrouped.cdxml" "utf8"))]
+    (is (empty? (:groups document)))
+    (is (= [13 11] (mapv #(count (get document %)) [:nodes :bonds])))
+    (is (= #{[:text "MeOH"] [:arrow :normal]}
+           (into #{} (map (fn [object] [(:kind object) (or (:text object) (:arrow-type object))])) (vals (:objects document)))))))

@@ -52,7 +52,7 @@
                  (into (get by-owner owner [])
                        (map (fn [id]
                               (let [[template old-owner] (existing id)
-                                    group (or template {:tag 0x8002 :id id :properties {0x1100 [1]}})]
+                                    group (or template {:tag 0x8002 :id id :properties {}})]
                                 {:order (group-order id)
                                  :object (-> group (assoc :children (children id))
                                              (update :properties dissoc 0x204)

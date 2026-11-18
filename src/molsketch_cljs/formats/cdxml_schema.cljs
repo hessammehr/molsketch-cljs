@@ -109,7 +109,7 @@
   (case value ("yes" "true" "1" "1.0") true ("no" "false" "0" "0.0") false
         (throw (ex-info "Invalid CDXML boolean" {:value value}))))
 
-(defn encode [[_ name kind values] value]
+(defn encode [[tag name kind values] value]
   (let [size (if (#{:enum8 :u8 :i8 :bool :implied} kind) 1 (if (#{:u32 :i32} kind) 4 2))]
     (case kind
       (:enum :enum8) (let [n (or (get (set/map-invert values) value)
@@ -118,7 +118,7 @@
                       (cdx/bytes (integer n size (neg? n)) size))
       (:u8 :u16 :u32 :i8 :i16 :i32) (cdx/bytes (integer value size (#{:i8 :i16 :i32} kind)) size)
       :bool [(if (boolean-value value) 1 0)]
-      :implied (when (boolean-value value) [])
+      :implied (if (boolean-value value) [] (when (= tag 0x708) [0]))
       (:coordinate :angle) (coordinate value)
       :spacing (cdx/bytes (integer (js/Math.round (* 10 (number value))) 2 false) 2)
       :decidegrees (cdx/bytes (integer (js/Math.round (* 10 (number value))) 2 true) 2)

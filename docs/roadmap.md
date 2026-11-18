@@ -94,6 +94,7 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [x] Exported untouched CDX opens in the installed ChemDraw.
 - [x] Gesture-created circular/fishhook arrows, equilibrium shafts, and wavy lines reopen in ChemDraw without import warnings.
 - [x] Browser-generated styled CDXML reopens in ChemDraw and exports intact isotope labels and Unicode artwork.
+- [x] ChemDraw 18 opens the grouped lactic-acid reaction from CDXML and enables Ungroup. Its subsequent save retains 13 atoms, 11 bonds, the arrow, and the `MeOH` caption. The canonical SMILES agree before and after. New captions explicitly disable chemical interpretation, and new groups use ChemDraw’s editable group semantics.
 - [x] Inkscape 1.4.4 for Mac opens the saved caffeine SVG with vertical ring bonds and editable 10pt labels. File → Import with editable objects inserts the mechanism sample as a group of 11 objects, retaining the shafts, arrowheads, bonds and labels. Chrome's Copy SVG reached Inkscape as text in this test.
 - [x] Word 16.114.3 inserts the exported SVG through Pictures → Picture from File. A saved DOCX references the embedded SVG, with tested bond and glyph positions within 0.001pt of the source. Chrome's direct SVG clipboard pasted text in this version.
 - [x] Tested native SVG alone, SVG URL and HTML SVG image clipboard variants in Word. File insertion is the verified vector workflow on this installation.
@@ -114,6 +115,13 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [x] Inspect/edit secondary bond displays, explicit sides and absolute-spacing overrides through shared command plans; document their demonstrated native transfer limitations.
 - [x] Create editable circular mechanism arrows with the shared `bend` command, using the same construction as the manual bend handle.
 - [ ] Extend commands alongside remaining drawing features and verify collaborative workflows against complex reference structures. Full goal completion remains subject to the drawing, fidelity and destination checks above.
+
+## Palette, specimen and aromatic depiction
+
+- [x] Measure the two principal accent colours from the native render of the reference. Show a proposal using actual molsketch strokes, wedges and labels on white.
+- [ ] Obtain user approval for the proposed palette, then apply it to drawing and transfer workflows.
+- [ ] Create an editable showcase document and matching SVG. Use a type specimen’s care with composition and typography to present representative molecules, reaction artwork and drawing details. Verify chemical identity and rendering.
+- [ ] Add a circular delocalisation display alongside alternating aromatic bonds. Refine ring outlines, circle weight, placement and clearance at the reference scale. Retain chemical identity and verify isolated and fused rings, export, and expected renders.
 
 ## Completion evidence still required
 

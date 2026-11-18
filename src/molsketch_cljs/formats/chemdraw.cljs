@@ -447,7 +447,8 @@
             {:tag 0x8006 :id id :children []
              :properties (cond-> {0x200 (cdx/point (:pos object))
                                    0x701 (cdx/bytes (get {"end" -1 "middle" 1} (:text-anchor object) 0) 1)
-                                   0x700 (styled-string document resources object runs)}
+                                   0x700 (styled-string document resources object runs)
+                                   0x708 [0]}
                             box (assoc 0x204 (vec (mapcat cdx/point box))))})
     :arrow (let [curved? (or (:control object) (:beziers object))
                  points (when curved? (vec (concat [(:from object)]
@@ -641,7 +642,7 @@
                                                  :objects (if (= :text (:kind after))
                                                             (cond-> (move-text original (mapv - (:pos after) (:pos before)))
                                                               (not= (select-keys after caption-keys) (select-keys before caption-keys))
-                                                              (update :properties merge (:properties (object-tree document resources id after))))
+                                                              (update :properties merge (dissoc (:properties (object-tree document resources id after)) 0x708)))
                                                             (patch-arrow document resources id original after))) :id id))))
                               (assoc-in tree path nil)) tree)) tree (kind baseline)))
               tree [:nodes :bonds :objects])
