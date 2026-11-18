@@ -9,10 +9,10 @@
     (merge {:head-length (* 5.63 width) :head-center (* 4.93 width) :head-width (* 2.84 width)} style)))
 
 (defn head-shape [object]
-  (or (:head object) (case (:arrow-type object) :fishhook :half-left :none :none :full)))
+  (or (:head object) (case (:arrow-type object) (:fishhook :equilibrium) :half-left :none :none :full)))
 
 (defn tail-shape [object]
-  (or (:tail object) (if (= :both (:arrow-type object)) :full :none)))
+  (or (:tail object) (case (:arrow-type object) :both :full :equilibrium :half-left :none)))
 
 (defn path [{:keys [from to control control2 arc beziers]}]
   (cond
@@ -44,7 +44,7 @@
                  (:beziers object) (for [[i segment] (map-indexed vector (:beziers object)) j [1 2]]
                                       {:key [:beziers i j] :point (nth segment j)})
                  (:control object) (keep (fn [key] (when-let [p (get object key)] {:key key :point p})) [:control :control2])
-                 (not= :equilibrium (:arrow-type object)) [{:key :bend :point (curves/point (path object) 0.5)}]))))
+                 :else [{:key :bend :point (curves/point (path object) 0.5)}]))))
 
 (defn set-handle [object key point]
   (cond
@@ -79,9 +79,9 @@
     (if half?
       (let [edge (/ (:line-width style) -2)
             tip (p 0 (* side edge)) back (p (- center) (* side edge))
-            wing (wing (* side width))]
+            wing (wing (* side (+ nominal-width (:half-wing-allowance style 0.075))))]
         [(curves/line tip wing)
-         [wing wing (p (- center) (* side control-width k)) back]
+         [wing wing (p (- center) (* side (- (* control-width k) (:half-rear-inset style 0)))) back]
          (curves/line back tip)])
       (let [left (wing width) right (wing (- width))]
         [(curves/line tip left)
@@ -98,6 +98,8 @@
   (let [path (path object) length (curves/length path) head (head-shape object) tail (tail-shape object)
         style (fit-heads style length head tail)
         head-end (if (= head :none) 1 (curves/inset-parameter path (:head-center style)))
+        shaft-end (if (and (not= head :none) (:head-overlap style))
+                    (curves/inset-parameter path (max 0 (- (:head-center style) (:head-overlap style)))) head-end)
         tail-end (if (= tail :none) 0 (- 1 (curves/inset-parameter (curves/reverse-path path) (:head-center style))))
         heads (when (> length 1e-8)
                 (concat (when-not (= head :none)
@@ -106,7 +108,7 @@
                         (when-not (= tail :none)
                           [{:contour (head-contour (curves/point path 0) (curves/point path tail-end) tail style)
                             :type (:head-type object :solid)}])))]
-    {:shafts [{:path (curves/trim-path path tail-end head-end) :line-type (:line-type object :solid)}]
+    {:shafts [{:path (curves/trim-path path tail-end shaft-end) :line-type (:line-type object :solid)}]
      :heads (vec heads)}))
 
 (defn partial-arc-coefficient [angle]
@@ -181,21 +183,64 @@
   (or (when (:arc object) (arc-layout object style))
       (spline-layout object style)))
 
-(defn equilibrium-layout [object style]
+(defn shaft-spacing [object style]
+  (:shaft-spacing object (* 3 (:line-width style))))
+
+(defn equilibrium-settings [object style {:keys [equilibrium-ratio shaft-spacing] :as settings}]
+  (when-not (= :equilibrium (:arrow-type object))
+    (throw (ex-info "Select an equilibrium arrow to edit its shafts" {})))
+  (when (and (contains? settings :equilibrium-ratio)
+             (not (and (number? equilibrium-ratio) (<= 0.01 equilibrium-ratio 655.35))))
+    (throw (ex-info "Enter a forward to reverse shaft ratio from 0.01 to 655.35" {})))
+  (when (and (contains? settings :shaft-spacing)
+             (not (and (number? shaft-spacing) (<= 0.01 (/ shaft-spacing (:line-width style)) 655.35))))
+    (throw (ex-info "Enter a positive shaft gap within the arrow's supported range" {})))
+  (merge object settings))
+
+(defn equilibrium-arm [object path shape]
+  (-> object (dissoc :arc :control :control2)
+      (assoc :from (ffirst path) :to (peek (peek path)) :beziers path :head shape :tail :none)))
+
+(defn curved-equilibrium [object style spacing ratio]
+  (let [centerline (path object)
+        paths [(curves/offset-path centerline (/ spacing -2))
+               (curves/reverse-path (curves/offset-path centerline (/ spacing 2)))]
+        shapes [(head-shape object) (tail-shape object)]
+        measure (fn [path shape]
+                  (let [length (curves/length path)
+                        layout (spline-layout (equilibrium-arm object path shape) style)
+                        shaft (curves/length (get-in layout [:shafts 0 :path]))]
+                    {:path path :shape shape :length length :shaft shaft :layout layout}))
+        [{a :shaft :as forward} {b :shaft :as reverse}] (map measure paths shapes)
+        shorten (fn [{:keys [path shape length shaft layout]} limit]
+                  (if (or (>= limit shaft) (< length 1e-8)) layout
+                    (let [fraction (/ (+ limit (- length shaft)) length)]
+                      (spline-layout (equilibrium-arm object (curves/centered-path path fraction) shape) style))))]
+    [(shorten forward (* b ratio)) (shorten reverse (/ a ratio))]))
+
+(defn straight-equilibrium [object style spacing ratio]
   (let [{:keys [from to]} object
-        direction (v/normalize (v/displacement from to) 1) n (normal direction)
-        length (v/distance from to) center (curves/interpolate from to 0.5)
-        spacing (:shaft-spacing object (* 3 (:line-width style)))
+        direction (v/normalize (v/displacement from to) 1)
+        length (v/distance from to)
+        style (assoc style :half-wing-allowance 0.1 :head-overlap 0.05)
+        branch (fn [offset reduction shape reverse?]
+                 (let [delta (v/scale (normal direction) offset)
+                       inset (min length (if (= shape :none) 0 (:head-center style)))
+                       trim (/ (- length (+ inset (/ (- length inset) reduction))) 2)
+                       a (v/translate from (v/translate delta (v/scale direction trim)))
+                       b (v/translate to (v/translate delta (v/scale direction (- trim))))]
+                   (spline-layout (assoc object :from (if reverse? b a) :to (if reverse? a b)
+                                         :head shape :tail :none)
+                                  (cond-> style reverse? (assoc :half-rear-inset (:line-width style))))))]
+    [(branch (/ spacing -2) (max 1 (/ 1 ratio)) (head-shape object) false)
+     (branch (/ spacing 2) (max 1 ratio) (tail-shape object) true)]))
+
+(defn equilibrium-layout [object style]
+  (let [spacing (shaft-spacing object style)
         ratio (max 0.01 (:equilibrium-ratio object 1))
-        inset (min length (:head-center style))
-        shorter (+ inset (/ (- length inset) ratio))
-        object (dissoc object :arc :control :control2 :beziers)
-        top (assoc object :from (v/translate from (v/scale n (/ spacing -2)))
-                          :to (v/translate to (v/scale n (/ spacing -2))) :tail :none)
-        bottom (assoc object :from (v/translate center (v/translate (v/scale direction (/ shorter 2)) (v/scale n (/ spacing 2))))
-                             :to (v/translate center (v/translate (v/scale direction (/ shorter -2)) (v/scale n (/ spacing 2))))
-                             :head (tail-shape object) :tail :none)
-        a (single-layout top style) b (single-layout bottom style)]
+        [a b] (if (or (:arc object) (:control object) (seq (:beziers object)))
+                (curved-equilibrium object style spacing ratio)
+                (straight-equilibrium object style spacing ratio))]
     {:shafts (into (:shafts a) (:shafts b)) :heads (into (:heads a) (:heads b))}))
 
 (defn wavy-path [path style]

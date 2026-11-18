@@ -26,13 +26,14 @@
      :y (- (/ (+ top bottom) 2) (/ height (* 2 zoom)))}))
 
 (defn document [state]
-  (or (get-in state [:atom-edit :preview]) (get-in state [:gesture :preview]) (get-in state [:history :present])))
+  (or (get-in state [:atom-edit :preview]) (get-in state [:equilibrium-edit :preview])
+      (get-in state [:gesture :preview]) (get-in state [:history :present])))
 
 (defn commit [state document]
   (let [document (if (identical? (:bonds document) (get-in state [:history :present :bonds])) document
                     (-> document m/synchronize-groups m/reconcile-schemes))
         items (m/all-items document)]
-    (-> state (update :history h/commit document) (dissoc :gesture :atom-edit)
+    (-> state (update :history h/commit document) (dissoc :gesture :atom-edit :equilibrium-edit)
         (update :selection #(m/expand-selection document (set/intersection % items)))
         (update :hover #(when (items %) %)))))
 
@@ -43,7 +44,7 @@
     (catch :default error (assoc state :message (.-message error)))))
 
 (defn cancel [state]
-  (cond-> (dissoc state :gesture :atom-edit :template-preview)
+  (cond-> (dissoc state :gesture :atom-edit :equilibrium-edit :template-preview)
     (#{:duplicate :chain :ring :template} (get-in state [:gesture :mode])) (assoc :selection (get-in state [:gesture :before-selection]))))
 
 (defn arm-template [state template]
@@ -69,6 +70,44 @@
     (commit-template state (template-placement (document state) (:template state) position
                                                 (get-in state [:template-preview :target]) nil))
     (catch :default error (assoc state :message (.-message error)))))
+
+(defn selected-equilibrium [state]
+  (let [[item & others] (:selection state)
+        [kind id] item]
+    (when (and (= kind :objects) (empty? others)
+               (= :equilibrium (get-in (document state) [:objects id :arrow-type])))
+      id)))
+
+(defn begin-equilibrium-edit [state]
+  (if-let [id (selected-equilibrium state)]
+    (let [state (cancel state)
+          base (document state)
+          object (get-in base [:objects id])]
+      (assoc state :equilibrium-edit
+             {:id id :base base
+              :fields {:equilibrium-ratio (str (:equilibrium-ratio object 1))
+                       :shaft-spacing (str (arrows/shaft-spacing object (drawing/style base object)))}}))
+    state))
+
+(defn preview-equilibrium [state field value]
+  (let [{:keys [id base fields]} (:equilibrium-edit state)
+        fields (assoc fields field value)
+        state (assoc-in state [:equilibrium-edit :fields] fields)
+        object (get-in base [:objects id])]
+    (try
+      (let [settings (update-vals fields js/Number)
+            preview (assoc-in base [:objects id] (arrows/equilibrium-settings object (drawing/style base object) settings))]
+        (update state :equilibrium-edit #(-> % (assoc :preview preview) (dissoc :error))))
+      (catch :default error
+        (update state :equilibrium-edit #(-> % (dissoc :preview) (assoc :error (.-message error))))))))
+
+(defn apply-equilibrium [state]
+  (let [{:keys [preview error base]} (:equilibrium-edit state)]
+    (cond
+      (not= base (get-in state [:history :present])) (assoc (cancel state) :message "The drawing changed. Select the arrow again.")
+      error state
+      preview (assoc (commit state preview) :message "Equilibrium arrow updated")
+      :else (cancel state))))
 
 (defn hit [document point radius]
   (or (first (sort-by #(v/distance point (get-in document (conj % :pos)))
@@ -286,7 +325,7 @@
                                      :no-go {:head :full :no-go :cross} {}))
                      bend (v/translate (curves/interpolate start point 0.5)
                                        (v/scale (arrows/normal delta) 0.2))
-                     object (cond-> object (and curved? (not= type :equilibrium))
+                     object (cond-> object curved?
                               (assoc :arc (arrows/arc-through start bend point)))]
                  (assoc-in state [:gesture :preview] (assoc-in base [:objects id] object)))
         :pan (let [delta (if-let [start (get-in gesture [:modifiers :client])]

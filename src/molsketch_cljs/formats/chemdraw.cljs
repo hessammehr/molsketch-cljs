@@ -541,11 +541,14 @@
         (update :properties #(merge (apply dissoc % managed) (:properties generated))))))
 
 (defn arrow-warnings [document]
-  (when (some (fn [[_ object]]
-                (and (= :arrow (:kind object)) (or (:control object) (:beziers object))
-                     (or (not= :none (arrows/head-shape object)) (not= :none (arrows/tail-shape object)))))
-              (:objects document))
-    ["ChemDraw uses a different endpoint and head profile for Bézier arrows. Use SVG for exact artwork; circular arrows retain native arrow geometry."]))
+  (let [objects (vals (:objects document))]
+    (cond-> []
+      (some (fn [object]
+              (and (= :arrow (:kind object)) (or (:control object) (:beziers object))
+                   (or (not= :none (arrows/head-shape object)) (not= :none (arrows/tail-shape object))))) objects)
+      (conj "ChemDraw uses a different endpoint and head profile for Bézier arrows. Use SVG for exact artwork.")
+      (some #(and (= :equilibrium (:arrow-type %)) (:arc %)) objects)
+      (conj "The curved equilibrium arrow retains its centre arc, spacing and ratio in CDX/CDXML. Use SVG for the verified shaft artwork."))))
 
 (defn radical-warnings [document]
   (when (some #(= 3 (:radical %)) (abbreviations/chemical-nodes document))

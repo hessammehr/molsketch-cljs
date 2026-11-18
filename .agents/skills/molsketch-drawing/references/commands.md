@@ -34,7 +34,8 @@ New documents follow the supplied reference's style (14.3984pt bonds and 10pt He
 | `condense` | `label` up to 40 characters, optional `items`, optional `atom` anchor (id or alias), optional `id` alias for the remaining atom |
 | `expand` | optional `items`; expands selected condensed groups and restores the endpoints of their attachment bonds |
 | `caption` | `pos`, `text`, optional `id` alias, `style`, and `text-anchor` of `"start"`, `"middle"`, or `"end"` |
-| `arrow` | `from`, `to`, optional `bend` or `control` and optional `control2`, `id` alias, `style`, `arrow-type` |
+| `arrow` | `from`, `to`, optional `bend` or `control` and optional `control2`, `id` alias, `style`, `arrow-type`, optional `equilibrium-ratio` and `shaft-spacing` |
+| `set-equilibrium` | `id` of an existing equilibrium arrow and one or both of `equilibrium-ratio` and `shaft-spacing` |
 | `insert` | `text`, optional `filename` hint, `offset:[0,0]` and `atoms` or `bonds` alias arrays |
 | `translate` | `delta:[dx,dy]`, optional `items` |
 | `rotate` | `angle`, optional `items`, `center` (default selected bounds center) |
@@ -65,7 +66,7 @@ Labels such as `Boc`, `Ph`, `Bn`, and `OMe` carry one-ended chemical graphs. Use
 
 Bond properties: `order` (1, 1.5, 2, 3), `display` (`solid`, `dash`, `bold`, `wedge`, `wedge-end`, `hash`, `hash-end`, `wavy`, `hollow`), `display2` (`solid`/`dash`, or null to inherit), `double-side` (-1, 0, 1), `z-order` (signed 16-bit integer or null), `style`. A bond with the higher drawing order passes above a crossing bond. Without an explicit order, the bond ID determines which bond lies above. For ordered endpoints `[a,b]`, side +1 offsets along `[-dy,dx]`; -1 reverses it, and 0 centres the double bond. These correspond to ChemDraw Left, Right and Center; imported automatic/manual flags survive unrelated edits. `ends` also controls wedge/hash direction. Duplicate bonds and self bonds are rejected. ChemDraw 18 converts a double bond with an explicitly dashed secondary stroke to order 1.5 in the tested import; read the export warning and verify chemistry.
 
-The arrow types are `normal`, `both`, `equilibrium`, `fishhook`, `wavy`, and `no-go`. Use `bend` for an editable circular arrow passing through three noncollinear points. This uses the same geometry as dragging the manual bend handle. For a Bézier arrow, `control` creates a quadratic and adding `control2` makes it cubic. The `bend` field is incompatible with Bézier controls and equilibrium arrows.
+The arrow types are `normal`, `both`, `equilibrium`, `fishhook`, `wavy`, and `no-go`. Use `bend` for an editable circular arrow passing through three noncollinear points. This uses the same geometry as dragging the manual bend handle. For a Bézier arrow, `control` creates a quadratic and adding `control2` makes it cubic. Use either `bend` or Bézier controls. Equilibrium arrows curve both shafts along the centre path. `equilibrium-ratio` is the forward-to-reverse ratio, where 1 means equal shafts. `shaft-spacing` gives the gap between shaft centrelines in points. Use `set-equilibrium` to edit either property on an existing arrow.
 
 ```json
 {"op":"arrow","from":[50,50],"bend":[80,70],"to":[110,50],"arrow-type":"fishhook"}

@@ -43,6 +43,55 @@
     (is (< (apply min (map second points)) -3))
     (is (> (apply max (map second points)) 3))))
 
+(deftest curved-equilibrium-shafts-follow-the-bend-with-even-spacing
+  (let [from [0 0] to [100 0] bend [50 -27]
+        arc (arrows/arc-through from bend to)
+        object {:kind :arrow :arrow-type :equilibrium :from from :to to :arc arc :shaft-spacing 4}
+        centerline (arrows/path object)
+        outer (curves/offset-path centerline 2)
+        inner (curves/offset-path centerline -2)
+        forward (arrows/layout (assoc object :equilibrium-ratio 3) m/default-style)
+        reverse (arrows/layout (assoc object :equilibrium-ratio (/ 1 3)) m/default-style)
+        lengths (fn [layout] (mapv #(curves/length (:path %)) (:shafts layout)))
+        [a b] (lengths forward)
+        [c d] (lengths reverse)]
+    (is (= 2 (count (:heads forward)) (count (:heads reverse))))
+    (is (> (count (get-in forward [:shafts 0 :path])) 1))
+    (is (every? #(< (abs (- % 4)) 0.01)
+                (map #(v/distance (curves/point outer %) (curves/point inner %)) [0 0.12 0.37 0.5 0.75 1])))
+    (is (< b (* 0.35 a)))
+    (is (< c (* 0.35 d)))
+    (is (< (second (curves/point (get-in forward [:shafts 0 :path]) 0.5)) -20))))
+
+(deftest editing-an-equilibrium-pair-preserves-the-arc-and-undoes-once
+  (let [object {:kind :arrow :arrow-type :equilibrium :from [10 80] :to [90 80]}
+        base (assoc m/blank :objects {1 object})
+        selected (assoc (editor/create base) :selection #{[:objects 1]})
+        drag (-> selected (editor/pointer-down [50 80] {}) (editor/pointer-up [50 56] {}))
+        curved (editor/document drag)
+        active (editor/begin-equilibrium-edit drag)
+        invalid (editor/preview-equilibrium active :equilibrium-ratio "0")
+        spacing (* 4 (:line-width m/default-style))
+        preview (-> active (editor/preview-equilibrium :equilibrium-ratio "0.4")
+                           (editor/preview-equilibrium :shaft-spacing (str spacing)))
+        applied (editor/apply-equilibrium preview)
+        result (editor/document applied)
+        xml (cdxml/read (cdxml/write result))
+        binary (-> result chemdraw/write cdx/write cdx/read chemdraw/read)]
+    (is (= [50 56] (mapv js/Math.round (curves/point (arrows/path (get-in curved [:objects 1])) 0.5))))
+    (is (= curved (editor/document (editor/apply-equilibrium invalid))))
+    (is (= curved (editor/document (editor/cancel preview))))
+    (is (= 1 (count (get-in preview [:history :past]))))
+    (is (= 2 (count (get-in applied [:history :past]))))
+    (is (= curved (editor/document (editor/undo applied))))
+    (is (= result (editor/document (editor/redo (editor/undo applied)))))
+    (doseq [reopened [xml binary]]
+      (is (= :equilibrium (get-in reopened [:objects 1 :arrow-type])))
+      (is (= 0.4 (get-in reopened [:objects 1 :equilibrium-ratio])))
+      (is (near? spacing (get-in reopened [:objects 1 :shaft-spacing])))
+      (is (< (abs (- (get-in result [:objects 1 :arc :angle]) (get-in reopened [:objects 1 :arc :angle]))) 0.05)))
+    (is (some #(str/includes? % "curved equilibrium") (chemdraw/arrow-warnings result)))))
+
 (deftest arc-transforms-and-interchange
   (let [object {:kind :arrow :from [0 20] :to [20 0] :head :full :tail :none
                 :arc {:center [0 0] :major [20 0] :minor [0 20] :angle 90}}
@@ -132,6 +181,32 @@
                                    (partition 2 (map js/Number (re-seq #"-?\d+(?:\.\d+)?" data))))]
                   (mapv vec (partition 4 3 points))))))
           (array-seq paths))))
+
+(defn native-equilibrium-comparison [document svg id [shaft-a shaft-b head-a head-b]]
+  (let [object (get-in document [:objects id])
+        {:keys [shafts heads]} (arrows/layout object (drawing/style document object))
+        native (native-cubic-paths svg)
+        paths (array-seq (.getElementsByTagName (xml/parse (fs/readFileSync svg "utf8")) "path"))
+        axis (fn [index]
+               (let [data (.getAttribute (nth paths index) "d")
+                     [a b c d] (map #(v/scale (vec %) 0.05)
+                                   (partition 2 (map js/Number (re-seq #"-?\d+(?:\.\d+)?" data))))]
+                 [(curves/line (curves/interpolate a d 0.5) (curves/interpolate b c 0.5))]))]
+    {:shaft (apply max (map #(path-difference (axis %1) (:path %2)) [shaft-a shaft-b] shafts))
+     :head (apply max (map #(path-difference (native %1) (:contour %2)) [head-a head-b] heads))}))
+
+(deftest native-equilibrium-contours
+  (let [document (cdxml/read (fs/readFileSync "test/fixtures/native/arrow-styles.cdxml" "utf8"))
+        {:keys [shaft head] :as comparison} (native-equilibrium-comparison document "test/fixtures/native/arrow-styles.svg" 11 [9 10 11 13])]
+    (is (< shaft 0.025) (str comparison))
+    (is (< head 0.035) (str comparison)))
+  (when-let [source (.-MOLSKETCH_REFERENCE_CDX js/process.env)]
+    (when-let [svg (.-MOLSKETCH_REFERENCE_SVG js/process.env)]
+      (let [document (-> (fs/readFileSync source) cdx/read chemdraw/read)
+            {:keys [shaft head] :as comparison} (native-equilibrium-comparison document svg 5866 [181 182 183 185])]
+        (println "Reference equilibrium shaft endpoint difference" shaft "pt; head contour difference" head "pt")
+        (is (< shaft 0.001) (str comparison))
+        (is (< head 0.005) (str comparison))))))
 
 (defn arc-comparisons [document native specs]
   (mapv (fn [[id shaft-index & head-indexes]]

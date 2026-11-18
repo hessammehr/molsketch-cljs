@@ -41,6 +41,47 @@
 (defn length [path]
   (let [points (samples path)] (reduce + 0 (map #(v/distance %1 %2) points (rest points)))))
 
+(defn direction [segment t]
+  (let [[a b c] (mapv #(apply v/displacement %) (partition 2 1 segment))
+        s (- 1 t)]
+    (reduce v/translate [(v/scale a (* s s)) (v/scale b (* 2 s t)) (v/scale c (* t t))])))
+
+(defn offset-path [path offset]
+  (let [parts (for [segment path
+                    :let [at-offset (fn [t]
+                                      (let [tangent (direction segment t)
+                                            [x y] (if (> (v/len-squared tangent) 1e-12) tangent
+                                                    (v/displacement (first segment) (peek segment)))]
+                                        (v/translate (at segment t) (v/normalize [(- y) x] offset))))
+                          derivative (fn [t]
+                                       (let [a (max 0 (- t 0.00001)) b (min 1 (+ t 0.00001))]
+                                         (v/scale (v/displacement (at-offset a) (at-offset b)) (/ 1 (- b a)))))]
+                    i (range 4)
+                    :let [a (/ i 4) b (/ (inc i) 4) p (at-offset a) q (at-offset b)]]
+                [p (v/translate p (v/scale (derivative a) (/ 1 12)))
+                 (v/translate q (v/scale (derivative b) (/ -1 12))) q])]
+    (reduce (fn [path segment]
+              (let [last-point (peek (peek path))
+                    start (first segment)]
+                (conj (cond-> path
+                        (and last-point (> (v/distance last-point start) 1e-8)) (conj (line last-point start)))
+                      segment))) [] parts)))
+
+(defn centered-path [path fraction]
+  (if (>= fraction 1) path
+    (let [points (samples path)
+          distances (vec (reductions + 0 (map v/distance points (rest points))))
+          total (peek distances)
+          margin (* total (/ (- 1 fraction) 2))
+          parameter (fn [distance]
+                      (let [i (or (first (keep-indexed #(when (>= %2 distance) %1) distances)) (dec (count distances)))
+                            a (get distances (dec i) 0)
+                            b (distances i)]
+                        (/ (+ (max 0 (dec i)) (if (> b a) (/ (- distance a) (- b a)) 0))
+                           (max 1 (dec (count distances))))))]
+      (if (> total 1e-8)
+        (trim-path path (parameter margin) (parameter (- total margin))) path))))
+
 (defn point-inset [point-at distance steps]
   ;; Find the first intersection when travelling backwards from the head.
   (let [outside (or (first (filter #(>= (point-at %) distance)

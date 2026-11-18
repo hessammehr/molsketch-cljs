@@ -182,7 +182,8 @@
    "ring" [:at :atom :bond :size :angle :side :alternating :atoms :bonds]
    "set-atom" [:id :properties] "set-bond" [:id :properties]
    "condense" [:id :items :label :atom] "expand" [:items] "caption" [:id :pos :text :style :text-anchor]
-   "arrow" [:id :from :to :control :control2 :bend :arrow-type :style]
+   "arrow" [:id :from :to :control :control2 :bend :arrow-type :style :equilibrium-ratio :shaft-spacing]
+   "set-equilibrium" [:id :equilibrium-ratio :shaft-spacing]
    "translate" [:items :delta] "rotate" [:items :center :angle] "scale" [:items :center :factor]
    "group" [:id :items] "ungroup" [:items] "reaction" [:id :scheme :steps]
    "aromatic" [:mode :items] "template" [:name :at :atom :bond :anchor :edge :side :angle :atoms :bonds :attachment]
@@ -260,7 +261,6 @@
                     _ (require! (> (v/distance (:from object) (:to object)) 1e-6) "Arrow endpoints must be distinct")
                     type (choice (:arrow-type command "normal") #{:normal :both :equilibrium :fishhook :wavy :no-go} "arrow type")
                     arc (when (some? bend)
-                          (require! (not= :equilibrium type) "Equilibrium arrows must be straight")
                           (let [arc (arrows/arc-through (:from object) (point bend) (:to object))]
                             (require! (and arc (every? js/Number.isFinite (flatten (vals arc))))
                                       "A circular bend needs three non-collinear points")
@@ -271,8 +271,17 @@
                                     :no-go {:head :full :no-go :cross} {}))
                     object (cond-> object
                              arc (assoc :arc arc)
-                             (:style command) (assoc :style (style (:style command))))]
+                             (:style command) (assoc :style (style (:style command))))
+                    settings (select-keys command [:equilibrium-ratio :shaft-spacing])
+                    object (if (seq settings)
+                             (arrows/equilibrium-settings object (drawing/style document object) settings) object)]
                 (-> context (assoc-in [:document :objects object-id] object) (bind-id id :objects object-id)))
+      "set-equilibrium" (let [id (reference context :objects id)
+                              object (get-in document [:objects id])
+                              settings (select-keys command [:equilibrium-ratio :shaft-spacing])]
+                          (require! (seq settings) "Supply an equilibrium ratio or shaft gap")
+                          (assoc-in context [:document :objects id]
+                                    (arrows/equilibrium-settings object (drawing/style document object) settings)))
       "translate" (let [selection (targets context command) delta (point (:delta command))]
                     (update context :document m/transform-selection selection #(v/translate % delta)))
       "rotate" (let [selection (targets context command) origin (center document selection (:center command))
@@ -364,7 +373,7 @@
       (.then #(update % :document m/retain-warnings))))
 
 (defn apply-result [state base result]
-  (require! (not-any? state [:gesture :atom-edit :text-edit]) "Finish or cancel the current edit before applying commands")
+  (require! (not-any? state [:gesture :atom-edit :equilibrium-edit :text-edit]) "Finish or cancel the current edit before applying commands")
   (require! (= base (revision (editor/document state) (:selection state)))
             "The drawing or selection changed after preview. Read a fresh snapshot and revise the plan.")
   (-> state (editor/commit (:document result)) (assoc :selection (:selection result) :hover nil)))

@@ -90,7 +90,7 @@
                     (plan ethanol #{} [{:op "set-bond" :id 4 :properties {:z-order 32768}}])
                     (plan ethanol #{} [{:op "arrow" :from [0 0] :bend [10 0] :to [20 0]}])
                     (plan ethanol #{} [{:op "arrow" :from [0 0] :bend [10 10] :to [20 0] :control [10 20]}])
-                    (plan ethanol #{} [{:op "arrow" :from [0 0] :bend [10 10] :to [20 0] :arrow-type "equilibrium"}])
+                    (plan ethanol #{} [{:op "arrow" :arrow-type "equilibrium" :from [0 0] :to [12 0] :equilibrium-ratio 0}])
                     (plan ethanol #{} [{:op "style" :scope "document" :properties {:bond-spacing-abs -1}}])]]
       (-> (js/Promise.all
            (clj->js (map-indexed

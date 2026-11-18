@@ -203,7 +203,8 @@
     (swap! app-state editor/commit (arrange/rotate (current) (:selection @app-state) angle nil))))
 
 (defn key-down! [event]
-  (when-not (or (editing-text? event) (:template-panel @app-state) (:condense-edit @app-state))
+  (when-not (or (editing-text? event) (:template-panel @app-state) (:condense-edit @app-state)
+                (:equilibrium-edit @app-state))
     (let [key (.-key event) lower (str/lower-case key) command (or (.-metaKey event) (.-ctrlKey event))
           state @app-state selection (editor/active-selection state)
           handled?
@@ -225,6 +226,8 @@
             command false
             (and (= key "Enter") (= :template (:tool state)))
             (do (swap! app-state editor/place-template (insert-position)) true)
+            (and (= key "Enter") (editor/selected-equilibrium state))
+            (do (swap! app-state editor/begin-equilibrium-edit) true)
             (= key "Enter") (do (edit-atom!) true)
             (and (= lower "e") (.-shiftKey event)) (do (swap! app-state editor/begin-condensation) true)
             (= lower "e") (do (swap! app-state editor/expand-abbreviations) true)
@@ -373,6 +376,29 @@
      [:div.atom-actions [:button {:type "button" :on-click #(finish-atom-edit! false)} "Cancel"]
       [:button {:type "submit" :disabled (boolean error)} (if id "Apply" "Place")]]]))
 
+(defn finish-equilibrium! [apply?]
+  (if apply? (swap! app-state editor/apply-equilibrium) (swap! app-state dissoc :equilibrium-edit))
+  (when-not (:equilibrium-edit @app-state) (some-> @svg-element .focus)))
+
+(defn equilibrium-editor [{:keys [fields error]}]
+  [:form.atom-editor {:role "dialog" :aria-label "Edit equilibrium arrow"
+                      :on-submit #(do (.preventDefault %) (finish-equilibrium! true))
+                      :on-key-down #(do (.stopPropagation %)
+                                        (when (= "Escape" (.-key %))
+                                          (.preventDefault %) (finish-equilibrium! false)))}
+   [:div.atom-editor-heading [:strong "Equilibrium arrow"]]
+   [:div.atom-properties
+    (for [[field label] [[:equilibrium-ratio "Forward to reverse ratio"] [:shaft-spacing "Shaft gap (pt)"]]]
+      ^{:key field}
+      [:label.atom-field label
+       [:input {:type "number" :step "any" :required true :auto-focus (= field :equilibrium-ratio)
+                :value (fields field)
+                :on-change #(swap! app-state editor/preview-equilibrium field (.-value (.-target %)))}]])]
+   (when error [:p.atom-error {:role "alert"} error])
+   [:div.atom-actions
+    [:button {:type "button" :on-click #(finish-equilibrium! false)} "Cancel"]
+    [:button {:type "submit" :disabled (boolean error)} "Apply"]]])
+
 (defn apply-colour! [colour-name colour]
   (swap! app-state
          (fn [state]
@@ -445,6 +471,9 @@
                                           :on-change #(swap! app-state assoc :alternating (.-checked (.-target %)))}]
           "Alternating"]])
       [:button {:on-click edit-atom! :title "Edit atom or label (Enter)"} "Atom…"]
+      (when (editor/selected-equilibrium state)
+        [:button {:on-click #(swap! app-state editor/begin-equilibrium-edit)
+                  :title "Edit equilibrium shaft ratios and spacing (Enter)"} "Equilibrium…"])
       (when (and (not (:atom-edit state)) (seq (m/selection-nodes document (:selection state))))
         [:button {:on-click #(swap! app-state editor/begin-condensation) :title "Condense selected fragment (Shift-E)"} "Condense…"])
       (when (and (not (:atom-edit state)) (seq (abbreviations/expandable-ids document (:selection state))))
@@ -457,8 +486,7 @@
        (for [[key text] arrangement-options] ^{:key key} [:option {:value key} text])]
       (when (#{:arrow :curve} (:tool state))
         [:select {:aria-label "Arrow style" :value (name (:arrow-style state :normal))
-                  :on-change #(let [type (keyword (.-value (.-target %)))]
-                                (swap! app-state assoc :arrow-style type :tool (if (= type :equilibrium) :arrow (:tool state))))}
+                  :on-change #(swap! app-state assoc :arrow-style (keyword (.-value (.-target %))))}
          (for [[value label] [[:normal "Reaction"] [:both "Resonance"] [:equilibrium "Equilibrium"]
                               [:fishhook "Fishhook"] [:wavy "Wavy line"] [:no-go "No reaction"]]]
            ^{:key value} [:option {:value (name value)} label])])
@@ -482,7 +510,7 @@
      [:div.canvas-wrap
       [:svg.canvas {:ref attach-canvas! :role "application" :aria-label "Chemical structure editor"
                     :class (when (= :lasso (:tool state)) "lasso")
-                    :style (when (:atom-edit state) {:pointer-events "none"})
+                    :style (when (or (:atom-edit state) (:equilibrium-edit state)) {:pointer-events "none"})
                     :tab-index 0 :viewBox (str x " " y " " (/ width zoom) " " (/ height zoom))
                     :on-context-menu #(.preventDefault %)
                     :on-pointer-down #(do (.preventDefault %) (.focus (.-currentTarget %))
@@ -521,6 +549,7 @@
                (drawing/structure (templates/positioned fragment (:template-point state) angle))]))
           [overlay document (cond-> state (:target preview) (assoc :hover (:target preview)))]])]
       (when (:atom-edit state) [atom-editor])
+      (when-let [edit (:equilibrium-edit state)] [equilibrium-editor edit])
       (when (:agent-edit state) [agent-panel/panel app-state])
       (when (:text-edit state)
         [:form.caption-editor {:on-submit #(do (.preventDefault %) (commit-caption!))}
