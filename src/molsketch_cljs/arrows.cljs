@@ -44,7 +44,11 @@
                  (:beziers object) (for [[i segment] (map-indexed vector (:beziers object)) j [1 2]]
                                       {:key [:beziers i j] :point (nth segment j)})
                  (:control object) (keep (fn [key] (when-let [p (get object key)] {:key key :point p})) [:control :control2])
-                 :else [{:key :bend :point (curves/point (path object) 0.5)}]))))
+                 :else [{:key :bend :point (curves/point (path object) 0.5)}])
+               (for [end [:from :to]
+                     :let [point (get-in object [:outer-controls end])]
+                     :when (and point (> (v/distance (object end) point) 1e-8))]
+                 {:key [:outer-controls end] :point point}))))
 
 (defn set-handle [object key point]
   (cond
@@ -56,12 +60,14 @@
                     (let [index (if (= key :from) 0 (dec (count (:beziers object))))
                           anchor (if (= key :from) 0 3) control (if (= key :from) 1 2)
                           delta (v/displacement (get object key) point)]
-                      (-> changed (assoc-in [:beziers index anchor] point)
-                          (update-in [:beziers index control] #(v/translate % delta)))) changed)]
+                      (cond-> (-> changed (assoc-in [:beziers index anchor] point)
+                                  (update-in [:beziers index control] #(v/translate % delta)))
+                        (get-in object [:outer-controls key])
+                        (update-in [:outer-controls key] #(v/translate % delta)))) changed)]
       (if (or (:arc object) (= key :bend))
         (if-let [arc (arc-through (:from changed) bend (:to changed))]
-          (assoc (dissoc changed :control :control2 :beziers) :arc arc)
-          (dissoc changed :arc :control :control2 :beziers)) changed))
+          (assoc (dissoc changed :control :control2 :beziers :outer-controls) :arc arc)
+          (dissoc changed :arc :control :control2 :beziers :outer-controls)) changed))
     :else (assoc object key point)))
 
 (defn head-contour [tip rear shape style]
@@ -110,6 +116,34 @@
                             :type (:head-type object :solid)}])))]
     {:shafts [{:path (curves/trim-path path tail-end shaft-end) :line-type (:line-type object :solid)}]
      :heads (vec heads)}))
+
+(defn legacy-curve-head [path outer shape width]
+  (when-not (= :none shape)
+    (let [anchor (ffirst path)
+          offsets (map #(v/displacement % anchor) (rest (mapcat identity path)))
+          candidates (if outer (cons (v/displacement anchor outer) offsets) offsets)]
+      (when-let [axis (first (filter #(> (v/len-squared %) 1e-12) candidates))]
+        (let [direction (v/normalize axis width)
+              side (normal direction)
+              point (fn [along across]
+                      (v/translate anchor (v/translate (v/scale direction along) (v/scale side across))))
+              ;; Measured against the native solid curve heads in both SVG controls.
+              tip 6.75 rear -1.25 wing 2.5
+              half-side (if (= shape :half-right) 1 -1)
+              edge (* half-side (/ -5 12))
+              vertices (if (= shape :full)
+                         [(point rear wing) anchor (point rear (- wing)) (point tip 0)]
+                         [(point 0 edge) (point rear (* half-side wing)) (point tip edge)])]
+          (mapv curves/line vertices (concat (rest vertices) [(first vertices)])))))))
+
+(defn legacy-curve-layout [object style]
+  (let [path (path object)
+        controls (:outer-controls object)
+        width (:line-width style)
+        head (legacy-curve-head (curves/reverse-path path) (:to controls) (head-shape object) width)
+        tail (legacy-curve-head path (:from controls) (tail-shape object) width)]
+    {:shafts [{:path path :line-type (:line-type object :solid)}]
+     :heads (mapv #(hash-map :contour % :type (:head-type object :solid)) (keep identity [head tail]))}))
 
 (defn partial-arc-coefficient [angle]
   ;; Fit to measured native cubic handles for partial quadrants in radians.
@@ -181,6 +215,7 @@
 
 (defn single-layout [object style]
   (or (when (:arc object) (arc-layout object style))
+      (when (:outer-controls object) (legacy-curve-layout object style))
       (spline-layout object style)))
 
 (defn shaft-spacing [object style]
@@ -308,10 +343,13 @@
     [:g
      (for [[i {:keys [path line-type]}] (map-indexed vector shafts)]
        ^{:key (str "s" i)} [:path (cond-> (assoc attrs :d (curves/data path))
+                                  (= line-type :bold) (assoc :stroke-width (:bold-width style))
                                   (= line-type :dash) (assoc :stroke-dasharray (str (:hash-spacing style) " " (:hash-spacing style))))])
-     (for [[i {:keys [contour type]}] (map-indexed vector heads)]
-       ^{:key (str "h" i)} [:path (merge attrs {:d (str (curves/data contour) " Z")
-                                               :fill (case type :hollow "white" :open "none" (:color style))
-                                               :stroke-width (if (#{:hollow :open} type) (:line-width style) 0.05)})])
+     (for [[i {:keys [contour type]}] (map-indexed vector heads)
+           :let [outline? (#{:hollow :open} type)]]
+       ^{:key (str "h" i)} [:path (cond-> (assoc attrs :d (str (curves/data contour) " Z")
+                                          :fill (case type :hollow "white" :open "none" (:color style))
+                                          :stroke-width (if outline? (:line-width style) 0.05))
+                                  (and (:outer-controls object) (not outline?)) (assoc :stroke "none"))])
      (for [[i path] (map-indexed vector decoration)]
        ^{:key (str "d" i)} [:path (assoc attrs :d (curves/data path))])]))

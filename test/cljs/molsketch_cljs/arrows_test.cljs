@@ -108,9 +108,13 @@
   (let [object {:kind :arrow :from [20 30] :control [50 90] :to [90 40]
                 :head :half-right :tail :full :head-type :solid}
         document (assoc m/blank :objects {1 object})
-        restored (-> document chemdraw/write cdx/write cdx/read chemdraw/read)
+        tree (chemdraw/write document)
+        objects (tree-seq #(seq (:children %)) :children tree)
+        curve (first (filter #(= 0x8008 (:tag %)) objects))
+        restored (-> tree cdx/write cdx/read chemdraw/read)
         arrow (get-in restored [:objects 1])]
-    (is (not-any? #(= 0x8003 (:tag %)) (tree-seq #(seq (:children %)) :children (chemdraw/write document))))
+    (is (not-any? #(= 0x8003 (:tag %)) objects))
+    (is (= 48 (chemdraw/number-prop curve 0xa08 0)))
     (is (= :half-right (:head arrow)))
     (is (= :full (:tail arrow)))
     (is (near-point? (curves/point (arrows/path object) 0.4) (curves/point (arrows/path arrow) 0.4)))
@@ -144,6 +148,36 @@
   (let [object {:kind :arrow :from [0 0] :control [30 40] :to [60 0]}]
     (is (seq (chemdraw/export-warnings (assoc m/blank :objects {1 object}))))
     (is (empty? (chemdraw/export-warnings (assoc m/blank :objects {1 (assoc object :head :none)}))))))
+
+(deftest native-bezier-outer-handles-survive-edits-and-interchange
+  (let [document (cdxml/read (fs/readFileSync "test/fixtures/native/bezier-handles.cdxml" "utf8"))
+        selection #{[:objects 3]}
+        initial (assoc (editor/create document) :selection selection)
+        grip [130 120]
+        target [120 108]
+        preview (-> initial (editor/pointer-down grip {}) (editor/pointer-move target {}))
+        committed (editor/pointer-up preview target {})
+        original (get-in document [:objects 3])
+        edited (editor/document committed)
+        object (get-in edited [:objects 3])
+        moved (m/transform-selection edited selection (fn [[x y]] [(+ y 10) (- 7 x)]))
+        moved-arrow (get-in moved [:objects 3])
+        fresh (dissoc moved :cdx-source)]
+    (is (= :arrow-handle (get-in preview [:gesture :mode])))
+    (is (= target (get-in object [:outer-controls :to])))
+    (is (= (arrows/path original) (arrows/path object)))
+    (is (= document (editor/document (editor/cancel preview))))
+    (is (= document (editor/document (editor/undo committed))))
+    (is (near-point? [130 117] (get-in (arrows/set-handle original :to [120 127]) [:outer-controls :to])))
+    (is (= [118 -113] (get-in moved-arrow [:outer-controls :to])))
+    (is (empty? (chemdraw/arrow-warnings moved)))
+    (doseq [input [moved fresh]
+            reopened [(cdxml/read (cdxml/write input)) (-> input chemdraw/write cdx/write cdx/read chemdraw/read)]
+            :let [restored (get-in reopened [:objects 3])]]
+      (is (= :full (:head restored)))
+      (is (= (arrows/path moved-arrow) (arrows/path restored)))
+      (is (= (:outer-controls moved-arrow) (:outer-controls restored)))
+      (is (empty? (chemdraw/arrow-warnings reopened))))))
 
 (deftest waves-end-on-the-centreline-and-join-arrowheads
   (let [object {:kind :arrow :from [0 0] :to [40.3 0] :head :full :tail :full}
@@ -196,6 +230,36 @@
                                    (partition 2 (map js/Number (re-seq #"-?\d+(?:\.\d+)?" data))))]
                   (mapv vec (partition 4 3 points))))))
           (array-seq paths))))
+
+(defn native-line-outlines [filename]
+  (let [paths (.getElementsByTagName (xml/parse (fs/readFileSync filename "utf8")) "path")]
+    (mapv (fn [element]
+            (let [data (.getAttribute element "d")]
+              (when (re-matches #"M[LZ\s.,0-9+-]+" data)
+                (mapv #(v/scale (vec %) 0.05)
+                      (partition 2 (map js/Number (re-seq #"-?\d+(?:\.\d+)?" data)))))))
+          (array-seq paths))))
+
+(deftest independently-rendered-native-bezier-heads
+  (doseq [[fixture controls tolerance]
+          [["bezier-handles" [[2 0 1] [3 2 3] [4 4 5]] 0.001]
+           ["arrow-styles" [[3 0 1] [6 2 3]] 0.021]]
+          :let [filename (str "test/fixtures/native/" fixture)
+                document (cdxml/read (fs/readFileSync (str filename ".cdxml") "utf8"))
+                shafts (native-cubic-paths (str filename ".svg"))
+                outlines (native-line-outlines (str filename ".svg"))]
+          [id shaft-index head-index] controls
+          :let [arrow (get-in document [:objects id])
+                layout (arrows/layout arrow (drawing/style document arrow))
+                actual-shaft (get-in layout [:shafts 0 :path])
+                actual-vertices (mapv first (get-in layout [:heads 0 :contour]))
+                expected-shaft (shafts shaft-index)
+                expected-vertices (outlines head-index)]]
+    (is (= (count expected-shaft) (count actual-shaft)))
+    (is (= (count expected-vertices) (count actual-vertices)))
+    (is (< (apply max (map v/distance (mapcat identity expected-shaft) (mapcat identity actual-shaft))) 0.005))
+    (is (< (apply max (map v/distance expected-vertices actual-vertices)) tolerance)
+        (str fixture " curve " id))))
 
 (defn verify-native-waves [document filename waves]
   (let [native (native-cubic-paths filename)]

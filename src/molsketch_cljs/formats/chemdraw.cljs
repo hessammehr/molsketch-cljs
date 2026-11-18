@@ -76,10 +76,24 @@
 
 (defn curve-points [object]
   (when-let [data (prop object 0xa23)]
-    (let [n (cdx/integer (subvec data 0 2) false)
-          points (mapv #(cdx/read-point (subvec data (+ 2 (* % 8)) (+ 10 (* % 8)))) (range n))]
-      ;; ChemDraw keeps an unused incoming and outgoing handle at the ends.
-      (if (and (>= n 6) (zero? (mod n 3))) (subvec points 1 (dec n)) points))))
+    (let [n (cdx/integer (subvec data 0 2) false)]
+      (mapv #(cdx/read-point (subvec data (+ 2 (* % 8)) (+ 10 (* % 8)))) (range n)))))
+
+(defn read-curve [object document-style]
+  (let [points (curve-points object)
+        n (count points)
+        padded? (and (>= n 6) (zero? (mod n 3)))
+        segments (mapv vec (partition 4 3 (if padded? (subvec points 1 (dec n)) points)))]
+    (when (seq segments)
+      (let [from (ffirst segments)
+            to (peek (peek segments))
+            flags (number-prop object 0xa08 0)]
+        (cond-> (assoc (read-arrow object document-style) :from from :to to :beziers segments
+                       :outer-controls (if padded? {:from (first points) :to (peek points)} {:from from :to to}))
+          (nil? (prop object 0xa01))
+          (assoc :line-type (cond (pos? (bit-and flags 2)) :dash
+                                  (pos? (bit-and flags 4)) :bold :else :solid)))))))
+
 (defn font-table [tree]
   (text/read-fonts (prop tree 0x100)))
 
@@ -347,12 +361,9 @@
                       (swap! result assoc-in [:objects id]
                              (merge common arrow {:style (merge (:style common) (:style arrow))}))))
                   0x8008
-                  (let [arrow (read-arrow object (:style @result))
-                        segments (mapv vec (partition 4 3 (curve-points object)))]
-                    (when (seq segments)
-                      (swap! result assoc-in [:objects id]
-                             (merge common arrow {:from (ffirst segments) :to (peek (peek segments)) :beziers segments
-                                                  :style (merge (:style common) (:style arrow))}))))
+                  (when-let [arrow (read-curve object (:style @result))]
+                    (swap! result assoc-in [:objects id]
+                           (merge common arrow {:style (merge (:style common) (:style arrow))})))
                   ;; Old graphics shadowed by a modern arrow are deliberately not drawn twice.
                   (doseq [[i child] (map-indexed vector (:children object))
                           :when (not (and (= (:tag child) 0x8007) (prop child 0x13)))]
@@ -584,6 +595,11 @@
              0xa34 (cdx/bytes (js/Math.round (* 100 (:equilibrium-ratio object 1))) 2))
       (= :cross (:no-go object)) (assoc 0xa3b [2]))))
 
+(defn curve-flags [object]
+  (bit-or (get {:dash 2 :bold 4} (:line-type object) 0)
+          (case (arrows/head-shape object) :full 8 (:half-left :half-right) 32 0)
+          (case (arrows/tail-shape object) :full 16 (:half-left :half-right) 64 0)))
+
 (defn object-tree [document resources id object]
   (case (:kind object)
     :text (let [runs (or (:runs object) [{:text (:text object)}])
@@ -601,26 +617,38 @@
                           0x807 (cdx/coordinate line-width)
                           0x301 (cdx/bytes (color-id resources color) 2)}})
     :arrow (let [curved? (or (:control object) (:beziers object))
-                 points (when curved? (vec (concat [(:from object)]
+                 controls (:outer-controls object)
+                 points (when curved? (vec (concat [(:from controls (:from object))]
                                                    (mapcat #(take 3 %) (arrows/path object))
-                                                   [(:to object) (:to object)])))]
+                                                   [(:to object) (:to controls (:to object))])))]
              {:tag (if curved? 0x8008 0x8021) :id id :children []
               :properties (cond-> (arrow-properties document resources object)
-                            curved? (assoc 0xa23 (vec (concat (cdx/bytes (count points) 2) (mapcat cdx/point points)))))})))
+                            curved? (assoc 0xa08 (cdx/bytes (curve-flags object) 2)
+                                           0xa23 (vec (concat (cdx/bytes (count points) 2) (mapcat cdx/point points)))))})))
 
 (defn patch-arrow [document resources id original object]
   (let [generated (object-tree document resources id object)
-        managed [0xa21 0x20d 0x20e 0x20f 0xa23 0xa33 0xa34 0xa3b]]
+        managed [0xa08 0xa21 0x20d 0x20e 0x20f 0xa23 0xa33 0xa34 0xa3b]
+        properties (:properties generated)
+        ;; Keep source flags for closure, fill, shading and double curves.
+        other-flags (bit-and (number-prop original 0xa08 0) (bit-not 126))
+        properties (cond-> properties
+                     (and (= (:tag generated) 0x8008) (pos? other-flags))
+                     (assoc 0xa08 (cdx/bytes (bit-or other-flags (curve-flags object)) 2)))]
     (-> original (assoc :tag (:tag generated))
-        (update :properties #(merge (apply dissoc % managed) (:properties generated))))))
+        (update :properties #(merge (apply dissoc % managed) properties)))))
 
 (defn arrow-warnings [document]
   (let [objects (vals (:objects document))]
     (cond-> []
       (some (fn [object]
-              (and (= :arrow (:kind object)) (or (:control object) (:beziers object))
-                   (or (not= :none (arrows/head-shape object)) (not= :none (arrows/tail-shape object))))) objects)
-      (conj "ChemDraw uses a different endpoint and head profile for Bézier arrows. Use SVG for exact artwork.")
+              (let [shapes [(arrows/head-shape object) (arrows/tail-shape object)]]
+                (and (= :arrow (:kind object)) (or (:control object) (:beziers object))
+                     (some #(not= :none %) shapes)
+                     (or (nil? (:outer-controls object))
+                         (not= :solid (:head-type object :solid))
+                         (some #{:half-right} shapes))))) objects)
+      (conj "ChemDraw uses a different endpoint or head profile for some Bézier arrows. Use SVG for exact artwork.")
       (some #(and (= :equilibrium (:arrow-type %)) (:arc %)) objects)
       (conj "The curved equilibrium arrow retains its centre arc, spacing and ratio in CDX/CDXML. Use SVG for the verified shaft artwork."))))
 

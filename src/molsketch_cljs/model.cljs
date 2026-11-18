@@ -299,6 +299,7 @@
     (cond-> result
       (:span object) (update :span #(mapv * % [(v/len [ax ay]) (v/len [bx by])]))
       (:beziers object) (update :beziers #(mapv (fn [segment] (mapv f segment)) %))
+      (:outer-controls object) (update :outer-controls update-vals f)
       (:arc object) (update :arc (fn [arc]
                                   (cond-> (reduce #(update %1 %2 f) arc [:center :major :minor])
                                     (neg? (- (* ax by) (* ay bx))) (update :angle -)))))))

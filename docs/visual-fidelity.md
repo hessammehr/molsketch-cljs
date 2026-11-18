@@ -80,7 +80,7 @@ The native SVG export exposes filled bond polygons and arrow paths, allowing num
 
 The reference has eight straight full-headed arrows, two curved full-headed arrows, one equilibrium arrow, and two wavy lines without heads. Their settings are now represented separately. Shared geometry drives rendering, picking, curve/arrow bounds, and handles. Circular arrows expose endpoints and a bend handle; Bézier curves expose control handles. Completed handle drags are undoable transactions.
 
-With the local reference CDX and SVG variables set, the eight straight full-headed contours are compared directly against native SVG paths. Their largest measured contour difference is 0.02524pt. The two reference arcs agree within 0.0004pt at the shaft and 0.037pt at the head. A permanent 18-arrow synthetic sheet extends coverage to circular and elliptical shafts, both sweep directions, full and half heads, short arcs and arrows with two heads. At the reference line width, its shafts agree within 0.002pt and its head contours within 0.036pt. These tests compare cubic control points as well as endpoints. Native Bézier heads still require work.
+With the local reference CDX and SVG variables set, the eight straight full-headed contours are compared directly against native SVG paths. Their largest measured contour difference is 0.02524pt. The two reference arcs agree within 0.0004pt at the shaft and 0.037pt at the head. A permanent 18-arrow synthetic sheet extends coverage to circular and elliptical shafts, both sweep directions, full and half heads, short arcs and arrows with two heads. At the reference line width, its shafts agree within 0.002pt and its head contours within 0.036pt. These tests compare cubic control points as well as endpoints.
 
 Measured modern-arrow properties in the reference:
 
@@ -100,7 +100,7 @@ Curved equilibrium arms follow offsets from a shared centre path. The ratio appl
 
 A separate synthetic arrow drawing was exported through the browser and reopened in ChemDraw. An unnecessary empty fragment caused an import warning; it is now omitted. Circular full/half-headed arrows, equilibrium, and wavy lines created with browser gestures all reopen without warnings. Native SVG exports of these drawings remain useful comparison fixtures.
 
-ChemDraw 18 interprets Bézier arrow heads differently: its profile and endpoint extend beyond the curve anchor even when modern head parameters are supplied. Native handle experiments confirmed the difference. CDX export now reports it explicitly, and the ordinary curve tool creates native circular arrows. Bézier control-point round-trip tests prove data retention, not visual equivalence in ChemDraw. Resolve this discrepancy before claiming complete Bézier interchange.
+The saved ChemDraw 18 Bézier controls run the shaft through its original anchors. The solid heads project 6.75 line widths from the anchor, along the outer handle if present or the end tangent if it coincides with the anchor. The three outer-handle controls match the native head vertices within 0.001pt. The separate full and left-half arrow samples agree within 0.021pt using their rounded CDXML line width. Outer handles survive dragging, undo, transforms, and editable CDX and CDXML reopens. App-authored Bézier arrows using a different head profile still report the native conversion difference. [CDX CurvePoints](https://iupac.github.io/IUPAC-FAIRSpec/cdx_sdk/properties/Curve_Points.htm)
 
 ## Verification limits
 
