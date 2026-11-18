@@ -1,5 +1,6 @@
 (ns molsketch-cljs.formats.molfile
   (:require [clojure.string :as str]
+            [molsketch-cljs.formats.mol-sgroups :as sgroups]
             [molsketch-cljs.model :as m]))
 
 (defn fail [message data] (throw (ex-info message data)))
@@ -48,7 +49,8 @@
                  (let [values (map number-field (str/split (str/trim values) #"\s+"))
                        property (get {"CHG" :charge "ISO" :isotope "RAD" :radical} kind)]
                    (reduce (fn [doc [id value]] (assoc-in doc [:nodes id property] value)) doc
-                           (partition 2 (rest values)))) doc)) doc tail))))
+                           (partition 2 (rest values)))) doc))
+             (assoc doc :mol-sgroups (sgroups/read-v2000 tail na)) tail))))
 
 (defn v3000-lines [lines]
   (->> lines (filter #(str/starts-with? % "M  V30 "))
@@ -88,16 +90,21 @@
                              (assoc-in doc [:bonds (number-field id)]
                                        (bond (number-field a) (number-field b) (number-field order)
                                              (get {1 1 2 4 3 6} (get attrs "CFG" 0) 0)))))
-                    :else (recur (rest records) section doc))) doc))]
+                    :else (recur (rest records) section doc))) doc))
+        offset (reduce max 0 (keys (:nodes doc)))
+        bond-ids (into {} (map-indexed (fn [i id] [id (+ offset i 1)]) (sort (keys (:bonds doc)))))]
     (when-not (some #{"END CTAB"} records) (fail "The V3000 connection table is incomplete" {}))
     ;; V3000 atom and bond ids have separate namespaces; the editor uses one.
-    (validate (update doc :bonds #(into {} (map-indexed (fn [i [_ b]] [(+ (reduce max 0 (keys (:nodes doc))) i 1) b])
-                                                      (sort-by key %)))))))
+    (validate (-> doc
+                  (update :bonds #(into {} (map (fn [[id b]] [(bond-ids id) b])) %))
+                  (assoc :mol-sgroups (sgroups/read-v3000 records bond-ids))))))
 
-(defn import-warnings [text]
+(defn import-warnings [text groups]
   (cond-> []
-    (or (re-find #"(?m)^M  S[A-Z]{2}\b" text) (str/includes? text "BEGIN SGROUP"))
-    (conj {:kind :unsupported-mol :message "MOL Sgroup annotations are retained in the original file but are not yet editable."})
+    (nil? groups)
+    (conj {:kind :unsupported-mol :message "Some MOL Sgroups could not be represented. Their annotations are retained in the original file."})
+    (some (comp seq :vectors) groups)
+    (conj {:kind :mol-sgroup-display :message "MOL abbreviation bond vectors are retained in the original file. The editor lays out the label using atom coordinates."})
     (or (re-find #"(?m)^M  (?:ALS|RGP|LOG)\b" text) (str/includes? text "BEGIN COLLECTION")
         (re-find #"\b(?:ENDPTS|ATTCHPT|RGROUPS|SUBST|UNSAT|RBCNT)=" text))
     (conj {:kind :unsupported-mol :message "Some query or enhanced-stereo information is not yet represented in the editor."})
@@ -109,8 +116,10 @@
         document (cond (str/includes? (nth lines 3 "") "V3000") (read-v3000 lines)
                        (str/includes? (nth lines 3 "") "V2000") (read-v2000 lines)
                        :else (fail "Unsupported or missing MOL file version" {}))
-        document (assoc document :mol-scale 20 :warnings (import-warnings text))]
-    (assoc document :mol-source {:text text :baseline document})))
+        groups (:mol-sgroups document)
+        groups (when (sgroups/supported? document groups) groups)
+        document (assoc (dissoc document :mol-sgroups) :mol-scale 20 :warnings (import-warnings text groups))]
+    (assoc document :mol-source (cond-> {:text text :baseline document} (seq groups) (assoc :groups groups)))))
 
 (defn bond-fields [mapping b]
   (let [[a z] (m/ends b)
@@ -133,6 +142,7 @@
   (validate document)
   (let [nodes (sort-by key (:nodes document)) bonds (sort-by key (:bonds document))
         mapping (into {} (map-indexed (fn [i [id _]] [id (inc i)]) nodes))
+        bond-ids (into {} (map-indexed (fn [i [id _]] [id (inc i)]) bonds))
         scale (scale-factor document)
         coordinate #(pad (.toFixed (/ % scale) 4) 10)]
     (when (or (> (count nodes) 999) (> (count bonds) 999)) (fail "Use V3000 for structures with more than 999 atoms or bonds" {}))
@@ -148,16 +158,20 @@
                       (for [[_ b] bonds] (str (apply str (map #(pad % 3) (bond-fields mapping b))) "  0  0  0"))
                       (property-lines nodes mapping :charge "CHG")
                       (property-lines nodes mapping :isotope "ISO")
-                      (property-lines nodes mapping :radical "RAD") ["M  END" ""]))))
+                      (property-lines nodes mapping :radical "RAD")
+                      (sgroups/v2000-lines (:mol-sgroups document) mapping bond-ids)
+                      ["M  END" ""]))))
 
 (defn write-v3000 [document]
   (validate document)
   (let [nodes (sort-by key (:nodes document)) bonds (sort-by key (:bonds document))
         mapping (into {} (map-indexed (fn [i [id _]] [id (inc i)]) nodes))
+        bond-ids (into {} (map-indexed (fn [i [id _]] [id (inc i)]) bonds))
         scale (scale-factor document)]
     (str/join "\n"
               (concat [(:name document "molsketch") "  molsketch        2D" "" "  0  0  0     0  0            999 V3000"
-                       "M  V30 BEGIN CTAB" (str "M  V30 COUNTS " (count nodes) " " (count bonds) " 0 0 " (:mol-chiral document 0))
+                       "M  V30 BEGIN CTAB" (str "M  V30 COUNTS " (count nodes) " " (count bonds) " "
+                                              (count (:mol-sgroups document)) " 0 " (:mol-chiral document 0))
                        "M  V30 BEGIN ATOM"]
                       (for [[id {:keys [pos elem atom-map] :as node}] nodes
                             :let [node (cond-> node (some? (export-valence document id))
@@ -172,7 +186,9 @@
                                      (let [[a z order stereo] (bond-fields mapping b)]
                                        (str "M  V30 " (inc i) " " order " " a " " z
                                             (when (pos? stereo) (str " CFG=" (get {1 1 4 2 6 3 3 2} stereo 0)))))) bonds)
-                      ["M  V30 END BOND" "M  V30 END CTAB" "M  END" ""]))))
+                      ["M  V30 END BOND"]
+                      (sgroups/v3000-lines (:mol-sgroups document) mapping bond-ids)
+                      ["M  V30 END CTAB" "M  END" ""]))))
 
 (defn source-matches? [document baseline]
   (and baseline
@@ -191,7 +207,8 @@
                     (select-keys (get-in baseline [:bonds id]) [:nodes :ends :order :display :mol-stereo]))) (:bonds document))))
 
 (defn write [document]
-  (if (source-matches? document (get-in document [:mol-source :baseline]))
+  (if (and (not (contains? document :mol-sgroups))
+           (source-matches? document (get-in document [:mol-source :baseline])))
     (get-in document [:mol-source :text])
     ((if (or (> (count (:nodes document)) 999) (> (count (:bonds document)) 999)) write-v3000 write-v2000) document)))
 
@@ -217,6 +234,7 @@
 
 (defn write-sdf [documents]
   (apply str (for [document documents]
-               (str (write document)
-                    (apply str (for [[name value] (sort-by key (:properties document))]
-                                 (str ">  <" name ">\n" value "\n\n"))) "$$$$\n"))))
+               (let [mol (write document)]
+                 (str mol (when-not (str/ends-with? mol "\n") "\n")
+                      (apply str (for [[name value] (sort-by key (:properties document))]
+                                   (str ">  <" name ">\n" value "\n\n"))) "$$$$\n")))))

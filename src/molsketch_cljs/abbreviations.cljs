@@ -168,8 +168,8 @@
       {:point #(v/translate pos (v/rotate-degrees (v/scale % length) angle))
        :port (v/translate pos (v/normalize direction (- length)))})))
 
-(defn expand
-  "Expand the hidden graph and reconnect each external bond to its original atom."
+(defn expand-with-members
+  "Expand the hidden graph, reconnect external bonds and return the expanded atom IDs."
   [document id]
   (let [{:keys [abbreviation style cdx-path]} (get-in document [:nodes id])
         {:keys [nodes bonds attachment]} abbreviation
@@ -192,9 +192,13 @@
                                                  ends (mapv #(if (= id %) (ids atom) %) (m/ends entity))]
                                              (assoc entity :ends ends :nodes (set ends))))))
                             document connections)]
-    (cond-> (-> document (update :nodes merge nodes) (update :bonds merge bonds))
-      (:records document) (update :records (fn [records]
-                                             (mapv #(if (contains? (:nodes %) id) (update % :nodes into (keys nodes)) %) records))))))
+    [(cond-> (-> document (update :nodes merge nodes) (update :bonds merge bonds))
+       (:records document) (update :records (fn [records]
+                                              (mapv #(if (contains? (:nodes %) id) (update % :nodes into (keys nodes)) %) records))))
+     (set (keys nodes))]))
+
+(defn expand [document id]
+  (first (expand-with-members document id)))
 
 (defn reflect-hidden [node]
   (if-let [group (:abbreviation node)]

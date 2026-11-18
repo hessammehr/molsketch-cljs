@@ -26,7 +26,7 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [x] Atom/label inspector with preview, cancellation and one-step undo; compact formula input, charge/radical shortcuts, isotope and explicit-H settings, carbon labels and label placement.
 - [x] Preserve imported font styling through atom edits; replace old nickname subgraphs when changing their chemical identity; retain unsupported stereo diagnostics independently of atom/query diagnostics.
 - [x] Encode explicit H counts, including H0, through MOL V2000/V3000 and check their chemical identities, including aromatic NH.
-- [x] Create and expand common one-ended abbreviations in the editor and agent. SMILES, MOL and SDF expand the group during conversion. CDX/CDXML retain hidden graphs, including supported native one-ended groups. Verified actual ChemDraw expansion of the exported Boc and Ph in CDXML and preserved a render case for both condensed and explicit drawings.
+- [x] Create and expand common one-ended abbreviations in the editor and agent. SMILES expands the group during conversion. CDX/CDXML retain hidden graphs, including supported native one-ended groups. Verified actual ChemDraw expansion of the exported Boc and Ph in CDXML and preserved a render case for both condensed and explicit drawings.
 - [x] Create, rename and expand custom one-ended labels from selected drawings. Verify keyboard preview, cancellation, undo, stereochemistry under reflection, the SMILES clipboard and editable CDX/CDXML and SVG readback in molsketch.
 - [x] Condense and expand custom linkers with multiple single attachment bonds. Ordered CDX/CDXML fields retain each connection through molsketch readback, including asymmetric and stereochemical linkers. Editable SVG retains vacant attachment positions for reuse.
 - [ ] Verify generated custom abbreviations and multi-ended groups in a native ChemDraw re-save. Extend other stereo annotations and rich-label controls.
@@ -81,6 +81,7 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [x] Compare both reference arc shafts and heads with native SVG. Add independent controls for signed sweeps, ellipses, short arcs, fishhooks and paired heads. The two reference shafts agree within 0.0004pt and their heads within 0.037pt.
 - [x] SMILES import/export, insertion, and clipboard control, with focused isotope/charge/radical/stereochemistry round-trip tests.
 - [x] MOL V2000/V3000 and SDF codecs, large tables, source-coordinate retention, and unsupported-annotation diagnostics.
+- [x] Import and export ordinary MOL/SDF abbreviation groups with full atom tables and plain single attachments. Cover V2000 Boc and a V3000 two-ended linker in the render corpus, with stereochemistry and record properties.
 - [x] Import an exported chiral MOL in ChemDraw and independently verify its canonical SMILES through the native clipboard.
 - [x] Reopen saved SVG as an editable drawing, including chemical and source-format metadata.
 - [ ] Exact reference arrow geometry, arrowheads, curves, equilibrium shafts, and line joins.

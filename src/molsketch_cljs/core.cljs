@@ -193,7 +193,8 @@
                    :native (transfer/download (native/write document) "application/edn" "drawing.molsketch"))))
         (.then (fn [_] (message! (or (when-let [warnings (seq (case format :cdx (chemdraw/export-warnings document)
                                                                          :cdxml (cdxml/export-warnings document)
-                                                                         (:mol :sdf) (chemdraw/radical-warnings document)
+                                                                         (:mol :sdf) (concat (chemdraw/radical-warnings document)
+                                                                                             (chemistry/mol-warnings document format))
                                                                          :smiles (chemistry/smiles-warnings document) nil))]
                                            (str/join " " warnings))
                                     (when (and (#{:mol :sdf :smiles} format) (seq (:objects document)))

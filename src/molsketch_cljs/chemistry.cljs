@@ -8,7 +8,8 @@
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.util :as v]
-            [molsketch-cljs.formats.molfile :as molfile]))
+            [molsketch-cljs.formats.molfile :as molfile]
+            [molsketch-cljs.formats.mol-sgroups :as sgroups]))
 
 (defonce toolkit-promise (atom nil))
 
@@ -39,8 +40,25 @@
     (-> (m/normalize-bonds document length)
         (assoc :mol-scale (* (molfile/scale-factor document) (/ length actual)))) document))
 
+(defn mol-display-geometry [document]
+  (select-keys document [:nodes :bonds :name :mol-chiral :mol-scale]))
+
+(defn display-mol [document]
+  (let [document (normalize-display document (:bond-length m/default-style))
+        groups (get-in document [:mol-source :groups])]
+    (if (and (seq groups) (not-any? #(= :unsupported-mol (:kind %)) (:warnings document)))
+      (try
+        (let [condensed (reduce (fn [doc {:keys [label atoms]}]
+                                  (first (abbreviations/condense doc (into #{} (map #(vector :nodes %)) atoms) label nil)))
+                                document groups)]
+          (assoc-in condensed [:mol-source :display-baseline] (mol-display-geometry condensed)))
+        (catch ExceptionInfo error
+          (update document :warnings conj {:kind :unsupported-mol
+                                           :message (str "Could not display MOL abbreviation groups. " (.-message error))})))
+      document)))
+
 (defn read-mol [text]
-  (normalize-display (molfile/read text) (:bond-length m/default-style)))
+  (display-mol (molfile/read text)))
 
 (def ring-parallel-tolerance 0.15)
 
@@ -100,9 +118,8 @@
        (not-any? node [:isotope :valence :mass-difference :mol-parity])
        (= 1 (count (m/neighbours document id)) (m/bond-order document id))))
 
-(defn checked-graph [document mode]
-  (let [document (abbreviations/expand-all document)
-        symbols (when (= mode :geometry)
+(defn check-expanded-graph [document mode]
+  (let [symbols (when (= mode :geometry)
                   (into #{} (keep (fn [[id node]] (when (geometry-r-group? document id node) id))) (:nodes document)))
         unexpanded (keep (fn [[id node]]
                            (when-not (or (contains? symbols id) (atoms/simple-label? node))
@@ -123,6 +140,9 @@
     (when (empty? (:nodes document)) (throw (ex-info "Select or draw a molecular structure first" {})))
     ;; RDKit uses a temporary dummy atom for each declared R attachment.
     (molfile/validate (reduce #(assoc-in %1 [:nodes %2 :elem] :*) document symbols))))
+
+(defn checked-graph [document mode]
+  (check-expanded-graph (abbreviations/expand-all document) mode))
 
 (defn require-chemical-graph [document]
   (checked-graph document :chemical))
@@ -321,11 +341,48 @@
           (let [record (some #(when (set/subset? ids (:nodes %)) %) (:records document))]
             (cond-> (-> (m/selected-document document (set (map (fn [id] [:nodes id]) ids)))
                         (assoc :objects {} :mol-chiral (m/component-chiral-flag document ids)))
+              (seq (:mol-sgroups document))
+              (assoc :mol-sgroups (filterv #(set/subset? (:atoms %) ids) (:mol-sgroups document)))
               record (assoc :name (or (:name record) "molsketch") :properties (:properties record)))))
         (m/components document)))
 
+(defn mol-label-supported? [document id]
+  (and (sgroups/display-label? (get-in document [:nodes id :label]))
+       (every? (comp m/plain-single-bond? val) (abbreviations/external-bonds document id))
+       ;; CTfile writes explicit hydrogen counts as valence. These fields
+       ;; stay on the expanded graph when the group cannot be condensed.
+       (not-any? #(some % [:hydrogen-count :mass-difference :valence :mol-parity :atom-map])
+                 (vals (get-in document [:nodes id :abbreviation :nodes])))))
+
+(defn original-mol? [document]
+  (= (mol-display-geometry document) (get-in document [:mol-source :display-baseline])))
+
+(defn mol-warnings [document format]
+  (let [ids (abbreviations/expandable-ids document (m/all-items document))]
+    (cond-> []
+      (some #(not (mol-label-supported? document %)) ids)
+      (conj "Some abbreviations were exported as expanded atoms and bonds. Their labels or attachment bonds could not be retained.")
+      (and (some #(= :mol-sgroup-display (:kind %)) (:warnings document))
+           (or (= :sdf format) (not (original-mol? document))))
+      (conj "Rewriting the connection table replaces the original abbreviation bond vectors."))))
+
+(defn mol-graph [document]
+  (let [ids (abbreviations/expandable-ids document (m/all-items document))
+        supported (set (filter #(mol-label-supported? document %) ids))
+        [expanded groups] (reduce (fn [[doc groups] id]
+                                    (let [label (get-in doc [:nodes id :label])
+                                          [doc members] (abbreviations/expand-with-members doc id)]
+                                      [doc (cond-> groups (supported id) (conj {:atoms members :label (str/trim label)}))]))
+                                  [document []] ids)
+        graph (check-expanded-graph expanded :chemical)]
+    (cond-> graph
+      (seq groups) (assoc :mol-sgroups (mapv #(assoc % :bonds (sgroups/crossing-bonds graph (:atoms %))) groups)))))
+
 (defn write-mol [document]
-  (molfile/write (require-chemical-graph document)))
+  (let [graph (mol-graph document)]
+    (if (original-mol? document)
+      (get-in document [:mol-source :text])
+      (molfile/write graph))))
 
 (defn write-sdf [document]
-  (molfile/write-sdf (sdf-documents (require-chemical-graph document))))
+  (molfile/write-sdf (sdf-documents (mol-graph document))))

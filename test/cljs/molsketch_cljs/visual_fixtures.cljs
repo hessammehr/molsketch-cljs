@@ -7,6 +7,7 @@
             [molsketch-cljs.formats.native :as native]
             [molsketch-cljs.formats.xml :as xml]
             [molsketch-cljs.model :as model]
+            [molsketch-cljs.transfer :as transfer]
             ["fs" :as fs]))
 
 (def fixture-root "test/fixtures/")
@@ -15,10 +16,11 @@
 (defn cases []
   (js->clj (js/JSON.parse (fs/readFileSync (str fixture-root "cases.json") "utf8")) :keywordize-keys true))
 
-(defn load-document [{:keys [cdxml drawing smiles style commands]}]
+(defn load-document [{:keys [cdxml drawing sdf smiles style commands]}]
   (-> (cond
         cdxml (js/Promise.resolve (cdxml/read (fs/readFileSync (str fixture-root cdxml) "utf8")))
         drawing (js/Promise.resolve (native/read (fs/readFileSync (str fixture-root drawing) "utf8")))
+        sdf (transfer/read-text (fs/readFileSync (str fixture-root sdf) "utf8") sdf)
         commands (-> (agent/apply-plan model/blank #{} {:version 1 :base (agent/revision model/blank #{}) :commands commands})
                      (.then (fn [result] (:document result))))
         :else (chemistry/read-smiles smiles))

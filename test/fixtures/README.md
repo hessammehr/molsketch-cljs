@@ -4,7 +4,7 @@ cases.json describes the permanent synthetic corpus. Every case has a checked-in
 
 Coverage includes twelve label directions; OH/NH2/Cl attachment; isotope, charge, radical and explicit-H labels; Helvetica/Arial typography; styled and multiline captions; bond orders and stereo displays; E/Z isomers; aromatic, fused, spiro and bridged rings; crowded polyols and a steroid framework; disconnected ions; compact and large styles; and several arrow families.
 
-The delocalisation sheet captures benzene and pyrrole, three fused aromatic systems, a saturated ring fused to benzene, an alternating nonaromatic ring and caffeine. It checks that switching depiction preserves chemical identity. Each aromatic face has a separate circle with clearance from its bonds and labels. The isolated benzene circle has a 4.86pt radius at the reference scale.
+The delocalisation sheet captures benzene and pyrrole, three fused aromatic systems, a saturated ring fused to benzene, an alternating nonaromatic ring and caffeine. It checks that switching depiction preserves chemical identity. Each aromatic face has a separate circle with clearance from its bonds and labels. The isolated benzene circle has a 5.74pt radius at the reference scale.
 
 The drawing-colours sheet exercises the eight palette colours at reference-scale stroke widths, including stereochemical wedges, atom labels, captions and reaction arrows. It captures the joined axial aldehyde stroke and its shorter interior partner. The optional native-reference check compares endpoints from 30 aldehyde strokes.
 
@@ -27,6 +27,8 @@ The crossing control compares ten cut stroke and wedge outlines against the nati
 The custom-abbreviation sheet pairs drawn Cbz and lactoyl groups with their condensed forms. Focused tests check attachment and internal geometry, hidden bond style, and chemical identity after reflection and file reopens.
 
 The linker sheet pairs condensed and expanded carbamates with different connections at each end. Its companion tests also cover three attachments, restoration of the original coordinates, ordered native fields, and partial copies with a vacant position.
+
+The CTfile abbreviation sheet uses an SDF with an N-Boc-L-alanine V2000 record and a dimethyl ether of ethylene glycol V3000 record. Coordinates were generated with RDKit, and the two superatom groups use standard membership and crossing-bond fields. The tests check the two labels, the linker ports, and both record properties. [CTfile Formats](https://www.wincept.eu/toxlab/pdf/ctfile.pdf)
 
 The linked-reaction sheet captures a two-step oxidation with a shared intermediate, linked captions and atom maps. The neutralisation sheet adds two plus signs, four participants and manual atom maps. Format tests check the scheme links, copy/removal behaviour, native group references after ungrouping, and all six schemes and nine steps in a local reference copy.
 
