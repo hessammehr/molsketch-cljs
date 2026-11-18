@@ -104,7 +104,15 @@
           worst (take 5 (sort-by :error > errors))]
       (is (= 36 (count errors)))
       (println "Native label clearances:" (count errors) "bonds; largest endpoint difference" (:error (first worst)) "pt")
-      (is (< (:error (first worst)) 0.27) (str worst))
+      (is (< (:error (first worst)) 0.12) (str worst))
+      (when-not (.-MOLSKETCH_LABELS_CDXML js/process.env)
+        (is (every? #(< (:error %) 0.025) (filter #(#{103 105} (:bond %)) errors))
+            "The two shallow C–Cl strokes clear the narrow letter at their actual stroke width")
+        (let [id 103
+              origin (get-in document [:nodes (second (m/ends (get-in document [:bonds id]))) :pos])
+              endpoint (fn [doc] (peek (::drawing/axis (meta (drawing/bond doc id)))))
+              wide (assoc-in document [:bonds id :style :line-width] 2)]
+          (is (> (v/distance origin (endpoint wide)) (+ 0.15 (v/distance origin (endpoint document)))))))
       (let [automatic (update document :nodes #(into {} (for [[id node] %]
                                                         [id (dissoc node :label-pos :label-box :label-anchor
                                                                     :label-alignment :label-reverse?)])))

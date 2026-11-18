@@ -106,24 +106,43 @@
                 (apply max (for [a (map first box) b (map second box)] (+ (* a x) (* b y)))))]
     (+ (* (first pos) x) (* (second pos) y) (* scale units))))
 
-(defn ink-clearance [glyph [px py] angle margin]
-  (let [ux (js/Math.cos angle) uy (js/Math.sin angle)
-        planes (for [i (range 36)
-                     :let [a (* i (/ js/Math.PI 18)) nx (js/Math.cos a) ny (js/Math.sin a)
-                           slope (+ (* nx ux) (* ny uy))
-                           distance (+ (- (ink-support glyph a) (* nx px) (* ny py)) margin)]]
-                 [slope distance])
-        entering (reduce max 0 (for [[s d] planes :when (< s -1e-9)] (/ d s)))
-        leaving (reduce min js/Infinity (for [[s d] planes :when (> s 1e-9)] (/ d s)))
-        parallel? (some (fn [[s d]] (and (< (abs s) 1e-9) (neg? d))) planes)]
-    (when (and (not parallel?) (<= entering leaving))
-      ;; The projected ink usually gives the desired square-ended gap. At a
-      ;; grazing angle, keep the distant corner within one margin of the ray.
-      (min (+ (- (ink-support glyph angle) (* px ux) (* py uy)) margin)
-           (+ leaving margin)))))
+(defn ink-span [planes axis fixed]
+  (let [[from to]
+        (reduce (fn [[from to :as span] [along across bound]]
+                  (let [[slope offset] (if (= axis :along) [along across] [across along])
+                        remaining (- bound (* offset fixed))]
+                    (cond
+                      (> slope 1e-9) [from (min to (/ remaining slope))]
+                      (< slope -1e-9) [(max from (/ remaining slope)) to]
+                      (< remaining -1e-9) (reduced [js/Infinity js/-Infinity])
+                      :else span)))
+                [js/-Infinity js/Infinity] planes)]
+    (when (<= from to) [from to])))
 
-(defn label-clearance [style entity runs pos origin angle margin]
-  (reduce max 0 (keep #(ink-clearance % origin angle margin) (glyph-ink style entity runs pos))))
+(defn ink-clearance [glyph [px py] angle margin width]
+  (let [ux (js/Math.cos angle) uy (js/Math.sin angle)
+        planes (mapv (fn [i]
+                       (let [a (* i (/ js/Math.PI 18)) nx (js/Math.cos a) ny (js/Math.sin a)]
+                         [(+ (* nx ux) (* ny uy)) (- (* ny ux) (* nx uy))
+                          (- (ink-support glyph a) (* nx px) (* ny py))]))
+                     (range 36))
+        forward (- (ink-support glyph angle) (* px ux) (* py uy))]
+    (if (some? width)
+      (let [half-strip (+ margin (/ width 2))
+            ;; The tiny inward shift accommodates the rounding of sampled font bounds.
+            [low high] (ink-span planes :across (- forward 1e-5))
+            extreme (if (and low high (<= low half-strip) (>= high (- half-strip)))
+                      forward
+                      ;; Otherwise the forwardmost ink inside the strip is on one of its edges.
+                      (reduce max js/-Infinity
+                              (keep #(second (ink-span planes :along %)) [half-strip (- half-strip)])))]
+        (+ extreme margin))
+      ;; Tapers, waves, and several parallel strokes use the common bond axis.
+      (when-let [[_ exit] (ink-span (mapv #(update % 2 + margin) planes) :along 0)]
+        (+ (min forward exit) margin)))))
+
+(defn label-clearance [style entity runs pos origin angle margin width]
+  (reduce max 0 (keep #(ink-clearance % origin angle margin width) (glyph-ink style entity runs pos))))
 
 (defn bounds [style entity runs [x y]]
   (let [layout (layout style runs)]

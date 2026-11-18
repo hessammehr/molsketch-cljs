@@ -123,23 +123,27 @@
   (let [{:keys [runs pos anchor style]} (label-layout document id)]
     (when (seq runs) (rich-text document (assoc (get-in document [:nodes id]) :text-anchor anchor :style style) runs pos))))
 
-(defn clip-label [document id toward]
-  (let [p (get-in document [:nodes id :pos])
-        {:keys [runs pos anchor style]} (label-layout document id)
-        [dx dy :as axis] (v/displacement p toward)
-        length (v/len axis)]
-    (if (or (empty? runs) (zero? length)) p
-        (let [clearance (typography/label-clearance style {:text-anchor anchor} runs pos p
-                                                   (js/Math.atan2 dy dx) (:margin style))]
-          (v/translate p (v/scale axis (/ clearance length)))))))
+(defn clip-label
+  ([document id toward] (clip-label document id toward (:line-width (style document {}))))
+  ([document id toward width]
+   (let [p (get-in document [:nodes id :pos])
+         {:keys [runs pos anchor style]} (label-layout document id)
+         [dx dy :as axis] (v/displacement p toward)
+         length (v/len axis)]
+     (if (or (empty? runs) (zero? length)) p
+         (let [clearance (typography/label-clearance style {:text-anchor anchor} runs pos p
+                                                    (js/Math.atan2 dy dx) (:margin style) width)]
+           (v/translate p (v/scale axis (/ clearance length))))))))
 
-(defn visible-bond-axis [document a b]
-  (let [from (get-in document [:nodes a :pos])
-        to (get-in document [:nodes b :pos])
-        p (clip-label document a to)
-        q (clip-label document b from)]
-    (when (pos? (v/inner-product (v/displacement from to) (v/displacement p q)))
-      [p q])))
+(defn visible-bond-axis
+  ([document a b] (visible-bond-axis document a b (:line-width (style document {}))))
+  ([document a b width]
+   (let [from (get-in document [:nodes a :pos])
+         to (get-in document [:nodes b :pos])
+         p (clip-label document a to width)
+         q (clip-label document b from width)]
+     (when (pos? (v/inner-product (v/displacement from to) (v/displacement p q)))
+       [p q]))))
 
 (defn space-abbreviation [document id]
   (let [{:keys [pos abbreviation cdx-path replace-source-atom?]} (get-in document [:nodes id])
@@ -220,6 +224,13 @@
 
 (defn bond-draw-order [bond] (or (::draw-order bond) (:order bond 1)))
 
+(defn bond-clearance-width [bond style]
+  (when (= 1 (bond-draw-order bond))
+    (case (:display bond :solid)
+      :bold (:bold-width style)
+      (:solid :dash) (:line-width style)
+      nil)))
+
 (defn stroke-display [bond index]
   (let [display (:display bond :solid) order (bond-draw-order bond)]
     (cond (and (= 3 order) (= :bold display)) :solid
@@ -242,11 +253,11 @@
           :when (and ((:nodes bond) end) (not ((:nodes bond) opposite))
                      (#{:solid :bold} (:display bond :solid))
                      (not (centred-double? document bond)))
-          :let [other (first (disj (:nodes bond) end))]
-          :when (visible-bond-axis document end other)
+          :let [other (first (disj (:nodes bond) end))
+                s (style document bond)]
+          :when (visible-bond-axis document end other (bond-clearance-width bond s))
           :let [tip (get-in document [:nodes end :pos])
-                direction (v/normalize (v/displacement tip (get-in document [:nodes other :pos])) 1)
-                s (style document bond)]]
+                direction (v/normalize (v/displacement tip (get-in document [:nodes other :pos])) 1)]]
       [direction
        (/ (if (= :bold (:display bond)) (:bold-width s) (:line-width s)) 2)
        (:color s)])))
@@ -349,7 +360,7 @@
         s (style document b) color (:color s) width (:line-width s)
         order (bond-draw-order b) display (:display b :solid)
         stereo? (#{:wedge :wedge-end :hash :hash-end} display)
-        [p q :as axis] (or (visible-bond-axis document a z) [pa pa])
+        [p q :as axis] (or (visible-bond-axis document a z (bond-clearance-width b s)) [pa pa])
         direction (v/normalize (v/displacement p q) 1)
         [dx dy] direction normal [(- dy) dx]
         shift #(v/translate %1 (v/scale normal %2))
