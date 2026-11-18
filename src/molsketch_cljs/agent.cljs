@@ -165,15 +165,9 @@
                [m/reaction-map-roles (fn [pair]
                                        (require! (and (vector? pair) (= 2 (count pair))) "An atom map needs two atom ids")
                                        (mapv node pair))]]
-        step (into {} (for [[fields resolve] roles field fields] [field (mapv resolve (get step field))]))
-        left (set (mapcat identity (:reactants step)))
-        right (set (mapcat identity (:products step)))]
-    (require! (or (seq left) (seq right)) "A reaction step needs a reactant or product")
-    (require! (empty? (set/intersection left right)) "A molecule cannot be on both sides of one step")
-    (require! (and (seq (:arrows step)) (every? #(= :arrow (get-in document [:objects % :kind])) (:arrows step)))
-              "A reaction step needs at least one arrow")
-    (doseq [role m/reaction-map-roles [a b] (get step role)]
-      (require! (and (left a) (right b)) "Atom maps run from a reactant atom to a product atom"))
+        step (into {} (for [[fields resolve] roles field fields] [field (mapv resolve (get step field))]))]
+    (when-let [error (reactions/step-error document step)]
+      (throw (ex-info error {})))
     step))
 
 (def command-keys
@@ -182,6 +176,7 @@
    "ring" [:at :atom :bond :size :angle :side :alternating :atoms :bonds]
    "set-atom" [:id :properties] "set-bond" [:id :properties]
    "condense" [:id :items :label :atom] "expand" [:items] "caption" [:id :pos :text :style :text-anchor]
+   "plus" [:id :pos :style]
    "arrow" [:id :from :to :control :control2 :bend :arrow-type :style :equilibrium-ratio :shaft-spacing]
    "set-equilibrium" [:id :equilibrium-ratio :shaft-spacing]
    "translate" [:items :delta] "rotate" [:items :center :angle] "scale" [:items :center :factor]
@@ -251,6 +246,10 @@
                                           (some? (:text-anchor command)) (assoc :text-anchor
                                                                          (name (choice (:text-anchor command) #{:start :middle :end} "text anchor")))))
                       (bind-id id :objects object-id)))
+      "plus" (let [object-id (m/next-id document)
+                   object (cond-> (m/plus-mark document (point (:pos command)))
+                            (:style command) (assoc :style (style (:style command))))]
+               (-> context (assoc-in [:document :objects object-id] object) (bind-id id :objects object-id)))
       "arrow" (let [object-id (m/next-id document)
                     {:keys [bend control control2]} command
                     _ (require! (or (nil? control2) (some? control)) "A cubic arrow needs both control points")

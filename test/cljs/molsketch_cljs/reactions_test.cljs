@@ -6,12 +6,11 @@
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.svg :as svg]
+            [molsketch-cljs.reaction-edit :as edit]
+            [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.visual-fixtures :as fixtures]
             ["fs" :as fs]))
-
-(defn step-items [step]
-  (into (set (map #(vector :nodes %) (m/step-atoms step))) (map #(vector :objects %) (m/step-objects step))))
 
 (defn native-steps [tree]
   (filter #(= 0x800e (:tag %)) (source/objects tree)))
@@ -25,8 +24,8 @@
                        xml (cdxml/read (cdxml/write document))
                        binary (chemdraw/read (cdx/read (cdx/write tree)))
                        copied (first (m/append-document xml xml [360 0]))
-                       part (m/selected-document xml (step-items first-step))
-                       relinked (editor/link-reaction (assoc (editor/create (dissoc document :schemes)) :selection (step-items first-step)))
+                       part (m/selected-document xml (edit/step-items first-step))
+                       relinked (editor/link-reaction (assoc (editor/create (dissoc document :schemes)) :selection (edit/step-items first-step)))
                        added (editor/commit relinked (m/sprout (editor/document relinked) (ffirst (:reactants first-step))))
                        without-condition (m/delete-selection xml #{[:objects (get-in first-step [:above 0 :object])]})
                        without-arrow (m/delete-selection xml #{[:objects (first (:arrows first-step))]})
@@ -44,6 +43,86 @@
                    (is (= 1 (count (native-steps (chemdraw/write without-arrow))))))
                  (done)))
         (.catch (fn [error] (is false (str error)) (done))))))
+
+(deftest manual-scheme-roles-and-atom-maps-are-one-edit
+  (let [document (assoc m/blank
+                        :nodes {1 {:pos [10 40]} 2 {:pos [100 40]} 3 {:pos [200 40]} 4 {:pos [172 20] :elem :O}}
+                        :objects {5 {:kind :arrow :from [35 40] :to [75 40]}
+                                  6 {:kind :arrow :from [126 40] :to [166 40]}
+                                  7 {:kind :text :pos [50 28] :text "Heat"}
+                                  8 (m/plus-mark m/blank [185 40])})
+        role (fn [state role] (update state :reaction-edit edit/choose-role role))
+        pick #(editor/pointer-down %1 %2 {})
+        select-arrow (assoc (editor/create document) :selection #{[:objects 5]})
+        initial (editor/begin-reaction select-arrow)
+        invalid (editor/finish-reaction initial true)
+        first-step (-> initial (pick [10 40]) (role :products) (pick [100 40])
+                       (role :above) (pick [55 26]) (role :atom-map) (pick [10 40]) (pick [100 40]))
+        second-step (-> first-step (role :new-step) (pick [146 40]) (pick [100 40])
+                        (role :products) (pick [200 40]) (pick [172 20])
+                        (role :pluses) (pick [185 40]) (role :atom-map) (pick [100 40]))
+        rejected (pick second-step [172 20])
+        mapped (pick rejected [200 40])
+        removed-pair (-> mapped (pick [100 40]) (pick [200 40]))
+        saved (editor/finish-reaction mapped true)
+        changed (editor/document saved)
+        [first second] (first (vals (:schemes changed)))]
+    (is (= "Step 1 · Choose a reactant or product" (get-in invalid [:reaction-edit :error])))
+    (is (empty? (get-in mapped [:history :past])))
+    (is (= document (editor/document mapped) (editor/document (editor/finish-reaction mapped false))))
+    (is (= (:selection select-arrow) (:selection (editor/finish-reaction mapped false))))
+    (is (= "Map atoms of the same element" (get-in rejected [:reaction-edit :error])))
+    (is (= [] (reactions/mapped-pairs (edit/current-step (:reaction-edit removed-pair)))))
+    (is (= [[2]] (:products first) (:reactants second)))
+    (is (= [{:object 7}] (:above first)))
+    (is (= [8] (:pluses second)))
+    (is (= [[2 3]] (:atom-map second) (:manual-map second)))
+    (is (= 1 (count (get-in saved [:history :past]))))
+    (is (= document (editor/document (editor/undo saved))))
+    (is (= changed (editor/document (editor/redo (editor/undo saved)))))
+    (is (= (:schemes changed) (:schemes (cdxml/read (cdxml/write changed)))))))
+
+(deftest native-steps-can-be-combined-and-reordered-with-their-own-properties
+  (let [xml (str "<CDXML><page id='120'>"
+                 "<fragment id='11'><n id='1' p='45 60'/></fragment>"
+                 "<fragment id='12'><n id='2' p='145 60'/></fragment>"
+                 "<fragment id='13'><n id='3' p='245 60'/></fragment>"
+                 "<arrow id='14' Tail3D='75 60 0' Head3D='115 60 0'/>"
+                 "<arrow id='15' Tail3D='175 60 0' Head3D='215 60 0'/>"
+                 "<graphic id='16' GraphicType='Symbol' SymbolType='Plus' BoundingBox='164 56 172 64'/>"
+                 "<scheme id='30'><step id='31' ReactionStepReactants='11' ReactionStepProducts='12' ReactionStepArrows='14'/></scheme>"
+                 "<scheme id='40'><step id='41' ReactionStepReactants='12' ReactionStepProducts='13' ReactionStepArrows='15'"
+                 " ReactionStepPlusses='16' ReactionStepAtomMap='2 3' ReactionStepAtomMapAuto='2 3' extra='source detail'/></scheme>"
+                 "</page></CDXML>")
+        document (cdxml/read xml)
+        state (-> (editor/create document) (assoc :selection #{[:objects 14]}) editor/begin-reaction)
+        joined (-> state
+                   (update :reaction-edit edit/choose-role :new-step)
+                   (editor/pointer-down [195 60] {})
+                   (editor/finish-reaction true)
+                   editor/document)
+        xml-joined (cdxml/read (cdxml/write joined))
+        adopted (-> (editor/create xml-joined) (assoc :selection #{[:objects 15]}) editor/begin-reaction
+                    (update :reaction-edit edit/move-step -1)
+                    (editor/finish-reaction true) editor/document)
+        rendered (cdxml/write adopted)
+        native (chemdraw/read (cdx/read (cdx/write (chemdraw/write adopted))))
+        restored (cdxml/read rendered)
+        scheme (get-in adopted [:schemes 30])]
+    (is (= xml (cdxml/write document)))
+    (is (= {:kind :plus :pos [168 60] :span [8 8]}
+           (select-keys (get-in document [:objects 16]) [:kind :pos :span])))
+    (is (= [31 41] (mapv :id (get-in joined [:schemes 30]))))
+    (is (= [30] (vec (keys (:schemes joined)))))
+    (is (= [41 31] (mapv :id scheme)))
+    (is (= [[2 3]] (:auto-map (first scheme))))
+    (is (= [16] (:pluses (first scheme))))
+    (is (= (:schemes adopted) (:schemes restored) (:schemes native) (:schemes (svg/read (svg/write adopted)))))
+    (is (.includes rendered "extra=\"source detail\""))
+    (let [part (m/selected-document restored (edit/step-items (first scheme)))
+          copied (cdxml/read (cdxml/write (first (m/append-document m/blank part [30 10]))))]
+      (is (= 1 (count (:schemes copied))))
+      (is (= [[198 70]] (mapv :pos (filter #(= :plus (:kind %)) (vals (:objects copied)))))))))
 
 (deftest ungrouping-a-native-participant-reassigns-the-native-reference
   (let [doc (cdxml/read (str "<CDXML><page id='30'><group id='10'><fragment id='11'>"
@@ -64,9 +143,18 @@
     (let [tree (cdx/read (js/Uint8Array. (fs/readFileSync filename)))
           doc (chemdraw/read tree)
           translated (m/transform-selection doc #{} (fn [[x y]] [(+ x 12) (+ y 16)]))
-          revised (chemdraw/write translated)]
+          revised (chemdraw/write translated)
+          [scheme steps] (apply max-key (comp count val) (:schemes doc))
+          last-arrow (first (:arrows (peek steps)))
+          reordered (-> (editor/create doc) (assoc :selection #{[:objects last-arrow]}) editor/begin-reaction
+                        (update :reaction-edit edit/move-step -1) (editor/finish-reaction true) editor/document)
+          reopened (cdxml/read (cdxml/write reordered))]
       (is (= [1 1 1 1 2 3] (sort (map count (vals (:schemes doc))))))
       (is (= tree (chemdraw/write doc)))
       (is (= (mapv :properties (sort-by :id (native-steps tree)))
              (mapv :properties (sort-by :id (native-steps revised)))))
-      (is (= (:schemes doc) (:schemes (chemdraw/read revised)))))))
+      (is (= (:schemes doc) (:schemes (chemdraw/read revised))))
+      (is (= (mapv :id [(first steps) (peek steps) (second steps)])
+             (mapv :id (get-in reopened [:schemes scheme]))))
+      (is (= (set steps) (set (get-in reopened [:schemes scheme]))))
+      (is (= (dissoc (:schemes doc) scheme) (dissoc (:schemes reopened) scheme))))))

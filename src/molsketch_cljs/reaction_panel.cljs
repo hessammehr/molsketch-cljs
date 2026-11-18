@@ -1,0 +1,86 @@
+(ns molsketch-cljs.reaction-panel
+  (:require [molsketch-cljs.arrange :as arrange]
+            [molsketch-cljs.reaction-edit :as edit]
+            [molsketch-cljs.reactions :as reactions]))
+
+(def role-controls
+  [[:reactants "Reactants" "#367d80" "Click a reactant molecule"]
+   [:products "Products" "#21773F" "Click a product molecule"]
+   [:above "Above arrow" "#536876" "Click a caption or molecule above the arrow"]
+   [:below "Below arrow" "#536876" "Click a caption or molecule below the arrow"]
+   [:pluses "Plus signs" "#536876" "Click a plus sign"]
+   [:arrows "Arrows" "#355CAB" "Click an arrow to add or remove it from this step"]
+   [:atom-map "Atom maps" "#784F86" "Click a reactant atom, then its product atom. Repeat a pair to clear it."]])
+
+(def shortcuts
+  (into {} (map-indexed (fn [i [role]] [(str (inc i)) role]) role-controls)))
+
+(defn pressed [value] {:aria-pressed value :class (when value "active")})
+
+(defn panel [{:keys [steps active role error map-start scheme] :as draft} change! finish! fit!]
+  (let [step (edit/current-step draft)
+        prompt (cond
+                 error error
+                 (= role :new-step) "Click an arrow to add a step"
+                 map-start "Click the corresponding product atom"
+                 :else (nth (first (filter #(= role (first %)) role-controls)) 3 nil))]
+    [:section.reaction-panel {:aria-label "Reaction scheme editor"}
+     [:div.reaction-row
+      [:strong "Reaction scheme"]
+      [:div.reaction-steps {:role "group" :aria-label "Steps"}
+       (for [i (range (count steps))]
+         ^{:key i} [:button (merge (pressed (= active i)) {:on-click #(change! edit/choose-step i)})
+                     (str "Step " (inc i))])]
+      [:button (merge (pressed (= role :new-step)) {:on-click #(change! edit/choose-role :new-step)}) "Add step"]
+      (when step
+        [:<>
+         [:button {:disabled (zero? active) :on-click #(change! edit/move-step -1)} "Move earlier"]
+         [:button {:disabled (= active (dec (count steps))) :on-click #(change! edit/move-step 1)} "Move later"]
+         [:button {:on-click #(change! edit/remove-step)} "Remove step"]])
+      [:div.reaction-actions
+       [:button {:on-click fit!} "Fit"]
+       [:button {:on-click #(finish! false)} "Cancel"]
+       [:button {:disabled (and (empty? steps) (nil? scheme)) :on-click #(finish! true)} "Apply scheme"]]]
+     (when step
+       [:div.reaction-row {:role "group" :aria-label "Step roles"}
+        (for [[i [slot label]] (map-indexed vector role-controls)
+              :let [n (count (if (= slot :atom-map) (reactions/mapped-pairs step) (get step slot)))]]
+          ^{:key slot} [:button (merge (pressed (= role slot)) {:title (str label " (" (inc i) ")")
+                                                               :aria-label (str label ", " n)
+                                                               :on-click #(change! edit/choose-role slot)})
+                         label [:span.reaction-count n]])])
+     (when prompt [:p {:role "status"} prompt])]))
+
+(defn role-items [step role]
+  (case role
+    (:reactants :products) (map #(mapv (fn [id] [:nodes id]) %) (get step role))
+    (:above :below) (map (fn [{:keys [atoms object]}]
+                          (if atoms (mapv #(vector :nodes %) atoms) [[:objects object]])) (get step role))
+    (:arrows :pluses) (map #(vector [:objects %]) (get step role))
+    []))
+
+(defn overlay [document {:keys [role map-start] :as draft} zoom]
+  (let [step (edit/current-step draft)
+        pad (/ 5 zoom)
+        point #(get-in document [:nodes % :pos])]
+    [:g {:pointer-events "none" :aria-hidden true :stroke-width (/ 1.4 zoom)}
+     (for [[slot _ color] role-controls
+           [i items] (map-indexed vector (role-items step slot))
+           :let [[left top right bottom] (arrange/bounds document (set items))
+                 selected? (= role slot)]]
+       ^{:key [slot i]}
+       [:rect {:x (- left pad) :y (- top pad) :width (+ (- right left) (* 2 pad))
+               :height (+ (- bottom top) (* 2 pad)) :rx (/ 4 zoom)
+               :stroke color :stroke-dasharray (str (/ 3 zoom) " " (/ 2 zoom))
+               :fill (if selected? color "none") :fill-opacity 0.048 :opacity (if selected? 0.95 0.55)
+               :data-reaction-role (name slot)}])
+     (when (= :atom-map role)
+       [:g {:font-family "sans-serif" :font-size (/ 10 zoom) :text-anchor "middle"}
+        (for [[i pair] (map-indexed vector (reactions/mapped-pairs step))
+              atom pair :let [[x y] (point atom)] :when x]
+          ^{:key [i atom]}
+          [:g {:transform (str "translate(" (+ x (/ 9 zoom)) " " (- y (/ 9 zoom)) ")")}
+           [:circle {:r (/ 7 zoom) :fill "#784F86"}]
+           [:text {:y (/ 3.2 zoom) :fill "white"} (inc i)]])
+        (when-let [[x y] (point map-start)]
+          [:circle {:cx x :cy y :r (/ 7 zoom) :fill "none" :stroke "#784F86"}])])]))

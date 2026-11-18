@@ -306,6 +306,17 @@
                     (swap! result assoc-in [:objects id]
                            (merge common {:kind :text :pos p :runs runs :text (apply str (map :text runs))}
                                   (case (signed-prop object 0x701 0) -1 {:text-anchor "end"} 1 {:text-anchor "middle"} {}))))
+                  0x8007
+                  (when (source/plus-symbol? object)
+                    (let [box (prop object 0x204)
+                          [a b] (when (= 16 (count box))
+                                  (mapv #(cdx/read-point (vec %)) (partition 8 box)))
+                          center (if a (v/scale (v/translate a b) 0.5) p)
+                          span (when a (mapv abs (v/displacement a b)))]
+                      (when center
+                        (swap! result assoc-in [:objects id]
+                               (cond-> (merge common (m/plus-mark @result center))
+                                 (and span (every? pos? span)) (assoc :span span))))))
                   (0x8021 0x8027)
                   (let [arrow (read-arrow object (:style @result))]
                     (when (and (:from arrow) (:to arrow))
@@ -526,6 +537,12 @@
                                    0x700 (styled-string document resources object runs)
                                    0x708 [0]}
                             box (assoc 0x204 (vec (mapcat cdx/point box))))})
+    :plus (let [{:keys [line-width color]} (drawing/style document object)]
+            {:tag 0x8007 :id id :children []
+             :properties {0xa00 [7 0] 0xa07 [8 0]
+                          0x204 (vec (mapcat cdx/point (drawing/plus-corners object)))
+                          0x807 (cdx/coordinate line-width)
+                          0x301 (cdx/bytes (color-id resources color) 2)}})
     :arrow (let [curved? (or (:control object) (:beziers object))
                  points (when curved? (vec (concat [(:from object)]
                                                    (mapcat #(take 3 %) (arrows/path object))
@@ -793,11 +810,12 @@
                                                (assoc (case kind
                                                  :nodes (patch-node document resources id original before after)
                                                  :bonds (patch-bond resources id original before after)
-                                                 :objects (if (= :text (:kind after))
-                                                            (cond-> (move-text original (mapv - (:pos after) (:pos before)))
+                                                 :objects (case (:kind after)
+                                                            :text (cond-> (move-text original (mapv - (:pos after) (:pos before)))
                                                               (not= (select-keys after caption-keys) (select-keys before caption-keys))
                                                               (update :properties merge (dissoc (:properties (object-tree document resources id after)) 0x708)))
-                                                            (patch-arrow document resources id original after))) :id id))))
+                                                            :plus (update original :properties merge (:properties (object-tree document resources id after)))
+                                                            :arrow (patch-arrow document resources id original after))) :id id))))
                               (assoc-in tree path nil)) tree)) tree (kind baseline)))
               tree [:nodes :bonds :objects])
         tree (reduce (fn [tree kind]

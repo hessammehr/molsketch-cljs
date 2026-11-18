@@ -376,11 +376,18 @@
                              (assoc :stroke-dasharray (str width " " (* width 2))))) {:key i}))) offsets)))]
       {::axis axis})))
 
+(defn plus-corners [{:keys [pos span]}]
+  (let [half (v/scale span 0.5)] [(v/displacement half pos) (v/translate pos half)]))
+
 (defn object [document id]
   (let [{:keys [kind pos runs text] :as obj} (get-in document [:objects id])
         s (style document obj)]
     (case kind
       :text (rich-text document obj (or runs [{:text text}]) pos)
+      :plus (let [[[l t] [r b]] (plus-corners obj)
+                  [x y] pos
+                  paint {:stroke (:color s) :stroke-width (:line-width s)}]
+              [:g (line [l y] [r y] paint) (line [x t] [x b] paint)])
       :arrow (arrows/render obj s)
       nil)))
 
@@ -467,10 +474,12 @@
 (defn bounds [document]
   (let [ps (concat (mapcat (fn [[id n]] (if (seq (atom-runs document id))
                                          (:box (label-layout document id)) [(:pos n)])) (:nodes document))
-                   (mapcat (fn [[_ o]] (if (= :text (:kind o))
-                                         (or (typography/bounds (style document o) o (or (:runs o) [{:text (:text o)}]) (:pos o))
-                                             [(:pos o)])
-                                         (arrows/bounds-points o (style document o)))) (:objects document)))]
+                   (mapcat (fn [[_ o]] (case (:kind o)
+                                         :text (or (typography/bounds (style document o) o (or (:runs o) [{:text (:text o)}]) (:pos o))
+                                                   [(:pos o)])
+                                         :plus (plus-corners o)
+                                         :arrow (arrows/bounds-points o (style document o))
+                                         [])) (:objects document)))]
     (if (seq ps)
       (let [xs (map first ps) ys (map second ps)] [(apply min xs) (apply min ys) (apply max xs) (apply max ys)])
       [0 0 100 100])))

@@ -14,7 +14,7 @@
           {} (for [kind [:nodes :bonds :objects] [id entity] (kind document)] [[kind id] (:cdx-path entity)])))
 
 (defn visible-items [object present]
-  (let [kind (case (:tag object) 0x8004 :nodes 0x8005 :bonds (0x8006 0x8008 0x8021 0x8027) :objects nil)
+  (let [kind (source/visible-kind object)
         item [kind (:id object)]]
     (if kind (when (present item) [item])
       (mapcat #(visible-items % present) (:children object)))))

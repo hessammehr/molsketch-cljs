@@ -9,6 +9,8 @@
             [molsketch-cljs.agent-panel :as agent-panel]
             [molsketch-cljs.groups :as groups]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.reaction-edit :as reaction-edit]
+            [molsketch-cljs.reaction-panel :as reaction-panel]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.events :as events]
             [molsketch-cljs.drawing :as drawing]
@@ -195,7 +197,9 @@
   (let [{:keys [position value]} (:text-edit @app-state)]
     (when-not (str/blank? value)
       (swap! app-state editor/commit (assoc-in (current) [:objects (m/next-id (current))]
-                                             {:kind :text :pos position :text value})))
+                                             (if (= "+" (str/trim value))
+                                               (m/plus-mark (current) position)
+                                               {:kind :text :pos position :text value}))))
     (swap! app-state dissoc :text-edit)))
 
 (defn edit-atom! []
@@ -217,6 +221,29 @@
       (swap! app-state editor/hover-template (:template-point state)
              {:alt (.-altKey event) :shift (.-shiftKey event)}))))
 
+(defn begin-reaction! []
+  (swap! app-state editor/begin-reaction)
+  (some-> @svg-element .focus))
+
+(defn finish-reaction! [apply?]
+  (swap! app-state editor/finish-reaction apply?)
+  (when-not (:reaction-edit @app-state) (some-> @svg-element .focus)))
+
+(defn reaction-key [event state key lower command]
+  (let [draft (:reaction-edit state)
+        button? (= "BUTTON" (.-tagName (.-target event)))
+        role (reaction-panel/shortcuts key)]
+    (cond
+      (= key "Escape") (do (finish-reaction! false) true)
+      (and command (= "z" lower)) (do (swap! app-state (if (.-shiftKey event) editor/redo editor/undo)) true)
+      command false
+      (and (= key "Enter") (not button?)) (do (finish-reaction! true) true)
+      (and (= key " ") (not button?)) (do (swap! app-state assoc :space true) true)
+      (= lower "f") (do (fit!) true)
+      (and role (reaction-edit/current-step draft))
+      (do (swap! app-state update :reaction-edit reaction-edit/choose-role role) true)
+      :else false)))
+
 (defn key-down! [event]
   (update-placement-modifiers! event)
   (when-not (or (editing-text? event) (:template-panel @app-state) (:condense-edit @app-state)
@@ -225,6 +252,7 @@
           state @app-state selection (editor/active-selection state)
           handled?
           (cond
+            (:reaction-edit state) (reaction-key event state key lower command)
             (= key "Escape")
             (do (swap! app-state (if (= :template (:tool state)) editor/disarm-template
                                      #(-> % editor/cancel (assoc :selection #{} :hover nil :tool :select)))) true)
@@ -268,6 +296,7 @@
             (= lower "l") (do (clean!) true)
             (= lower "m") (do (depict-aromatic! :toggle) true)
             (and (= lower "r") (.-shiftKey event)) (do (swap! app-state editor/link-reaction) true)
+            (= lower "r") (do (begin-reaction!) true)
             (= key "[") (do (rotate! 15) true)
             (= key "]") (do (rotate! -15) true)
             (= lower "x") (do (swap! app-state editor/arrange-selection :reflect :x) true)
@@ -305,7 +334,7 @@
                           (when (and a b) (drawing/line (get-in document [:nodes a :pos]) (get-in document [:nodes b :pos])
                                                       {:stroke-width 3 :opacity 0.3})))
                  :objects (let [object (get-in document [:objects id])]
-                            (when (= :text (:kind object))
+                            (when (#{:text :plus} (:kind object))
                               [:circle {:cx (first (:pos object)) :cy (second (:pos object)) :r 5}])) nil)]
          :when shape]
      (with-meta shape {:key (str (name kind) id)}))
@@ -478,7 +507,9 @@
         (str "Save " (str/upper-case (name (:export-format state :svg))))]
        [:button {:on-click #(save! :native)} "Save drawing"]
        [:button {:on-click #(template-panel/open! app-state) :title "Drawing templates (Shift-T)"} "Templates…"]]]
-     [:div.toolbar {:role "toolbar" :aria-label "Drawing tools"}
+     (if-let [draft (:reaction-edit state)]
+       [reaction-panel/panel draft (fn [f & args] (apply swap! app-state update :reaction-edit f args)) finish-reaction! fit!]
+       [:div.toolbar {:role "toolbar" :aria-label "Drawing tools"}
       [tool-button :select "Select" "V"] [tool-button :lasso "Lasso" "U"] [tool-button :bond "Bond" "B"]
       [tool-button :chain "Chain" "J"]
       [tool-button :ring "Ring" "6"] [tool-button :arrow "Arrow" "A"]
@@ -525,6 +556,7 @@
                 :title "Insert SMILES or chemical text (⌘/Ctrl-K)"} "Insert…"]
       (when (some (fn [[kind id]] (and (= kind :objects) (= :arrow (get-in document [:objects id :kind])))) (:selection state))
         [:button {:on-click #(swap! app-state editor/link-reaction) :title "Link selected reaction artwork (Shift-R)"} "Link reaction"])
+      [:button {:on-click begin-reaction! :title "Edit reaction schemes (R)"} "Reaction…"]
       [:button {:on-click #(agent-panel/open! app-state) :title "Drawing commands (⌘/Ctrl-Shift-K)"} "Commands…"]
       (when (editor/import-placement? state)
         [:button {:aria-pressed (boolean (get-in state [:template :matched?]))
@@ -532,10 +564,11 @@
                   :title "Match bond dimensions and typography to this drawing (Shift-M)"
                   :on-click #(do (swap! app-state editor/toggle-import-style) (some-> @svg-element .focus))}
          "Match drawing style"])
-      [:span.zoom (str (js/Math.round (* zoom 100)) "%")]]
+      [:span.zoom (str (js/Math.round (* zoom 100)) "%")]])
      [:div.canvas-wrap
       [:svg.canvas {:ref attach-canvas! :role "application" :aria-label "Chemical structure editor"
-                    :class (when (= :lasso (:tool state)) "lasso")
+                    :class (cond (:reaction-edit state) "reaction-pick"
+                                 (= :lasso (:tool state)) "lasso")
                     :style (when (or (:atom-edit state) (:equilibrium-edit state)) {:pointer-events "none"})
                     :tab-index 0 :viewBox (str x " " y " " (/ width zoom) " " (/ height zoom))
                     :on-context-menu #(.preventDefault %)
@@ -553,7 +586,7 @@
                     :on-pointer-up #(when (:gesture @app-state) (swap! app-state editor/pointer-up (point %) (modifiers %)))
                     :on-pointer-cancel #(swap! app-state editor/cancel)
                     :on-double-click #(let [target (editor/target @app-state (point %))]
-                                        (when (= :nodes (first target))
+                                        (when (and (not (:reaction-edit @app-state)) (= :nodes (first target)))
                                           (let [document (current)
                                                 atoms (map (fn [id] [:nodes id]) (m/component document (second target)))
                                                 component (m/expand-selection document (set atoms))]
@@ -576,7 +609,9 @@
             (let [{:keys [fragment angle]} (:template state)]
               [:g {:opacity 0.45 :pointer-events "none"}
                (drawing/structure (templates/positioned fragment (:template-point state) angle))]))
-          [overlay document (cond-> state (:target preview) (assoc :hover (:target preview)))]])]
+          (if-let [draft (:reaction-edit state)]
+            [reaction-panel/overlay document draft zoom]
+            [overlay document (cond-> state (:target preview) (assoc :hover (:target preview)))])])]
       (when (:atom-edit state) [atom-editor])
       (when-let [edit (:equilibrium-edit state)] [equilibrium-editor edit])
       (when (:agent-edit state) [agent-panel/panel app-state])

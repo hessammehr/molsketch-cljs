@@ -76,3 +76,12 @@ footer { display: flex; justify-content: space-between; gap: 20px; padding: 10px
 .template-save input { font: inherit; font-size: 12px; min-width: 0; flex: 1; padding: 7px 9px; border: 1px solid #d5ded9; border-radius: 5px; }
 .template-message { margin-top: 8px; font-size: 12px; color: #536876; }
 @media (max-width: 490px) { .template-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+.reaction-panel { padding: 8px 24px 12px; border-bottom: 1px solid #dce2de; }
+.reaction-row, .reaction-steps, .reaction-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.reaction-row + .reaction-row { margin-top: 8px; }
+.reaction-row strong { font-size: 13px; margin-right: 6px; }
+.reaction-actions { margin-left: auto; }
+.reaction-count { margin-left: 6px; opacity: .74; font-variant-numeric: tabular-nums; }
+.reaction-panel p { margin: 7px 0 0; font-size: 12px; color: #52605c; }
+.canvas.reaction-pick { cursor: crosshair; }

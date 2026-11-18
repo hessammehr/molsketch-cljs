@@ -20,7 +20,7 @@ The custom-abbreviation sheet pairs drawn Cbz and lactoyl groups with their cond
 
 The linker sheet pairs condensed and expanded carbamates with different connections at each end. Its companion tests also cover three attachments, restoration of the original coordinates, ordered native fields, and partial copies with a vacant position.
 
-The linked-reaction sheet captures a two-step oxidation with a shared intermediate, linked captions and atom maps. Format tests check the scheme links, copy/removal behaviour, native group references after ungrouping, and all six schemes and nine steps in a local reference copy.
+The linked-reaction sheet captures a two-step oxidation with a shared intermediate, linked captions and atom maps. The neutralisation sheet adds two plus signs, four participants and manual atom maps. Format tests check the scheme links, copy/removal behaviour, native group references after ungrouping, and all six schemes and nine steps in a local reference copy.
 
 The fused-template sheet checks an upright three-ring framework and a fused pair of chairs. The accompanying source tests cover single connection tables for native imports, retained bond styles and stereochemistry when a template needs reflection.
 

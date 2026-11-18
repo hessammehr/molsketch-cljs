@@ -40,6 +40,19 @@
                   (update :children #(mapv visit %))))]
       (visit tree))))
 
+(defn plus-symbol? [{:keys [tag properties]}]
+  (and (= tag 0x8007) (not (contains? properties 0x13))
+       (= 7 (cdx/integer (get properties 0xa00 [0]) false))
+       (= 8 (cdx/integer (get properties 0xa07 [0]) false))))
+
+(defn visible-kind [object]
+  (case (:tag object)
+    0x8004 :nodes
+    0x8005 :bonds
+    (0x8006 0x8008 0x8021 0x8027) :objects
+    0x8007 (when (plus-symbol? object) :objects)
+    nil))
+
 (defn restrict-tree
   "Select visible source paths and their owned subtrees. Retain complete source
   contexts and referenced metadata; discard incomplete reaction steps."
@@ -48,8 +61,7 @@
                                       :when (:cdx-path entity)] [(:cdx-path entity) [kind id]]))
         original-items (set (vals original-paths))
         paths (letfn [(visit [paths object path]
-                       (let [kind (case (:tag object) 0x8004 :nodes 0x8005 :bonds
-                                        (0x8006 0x8008 0x8021 0x8027) :objects nil)
+                       (let [kind (visible-kind object)
                              item [kind (:id object)]
                              paths (if (and (present item) (not (original-items item))) (assoc paths path item) paths)]
                          (reduce (fn [paths [i child]] (visit paths child (conj path :children i))) paths

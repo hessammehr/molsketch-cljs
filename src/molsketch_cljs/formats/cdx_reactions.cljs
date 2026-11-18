@@ -74,6 +74,7 @@
     (if-not (or (seq schemes) (seq old-schemes)) (arrange tree)
       (let [originals (into {} (keep #(when (and (= 0x800d (:tag %)) (contains? old-schemes (:id %))) [(:id %) %]))
                             (source/objects tree))
+            templates (into {} (map (juxt :id identity)) (mapcat :children (vals originals)))
             without-schemes (fn without-schemes [object]
                               (update object :children #(into [] (comp (remove (fn [child] (originals (:id child))))
                                                                             (map without-schemes)) %)))
@@ -81,8 +82,11 @@
             index (project arranged document)
             output (for [[id steps] (sort-by key schemes)
                          :let [original (originals id)
-                               templates (into {} (map (juxt :id identity)) (:children original))
-                               children (mapv #(step-tree index % (templates (:id %))) steps)
+                               slots (vec (sort (keep :xml-index (:children original))))
+                               children (mapv (fn [i step]
+                                                (let [child (dissoc (step-tree index step (templates (:id step))) :xml-index)]
+                                                  (if-let [slot (get slots i)] (assoc child :xml-index slot) child)))
+                                              (range) steps)
                                pages (set (map (:pages index) (mapcat source/references children)))]]
                      (do
                        (when-not (and (= 1 (count pages)) (some? (first pages)))

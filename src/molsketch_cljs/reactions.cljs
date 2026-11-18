@@ -1,5 +1,6 @@
 (ns molsketch-cljs.reactions
-  (:require [molsketch-cljs.model :as m]
+  (:require [clojure.set :as set]
+            [molsketch-cljs.model :as m]
             [molsketch-cljs.util :as v]))
 
 (defn molecule [document id] (vec (sort (m/component document id))))
@@ -7,6 +8,9 @@
 (def roles
   (concat m/reaction-molecule-roles m/reaction-object-roles
           m/reaction-condition-roles m/reaction-map-roles))
+
+(defn plus-sign? [{:keys [kind text]}]
+  (or (= :plus kind) (and (= :text kind) (= "+" text))))
 
 (defn normalize-step [step] (merge (zipmap roles (repeat [])) step))
 
@@ -16,8 +20,50 @@
         previous (into {} (map (juxt :arrows :id)) (get-in document [:schemes id]))
         fresh-id (atom (if id (dec next-id) next-id))]
     [(assoc-in document [:schemes scheme-id]
-               (mapv #(assoc (normalize-step %) :id (or (previous (:arrows %)) (swap! fresh-id inc))) steps))
+               (mapv #(assoc (normalize-step %) :id (or (:id %) (previous (:arrows %)) (swap! fresh-id inc))) steps))
      scheme-id]))
+
+(defn atom-roles [step]
+  (mapv #(set (mapcat identity (get step %))) m/reaction-molecule-roles))
+
+(defn valid-pair? [[left right] [a b]] (and (left a) (right b)))
+
+(defn step-error [document step]
+  (let [[left right :as atoms] (atom-roles step)]
+    (cond
+      (not (and (seq (:arrows step)) (every? #(= :arrow (get-in document [:objects % :kind])) (:arrows step))))
+      "Choose a reaction arrow"
+      (not (or (seq left) (seq right))) "Choose a reactant or product"
+      (seq (set/intersection left right)) "A molecule can only be on one side of a step"
+      (not (every? #(valid-pair? atoms %) (mapcat step m/reaction-map-roles)))
+      "Map each reactant atom to a product atom")))
+
+(defn mapped-pairs [step]
+  (into [] (comp (mapcat step) (distinct)) m/reaction-map-roles))
+
+(defn update-maps [step f]
+  (reduce #(update %1 %2 f) step m/reaction-map-roles))
+
+(defn manual-pair [step [a b :as pair]]
+  (let [present? (some #{pair} (mapped-pairs step))
+        clear #(filterv (fn [[from to]] (if present? (not= [from to] pair) (and (not= a from) (not= b to)))) %)
+        step (update-maps step clear)]
+    (cond-> step
+      (not present?) (-> (update :atom-map conj pair) (update :manual-map conj pair)))))
+
+(defn apply-draft [document scheme steps]
+  (if (seq steps)
+    (let [[document id] (save-scheme document scheme steps)
+          moved (set (keep :id steps))]
+      (update document :schemes
+              (fn [schemes]
+                (into {} (keep (fn [[scheme entries]]
+                                 (when-let [entries (seq (if (= scheme id) entries (remove (comp moved :id) entries)))]
+                                   [scheme (vec entries)]))) schemes))))
+    (if (contains? (:schemes document) scheme)
+      (let [schemes (dissoc (:schemes document) scheme)]
+        (if (seq schemes) (assoc document :schemes schemes) (dissoc document :schemes)))
+      document)))
 
 (defn selection-step [document selection]
   (let [selection (m/expand-selection document selection)
@@ -48,8 +94,8 @@
       (when-not (and (seq (:reactants step)) (seq (:products step)))
         (throw (ex-info "Select a molecule past each end of the reaction arrow" {})))
       (reduce (fn [step id]
-                (let [{:keys [pos text]} (get-in document [:objects id])]
-                  (cond (= "+" text) (update step :pluses conj id)
+                (let [{:keys [pos] :as object} (get-in document [:objects id])]
+                  (cond (plus-sign? object) (update step :pluses conj id)
                         (and pos (<= 0 (along pos) 1)) (update step (side pos) conj {:object id})
                         :else step)))
               step (remove (set arrows) object-ids)))))

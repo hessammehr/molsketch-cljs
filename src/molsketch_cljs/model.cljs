@@ -262,6 +262,10 @@
       (cond-> (dissoc node :label-pos :label-box)
         (:abbreviation node) (assoc :replace-source-atom? true)))))
 
+(defn plus-mark [document position]
+  (let [span (* 0.49 (get-in document [:style :bond-length]))]
+    {:kind :plus :pos position :span [span span]}))
+
 (defn transform-object [object f]
   (let [result (reduce (fn [o k] (if (get o k) (update o k f) o)) object
                        [:pos :from :to :control :control2])
@@ -269,6 +273,7 @@
         origin (f [0 0]) [ax ay] (v/displacement origin (f [1 0]))
         [bx by] (v/displacement origin (f [0 1]))]
     (cond-> result
+      (:span object) (update :span #(mapv * % [(v/len [ax ay]) (v/len [bx by])]))
       (:beziers object) (update :beziers #(mapv (fn [segment] (mapv f segment)) %))
       (:arc object) (update :arc (fn [arc]
                                   (cond-> (reduce #(update %1 %2 f) arc [:center :major :minor])

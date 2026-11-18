@@ -10,6 +10,7 @@
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.history :as h]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.reaction-edit :as reaction-edit]
             [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.selection :as selection]
             [molsketch-cljs.templates :as templates]
@@ -33,7 +34,7 @@
   (let [document (if (identical? (:bonds document) (get-in state [:history :present :bonds])) document
                     (-> document m/synchronize-groups m/reconcile-schemes))
         items (m/all-items document)]
-    (-> state (update :history h/commit document) (dissoc :gesture :atom-edit :equilibrium-edit :import-request)
+    (-> state (update :history h/commit document) (dissoc :gesture :atom-edit :equilibrium-edit :reaction-edit :import-request)
         (update :selection #(m/expand-selection document (set/intersection % items)))
         (update :hover #(when (items %) %)))))
 
@@ -48,8 +49,28 @@
     (:import-request state) (assoc :message "Import cancelled")
     (#{:duplicate :chain :ring :template} (get-in state [:gesture :mode])) (assoc :selection (get-in state [:gesture :before-selection]))))
 
+(defn begin-reaction [state]
+  (let [state (cancel state)]
+    (assoc state :reaction-edit (reaction-edit/start (document state) (:selection state))
+           :tool :select :hover nil)))
+
+(defn finish-reaction [state apply?]
+  (let [{:keys [base scheme steps] :as draft} (:reaction-edit state)]
+    (cond
+      (not draft) state
+      (not apply?) (-> state (dissoc :reaction-edit) (assoc :hover nil :message "Scheme edit cancelled"))
+      (not= base (get-in state [:history :present]))
+      (-> state (dissoc :reaction-edit) (assoc :message "The drawing changed. Open the scheme again."))
+      :else
+      (if-let [error (reaction-edit/validation-error draft)]
+        (assoc-in state [:reaction-edit :error] error)
+        (let [document (reactions/apply-draft base scheme steps)]
+          (-> state (commit document)
+              (assoc :selection (into #{} (mapcat reaction-edit/step-items) steps) :hover nil
+                     :message (if (seq steps) "Reaction scheme saved" "Reaction scheme removed"))))))))
+
 (defn arm-template [state template]
-  (-> state cancel (dissoc :template-point)
+  (-> state cancel (dissoc :template-point :reaction-edit)
       (assoc :template (assoc template :angle 0) :tool :template :hover nil
              :message "Drop on an atom to attach · drop on a bond to fuse · Alt places freely")))
 
@@ -137,7 +158,7 @@
                      (for [[id node] (:nodes document) :when (< (v/distance point (:pos node)) radius)] [:nodes id])))
       (first (for [[id object] (:objects document)
                    :when (case (:kind object)
-                           :text (let [[l t r b] (selection/object-box document id)]
+                           (:text :plus) (let [[l t r b] (selection/object-box document id)]
                                    (selection/inside-box? [(- l radius) (- t radius) (+ r radius) (+ b radius)] point))
                            :arrow (< (arrows/distance object (merge (:style document) (:style object)) point) radius)
                            false)] [:objects id]))
@@ -200,7 +221,7 @@
 
 (declare pointer-move)
 
-(defn pointer-down [state point modifiers]
+(defn begin-gesture [state point modifiers]
   (let [doc (document state) handle (handle-at state point)
         target (if handle [:objects (first handle)] (target state point))
         target-items (if target (m/expand-selection doc #{target}) #{})
@@ -225,6 +246,11 @@
                                          :view (:view state) :modifiers modifiers :handle handle}
                                   (= mode :duplicate) (assoc :preview working)))]
       (if (#{:ring :template} mode) (pointer-move (dissoc state :template-preview) point modifiers) state))))
+
+(defn pointer-down [state point modifiers]
+  (if (and (:reaction-edit state) (not (:pan modifiers)))
+    (update state :reaction-edit reaction-edit/pick (target state point))
+    (begin-gesture state point modifiers)))
 
 (defn movement [start end modifiers]
   (let [[dx dy :as delta] (v/displacement start end)]
@@ -428,7 +454,7 @@
 
 (defn history-step [state step]
   (-> (if (import-placement? state) (disarm-template state) (cancel state))
-      (update :history step) (assoc :selection #{} :hover nil)))
+      (dissoc :reaction-edit) (update :history step) (assoc :selection #{} :hover nil)))
 
 (defn undo [state] (history-step state h/undo))
 (defn redo [state] (history-step state h/redo))
