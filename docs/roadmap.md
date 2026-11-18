@@ -32,7 +32,7 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [x] Local RDKit geometry cleanup with atom-id and stereochemical identity checks.
 - [x] Align nearly vertical opposite sides of generated six-membered rings through a rigid component rotation. Verify caffeine through SMILES generation and Clean, and retain six reviewed render updates.
 - [ ] Broader bridged-ring and template coverage.
-- [x] Reusable chair and norbornane templates sized and styled for the current drawing. Place and rotate them on the canvas or use the same catalogue in agent plans. Save selected artwork in a browser-local template library.
+- [x] Reusable chair, norbornane and decalin templates sized and styled for the current drawing. Place and rotate them on the canvas or use the same catalogue in agent plans. Save selected artwork in a browser-local template library.
 - [x] Drag-grown zigzag chains with 30° axis snapping, free direction, phase flipping, automatic 120° attachment, nearby endpoint reuse, cancellation and one-step undo; shared headless/live command with endpoint aliases and a permanent render case.
 - [x] Previewed regular rings (3–12), explicit spiro/fused attachment, dragged orientation/side, automatic outward placement, valid alternating patterns, and shared atom/bond aliases for agent construction. Verify native chemistry from the actual browser-created naphthalene/pyrrole export and retain its independent render.
 - [ ] Lasso, duplication, grouping, alignment, reflection, scaling, and complete modifier/gesture previews.
@@ -42,7 +42,8 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [ ] Broader transform handles and native arrangement and gesture comparisons.
 - [x] Reassign native reaction references when ungrouping a referenced participant. Verify fragment IDs, scheme contents and group removal in CDXML.
 - [x] Drop/paste chemical text and multiple files at the pointer, with SDF record metadata and undo.
-- [ ] Richer fragment drag/drop and style matching when inserting into an existing drawing.
+- [x] Attach catalog and saved templates by dropping them onto an atom. Choose the attachment point in the thumbnail, preview and rotate the new bond, and commit one undoable edit. Internal artwork keeps its geometry and style.
+- [ ] Fuse reusable motifs across an existing bond and extend fragment drag/drop and style matching for imported drawings.
 - [ ] Retain source-specific ChemDraw subtrees, schemes, queries and enhanced-stereo metadata through fragment copy/paste and insertion.
 - [x] Retain owned abbreviation subgraphs, known object references, stereo groups, and source style/resources through selection and repeated insertion; preserve native automatic bond-position flags.
 - [x] Verify full-reference insertion in ChemDraw: all 573 raw atoms, 557 bonds, 56 fragments, six schemes and nine steps survive the native save.

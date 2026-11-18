@@ -10,6 +10,7 @@
             [molsketch-cljs.groups :as groups]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.editor :as editor]
+            [molsketch-cljs.events :as events]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.util :as v]
             [molsketch-cljs.formats.svg :as svg]
@@ -60,10 +61,7 @@
     (swap! app-state assoc :size size :view (editor/fitted-view (drawing/bounds (current)) size))))
 
 (defn point [event]
-  (let [svg @svg-element p (.createSVGPoint svg)]
-    (set! (.-x p) (.-clientX event))
-    (set! (.-y p) (.-clientY event))
-    (let [p (.matrixTransform p (.inverse (.getScreenCTM svg)))] [(.-x p) (.-y p)])))
+  (events/svg-point @svg-element event))
 
 (defn modifiers [event]
   {:shift (.-shiftKey event) :alt (.-altKey event) :client [(.-clientX event) (.-clientY event)]
@@ -201,7 +199,7 @@
 
 (defn rotate! [angle]
   (if (= :template (:tool @app-state))
-    (swap! app-state update-in [:template :angle] + angle)
+    (swap! app-state editor/rotate-template angle)
     (swap! app-state editor/commit (arrange/rotate (current) (:selection @app-state) angle nil))))
 
 (defn key-down! [event]
@@ -494,7 +492,7 @@
                                             (swap! app-state editor/pointer-down (point %) (modifiers %))))
                     :on-pointer-move #(swap! app-state editor/pointer-move (point %) (modifiers %))
                     :on-pointer-leave #(when-not (:gesture @app-state)
-                                         (swap! app-state (fn [state] (-> state (assoc :hover nil) (dissoc :template-point)))))
+                                         (swap! app-state (fn [state] (-> state (assoc :hover nil) (dissoc :template-point :template-preview)))))
                     :on-pointer-up #(when (:gesture @app-state) (swap! app-state editor/pointer-up (point %) (modifiers %)))
                     :on-pointer-cancel #(swap! app-state editor/cancel)
                     :on-double-click #(let [target (editor/target @app-state (point %))]
@@ -514,12 +512,14 @@
                                                  :y (+ (second p) (* (- y (second p)) ratio))))))
                     :on-drag-over #(.preventDefault %)
                     :on-drop drop!}
-       (drawing/structure document)
-       (when (and (= :template (:tool state)) (:template-point state) (nil? (:gesture state)))
-         (let [{:keys [fragment angle]} (:template state)]
-           [:g {:opacity 0.45 :pointer-events "none"}
-            (drawing/structure (templates/positioned fragment (:template-point state) angle))]))
-       [overlay document state]]
+       (let [preview (when (= :template (:tool state)) (:template-preview state))]
+         [:<>
+          (drawing/structure (or (:document preview) document))
+          (when (and (= :template (:tool state)) (:template-point state) (nil? (:gesture state)) (nil? preview))
+            (let [{:keys [fragment angle]} (:template state)]
+              [:g {:opacity 0.45 :pointer-events "none"}
+               (drawing/structure (templates/positioned fragment (:template-point state) angle))]))
+          [overlay document (cond-> state (:atom preview) (assoc :hover [:nodes (:atom preview)]))]])]
       (when (:atom-edit state) [atom-editor])
       (when (:agent-edit state) [agent-panel/panel app-state])
       (when (:text-edit state)
@@ -544,7 +544,9 @@
                      :on-key-down #(when (= "Escape" (.-key %)) (swap! app-state dissoc :structure-input))}]
          [:div [:button {:type "button" :on-click #(swap! app-state dissoc :structure-input)} "Cancel"]
           [:button {:type "submit" :disabled (str/blank? value)} "Insert"]]]])
-     [:footer [:span {:role "status"} (:message state)]
+     [:footer [:span {:role "status"} (or (when (= :template (:tool state))
+                                                (get-in state [:template-preview :error]))
+                                              (:message state))]
       [:span (str (count (:nodes document)) (if (= 1 (count (:nodes document))) " atom · " " atoms · ")
                   (count (:bonds document)) (if (= 1 (count (:bonds document))) " bond" " bonds")
                   (when (seq (:objects document)) (str " · " (count (:objects document))

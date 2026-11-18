@@ -413,7 +413,7 @@
                             :ends (mapv #(ids [:nodes %]) (ends entity)))))))
 
 (defn append-document
-  "Copy a drawing at an offset. Retain source material for the format codec to merge."
+  "Copy a drawing at an offset. Return the drawing, new selection and item ID map."
   [document fragment offset]
   (let [start (next-id document)
         entities (for [kind [:nodes :bonds :objects :groups] [id value] (sort-by key (kind fragment))] [kind id value])
@@ -448,4 +448,5 @@
                         (cond-> warning (:items warning)
                           (update :items #(set (keep (fn [[kind id]] (when-let [new-id (ids [kind id])] [kind new-id])) %)))))
                       (:warnings fragment))))
-     (into #{} (keep (fn [[[kind _] id]] (when (#{:nodes :bonds :objects} kind) [kind id]))) ids)]))
+     (into #{} (keep (fn [[[kind _] id]] (when (#{:nodes :bonds :objects} kind) [kind id]))) ids)
+     ids]))

@@ -43,19 +43,30 @@
     (catch :default error (assoc state :message (.-message error)))))
 
 (defn cancel [state]
-  (cond-> (dissoc state :gesture :atom-edit)
+  (cond-> (dissoc state :gesture :atom-edit :template-preview)
     (#{:duplicate :chain :ring :template} (get-in state [:gesture :mode])) (assoc :selection (get-in state [:gesture :before-selection]))))
 
 (defn arm-template [state template]
   (-> state cancel (dissoc :template-point)
       (assoc :template (assoc template :angle 0) :tool :template :hover nil
-             :message "Click to place · drag to rotate · Alt frees the angle")))
+             :message "Click to place · drop on an atom to attach · Alt frees placement")))
+
+(defn template-placement [document {:keys [fragment anchor angle]} position atom direction]
+  (if atom
+    (templates/attach document fragment atom {:anchor anchor :angle direction :turn (if (some? direction) 0 angle)})
+    (let [[document selection] (templates/place document fragment position (or direction angle))]
+      {:document document :selection selection})))
+
+(defn commit-template [state {:keys [document selection attachment]}]
+  (-> state (commit document) (dissoc :template :template-point :template-preview)
+      (assoc :selection selection :hover nil :tool :select
+             :message (str (if attachment "Attached " "Placed ") (get-in state [:template :name])))))
 
 (defn place-template [state position]
-  (let [{:keys [fragment angle name]} (:template state)
-        [document selection] (templates/place (document state) fragment position angle)]
-    (-> state (commit document) (dissoc :template :template-point)
-        (assoc :selection selection :tool :select :message (str "Placed " name)))))
+  (try
+    (commit-template state (template-placement (document state) (:template state) position
+                                                (get-in state [:template-preview :atom]) nil))
+    (catch :default error (assoc state :message (.-message error)))))
 
 (defn hit [document point radius]
   (or (first (sort-by #(v/distance point (get-in document (conj % :pos)))
@@ -70,6 +81,24 @@
                      (for [[id _] (:bonds document) :when (< (v/distance-bond document id point) radius)] [:bonds id])))))
 
 (defn target [state point] (hit (document state) point (/ 10 (get-in state [:view :zoom]))))
+
+(defn template-atom [hit modifiers]
+  (when (and (= :nodes (first hit)) (not (:alt modifiers))) (second hit)))
+
+(defn hover-template [state point modifiers]
+  (let [atom (template-atom (target state point) modifiers)
+        state (assoc state :template-point point :template-modifiers modifiers :cursor point :hover nil)]
+    (if atom
+      (try
+        (assoc state :template-preview (template-placement (document state) (:template state) point atom nil))
+        (catch :default error
+          (assoc state :template-preview {:atom atom :error (.-message error)})))
+      (dissoc state :template-preview))))
+
+(defn rotate-template [state angle]
+  (let [state (update-in state [:template :angle] + angle)]
+    (if-let [point (:template-point state)]
+      (hover-template state point (:template-modifiers state)) state)))
 
 (defn handle-at [state point]
   (when (#{:select :lasso} (:tool state))
@@ -104,7 +133,7 @@
                                          :selection selection :target-items target-items :before-selection (:selection state)
                                          :view (:view state) :modifiers modifiers :handle handle}
                                   (= mode :duplicate) (assoc :preview working)))]
-      (if (#{:ring :template} mode) (pointer-move state point modifiers) state))))
+      (if (#{:ring :template} mode) (pointer-move (dissoc state :template-preview) point modifiers) state))))
 
 (defn movement [start end modifiers]
   (let [[dx dy :as delta] (v/displacement start end)]
@@ -190,13 +219,26 @@
 
 (defn preview-construction [state build]
   (try
-    (let [{:keys [document selection]} (build)]
-      (cond-> (-> state (assoc-in [:gesture :preview] document) (update :gesture dissoc :error))
-        selection (assoc-in [:gesture :selection] selection)))
+    (let [{:keys [document selection attachment]} (build)]
+      (cond-> (-> state (assoc-in [:gesture :preview] document) (update :gesture dissoc :error :attachment))
+        selection (assoc-in [:gesture :selection] selection)
+        attachment (assoc-in [:gesture :attachment] attachment)))
     (catch :default error
-      (-> state (update :gesture dissoc :preview)
+      (-> state (update :gesture dissoc :preview :attachment)
           (assoc-in [:gesture :error] (.-message error))
           (assoc :message (.-message error))))))
+
+(defn template-drag [state gesture point modifiers]
+  (let [{:keys [base start target]} gesture
+        start-atom (template-atom target (:modifiers gesture))
+        moved? (> (v/distance start point) (/ 3 (get-in state [:view :zoom])))
+        end-atom (when (and moved? (not start-atom))
+                   (template-atom (hit base point (/ 10 (get-in state [:view :zoom]))) modifiers))
+        origin (if start-atom (get-in base [:nodes start-atom :pos]) start)
+        direction (when (and moved? (not end-atom))
+                    (let [angle (v/angle (v/displacement origin point))]
+                      (if (:alt modifiers) angle (* 15 (js/Math.round (/ angle 15))))))]
+    (template-placement base (:template state) start (or start-atom end-atom) direction)))
 
 (defn pointer-move [state point modifiers]
   (if-let [{:keys [mode start base selection view] :as gesture} (:gesture state)]
@@ -215,12 +257,7 @@
         :bond (preview-construction state #(hash-map :document (bond-preview gesture point modifiers)))
         :chain (preview-construction state #(chain-preview gesture point modifiers))
         :ring (preview-construction state #(construction/ring base (ring-options state gesture point modifiers)))
-        :template (let [{:keys [fragment angle]} (:template state)
-                        moved? (> (v/distance start point) (/ 3 (get-in state [:view :zoom])))
-                        rotation (v/angle (v/displacement start point))
-                        angle (if moved? (if (:alt modifiers) rotation (* 15 (js/Math.round (/ rotation 15)))) angle)
-                        [document selection] (templates/place base fragment start angle)]
-                    (-> state (assoc-in [:gesture :preview] document) (assoc-in [:gesture :selection] selection)))
+        :template (preview-construction state #(template-drag state gesture point modifiers))
         :arrow (let [id (m/next-id base)
                      curved? (= :curve (:tool state))
                      type (:arrow-style state :normal)
@@ -240,7 +277,7 @@
                (assoc state :view (-> view (update :x - (first delta)) (update :y - (second delta)))))
         state))
     (if (= :template (:tool state))
-      (assoc state :template-point point :cursor point :hover nil)
+      (hover-template state point modifiers)
       (assoc state :hover (target state point) :cursor point))))
 
 (defn pointer-up [state point modifiers]
@@ -268,9 +305,9 @@
       :arrow-handle (if moved? (commit state doc) (cancel state))
       :ring (if (get-in state [:gesture :error]) (cancel state)
               (assoc (commit state doc) :selection (get-in state [:gesture :selection])))
-      :template (-> state (commit doc) (dissoc :template :template-point)
-                    (assoc :selection (get-in state [:gesture :selection]) :tool :select
-                           :message (str "Placed " (get-in state [:template :name]))))
+      :template (if (get-in state [:gesture :error])
+                  (cancel state)
+                  (commit-template state (assoc (:gesture state) :document doc)))
       (:box :lasso) (assoc (cancel state) :selection (get-in state [:gesture :selection-preview]))
       (cancel state))))
 

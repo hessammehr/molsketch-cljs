@@ -14,3 +14,9 @@
    :shift (aget ev "shiftKey")
    :ctrl (aget ev "ctrlKey")})
 
+(defn svg-point [svg event]
+  (let [p (.createSVGPoint svg)]
+    (set! (.-x p) (.-clientX event))
+    (set! (.-y p) (.-clientY event))
+    (let [p (.matrixTransform p (.inverse (.getScreenCTM svg)))] [(.-x p) (.-y p)])))
+

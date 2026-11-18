@@ -2,8 +2,10 @@
   (:require [cljs.test :refer-macros [deftest is]]
             [molsketch-cljs.editor :as e]
             [molsketch-cljs.construction :as construction]
+            [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.templates :as templates]
+            [molsketch-cljs.util :as v]
             [molsketch-cljs.model-test :refer [ethanol]]))
 
 (deftest drag-is-one-transaction
@@ -77,3 +79,44 @@
     (is (= 1 (count (get-in placed [:history :past]))))
     (is (= base (e/document (e/undo placed))))
     (is (= expected (e/document (e/redo (e/undo placed)))))))
+
+(deftest template-snap-previews-the-connection-and-commits-once
+  (let [base (-> m/blank
+                 (assoc :nodes {1 {:pos [25 65] :elem :C} 2 {:pos [40 65] :elem :O}})
+                 (m/connect 1 2))
+        template (-> (templates/find-template :oxane-chair (assoc m/default-style :bond-length 18))
+                     (update :fragment (fn [fragment]
+                                         (-> (m/style-items fragment (m/all-items fragment) {:color "#21773F"})
+                                             cdxml/write cdxml/read))))
+        active (e/arm-template (e/create base) template)
+        aim [40 65]
+        hovered (e/pointer-move active aim {})
+        preview (get-in hovered [:template-preview :document])
+        drag (-> active (e/pointer-down [90 36] {}) (e/pointer-move aim {}))
+        attached (e/pointer-up drag aim {})
+        keyboard (e/place-template hovered aim)
+        rotated (e/rotate-template hovered 30)
+        free (-> active (e/pointer-down [90 36] {:alt true}) (e/pointer-up aim {:alt true}))
+        blocked (assoc-in base [:nodes 2 :hydrogen-count] 1)
+        blocked-state (-> (e/arm-template (e/create blocked) template)
+                          (e/pointer-down aim {}) (e/pointer-up aim {}))
+        bond (get-in hovered [:template-preview :attachment])
+        anchor (first (disj (get-in preview [:bonds bond :nodes]) 2))
+        reopened (cdxml/read (cdxml/write preview))]
+    (is (= base (e/document hovered) (e/document (e/cancel drag))))
+    (is (= preview (e/document attached) (e/document keyboard)))
+    (is (not= preview (get-in rotated [:template-preview :document])))
+    (is (= 1 (count (m/components preview))))
+    (is (= 2 (count (m/components (e/document free)))))
+    (is (contains? (:selection attached) [:bonds bond]))
+    (is (< (abs (- (get-in base [:style :bond-length]) (v/distance aim (get-in preview [:nodes anchor :pos])))) 1e-8))
+    (is (= "#21773f" (get-in template [:fragment :nodes 1 :style :color])
+           (get-in preview [:nodes anchor :style :color]) (get-in reopened [:nodes anchor :style :color])))
+    (is (seq (:cdx-imports preview)))
+    (is (= (m/components preview) (m/components reopened)))
+    (is (= (get-in preview [:bonds bond :nodes]) (get-in reopened [:bonds bond :nodes])))
+    (is (= 1 (count (get-in attached [:history :past]))))
+    (is (= base (e/document (e/undo attached))))
+    (is (= preview (e/document (e/redo (e/undo attached)))))
+    (is (= blocked (e/document blocked-state)))
+    (is (re-find #"no room" (:message blocked-state)))))

@@ -79,6 +79,8 @@
                     (plan ethanol #{} [{:op "ring" :atom 999}])
                     (plan ethanol #{} [{:op "template" :name "missing" :at [0 0]}])
                     (plan ethanol #{} [{:op "template" :name "norbornane" :at [0 0] :angle js/Infinity}])
+                    (plan ethanol #{} [{:op "template" :name "norbornane" :at [0 0] :atom 1}])
+                    (plan ethanol #{} [{:op "template" :name "norbornane" :atom 1 :anchor 999}])
                     (plan ethanol #{} [{:op "insert" :text "CCO" :atoms ["incomplete"]}])
                     (plan ethanol #{} [{:op "caption" :text "Label" :pos [0 0] :text-anchor "left"}])
                     (plan ethanol #{} [{:op "set-bond" :id 4 :properties {:display2 "bold"}}])
@@ -97,6 +99,27 @@
                                      (is (seq (.-message error)))
                                      (when (= index 1) (is (re-find #"^Command 2: Missing|^Command 2: Unknown" (.-message error)))))))) requests)))
           (.then (fn [_] (is (= 3 (count (:nodes ethanol)))) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest attach-a-fused-template-by-atom-and-alias-the-new-bond
+  (async done
+    (let [request (plan m/blank #{} [{:op "chain" :at [48 60] :bonds 1 :id "ethyl"}
+                                     {:op "template" :name "decalin" :atom "ethyl" :anchor 3 :angle 0
+                                      :attachment "attachment"}])]
+      (-> (agent/apply-plan m/blank #{} request)
+          (.then (fn [{:keys [document ids selection]}]
+                   (let [id (second (ids "attachment")) target (second (ids "ethyl"))
+                         [from to] (m/ends (get-in document [:bonds id]))]
+                     (is (= target from))
+                     (is (= 4 (count (m/neighbours document to))))
+                     (is (contains? selection [:bonds id]))
+                     (is (= 12 (count (:nodes document))))
+                     (is (= 13 (count (:bonds document))))
+                     (is (= 1 (count (m/components document)))))
+                   (js/Promise.all #js [(chemistry/canonical-smiles "CCC12CCCCC1CCCC2")
+                                        (chemistry/write-smiles document)
+                                        (chemistry/write-smiles (cdxml/read (cdxml/write document)))])))
+          (.then (fn [smiles] (is (apply = (array-seq smiles))) (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
 (deftest circular-arrow-plans-retain-their-native-bend
