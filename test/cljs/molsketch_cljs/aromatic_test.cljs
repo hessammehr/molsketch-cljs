@@ -53,7 +53,8 @@
 (deftest ring-perception-distinguishes-fused-aromatic-and-localized-edges
   (async done
     (let [inputs ["c1ccc2ccccc2c1" "c1ccc2[nH]ccc2c1" "C1=CC=CC=CC=C1" "c1ccc2c(c1)CCC2"
-                  "Cn1c(=O)c2c(ncn2C)n(C)c1=O" "c1ccc2cccc-2cc1" "c1cc2ccc3cccc4ccc(c1)c2c34" "c1cc[nH]c1"]]
+                  "Cn1c(=O)c2c(ncn2C)n(C)c1=O" "c1ccc2cccc-2cc1" "c1cc2ccc3cccc4ccc(c1)c2c34"
+                  "c1cc[nH]c1" "c1cc[cH-]c1"]]
       (-> (js/Promise.all (into-array (map chemistry/read-smiles inputs)))
           (.then (fn [molecules]
                    (js/Promise.all (into-array (map #(chemistry/aromatic-depiction % #{} :circle) (array-seq molecules))))))
@@ -63,8 +64,9 @@
                          [naphthalene indole nonaromatic indane caffeine azulene pyrene] (mapv first systems)
                          fused (map vector [naphthalene indole caffeine azulene pyrene] (map documents [0 1 4 5 6]))
                          crowded (assoc-in (documents 4) [:nodes (first (:boundary caffeine)) :style :font-size] 108)
-                         pyrrole (peek documents)
+                         pyrrole (documents 7)
                          [pyrrole-tag pyrrole-circle] (printed-mark pyrrole)
+                         [cyclopentadienide-tag cyclopentadienide-circle] (printed-mark (documents 8))
                          larger-pyrrole (-> pyrrole
                                             (assoc-in [:style :bond-spacing-abs] 2.59)
                                             (m/transform-selection #{} (fn [pos] (mapv #(* 2 %) pos))))
@@ -86,9 +88,11 @@
                      (is (not (:fused? indane)))
                      (is (:fused? caffeine))
                      (is (= :circle pyrrole-tag))
+                     (is (= :circle cyclopentadienide-tag))
                      (is (< 5.5 (:r pyrrole-circle) 5.9))
-                     (is (< 13.06 (:r larger-pyrrole-circle) 13.10))
-                     (is (< 5.14 (azulene-radii 5) 5.16))
+                     (is (< 6.23 (:r cyclopentadienide-circle) 6.27))
+                     (is (< 14.25 (:r larger-pyrrole-circle) 14.29))
+                     (is (< 5.83 (azulene-radii 5) 5.86))
                      (is (< 5.37 (azulene-radii 7) 5.39))
                      (is (nil? (drawing/delocalized-shape crowded caffeine))))
                    (done)))

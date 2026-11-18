@@ -453,12 +453,14 @@
                               edge-length (aromatic/mean-edge-length points)
                               inset (max (* 2 width) (or (:bond-spacing-abs s) (* (:bond-spacing s) edge-length)))
                               preferred (some-> (:radius-ratio circle-style) (* edge-length))
+                              sides (count face)
                               ;; Allow the circle to shrink around labels before falling back to bond lines.
-                              proportions (case (count face)
-                                            5 (if fused? [0.52 0.36] [0.66 0.49])
+                              proportions (case sides
+                                            5 (if fused? [0.59 0.36] [0.72 0.49])
                                             6 [0.46 0.36]
-                                            (if fused? [0.36 0.33] [0.48 0.45]))]
-                          (when-let [{[x y] :center radius :radius} (aromatic/circle points (* 1.6 inset) gap boxes preferred proportions)]
+                                            (if fused? [0.36 0.33] [0.48 0.45]))
+                              bond-gap (* (if (= sides 5) 1.4 1.6) inset)]
+                          (when-let [{[x y] :center radius :radius} (aromatic/circle points bond-gap gap boxes preferred proportions)]
                             (with-meta [:circle (assoc attrs :cx x :cy y :r radius)] {:key index}))))
                       (range) faces)]
     ;; Keep the bonds readable if any face is too crowded for its circle.
