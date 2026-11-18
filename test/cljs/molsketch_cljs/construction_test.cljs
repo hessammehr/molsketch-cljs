@@ -1,5 +1,8 @@
 (ns molsketch-cljs.construction-test
   (:require [cljs.test :refer-macros [deftest is async]]
+            [molsketch-cljs.bridges :as bridges]
+            [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.construction :as construction]
             [molsketch-cljs.editor :as editor]
@@ -180,3 +183,50 @@
   (doseq [bonds [0 129 1.5 nil]]
     (is (thrown? js/Error (construction/chain m/blank {:at [0 0] :bonds bonds}))))
   (is (thrown? js/Error (construction/chain m/blank {:atom 9 :bonds 2}))))
+
+
+(deftest regular-bridge-routes-retain-the-host-and-mirror-cleanly
+  (let [{:keys [document atoms]} (construction/ring m/blank {:at [50 65] :size 6})
+        ends [(atoms 0) (atoms 3)]
+        upper (bridges/bridge document {:ends ends})
+        lower (bridges/bridge document {:ends ends :flip? true})
+        after (:document upper)
+        pos #(get-in %1 [:nodes %2 :pos])
+        [x y] (pos after (first (:atoms upper)))
+        [mx my] (pos (:document lower) (first (:atoms lower)))
+        centre (second (pos document (first ends)))
+        [disconnected obstacle] (m/add-atom document [x y])
+        blocked (m/connect disconnected (atoms 5) obstacle)
+        routed (bridges/bridge blocked {:ends ends})
+        twice (bridges/bridge after {:ends ends})
+        crowded (assoc-in document [:nodes (first ends) :hydrogen-count] 2)]
+    (is (= :left (:side upper)))
+    (is (= :right (:side lower) (:side routed) (:side twice)))
+    (is (every? #(= 4 (m/bond-order (:document twice) %)) ends))
+    (is (thrown-with-msg? js/Error #"room for a single bond" (bridges/bridge (:document twice) {:ends ends})))
+    (is (< (abs (- x mx)) 1e-8))
+    (is (< (abs (- (+ y my) (* 2 centre))) 1e-8))
+    (is (< (abs (- (/ (- centre y) (get-in document [:style :bond-length])) 0.4)) 0.01))
+    (is (= (:nodes document) (select-keys (:nodes after) (keys (:nodes document)))))
+    (is (= (:bonds document) (select-keys (:bonds after) (keys (:bonds document)))))
+    (is (= (set ends) (m/neighbours after (first (:atoms upper)))))
+    (is (thrown-with-msg? js/Error #"room for a single bond" (bridges/bridge crowded {:ends ends})))
+    (is (thrown-with-msg? js/Error #"same connected structure"
+                         (bridges/bridge disconnected {:ends [(first ends) obstacle]})))
+    (is (thrown-with-msg? js/Error #"two single bonds" (bridges/bridge document {:ends ends :elements [:F]})))))
+
+(deftest bridging-an-imported-nitrogen-updates-implicit-hydrogen-and-keeps-its-colour
+  (let [{:keys [document atoms]} (construction/ring m/blank {:at [50 65] :size 6})
+        n (atoms 0)
+        host (-> document
+                 (assoc-in [:nodes n :elem] :N)
+                 (assoc-in [:nodes n :style :color] "#21773F")
+                 cdxml/write cdxml/read)
+        changed (:document (bridges/bridge host {:ends [n (atoms 3)]}))
+        glyph (fn [document] (apply str (map :text (drawing/atom-runs document n))))
+        restored (cdxml/read (cdxml/write changed))]
+    (is (= "NH" (glyph host)))
+    (is (= "N" (glyph changed) (glyph restored)))
+    (is (= 0 (m/hydrogens changed n)))
+    (is (= "#21773f" (get-in (drawing/label-layout changed n) [:style :color])
+           (get-in (drawing/label-layout restored n) [:style :color])))))

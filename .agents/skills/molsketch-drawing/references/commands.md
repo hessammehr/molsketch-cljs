@@ -28,6 +28,7 @@ New documents follow the supplied reference's style (14.3984pt bonds and 10pt He
 | `add-bond` | `ends:[atom,atom]`, optional `id` alias and `properties` |
 | `chain` | `bonds` (1–128), exactly one of `at:[x,y]` or `atom` numeric/alias; optional `angle` (default 0), `flip` boolean, `id` alias for the last atom; selects the chain |
 | `ring` | exactly one of `at:[x,y]`, `atom`, or `bond` numeric/alias; optional `size` (3–12, default 6), `alternating` boolean, `angle` for a free/atom-anchored ring, `side:left|right` for bond fusion, `atoms`/`bonds` alias arrays; selects the ring |
+| `bridge` | `ends:[atom,atom]` on one connected structure, optional `length` (1–6, default 1), one entry in `elements` per new atom, `side:left\|right` and `atoms`/`bonds` alias arrays for the new path |
 | `template` | `name` of `cyclohexane-chair`, `oxane-chair`, `norbornane` or `decalin`, exactly one of `at:[x,y]`, `atom`, or `bond` (target id or alias). Optional `atoms` and `bonds` alias arrays. Use `angle` for placement or a new attachment, `anchor` and `attachment` for an atom, and `edge` and `side` for a shared bond. |
 | `set-atom` | `id` numeric/alias, `properties` |
 | `set-bond` | `id` numeric/alias, `properties` |

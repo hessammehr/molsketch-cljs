@@ -4,6 +4,7 @@
             [clojure.string :as str]
             [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.arrows :as arrows]
+            [molsketch-cljs.bridges :as bridges]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.construction :as construction]
@@ -169,6 +170,7 @@
 (def command-keys
   {"select" [:items] "add-atom" [:id :pos :properties] "add-bond" [:id :ends :properties]
    "chain" [:id :at :atom :bonds :angle :flip]
+   "bridge" [:ends :length :elements :side :atoms :bonds]
    "ring" [:at :atom :bond :size :angle :side :alternating :atoms :bonds]
    "set-atom" [:id :properties] "set-bond" [:id :properties]
    "condense" [:id :items :label :atom] "expand" [:items] "caption" [:id :pos :text :style :text-anchor]
@@ -200,6 +202,17 @@
                    {result :document selection :selection atoms :atoms bonds :bonds} (construction/ring document options)]
                (-> context (assoc :document result :selection selection)
                    (bind-ids (:atoms command) :nodes atoms) (bind-ids (:bonds command) :bonds bonds)))
+      "bridge" (let [{:keys [ends elements side]} command
+                     _ (require! (and (vector? ends) (= 2 (count ends))) "Choose two bridgehead atom IDs")
+                     _ (when (contains? command :elements)
+                         (require! (vector? elements) "Bridge elements must be an array"))
+                     options (cond-> {:ends (mapv #(reference context :nodes %) ends)
+                                      :length (:length command 1)}
+                               elements (assoc :elements (mapv #(choice % atoms/atomic-numbers "bridge element") elements))
+                               side (assoc :side (choice side #{:left :right} "bridge side")))
+                     {result :document selection :selection atoms :atoms bonds :bonds} (bridges/bridge document options)]
+                 (-> context (assoc :document result :selection selection)
+                     (bind-ids (:atoms command) :nodes atoms) (bind-ids (:bonds command) :bonds bonds)))
       "chain" (let [_ (require! (not= (contains? command :at) (contains? command :atom)) "Supply a chain start point or atom, exclusively")
                     _ (when (contains? command :flip) (require! (boolean? (:flip command)) "flip must be true or false"))
                     options (cond-> {:bonds (:bonds command) :angle (finite-number (:angle command 0) "Angle") :flip? (:flip command)}

@@ -31,7 +31,8 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [ ] Verify generated custom abbreviations and multi-ended groups in a native ChemDraw re-save. Extend other stereo annotations and rich-label controls.
 - [x] Local RDKit geometry cleanup with atom-id and stereochemical identity checks.
 - [x] Align nearly vertical opposite sides of generated six-membered rings through a rigid component rotation. Verify caffeine through SMILES generation and Clean, and retain six reviewed render updates.
-- [ ] Broader bridged-ring and template coverage.
+- [x] Add one- to six-atom bridges to existing ring systems or connected fragments. Preview the clear side automatically, flip the route, and use carbon or heteroatoms. Verify browser drag placement, chemical round trips and four rendered cage examples.
+- [ ] Broaden template coverage and verify authored bridges through a native ChemDraw re-save.
 - [x] Reusable chair, norbornane and decalin templates sized and styled for the current drawing. Place and rotate them on the canvas or use the same catalogue in agent plans. Save selected artwork in a browser-local template library.
 - [x] Drag-grown zigzag chains with 30° axis snapping, free direction, phase flipping, automatic 120° attachment, nearby endpoint reuse, cancellation and one-step undo; shared headless/live command with endpoint aliases and a permanent render case.
 - [x] Previewed regular rings (3–12), explicit spiro/fused attachment, dragged orientation/side, automatic outward placement, valid alternating patterns, and shared atom/bond aliases for agent construction. Verify native chemistry from the actual browser-created naphthalene/pyrrole export and retain its independent render.

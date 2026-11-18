@@ -6,6 +6,7 @@
             [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.arrange :as arrange]
+            [molsketch-cljs.bridges :as bridges]
             [molsketch-cljs.agent-panel :as agent-panel]
             [molsketch-cljs.groups :as groups]
             [molsketch-cljs.model :as m]
@@ -210,8 +211,10 @@
   (when-not (:atom-edit @app-state) (some-> @svg-element .focus)))
 
 (defn rotate! [angle]
-  (if (= :template (:tool @app-state))
-    (swap! app-state editor/rotate-template angle)
+  (case (:tool @app-state)
+    :template (swap! app-state editor/rotate-template angle)
+    :bridge (let [length (+ (:bridge-length @app-state 1) (if (pos? angle) -1 1))]
+              (swap! app-state editor/bridge-option :bridge-length (min bridges/max-atoms (max 1 length))))
     (swap! app-state editor/commit (arrange/rotate (current) (:selection @app-state) angle nil))))
 
 (defn update-gesture-modifiers! [event]
@@ -219,7 +222,8 @@
     (let [{:keys [gesture template-point] :as state} @app-state
           modifiers {:alt (.-altKey event) :shift (.-shiftKey event)}]
       (cond
-        (= :transform (:mode gesture)) (swap! app-state editor/pointer-move (:last gesture) modifiers)
+        (#{:transform :bridge} (:mode gesture)) (swap! app-state editor/pointer-move (:last gesture) modifiers)
+        (and (= :bridge (:tool state)) (not gesture)) (swap! app-state editor/refresh-bridge modifiers)
         (and (editor/import-placement? state) template-point (not gesture))
         (swap! app-state editor/hover-template template-point modifiers)))))
 
@@ -259,6 +263,7 @@
             (do (swap! app-state (cond
                                    (= :transform (get-in state [:gesture :mode])) #(assoc (editor/cancel %) :message "Transform cancelled")
                                    (= :template (:tool state)) editor/disarm-template
+                                   (= :bridge (:tool state)) editor/cancel-bridge
                                    :else #(-> % editor/cancel (assoc :selection #{} :hover nil :tool :select)))) true)
             (= key " ") (do (swap! app-state assoc :space true) true)
             (and command (= lower "z")) (do (swap! app-state (if (.-shiftKey event) editor/redo editor/undo)) true)
@@ -276,6 +281,8 @@
             command false
             (and (= lower "m") (.-shiftKey event) (editor/import-placement? state))
             (do (swap! app-state editor/toggle-import-style) true)
+            (and (= key "Enter") (= :bridge (:tool state)))
+            (do (swap! app-state editor/place-bridge) true)
             (and (= key "Enter") (= :template (:tool state)))
             (do (swap! app-state editor/place-template (insert-position)) true)
             (and (= key "Enter") (editor/selected-equilibrium state))
@@ -288,6 +295,7 @@
             (= key ".") (do (swap! app-state editor/cycle-radical) true)
             (= lower "v") (do (swap! app-state assoc :tool :select) true)
             (= lower "u") (do (swap! app-state assoc :tool :lasso) true)
+            (and (= lower "b") (.-shiftKey event)) (do (swap! app-state editor/arm-bridge) true)
             (= lower "b") (do (swap! app-state assoc :tool :bond) true)
             (= lower "j") (do (swap! app-state assoc :tool :chain :message "Drag to grow a chain · Shift flips · Alt frees the angle") true)
             (= lower "a") (do (swap! app-state assoc :tool :arrow :arrow-style (cond (.-shiftKey event) :equilibrium
@@ -359,6 +367,8 @@
          :when shape]
      (with-meta shape {:key (str (name kind) id)}))
    (when frame [transform-overlay frame (get-in state [:view :zoom])])
+   (when-let [[a b] (editor/bridge-guide state)]
+     (drawing/line a b {:stroke-dasharray "2 2" :opacity 0.6 :data-bridge-guide true}))
    (for [[kind id] (when-not frame selected) :when (= kind :objects)
          :let [object (get-in document [:objects id])] :when (= :arrow (:kind object))
          {:keys [key point]} (arrows/handles object)]
@@ -385,8 +395,9 @@
   [:button {:class (when (= tool (:tool @app-state)) "active") :title (str label " (" shortcut ")")
             :aria-pressed (= tool (:tool @app-state))
             :on-click #(swap! app-state (fn [state]
-                                          (cond-> (assoc state :tool tool)
-                                            (= tool :chain) (assoc :message "Drag to grow a chain · Shift flips · Alt frees the angle"))))}
+                                          (if (= tool :bridge) (editor/arm-bridge state)
+                                            (cond-> (assoc state :tool tool)
+                                              (= tool :chain) (assoc :message "Drag to grow a chain · Shift flips · Alt frees the angle")))))}
    label [:kbd shortcut]])
 
 (defn atom-field [key label options]
@@ -533,7 +544,7 @@
        [:div.toolbar {:role "toolbar" :aria-label "Drawing tools"}
       [tool-button :select "Select" "V"] [tool-button :lasso "Lasso" "U"] [tool-button :bond "Bond" "B"]
       [tool-button :chain "Chain" "J"]
-      [tool-button :ring "Ring" "6"] [tool-button :arrow "Arrow" "A"]
+      [tool-button :ring "Ring" "6"] [tool-button :bridge "Bridge" "Shift-B"] [tool-button :arrow "Arrow" "A"]
       [tool-button :curve "Curve" "Q"] [tool-button :text "Text" "T"]
       (when (= :ring (:tool state))
         [:<> [:select {:aria-label "Ring size" :value (:ring-size state 6)
@@ -542,6 +553,19 @@
          [:label.ring-alternating [:input {:type "checkbox" :checked (boolean (:alternating state))
                                           :on-change #(swap! app-state assoc :alternating (.-checked (.-target %)))}]
           "Alternating"]])
+      (when (= :bridge (:tool state))
+        [:<>
+         [:select {:aria-label "Bridge length" :value (:bridge-length state 1)
+                   :on-change #(swap! app-state editor/bridge-option :bridge-length (js/parseInt (.-value (.-target %))))}
+          (for [n (range 1 (inc bridges/max-atoms))]
+            ^{:key n} [:option {:value n} (str n (if (= 1 n) " bridge atom" " bridge atoms"))])]
+         [:select {:aria-label "Bridge element" :value (name (:bridge-element state :C))
+                   :on-change #(swap! app-state editor/bridge-option :bridge-element (keyword (.-value (.-target %))))}
+          (for [element ["C" "N" "O" "S"]]
+            ^{:key element} [:option {:value element} element])]
+         [:button {:on-click #(swap! app-state editor/place-bridge)
+                   :disabled (or (:gesture state) (not (get-in state [:bridge :result :document])))}
+          "Place bridge"]])
       [:button {:on-click edit-atom! :title "Edit atom or label (Enter)"} "Atom…"]
       (when (editor/selected-equilibrium state)
         [:button {:on-click #(swap! app-state editor/begin-equilibrium-edit)
@@ -624,7 +648,10 @@
                                                  :y (+ (second p) (* (- y (second p)) ratio))))))
                     :on-drag-over #(.preventDefault %)
                     :on-drop drop!}
-       (let [preview (when (= :template (:tool state)) (:template-preview state))]
+       (let [preview (case (:tool state)
+                       :template (:template-preview state)
+                       :bridge (when-not (:gesture state) (get-in state [:bridge :result]))
+                       nil)]
          [:<>
           (drawing/structure (or (:document preview) document))
           (when (and (= :template (:tool state)) (:template-point state) (nil? (:gesture state)) (nil? preview))
@@ -664,6 +691,9 @@
      [:footer [:span {:role "status"} (or (editor/transform-status state)
                                               (when (= :template (:tool state))
                                                 (get-in state [:template-preview :error]))
+                                              (when (= :bridge (:tool state))
+                                                (or (get-in state [:gesture :bridge-result :error])
+                                                    (get-in state [:bridge :result :error])))
                                               (:message state))]
       [:span (str (count (:nodes document)) (if (= 1 (count (:nodes document))) " atom · " " atoms · ")
                   (count (:bonds document)) (if (= 1 (count (:bonds document))) " bond" " bonds")

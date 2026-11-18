@@ -4,6 +4,7 @@
             [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.arrows :as arrows]
+            [molsketch-cljs.bridges :as bridges]
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.construction :as construction]
             [molsketch-cljs.curves :as curves]
@@ -34,7 +35,7 @@
   (let [document (if (identical? (:bonds document) (get-in state [:history :present :bonds])) document
                     (-> document m/synchronize-groups m/reconcile-schemes))
         items (m/all-items document)]
-    (-> state (update :history h/commit document) (dissoc :gesture :atom-edit :equilibrium-edit :reaction-edit :import-request)
+    (-> state (update :history h/commit document) (dissoc :gesture :atom-edit :equilibrium-edit :reaction-edit :import-request :bridge)
         (update :selection #(m/expand-selection document (set/intersection % items)))
         (update :hover #(when (items %) %)))))
 
@@ -45,7 +46,7 @@
     (catch :default error (assoc state :message (.-message error)))))
 
 (defn cancel [state]
-  (cond-> (dissoc state :gesture :atom-edit :equilibrium-edit :template-preview :import-request)
+  (cond-> (dissoc state :gesture :atom-edit :equilibrium-edit :template-preview :import-request :bridge)
     (:import-request state) (assoc :message "Import cancelled")
     (#{:duplicate :chain :ring :template} (get-in state [:gesture :mode])) (assoc :selection (get-in state [:gesture :before-selection]))))
 
@@ -212,6 +213,66 @@
     (if-let [point (:template-point state)]
       (hover-template state point (:template-modifiers state)) state)))
 
+(defn bridge-atom [[kind id]]
+  (when (= kind :nodes) id))
+
+(defn bridge-result [state base from to modifiers previous]
+  (when (and from to (not= from to))
+    (let [length (:bridge-length state 1)
+          options {:ends [from to] :length length
+                   :elements (vec (repeat length (:bridge-element state :C))) :flip? (:shift modifiers)}]
+      (if (and (identical? base (:base previous)) (= options (:options previous))) previous
+        (assoc (try (bridges/bridge base options)
+                    (catch :default error {:error (.-message error)}))
+               :base base :options options)))))
+
+(defn preview-bridge [state point modifiers]
+  (let [{:keys [start end result] :as draft} (:bridge state)
+        base (document state)
+        hover (when point (target state point))
+        end (or end (bridge-atom hover))]
+    (assoc state :cursor (or point (:cursor state)) :hover hover
+           :bridge (assoc draft :point point :modifiers modifiers
+                          :result (bridge-result state base start end modifiers result)))))
+
+(defn arm-bridge [state]
+  (let [state (cancel state)
+        atoms (sort (keep bridge-atom (:selection state)))
+        [start end] (when (and (= 2 (count atoms)) (= 2 (count (:selection state)))) atoms)]
+    (-> state (assoc :tool :bridge :bridge {:start start :end end} :hover nil
+                     :message (if end "Enter places the bridge · Shift flips the preview"
+                                "Drag between bridgeheads or click two atoms · Shift flips the bridge"))
+        (preview-bridge (:cursor state) {}))))
+
+(defn refresh-bridge [state modifiers]
+  (preview-bridge state (get-in state [:bridge :point]) modifiers))
+
+(defn bridge-option [state key value]
+  (refresh-bridge (assoc state key value) (get-in state [:bridge :modifiers])))
+
+(defn commit-bridge [state {:keys [document atoms]}]
+  (let [state (commit state document)
+        document (get-in state [:history :present])
+        items (m/molecular-items document (m/component document (first atoms)))]
+    (assoc state :selection (m/expand-selection document items) :hover nil :tool :select :message "Bridge added")))
+
+(defn place-bridge [state]
+  (let [{:keys [document error] :as result} (get-in state [:bridge :result])]
+    (if (and document (not (:gesture state))) (commit-bridge state result)
+      (assoc state :message (or error "Choose two bridgehead atoms")))))
+
+(defn cancel-bridge [state]
+  (-> state cancel (dissoc :bridge) (assoc :tool :select :hover nil :message "Bridge cancelled")))
+
+(defn bridge-guide [state]
+  (let [{:keys [mode bridge-start last base bridge-result]} (:gesture state)
+        {:keys [start point result]} (:bridge state)]
+    (case mode
+      :bridge (when (and bridge-start last (nil? (:document bridge-result)))
+                [(get-in base [:nodes bridge-start :pos]) last])
+      (when (and (= :bridge (:tool state)) start point (nil? (:document result)))
+        [(get-in (document state) [:nodes start :pos]) point]))))
+
 (defn selection-frame [state]
   (let [{:keys [mode frame transformation]} (:gesture state)]
     (cond
@@ -238,7 +299,7 @@
         handle (when-not frame (handle-at state point))
         target (cond grip nil handle [:objects (first handle)] :else (target state point))
         target-items (if target (m/expand-selection doc #{target}) #{})
-        selection (cond (or (:pan modifiers) grip) (:selection state)
+        selection (cond (or (:pan modifiers) grip (= :bridge (:tool state))) (:selection state)
                         (:shift modifiers) (into (:selection state) target-items)
                         (contains? (:selection state) target) (:selection state)
                         :else target-items)
@@ -250,6 +311,7 @@
                    (= (:tool state) :arrow) :arrow
                    (= (:tool state) :curve) :arrow
                    (= (:tool state) :ring) :ring
+                   (= (:tool state) :bridge) :bridge
                    (= (:tool state) :template) :template
                    (and target (:alt modifiers)) :duplicate
                    target :move (= :lasso (:tool state)) :lasso :else :box)
@@ -259,8 +321,9 @@
                                          :selection selection :target-items target-items :before-selection (:selection state)
                                          :view (:view state) :modifiers modifiers :handle handle}
                                   (= mode :duplicate) (assoc :preview working)
+                                  (= mode :bridge) (assoc :bridge-start (or (get-in state [:bridge :start]) (bridge-atom target)))
                                   grip (assoc :frame frame :grip grip)))]
-      (if (#{:ring :template} mode) (pointer-move (dissoc state :template-preview) point modifiers) state))))
+      (if (#{:ring :template :bridge} mode) (pointer-move (dissoc state :template-preview) point modifiers) state))))
 
 (defn pointer-down [state point modifiers]
   (if (and (:reaction-edit state) (not (:pan modifiers)))
@@ -393,6 +456,11 @@
         :rotate (str "Rotation " (js/Math.round value) "°")
         :scale (str "Scale " (js/Math.round (* value 100)) "%")))))
 
+(defn drag-bridge [state {:keys [base bridge-start] previous :bridge-result} point modifiers]
+  (let [end (bridge-atom (hit base point (/ 10 (get-in state [:view :zoom]))))
+        result (bridge-result state base bridge-start end modifiers previous)]
+    (update state :gesture assoc :bridge-result result :preview (:document result))))
+
 (defn pointer-move [state point modifiers]
   (if-let [{:keys [mode start base selection view] :as gesture} (:gesture state)]
     (let [delta (movement start point modifiers)
@@ -411,6 +479,7 @@
         :bond (preview-construction state #(hash-map :document (bond-preview gesture point modifiers)))
         :chain (preview-construction state #(chain-preview gesture point modifiers))
         :ring (preview-construction state #(construction/ring base (ring-options state gesture point modifiers)))
+        :bridge (drag-bridge state gesture point modifiers)
         :template (preview-construction state #(template-drag state gesture point modifiers))
         :arrow (let [id (m/next-id base)
                      curved? (= :curve (:tool state))
@@ -430,9 +499,19 @@
                            (v/scale (v/displacement start (:client modifiers)) (/ 1 (:zoom view))) delta)]
                (assoc state :view (-> view (update :x - (first delta)) (update :y - (second delta)))))
         state))
-    (if (= :template (:tool state))
-      (hover-template state point modifiers)
+    (case (:tool state)
+      :template (hover-template state point modifiers)
+      :bridge (preview-bridge state point modifiers)
       (assoc state :hover (target state point) :cursor point))))
+
+(defn finish-bridge-drag [state point modifiers]
+  (let [{:keys [bridge-start bridge-result]} (:gesture state)]
+    (cond
+      (:document bridge-result) (commit-bridge state bridge-result)
+      bridge-start (-> state cancel (assoc :bridge {:start bridge-start})
+                       (preview-bridge point modifiers)
+                       (assoc :message (or (:error bridge-result) "Choose the second bridgehead · Shift flips the bridge")))
+      :else (assoc (cancel state) :message "Start on a bridgehead atom"))))
 
 (defn pointer-up [state point modifiers]
   (let [{:keys [mode base start selection target] :as gesture} (:gesture state)
@@ -460,6 +539,7 @@
       :transform (if (and moved? (not= base doc))
                    (assoc (commit state doc) :message (transform-status state))
                    (cancel state))
+      :bridge (finish-bridge-drag state point modifiers)
       :ring (if (get-in state [:gesture :error]) (cancel state)
               (assoc (commit state doc) :selection (get-in state [:gesture :selection])))
       :template (if (get-in state [:gesture :error])
@@ -487,7 +567,7 @@
 
 (defn history-step [state step]
   (-> (if (import-placement? state) (disarm-template state) (cancel state))
-      (dissoc :reaction-edit) (update :history step) (assoc :selection #{} :hover nil)))
+      (dissoc :reaction-edit :bridge) (update :history step) (assoc :selection #{} :hover nil)))
 
 (defn undo [state] (history-step state h/undo))
 (defn redo [state] (history-step state h/redo))

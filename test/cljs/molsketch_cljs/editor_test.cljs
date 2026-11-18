@@ -215,3 +215,29 @@
     (is (= 1 (count (get-in result [:history :past]))))
     (is (= base (e/document (e/undo result))))
     (is (= doc (e/document (e/redo (e/undo result)))))))
+
+
+(deftest bridge-drag-click-and-keyboard-share-a-preview-and-one-undo-step
+  (let [{:keys [document atoms]} (construction/ring m/blank {:at [50 65] :size 6})
+        [a b] [(atoms 0) (atoms 3)]
+        points (mapv #(get-in document [:nodes % :pos]) [a b])
+        [from to] points
+        initial (e/arm-bridge (e/create document))
+        drag (e/pointer-down initial from {})
+        preview (e/pointer-move drag to {})
+        flipped (e/pointer-move preview to {:shift true})
+        finished (e/pointer-up preview to {})
+        picked (-> initial (e/pointer-down from {}) (e/pointer-up from {}) (e/pointer-move to {}))
+        pinned (e/arm-bridge (assoc (e/create document) :selection #{[:nodes a] [:nodes b]}))
+        switched (e/bridge-option pinned :bridge-element :O)
+        oxygen (e/document (e/place-bridge switched))]
+    (is (= document (e/document drag) (e/document (e/cancel-bridge preview)) (e/document pinned)))
+    (is (not= (e/document preview) (e/document flipped)))
+    (is (= (e/document finished) (e/document (e/place-bridge picked)) (e/document (e/place-bridge pinned))))
+    (is (= (e/document finished) (e/document preview)))
+    (is (empty? (get-in preview [:history :past])))
+    (is (= 1 (count (get-in finished [:history :past]))))
+    (is (= (m/all-items (e/document finished)) (:selection finished)))
+    (is (= document (e/document (e/undo finished))))
+    (is (= (e/document finished) (e/document (e/redo (e/undo finished)))))
+    (is (= 1 (count (filter #(= :O (:elem %)) (vals (:nodes oxygen))))))))

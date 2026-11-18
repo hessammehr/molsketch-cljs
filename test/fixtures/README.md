@@ -30,6 +30,8 @@ The import-style sheet compares an imported CDXML fragment at its source size an
 
 The attached-template sheet checks a chair joined through a labelled oxygen and a decalin attached to an ethyl chain. It checks both identities, the bond-to-label gap, bold chair edges and the upright shared bond of the fused ring.
 
+The bridge sheet fits carbon, oxygen and nitrogen bridges to fixed six- and seven-membered rings. It checks one- and two-atom paths, printed label clearance and the chemical identity of all four molecules.
+
 The template sheet captures cyclohexane and oxane chairs, a symmetric norbornane bridge inside a regular hexagon, and decalin with an upright shared edge. It checks reusable placement and all four molecular identities.
 
 ## Independent targets
