@@ -122,17 +122,23 @@
   (let [{:keys [runs pos anchor style]} (label-layout document id)]
     (when (seq runs) (rich-text document (assoc (get-in document [:nodes id]) :text-anchor anchor :style style) runs pos))))
 
-(defn clip-label
-  ([document id toward] (clip-label document id toward 0.45))
-  ([document id toward limit]
-   (let [p (get-in document [:nodes id :pos])
-         {:keys [runs pos anchor style]} (label-layout document id)
-         [dx dy] (v/displacement p toward)
-         length (v/distance p toward)]
-     (if (or (empty? runs) (zero? length)) p
-       (let [clearance (typography/label-clearance style {:text-anchor anchor} runs pos p
-                                                  (js/Math.atan2 dy dx) (:margin style))]
-         (v/translate p (v/scale [dx dy] (min limit (/ clearance length)))))))))
+(defn clip-label [document id toward]
+  (let [p (get-in document [:nodes id :pos])
+        {:keys [runs pos anchor style]} (label-layout document id)
+        [dx dy :as axis] (v/displacement p toward)
+        length (v/len axis)]
+    (if (or (empty? runs) (zero? length)) p
+        (let [clearance (typography/label-clearance style {:text-anchor anchor} runs pos p
+                                                   (js/Math.atan2 dy dx) (:margin style))]
+          (v/translate p (v/scale axis (/ clearance length)))))))
+
+(defn visible-bond-axis [document a b]
+  (let [from (get-in document [:nodes a :pos])
+        to (get-in document [:nodes b :pos])
+        p (clip-label document a to)
+        q (clip-label document b from)]
+    (when (pos? (v/inner-product (v/displacement from to) (v/displacement p q)))
+      [p q])))
 
 (defn space-abbreviation [document id]
   (let [{:keys [pos abbreviation cdx-path replace-source-atom?]} (get-in document [:nodes id])
@@ -143,10 +149,10 @@
             axis (v/displacement from pos)
             distance (v/len axis)]
         (if (< distance 1e-8) document
-          (let [a (v/distance from (clip-label document other pos js/Infinity))
-                b (v/distance pos (clip-label document id from js/Infinity))
+          (let [a (v/distance from (clip-label document other pos))
+                b (v/distance pos (clip-label document id from))
                 visible (* 0.38 (:bond-length (style document {})))
-                required (max (+ a b visible) (/ (max a b) 0.45))]
+                required (+ a b visible)]
             (if (> required (+ distance 1e-8))
               (update-in document [:nodes id] m/transform-node #(v/translate % (v/normalize axis (- required distance))))
               document))))
@@ -235,8 +241,9 @@
           :when (and ((:nodes bond) end) (not ((:nodes bond) opposite))
                      (#{:solid :bold} (:display bond :solid))
                      (not (centred-double? document bond)))
-          :let [other (first (disj (:nodes bond) end))
-                tip (get-in document [:nodes end :pos])
+          :let [other (first (disj (:nodes bond) end))]
+          :when (visible-bond-axis document end other)
+          :let [tip (get-in document [:nodes end :pos])
                 direction (v/normalize (v/displacement tip (get-in document [:nodes other :pos])) 1)
                 s (style document bond)]]
       [direction
@@ -337,67 +344,60 @@
 
 (defn bond [document id]
   (let [b (get-in document [:bonds id]) [a z] (m/ends b)
-        pa (get-in document [:nodes a :pos]) pz (get-in document [:nodes z :pos])
+        pa (get-in document [:nodes a :pos])
         s (style document b) color (:color s) width (:line-width s)
         order (bond-draw-order b) display (:display b :solid)
         stereo? (#{:wedge :wedge-end :hash :hash-end} display)
-        ;; A single label can take more than half of a compact stereobond.
-        ;; Leave room at both ends if two labels share the bond.
-        centered-label? (or (seq (get-in document [:nodes a :abbreviation :ports]))
-                            (seq (get-in document [:nodes z :abbreviation :ports])))
-        limit (fn [other] (if (or centered-label? (and stereo? (empty? (atom-runs document other)))) 1 0.45))
-        p (clip-label document a pz (limit z))
-        q (clip-label document z pa (limit a))
-        q (if (and centered-label? (neg? (v/inner-product (v/displacement pa pz) (v/displacement p q)))) p q)
+        [p q :as axis] (or (visible-bond-axis document a z) [pa pa])
         direction (v/normalize (v/displacement p q) 1)
         [dx dy] direction normal [(- dy) dx]
         shift #(v/translate %1 (v/scale normal %2))
         attrs {:stroke color :stroke-width width :fill "none" :stroke-linecap "butt" :stroke-linejoin "miter"}
-        axis [p q]
         [narrow wide p q] (if (#{:wedge-end :hash-end} display) [z a q p] [a z p q])
         wedge-width (* 1.5 (:bold-width s))]
     (with-meta
       [:g {:data-bond id}
-     (cond
-       stereo?
-       (map-indexed (fn [i outline]
-                      (with-meta [:polygon {:points (points outline) :fill color}] {:key i}))
-                    (stereo-outline document display narrow wide p q s))
-       (= :hollow display)
-       [:polygon (merge attrs {:points (points [p (shift q (/ wedge-width 2)) (shift q (- (/ wedge-width 2)))])
-                              :fill "white"})]
-       (= display :wavy)
-       (let [n 12]
-         [:polyline (merge attrs {:points (points (for [i (range (inc n))]
-                                                   (shift (v/translate p (v/scale (v/displacement p q) (/ i n)))
-                                                          (* (if (odd? i) 1 -1) width))))})])
-       :else
-       (let [spacing (bond-separation document b)
-             side (if (> order 1) (double-side document b) 0)
-             centred? (and (= order 2) (zero? side) (= display :solid))
-             start-joins (when centred? (axial-joins document a z))
-             end-joins (when centred? (axial-joins document z a))
-             length (v/distance p q)
-             offsets (cond (= order 3) [(- spacing) 0 spacing]
-                           (= order 2) (if (zero? side) [(/ spacing -2) (/ spacing 2)] [0 (* side spacing)])
-                           (= order 1.5) [0 (* (if (zero? side) 1 side) spacing)]
-                           :else [0])]
-         (map-indexed
-          (fn [i offset]
-            (let [stroke (stroke-display b i)
-                  [start-inset end-inset] (cond
-                                            (and centred? (= stroke :solid))
-                                            [(or (centred-double-inset start-joins direction offset length) 0)
-                                             (or (centred-double-inset end-joins (v/invert direction) (- offset) length) 0)]
-                                            (and (not (zero? offset)) (or (not (zero? side)) (= order 3)))
-                                            (offset-bond-insets document b offset length)
-                                            :else [0 0])
-                  from (shift (v/translate p (v/scale direction start-inset)) offset)
-                  to (shift (v/translate q (v/scale direction (- end-inset))) offset)]
-              (with-meta (line from to (cond-> attrs
-                             (= stroke :bold) (assoc :stroke-width (:bold-width s))
-                             (or (= stroke :dash) (and (= order 1.5) (pos? i)))
-                             (assoc :stroke-dasharray (str width " " (* width 2))))) {:key i}))) offsets)))]
+       (when (not= p q)
+        (cond
+         stereo?
+         (map-indexed (fn [i outline]
+                        (with-meta [:polygon {:points (points outline) :fill color}] {:key i}))
+                      (stereo-outline document display narrow wide p q s))
+         (= :hollow display)
+         [:polygon (merge attrs {:points (points [p (shift q (/ wedge-width 2)) (shift q (- (/ wedge-width 2)))])
+                                :fill "white"})]
+         (= display :wavy)
+         (let [n 12]
+           [:polyline (merge attrs {:points (points (for [i (range (inc n))]
+                                                     (shift (v/translate p (v/scale (v/displacement p q) (/ i n)))
+                                                            (* (if (odd? i) 1 -1) width))))})])
+         :else
+         (let [spacing (bond-separation document b)
+               side (if (> order 1) (double-side document b) 0)
+               centred? (and (= order 2) (zero? side) (= display :solid))
+               start-joins (when centred? (axial-joins document a z))
+               end-joins (when centred? (axial-joins document z a))
+               length (v/distance p q)
+               offsets (cond (= order 3) [(- spacing) 0 spacing]
+                             (= order 2) (if (zero? side) [(/ spacing -2) (/ spacing 2)] [0 (* side spacing)])
+                             (= order 1.5) [0 (* (if (zero? side) 1 side) spacing)]
+                             :else [0])]
+           (map-indexed
+            (fn [i offset]
+              (let [stroke (stroke-display b i)
+                    [start-inset end-inset] (cond
+                                              (and centred? (= stroke :solid))
+                                              [(or (centred-double-inset start-joins direction offset length) 0)
+                                               (or (centred-double-inset end-joins (v/invert direction) (- offset) length) 0)]
+                                              (and (not (zero? offset)) (or (not (zero? side)) (= order 3)))
+                                              (offset-bond-insets document b offset length)
+                                              :else [0 0])
+                    from (shift (v/translate p (v/scale direction start-inset)) offset)
+                    to (shift (v/translate q (v/scale direction (- end-inset))) offset)]
+                (with-meta (line from to (cond-> attrs
+                               (= stroke :bold) (assoc :stroke-width (:bold-width s))
+                               (or (= stroke :dash) (and (= order 1.5) (pos? i)))
+                               (assoc :stroke-dasharray (str width " " (* width 2))))) {:key i}))) offsets))))]
       {::axis axis})))
 
 (defn plus-corners [{:keys [pos span]}]

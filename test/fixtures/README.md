@@ -12,6 +12,8 @@ The aldehyde sheet checks two orientations of lactaldehyde alongside propanal an
 
 The N-Boc-glycine sheet checks the specimen's regular 120° backbone. The same attachment rule used during editing gives the Boc label room along its existing axis.
 
+The compact label clearance sheet checks two 9pt bonds and a 12pt N–O link. It captures both atom-label gaps and the remaining visible shafts at the reference font size.
+
 The natural-product panel captures 20-hydroxyecdysone and Kanamycin A at the reference scale. It checks stereochemical identity and composed label clearance, including the explicit placement of a hydroxyl next to a glycosidic oxygen. The structures use public connection tables. [20-Hydroxyecdysone](https://pubchem.ncbi.nlm.nih.gov/compound/5459840) · [Kanamycin A](https://pubchem.ncbi.nlm.nih.gov/compound/6032)
 
 The equilibrium sheet captures straight and curved arrows with equal and unequal shafts. The native arrow sheet and optional private reference supply independent shaft and head contours for the straight cases.

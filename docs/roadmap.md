@@ -85,6 +85,7 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [ ] Complete styled/structural CDX edit round trips: colours, text runs, abbreviations, fragment merges, deletion references, and unsupported-content diagnostics.
 - [x] Honour declared CDX font-table character sets and verify styled Unicode export in native ChemDraw.
 - [x] Calibrate automatic OH/NH2/Cl placement against 36 native angle examples; origins within 0.015pt and bond endpoints within 0.267pt.
+- [x] Use both label clearances on compact bonds, with a visual case for short alcohol and carbonyl bonds and a two-label N–O link. Test fully covered strokes, including stereobonds, and preserve the native endpoint comparisons.
 - [ ] Grow independent native expected renders and tighten geometry comparisons for every resolved discrepancy; snapshots alone do not prove aesthetic correctness.
 - [x] CDXML Open/Save, paste/drop, exact untouched-source retention, typed property conversion, and preservation/loss diagnostics.
 - [x] Preserve unrelated XML, comments, label metadata, font/palette metadata, and styled Unicode through tested edits.

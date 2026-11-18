@@ -43,6 +43,26 @@
 
 (defn rendered-polygons [document id] (shape-polygons (drawing/bond document id)))
 
+(deftest compact-bonds-stop-at-both-labels
+  (let [document (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [9 0] :elem :O}}
+                               :bonds {3 {:nodes #{1 2} :ends [1 2]}})
+        [[x _] [y _]] (::drawing/axis (meta (drawing/bond document 3)))
+        labelled (-> document
+                     (assoc-in [:nodes 1 :elem] :N)
+                     (assoc-in [:nodes 2 :pos] [12 0]))
+        [[from _] [to _]] (::drawing/axis (meta (drawing/bond labelled 3)))]
+    (is (= 0 x))
+    (is (< 3 y 4.5))
+    (is (< 4.3 from 4.6))
+    (is (< 6.7 to 7.1))
+    (doseq [display [:solid :bold :dash :wedge :hash :hollow :wavy]]
+      (let [covered (-> labelled
+                        (assoc-in [:nodes 2 :pos] [6 0])
+                        (assoc-in [:bonds 3 :display] display))
+            shape (drawing/bond covered 3)]
+        (is (nil? (nth shape 2)))
+        (is (= [[0 0] [0 0]] (::drawing/axis (meta shape))))))))
+
 (defn polygon-error [a b]
   (let [directed (fn [p q] (apply max (map (fn [point] (apply min (map #(v/distance-squared point %) q))) p)))]
     (max (directed a b) (directed b a))))

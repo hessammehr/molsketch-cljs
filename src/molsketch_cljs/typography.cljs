@@ -117,7 +117,10 @@
         leaving (reduce min js/Infinity (for [[s d] planes :when (> s 1e-9)] (/ d s)))
         parallel? (some (fn [[s d]] (and (< (abs s) 1e-9) (neg? d))) planes)]
     (when (and (not parallel?) (<= entering leaving))
-      (+ (- (ink-support glyph angle) (* px ux) (* py uy)) margin))))
+      ;; The projected ink usually gives the desired square-ended gap. At a
+      ;; grazing angle, keep the distant corner within one margin of the ray.
+      (min (+ (- (ink-support glyph angle) (* px ux) (* py uy)) margin)
+           (+ leaving margin)))))
 
 (defn label-clearance [style entity runs pos origin angle margin]
   (reduce max 0 (keep #(ink-clearance % origin angle margin) (glyph-ink style entity runs pos))))
