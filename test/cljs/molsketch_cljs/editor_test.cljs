@@ -2,6 +2,7 @@
   (:require [cljs.test :refer-macros [deftest is]]
             [molsketch-cljs.editor :as e]
             [molsketch-cljs.construction :as construction]
+            [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.groups :as groups]
             [molsketch-cljs.model :as m]
@@ -80,6 +81,64 @@
     (is (= 1 (count (get-in placed [:history :past]))))
     (is (= base (e/document (e/undo placed))))
     (is (= expected (e/document (e/redo (e/undo placed)))))))
+
+(deftest imported-placement-keeps-history-and-source-style-until-commit
+  (let [base ethanol
+        fragment (-> ethanol
+                     (update :style assoc :bond-length 20 :line-width 1.5 :font "Arial" :font-size 12)
+                     (assoc-in [:bonds 4 :style] {:color "#21773F" :bond-spacing-abs 3.2})
+                     (assoc-in [:objects 10] {:kind :text :pos [0 25] :text "Sample"
+                                              :runs [{:text "Sam" :font "Arial" :size 16 :face 1}
+                                                     {:text "ple" :size 8 :color "#E54438"}]}))
+        initial (assoc (e/create base) :selection #{[:nodes 1]})
+        aim [65 55]
+        preview (e/arm-import initial fragment aim)
+        matched (e/toggle-import-style preview)
+        styled (get-in matched [:template :fragment])
+        candidate (e/rotate-template matched 15)
+        placed (e/place-template candidate [100 100])
+        inserted (e/document placed)
+        [expected] (templates/place-import base styled aim 15)
+        restored (e/disarm-template candidate)]
+    (is (= base (e/document preview) (e/document matched) (e/document restored)))
+    (is (= (:selection initial) (:selection restored)))
+    (is (= :select (:tool restored)))
+    (is (empty? (get-in restored [:history :past])))
+    (is (= (:template preview) (dissoc (:template (e/toggle-import-style matched)) :matched?)))
+    (is (< (abs (- (* (m/median-bond-length fragment) (/ (get-in base [:style :bond-length]) 20))
+                  (m/median-bond-length styled))) 1e-9))
+    (is (= (get-in base [:style :line-width]) (:line-width (drawing/style styled (get-in styled [:bonds 4])))))
+    (is (nil? (:bond-spacing-abs (drawing/style styled (get-in styled [:bonds 4])))))
+    (is (= "#21773F" (get-in styled [:bonds 4 :style :color])))
+    (is (= [{:text "Sam" :font "Helvetica" :size (* 16 (/ 10 12)) :face 1}
+            {:text "ple" :font "Helvetica" :size (* 8 (/ 10 12)) :color "#E54438"}]
+           (get-in styled [:objects 10 :runs])))
+    (is (= expected inserted))
+    (is (= aim (get-in placed [:last-insert :pos])))
+    (is (= 1 (count (get-in placed [:history :past]))))
+    (is (= base (e/document (e/undo placed))))
+    (is (= inserted (e/document (e/redo (e/undo placed)))))))
+
+(deftest imported-molecules-snap-on-shift-and-can-still-place-freely
+  (let [template (:fragment (templates/find-template :norbornane m/default-style))
+        target (get-in ethanol [:nodes 1 :pos])
+        active (e/arm-import (e/create ethanol) template [75 33])
+        free (e/pointer-move active target {})
+        snap (e/pointer-move active target {:shift true})
+        bypass (e/pointer-move snap target {:shift true :alt true})
+        attached (e/place-template snap target)
+        click (-> active (e/pointer-down target {:shift true}) (e/pointer-up target {:shift true}))
+        collection (-> template (assoc-in [:objects 90] {:kind :text :text "Ring" :pos [0 22]}))
+        artwork (-> (e/arm-import (e/create ethanol) collection target) (e/pointer-move target {:shift true}))]
+    (is (nil? (:template-preview free)))
+    (is (nil? (:template-preview bypass)))
+    (is (nil? (:template-preview artwork)))
+    (is (some? (get-in snap [:template-preview :attachment])))
+    (is (= ethanol (e/document snap)))
+    (is (= (e/document attached) (e/document click)))
+    (is (= 1 (count (m/components (e/document attached)))))
+    (is (= 2 (count (m/components (e/document (e/place-template bypass target))))))
+    (is (= ethanol (e/document (e/undo attached))))))
 
 (deftest template-snap-previews-the-connection-and-commits-once
   (let [base (-> m/blank

@@ -30,6 +30,16 @@
                                              (partition 4 (if (= tag 0x432) (drop 2 data) data)))))
           (:properties object)))
 
+(defn replace-reference [tree from to]
+  (let [replace-id #(if (= from %) to %)]
+    (letfn [(visit [object]
+              (-> object
+                  (update :properties #(reduce-kv (fn [props tag data]
+                                                   (if (reference-property? tag)
+                                                     (assoc props tag (map-references tag data replace-id)) props)) % %))
+                  (update :children #(mapv visit %))))]
+      (visit tree))))
+
 (defn restrict-tree
   "Select visible source paths and their owned subtrees. Retain complete source
   contexts and referenced metadata; discard incomplete reaction steps."

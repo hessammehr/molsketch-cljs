@@ -95,42 +95,50 @@
           (let [{:keys [x y zoom]} (:view state) [width height] (:size state)]
             [(+ x (/ width zoom 2)) (+ y (/ height zoom 2))])))))
 
-(defn insert-document! [fragment position]
-  (let [[left top right bottom] (drawing/bounds fragment)
-        center [(/ (+ left right) 2) (/ (+ top bottom) 2)]
-        [document selection] (m/append-document (current) fragment (v/displacement center position))]
-    (swap! app-state #(-> % (editor/commit document)
-                         (assoc :selection selection :tool :select :last-insert {:pos position :cursor (:cursor %)})))
-    (message! (if-let [warning (first (:warnings fragment))] (str "Structure inserted · " (:message warning)) "Structure inserted"))))
-
-(defn insert-text! [text position]
-  (-> (transfer/read-text text)
-      (.then #(insert-document! % position))
-      (.catch #(message! (str "Could not insert structure: " (.-message %))))))
+(defn receive-import! [source position preview? failure]
+  (let [request (when preview? (js-obj))]
+    (when request
+      (swap! app-state #(-> % editor/cancel (assoc :import-request request :message "Reading drawing…"))))
+    (-> source
+        (.then (fn [fragment]
+                 (swap! app-state (fn [state]
+                                    (cond
+                                      (not request) (editor/insert-document state fragment position)
+                                      (identical? request (:import-request state)) (editor/arm-import state fragment position)
+                                      :else state)))))
+        (.catch (fn [error]
+                  (swap! app-state (fn [state]
+                                     (if (or (not request) (identical? request (:import-request state)))
+                                       (-> state (dissoc :import-request) (assoc :message (str failure (.-message error))))
+                                       state))))))))
 
 (defn editing-text? [event]
   (or (#{"INPUT" "TEXTAREA" "SELECT"} (.-tagName (.-target event))) (.-isContentEditable (.-target event))))
 
+(defn read-transfer [data]
+  (let [files (vec (array-seq (.-files data)))
+        text (.getData data "text/plain")]
+    (cond
+      (seq files) (-> (js/Promise.all (into-array (map transfer/read-file files)))
+                      (.then #(chemistry/combine-records (vec %))))
+      (not (str/blank? text)) (transfer/read-text text))))
+
 (defn paste! [event]
   (when-not (editing-text? event)
-    (let [data (.-clipboardData event) text (.getData data "text/plain") file (aget (.-files data) 0)
-          position (insert-position)]
-      (when (or file (not (str/blank? text)))
-        (.preventDefault event)
-        (if file
-          (-> (transfer/read-file file) (.then #(insert-document! % position))
-              (.catch #(message! (str "Could not paste file: " (.-message %)))))
-          (insert-text! text position))))))
+    (when-let [source (read-transfer (.-clipboardData event))]
+      (.preventDefault event)
+      (receive-import! source (insert-position) false "Could not paste structure: "))))
 
 (defn drop! [event]
   (.preventDefault event)
-  (let [data (.-dataTransfer event) files (vec (array-seq (.-files data))) position (point event)
-        text (.getData data "text/plain")]
-    (if (seq files)
-      (-> (js/Promise.all (clj->js (map transfer/read-file files)))
-          (.then #(insert-document! (chemistry/combine-records (vec %)) position))
-          (.catch #(message! (str "Could not drop drawing: " (.-message %)))))
-      (when-not (str/blank? text) (insert-text! text position)))))
+  (when-let [source (read-transfer (.-dataTransfer event))]
+    (some-> @svg-element .focus)
+    (receive-import! source (point event) (.-shiftKey event) "Could not drop drawing: ")))
+
+(defn submit-structure! [value position preview?]
+  (swap! app-state dissoc :structure-input)
+  (some-> @svg-element .focus)
+  (receive-import! (transfer/read-text value) position preview? "Could not insert structure: "))
 
 (defn clean! []
   (let [base (current) selected (exported)]
@@ -202,14 +210,24 @@
     (swap! app-state editor/rotate-template angle)
     (swap! app-state editor/commit (arrange/rotate (current) (:selection @app-state) angle nil))))
 
+(defn update-placement-modifiers! [event]
+  (let [state @app-state]
+    (when (and (editor/import-placement? state) (:template-point state) (not (:gesture state))
+               (#{"Alt" "Shift"} (.-key event)))
+      (swap! app-state editor/hover-template (:template-point state)
+             {:alt (.-altKey event) :shift (.-shiftKey event)}))))
+
 (defn key-down! [event]
+  (update-placement-modifiers! event)
   (when-not (or (editing-text? event) (:template-panel @app-state) (:condense-edit @app-state)
                 (:equilibrium-edit @app-state))
     (let [key (.-key event) lower (str/lower-case key) command (or (.-metaKey event) (.-ctrlKey event))
           state @app-state selection (editor/active-selection state)
           handled?
           (cond
-            (= key "Escape") (do (swap! app-state #(-> % editor/cancel (assoc :selection #{} :hover nil :tool :select))) true)
+            (= key "Escape")
+            (do (swap! app-state (if (= :template (:tool state)) editor/disarm-template
+                                     #(-> % editor/cancel (assoc :selection #{} :hover nil :tool :select)))) true)
             (= key " ") (do (swap! app-state assoc :space true) true)
             (and command (= lower "z")) (do (swap! app-state (if (.-shiftKey event) editor/redo editor/undo)) true)
             (and command (= lower "y")) (do (swap! app-state editor/redo) true)
@@ -224,6 +242,8 @@
             (do (swap! app-state #(-> % (editor/commit (m/delete-selection (current) (m/expand-selection (current) selection)))
                                      (assoc :selection #{} :hover nil))) true)
             command false
+            (and (= lower "m") (.-shiftKey event) (editor/import-placement? state))
+            (do (swap! app-state editor/toggle-import-style) true)
             (and (= key "Enter") (= :template (:tool state)))
             (do (swap! app-state editor/place-template (insert-position)) true)
             (and (= key "Enter") (editor/selected-equilibrium state))
@@ -506,6 +526,12 @@
       (when (some (fn [[kind id]] (and (= kind :objects) (= :arrow (get-in document [:objects id :kind])))) (:selection state))
         [:button {:on-click #(swap! app-state editor/link-reaction) :title "Link selected reaction artwork (Shift-R)"} "Link reaction"])
       [:button {:on-click #(agent-panel/open! app-state) :title "Drawing commands (⌘/Ctrl-Shift-K)"} "Commands…"]
+      (when (editor/import-placement? state)
+        [:button {:aria-pressed (boolean (get-in state [:template :matched?]))
+                  :class (when (get-in state [:template :matched?]) "active")
+                  :title "Match bond dimensions and typography to this drawing (Shift-M)"
+                  :on-click #(do (swap! app-state editor/toggle-import-style) (some-> @svg-element .focus))}
+         "Match drawing style"])
       [:span.zoom (str (js/Math.round (* zoom 100)) "%")]]
      [:div.canvas-wrap
       [:svg.canvas {:ref attach-canvas! :role "application" :aria-label "Chemical structure editor"
@@ -520,7 +546,10 @@
                                             (swap! app-state editor/pointer-down (point %) (modifiers %))))
                     :on-pointer-move #(swap! app-state editor/pointer-move (point %) (modifiers %))
                     :on-pointer-leave #(when-not (:gesture @app-state)
-                                         (swap! app-state (fn [state] (-> state (assoc :hover nil) (dissoc :template-point :template-preview)))))
+                                         (swap! app-state (fn [state]
+                                                            (cond-> (assoc state :hover nil)
+                                                              (not (editor/import-placement? state))
+                                                              (dissoc :template-point :template-preview)))))
                     :on-pointer-up #(when (:gesture @app-state) (swap! app-state editor/pointer-up (point %) (modifiers %)))
                     :on-pointer-cancel #(swap! app-state editor/cancel)
                     :on-double-click #(let [target (editor/target @app-state (point %))]
@@ -558,20 +587,21 @@
                   :on-change #(swap! app-state assoc-in [:text-edit :value] (.-value (.-target %)))
                   :on-key-down #(when (= "Escape" (.-key %)) (swap! app-state dissoc :text-edit))}]
          [:button {:type "submit"} "Place"]])
-      (when (and (empty? (:nodes document)) (empty? (:objects document)))
+      (when (and (empty? (:nodes document)) (empty? (:objects document)) (not (editor/import-placement? state)))
         [:div.empty-hint "B — draw a bond. 6 — place a ring. Paste SMILES or drop a drawing."])]
      (when (:template-panel state) [template-panel/panel app-state])
      (when-let [edit (:condense-edit state)] [condensation-dialog edit])
      (when-let [{:keys [value position]} (:structure-input state)]
        [:div.dialog-shade
         [:form.structure-dialog {:role "dialog" :aria-label "Insert a structure"
-                                  :on-submit #(do (.preventDefault %) (swap! app-state dissoc :structure-input)
-                                                  (insert-text! value position))}
+                                  :on-submit #(do (.preventDefault %) (submit-structure! value position false))}
          [:label {:for "chemical-input"} "Insert a structure"]
          [:textarea {:id "chemical-input" :auto-focus true :value value :placeholder "Paste SMILES, a MOL/SDF record, or molsketch SVG"
                      :on-change #(swap! app-state assoc-in [:structure-input :value] (.-value (.-target %)))
                      :on-key-down #(when (= "Escape" (.-key %)) (swap! app-state dissoc :structure-input))}]
          [:div [:button {:type "button" :on-click #(swap! app-state dissoc :structure-input)} "Cancel"]
+          [:button {:type "button" :disabled (str/blank? value)
+                    :on-click #(submit-structure! value position true)} "Preview placement"]
           [:button {:type "submit" :disabled (str/blank? value)} "Insert"]]]])
      [:footer [:span {:role "status"} (or (when (= :template (:tool state))
                                                 (get-in state [:template-preview :error]))
@@ -590,7 +620,9 @@
   (when-not @root (reset! root (dom/create-root (.getElementById js/document "app"))))
   (.addEventListener js/window "keydown" key-down!)
   (.addEventListener js/window "paste" paste!)
-  (.addEventListener js/window "keyup" #(when (= " " (.-key %)) (swap! app-state assoc :space false)))
+  (.addEventListener js/window "keyup" (fn [event]
+                                         (update-placement-modifiers! event)
+                                         (when (= " " (.-key event)) (swap! app-state assoc :space false))))
   (.addEventListener js/window "blur" #(swap! app-state (fn [state] (-> state editor/cancel (assoc :space false)))))
   (add-watch app-state :autosave
              (fn [_ _ old new]

@@ -59,6 +59,39 @@
         (is (no-dangling-references? tree))
         (when (= base host) (is (.includes xml "custom=\"host\"")))))))
 
+(deftest attaching-two-native-molecules-keeps-all-bonds-in-one-connection-table
+  (let [host (cdxml/read (str "<CDXML><page id='50'><fragment id='20' custom='host'>"
+                              "<n id='1' p='50 50'/><n id='2' p='64.3984375 50'/>"
+                              "<b id='3' B='1' E='2' Order='1'/></fragment></page></CDXML>"))
+        imported (cdxml/read (str "<CDXML BondLength='20' LineWidth='1.5'>"
+                                  "<colortable><color r='0' g='0.5' b='0'/></colortable>"
+                                  "<page id='51'><fragment id='21' Absolute='yes'>"
+                                  "<n id='1' p='40 40'/><n id='2' p='60 40'/>"
+                                  "<b id='3' B='1' E='2' Order='1' color='2'/></fragment></page></CDXML>"))
+        changed (templates/match-import-style host imported)
+        {:keys [document attachment]} (templates/attach host changed 2 {:anchor 1 :angle 60})
+        tree (chemdraw/write document)
+        table (first (tagged tree 0x8003))
+        atoms (set (map :id (tagged table 0x8004)))
+        bonds (tagged table 0x8005)
+        xml (cdxml/write document)
+        detached (update document :bonds dissoc attachment)]
+    (is (= 1 (count (tagged tree 0x8003))))
+    (is (= 4 (count atoms)))
+    (is (= 3 (count bonds)))
+    (is (every? (fn [bond] (every? atoms (chemdraw/bond-end-ids bond))) bonds))
+    (is (= 1 (chemdraw/number-prop table 0x501 0)))
+    (is (no-dangling-references? tree))
+    (is (.includes xml "custom=\"host\""))
+    (is (= 2 (count (tagged (chemdraw/write detached) 0x8003))))
+    (doseq [restored [(cdxml/read xml) (chemdraw/read (cdx/read (cdx/write tree)))]]
+      (is (= (m/components document) (m/components restored)))
+      (is (= (get-in document [:bonds attachment :ends]) (get-in restored [:bonds attachment :ends])))
+      (is (= 1 (count (filter #(= "#008000" (get-in % [:style :color])) (vals (:bonds restored))))))
+      (is (every? #(< (abs (- (get-in host [:style :bond-length]) %)) 1e-3)
+                  (map (fn [bond] (apply v/distance (map #(get-in restored [:nodes % :pos]) (m/ends bond))))
+                       (vals (:bonds restored))))))))
+
 (deftest reflecting-an-asymmetric-fusion-edge-preserves-stereochemistry
   (async done
     (-> (chemistry/read-smiles "N1C[C@H](F)CCC1")

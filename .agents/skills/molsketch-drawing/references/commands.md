@@ -36,7 +36,7 @@ New documents follow the supplied reference's style (14.3984pt bonds and 10pt He
 | `caption` | `pos`, `text`, optional `id` alias, `style`, and `text-anchor` of `"start"`, `"middle"`, or `"end"` |
 | `arrow` | `from`, `to`, optional `bend` or `control` and optional `control2`, `id` alias, `style`, `arrow-type`, optional `equilibrium-ratio` and `shaft-spacing` |
 | `set-equilibrium` | `id` of an existing equilibrium arrow and one or both of `equilibrium-ratio` and `shaft-spacing` |
-| `insert` | `text`, optional `filename` hint, `offset:[0,0]` and `atoms` or `bonds` alias arrays |
+| `insert` | `text`, optional `filename` hint, `offset:[0,0]`, `atoms` or `bonds` alias arrays, and `match-style:true` to adopt drawing dimensions and fonts while retaining source colours |
 | `translate` | `delta:[dx,dy]`, optional `items` |
 | `rotate` | `angle`, optional `items`, `center` (default selected bounds center) |
 | `scale` | positive `factor`, optional `items`, `center` |

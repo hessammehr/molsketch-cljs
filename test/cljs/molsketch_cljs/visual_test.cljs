@@ -27,7 +27,7 @@
           binary (-> document chemdraw/write cdx/write cdx/read chemdraw/read)]
       (is (= (digest expected) (digest actual)) (str id ": render changed; inspect " fixtures/actual-root "index.html"))
       (is (not (re-find #"NaN|Infinity" actual)) (str id ": invalid geometry"))
-      (is (= document restored) (str id ": editable SVG round trip"))
+      (is (= (chemdraw/compact-source document) restored) (str id ": editable SVG round trip"))
       (is (= (count (:nodes document)) (count (:nodes binary))) (str id ": CDX atom count"))
       (is (= (count (:bonds document)) (count (:bonds binary))) (str id ": CDX bond count"))
       (cond

@@ -75,6 +75,45 @@
 (defn place [document fragment position angle]
   (m/append-document document (positioned fragment [0 0] angle) position))
 
+(defn place-import [document fragment position angle]
+  (let [center (arrange/center (drawing/bounds fragment))
+        fragment (if (zero? angle) fragment
+                     (m/transform-selection fragment #{} #(v/transform-with-origin (fn [p] (v/rotate-degrees p angle)) % center)))]
+    (m/append-document document fragment (v/displacement center position))))
+
+(def import-geometry-keys
+  [:bond-length :line-width :bold-width :bond-spacing :bond-spacing-abs :margin :hash-spacing])
+
+(defn match-import-style [document fragment]
+  (let [source (drawing/style fragment {})
+        target (drawing/style document {})
+        geometry (select-keys target import-geometry-keys)
+        length (:bond-length source)
+        factor (if (pos? length) (/ (:bond-length target) length) 1)
+        font-ratio (if (pos? (:font-size source)) (/ (:font-size target) (:font-size source)) 1)
+        geometry-style #(merge (dissoc % :bond-spacing-abs) geometry)
+        text-style (fn [style]
+                     (assoc (geometry-style style) :font (:font target)
+                            :font-size (* font-ratio (or (:font-size style) (:font-size source)))))
+        text-entity (fn [entity run-key]
+                      (cond-> (update entity :style text-style)
+                        (seq (get entity run-key))
+                        (update run-key (fn [runs]
+                                          (mapv (fn [run]
+                                                  (cond-> (assoc (dissoc run :font-id) :font (:font target))
+                                                    (:size run) (update :size * font-ratio))) runs)))))
+        circle-style (fn [system]
+                       (cond-> system (:circle-style system)
+                         (assoc-in [:circle-style :line-width] (:line-width target))))
+        scaled (if (= 1 factor) fragment (m/transform-selection fragment #{} #(v/scale % factor)))]
+    (-> scaled
+        (update :style text-style)
+        (update :nodes #(update-vals % (fn [node] (text-entity (dissoc node :label-pos :label-box) :label-runs))))
+        (update :bonds #(update-vals % (fn [bond] (update bond :style geometry-style))))
+        (update :objects #(update-vals % (fn [object] (text-entity object :runs))))
+        (cond-> (seq (:aromatic scaled))
+          (update :aromatic #(mapv (fn [entry] (update entry :systems (fn [systems] (mapv circle-style systems)))) %))))))
+
 (defn attachment-site? [document id]
   (when-let [node (get-in document [:nodes id])]
     (if-let [group (:abbreviation node)]
@@ -121,7 +160,11 @@
     (let [f (attachment-transform document fragment target anchor angle turn)
           [added selection ids] (m/append-document document (m/transform-selection fragment #{} f) [0 0])
           id (m/next-id added)
-          joined (m/connect added target (ids [:nodes anchor]))
+          new-anchor (ids [:nodes anchor])
+          imports (count (:cdx-imports added))
+          joined (cond-> (m/connect added target new-anchor)
+                   (> imports (count (:cdx-imports document)))
+                   (assoc-in [:cdx-imports (dec imports) :attachment] [id target new-anchor]))
           [from to] (::drawing/axis (meta (drawing/bond joined id)))]
       (when (< (v/distance from to) (* 2 (:line-width (drawing/style joined (get-in joined [:bonds id])))))
         (throw (ex-info "Rotate the template to leave room around its attachment labels" {:atom target})))

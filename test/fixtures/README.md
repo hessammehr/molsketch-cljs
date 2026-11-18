@@ -24,6 +24,8 @@ The linked-reaction sheet captures a two-step oxidation with a shared intermedia
 
 The fused-template sheet checks an upright three-ring framework and a fused pair of chairs. The accompanying source tests cover single connection tables for native imports, retained bond styles and stereochemistry when a template needs reflection.
 
+The import-style sheet compares an imported CDXML fragment at its source size and with the drawing’s bond dimensions and typography. It checks both chemical identities and preserves the imported caption’s colours, emphasis and relative text sizes.
+
 The attached-template sheet checks a chair joined through a labelled oxygen and a decalin attached to an ethyl chain. It checks both identities, the bond-to-label gap, bold chair edges and the upright shared bond of the fused ring.
 
 The template sheet captures cyclohexane and oxane chairs, a symmetric norbornane bridge inside a regular hexagon, and decalin with an upright shared edge. It checks reusable placement and all four molecular identities.

@@ -188,7 +188,7 @@
    "group" [:id :items] "ungroup" [:items] "reaction" [:id :scheme :steps]
    "aromatic" [:mode :items] "template" [:name :at :atom :bond :anchor :edge :side :angle :atoms :bonds :attachment]
    "duplicate" [:items :offset] "reflect" [:items :axis] "align" [:items :mode] "distribute" [:items :axis]
-   "style" [:items :scope :properties] "delete" [:items] "insert" [:text :filename :offset :atoms :bonds] "clean" [:items]})
+   "style" [:items :scope :properties] "delete" [:items] "insert" [:text :filename :offset :atoms :bonds :match-style] "clean" [:items]})
 
 (defn execute [context {:keys [op id properties] :as command}]
   (let [document (:document context)]
@@ -343,9 +343,12 @@
                  (assoc context :document document :selection (set/intersection (:selection context) (m/all-items document))))
       "insert" (let [text (:text command)]
                  (require! (and (string? text) (not (str/blank? text))) "Insert needs chemical text")
+                 (when (contains? command :match-style)
+                   (require! (boolean? (:match-style command)) "match-style must be true or false"))
                  (-> (transfer/read-text text (:filename command))
                      (.then (fn [fragment]
-                              (let [[document selection] (m/append-document document fragment (point (:offset command [0 0])))]
+                              (let [fragment (if (:match-style command) (templates/match-import-style document fragment) fragment)
+                                    [document selection] (m/append-document document fragment (point (:offset command [0 0])))]
                                 (placed context document selection command))))))
       "clean" (let [selection (targets context command) selected (m/selected-document document selection)]
                 (-> (chemistry/clean-up selected)

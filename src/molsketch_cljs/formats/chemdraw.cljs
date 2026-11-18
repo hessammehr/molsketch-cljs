@@ -655,29 +655,43 @@
                     (map-indexed vector (:children object)))))]
     (find-path tree [])))
 
+(defn merge-connection-table [tree imported host-path incoming-path children]
+  (let [incoming (get-in imported incoming-path)
+        host (get-in tree host-path)
+        remap #(source/replace-reference % (:id incoming) (:id host))
+        {nodes-and-bonds true others false}
+        (group-by #(contains? #{0x8004 0x8005} (:tag %)) (map remap children))
+        tree (cond-> (update-in tree (conj host-path :children) into (map #(dissoc % :xml-index) nodes-and-bonds))
+               (> (number-prop incoming 0x501 0) (number-prop host 0x501 0))
+               (assoc-in (conj host-path :properties 0x501) (prop incoming 0x501)))
+        imported (cond-> (remap imported)
+                   (seq others) (assoc-in (conj incoming-path :children) others)
+                   (empty? others) (update-in (pop incoming-path)
+                                              #(filterv (fn [object] (not= (:id object) (:id incoming))) %)))]
+    [tree imported]))
+
 (defn merge-fused-source [tree imported shared]
-  (if-not (seq shared) [tree imported]
-    (let [bond (some (fn [[[kind _] id]] (when (= kind :bonds) id)) shared)
-          atoms (sort (keep (fn [[[kind _] id]] (when (= kind :nodes) id)) shared))
-          shared-ids (set (vals shared))
-          incoming-path (fragment-containing imported 0x8005 bond)
-          incoming (when incoming-path (get-in imported incoming-path))
-          present (set (map :id (:children incoming)))
-          _ (when-not (every? present shared-ids)
-              (throw (ex-info "The saved template's native edge spans multiple fragments" {:bond bond})))
-          host-path (or (fragment-containing tree 0x8005 bond)
-                        (some #(fragment-containing tree 0x8004 %) atoms))
-          children (filterv #(not (shared-ids (:id %))) (:children incoming))]
-      (if-not host-path
-        [tree (assoc-in imported (conj incoming-path :children) children)]
-        (let [{nodes-and-bonds true others false}
-              (group-by #(contains? #{0x8004 0x8005} (:tag %)) children)
-              updated (update-in tree (conj host-path :children) into (map #(dissoc % :xml-index) nodes-and-bonds))
-              imported (if (seq others) (assoc-in imported (conj incoming-path :children) others)
-                         (update-in imported (pop incoming-path)
-                                    #(filterv (fn [object] (not= (:id object) (:id incoming))) %)))]
-          ;; Both existing and new endpoints belong to one native connection table.
-          [updated imported])))))
+  (let [bond (some (fn [[[kind _] id]] (when (= kind :bonds) id)) shared)
+        atoms (sort (keep (fn [[[kind _] id]] (when (= kind :nodes) id)) shared))
+        shared-ids (set (vals shared))
+        incoming-path (fragment-containing imported 0x8005 bond)
+        incoming (get-in imported incoming-path)
+        present (set (map :id (:children incoming)))
+        _ (when-not (every? present shared-ids)
+            (throw (ex-info "The saved template's native edge spans multiple fragments" {:bond bond})))
+        host-path (or (fragment-containing tree 0x8005 bond)
+                      (some #(fragment-containing tree 0x8004 %) atoms))
+        children (filterv #(not (shared-ids (:id %))) (:children incoming))]
+    (if host-path
+      (merge-connection-table tree imported host-path incoming-path children)
+      [tree (assoc-in imported (conj incoming-path :children) children)])))
+
+(defn merge-attached-source [tree imported document [bond target anchor]]
+  (let [host-path (fragment-containing tree 0x8004 target)
+        incoming-path (fragment-containing imported 0x8004 anchor)]
+    (if (and host-path incoming-path (= #{target anchor} (get-in document [:bonds bond :nodes])))
+      (merge-connection-table tree imported host-path incoming-path (get-in imported (conj incoming-path :children)))
+      [tree imported])))
 
 (defn imported-sources
   "Materialize retained fragment sources into one ID/resource namespace. The
@@ -696,7 +710,7 @@
           start (max (source/maximum-id initial) (m/next-id document))
           [tree additions _]
           (reduce
-           (fn [[tree additions last-id] {:keys [ids offset shared] fragment :document}]
+           (fn [[tree additions last-id] {:keys [ids offset shared attachment] fragment :document}]
              (if-not (some (fn [[[kind _ :as item] new-id]]
                              (and (not (contains? shared item)) (get-in document [kind new-id]))) ids)
                [tree additions last-id]
@@ -710,7 +724,10 @@
                      resources (source/merge-resources tree original)
                      imported (source/remap-tree original mapping (:fonts resources) (:colors resources) offset
                                                  (source/stereo-group-map tree original))
-                     [merged imported] (merge-fused-source (:tree resources) imported shared)
+                     [merged imported] (cond
+                                         (seq shared) (merge-fused-source (:tree resources) imported shared)
+                                         attachment (merge-attached-source (:tree resources) imported document attachment)
+                                         :else [(:tree resources) imported])
                      page (page-path merged)
                      ;; Page wrappers are layout, not chemical groups. ChemDraw
                      ;; treats an artificial group as one reaction participant
