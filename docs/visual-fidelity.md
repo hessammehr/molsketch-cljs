@@ -60,6 +60,8 @@ Native testing exposed an isotope-wrap failure when a label crossed the physical
 
 The compact lactic-acid carbonyl exposed a gap between separate butt-capped strokes. The renderer fills the outside corner where two unlabelled axial bonds meet. Where those bonds straddle a centred double, its strokes extend to their intersections on each side. All three tested junction positions agree with the independent native SVG within 0.001pt. The same geometry renders on the canvas and in SVG.
 
+Aldehydes with an implicit choice of double-bond placement join the chain through an axial stroke. Their second stroke sits on the inside of the bend and follows the adjacent bond angle. Across 30 aldehyde strokes in the private native SVG, endpoints agree within 0.080pt, with a 0.085pt test limit. An explicit double-bond placement still takes precedence.
+
 The native SVG export exposes filled bond polygons and arrow paths, allowing numerical comparisons in addition to screenshots. Keep it alongside the local duplicate, outside the repository.
 
 The reference has eight straight full-headed arrows, two curved full-headed arrows, one equilibrium arrow, and two wavy lines without heads. Their settings are now represented separately. Shared geometry drives rendering, picking, curve/arrow bounds, and handles. Circular arrows expose endpoints and a bend handle; Bézier curves expose control handles. Completed handle drags are undoable transactions.

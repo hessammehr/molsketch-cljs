@@ -141,8 +141,23 @@
               (let [next (remove seen (neighbours id))]
                 (recur (into (subvec queue 1) (map #(conj path %) next)) (into seen next)))))))))
 
+(defn aldehyde-side [document [a b]]
+  (let [element #(get-in document [:nodes % :elem] :C)
+        [carbon oxygen] (if (= :O (element a)) [b a] [a b])]
+    (when (and (= :C (element carbon)) (= :O (element oxygen))
+               (= 1 (count (m/neighbours document oxygen))))
+      (let [branches (disj (m/neighbours document carbon) oxygen)]
+        (when (and (= 1 (count branches)) (= 1 (m/hydrogens document carbon))
+                   (empty? (atom-runs document carbon)))
+          (let [position #(get-in document [:nodes % :pos])
+                axis (v/displacement (position a) (position b))
+                branch (v/displacement (position carbon) (position (first branches)))
+                side (v/inner-product (arrows/normal axis) branch)]
+            (when (> (abs side) 1e-8) (if (pos? side) 1 -1))))))))
+
 (defn double-side [document bond]
   (or (:double-side bond)
+      (when (= 2 (:order bond)) (aldehyde-side document (m/ends bond)))
       (let [[a b] (m/ends bond)]
         (if-let [ring (ring-path document a b)]
           (let [positions (map #(get-in document [:nodes % :pos]) ring)
@@ -385,12 +400,15 @@
         attrs {:stroke (if (= 1 (count colors)) (first colors) (:color s)) :stroke-width width
                :fill "none" :stroke-linecap "round" :data-delocalized (first boundary)}]
     (if fused?
-      (let [joints (keep-indexed #(when (seams %2) %1) boundary)]
-        (when-let [paths (aromatic/contour points (set joints) inset gap boxes)]
+      (let [outer-edges (set (aromatic/edges boundary))
+            fusion-bonds (for [bond (vals (:bonds document)) :let [ends (:nodes bond)]
+                               :when (and (every? seams ends) (not (outer-edges ends)))]
+                           (mapv #(get-in document [:nodes % :pos]) (m/ends bond)))]
+        (when-let [paths (aromatic/contour points fusion-bonds (* 1.2 inset) (max inset (* 2 width)) gap boxes)]
           [:g (select-keys attrs [:data-delocalized])
            (map-indexed (fn [i path]
                           (with-meta [:path (assoc (dissoc attrs :data-delocalized) :d (curves/data path))] {:key i})) paths)]))
-      (when-let [{[x y] :center radius :radius} (aromatic/circle points inset gap boxes)]
+      (when-let [{[x y] :center radius :radius} (aromatic/circle points (* 1.6 inset) gap boxes)]
         [:circle (assoc attrs :cx x :cy y :r radius)]))))
 
 (defn structure [document]

@@ -152,7 +152,8 @@
     (when-let [svg (.-MOLSKETCH_REFERENCE_SVG js/process.env)]
       (let [document (cdxml/read (fs/readFileSync source "utf8")) native (native-bond-strokes svg)
             comparisons (for [[id bond] (:bonds document)
-                              :when (and (= 2 (:order bond)) (not (zero? (drawing/double-side document bond))))
+                              :when (and (= 2 (:order bond)) (not (zero? (drawing/double-side document bond)))
+                                     (not (and (nil? (:double-side bond)) (drawing/aldehyde-side document (m/ends bond)))))
                               :let [[a b] (m/ends bond) line (second (rendered-lines document id))
                                     labelled? (or (seq (drawing/atom-runs document a)) (seq (drawing/atom-runs document b)))]]
                           {:bond id :labelled? (boolean labelled?) :error (endpoint-error line (:ends (closest-stroke native line)))})
@@ -185,3 +186,41 @@
         [a b] (drawing/offset-bond-insets hexagon (get-in hexagon [:bonds 1]) 3.6 30)]
     (is (< (abs (- 2.0785 a)) 0.003))
     (is (< (abs (- a b)) 1e-8))))
+
+(deftest aldehydes-join-the-adjacent-bond-with-an-axial-stroke
+  (let [length (:bond-length m/reference-style)
+        carbon [0 0]
+        oxygen [length 0]
+        branch (v/rotate-degrees oxygen -120)
+        document (assoc m/blank :nodes {1 {:pos carbon} 2 {:pos oxygen :elem :O} 3 {:pos branch}}
+                                :bonds {4 {:order 2 :nodes #{1 2} :ends [1 2]}
+                                        5 {:nodes #{1 3} :ends [1 3]}})
+        [[main-start main-end] [[x y] secondary-end]] (rendered-lines document 4)
+        reversed (assoc-in document [:bonds 4 :ends] [2 1])
+        explicit-centre (assoc-in document [:bonds 4 :double-side] 0)]
+    (is (= 1 (drawing/double-side document (get-in document [:bonds 4]))))
+    (is (= -1 (drawing/double-side reversed (get-in reversed [:bonds 4]))))
+    (is (= 0 (drawing/double-side explicit-centre (get-in explicit-centre [:bonds 4]))))
+    (is (= carbon main-start))
+    (is (some? (drawing/outside-bond-join document 1)))
+    (is (< (abs (- 1.4963 x)) 0.001))
+    (is (< (abs (- (* 0.18 length) y)) 1e-9))
+    (is (< (abs (- (first main-end) (first secondary-end))) 1e-9))
+    (doseq [[a b] (map vector (rendered-lines document 4) (rendered-lines reversed 4))]
+      (is (< (endpoint-error a b) 1e-9)))))
+
+(deftest private-reference-aldehyde-strokes
+  (when-let [source (.-MOLSKETCH_REFERENCE_CDXML js/process.env)]
+    (when-let [target (.-MOLSKETCH_REFERENCE_SVG js/process.env)]
+      (let [document (cdxml/read (fs/readFileSync source "utf8"))
+            native (vec (native-bond-strokes target))
+            errors (vec (for [[id bond] (:bonds document)
+                              :when (and (= 2 (:order bond)) (nil? (:double-side bond))
+                                         (drawing/aldehyde-side document (m/ends bond)))
+                              line (rendered-lines document id)
+                              :let [match (closest-stroke native line)]]
+                          [id (endpoint-error line (:ends match))]))
+            largest (reduce max 0 (map second errors))]
+        (is (= 30 (count errors)))
+        (println "Reference aldehyde strokes:" (count errors) "largest endpoint difference" largest "pt")
+        (is (< largest 0.085) (str (filter #(>= (second %) 0.085) errors)))))))

@@ -72,8 +72,8 @@
 (defn rounded-corner [vertices vertex]
   (let [n (count vertices)
         corner (vertices vertex)
-        a (curves/interpolate corner (vertices (mod (dec vertex) n)) 0.32)
-        b (curves/interpolate corner (vertices (mod (inc vertex) n)) 0.32)]
+        a (curves/interpolate corner (vertices (mod (dec vertex) n)) 0.5)
+        b (curves/interpolate corner (vertices (mod (inc vertex) n)) 0.5)]
     [a (curves/interpolate a corner (/ 2 3)) (curves/interpolate b corner (/ 2 3)) b]))
 
 (defn inside? [edges [x y]]
@@ -98,30 +98,29 @@
               (for [[a b] (partition 2 1 (concat [0] crossings [1])) :when (clear-at (/ (+ a b) 2))]
                 (if (= [a b] [0 1]) segment (curves/section segment a b))))) path))
 
-(defn continuous-paths [segments]
-  (reduce (fn [paths segment]
-            (let [previous (peek (peek paths))]
-              (if (and previous (< (v/distance (peek previous) (first segment)) 1e-6))
-                (update paths (dec (count paths)) conj segment)
-                (conj paths [segment])))) [] segments))
+(defn adjoining? [a b]
+  (< (v/distance (peek a) (first b)) 1e-6))
 
-(defn contour [points seams inset label-gap boxes]
+(defn continuous-paths [segments]
+  (let [paths (reduce (fn [paths segment]
+                        (let [previous (peek (peek paths))]
+                          (if (and previous (adjoining? previous segment))
+                            (update paths (dec (count paths)) conj segment)
+                            (conj paths [segment])))) [] segments)]
+    (if (and (> (count paths) 1) (adjoining? (peek (peek paths)) (ffirst paths)))
+      (assoc (pop paths) 0 (into (peek paths) (first paths)))
+      paths)))
+
+(defn contour [points fusion-bonds inset fusion-gap label-gap boxes]
   (when-let [vertices (inset-corners points inset)]
-    (let [n (count vertices) corners (mapv #(rounded-corner vertices %) (range n))
-          outline (vec (paired points))
+    (let [outline (vec (paired points))
+          path (mapv #(rounded-corner vertices %) (range (count vertices)))
           clear? (fn [point]
-                   (and (inside? outline point) (every? #(>= (box-distance point %) label-gap) boxes)))
-          breaks (vec (sort seams))
-          stops (if (seq breaks) (conj breaks (+ n (first breaks))) [0 n])
-          paths (mapv (fn [[start end]]
-                        (into [] (mapcat (fn [index]
-                                          (let [i (mod index n) j (mod (inc index) n)
-                                                edge (curves/line (peek (corners i)) (first (corners j)))]
-                                            (cond-> [edge]
-                                              (or (empty? breaks) (< (inc index) end)) (conj (corners j))))))
-                              (range start end))) (partition 2 1 stops))
-          visible (vec (filter #(> (curves/length %) (* 2.4 inset))
-                               (mapcat #(continuous-paths (clear-segments % clear?)) paths)))
+                   (and (inside? outline point)
+                        (every? (fn [[a b]] (>= (v/distance-line-section a b point) fusion-gap)) fusion-bonds)
+                        (every? #(>= (box-distance point %) label-gap) boxes)))
+          visible (filterv #(> (curves/length %) (* 3.2 inset))
+                           (continuous-paths (clear-segments path clear?)))
           coverage (reduce + (map curves/length visible))]
-      ;; With too little room, keep the original bond lines instead of leaving scraps of curves.
-      (when (> coverage (* 0.52 (reduce + (map curves/length paths)))) visible))))
+      ;; Keep the chemical bond-line display when the curve has too little room.
+      (when (> coverage (* 0.6 (curves/length path))) visible))))
