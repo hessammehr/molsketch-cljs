@@ -11,11 +11,17 @@
    :nodes (into {} (map-indexed (fn [index [element x y]] [(inc index) {:elem element :pos [x y]}]) atoms))
    :bonds (into {} (map-indexed (fn [index [a b order]] [(inc index) {:nodes #{a b} :ends [a b] :order (or order 1)}]) bonds))})
 
+(def r-group {:label "R" :generic-nickname "R"})
+
+(defn r-group? [node] (= "R" (:generic-nickname node)))
+
 (def standard
   (let [h (/ (Math/sqrt 3) 2)
         phenyl [[:C 0 0] [:C 0.5 h] [:C 1.5 h] [:C 2 0] [:C 1.5 (- h)] [:C 0.5 (- h)]]
         ring [[1 2 2] [2 3] [3 4 2] [4 5] [5 6 2] [6 1]]
-        tert-butyl [[:C 0 0] [:C 0.5 h] [:C 1 0] [:C 0.5 (- h)]]]
+        tert-butyl [[:C 0 0] [:C 0.5 h] [:C 1 0] [:C 0.5 (- h)]]
+        methylamine (assoc-in (fragment [[:N 0 0] [:C 0.5 h]] [[1 2]]) [:nodes 1 :hydrogen-count] 1)
+        methoxy (fragment [[:O 0 0] [:C 0.5 h]] [[1 2]])]
     {"Me" (fragment [[:C 0 0]] [])
      "Et" (fragment [[:C 0 0] [:C 0.5 h]] [[1 2]])
      "iPr" (fragment (subvec tert-butyl 0 3) [[1 2] [1 3]])
@@ -23,7 +29,11 @@
      "Ph" (fragment phenyl ring)
      "Bn" (fragment (into [[:C 0 0]] (map (fn [[elem x y]] [elem (+ 0.5 x) (+ h y)]) phenyl))
                     (into [[1 2]] (map (fn [[a b order]] [(inc a) (inc b) order]) ring)))
-     "OMe" (fragment [[:O 0 0] [:C 0.5 h]] [[1 2]])
+     "OMe" methoxy
+     "OCH3" methoxy
+     "OR" (update-in methoxy [:nodes 2] merge r-group)
+     "NHMe" methylamine
+     "NHCH3" methylamine
      "OEt" (fragment [[:O 0 0] [:C 0.5 h] [:C 1.5 h]] [[1 2] [2 3]])
      "Boc" (fragment [[:C 0 0] [:O 0.5 (- h)] [:O 0.5 h] [:C 1.5 h]
                        [:C 2 0] [:C 2 (* 2 h)] [:C 2.5 h]] [[1 2 2] [1 3] [3 4] [4 5] [4 6] [4 7]])

@@ -559,7 +559,7 @@
 
 (defn condense-selection [document selection label root]
   (let [nodes (map #(get-in document [:nodes %]) (m/selection-nodes document selection))]
-    (when (some #(and (not (:abbreviation %)) (not (atoms/simple-label? %))) nodes)
+    (when (some #(not (or (:abbreviation %) (abbreviations/r-group? %) (atoms/simple-label? %))) nodes)
       (throw (ex-info "Assign chemical identities to display-only labels before condensing" {})))
     (let [[result id] (abbreviations/condense document selection label root)]
       (when (get-in result [:nodes id :abbreviation :ports])

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CDXML BondLength="14.3984" LineWidth="0.9071" BoldWidth="2" MarginWidth="1.6016" BondSpacing="18" LabelFont="21" LabelSize="10">
+  <fonttable><font id="21" charset="macintosh" name="Helvetica"/></fonttable>
+  <page id="1" BoundingBox="0 0 612 792">
+    <fragment id="100">
+      <n id="101" p="44 64"/>
+      <n id="102" p="31.53 56.8"/>
+      <n id="103" p="44 78.4" Element="9"/>
+      <n id="104" p="56.47 56.8" NodeType="Fragment">
+        <fragment id="120">
+          <n id="121" p="56.47 56.8" Element="7" NumHydrogens="1"/>
+          <n id="122" p="68.94 64"/>
+          <n id="123" p="44 64" NodeType="ExternalConnectionPoint"/>
+          <b id="128" B="121" E="122"/>
+          <b id="129" B="121" E="123" Display="WedgedHashEnd"/>
+        </fragment>
+        <t><s font="21" size="10" face="96">NHCH3</s></t>
+      </n>
+      <b id="110" B="101" E="102"/>
+      <b id="111" B="101" E="103"/>
+      <b id="112" B="101" E="104" Display="WedgedHashBegin"/>
+    </fragment>
+    <fragment id="200">
+      <n id="201" p="158 64"/>
+      <n id="202" p="145.53 56.8"/>
+      <n id="203" p="170.47 56.8" NodeType="Fragment">
+        <fragment id="220">
+          <n id="221" p="170.47 56.8" Element="8" NumHydrogens="0"/>
+          <n id="222" p="182.94 64" NodeType="GenericNickname" GenericNickname="R" NumHydrogens="0">
+            <t><s font="21" size="10">R</s></t>
+          </n>
+          <n id="223" p="158 64" NodeType="ExternalConnectionPoint"/>
+          <b id="228" B="221" E="222"/>
+          <b id="229" B="223" E="221"/>
+        </fragment>
+        <t><s font="21" size="10" face="96">OR</s></t>
+      </n>
+      <b id="210" B="201" E="202"/>
+      <b id="211" B="201" E="203"/>
+    </fragment>
+  </page>
+</CDXML>

@@ -178,8 +178,8 @@
         (-> (chemistry/cleanup-result document #{})
             (.then (fn [{after :document :keys [cleaned skipped]}]
                      (println "Reference cleanup:" cleaned "molecules edited," (count skipped) "skipped")
-                     (is (pos? cleaned))
-                     (is (seq skipped))
+                     (is (= 24 cleaned))
+                     (is (empty? skipped))
                      (is (= (select-keys document [:objects :groups :schemes :warnings])
                             (select-keys after [:objects :groups :schemes :warnings])))
                      (is (= (set (keys (:nodes document))) (set (keys (:nodes after)))))

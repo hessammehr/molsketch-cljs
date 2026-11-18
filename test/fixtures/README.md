@@ -24,6 +24,8 @@ The linked-reaction sheet captures a two-step oxidation with a shared intermedia
 
 The cleanup sheet shows the same esterification before and after cleaning one atom in each participant. It checks the positions of both molecules, the retained linked arrows and conditions, and the identity of both stereocentres.
 
+The stereo and generic attachment control uses a reversed internal bond order to check that a condensed NHCH3 and its host agree about the hashed wedge. It also checks that OR keeps a generic R when expanded and round-tripped in CDX and CDXML.
+
 The fused-template sheet checks an upright three-ring framework and a fused pair of chairs. The accompanying source tests cover single connection tables for native imports, retained bond styles and stereochemistry when a template needs reflection.
 
 The transform sheet uses native hydroxyl labels to compare a source molecule, a half-turn and a larger copy. It checks outward labels, fixed type sizes and retained chemistry.

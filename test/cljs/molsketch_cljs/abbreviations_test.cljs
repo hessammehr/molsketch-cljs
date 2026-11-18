@@ -14,7 +14,8 @@
             [molsketch-cljs.formats.molfile :as molfile]
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.model :as m]
-            [molsketch-cljs.util :as v]))
+            [molsketch-cljs.util :as v]
+            ["fs" :as fs]))
 
 (defn collapsed [label]
   (-> m/blank
@@ -117,6 +118,65 @@
     (is (= "Ph" (get-in named [:nodes 3 :label])))
     (is (= 2 (count (get-in named [:nodes 3 :abbreviation :nodes]))))
     (is (= 4 (count (:nodes (abbreviations/expand named 3)))))))
+
+(defn attachment-control []
+  (fs/readFileSync "test/fixtures/transfer/stereo-and-generic-attachments.cdxml" "utf8"))
+
+(deftest stereochemical-attachment-agrees-with-the-native-port-direction
+  (async done
+    (let [input (attachment-control)
+          document (cdxml/read input)
+          molecule (m/selected-document document (m/molecular-items document #{101 102 103 104}))
+          expanded (abbreviations/expand molecule 104)
+          reversed (-> molecule (assoc-in [:bonds 112 :display] :wedge) cdxml/write cdxml/read)
+          alias (update-in molecule [:nodes 104] atoms/update-node {:label "NHMe"})
+          fresh (cdxml/read (cdxml/write (dissoc alias :cdx-source)))
+          binary (-> molecule chemdraw/write cdx/write cdx/read chemdraw/read)
+          conflict (cdxml/read (str/replace input "WedgedHashEnd" "WedgeEnd"))]
+      (is (= input (cdxml/write document)))
+      (is (= :hash (get-in molecule [:bonds 112 :display])))
+      (is (= :hash (get-in expanded [:bonds 112 :display])))
+      (is (= 1 (get-in expanded [:nodes 104 :hydrogen-count])))
+      (is (= :N (get-in expanded [:nodes 104 :elem])))
+      (is (some? (get-in reversed [:nodes 104 :abbreviation])))
+      (is (nil? (get-in conflict [:nodes 104 :abbreviation])))
+      (is (some #(and (= :atom-type (:feature %)) (= 104 (:object %))) (:warnings conflict)))
+      (-> (js/Promise.all (into-array (map chemistry/write-smiles [molecule expanded alias fresh binary reversed])))
+          (.then (fn [results]
+                   (is (= ["CN[C@@H](C)F" "CN[C@@H](C)F" "CN[C@@H](C)F" "CN[C@@H](C)F"
+                           "CN[C@@H](C)F" "CN[C@H](C)F"] (vec results)))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest declared-r-groups-survive-cleanup-and-native-expansion
+  (async done
+    (let [document (cdxml/read (attachment-control))
+          moved (assoc-in document [:nodes 202 :pos] [135 73])
+          authored (collapsed "OR")
+          direct (atoms/update-node {:pos [0 0]} (atoms/parse-label "R"))
+          edited (atoms/update-node direct {:elem :Cl :label nil})]
+      (is (= "R" (:generic-nickname direct)))
+      (is (nil? (:generic-nickname edited)))
+      (is (thrown-with-msg? js/Error #"Resolve generic substituents" (chemistry/write-mol authored)))
+      (is (thrown-with-msg? js/Error #"Resolve generic substituents" (chemistry/write-smiles moved)))
+      (-> (chemistry/clean-up moved #{[:nodes 202]})
+          (.then (fn [after]
+                   (let [xml (cdxml/write after)
+                         authored-xml (cdxml/write authored)
+                         expanded (abbreviations/expand (cdxml/read xml) 203)
+                         binary (-> after chemdraw/write cdx/write cdx/read chemdraw/read)
+                         attached (first (remove #{201} (m/neighbours expanded 203)))
+                         reread (cdxml/read (cdxml/write expanded))]
+                     (is (not= (get-in moved [:nodes 202 :pos]) (get-in after [:nodes 202 :pos])))
+                     (is (= (get-in moved [:nodes 203 :abbreviation]) (get-in after [:nodes 203 :abbreviation])))
+                     (is (str/includes? authored-xml "GenericNickname=\"R\""))
+                     (is (= :O (get-in expanded [:nodes 203 :elem])))
+                     (is (= "R" (get-in reread [:nodes attached :generic-nickname])))
+                     (is (= "R" (get-in (abbreviations/expand binary 203) [:nodes attached :generic-nickname])))
+                     (is (thrown-with-msg? js/Error #"Resolve generic substituents" (chemistry/write-mol reread)))
+                     (is (= after (svg/read (svg/write after))))
+                     (done))))
+          (.catch (fn [error] (is false (str error)) (done)))))))
 
 (deftest custom-condensation-preserves-attachment-style-and-absolute-stereochemistry
   (async done

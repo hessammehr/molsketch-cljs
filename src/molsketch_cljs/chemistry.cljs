@@ -89,19 +89,38 @@
       (cond-> (generated-document molecule (:bond-length m/default-style))
         (str/includes? text "@") (assoc :mol-chiral 1)))))
 
-(defn require-chemical-graph [document]
+(defn geometry-r-group? [document id node]
+  (and (abbreviations/r-group? node)
+       (every? #(zero? (or (node %) 0)) [:charge :radical :hydrogen-count])
+       (not-any? node [:isotope :valence :mass-difference :mol-parity])
+       (= 1 (count (m/neighbours document id)) (m/bond-order document id))))
+
+(defn checked-graph [document mode]
   (let [document (abbreviations/expand-all document)
-        unexpanded (keep (fn [[id node]] (when-not (atoms/simple-label? node) [id (:label node)])) (:nodes document))]
+        symbols (when (= mode :geometry)
+                  (into #{} (keep (fn [[id node]] (when (geometry-r-group? document id node) id))) (:nodes document)))
+        unexpanded (keep (fn [[id node]]
+                           (when-not (or (contains? symbols id) (atoms/simple-label? node))
+                             [id (or (:label node) (:generic-nickname node))])) (:nodes document))]
     (when (some #(= :unsupported-mol (:kind %)) (:warnings document))
       (throw (ex-info "Resolve the unsupported MOL annotations before chemical conversion" {:warnings (:warnings document)})))
     (when (seq unexpanded)
-      (throw (ex-info (str "Expand these labels before chemical export: " (str/join ", " (distinct (map second unexpanded))))
+      (throw (ex-info (str (cond
+                             (= mode :geometry) "Resolve these labels before geometry cleanup: "
+                             (every? #(get-in document [:nodes (first %) :generic-nickname]) unexpanded)
+                             "Resolve generic substituents before chemical export: "
+                             :else "Expand these labels before chemical export: ")
+                           (str/join ", " (distinct (map second unexpanded))))
                       {:kind :unexpanded-labels :atoms (mapv first unexpanded)})))
     (when-let [warning (first (filter #(or (= :unsupported-chemistry (:kind %)) (:chemical? %)) (:warnings document)))]
       (throw (ex-info (str "Chemical conversion would discard unsupported source chemistry. " (:message warning))
                       {:kind :unsupported-chemistry :warning warning})))
     (when (empty? (:nodes document)) (throw (ex-info "Select or draw a molecular structure first" {})))
-    (molfile/validate document)))
+    ;; RDKit uses a temporary dummy atom for each declared R attachment.
+    (molfile/validate (reduce #(assoc-in %1 [:nodes %2 :elem] :*) document symbols))))
+
+(defn require-chemical-graph [document]
+  (checked-graph document :chemical))
 
 (defn smiles-of [^js molecule] (.get_smiles molecule))
 
@@ -111,6 +130,9 @@
 
 (defn write-smiles [document]
   (with-molecule (molfile/write (require-chemical-graph document)) smiles-of))
+
+(defn geometry-smiles [document]
+  (with-molecule (molfile/write (checked-graph document :geometry)) smiles-of))
 
 (defn canonical-smiles [text] (with-molecule text smiles-of))
 
@@ -207,7 +229,7 @@
     :else bond))
 
 (defn verified-cleanup [geometry identity graph stereo]
-  (-> (write-smiles geometry)
+  (-> (geometry-smiles geometry)
       (.then (fn [smiles]
                (if (= identity smiles)
                  geometry
@@ -217,14 +239,14 @@
                                            (into {} (map (fn [[id bond]]
                                                            [id (cleanup-stereobond bond (stereo (get-in graph [:bonds id :nodes])))]))
                                                  bonds)))]
-                   (-> (write-smiles rewedged)
+                   (-> (geometry-smiles rewedged)
                        (.then (fn [verified]
                                 (when-not (= identity verified)
                                   (throw (ex-info "Cleanup would change molecular identity or stereochemistry" {})))
                                 rewedged)))))))))
 
 (defn cleaned-component [document]
-  (let [graph (require-chemical-graph document)
+  (let [graph (checked-graph document :geometry)
         ids (vec (sort (keys (:nodes document))))
         index (vec (cons nil (sort (keys (:nodes graph)))))]
     (-> (with-molecule (molfile/write graph)

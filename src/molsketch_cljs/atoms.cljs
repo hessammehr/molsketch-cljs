@@ -31,6 +31,7 @@
       (throw (ex-info "Enter one atom or a label of up to 80 characters" {})))
     (cond
       (#{"D" "T"} text) {:elem :H :isotope (if (= text "D") 2 3)}
+      (= text "R") (assoc abbreviations/r-group :elem :C)
       :else
       (if-let [[_ mass element h count magnitude sign signed-count]
                (re-matches #"([0-9]+)?([A-Z][a-z]?)(H([0-9]*))?(?:([0-9]*)([+−-])([0-9]*))?" text)]
@@ -58,10 +59,11 @@
            (= hydrogen-count (js/parseInt (or (not-empty count) "1") 10))))))
 
 (defn simple-label? [{:keys [label elem] :or {elem :C} :as node}]
-  (or (str/blank? label)
-      (hydrogen-first-formula? node)
-      (try (let [parsed (parse-label label)] (and (nil? (:label parsed)) (= elem (:elem parsed))))
-           (catch :default _ false))))
+  (and (not (:generic-nickname node))
+       (or (str/blank? label)
+           (hydrogen-first-formula? node)
+           (try (let [parsed (parse-label label)] (and (nil? (:label parsed)) (= elem (:elem parsed))))
+                (catch :default _ false)))))
 
 (defn fields [node]
   {:label (if (simple-label? node) (name (:elem node :C)) (:label node))
@@ -96,7 +98,7 @@
   (let [properties (cond-> properties (contains? properties :elem) (update :elem #(or % :C)))
         changed (set (filter #(not= (get node %) (get properties %)) (keys properties)))
         chemical? (some changed chemical-keys)
-        label? (some changed (concat chemical-keys [:label :label-face :label-visibility :hide-hydrogens?]))
+        label? (some changed (concat chemical-keys [:generic-nickname :label :label-face :label-visibility :hide-hydrogens?]))
         placement? (or label? (changed :label-alignment))
         abbreviation (when (changed :label) (abbreviations/standard (:label properties)))
         run (first (or (seq (remove #(pos? (bit-and 96 (:face % 0))) (:label-runs node))) (:label-runs node)))
@@ -108,8 +110,9 @@
                             (assoc :label-face (bit-and 31 (:face run (:label-face node 0))))
                             (update :style merge style))
                  (and label? (simple-label? node)) (dissoc :label)
-                 (or (changed :elem) (and (changed :label) (not (simple-label? node)))) (assoc :replace-source-atom? true)
-                 (or (changed :elem) (changed :label)) (dissoc :abbreviation :abbreviation-axis)
+                 (or (changed :elem) (changed :generic-nickname)
+                     (and (changed :label) (not (simple-label? node)))) (assoc :replace-source-atom? true)
+                 (or (changed :elem) (changed :label)) (dissoc :abbreviation :abbreviation-axis :generic-nickname)
                  abbreviation (assoc :abbreviation abbreviation :replace-source-atom? true)
                  placement? (dissoc :label-pos :label-box :label-anchor :label-reverse?)
                  chemical? (dissoc :valence :mass-difference))]
