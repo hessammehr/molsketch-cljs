@@ -99,6 +99,15 @@
                  groups))
              {} (:nodes document)))
 
+(defn correlated-stereo-groups [document]
+  (keep (fn [[[kind] ids]] (when (#{:and :or} kind) ids)) (stereo-groups document)))
+
+(defn coalesce-components [components memberships]
+  (reduce (fn [parts nodes]
+            (let [{joined true separate false} (group-by #(boolean (some nodes %)) parts)]
+              (cond-> (vec separate) (seq joined) (conj (reduce set/union joined)))))
+          components memberships))
+
 (defn all-items [document]
   (into #{} (for [kind [:nodes :bonds :objects] id (keys (kind document))] [kind id])))
 

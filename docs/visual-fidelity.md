@@ -104,6 +104,6 @@ The saved ChemDraw 18 Bézier controls run the shaft through its original anchor
 
 ## Verification limits
 
-The production build and chemical/geometry regression tests pass. Exported MOL files reopen in ChemDraw; insertion now retains the absolute-stereo flag. Explicit V3000 stereo groups survive MOL, SDF and CXSMILES exchange. Mixed legacy chiral flags in a single connection table, graphical group labels and native ChemDraw transfer still require work.
+The production build and chemical/geometry regression tests pass. Exported MOL files reopen in ChemDraw; insertion now retains the absolute-stereo flag. Explicit V3000 stereo groups survive MOL, SDF and CXSMILES exchange. The CDX and CDXML codecs also retain atom-level groups backed by explicit tetrahedral wedge or hash bonds. A saved ChemDraw 18 lactic-acid control reads as a mixture, and the installed beta-cypermethrin sample retains groups of two and one. The V3000 control has identical CXSMILES after both codec reopens in molsketch. Native re-save of these new exports, graphical group labels and mixed legacy flags in a single connection table remain pending. [CDX enhanced stereo properties](https://iupac.github.io/IUPAC-FAIRSpec/cdx_sdk/Node.htm)
 
 The embedded test browser's clipboard is isolated from the system pasteboard in the current environment. A browser clipboard success message or a read from that browser's clipboard API does not prove transfer into a native application. Repeat clipboard acceptance checks in a standard browser and inspect actual pasted content in every named destination.

@@ -9,7 +9,9 @@
             [molsketch-cljs.formats.cdx-reactions :as reactions]
             [molsketch-cljs.formats.cdx-text :as text]
             [molsketch-cljs.formats.cdx-source :as source]
+            [molsketch-cljs.formats.cdx-stereo :as stereo]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.groups :as groups]
             [molsketch-cljs.typography :as typography]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.util :as v]))
@@ -170,12 +172,20 @@
       (prop object 0x603)
       (assoc :double-side (get {0 0 1 -1 2 1} (bit-and 255 (number-prop object 0x603 0)) 0)))))
 
-(defn stereo-centers [bonds]
-  (into #{} (keep (fn [bond]
-                    (case (:display bond)
-                      (:wedge :hash) (first (:ends bond))
-                      (:wedge-end :hash-end) (second (:ends bond))
-                      nil))) (vals bonds)))
+(defn wedged-atom [bond]
+  (case (:display bond)
+    (:wedge :hash) (first (:ends bond))
+    (:wedge-end :hash-end) (second (:ends bond))
+    nil))
+
+(defn read-stereo [tree incident]
+  (stereo/read-memberships
+   tree (fn [atom]
+          (let [id (:id atom)]
+            (and (#{0 1} (number-prop atom 0x400 0))
+                 (#{0 7} (number-prop atom 0x430 0))
+                 (not-any? #(prop atom %) [0x403 0x404 0x42e 0x42f 0x432])
+                 (some #(= id (wedged-atom (read-bond-data %))) (incident id)))))))
 
 (defn id-list [object property]
   (mapv #(cdx/integer (vec %) false) (partition 4 (prop object property))))
@@ -199,7 +209,7 @@
       {:atom attached :pos (some-> (prop port 0x200) cdx/read-point) :connector (:id connector)
        :display (port-display (read-bond-data connector) attached)})))
 
-(defn read-abbreviation [object length colors external]
+(defn read-abbreviation [object length colors external stereo-groups]
   (when (#{4 5} (number-prop object 0x400 0))
     (let [[fragment & extra] (filter #(= 0x8003 (:tag %)) (:children object))
           children (:children fragment)
@@ -211,8 +221,10 @@
           multi? (> (count ports) 1)
           ordered (mapv #(native-port (ports %) bonds) port-ids)
           connectors (set (map :connector ordered))
-          nodes (into {} (for [atom atoms :when (not (ports (:id atom))) :let [style (object-style atom colors)]]
+          nodes (into {} (for [atom atoms :when (not (ports (:id atom)))
+                               :let [style (object-style atom colors) group (stereo-groups (:id atom))]]
                            [(:id atom) (cond-> (assoc (atom-chemistry atom) :pos (some-> (prop atom 0x200) cdx/read-point))
+                                         group (assoc :stereo-group group)
                                          style (assoc :style style))]))
           attachment (:atom (first ordered))
           root (get-in nodes [attachment :pos])
@@ -220,7 +232,7 @@
           internal (into {} (for [bond bonds :when (not (connectors (:id bond)))
                                   :let [data (read-bond-data bond) style (object-style bond colors)]]
                               [(:id bond) (cond-> data style (assoc :style style))]))
-          explicit-centers (stereo-centers internal)]
+          explicit-centers (into #{} (keep wedged-atom) (vals internal))]
       (when (and fragment (not (seq extra)) (seq port-ids) origin root (pos? length)
                  (= (count ports) (count port-ids) (count connectors) (count (distinct port-ids)))
                  (= (set (keys ports)) (set port-ids))
@@ -245,7 +257,7 @@
                                 (not-any? #(prop atom %) [0x403 0x404 0x42e 0x42f 0x432])
                                 (or (< (number-prop atom 0x437 0) 2) (explicit-centers (:id atom)))
                                 (or (zero? (number-prop atom 0x446 0))
-                                    (and (= 1 (number-prop atom 0x446 0)) (explicit-centers (:id atom))))
+                                    (stereo-groups (:id atom)))
                                 (every? #(= 0x8006 (:tag %)) (:children atom)))) atoms)
                  (every? #(and (bond-orders (number-prop % 0x600 1)) (displays (number-prop % 0x601 0))
                                (< (number-prop % 0x60a 0) 2) (not-any? (fn [tag] (prop % tag)) [0x606 0x607])) bonds)
@@ -258,7 +270,7 @@
                              :nodes (update-vals nodes #(update % :pos local))}
                        multi? (assoc :ports (mapv #(-> % (select-keys [:atom :pos]) (update :pos local)) ordered)))})))))
 
-(defn chemical-warnings [tree supported-atom-types]
+(defn chemical-warnings [tree supported-atom-types stereo-groups]
   (vec
    (for [object (tree-seq #(seq (:children %)) :children tree)
          :let [unsupported
@@ -269,7 +281,8 @@
                           (conj [:atom-type "a query or unexpanded fragment node"])
                           (some #(prop object %) [0x403 0x404 0x432]) (conj [:atom-query "an unsupported atom/query annotation"])
                           (some #(prop object %) [0x42e 0x42f]) (conj [:implicit-stereo "implicit hydrogen stereochemistry"])
-                          (#{2 3} (number-prop object 0x446 0)) (conj [:enhanced-stereo "relative or grouped enhanced stereochemistry"]))
+                          (and (pos? (number-prop object 0x446 0)) (not (stereo-groups (:id object))))
+                          (conj [:enhanced-stereo "enhanced stereochemistry without a supported tetrahedral bond configuration"]))
                  0x8005 (when-not (#{1 2 4 128} (number-prop object 0x600 1)) [[:bond-order "an unsupported bond order"]])
                  0x8003 (when (or (pos? (number-prop object 0x500 0)) (pos? (number-prop object 0x502 0)))
                           [[:relative-stereo "relative or racemic stereochemistry"]])
@@ -288,20 +301,21 @@
         fresh-id #(swap! source-id inc)
         style (document-style tree fonts colors)
         objects (source/objects tree)
+        bonds (filter #(= 0x8005 (:tag %)) objects)
         incident (reduce (fn [index bond]
                            (reduce #(update %1 %2 (fnil conj []) bond) index (bond-end-ids bond)))
-                         {} (filter #(= 0x8005 (:tag %)) objects))
+                         {} bonds)
+        stereo-groups (read-stereo tree incident)
         groups (into {} (keep (fn [node]
                                 (when (= 0x8004 (:tag node))
-                                  (when-let [group (read-abbreviation node (:bond-length style) colors (get incident (:id node)))]
+                                  (when-let [group (read-abbreviation node (:bond-length style) colors
+                                                                     (get incident (:id node)) stereo-groups)]
                                     [(:id node) group])))) objects)
         attached (reduce-kv (fn [index node {:keys [bond-order]}]
                               (reduce (fn [index [port bond]] (assoc-in index [bond node] port))
                                       index (map-indexed vector bond-order))) {} groups)
-        warnings (chemical-warnings tree (into (set (keys groups)) (mapcat :port-ids (vals groups))))
-        absolute? (some #(or (and (= 0x8003 (:tag %)) (pos? (number-prop % 0x501 0)))
-                             (and (= 0x8004 (:tag %)) (= 1 (number-prop % 0x446 0))))
-                        (tree-seq #(seq (:children %)) :children tree))
+        warnings (chemical-warnings tree (into (set (keys groups)) (mapcat :port-ids (vals groups))) stereo-groups)
+        absolute? (some #(pos? (number-prop % 0x501 0)) (stereo/fragments tree))
         result (atom (cond-> (assoc m/blank :style style)
                        (seq warnings) (assoc :warnings warnings)
                        absolute? (assoc :mol-chiral 1)))]
@@ -324,6 +338,7 @@
                                          (get-in @result [:style :font-size])))]
                     (swap! result assoc-in [:nodes id]
                            (merge common {:pos p} (atom-chemistry object)
+                                  (when-let [group (stereo-groups (:id object))] {:stereo-group group})
                                   (when-let [group (get-in groups [id :fragment])]
                                     {:abbreviation group
                                      :abbreviation-axis (v/translate p (v/normalize (:direction group) (:bond-length style)))})
@@ -510,7 +525,9 @@
         connectors (for [{:keys [id atom display]} ports]
                      (bond-tree resources (fresh-id) {:ends [id (ids atom)] :display display}))
         child {:tag 0x8003 :id fragment-id :properties (when (> (count ports) 1) {0x505 (vec (mapcat #(cdx/bytes (:id %) 4) ports))})
-               :children (vec (concat atoms stubs bonds connectors))}]
+               :children (vec (concat atoms stubs bonds connectors))}
+        child (stereo/write-fragment child (into {} (map (fn [[key group]] [(ids key) group]))
+                                                (for [[key node] nodes :when (:stereo-group node)] [key (:stereo-group node)])))]
     (-> object
         (update :properties #(cond-> (assoc (dissoc % 0x402 0x431) 0x400 (cdx/bytes 5 2))
                                (> (count ports) 1) (assoc 0x431 (vec (mapcat (fn [port] (cdx/bytes (:bond port) 4)) ports)))))
@@ -681,15 +698,17 @@
     (some #(= 2 (:radical %)) (abbreviations/chemical-nodes document))
     (conj "ChemDraw 18 can reinterpret generated doublet labels during binary CDX import. CDXML and MOL retain the doublet chemistry in the tested workflow; keep SVG or the drawing for its artwork.")))
 
-(defn stereo-warnings [document]
-  (when (seq (m/stereo-group-keys document))
-    ["CDX/CDXML export drops enhanced stereo groups imported from MOL/SDF or CXSMILES. Use V3000 MOL/SDF to retain the groups."]))
+(defn stereo-warnings [tree]
+  (when (:split-stereo-groups tree)
+    ["An enhanced stereo group spans separate ChemDraw fragments or abbreviations. Use V3000 MOL/SDF or CXSMILES to retain the relationship."]))
 
 (defn export-warnings [document]
-  (cond-> (vec (concat (arrow-warnings document) (cdx-radical-warnings document) (bond-warnings document) (stereo-warnings document)))
-    (some #(seq (get-in % [:cdx-source :tree :xml-losses]))
-          (tree-seq #(seq (:cdx-imports %)) #(map :document (:cdx-imports %)) document))
-    (conj "CDX conversion omits some CDXML-only properties or objects. Save CDXML or the drawing to retain them.")))
+  (let [tree (when (or (:cdx-source document) (seq (:cdx-imports document))
+                      (seq (m/current-aromatic document)) (seq (m/stereo-group-keys document))) (write document))]
+    (cond-> (vec (concat (arrow-warnings document) (cdx-radical-warnings document) (bond-warnings document tree) (stereo-warnings tree)))
+      (some #(seq (get-in % [:cdx-source :tree :xml-losses]))
+            (tree-seq #(seq (:cdx-imports %)) #(map :document (:cdx-imports %)) document))
+      (conj "CDX conversion omits some CDXML-only properties or objects. Save CDXML or the drawing to retain them."))))
 
 (defn empty-tree [document]
   (let [s (:style document) id (m/next-id document)
@@ -749,6 +768,7 @@
       (and changed-label? (nil? (:radical after))) (update :properties dissoc 0x422)
       (and changed-label? (not (contains? after :hydrogen-count))) (update :properties dissoc 0x42b)
       (and changed-label? (not= :show (:label-visibility after))) (update :properties dissoc 0x442 0x443)
+      (and (:stereo-group before) (nil? (:stereo-group after))) (update :properties dissoc 0x446 0x447)
       (and changed-label? (not (:hide-hydrogens? after))) (update :properties dissoc 0x444))))
 
 (defn page-path [tree]
@@ -906,7 +926,10 @@
                               :aromatic-graphics (get-in paths [:cdx-source :aromatic-graphics])})))))
 
 (defn allocate-fragments [tree page document baseline]
-  (let [components (m/components document)
+  (let [parents (groups/parent-index (:groups document))
+        together? (fn [ids] (apply = (map #(parents [:nodes %]) ids)))
+        correlations (filter together? (m/correlated-stereo-groups document))
+        components (->> (m/coalesce-components (m/components document) correlations) (sort-by #(apply min %)))
         inherited (fn [ids] (some #(some-> (get-in baseline [:nodes % :cdx-path]) pop pop) (sort ids)))
         last-id (atom (max (source/maximum-id tree) (m/next-id document)))
         add-fragment (fn [tree ids]
@@ -965,10 +988,10 @@
         tree (reduce-kv source/replace-reference (write-abbreviations document resources tree) rewired)
         tree (source/restrict-tree tree baseline present partial?)
         tree (if (seq rewired) (coalesce-rewired-fragments tree document (set (vals rewired))) tree)]
-    (circular/write-circles
-     (reactions/write-schemes tree document (:schemes baseline)
-                              #(layout/write-groups % (:groups baseline) (:groups document) present))
-     document #(color-id resources %) aromatic-graphics)))
+    (-> (reactions/write-schemes tree document (:schemes baseline)
+                                 #(layout/write-groups % (:groups baseline) (:groups document) present))
+        (circular/write-circles document #(color-id resources %) aromatic-graphics)
+        (stereo/write-memberships document))))
 
 (defn write [document]
   (let [{:keys [tree baseline]} (:cdx-source document)]

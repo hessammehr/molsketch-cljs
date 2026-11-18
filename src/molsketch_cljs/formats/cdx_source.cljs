@@ -194,6 +194,8 @@
                                           group (cdx/integer (get-in o [:properties 0x447] [0]) false)]
                                     :when (and (#{2 3} kind) (pos? group))] [kind group])))
         used (groups target)]
-    (first (reduce (fn [[mapping used] [kind group :as key]]
-                     (let [new-group (inc (reduce max 0 (for [[k n] used :when (= kind k)] n)))]
+    (first (reduce (fn [[mapping used] [kind _ :as key]]
+                     (let [new-group (first (remove #(used [kind %]) (range 1 65536)))]
+                       (when-not new-group
+                         (throw (ex-info "Too many native stereo groups to merge" {})))
                        [(assoc mapping key new-group) (conj used [kind new-group])])) [{} used] (sort (groups source))))))

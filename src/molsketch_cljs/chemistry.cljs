@@ -358,11 +358,8 @@
 
 (defn sdf-record-parts [document]
   (let [records (filterv #(map? (:properties %)) (m/drawing-records document))
-        correlated (keep (fn [[[kind] ids]] (when (#{:and :or} kind) ids)) (m/stereo-groups document))
-        parts (reduce (fn [parts nodes]
-                        (let [{joined true separate false} (group-by #(boolean (some nodes %)) parts)]
-                          (cond-> (vec separate) (seq joined) (conj (reduce set/union joined)))))
-                      (m/components document) (concat (map :nodes records) correlated))]
+        parts (m/coalesce-components (m/components document)
+                                     (concat (map :nodes records) (m/correlated-stereo-groups document)))]
     (mapv (fn [ids] [ids (filterv #(some ids (:nodes %)) records)])
           (sort-by #(apply min %) parts))))
 

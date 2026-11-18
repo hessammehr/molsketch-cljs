@@ -34,7 +34,7 @@
       (is (= (mapv :name records) (mapv :name output)))
       (is (= (mapv :properties records) (mapv :properties output)))
       (is (empty? (:warnings moved)))
-      (is (some #(str/includes? % "drops enhanced stereo") (cdxml/export-warnings moved)))
+      (is (empty? (cdxml/export-warnings moved)))
       (is (thrown-with-msg? cljs.core/ExceptionInfo #"Use V3000" (molfile/write-v2000 main)))
       (-> (js/Promise.all
            #js [(chemistry/canonical-smiles enhanced-smiles)
