@@ -48,15 +48,15 @@
     [:svg {:viewBox (str left " " top " " width " " height) :aria-hidden true}
      (drawing/structure fragment)]))
 
-(defn clicked-anchor [fragment event]
+(defn clicked-site [fragment event]
   (when-let [svg (.closest (.-target event) "svg")]
     (let [point (events/svg-point svg event)
           [kind id] (editor/hit fragment point (/ 7 (.-a (.getScreenCTM svg))))]
-      (when (= kind :nodes) id))))
+      (case kind :nodes {:anchor id} :bonds {:edge id} {}))))
 
 (defn card [state {:keys [name fragment] :as template} saved?]
   [:div.template-card
-   [:button.template-shape {:type "button" :on-click #(select-template! state (assoc template :anchor (clicked-anchor fragment %)))}
+   [:button.template-shape {:type "button" :on-click #(select-template! state (merge template (clicked-site fragment %)))}
     (thumbnail fragment) [:span name]]
    (when saved?
      [:button.template-remove {:type "button" :aria-label (str "Remove " name)
@@ -76,7 +76,7 @@
       [:div.template-heading [:strong "Templates"]
        [:button {:type "button" :aria-label "Close templates" :auto-focus true
                  :on-click #(swap! state dissoc :template-panel)} "Close"]]
-      [:p "Click an atom in a template to choose its attachment point."]
+      [:p "Click a template atom or bond to choose where it joins."]
       [:div.template-grid
        (for [{:keys [id] :as definition} templates/catalog]
          ^{:key id} [card state {:name (:name definition) :fragment (templates/build definition style)} false])]

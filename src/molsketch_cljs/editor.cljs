@@ -49,23 +49,25 @@
 (defn arm-template [state template]
   (-> state cancel (dissoc :template-point)
       (assoc :template (assoc template :angle 0) :tool :template :hover nil
-             :message "Click to place · drop on an atom to attach · Alt frees placement")))
+             :message "Drop on an atom to attach · drop on a bond to fuse · Alt places freely")))
 
-(defn template-placement [document {:keys [fragment anchor angle]} position atom direction]
-  (if atom
-    (templates/attach document fragment atom {:anchor anchor :angle direction :turn (if (some? direction) 0 angle)})
+(defn template-placement [document {:keys [fragment anchor angle edge side]} position [kind id] direction]
+  (case kind
+    :nodes (templates/attach document fragment id {:anchor anchor :angle direction :turn (if (some? direction) 0 angle)})
+    :bonds (templates/fuse document fragment id {:edge edge :side (or direction side)})
     (let [[document selection] (templates/place document fragment position (or direction angle))]
       {:document document :selection selection})))
 
-(defn commit-template [state {:keys [document selection attachment]}]
+(defn commit-template [state {:keys [document selection attachment fusion]}]
   (-> state (commit document) (dissoc :template :template-point :template-preview)
       (assoc :selection selection :hover nil :tool :select
-             :message (str (if attachment "Attached " "Placed ") (get-in state [:template :name])))))
+             :message (str (cond fusion "Fused " attachment "Attached " :else "Placed ")
+                           (get-in state [:template :name])))))
 
 (defn place-template [state position]
   (try
     (commit-template state (template-placement (document state) (:template state) position
-                                                (get-in state [:template-preview :atom]) nil))
+                                                (get-in state [:template-preview :target]) nil))
     (catch :default error (assoc state :message (.-message error)))))
 
 (defn hit [document point radius]
@@ -82,21 +84,30 @@
 
 (defn target [state point] (hit (document state) point (/ 10 (get-in state [:view :zoom]))))
 
-(defn template-atom [hit modifiers]
-  (when (and (= :nodes (first hit)) (not (:alt modifiers))) (second hit)))
+(defn template-target [hit modifiers]
+  (when (and (#{:nodes :bonds} (first hit)) (not (:alt modifiers))) hit))
 
 (defn hover-template [state point modifiers]
-  (let [atom (template-atom (target state point) modifiers)
+  (let [target (template-target (target state point) modifiers)
+        drawing (document state)
+        template (:template state)
+        preview (:template-preview state)
         state (assoc state :template-point point :template-modifiers modifiers :cursor point :hover nil)]
-    (if atom
-      (try
-        (assoc state :template-preview (template-placement (document state) (:template state) point atom nil))
-        (catch :default error
-          (assoc state :template-preview {:atom atom :error (.-message error)})))
-      (dissoc state :template-preview))))
+    (cond
+      (nil? target) (dissoc state :template-preview)
+      (and (= target (:target preview)) (identical? drawing (:base preview))
+           (identical? template (:template preview))) state
+      :else
+      (let [result (try (template-placement drawing template point target nil)
+                        (catch :default error {:error (.-message error)}))]
+        (assoc state :template-preview (assoc result :target target :base drawing :template template))))))
 
 (defn rotate-template [state angle]
-  (let [state (update-in state [:template :angle] + angle)]
+  (let [preview (:template-preview state)
+        state (if (= :bonds (first (:target preview)))
+                (let [side (or (:side preview) (get-in state [:template :side]))]
+                  (assoc-in state [:template :side] (if (= :left side) :right :left)))
+                (update-in state [:template :angle] + angle))]
     (if-let [point (:template-point state)]
       (hover-template state point (:template-modifiers state)) state)))
 
@@ -219,26 +230,32 @@
 
 (defn preview-construction [state build]
   (try
-    (let [{:keys [document selection attachment]} (build)]
-      (cond-> (-> state (assoc-in [:gesture :preview] document) (update :gesture dissoc :error :attachment))
+    (let [{:keys [document selection attachment fusion]} (build)]
+      (cond-> (-> state (assoc-in [:gesture :preview] document) (update :gesture dissoc :error :attachment :fusion))
         selection (assoc-in [:gesture :selection] selection)
-        attachment (assoc-in [:gesture :attachment] attachment)))
+        attachment (assoc-in [:gesture :attachment] attachment)
+        fusion (assoc-in [:gesture :fusion] fusion)))
     (catch :default error
-      (-> state (update :gesture dissoc :preview :attachment)
+      (-> state (update :gesture dissoc :preview :attachment :fusion)
           (assoc-in [:gesture :error] (.-message error))
           (assoc :message (.-message error))))))
 
 (defn template-drag [state gesture point modifiers]
   (let [{:keys [base start target]} gesture
-        start-atom (template-atom target (:modifiers gesture))
+        start-target (template-target target (:modifiers gesture))
         moved? (> (v/distance start point) (/ 3 (get-in state [:view :zoom])))
-        end-atom (when (and moved? (not start-atom))
-                   (template-atom (hit base point (/ 10 (get-in state [:view :zoom]))) modifiers))
-        origin (if start-atom (get-in base [:nodes start-atom :pos]) start)
-        direction (when (and moved? (not end-atom))
-                    (let [angle (v/angle (v/displacement origin point))]
-                      (if (:alt modifiers) angle (* 15 (js/Math.round (/ angle 15))))))]
-    (template-placement base (:template state) start (or start-atom end-atom) direction)))
+        end-target (when (and moved? (not start-target))
+                     (template-target (hit base point (/ 10 (get-in state [:view :zoom]))) modifiers))
+        snap (or start-target end-target)
+        [kind id] snap
+        direction (when moved?
+                    (cond
+                      (= kind :bonds) (construction/side-toward base id (if start-target point start))
+                      end-target nil
+                      :else (let [origin (if (= kind :nodes) (get-in base [:nodes id :pos]) start)
+                                  angle (v/angle (v/displacement origin point))]
+                              (if (:alt modifiers) angle (* 15 (js/Math.round (/ angle 15)))))))]
+    (template-placement base (:template state) start snap direction)))
 
 (defn pointer-move [state point modifiers]
   (if-let [{:keys [mode start base selection view] :as gesture} (:gesture state)]

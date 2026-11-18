@@ -3,6 +3,7 @@
             [molsketch-cljs.editor :as e]
             [molsketch-cljs.construction :as construction]
             [molsketch-cljs.formats.cdxml :as cdxml]
+            [molsketch-cljs.groups :as groups]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.templates :as templates]
             [molsketch-cljs.util :as v]
@@ -120,3 +121,38 @@
     (is (= preview (e/document (e/redo (e/undo attached)))))
     (is (= blocked (e/document blocked-state)))
     (is (re-find #"no room" (:message blocked-state)))))
+
+(deftest template-fusion-previews-both-sides-and-reuses-the-host-edge
+  (let [base (-> m/blank (assoc :nodes {1 {:pos [80 54]} 2 {:pos [80 74]}})
+                 (m/connect 1 2 {:style {:color "#E54438"}}))
+        template (assoc (templates/find-template :decalin m/default-style) :edge 20)
+        active (e/arm-template (e/create base) template)
+        aim [80 64]
+        preview (e/pointer-move active aim {})
+        flipped (e/rotate-template preview 15)
+        drag (-> active (e/pointer-down aim {}) (e/pointer-move [102 64] {}))
+        result (e/pointer-up drag [102 64] {})
+        doc (e/document result)
+        from-opposite-side (-> active (e/pointer-down [53 64] {}) (e/pointer-up aim {}))
+        free (-> active (e/pointer-down [104 48] {:alt true}) (e/pointer-up aim {:alt true}))
+        grouped-host (first (m/group-items base (m/all-items base)))
+        fragment (:fragment template)
+        grouped-template (first (m/group-items fragment (m/all-items fragment)))
+        grouped (:document (templates/fuse grouped-host grouped-template 3 {:edge 20 :side :left}))]
+    (is (= [:bonds 3] (get-in preview [:template-preview :target])))
+    (is (not= (get-in preview [:template-preview :side]) (get-in flipped [:template-preview :side])))
+    (is (= base (e/document preview) (e/document (e/cancel drag))))
+    (is (= 10 (count (:nodes doc))))
+    (is (= 11 (count (:bonds doc))))
+    (is (= (get-in base [:bonds 3]) (get-in doc [:bonds 3])))
+    (is (= (:nodes base) (select-keys (:nodes doc) [1 2])))
+    (is (every? #(> (first (:pos %)) 80) (vals (dissoc (:nodes doc) 1 2))))
+    (is (every? #(< (first (:pos %)) 80) (vals (dissoc (:nodes (e/document from-opposite-side)) 1 2))))
+    (is (< (abs (- 20 (m/median-bond-length doc))) 1e-8))
+    (is (= 8 (count (filter #(= :nodes (first %)) (:selection result)))))
+    (is (= 2 (count (m/components (e/document free)))))
+    (is (= 2 (count (:groups grouped))))
+    (is (groups/valid? (:groups grouped) (m/all-items grouped)))
+    (is (= 1 (count (get-in result [:history :past]))))
+    (is (= base (e/document (e/undo result))))
+    (is (= doc (e/document (e/redo (e/undo result)))))))

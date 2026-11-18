@@ -519,7 +519,7 @@
             (let [{:keys [fragment angle]} (:template state)]
               [:g {:opacity 0.45 :pointer-events "none"}
                (drawing/structure (templates/positioned fragment (:template-point state) angle))]))
-          [overlay document (cond-> state (:atom preview) (assoc :hover [:nodes (:atom preview)]))]])]
+          [overlay document (cond-> state (:target preview) (assoc :hover (:target preview)))]])]
       (when (:atom-edit state) [atom-editor])
       (when (:agent-edit state) [agent-panel/panel app-state])
       (when (:text-edit state)

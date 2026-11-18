@@ -413,16 +413,21 @@
                             :ends (mapv #(ids [:nodes %]) (ends entity)))))))
 
 (defn append-document
-  "Copy a drawing at an offset. Return the drawing, new selection and item ID map."
-  [document fragment offset]
+  "Copy a drawing at an offset, reusing any explicitly matched nodes and bonds.
+  Return the drawing, new selection and item ID map."
+  [document fragment offset & [shared]]
   (let [start (next-id document)
-        entities (for [kind [:nodes :bonds :objects :groups] [id value] (sort-by key (kind fragment))] [kind id value])
+        entities (for [kind [:nodes :bonds :objects :groups] id (sort (keys (kind fragment)))
+                       :let [item [kind id]] :when (not (contains? shared item))] item)
         scheme-items (mapcat (fn [[id steps]] (cons [:schemes id] (map #(vector :steps (:id %)) steps)))
                              (sort-by key (:schemes fragment)))
-        ids (into {} (map-indexed (fn [i [kind id]] [[kind id] (+ start i)]) (concat entities scheme-items)))
+        ids (into (or shared {}) (map-indexed (fn [i item] [item (+ start i)]) (concat entities scheme-items)))
         node-id #(ids [:nodes %])
-        result (reduce (fn [doc [kind id _]]
-                         (assoc-in doc [kind (ids [kind id])] (copied-entity fragment kind id ids offset))) document entities)
+        reused (into #{} (map (fn [[[kind _] id]] [kind id])) shared)
+        result (reduce (fn [doc [kind id :as item]]
+                         (let [entity (copied-entity fragment kind id ids offset)]
+                           (assoc-in doc [kind (ids item)] (if (= kind :groups) (set/difference entity reused) entity))))
+                       document entities)
         aromatic (mapv (fn [entry]
                          (-> entry (update :atoms #(mapv node-id %))
                              (update :systems (fn [systems]
@@ -440,7 +445,8 @@
          (cond-> (seq aromatic) (update :aromatic (fnil into []) aromatic))
          (cond-> (seq schemes) (update :schemes merge schemes))
          (cond-> (or (:cdx-source fragment) (seq (:cdx-imports fragment)))
-           (update :cdx-imports (fnil conj []) {:document fragment :ids ids :offset offset}))
+           (update :cdx-imports (fnil conj []) (cond-> {:document fragment :ids ids :offset offset}
+                                                (seq shared) (assoc :shared shared))))
          (cond-> (empty? (:nodes document)) (assoc :mol-chiral (:mol-chiral fragment 0)))
          (update :records (fnil into []) (map #(update % :nodes (fn [nodes] (set (map node-id nodes)))) records))
          (update :warnings (fnil into [])
@@ -448,5 +454,5 @@
                         (cond-> warning (:items warning)
                           (update :items #(set (keep (fn [[kind id]] (when-let [new-id (ids [kind id])] [kind new-id])) %)))))
                       (:warnings fragment))))
-     (into #{} (keep (fn [[[kind _] id]] (when (#{:nodes :bonds :objects} kind) [kind id]))) ids)
+     (into #{} (keep (fn [[kind :as item]] (when (#{:nodes :bonds :objects} kind) [kind (ids item)]))) entities)
      ids]))

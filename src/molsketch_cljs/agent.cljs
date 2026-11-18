@@ -185,7 +185,7 @@
    "arrow" [:id :from :to :control :control2 :bend :arrow-type :style]
    "translate" [:items :delta] "rotate" [:items :center :angle] "scale" [:items :center :factor]
    "group" [:id :items] "ungroup" [:items] "reaction" [:id :scheme :steps]
-   "aromatic" [:mode :items] "template" [:name :at :atom :anchor :angle :atoms :bonds :attachment]
+   "aromatic" [:mode :items] "template" [:name :at :atom :bond :anchor :edge :side :angle :atoms :bonds :attachment]
    "duplicate" [:items :offset] "reflect" [:items :axis] "align" [:items :mode] "distribute" [:items :axis]
    "style" [:items :scope :properties] "delete" [:items] "insert" [:text :filename :offset :atoms :bonds] "clean" [:items]})
 
@@ -298,20 +298,26 @@
                        scheme (when-let [key (:scheme command)] (reference context :schemes key))
                        [document scheme-id] (reactions/save-scheme document scheme steps)]
                    (-> context (assoc :document document) (bind-id id :schemes scheme-id)))
-      "template" (let [{:keys [at atom anchor angle]} command
+      "template" (let [{:keys [at atom bond anchor edge side angle]} command
                        template (templates/find-template (keyword (:name command)) (:style document))
                        _ (require! template (str "Unknown template: " (:name command)))
-                       _ (require! (not= (some? at) (some? atom)) "Supply a template position or attachment atom")
+                       _ (require! (= 1 (count (filter some? [at atom bond]))) "Supply a template position, atom or bond")
                        _ (require! (or atom (not (some #(contains? command %) [:anchor :attachment])))
                                    "Template anchor and attachment alias need a target atom")
+                       _ (require! (or bond (not (some #(contains? command %) [:edge :side])))
+                                   "Template edge and side need a target bond")
+                       _ (require! (not (and bond (contains? command :angle))) "Use side to orient a fused template")
                        angle (when (contains? command :angle) (finite-number angle "Angle"))
                        fragment (:fragment template)]
-                   (if atom
-                     (let [{:keys [document selection attachment]}
-                           (templates/attach document fragment (reference context :nodes atom) {:anchor anchor :angle angle})]
-                       (-> (placed context document selection command) (bind-id (:attachment command) :bonds attachment)))
-                     (let [[document selection] (templates/place document fragment (point at) (or angle 0))]
-                       (placed context document selection command))))
+                   (cond
+                     bond (let [side (when side (choice side #{:left :right} "fusion side"))
+                                result (templates/fuse document fragment (reference context :bonds bond) {:edge edge :side side})]
+                            (placed context (:document result) (:selection result) command))
+                     atom (let [{:keys [document selection attachment]}
+                                (templates/attach document fragment (reference context :nodes atom) {:anchor anchor :angle angle})]
+                            (-> (placed context document selection command) (bind-id (:attachment command) :bonds attachment)))
+                     :else (let [[document selection] (templates/place document fragment (point at) (or angle 0))]
+                             (placed context document selection command))))
       "aromatic" (let [mode (choice (:mode command) #{:circle :bonds} "aromatic depiction")]
                    (-> (chemistry/aromatic-depiction document (items context (:items command)) mode)
                        (.then (fn [{:keys [document systems unverified]}]

@@ -643,6 +643,39 @@
 
 (declare write-edited)
 
+(defn fragment-containing [tree tag id]
+  (letfn [(find-path [object path]
+            (if (and (= 0x8003 (:tag object))
+                     (some #(and (= tag (:tag %)) (= id (:id %))) (:children object)))
+              path
+              (some (fn [[i child]] (find-path child (conj path :children i)))
+                    (map-indexed vector (:children object)))))]
+    (find-path tree [])))
+
+(defn merge-fused-source [tree imported shared]
+  (if-not (seq shared) [tree imported]
+    (let [bond (some (fn [[[kind _] id]] (when (= kind :bonds) id)) shared)
+          atoms (sort (keep (fn [[[kind _] id]] (when (= kind :nodes) id)) shared))
+          shared-ids (set (vals shared))
+          incoming-path (fragment-containing imported 0x8005 bond)
+          incoming (when incoming-path (get-in imported incoming-path))
+          present (set (map :id (:children incoming)))
+          _ (when-not (every? present shared-ids)
+              (throw (ex-info "The saved template's native edge spans multiple fragments" {:bond bond})))
+          host-path (or (fragment-containing tree 0x8005 bond)
+                        (some #(fragment-containing tree 0x8004 %) atoms))
+          children (filterv #(not (shared-ids (:id %))) (:children incoming))]
+      (if-not host-path
+        [tree (assoc-in imported (conj incoming-path :children) children)]
+        (let [{nodes-and-bonds true others false}
+              (group-by #(contains? #{0x8004 0x8005} (:tag %)) children)
+              updated (update-in tree (conj host-path :children) into (map #(dissoc % :xml-index) nodes-and-bonds))
+              imported (if (seq others) (assoc-in imported (conj incoming-path :children) others)
+                         (update-in imported (pop incoming-path)
+                                    #(filterv (fn [object] (not= (:id object) (:id incoming))) %)))]
+          ;; Both existing and new endpoints belong to one native connection table.
+          [updated imported])))))
+
 (defn imported-sources
   "Materialize retained fragment sources into one ID/resource namespace. The
   model keeps immutable copy records; the codec owns all format-specific work."
@@ -660,8 +693,9 @@
           start (max (source/maximum-id initial) (m/next-id document))
           [tree additions _]
           (reduce
-           (fn [[tree additions last-id] {:keys [ids offset] fragment :document}]
-             (if-not (some (fn [[[kind _] new-id]] (get-in document [kind new-id])) ids)
+           (fn [[tree additions last-id] {:keys [ids offset shared] fragment :document}]
+             (if-not (some (fn [[[kind _ :as item] new-id]]
+                             (and (not (contains? shared item)) (get-in document [kind new-id]))) ids)
                [tree additions last-id]
                (let [original (write-edited fragment)
                      visible-ids (into {} (map (fn [[[kind id] new-id]] [id new-id]) ids))
@@ -673,16 +707,17 @@
                      resources (source/merge-resources tree original)
                      imported (source/remap-tree original mapping (:fonts resources) (:colors resources) offset
                                                  (source/stereo-group-map tree original))
-                     page (page-path (:tree resources))
+                     [merged imported] (merge-fused-source (:tree resources) imported shared)
+                     page (page-path merged)
                      ;; Page wrappers are layout, not chemical groups. ChemDraw
                      ;; treats an artificial group as one reaction participant
                      ;; and discards the schemes inside it on its next save.
                      children (mapv #(dissoc % :xml-index)
                                     (mapcat #(if (= 0x8001 (:tag %)) (:children %) [%]) (:children imported)))
-                     tree (update-in (:tree resources) (conj page :children) into children)
+                     tree (update-in merged (conj page :children) into children)
                      additions (reduce-kv
-                                (fn [result [kind id] new-id]
-                                  (if (#{:nodes :bonds :objects} kind)
+                                (fn [result [kind id :as item] new-id]
+                                  (if (and (#{:nodes :bonds :objects} kind) (not (contains? shared item)))
                                     (assoc-in result [kind new-id] (m/copied-entity fragment kind id ids offset))
                                     result)) additions ids)]
                  [tree additions last-id])))

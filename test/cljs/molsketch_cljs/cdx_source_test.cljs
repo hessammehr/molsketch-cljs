@@ -1,5 +1,6 @@
 (ns molsketch-cljs.cdx-source-test
-  (:require [cljs.test :refer-macros [deftest is]]
+  (:require [cljs.test :refer-macros [async deftest is]]
+            [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-source :as source]
             [molsketch-cljs.formats.cdxml :as cdxml]
@@ -7,6 +8,7 @@
             [molsketch-cljs.formats.native :as native]
             [molsketch-cljs.construction :as construction]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.templates :as templates]
             [molsketch-cljs.util :as v]
             ["fs" :as fs]))
 
@@ -31,6 +33,50 @@
 (defn no-dangling-references? [tree]
   (let [ids (set (map :id (source/objects tree)))]
     (every? #(or (zero? %) (ids %)) (mapcat source/references (source/objects tree)))))
+
+(deftest fusion-of-a-saved-native-fragment-creates-one-connection-table
+  (let [host (cdxml/read (str "<CDXML><page id='50'><fragment id='20' custom='host'>"
+                              "<n id='1' p='50 50'/><n id='2' p='50 70'/>"
+                              "<b id='3' B='1' E='2' Order='1' Z='7'/></fragment></page></CDXML>"))
+        built (:fragment (templates/find-template :decalin m/default-style))
+        coloured (m/style-items built (m/all-items built) {:color "#21773F"})
+        template (cdxml/read (cdxml/write coloured))
+        bare (dissoc host :cdx-source)]
+    (doseq [base [host bare]]
+      (let [joined (:document (templates/fuse base template 3 {:edge 20 :side :left}))
+            tree (chemdraw/write joined)
+            fragment (first (tagged tree 0x8003))
+            xml (cdxml/write joined)
+            restored (cdxml/read xml)]
+        (is (= 1 (count (tagged tree 0x8003))))
+        (is (= 10 (count (filter #(= 0x8004 (:tag %)) (:children fragment)))))
+        (is (= 11 (count (filter #(= 0x8005 (:tag %)) (:children fragment)))))
+        (is (= (count (map :id (source/objects tree))) (count (set (map :id (source/objects tree))))))
+        (is (= [1 2] (m/ends (get-in restored [:bonds 3]))))
+        (is (= 7 (get-in restored [:bonds 3 :z-order])))
+        (is (= (m/components joined) (m/components restored)))
+        (is (= 10 (count (filter #(= "#21773f" (get-in % [:style :color])) (vals (:bonds restored))))))
+        (is (no-dangling-references? tree))
+        (when (= base host) (is (.includes xml "custom=\"host\"")))))))
+
+(deftest reflecting-an-asymmetric-fusion-edge-preserves-stereochemistry
+  (async done
+    (-> (chemistry/read-smiles "N1C[C@H](F)CCC1")
+        (.then (fn [template]
+                 (let [host (-> m/blank (assoc :nodes {1 {:pos [70 50] :elem :N} 2 {:pos [70 64] :elem :C}})
+                                (m/connect 1 2))
+                       edge (construction/edge-id template 1 2)
+                       natural (templates/fuse host template 3 {:edge edge})
+                       other-side (if (= :left (:side natural)) :right :left)
+                       mirrored (templates/fuse host template 3 {:edge edge :side other-side})
+                       reopened (-> (:document mirrored) cdxml/write cdxml/read)]
+                   (is (= other-side (:side mirrored)))
+                   (is (= [1 2] (m/ends (get-in reopened [:bonds 3]))))
+                   (js/Promise.all #js [(chemistry/write-smiles template)
+                                        (chemistry/write-smiles (:document natural))
+                                        (chemistry/write-smiles reopened)]))))
+        (.then (fn [identities] (is (apply = (array-seq identities))) (done)))
+        (.catch (fn [error] (is false (str error)) (done))))))
 
 (deftest ring-additions-stay-in-their-source-fragment
   (let [document (cdxml/read (str "<CDXML BondLength='30'><page id='10'><fragment id='20' custom='keep'>"

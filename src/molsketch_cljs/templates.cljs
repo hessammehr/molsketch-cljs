@@ -1,5 +1,6 @@
 (ns molsketch-cljs.templates
-  (:require [molsketch-cljs.atoms :as atoms]
+  (:require [molsketch-cljs.arrange :as arrange]
+            [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.constants :as const]
             [molsketch-cljs.construction :as construction]
             [molsketch-cljs.drawing :as drawing]
@@ -122,3 +123,79 @@
       (when (< (v/distance from to) (* 2 (:line-width (drawing/style joined (get-in joined [:bonds id])))))
         (throw (ex-info "Rotate the template to leave room around its attachment labels" {:atom target})))
       {:document joined :selection (conj selection [:bonds id]) :attachment id :atom target})))
+
+(defn fusion-bond-order [bond]
+  (when (and bond (#{:solid :bold} (:display bond :solid)) (not= :dash (:display2 bond)))
+    (:order bond 1)))
+
+(defn fusion-atom [document id]
+  (when-let [node (get-in document [:nodes id])]
+    (let [{:keys [elem charge radical isotope hydrogen-count]
+           :or {elem :C charge 0 radical 0}} node
+          drawn-stereo? (some (fn [[_ bond]]
+                               (let [[a b] (m/ends bond)]
+                                 (= id (case (:display bond)
+                                         (:wedge :hash :hollow) a
+                                         (:wedge-end :hash-end) b
+                                         nil)))) (:bonds document))]
+      (when (and (atoms/simple-label? node) (nil? (:abbreviation node)) (not drawn-stereo?)
+                 (not-any? #(contains? node %) [:mol-parity :atom-map]))
+        [elem (or charge 0) (or radical 0) isotope hydrogen-count (:valence node)]))))
+
+(defn fusion-edge [fragment target-order edge]
+  (when-let [order (fusion-bond-order (get-in fragment [:bonds edge]))]
+    (let [[a b :as from] (m/ends (get-in fragment [:bonds edge]))
+          origin (get-in fragment [:nodes a :pos])
+          axis (v/displacement origin (get-in fragment [:nodes b :pos]))
+          ring (when (= order target-order) (drawing/ring-path fragment a b))]
+      (when (and ring (> (v/len axis) 1e-8))
+        {:edge edge :ends from :origin origin :axis axis}))))
+
+(defn fusion-pose [document fragment target [a b] {:keys [edge ends origin axis]}]
+  (let [at (get-in document [:nodes a :pos])
+        along (v/displacement at (get-in document [:nodes b :pos]))
+        rotate (v/xform-from-to axis along)
+        transform #(v/translate at (rotate (v/displacement origin %)))
+        interior (for [id (m/component fragment (first ends)) :when (not (some #{id} ends))]
+                   (transform (get-in fragment [:nodes id :pos])))
+        center (v/scale (reduce v/translate [0 0] interior) (/ 1 (count interior)))
+        side (construction/side-toward document target center)
+        occupied (map :pos (vals (dissoc (:nodes document) a b)))
+        length (v/len-squared along)
+        distances (for [p interior q occupied] (/ (v/distance-squared p q) length))]
+    (when (and side (every? #(>= % 0.01) distances))
+      {:transform transform :side side :crowding (reduce + (map #(/ 1 (+ 0.01 %)) distances))
+       :shared {[:nodes (first ends)] a [:nodes (second ends)] b [:bonds edge] target}})))
+
+(defn fusion-poses [document fragment target edge]
+  (let [host (get-in document [:bonds target])
+        order (fusion-bond-order host)
+        ends (m/ends host)]
+    (when-not (and order (<= order 2) (> (apply v/distance (map #(get-in document [:nodes % :pos]) ends)) 1e-8))
+      (throw (ex-info "Choose a single, double or aromatic bond with a visible span to fuse the template" {:bond target})))
+    (for [edge-id (if edge [edge] (sort (keys (:bonds fragment))))
+          :let [match (fusion-edge fragment order edge-id)] :when match
+          host-ends [ends (vec (rseq ends))]
+          :let [signatures (mapv #(fusion-atom document %) host-ends)
+                local (:ends match)]
+          :when (and (every? some? signatures) (= signatures (mapv #(fusion-atom fragment %) local))
+                     (every? true? (map (fn [a b]
+                                          (<= (- (m/bond-order fragment a) order)
+                                              (construction/available-hydrogens document b))) local host-ends)))
+          :let [pose (fusion-pose document fragment target host-ends match)] :when pose]
+      pose)))
+
+(defn fuse
+  "Fit a template edge onto the target edge without replacing the target atoms or bond."
+  [document fragment target {:keys [edge side]}]
+  (let [matching (fn [fragment] (cond->> (fusion-poses document fragment target edge)
+                                side (filter #(= side (:side %)))))
+        poses (matching fragment)
+        [fragment poses] (if (or (seq poses) (empty? (:bonds fragment))) [fragment poses]
+                            (let [mirrored (arrange/reflect fragment (m/all-items fragment) :y)]
+                              [mirrored (matching mirrored)]))
+        {:keys [transform shared side]} (first (sort-by :crowding poses))]
+    (when-not shared
+      (throw (ex-info "Choose a compatible template ring edge with matching atoms and bond order, and room for the new bonds" {:bond target})))
+    (let [[document selection] (m/append-document document (m/transform-selection fragment #{} transform) [0 0] shared)]
+      {:document (m/retain-groups document) :selection selection :fusion target :side side})))

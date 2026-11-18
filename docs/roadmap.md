@@ -43,7 +43,8 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [x] Reassign native reaction references when ungrouping a referenced participant. Verify fragment IDs, scheme contents and group removal in CDXML.
 - [x] Drop/paste chemical text and multiple files at the pointer, with SDF record metadata and undo.
 - [x] Attach catalog and saved templates by dropping them onto an atom. Choose the attachment point in the thumbnail, preview and rotate the new bond, and commit one undoable edit. Internal artwork keeps its geometry and style.
-- [ ] Fuse reusable motifs across an existing bond and extend fragment drag/drop and style matching for imported drawings.
+- [x] Fuse catalog and saved motifs across a compatible bond. Preview either side, retain the host edge and endpoints, and fit the motif to the actual shared bond length. Verify the combined connection table, stereochemistry and retained bond styles through molsketch CDX/CDXML readback.
+- [ ] Extend fragment drag/drop and style matching for imported drawings. Verify fully edited native fusion drawings in ChemDraw.
 - [ ] Retain source-specific ChemDraw subtrees, schemes, queries and enhanced-stereo metadata through fragment copy/paste and insertion.
 - [x] Retain owned abbreviation subgraphs, known object references, stereo groups, and source style/resources through selection and repeated insertion; preserve native automatic bond-position flags.
 - [x] Verify full-reference insertion in ChemDraw: all 573 raw atoms, 557 bonds, 56 fragments, six schemes and nine steps survive the native save.

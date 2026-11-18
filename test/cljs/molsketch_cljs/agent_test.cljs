@@ -81,6 +81,8 @@
                     (plan ethanol #{} [{:op "template" :name "norbornane" :at [0 0] :angle js/Infinity}])
                     (plan ethanol #{} [{:op "template" :name "norbornane" :at [0 0] :atom 1}])
                     (plan ethanol #{} [{:op "template" :name "norbornane" :atom 1 :anchor 999}])
+                    (plan ethanol #{} [{:op "template" :name "decalin" :bond 4 :angle 30}])
+                    (plan ethanol #{} [{:op "template" :name "decalin" :atom 1 :side "right"}])
                     (plan ethanol #{} [{:op "insert" :text "CCO" :atoms ["incomplete"]}])
                     (plan ethanol #{} [{:op "caption" :text "Label" :pos [0 0] :text-anchor "left"}])
                     (plan ethanol #{} [{:op "set-bond" :id 4 :properties {:display2 "bold"}}])
@@ -120,6 +122,23 @@
                                         (chemistry/write-smiles document)
                                         (chemistry/write-smiles (cdxml/read (cdxml/write document)))])))
           (.then (fn [smiles] (is (apply = (array-seq smiles))) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest graft-a-template-along-an-existing-bond
+  (async done
+    (let [request (plan m/blank #{} [{:op "ring" :at [38 66] :angle 30
+                                      :bonds [nil nil "shared" nil nil nil]}
+                                     {:op "template" :name "decalin" :bond "shared" :edge 20 :side "right"
+                                      :atoms ["new-atom" nil nil nil nil nil nil nil]}])]
+      (-> (agent/apply-plan m/blank #{} request)
+          (.then (fn [{:keys [document selection ids]}]
+                   (is (= 14 (count (:nodes document))))
+                   (is (= 16 (count (:bonds document))))
+                   (is (= 1 (count (m/components document))))
+                   (is (contains? selection (ids "new-atom")))
+                   (is (not (contains? selection (ids "shared"))))
+                   (chemistry/write-smiles document)))
+          (.then (fn [smiles] (is (= "C1CCC2CC3CCCCC3CC2C1" smiles)) (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
 (deftest circular-arrow-plans-retain-their-native-bend
