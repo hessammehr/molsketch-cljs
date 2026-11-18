@@ -298,7 +298,7 @@
 (defn key-down! [event]
   (update-gesture-modifiers! event)
   (when-not (or (editing-text? event) (:template-panel @app-state) (:condense-edit @app-state)
-                (:bond-edit @app-state) (:equilibrium-edit @app-state) (:stereo-edit @app-state) (:text-edit @app-state))
+                (:bond-edit @app-state) (:arrow-edit @app-state) (:stereo-edit @app-state) (:text-edit @app-state))
     (let [key (.-key event) lower (str/lower-case key) command (or (.-metaKey event) (.-ctrlKey event))
           direction (nudge-directions key)
           nudge? (and direction (not command) (not (.-altKey event)) (canvas-key? event)
@@ -341,8 +341,8 @@
             (do (swap! app-state editor/place-bridge) true)
             (and (= key "Enter") (= :template (:tool state)))
             (do (swap! app-state editor/place-template (insert-position)) true)
-            (and (= key "Enter") (editor/selected-equilibrium state))
-            (do (swap! app-state editor/begin-equilibrium-edit) true)
+            (and (= key "Enter") (editor/selected-arrow state))
+            (do (swap! app-state editor/begin-arrow-edit) true)
             caption-id (do (swap! app-state editor/begin-caption nil caption-id) true)
             bond-id (do (swap! app-state editor/begin-bond-edit bond-id) true)
             (= key "Enter") (do (edit-atom!) true)
@@ -654,28 +654,54 @@
       [:button {:type "button" :on-click #(finish-bond! false)} "Cancel"]
       [:button {:type "submit" :disabled (boolean error)} "Apply"]]]))
 
-(defn finish-equilibrium! [apply?]
-  (if apply? (swap! app-state editor/apply-equilibrium) (swap! app-state dissoc :equilibrium-edit))
-  (when-not (:equilibrium-edit @app-state) (some-> @svg-element .focus)))
+(defn finish-arrow! [apply?]
+  (if apply? (swap! app-state editor/apply-arrow) (swap! app-state dissoc :arrow-edit))
+  (when-not (:arrow-edit @app-state) (some-> @svg-element .focus)))
 
-(defn equilibrium-editor [{:keys [fields error]}]
-  [:form.atom-editor {:role "dialog" :aria-label "Edit equilibrium arrow"
-                      :on-submit #(do (.preventDefault %) (finish-equilibrium! true))
-                      :on-key-down #(do (.stopPropagation %)
-                                        (when (= "Escape" (.-key %))
-                                          (.preventDefault %) (finish-equilibrium! false)))}
-   [:div.atom-editor-heading [:strong "Equilibrium arrow"]]
-   [:div.atom-properties
-    (for [[field label] [[:equilibrium-ratio "Forward to reverse ratio"] [:shaft-spacing "Shaft gap (pt)"]]]
-      ^{:key field}
-      [:label.atom-field label
-       [:input {:type "number" :step "any" :required true :auto-focus (= field :equilibrium-ratio)
-                :value (fields field)
-                :on-change #(swap! app-state editor/preview-equilibrium field (.-value (.-target %)))}]])]
-   (when error [:p.atom-error {:role "alert"} error])
-   [:div.atom-actions
-    [:button {:type "button" :on-click #(finish-equilibrium! false)} "Cancel"]
-    [:button {:type "submit" :disabled (boolean error)} "Apply"]]])
+(def arrowheads [[:none "None"] [:full "Full"] [:half-left "Half left"] [:half-right "Half right"]])
+
+(defn arrow-choice [field label value options]
+  [:label [:span label]
+   [:select {:value (name value) :auto-focus (= field :head)
+             :on-change #(swap! app-state editor/preview-arrow field (keyword (.-value (.-target %))))}
+    (for [[choice label] options] ^{:key choice} [:option {:value (name choice)} label])]])
+
+(defn arrow-dimension [field label value]
+  [:label [:span label]
+   [:input {:type "number" :step "any" :required true :value value
+            :on-change #(swap! app-state editor/preview-arrow field (.-value (.-target %)))}]])
+
+(defn arrow-editor [{:keys [id base fields error]}]
+  (let [{:keys [from to]} (get-in base [:objects id])
+        {:keys [x zoom]} (:view @app-state)
+        left? (< (/ (+ (first from) (first to)) 2) (+ x (/ (first (:size @app-state)) (* 2 zoom))))]
+    [:form.atom-editor.arrow-editor {:role "dialog" :aria-label "Edit arrow"
+                                    :style (when left? {:left "auto" :right 16})
+                                    :on-submit #(do (.preventDefault %) (finish-arrow! true))
+                                    :on-key-down #(do (.stopPropagation %)
+                                                      (when (= "Escape" (.-key %))
+                                                        (.preventDefault %) (finish-arrow! false)))}
+     [:div.atom-editor-heading [:strong "Edit arrow"] [:span "Enter to apply · Esc to cancel"]]
+     [:div.atom-properties
+      [arrow-choice :head "Head" (:head fields) arrowheads]
+      [arrow-choice :tail "Tail" (:tail fields) arrowheads]
+      [arrow-choice :head-type "Arrowhead fill" (:head-type fields) [[:solid "Solid"] [:hollow "Hollow"] [:open "Open"]]]
+      [arrow-choice :line-type "Shaft" (:line-type fields) [[:solid "Solid"] [:dash "Dashed"] [:bold "Bold"] [:wavy "Wavy"]]]
+      [arrow-dimension :line-width (if (= :bold (:line-type fields)) "Head scale (pt)" "Line width (pt)") (:line-width fields)]
+      [arrow-choice :no-go "No-reaction mark" (:no-go fields) [[:none "None"] [:cross "Cross"]]]
+      (when (:equilibrium-ratio fields) [arrow-dimension :equilibrium-ratio "Forward to reverse ratio" (:equilibrium-ratio fields)])
+      (when (:shaft-spacing fields) [arrow-dimension :shaft-spacing "Shaft gap (pt)" (:shaft-spacing fields)])]
+     (when (:head-length fields)
+       [:details.arrow-dimensions
+        [:summary "Arrowhead dimensions"]
+        [:div.atom-properties
+         [arrow-dimension :head-length "Head length (pt)" (:head-length fields)]
+         [arrow-dimension :head-center "Head inset (pt)" (:head-center fields)]
+         [arrow-dimension :head-width "Head half-width (pt)" (:head-width fields)]]])
+     (when error [:p.atom-error {:role "alert"} error])
+     [:div.atom-actions
+      [:button {:type "button" :on-click #(finish-arrow! false)} "Cancel"]
+      [:button {:type "submit" :disabled (boolean error)} "Apply"]]]))
 
 (defn apply-colour! [colour-name colour]
   (swap! app-state
@@ -771,9 +797,10 @@
                   :title "Edit the selected bond (Enter)"} "Bond…"])
       (when (and (seq (:selection state)) (seq (editor/stereo-selection state)))
         [:button {:on-click #(swap! app-state editor/begin-stereo-edit) :title "Edit stereo groups (Shift-S)"} "Stereo…"])
-      (when (editor/selected-equilibrium state)
-        [:button {:on-click #(swap! app-state editor/begin-equilibrium-edit)
-                  :title "Edit equilibrium shaft ratios and spacing (Enter)"} "Equilibrium…"])
+      (when-let [id (editor/selected-arrow (assoc state :hover nil))]
+        [:button {:on-click #(swap! app-state editor/begin-arrow-edit)
+                  :title "Edit the selected arrow (Enter)"}
+         (if (= :equilibrium (get-in document [:objects id :arrow-type])) "Equilibrium…" "Arrow…")])
       (when (and (not (:atom-edit state)) (seq (m/selection-nodes document (:selection state))))
         [:button {:on-click #(swap! app-state editor/begin-condensation) :title "Condense selected fragment (Shift-E)"} "Condense…"])
       (when (and (not (:atom-edit state)) (seq (abbreviations/expandable-ids document (:selection state))))
@@ -819,7 +846,7 @@
                     :class (cond (= :transform (get-in state [:gesture :mode])) "transforming"
                                  (:reaction-edit state) "reaction-pick"
                                  (= :lasso (:tool state)) "lasso")
-                    :style (when (or (:atom-edit state) (:bond-edit state) (:equilibrium-edit state) (:text-edit state))
+                    :style (when (or (:atom-edit state) (:bond-edit state) (:arrow-edit state) (:text-edit state))
                              {:pointer-events "none"})
                     :tab-index 0 :viewBox (str x " " y " " (/ width zoom) " " (/ height zoom))
                     :on-context-menu #(.preventDefault %)
@@ -872,7 +899,7 @@
             :else [overlay document (cond-> state (:target preview) (assoc :hover (:target preview)))])])]
       (when (:atom-edit state) [atom-editor])
       (when-let [edit (:bond-edit state)] [bond-editor edit])
-      (when-let [edit (:equilibrium-edit state)] [equilibrium-editor edit])
+      (when-let [edit (:arrow-edit state)] [arrow-editor edit])
       (when (:agent-edit state) [agent-panel/panel app-state])
       (when-let [edit (:text-edit state)] [caption-editor edit])
       (when (and (empty? (:nodes document)) (empty? (:objects document)) (not (editor/import-placement? state)))

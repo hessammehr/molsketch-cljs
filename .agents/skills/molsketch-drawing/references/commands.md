@@ -40,6 +40,7 @@ New documents follow the supplied reference's style (14.3984pt bonds and 10pt He
 | `set-caption` | Existing caption `id` or alias. Optional `text` or `runs`, `style`, and `text-anchor`. Keeps the caption's position and reaction links. |
 | `plus` | `pos`, optional `id` alias and `style`. Assign the alias to `pluses` in a reaction step |
 | `arrow` | `from`, `to`, optional `bend` or `control` and optional `control2`, `id` alias, `style`, `arrow-type`, optional `equilibrium-ratio` and `shaft-spacing` |
+| `set-arrow` | `id` numeric/alias and `properties` for in-place appearance edits |
 | `set-equilibrium` | `id` of an existing equilibrium arrow and one or both of `equilibrium-ratio` and `shaft-spacing` |
 | `insert` | `text`, optional `filename` hint, `offset:[0,0]`, `atoms` or `bonds` alias arrays, and `match-style:true` to adopt drawing dimensions and fonts while retaining source colours |
 | `translate` | `delta:[dx,dy]`, optional `items` |
@@ -76,6 +77,8 @@ Use `set-atom` with `{"label-face":3,"style":{"font":"Arial","font-size":12.5}}`
 Bond properties include `order` (1, 1.5, 2, 3), `display` (`solid`, `dash`, `bold`, `wedge`, `wedge-end`, `hash`, `hash-end`, `wavy`, `hollow`), `display2` (`solid`, `dash`, or null to inherit), `double-side` (-1, 0, 1, or null for automatic), `z-order` (signed 16-bit integer or null), and `style`. For ordered endpoints `[a,b]`, an ordinary wedge or hashed wedge starts at `a` and an `-end` variant starts at `b`. Side +1 offsets along `[-dy,dx]`, -1 reverses it, and 0 centres the double bond. Imported ChemDraw automatic and manual flags survive unrelated edits. Higher drawing orders pass above lower ones at a crossing. The bond ID breaks ties when no explicit order is set. Creating a duplicate bond or a self bond is rejected. ChemDraw 18 converted a double bond with an explicitly dashed second stroke to order 1.5 in the tested import. Check the export warnings.
 
 The arrow types are `normal`, `both`, `equilibrium`, `fishhook`, `wavy`, and `no-go`. Use `bend` for an editable circular arrow passing through three noncollinear points. This uses the same geometry as dragging the manual bend handle. For a Bézier arrow, `control` creates a quadratic and adding `control2` makes it cubic. Use either `bend` or Bézier controls. Equilibrium arrows curve both shafts along the centre path. `equilibrium-ratio` is the forward-to-reverse ratio, where 1 means equal shafts. `shaft-spacing` gives the gap between shaft centrelines in points. Use `set-equilibrium` to edit either property on an existing arrow.
+
+`set-arrow` changes appearance while keeping the path and object ID. Set `head` and `tail` to `none`, `full`, `half-left`, or `half-right`. `head-type` accepts `solid`, `hollow`, or `open`. `line-type` accepts `solid`, `dash`, `bold`, or `wavy`, and `no-go` accepts `cross` or `none`. Dimensions `line-width`, `head-length`, `head-center` (shaft inset), and `head-width` (half-width) use points. Imported Bézier heads use their handles for head geometry. An equilibrium arrow also accepts `equilibrium-ratio` and `shaft-spacing`.
 
 ```json
 {"op":"arrow","from":[50,50],"bend":[80,70],"to":[110,50],"arrow-type":"fishhook"}

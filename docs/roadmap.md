@@ -68,6 +68,7 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [x] Edit multistep schemes through canvas role picking, including plus signs and manual atom maps. Combine previously linked steps or reorder existing ones with their native metadata. Verify editable SVG, CDX and CDXML through molsketch.
 - [ ] Verify authored multistep schemes and plus signs through a native ChemDraw re-save. Broaden other native separators and annotations.
 - [x] Curve equilibrium arrows and edit the forward-to-reverse shaft ratio and gap with a live preview and one-step Undo. Verify the saved straight equilibrium contours and round-trip the curved arrow fields through molsketch CDX/CDXML.
+- [x] Edit arrowhead shapes, shaft appearance, head dimensions and no-reaction marks in place. Preserve the underlying curve and object ID. Verify one-step history, the same edits through Commands, and edited fields through molsketch CDX/CDXML readback.
 - [x] Preserve the native outer Bézier handles and match the solid full and left-half head controls. Verify undoable handle edits and CDX/CDXML readback.
 - [ ] Verify curved equilibrium shaft artwork and remaining Bézier head styles in ChemDraw.
 

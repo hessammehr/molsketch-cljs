@@ -232,6 +232,44 @@
     (throw (ex-info "Enter a positive shaft gap within the arrow's supported range" {})))
   (merge object settings))
 
+(def head-dimensions [:head-length :head-center :head-width])
+(def equilibrium-fields [:equilibrium-ratio :shaft-spacing])
+(def head-shapes #{:none :full :half-left :half-right})
+(def appearance-options {:head head-shapes :tail head-shapes :head-type #{:solid :hollow :open}
+                         :line-type #{:solid :dash :bold :wavy} :no-go #{:none :cross}})
+(def appearance-fields (concat (keys appearance-options) [:line-width] head-dimensions equilibrium-fields))
+
+(defn edit-appearance [object style settings]
+  (when-not (= :arrow (:kind object)) (throw (ex-info "Select an arrow to edit its appearance" {})))
+  (doseq [[key choices] appearance-options :when (contains? settings key)]
+    (when-not (choices (get settings key)) (throw (ex-info (str "Unknown arrow " (name key)) {}))))
+  (let [resize? (contains? settings :line-width)
+        ;; Keep the visible head and shaft gap independent of stroke width.
+        dimensions (merge (when (and resize? (not (:outer-controls object)))
+                            (select-keys (head-style style) head-dimensions))
+                          (select-keys settings (conj head-dimensions :line-width)))
+        equilibrium (merge (when (and resize? (= :equilibrium (:arrow-type object)))
+                             {:shaft-spacing (shaft-spacing object style)})
+                           (select-keys settings equilibrium-fields))
+        style (merge style dimensions)
+        width (:line-width style)]
+    (when (and resize? (not (and (number? width) (<= (/ 1 65536) width 32767))))
+      (throw (ex-info "Enter a positive line width within the arrow's supported range" {})))
+    (when (and (:outer-controls object) (some #(contains? settings %) head-dimensions))
+      (throw (ex-info "The imported Bézier handles determine the arrowhead dimensions" {})))
+    (when (and (seq dimensions) (not (:outer-controls object)))
+      (let [head (head-style style)]
+        (doseq [[key limit] [[:head-length 327.67] [:head-center 655.35] [:head-width 655.35]]
+                :let [value (get head key)]]
+          (when-not (and (number? value) (<= 0.01 (/ value width) limit))
+            (throw (ex-info "Enter positive arrowhead dimensions within the line-width range" {}))))
+        (when (> (:head-center head) (:head-length head))
+          (throw (ex-info "Head inset cannot exceed the head length" {})))))
+    (cond-> (merge object (select-keys settings (keys appearance-options)))
+      (= :none (:no-go settings)) (dissoc :no-go)
+      (seq dimensions) (update :style merge dimensions)
+      (seq equilibrium) (equilibrium-settings style equilibrium))))
+
 (defn equilibrium-arm [object path shape]
   (-> object (dissoc :arc :control :control2)
       (assoc :from (ffirst path) :to (peek (peek path)) :beziers path :head shape :tail :none)))

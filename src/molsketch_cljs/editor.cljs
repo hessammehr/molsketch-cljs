@@ -29,7 +29,7 @@
      :y (- (/ (+ top bottom) 2) (/ height (* 2 zoom)))}))
 
 (defn document [state]
-  (or (get-in state [:atom-edit :preview]) (get-in state [:equilibrium-edit :preview]) (get-in state [:bond-edit :preview])
+  (or (get-in state [:atom-edit :preview]) (get-in state [:arrow-edit :preview]) (get-in state [:bond-edit :preview])
       (get-in state [:text-edit :preview])
       (get-in state [:gesture :preview]) (get-in state [:nudge :preview]) (get-in state [:history :present])))
 
@@ -38,7 +38,7 @@
                     (-> document m/synchronize-groups m/reconcile-schemes))
         items (m/all-items document)]
     (-> state (update :history h/commit document)
-        (dissoc :gesture :nudge :atom-edit :bond-edit :equilibrium-edit :stereo-edit :text-edit :reaction-edit :import-request :bridge)
+        (dissoc :gesture :nudge :atom-edit :bond-edit :arrow-edit :stereo-edit :text-edit :reaction-edit :import-request :bridge)
         (update :selection #(m/expand-selection document (set/intersection % items)))
         (update :hover #(when (items %) %)))))
 
@@ -49,14 +49,14 @@
     (catch :default error (assoc state :message (.-message error)))))
 
 (defn cancel [state]
-  (cond-> (dissoc state :gesture :nudge :atom-edit :bond-edit :equilibrium-edit :stereo-edit :text-edit :template-preview :import-request :bridge)
+  (cond-> (dissoc state :gesture :nudge :atom-edit :bond-edit :arrow-edit :stereo-edit :text-edit :template-preview :import-request :bridge)
     (:import-request state) (assoc :message "Import cancelled")
     (:nudge state) (assoc :message "Move cancelled")
     (#{:duplicate :chain :ring :template} (get-in state [:gesture :mode])) (assoc :selection (get-in state [:gesture :before-selection]))))
 
 (defn nudge-ready? [state]
   (and (seq (:selection state)) (#{:select :lasso} (:tool state))
-       (not-any? state [:gesture :atom-edit :bond-edit :equilibrium-edit :stereo-edit :reaction-edit :template-panel
+       (not-any? state [:gesture :atom-edit :bond-edit :arrow-edit :stereo-edit :reaction-edit :template-panel
                         :condense-edit :text-edit :structure-input :import-request])))
 
 (defn finish-nudge [state]
@@ -142,42 +142,51 @@
                                                      (get-in state [:template-preview :target]) nil)))
         (catch :default error (assoc state :message (.-message error))))))
 
-(defn selected-equilibrium [state]
-  (let [[item & others] (:selection state)
+(defn selected-arrow [state]
+  (let [[item & others] (or (seq (:selection state)) (when-let [hover (:hover state)] [hover]))
         [kind id] item]
     (when (and (= kind :objects) (empty? others)
-               (= :equilibrium (get-in (document state) [:objects id :arrow-type])))
+               (= :arrow (get-in (document state) [:objects id :kind])))
       id)))
 
-(defn begin-equilibrium-edit [state]
-  (if-let [id (selected-equilibrium state)]
+(defn begin-arrow-edit [state]
+  (if-let [id (selected-arrow state)]
     (let [state (cancel state)
           base (document state)
-          object (get-in base [:objects id])]
-      (assoc state :equilibrium-edit
-             {:id id :base base
-              :fields {:equilibrium-ratio (str (:equilibrium-ratio object 1))
-                       :shaft-spacing (str (arrows/shaft-spacing object (drawing/style base object)))}}))
+          object (get-in base [:objects id])
+          style (drawing/style base object)
+          equilibrium? (= :equilibrium (:arrow-type object))
+          dimensions (if (:outer-controls object) [:line-width] (conj arrows/head-dimensions :line-width))
+          fields (merge {:head (arrows/head-shape object) :tail (arrows/tail-shape object)
+                         :head-type (:head-type object :solid) :line-type (:line-type object :solid)
+                         :no-go (:no-go object :none)}
+                        (update-vals (select-keys (arrows/head-style style) dimensions) str)
+                        (when equilibrium? {:equilibrium-ratio (str (:equilibrium-ratio object 1))
+                                            :shaft-spacing (str (arrows/shaft-spacing object style))}))]
+      (assoc state :arrow-edit
+             {:id id :base base :fields fields :initial fields}))
     state))
 
-(defn preview-equilibrium [state field value]
-  (let [{:keys [id base fields]} (:equilibrium-edit state)
+(defn preview-arrow [state field value]
+  (let [{:keys [id base initial fields]} (:arrow-edit state)
         fields (assoc fields field value)
-        state (assoc-in state [:equilibrium-edit :fields] fields)
+        state (assoc-in state [:arrow-edit :fields] fields)
         object (get-in base [:objects id])]
     (try
-      (let [settings (update-vals fields js/Number)
-            preview (assoc-in base [:objects id] (arrows/equilibrium-settings object (drawing/style base object) settings))]
-        (update state :equilibrium-edit #(-> % (assoc :preview preview) (dissoc :error))))
+      (let [settings (into {} (keep (fn [[key value]]
+                                      (when (not= value (initial key))
+                                        [key (if (arrows/appearance-options key) value (js/Number value))]))) fields)
+            preview (assoc-in base [:objects id] (arrows/edit-appearance object (drawing/style base object) settings))]
+        (update state :arrow-edit #(-> % (assoc :preview preview) (dissoc :error))))
       (catch :default error
-        (update state :equilibrium-edit #(-> % (dissoc :preview) (assoc :error (.-message error))))))))
+        (update state :arrow-edit #(-> % (dissoc :preview) (assoc :error (.-message error))))))))
 
-(defn apply-equilibrium [state]
-  (let [{:keys [preview error base]} (:equilibrium-edit state)]
+(defn apply-arrow [state]
+  (let [{:keys [preview error base]} (:arrow-edit state)]
     (cond
       (not= base (get-in state [:history :present])) (assoc (cancel state) :message "The drawing changed. Select the arrow again.")
       error state
-      preview (assoc (commit state preview) :message "Equilibrium arrow updated")
+      preview (assoc (commit state preview) :message "Arrow updated")
       :else (cancel state))))
 
 (defn hit [document point radius]

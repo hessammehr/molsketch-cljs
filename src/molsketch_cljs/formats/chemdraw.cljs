@@ -75,7 +75,7 @@
     (cond-> {:kind :arrow :from (point3-prop object 0x208) :to (point3-prop object 0x207)
              :head head :tail tail :head-type (get head-types (number-prop object 0xa2f 1) :solid)
              :line-type (get {1 :dash 2 :bold 4 :wavy} (number-prop object 0xa01 0) :solid)
-             :arrow-type (cond (and (pos? spacing) (not= tail :none)) :equilibrium
+             :arrow-type (cond (pos? spacing) :equilibrium
                                (not= tail :none) :both :else :normal)
              :style {:line-width width
                      :head-length (* width (/ (number-prop object 0xa20 563) 100))

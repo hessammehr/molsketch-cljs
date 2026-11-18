@@ -69,17 +69,17 @@
         selected (assoc (editor/create base) :selection #{[:objects 1]})
         drag (-> selected (editor/pointer-down [50 80] {}) (editor/pointer-up [50 56] {}))
         curved (editor/document drag)
-        active (editor/begin-equilibrium-edit drag)
-        invalid (editor/preview-equilibrium active :equilibrium-ratio "0")
+        active (editor/begin-arrow-edit drag)
+        invalid (editor/preview-arrow active :equilibrium-ratio "0")
         spacing (* 4 (:line-width m/default-style))
-        preview (-> active (editor/preview-equilibrium :equilibrium-ratio "0.4")
-                           (editor/preview-equilibrium :shaft-spacing (str spacing)))
-        applied (editor/apply-equilibrium preview)
+        preview (-> active (editor/preview-arrow :equilibrium-ratio "0.4")
+                           (editor/preview-arrow :shaft-spacing (str spacing)))
+        applied (editor/apply-arrow preview)
         result (editor/document applied)
         xml (cdxml/read (cdxml/write result))
         binary (-> result chemdraw/write cdx/write cdx/read chemdraw/read)]
     (is (= [50 56] (mapv js/Math.round (curves/point (arrows/path (get-in curved [:objects 1])) 0.5))))
-    (is (= curved (editor/document (editor/apply-equilibrium invalid))))
+    (is (= curved (editor/document (editor/apply-arrow invalid))))
     (is (= curved (editor/document (editor/cancel preview))))
     (is (= 1 (count (get-in preview [:history :past]))))
     (is (= 2 (count (get-in applied [:history :past]))))
@@ -91,6 +91,51 @@
       (is (near? spacing (get-in reopened [:objects 1 :shaft-spacing])))
       (is (< (abs (- (get-in result [:objects 1 :arc :angle]) (get-in reopened [:objects 1 :arc :angle]))) 0.05)))
     (is (some #(str/includes? % "curved equilibrium") (chemdraw/arrow-warnings result)))))
+
+(deftest arrow-appearance-edits-preserve-the-path
+  (let [from [10 80] to [90 80]
+        object {:kind :arrow :from from :to to :arc (arrows/arc-through from [50 56] to)}
+        document (assoc m/blank :objects {1 object})
+        active (editor/begin-arrow-edit (assoc (editor/create document) :selection #{[:objects 1]}))
+        thicker (editor/document (editor/preview-arrow active :line-width "1.25"))
+        invalid (editor/preview-arrow active :head-length "1")
+        preview (-> active (editor/preview-arrow :head :half-right)
+                    (editor/preview-arrow :tail :full) (editor/preview-arrow :line-type :dash)
+                    (editor/preview-arrow :head-type :hollow) (editor/preview-arrow :no-go :cross)
+                    (editor/preview-arrow :line-width "1.25") (editor/preview-arrow :head-length "8")
+                    (editor/preview-arrow :head-center "6.25") (editor/preview-arrow :head-width "3.75"))
+        applied (editor/apply-arrow preview)
+        result (editor/document applied)
+        style {:line-width 1.25 :head-length 8 :head-center 6.25 :head-width 3.75}]
+    (is (= active (editor/begin-arrow-edit active)))
+    (is (= (select-keys (arrows/head-style m/default-style) arrows/head-dimensions)
+           (select-keys (get-in thicker [:objects 1 :style]) arrows/head-dimensions)))
+    (is (= document (editor/document (editor/apply-arrow active)) (editor/document (editor/cancel preview))))
+    (is (get-in invalid [:arrow-edit :error]))
+    (is (= invalid (editor/apply-arrow invalid)))
+    (is (empty? (get-in preview [:history :past])))
+    (is (= 1 (count (get-in applied [:history :past]))))
+    (is (= document (editor/document (editor/undo applied))))
+    (is (= result (editor/document (editor/redo (editor/undo applied)))))
+    (is (= (arrows/path object) (arrows/path (get-in result [:objects 1]))))
+    (doseq [reopened [result (cdxml/read (cdxml/write result))
+                      (-> result chemdraw/write cdx/write cdx/read chemdraw/read)]
+            :let [arrow (get-in reopened [:objects 1])]]
+      (is (= [:half-right :full :dash :hollow :cross] (mapv arrow [:head :tail :line-type :head-type :no-go])))
+      (is (= style (select-keys (:style arrow) (keys style))))
+      (is (= from (:from arrow)))
+      (is (= to (:to arrow))))))
+
+(deftest an-equilibrium-arrow-without-a-tail-head-retains-both-shafts
+  (let [object {:kind :arrow :arrow-type :equilibrium :from [0 0] :to [50 0] :shaft-spacing 4}
+        document (assoc m/blank :objects {1 (arrows/edit-appearance object m/default-style {:tail :none})})]
+    (doseq [drawing [document (cdxml/read (cdxml/write document))
+                     (-> document chemdraw/write cdx/write cdx/read chemdraw/read)]
+            :let [arrow (get-in drawing [:objects 1])
+                  layout (arrows/layout arrow (drawing/style drawing arrow))]]
+      (is (= :equilibrium (:arrow-type arrow)))
+      (is (= 2 (count (:shafts layout))))
+      (is (= 1 (count (:heads layout)))))))
 
 (deftest arc-transforms-and-interchange
   (let [object {:kind :arrow :from [0 20] :to [20 0] :head :full :tail :none

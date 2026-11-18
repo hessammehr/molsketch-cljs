@@ -212,6 +212,7 @@
    "caption" [:id :pos :text :runs :style :text-anchor] "set-caption" [:id :text :runs :style :text-anchor]
    "plus" [:id :pos :style]
    "arrow" [:id :from :to :control :control2 :bend :arrow-type :style :equilibrium-ratio :shaft-spacing]
+   "set-arrow" [:id :properties]
    "set-equilibrium" [:id :equilibrium-ratio :shaft-spacing]
    "translate" [:items :delta] "rotate" [:items :center :angle] "scale" [:items :center :factor]
    "group" [:id :items] "ungroup" [:items] "reaction" [:id :scheme :steps]
@@ -332,6 +333,13 @@
                     object (if (seq settings)
                              (arrows/equilibrium-settings object (drawing/style document object) settings) object)]
                 (-> context (assoc-in [:document :objects object-id] object) (bind-id id :objects object-id)))
+      "set-arrow" (let [_ (known-keys! properties arrows/appearance-fields)
+                        id (reference context :objects id)
+                        object (get-in document [:objects id])
+                        settings (into {} (map (fn [[key value]]
+                                                [key (if-let [choices (arrows/appearance-options key)]
+                                                       (choice value choices (str "arrow " (name key))) value)])) properties)]
+                    (assoc-in context [:document :objects id] (arrows/edit-appearance object (drawing/style document object) settings)))
       "set-equilibrium" (let [id (reference context :objects id)
                               object (get-in document [:objects id])
                               settings (select-keys command [:equilibrium-ratio :shaft-spacing])]
@@ -435,7 +443,7 @@
       (.then #(update % :document m/retain-warnings))))
 
 (defn apply-result [state base result]
-  (require! (not-any? state [:gesture :atom-edit :bond-edit :equilibrium-edit :stereo-edit :text-edit]) "Finish or cancel the current edit before applying commands")
+  (require! (not-any? state [:gesture :atom-edit :bond-edit :arrow-edit :stereo-edit :text-edit]) "Finish or cancel the current edit before applying commands")
   (require! (= base (revision (editor/document state) (:selection state)))
             "The drawing or selection changed after preview. Read a fresh snapshot and revise the plan.")
   (-> state (editor/commit (:document result)) (assoc :selection (:selection result) :hover nil)))

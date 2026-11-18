@@ -9,7 +9,7 @@
                               :input (agent/json {:version 1 :base (:revision snapshot) :commands []})})))
 
 (defn open! [state]
-  (swap! state #(if (some % [:gesture :atom-edit :bond-edit :equilibrium-edit :stereo-edit :text-edit])
+  (swap! state #(if (some % [:gesture :atom-edit :bond-edit :arrow-edit :stereo-edit :text-edit])
                  (assoc % :message "Finish or cancel the current edit before opening commands") (capture %))))
 
 (defn preview! [state]
