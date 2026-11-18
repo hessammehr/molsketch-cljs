@@ -59,6 +59,7 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [x] Verify full-reference insertion in ChemDraw: all 573 raw atoms, 557 bonds, 56 fragments, six schemes and nine steps survive the native save.
 - [ ] Complete opaque-reference and source document/table metadata handling when combining different documents.
 - [x] Circular mechanism arrows with endpoint/bend handles, plus fishhook, resonance, equilibrium, no-go, and wavy variants.
+- [x] Match wavy shaft spacing and endpoints against the two reference waves and an independent horizontal control. Check fractional lengths, rotation and curved waves in the render corpus.
 - [x] Bézier control-handle editing, curve-aware picking, exact cubic extrema for bounds, and predictable undo/cancellation.
 - [x] Link one selected reaction step with Shift-R. Author and edit ordered multistep schemes with shared intermediates, conditions, and atom maps through the agent. Preserve editable relationships through native drawing, SVG, CDX and CDXML reopens and across copies.
 - [x] Edit multistep schemes through canvas role picking, including plus signs and manual atom maps. Combine previously linked steps or reorder existing ones with their native metadata. Verify editable SVG, CDX and CDXML through molsketch.

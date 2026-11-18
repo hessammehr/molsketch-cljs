@@ -41,6 +41,20 @@
 (defn length [path]
   (let [points (samples path)] (reduce + 0 (map #(v/distance %1 %2) points (rest points)))))
 
+(defn cumulative-lengths [path]
+  (let [points (samples path)]
+    (vec (reductions + 0 (map v/distance points (rest points))))))
+
+(defn length-parameter [lengths distance]
+  (let [last-index (dec (count lengths))]
+    (loop [low 0 high last-index]
+      (if (> (- high low) 1)
+        (let [middle (quot (+ low high) 2)]
+          (if (< (lengths middle) distance) (recur middle high) (recur low middle)))
+        (let [a (lengths low) b (lengths high)
+              fraction (if (> b a) (/ (- distance a) (- b a)) 0)]
+          (/ (+ low fraction) (max 1 last-index)))))))
+
 (defn direction [segment t]
   (let [[a b c] (mapv #(apply v/displacement %) (partition 2 1 segment))
         s (- 1 t)]
@@ -69,18 +83,12 @@
 
 (defn centered-path [path fraction]
   (if (>= fraction 1) path
-    (let [points (samples path)
-          distances (vec (reductions + 0 (map v/distance points (rest points))))
+    (let [distances (cumulative-lengths path)
           total (peek distances)
-          margin (* total (/ (- 1 fraction) 2))
-          parameter (fn [distance]
-                      (let [i (or (first (keep-indexed #(when (>= %2 distance) %1) distances)) (dec (count distances)))
-                            a (get distances (dec i) 0)
-                            b (distances i)]
-                        (/ (+ (max 0 (dec i)) (if (> b a) (/ (- distance a) (- b a)) 0))
-                           (max 1 (dec (count distances))))))]
+          margin (* total (/ (- 1 fraction) 2))]
       (if (> total 1e-8)
-        (trim-path path (parameter margin) (parameter (- total margin))) path))))
+        (trim-path path (length-parameter distances margin) (length-parameter distances (- total margin)))
+        path))))
 
 (defn point-inset [point-at distance steps]
   ;; Find the first intersection when travelling backwards from the head.

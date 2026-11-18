@@ -243,31 +243,46 @@
                 (straight-equilibrium object style spacing ratio))]
     {:shafts (into (:shafts a) (:shafts b)) :heads (into (:heads a) (:heads b))}))
 
-(defn wavy-path [path style]
+(defn wave-intervals [length amplitude fit-tail?]
+  (let [ideal (/ length amplitude)
+        aligned (* 2 (js/Math.round (/ ideal 2)))
+        ;; Straight, unheaded native waves reserve one extra quarter when
+        ;; the shaft length cannot hold an exact number of half waves.
+        available (if (< (abs (- aligned ideal)) 1e-8) aligned (inc ideal))
+        halves (if fit-tail? (js/Math.ceil (/ (- ideal 1e-8) 2)) (js/Math.floor (/ available 2)))
+        quarters (* 2 (max 1 halves))]
+    [quarters (if fit-tail? quarters (max quarters available))]))
+
+(defn wavy-path [path style fit-tail?]
   (let [path (curves/reverse-path path)
-        length (curves/length path) amplitude (/ (:bold-width style) 2)
-        quarters (max 1 (js/Math.ceil (/ length (max 1e-8 amplitude))))
-        k 0.5522847498307934
-        point (fn [t offset]
-                (let [center (curves/point path t)
-                      nearby (curves/point path (if (= t 1) (- t 1e-5) (+ t 1e-5)))
-                      tangent (if (= t 1) (v/displacement nearby center) (v/displacement center nearby))]
-                  (v/translate center (v/normalize (normal tangent) offset))))]
-    (mapv (fn [i]
-            (let [a (/ i quarters) b (/ (inc i) quarters)
-                  height (* (if (< (mod i 4) 2) 1 -1) amplitude)]
-              (if (even? i)
-                [(point a 0) (point a (* height k)) (point (+ a (* (- b a) (- 1 k))) height) (point b height)]
-                [(point a height) (point (+ a (* (- b a) k)) height) (point b (* height k)) (point b 0)])))
-          (range quarters))))
+        lengths (curves/cumulative-lengths path)
+        length (peek lengths)
+        amplitude (/ (:bold-width style) 2)]
+    (if (or (< length 1e-8) (< amplitude 1e-8)) path
+      (let [[quarters intervals] (wave-intervals length amplitude fit-tail?)
+            k 0.5522847498307934
+            point (fn [fraction offset]
+                    (let [t (if fit-tail? (curves/length-parameter lengths (* fraction length)) fraction)
+                          center (curves/point path t)
+                          nearby (curves/point path (if (= t 1) (- t 1e-5) (+ t 1e-5)))
+                          tangent (if (= t 1) (v/displacement nearby center) (v/displacement center nearby))]
+                      (v/translate center (v/normalize (normal tangent) offset))))]
+        (mapv (fn [i]
+                (let [a (/ i intervals) b (/ (inc i) intervals)
+                      height (* (if (< (mod i 4) 2) 1 -1) amplitude)]
+                  (if (even? i)
+                    [(point a 0) (point a (* height k)) (point (+ a (* (- b a) (- 1 k))) height) (point b height)]
+                    [(point a height) (point (+ a (* (- b a) k)) height) (point b (* height k)) (point b 0)])))
+              (range quarters))))))
 
 (defn layout [object style]
   (let [style (head-style style)
         geometry (if (= :equilibrium (:arrow-type object))
                    (equilibrium-layout object style) (single-layout object style))
+        fit-tail? (or (seq (:heads geometry)) (:arc object) (:control object) (seq (:beziers object)))
         geometry (update geometry :shafts #(mapv (fn [shaft]
                                                   (cond-> shaft (= :wavy (:line-type shaft))
-                                                    (update :path wavy-path style))) %))
+                                                    (update :path wavy-path style fit-tail?))) %))
         decoration (when (= :cross (:no-go object))
                      (let [[x y] (curves/point (path object) 0.5)
                            r (/ (:no-go-size object (* 4 (:head-width style))) 2)]

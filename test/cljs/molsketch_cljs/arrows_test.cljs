@@ -145,15 +145,30 @@
     (is (seq (chemdraw/export-warnings (assoc m/blank :objects {1 object}))))
     (is (empty? (chemdraw/export-warnings (assoc m/blank :objects {1 (assoc object :head :none)}))))))
 
-(deftest measured-native-wave-period-and-direction
-  (let [style (assoc m/default-style :bold-width 2)
-        wave (arrows/wavy-path [(curves/line [20 135] [90 135])] style)
-        odd-wave (arrows/wavy-path [(curves/line [0 0] [108.12 0])] (assoc style :bold-width 4))]
-    (is (= 70 (count wave)))
-    (is (= 55 (count odd-wave)))
-    (is (near-point? [90 135] (ffirst wave)))
-    (is (near-point? [89 134] (peek (first wave))))
-    (is (near-point? [20 135] (peek (peek wave))))))
+(deftest waves-end-on-the-centreline-and-join-arrowheads
+  (let [object {:kind :arrow :from [0 0] :to [40.3 0] :head :full :tail :full}
+        shaft (fn [object] (get-in (arrows/layout object m/default-style) [:shafts 0 :path]))
+        solid (shaft object)
+        wavy (shaft (assoc object :line-type :wavy))
+        short (arrows/wavy-path [(curves/line [0 0] [0.5 0])] m/default-style false)]
+    (is (even? (count wavy)))
+    (is (near-point? (peek (peek solid)) (ffirst wavy)))
+    (is (near-point? (ffirst solid) (peek (peek wavy))))
+    (is (= 2 (count short)))
+    (is (near-point? [0.5 0] (ffirst short)))
+    (is (near-point? [0 0] (peek (peek short))))))
+
+(deftest wave-pitch-follows-distance-around-an-arc
+  (let [from [25 94] to [63.5 94]
+        object {:kind :arrow :from from :to to :head :none :line-type :wavy
+                :arc (arrows/arc-through from [43 83] to)}
+        wave (get-in (arrows/layout object m/default-style) [:shafts 0 :path])
+        crossings (cons (ffirst wave) (map peek (take-nth 2 (rest wave))))
+        lengths (map v/distance crossings (rest crossings))]
+    (is (= 24 (count lengths)))
+    (is (< (/ (apply max lengths) (apply min lengths)) 1.02))
+    (is (near-point? to (first crossings)))
+    (is (near-point? from (last crossings)))))
 
 (defn native-head-paths [text]
   (let [document (xml/parse text) paths (.getElementsByTagName document "path")]
@@ -181,6 +196,25 @@
                                    (partition 2 (map js/Number (re-seq #"-?\d+(?:\.\d+)?" data))))]
                   (mapv vec (partition 4 3 points))))))
           (array-seq paths))))
+
+(defn verify-native-waves [document filename waves]
+  (let [native (native-cubic-paths filename)]
+    (doseq [[id path-index] waves
+            :let [object (get-in document [:objects id])
+                  actual (get-in (arrows/layout object (drawing/style document object)) [:shafts 0 :path])
+                  expected (get native path-index)]]
+      (is (= :wavy (:line-type object)))
+      (is (= (count expected) (count actual)))
+      (let [error (apply max 0 (map v/distance (mapcat identity expected) (mapcat identity actual)))]
+        (is (< error 0.001) (str "Wave " id " control point difference " error " pt"))))))
+
+(deftest native-wavy-shaft-placement
+  (let [document (cdxml/read (fs/readFileSync "test/fixtures/native/arrow-styles.cdxml" "utf8"))]
+    (verify-native-waves document "test/fixtures/native/arrow-styles.svg" [[13 18]]))
+  (when-let [source (.-MOLSKETCH_REFERENCE_CDX js/process.env)]
+    (when-let [target (.-MOLSKETCH_REFERENCE_SVG js/process.env)]
+      (let [document (-> (fs/readFileSync source) cdx/read chemdraw/read)]
+        (verify-native-waves document target [[5862 144] [5865 180]])))))
 
 (defn native-equilibrium-comparison [document svg id [shaft-a shaft-b head-a head-b]]
   (let [object (get-in document [:objects id])
