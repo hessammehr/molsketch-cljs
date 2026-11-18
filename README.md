@@ -85,6 +85,8 @@ MOL and SDF retain absolute, relative and mixture stereo groups in V3000. **Copy
 
 SDF export keeps the ions or fragments of each imported record together with its title and data fields. Joining two records by a bond combines their fields. The first record supplies the title and any conflicting values, and the export reports the merge.
 
+When an export combines V2000 records into one table, molsketch can promote their assigned centres to V3000 stereo groups. Absolute centres stay absolute, and each legacy mixture keeps its own correlated group. Separate SDF records keep their individual chiral flags. [RDKit chiral flag conversion](https://rdkit.org/docs/cppapi/MolFileStereochem_8h_source.html)
+
 Copy/paste and insertion retain ChemDraw source fragments, including hidden abbreviation graphs, known reaction references, and enhanced-stereo groups. Copies receive independent object, font, colour, and stereo-group identifiers. Selecting part of a drawing retains its owned source content and excludes incomplete reaction steps. Inserting into an empty canvas adopts the source drawing style.
 
 New drawings and selection exports are placed inside the ChemDraw page, with a 36pt margin. Imported document layouts remain unchanged. This prevents page-edge clipping and isotope-label wrapping observed in native ChemDraw exports.

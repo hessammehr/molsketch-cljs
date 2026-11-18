@@ -106,7 +106,8 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [x] Import and export enhanced stereo on wedged tetrahedral atoms through the CDX/CDXML codecs. Preserve group membership across copies and scopes. Verify the saved native lactic-acid control and CDX/CDXML readback of the mixed V3000 fixture.
 - [x] Display owned ABS, OR and AND labels in the editor and vector exports. Match the native lactic-acid label baseline and ink bounds. Retain native visibility, placement, font and ownership through edits and CDX/CDXML codec reopens.
 - [x] Assign, renumber and clear enhanced stereo groups as one undoable edit. Toggle marker visibility independently. Verify two-centre assignment and CXSMILES copying in the browser, and authored group membership through CDX, CDXML, MOL and SDF readback.
-- [ ] Re-save the labelled enhanced-stereo export in ChemDraw. Resolve mixed legacy chiral flags in one connection table and extend MOL query/Sgroup/alias support.
+- [x] Keep legacy V2000 stereochemical scopes when several records become one MOL or a joined SDF table. Verify explicit absolute and independent mixture groups, relative isotope mass, unchanged unassigned centres and retained separate SDF record flags.
+- [ ] Re-save the labelled enhanced-stereo export in ChemDraw and extend MOL query/Sgroup/alias support.
 - [ ] Exact bond-to-label clipping, wedges, hashes, and double-bond junctions, with native vector comparisons.
 - [x] Transparent crossing gaps in the renderer and vector exports. Retain native bond drawing order and compare ten outlines in independent native controls.
 - [x] Join the two axial bond outlines at unlabelled corners and extend centred carbonyl strokes into the adjacent bonds. Compare all three positions at the compact lactic-acid junction with the native SVG within 0.001pt.

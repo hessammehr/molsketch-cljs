@@ -96,7 +96,7 @@
 
 (defn generated-document [^js molecule length]
   (.set_new_coords molecule true)
-  (let [document (normalize-display (molfile/read (.get_molblock molecule)) length)
+  (let [document (normalize-display (dissoc (molfile/read (.get_molblock molecule)) :mol-version) length)
         data (js->clj (js/JSON.parse (.get_json molecule)) :keywordize-keys true)
         rings (some :atomRings (get-in data [:molecules 0 :extensions]))]
     ;; RDKit indexes the connection table from zero. MOL files start at one.
@@ -416,7 +416,7 @@
 (defn original-mol? [document]
   (= (mol-display-geometry document) (get-in document [:mol-source :display-baseline])))
 
-(defn mol-warnings [document format]
+(defn mol-warnings [document format & [explicit-stereo?]]
   (let [ids (abbreviations/expandable-ids document (m/all-items document))
         joined (when (= :sdf format) (filter #(> (count %) 1) (map second (sdf-record-parts document))))]
     (cond-> []
@@ -427,8 +427,10 @@
       (conj "Rewriting the connection table replaces the original abbreviation bond vectors.")
       (seq joined)
       (conj "Joined SDF records use the first imported title and any conflicting property values. Other fields are retained.")
-      (some #(> (count (set (map :mol-chiral %))) 1) joined)
-      (conj "Joined SDF records had different chiral flags. Their combined record uses the cleared flag."))))
+      (and (not explicit-stereo?) (some #(> (count (set (map :mol-chiral %))) 1) joined))
+      (conj "Joined SDF records had different chiral flags. Their combined record uses the cleared flag.")
+      explicit-stereo?
+      (conj "V3000 stereo groups preserve the legacy chiral flags of the combined source records."))))
 
 (defn mol-graph [document]
   (let [ids (abbreviations/expandable-ids document (m/all-items document))
@@ -450,3 +452,94 @@
 
 (defn write-sdf [document]
   (molfile/write-sdf (sdf-documents (mol-graph document))))
+
+(defn legacy-record? [graph {:keys [mol-version mol-chiral properties nodes]}]
+  (and (#{0 1} mol-chiral)
+       (or (= :v2000 mol-version)
+           ;; SDF records in older editable drawings predate source-version metadata.
+           (and (nil? mol-version) (map? properties)
+                (not-any? #(get-in graph [:nodes % :stereo-group]) nodes)))))
+
+(defn molecule-atoms [^js molecule]
+  (get-in (js->clj (js/JSON.parse (.get_json molecule)) :keywordize-keys true) [:molecules 0 :atoms]))
+
+(defn assigned-tetrahedra [graph]
+  (let [ids (sort (keys (:nodes graph)))]
+    ;; Force connection-table order to match the sorted drawing IDs.
+    (with-molecule (molfile/write (dissoc graph :mol-source))
+      (fn [molecule]
+        (let [states (molecule-atoms molecule)]
+          (when-not (= (count ids) (count states))
+            (throw (ex-info "Could not match CTfile stereochemistry to the drawing atoms" {})))
+          (into #{} (keep (fn [[id atom]] (when (#{"cw" "ccw"} (:stereo atom)) id)))
+                (map vector ids states)))))))
+
+(defn resolve-relative-isotopes [graph]
+  (let [relative (filter (fn [[_ node]] (and (:mass-difference node) (nil? (:isotope node)))) (:nodes graph))
+        signature #(select-keys % [:elem :mass-difference])
+        types (vec (distinct (map (comp signature val) relative)))]
+    (if (empty? types) (js/Promise.resolve graph)
+      (let [probe (assoc m/blank :nodes
+                         (into {} (map-indexed (fn [i node] [(inc i) (assoc node :pos [0 0])]) types)))]
+        ;; V3000 needs absolute isotope numbers. Interpret the legacy fields
+        ;; in a small V2000 table even when the combined structure exceeds its limits.
+        (with-molecule (molfile/write-v2000 probe)
+          (fn [molecule]
+            (let [masses (zipmap types (map :isotope (molecule-atoms molecule)))]
+              (reduce (fn [result [id node]]
+                        (if-let [mass (masses (signature node))]
+                          (assoc-in result [:nodes id :isotope] mass)
+                          (throw (ex-info "Could not interpret a V2000 relative isotope mass" {:atom id}))))
+                      graph relative))))))))
+
+(defn explicit-legacy-groups [graph records assigned]
+  (let [existing (m/stereo-group-keys graph)
+        fresh (remove #(existing [:and %]) (iterate inc 1))
+        assignments
+        (first (reduce (fn [[groups available] {:keys [nodes mol-chiral]}]
+                         (let [ids (set/intersection nodes assigned)
+                               number (first available)
+                               group (if (= mol-chiral 1) [:absolute] [:and number])
+                               groups (reduce (fn [result id]
+                                                (when-let [other (result id)]
+                                                  (when (not= other group)
+                                                    (throw (ex-info "Overlapping legacy stereo records need an explicit group for their shared centre"
+                                                                    {:atom id}))))
+                                                (assoc result id group)) groups ids)]
+                           [groups (if (and (seq ids) (= mol-chiral 0)) (rest available) available)]))
+                       [{} fresh] records))]
+    (if (seq assignments)
+      (let [graph (reduce-kv #(assoc-in %1 [:nodes %2 :stereo-group] %3) graph assignments)]
+        (assoc graph :mol-chiral (if (every? #{[:absolute]} (keys (m/stereo-groups graph))) 1 0)))
+      graph)))
+
+(defn retain-legacy-stereo [graph]
+  (let [records (vec (m/drawing-records graph))
+        legacy (filterv #(legacy-record? graph %) records)
+        one-scope? (and (= 1 (count records)) (= (set (keys (:nodes graph))) (:nodes (first records))))
+        marked (into #{} (keep m/wedged-atom) (vals (:bonds graph)))
+        to-check? (fn [id]
+                    (let [node (get-in graph [:nodes id])]
+                      (and (nil? (:stereo-group node)) (or (marked id) (#{1 2} (:mol-parity node))))))]
+    (if (and (not one-scope?) (some #(some to-check? (:nodes %)) legacy))
+      (-> (resolve-relative-isotopes graph)
+          (.then (fn [resolved]
+                   (-> (assigned-tetrahedra resolved)
+                       (.then (fn [assigned]
+                                (let [unassigned (into #{} (remove #(get-in graph [:nodes % :stereo-group])) assigned)
+                                      explicit (explicit-legacy-groups resolved legacy unassigned)]
+                                  (if (= explicit resolved) graph explicit))))))))
+      (js/Promise.resolve graph))))
+
+(defn export-ctfile [document format]
+  (let [graph (mol-graph document)
+        graphs (if (= format :sdf) (sdf-documents graph) [graph])]
+    (-> (js/Promise.all (into-array (map retain-legacy-stereo graphs)))
+        (.then (fn [result]
+                 (let [result (vec (array-seq result))
+                       promoted? (not= graphs result)
+                       text (cond
+                              (= format :sdf) (molfile/write-sdf result)
+                              (and (not promoted?) (original-mol? document)) (get-in document [:mol-source :text])
+                              :else (molfile/write (first result)))]
+                   {:text text :warnings (mol-warnings document format promoted?)}))))))

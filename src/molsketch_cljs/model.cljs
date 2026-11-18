@@ -78,14 +78,16 @@
         (recur (set/difference remaining ids) (conj result ids))) result)))
 
 (defn drawing-record [document]
-  {:name (:name document) :properties (:properties document)
-   :mol-chiral (:mol-chiral document 0) :nodes (set (keys (:nodes document)))})
+  (cond-> {:name (:name document) :properties (:properties document)
+           :mol-chiral (:mol-chiral document 0) :nodes (set (keys (:nodes document)))}
+    (:mol-version document) (assoc :mol-version (:mol-version document))))
 
 (defn drawing-records [document]
   (if (contains? document :records)
     (:records document)
-    ;; Older drawings opened from a single SDF record stored its fields here.
-    (when (map? (:properties document)) [(drawing-record document)])))
+    ;; A single CTfile can supply its record directly from document metadata.
+    (when (or (:mol-version document) (map? (:properties document)))
+      [(drawing-record document)])))
 
 (defn records-for-nodes [document ids]
   (into [] (keep (fn [record]

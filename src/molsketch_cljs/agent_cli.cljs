@@ -39,19 +39,26 @@
     ".emf" (emf/write document)
     ".cdx" (js/Buffer.from (cdx/write (chemdraw/write (chemdraw/place-on-page document))))
     ".cdxml" (cdxml/write (chemdraw/place-on-page document))
-    ".mol" (chemistry/write-mol document)
-    ".sdf" (chemistry/write-sdf document)
     (".smi" ".smiles") (-> (chemistry/write-smiles document) (.then #(str % "\n")))
     (throw (ex-info (str "Unsupported output extension: " filename) {}))))
 
 (defn export-warnings [document filename]
   (let [extension (str/lower-case (path/extname filename))]
     (cond-> (vec (case extension ".cdx" (chemdraw/export-warnings document) ".cdxml" (cdxml/export-warnings document)
-                      (".mol" ".sdf") (concat (chemdraw/radical-warnings document)
-                                              (chemistry/mol-warnings document (if (= ".mol" extension) :mol :sdf)))
+                      (".mol" ".sdf") (chemdraw/radical-warnings document)
                       (".smi" ".smiles") (chemistry/smiles-warnings document) []))
       (and (#{".mol" ".sdf" ".smi" ".smiles"} extension) (seq (:objects document)))
       (conj "This chemical format omits captions and arrows; retain the drawing or SVG as well."))))
+
+(defn encode-file [document filename]
+  (let [extension (str/lower-case (path/extname filename))
+        warnings (export-warnings document filename)]
+    (if (#{".mol" ".sdf"} extension)
+      (-> (chemistry/export-ctfile document (if (= ".mol" extension) :mol :sdf))
+          (.then (fn [{:keys [text] :as result}]
+                   {:path filename :content text :warnings (into warnings (:warnings result))})))
+      (-> (js/Promise.resolve (encode document filename))
+          (.then (fn [content] {:path filename :content content :warnings warnings}))))))
 
 (defn run [{:keys [input new plan inspect write]}]
   (agent/require! (not= (boolean input) (boolean new)) "Choose --input FILE or --new")
@@ -67,12 +74,13 @@
         (.then (fn [{:keys [document selection ids]}]
                  ;; Encode every requested format before writing anything. An
                  ;; unsupported chemical conversion leaves no partial outputs.
-                 (-> (js/Promise.all (clj->js (map #(js/Promise.resolve (encode document %)) write)))
+                 (-> (js/Promise.all (into-array (map #(encode-file document %) write)))
                      (.then (fn [contents]
-                              (let [snapshot (assoc (agent/inspect document selection) :ids ids
-                                                    :exports (mapv #(hash-map :path % :warnings (export-warnings document %)) write))]
-                                (doseq [[filename content] (map vector write (array-seq contents))]
-                                  (fs/writeFileSync filename content))
+                              (let [files (array-seq contents)
+                                    snapshot (assoc (agent/inspect document selection) :ids ids
+                                                    :exports (mapv #(dissoc % :content) files))]
+                                (doseq [{:keys [path content]} files]
+                                  (fs/writeFileSync path content))
                                 (if inspect (fs/writeFileSync inspect (str (agent/json snapshot) "\n"))
                                   (.write (.-stdout js/process) (str (agent/json snapshot) "\n"))))))))))))
 

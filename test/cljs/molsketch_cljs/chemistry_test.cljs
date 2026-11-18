@@ -202,6 +202,53 @@
 (deftest chemical-loss-is-explicit
   (is (thrown-with-msg? js/Error #"Expand these labels" (chemistry/write-mol (assoc-in ethanol [:nodes 3 :label] "OEt")))))
 
+(deftest combining-v2000-scopes-preserves-legacy-stereo-and-isotope-mass
+  (async done
+    (let [source (fs/readFileSync "test/fixtures/transfer/legacy-stereo.sdf" "utf8")
+          original (mapv chemistry/display-mol (molfile/sdf-records source))
+          combined (chemistry/combine-records original)
+          [base incoming] (map #(dissoc % :properties :records) original)
+          opened-then-inserted (first (m/append-document base incoming [60 0]))
+          legacy-drawing (update combined :records #(mapv (fn [record] (dissoc record :mol-version)) %))
+          left (apply min (:nodes (first (:records combined))))
+          right (apply min (:nodes (second (:records combined))))
+          joined (m/connect combined left right)]
+      (is (= [:v2000 :v2000 :v2000 :v2000] (mapv :mol-version (m/drawing-records combined))))
+      (-> (js/Promise.all #js [(chemistry/export-ctfile combined :mol)
+                              (chemistry/export-ctfile combined :sdf)
+                              (chemistry/export-ctfile joined :sdf)
+                              (chemistry/export-ctfile legacy-drawing :mol)
+                              (chemistry/export-ctfile opened-then-inserted :mol)])
+          (.then (fn [results]
+                   (let [[mol separated connected older inserted] (array-seq results)
+                         graph (molfile/read (:text mol))
+                         independent (molfile/sdf-records (:text separated))
+                         [linked mixture unassigned :as merged] (molfile/sdf-records (:text connected))]
+                     (is (= (:text mol) (:text older)))
+                     (is (= {[:absolute] #{2} [:and 1] #{8 10}}
+                            (m/stereo-groups (molfile/read (:text inserted)))))
+                     (is (= :v3000 (:mol-version graph)))
+                     (is (= {[:absolute] #{2} [:and 1] #{8 10} [:and 2] #{15}} (m/stereo-groups graph)))
+                     (is (= 13 (get-in graph [:nodes 1 :isotope])))
+                     (is (= 0 (:mol-chiral graph)))
+                     (is (some #(str/includes? % "V3000 stereo groups") (:warnings mol)))
+                     (is (empty? (:warnings separated)))
+                     (is (= [1 0 0 0] (mapv :mol-chiral independent)))
+                     (is (= [:v2000 :v2000 :v2000 :v2000] (mapv :mol-version independent)))
+                     (is (= (mapv :properties original) (mapv :properties independent)))
+                     (is (= 3 (count merged)))
+                     (is (= {[:absolute] #{2} [:and 1] #{8 10}} (m/stereo-groups linked)))
+                     (is (= [0 0 0] (mapv :mol-chiral merged)))
+                     (is (= [:v3000 :v2000 :v2000] (mapv :mol-version merged)))
+                     (is (every? #(empty? (m/stereo-groups %)) [mixture unassigned]))
+                     (is (not-any? #(str/includes? % "uses the cleared flag") (:warnings connected)))
+                     (js/Promise.all
+                      #js [(chemistry/write-smiles graph)
+                           (chemistry/canonical-smiles
+                            "[13CH3][C@H](O)C(=O)O.C[C@H](Br)[C@@H](Cl)CO.C[C@H](F)Cl.CC(O)C(=O)O |a:1,&1:7,9,&2:14|")]))))
+          (.then (fn [smiles] (is (apply = (array-seq smiles))) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
 (deftest insertion-retains-absolute-stereochemistry
   (let [fragment (assoc ethanol :mol-chiral 1)
         [document selection] (m/append-document m/blank fragment [40 50])

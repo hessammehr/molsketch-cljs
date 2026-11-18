@@ -137,12 +137,13 @@
 
 (defn read [text]
   (let [lines (str/split (str/replace text "\r\n" "\n") #"\n" -1)
-        document (cond (str/includes? (nth lines 3 "") "V3000") (read-v3000 lines)
-                       (str/includes? (nth lines 3 "") "V2000") (read-v2000 lines)
-                       :else (fail "Unsupported or missing MOL file version" {}))
+        version (cond (str/includes? (nth lines 3 "") "V3000") :v3000
+                      (str/includes? (nth lines 3 "") "V2000") :v2000
+                      :else (fail "Unsupported or missing MOL file version" {}))
+        document ((if (= version :v3000) read-v3000 read-v2000) lines)
         groups (:mol-sgroups document)
         groups (when (sgroups/supported? document groups) groups)
-        document (-> document (dissoc :mol-sgroups) (assoc :mol-scale 20)
+        document (-> document (dissoc :mol-sgroups) (assoc :mol-scale 20 :mol-version version)
                      (update :warnings (fnil into []) (import-warnings text groups)))]
     (assoc document :mol-source (cond-> {:text text :baseline document} (seq groups) (assoc :groups groups)))))
 
