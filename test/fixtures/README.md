@@ -4,11 +4,11 @@ cases.json describes the permanent synthetic corpus. Every case has a checked-in
 
 Coverage includes twelve label directions; OH/NH2/Cl attachment; isotope, charge, radical and explicit-H labels; Helvetica/Arial typography; styled and multiline captions; bond orders and stereo displays; E/Z isomers; aromatic, fused, spiro and bridged rings; crowded polyols and a steroid framework; disconnected ions; compact and large styles; and several arrow families.
 
-The delocalisation sheet captures benzene and pyrrole, three fused aromatic systems, a saturated ring fused to benzene, an alternating nonaromatic ring and a crowded caffeine fallback. It checks that switching depiction preserves chemical identity. The fused systems use rounded perimeter curves with stroke-width-dependent breaks at shared bonds, and the isolated benzene circle has a 5.99pt radius at the reference scale.
+The delocalisation sheet captures benzene and pyrrole, three fused aromatic systems, a saturated ring fused to benzene, an alternating nonaromatic ring and a crowded caffeine fallback. It checks that switching depiction preserves chemical identity. The fused systems use rounded perimeter curves with stroke-width-dependent breaks at shared bonds, and the isolated benzene circle has a 5.49pt radius at the reference scale.
 
 The drawing-colours sheet exercises the eight palette colours at reference-scale stroke widths, including stereochemical wedges, atom labels, captions and reaction arrows. It captures the joined axial aldehyde stroke and its shorter interior partner. The optional native-reference check compares endpoints from 30 aldehyde strokes.
 
-The aldehyde sheet checks lactaldehyde with its new horizontal backbone and with its original upright carbonyl, alongside propanal and benzaldehyde. All four preserve the outer carbonyl join and their chemical identities.
+The aldehyde sheet checks two orientations of lactaldehyde alongside propanal and benzaldehyde. All four preserve the outer carbonyl join and their chemical identities.
 
 The natural-product panel captures 20-hydroxyecdysone and Kanamycin A at the reference scale. It checks stereochemical identity and composed label clearance, including the explicit placement of a hydroxyl next to a glycosidic oxygen. The structures use public connection tables. [20-Hydroxyecdysone](https://pubchem.ncbi.nlm.nih.gov/compound/5459840) · [Kanamycin A](https://pubchem.ncbi.nlm.nih.gov/compound/6032)
 
@@ -26,7 +26,7 @@ The fused-template sheet checks an upright three-ring framework and a fused pair
 
 The attached-template sheet checks a chair joined through a labelled oxygen and a decalin attached to an ethyl chain. It checks both identities, the bond-to-label gap, bold chair edges and the upright shared bond of the fused ring.
 
-The template sheet captures cyclohexane and oxane chairs and the norbornane perspective with three bold foreground edges. Its source commands check reusable placement and all three molecular identities.
+The template sheet captures cyclohexane and oxane chairs, a symmetric norbornane bridge inside a regular hexagon, and decalin with an upright shared edge. It checks reusable placement and all four molecular identities.
 
 ## Independent targets
 

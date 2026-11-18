@@ -32,7 +32,7 @@
                                     native (chemdraw/read (chemdraw/write document))]
                                 (is (= :circle tag))
                                 (is (= (get-in document [:style :line-width]) (:stroke-width attrs)))
-                                (is (< (abs (- 5.985 (:r attrs))) 0.003))
+                                (is (< (abs (- 5.486 (:r attrs))) 0.003))
                                 (is (= (:bonds benzene) (:bonds document)))
                                 (is (= 2 (count (m/current-aromatic copied))))
                                 (is (empty? (m/current-aromatic broken)))

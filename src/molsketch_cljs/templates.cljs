@@ -41,13 +41,16 @@
               [w 0.5] [h 1] [0 0.5] [(- h) 1] [(- w) 0.5]]
      :bonds (conj (mapv vector (range 10) [1 2 3 4 5 6 7 8 9 0]) [2 7])}))
 
+(def norbornane
+  (let [h (/ (js/Math.sqrt 3) 2)]
+    {:id :norbornane :name "Norbornane"
+     :points [[-1 0] [-0.5 (- h)] [0.5 (- h)] [1 0] [0.5 h] [-0.5 h] [0 -0.4]]
+     :bonds [[0 1] [1 2] [2 3] [3 4] [4 5] [5 0] [0 6] [6 3]]}))
+
 (def catalog
   [{:id :cyclohexane-chair :name "Cyclohexane chair" :points chair-points :bonds chair-bonds}
    {:id :oxane-chair :name "Oxane chair" :points chair-points :bonds chair-bonds :elements {2 :O}}
-   {:id :norbornane :name "Norbornane"
-    :points [[-1.15 0.12] [-0.72 -0.68] [0.40 -0.80] [1.15 -0.12]
-             [0.72 0.68] [-0.40 0.80] [0 -0.38]]
-    :bonds [[0 1] [1 2] [2 3] [3 4 :bold] [4 5 :bold] [5 0 :bold] [0 6] [6 3]]}
+   norbornane
    decalin])
 
 (defn build [{:keys [points bonds elements]} style]

@@ -59,7 +59,7 @@ function drawLactaldehyde(x, y) {
     atom('lactaldehyde-methyl', x - dx, y - halfBond, {style}),
     atom('lactaldehyde-hydroxyl', x, y + 2 * halfBond, {elem: 'O', style}),
     atom('formyl', x + dx, y - halfBond, {style}),
-    atom('formyl-oxygen', x + 2 * dx, y, {elem: 'O', style}),
+    atom('formyl-oxygen', x + dx, y - 3 * halfBond, {elem: 'O', style}),
     colouredBond('lactaldehyde-methyl', 'lactaldehyde'),
     colouredBond('lactaldehyde', 'formyl'),
     colouredBond('formyl', 'formyl-oxygen', {order: 2}),
@@ -109,7 +109,7 @@ const commands = [
   figure(['kanamycin'], ['kanamycin-name']),
 
   section('Bonds, labels and delocalisation', 293),
-  ...drawLactaldehyde(41, 332),
+  ...drawLactaldehyde(48, 341),
   ...bocGlycine(176, 332),
   structure(benzene, 279, 337, aliases(6, 'benzene-bonds')), colour(carbon),
   structure(benzene, 341, 337, aliases(6, 'benzene-circle')), colour(teal), aromatic(),
