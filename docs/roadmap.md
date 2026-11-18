@@ -125,7 +125,8 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [x] Apply the approved eight-colour palette to selected artwork in one undoable edit. Preserve the original Vermilion and Leaf accents and verify SVG, EMF, CDX and CDXML colour transfer.
 - [x] Compose an editable structure specimen and SVG at the reference scale. Verify all 11 molecular components, eight groups, native and SVG reopening, and single-step browser editing. A native ChemDraw CDXML re-save preserved its canonical SMILES, eight groups, four arrows, and all 22 drawing objects. The repository builder reproduces the specimen.
 - [x] Add circular delocalisation for isolated rings and rounded contours for fused systems, with reference-scale stroke widths and label clearance. Verify chemical identity, editable SVG, EMF and expected renders.
-- [ ] Characterise ChemDraw's native delocalised depiction in CDX/CDXML and verify editable transfer. The installed 18.0.0.231 build lacks the toggle documented for 18.1. A six-case native save of the oval probe rewrote bond orders, including all-single aromatic bonds without an oval and a 2.5-order bond on the alternating variant. The centred-oval control still needs native verification. Current exports retain the underlying chemical bond lines.
+- [x] Determine the native aromatic-circle representation with independent ChemDraw saves of benzene, pyridine and toluene. The codec reads and writes centred six-membered aromatic circles in CDX and CDXML, with identity and edit regressions.
+- [ ] Verify actual molsketch product downloads through native ChemDraw CDX and CDXML re-saves. Broaden the verified native depiction to five-membered and fused systems. The installed 18.0.0.231 build rewrites bonds when some circles are too small, and the five-membered controls lost aromatic orders. These cases currently export using editable bond lines.
 
 ## Completion evidence still required
 

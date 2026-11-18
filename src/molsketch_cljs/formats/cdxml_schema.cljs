@@ -63,6 +63,7 @@
    [0x819 "PrintTrimMarks" :implied] [0x822 "BondSpacingAbs" :coordinate] [0x823 "LabelJustification" :enum8 justification]
    [0xa00 "GraphicType" :enum {0 "Undefined" 1 "Line" 2 "Arc" 3 "Rectangle" 4 "Oval" 5 "Orbital" 6 "Bracket" 7 "Symbol"}]
    [0xa01 "LineType" :enum lines] [0xa02 "ArrowType" :enum {0 "NoHead" 1 "HalfHead" 2 "FullHead" 4 "Resonance" 8 "Equilibrium" 16 "Hollow" 32 "RetroSynthetic"}]
+   [0xa04 "OvalType" :enum {0 "Plain" 1 "Circle" 2 "Shaded" 4 "Filled" 8 "Dashed" 16 "Bold" 32 "Shadowed"}]
    [0xa08 "CurveType" :u16] [0xa20 "HeadSize" :u16] [0xa21 "AngularSize" :decidegrees]
    [0xa23 "CurvePoints" :curve-points] [0xa27 "BracketedObjectIDs" :ids]
    [0xa2b "GraphicID" :u32] [0xa2c "BondID" :u32] [0xa2d "InnerAtomID" :u32]

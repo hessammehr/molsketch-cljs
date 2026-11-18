@@ -4,6 +4,7 @@
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.cdx-aromatic :as circular]
             [molsketch-cljs.formats.cdx-groups :as layout]
             [molsketch-cljs.formats.cdx-text :as text]
             [molsketch-cljs.formats.cdx-source :as source]
@@ -275,8 +276,10 @@
       (visit tree [])
       (let [document (assoc @result :last-id @source-id)
             groups (layout/read-groups tree document)
-            document (cond-> document (seq groups) (assoc :groups groups))]
-        (assoc document :cdx-source {:tree tree :baseline document})))))
+            document (cond-> document (seq groups) (assoc :groups groups))
+            {:keys [document graphics]} (circular/read-circles tree document colors)]
+        (assoc document :cdx-source (cond-> {:tree tree :baseline document}
+                                      (seq graphics) (assoc :aromatic-graphics graphics)))))))
 
 (def label-keys [:elem :label :label-runs :label-face :label-visibility :label-alignment :hide-hydrogens?
                  :style :charge :isotope :radical :hydrogen-count])
@@ -477,14 +480,18 @@
   (when (some #(= 3 (:radical %)) (abbreviations/chemical-nodes document))
     ["ChemDraw 18 normalizes triplet radicals to singlets in the tested native imports. The drawing and exported radical flag retain the supplied spin state; verify it in ChemDraw."]))
 
-(defn bond-warnings [document]
-  (cond-> []
-    (seq (m/current-aromatic document))
-    (conj "CDX/CDXML retain the original chemical bonds. Use SVG or EMF to retain the circular depiction.")
-    (some #(and (= 2 (:order %)) (= :dash (:display2 %))) (vals (:bonds document)))
-    (conj "ChemDraw 18 saves a double bond with a dashed secondary stroke as bond order 1.5 in the tested import. Verify the intended bond type after transfer.")
-    (some #(some? (get-in % [:style :bond-spacing-abs])) (cons document (vals (:bonds document))))
-    (conj "Absolute bond spacing is retained as format data, but differs visually in the tested ChemDraw 18 CDXML import. Use SVG for exact artwork and verify spacing in ChemDraw.")))
+(declare write)
+
+(defn bond-warnings
+  ([document] (bond-warnings document (when (seq (m/current-aromatic document)) (write document))))
+  ([document tree]
+   (cond-> []
+     (:aromatic-omissions tree)
+     (conj "Some delocalisation marks use editable bond lines in CDX/CDXML. Use SVG or EMF for the complete circular depiction.")
+     (some #(and (= 2 (:order %)) (= :dash (:display2 %))) (vals (:bonds document)))
+     (conj "ChemDraw 18 saves a double bond with a dashed secondary stroke as bond order 1.5 in the tested import. Verify the intended bond type after transfer.")
+     (some #(some? (get-in % [:style :bond-spacing-abs])) (cons document (vals (:bonds document))))
+     (conj "Absolute bond spacing is retained as format data, but differs visually in the tested ChemDraw 18 CDXML import. Use SVG for exact artwork and verify spacing in ChemDraw."))))
 
 (defn cdx-radical-warnings [document]
   (cond-> (vec (radical-warnings document))
@@ -603,7 +610,8 @@
                            (or (get-in document [:cdx-source :baseline]) m/blank) [:nodes :bonds :objects])
           baseline (cond-> baseline (seq (:groups paths)) (assoc :groups (:groups paths)))]
       (-> document (dissoc :cdx-imports)
-          (assoc :cdx-source {:tree tree :baseline baseline :partial? (get-in document [:cdx-source :partial?])})))))
+          (assoc :cdx-source {:tree tree :baseline baseline :partial? (get-in document [:cdx-source :partial?])
+                              :aromatic-graphics (get-in paths [:cdx-source :aromatic-graphics])})))))
 
 (defn allocate-fragments [tree page document baseline]
   (let [components (m/components document)
@@ -625,7 +633,7 @@
   "Patch source objects in place; retain unrelated properties and document objects."
   [document]
   (let [document (imported-sources document)
-        {:keys [tree baseline partial?]} (:cdx-source document)
+        {:keys [tree baseline partial? aromatic-graphics]} (:cdx-source document)
         resources (export-resources document (or tree (empty-tree document)))
         tree (:tree resources)
         baseline (or baseline m/blank)
@@ -661,7 +669,8 @@
                                tree (kind document))) tree [:nodes :bonds :objects])
         present (m/all-items document)
         tree (source/restrict-tree (write-abbreviations document resources tree) baseline present partial?)]
-    (layout/write-groups tree (:groups baseline) (:groups document) present)))
+    (circular/write-circles (layout/write-groups tree (:groups baseline) (:groups document) present)
+                            document #(color-id resources %) aromatic-graphics)))
 
 (defn write [document]
   (let [{:keys [tree baseline]} (:cdx-source document)]
@@ -679,7 +688,9 @@
                              (update doc kind #(into {} (map (fn [[id entity]]
                                                               [id (assoc entity :cdx-path (get-in paths [kind id :cdx-path]))]) %))))
                            (dissoc document :cdx-source :cdx-imports) [:nodes :bonds :objects])]
-      (assoc document :cdx-source {:tree tree :baseline document}))))
+      (assoc document :cdx-source (cond-> {:tree tree :baseline document}
+                                    (get-in paths [:cdx-source :aromatic-graphics])
+                                    (assoc :aromatic-graphics (get-in paths [:cdx-source :aromatic-graphics])))))))
 
 (defn place-on-page
   "Keep new/selected artwork inside the native page; retain imported page layouts."

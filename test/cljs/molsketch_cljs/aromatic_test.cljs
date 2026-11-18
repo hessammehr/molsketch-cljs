@@ -3,11 +3,21 @@
             [clojure.string :as str]
             [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.cdx-source :as source]
+            [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.emf :as emf]
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.model :as m]
-            [molsketch-cljs.emf-test :refer [records]]))
+            [molsketch-cljs.emf-test :refer [records]]
+            ["fs" :as fs]))
+
+(defn native-circles [tree]
+  (filter #(and (= 0x8007 (:tag %)) (= 1 (chemdraw/number-prop % 0xa04 0))) (source/objects tree)))
+
+(defn printed-mark [document]
+  (drawing/delocalized-shape document (-> document m/current-aromatic first :systems first)))
 
 (deftest benzene-switches-appearance-while-keeping-its-chemical-graph
   (async done
@@ -18,7 +28,8 @@
                               (let [system (-> document m/current-aromatic first :systems first)
                                     [tag attrs] (drawing/delocalized-shape document system)
                                     broken (assoc-in document [:bonds (first (sort (:bonds system))) :order] 3)
-                                    copied (first (m/append-document document document [50 0]))]
+                                    copied (first (m/append-document document document [50 0]))
+                                    small (assoc-in document [:aromatic 0 :systems 0 :circle-style :radius-ratio] 0.43)]
                                 (is (= :circle tag))
                                 (is (= (get-in document [:style :line-width]) (:stroke-width attrs)))
                                 (is (< (abs (- 6.858 (:r attrs))) 0.003))
@@ -26,7 +37,10 @@
                                 (is (= 2 (count (m/current-aromatic copied))))
                                 (is (empty? (m/current-aromatic broken)))
                                 (is (= document (svg/read (svg/write document))))
-                                (is (some #(str/includes? % "SVG or EMF") (chemdraw/bond-warnings document)))
+                                (is (empty? (chemdraw/bond-warnings document)))
+                                (is (= :circle (first (printed-mark small))))
+                                (is (empty? (native-circles (chemdraw/write small))))
+                                (is (some #(str/includes? % "SVG or EMF") (chemdraw/bond-warnings small)))
                                 (is (= 1 (count (filter (fn [[tag]] (= 42 tag)) (records (emf/write document))))))
                               (js/Promise.all #js [(chemistry/write-smiles document)
                                                    (chemistry/aromatic-depiction document #{} :bonds)
@@ -50,9 +64,66 @@
                      (is (= [10 9 nil 6] (mapv #(when % (count (:boundary %))) [naphthalene indole nonaromatic indane])))
                      (is (= [2 2] (mapv #(count (:seams %)) [naphthalene indole])))
                      (is (= [2 2] (mapv #(count (nth % 2)) contours)))
+                     (is (some #(str/includes? % "SVG or EMF") (chemdraw/bond-warnings (first documents))))
                      (is (not (:fused? indane)))
                      (is (:fused? caffeine))
                      (is (nil? (drawing/delocalized-shape (peek documents) caffeine)))
                      (is (some #(= 5 (first %)) (records (emf/write (first documents))))))
                    (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+
+(deftest native-circle-encoding-follows-the-editable-ring
+  (async done
+    (-> (chemistry/read-smiles "Cc1ccncc1")
+        (.then #(chemistry/aromatic-depiction % #{} :circle))
+        (.then (fn [{:keys [document]}]
+                 (let [tree (chemdraw/write document)
+                       xml (cdxml/read (cdxml/write document))
+                       binary (chemdraw/read (cdx/read (cdx/write tree)))
+                       o (first (native-circles tree))
+                       shifted (m/transform-selection xml #{} (fn [[x y]] [(+ x 70) (+ y 40)]))
+                       duplicate (first (m/append-document xml xml [80 0]))
+                       subset (m/selected-document xml #{[:nodes (first (sort (keys (:nodes xml))))]})
+                       bond-lines (dissoc xml :aromatic)
+                       bond-lines-tree (chemdraw/write bond-lines)]
+                   (is (= 1 (count (native-circles tree))))
+                   (is (= (m/current-aromatic xml) (m/current-aromatic binary)))
+                   (is (= (printed-mark xml) (printed-mark binary)))
+                   (is (< (abs (- (get-in (printed-mark document) [1 :r])
+                                  (get-in (printed-mark xml) [1 :r]))) 0.0001))
+                   (is (= 70 (- (get-in (printed-mark shifted) [1 :cx]) (get-in (printed-mark xml) [1 :cx]))))
+                   (is (= 1 (count (native-circles (chemdraw/write shifted)))))
+                   (is (= 2 (count (native-circles (chemdraw/write duplicate)))))
+                   (is (empty? (native-circles (chemdraw/write subset))))
+                   (is (empty? (native-circles bond-lines-tree)))
+                   (is (= {1 4, 2 3} (frequencies (map :order (vals (:bonds (chemdraw/read bond-lines-tree)))))))
+                   (is (= 4 (chemdraw/number-prop o 0xa00 0)))
+                   (js/Promise.all #js [(chemistry/write-smiles document)
+                                        (chemistry/write-smiles xml)
+                                        (chemistry/write-smiles binary)]))))
+        (.then (fn [result] (is (apply = (array-seq result))) (done)))
+        (.catch (fn [error] (is false (str error)) (done))))))
+
+(deftest native-ring-controls-show-when-circle-recognition-changes-chemistry
+  (async done
+    (let [filename "aromatic-ring-controls.cdxml"
+          original (cdxml/read (fs/readFileSync (str "test/fixtures/transfer/" filename) "utf8"))
+          saved (cdxml/read (fs/readFileSync (str "test/fixtures/native/" filename) "utf8"))
+          order-counts (fn [document]
+                         (mapv (fn [fragment]
+                                 (count (filter #(and (= 0x8005 (:tag %))
+                                                      (= 128 (chemdraw/number-prop % 0x600 1))) (:children fragment))))
+                               (filter #(= 0x8003 (:tag %)) (source/objects (get-in document [:cdx-source :tree])))))
+          safe-groups (for [[id members] (:groups saved)
+                            :let [caption (some (fn [[kind member]] (when (= kind :objects)
+                                                                    (get-in saved [:objects member :text]))) members)]
+                            :when (#{"Benzene 6.86 pt" "Pyridine" "Toluene"} caption)] [:groups id])
+          safe (m/selected-document saved (m/expand-selection saved (set safe-groups)))]
+      (is (= [6 6 6 5 5 6] (order-counts original)))
+      (is (= [6 0 6 4 4 6] (order-counts saved)))
+      (is (= 3 (count (m/current-aromatic saved))))
+      (is (= 3 (count (native-circles (chemdraw/write safe)))))
+      (-> (chemistry/write-smiles safe)
+          (.then (fn [smiles] (is (= "Cc1ccccc1.c1ccccc1.c1ccncc1" smiles)) (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))

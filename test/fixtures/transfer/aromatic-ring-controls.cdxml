@@ -1,0 +1,131 @@
+<?xml version='1.0' encoding='utf-8'?>
+<CDXML BondLength="14.3984375" LineWidth="0.907073974609375" BoldWidth="2" MarginWidth="1.6015625" HashSpacing="1.92755126953125" BondSpacing="18" LabelFont="3" LabelSize="10" CaptionFont="3" CaptionSize="10">
+  <fonttable>
+    <font id="3" charset="iso-8859-1" name="Helvetica" />
+  </fonttable>
+  <colortable>
+    <color r="1.0" g="1.0" b="1.0" />
+    <color r="0.0" g="0.0" b="0.0" />
+    <color r="0.12941176470588237" g="0.4666666666666667" b="0.24705882352941178" />
+  </colortable>
+  <page id="1" BoundingBox="36 36 570 756">
+    <group id="25">
+      <fragment id="26">
+        <n id="27" p="113.00000 74.60156" />
+        <n id="28" p="125.46941 81.80078" />
+        <n id="29" p="125.46941 96.19922" />
+        <n id="30" p="113.00000 103.39844" />
+        <n id="31" p="100.53059 96.19922" />
+        <n id="32" p="100.53059 81.80078" />
+        <b id="34" B="27" E="28" Order="1.5" Display="Solid" />
+        <b id="35" B="28" E="29" Order="1.5" Display="Solid" />
+        <b id="36" B="29" E="30" Order="1.5" Display="Solid" />
+        <b id="37" B="30" E="31" Order="1.5" Display="Solid" />
+        <b id="38" B="31" E="32" Order="1.5" Display="Solid" />
+        <b id="39" B="32" E="27" Order="1.5" Display="Solid" />
+        <graphic id="45" GraphicType="Oval" OvalType="Circle" BoundingBox="106.14200 89.00000 113.00000 89.00000" Center3D="113.00000 89.00000 0" MajorAxisEnd3D="106.14200 89.00000 0" MinorAxisEnd3D="113.00000 82.14200 0" />
+      </fragment>
+      <t id="46" p="113 122" Justification="Center" InterpretChemically="no">
+        <s font="3" size="9" face="0">Benzene 6.86 pt</s>
+      </t>
+    </group>
+    <group id="50">
+      <fragment id="51">
+        <n id="52" p="257.00000 74.60156" />
+        <n id="53" p="269.46941 81.80078" />
+        <n id="54" p="269.46941 96.19922" />
+        <n id="55" p="257.00000 103.39844" />
+        <n id="56" p="244.53059 96.19922" />
+        <n id="57" p="244.53059 81.80078" />
+        <b id="59" B="52" E="53" Order="1.5" Display="Solid" />
+        <b id="60" B="53" E="54" Order="1.5" Display="Solid" />
+        <b id="61" B="54" E="55" Order="1.5" Display="Solid" />
+        <b id="62" B="55" E="56" Order="1.5" Display="Solid" />
+        <b id="63" B="56" E="57" Order="1.5" Display="Solid" />
+        <b id="64" B="57" E="52" Order="1.5" Display="Solid" />
+        <graphic id="70" GraphicType="Oval" OvalType="Circle" BoundingBox="251.80000 89.00000 257.00000 89.00000" Center3D="257.00000 89.00000 0" MajorAxisEnd3D="251.80000 89.00000 0" MinorAxisEnd3D="257.00000 83.80000 0" />
+      </fragment>
+      <t id="71" p="257 122" Justification="Center" InterpretChemically="no">
+        <s font="3" size="9" face="0">Benzene 5.2 pt</s>
+      </t>
+    </group>
+    <group id="75">
+      <fragment id="76">
+        <n id="77" p="401.00000 74.60156" Element="7" />
+        <n id="78" p="413.46941 81.80078" />
+        <n id="79" p="413.46941 96.19922" />
+        <n id="80" p="401.00000 103.39844" />
+        <n id="81" p="388.53059 96.19922" />
+        <n id="82" p="388.53059 81.80078" />
+        <b id="84" B="77" E="78" Order="1.5" Display="Solid" />
+        <b id="85" B="78" E="79" Order="1.5" Display="Solid" />
+        <b id="86" B="79" E="80" Order="1.5" Display="Solid" />
+        <b id="87" B="80" E="81" Order="1.5" Display="Solid" />
+        <b id="88" B="81" E="82" Order="1.5" Display="Solid" />
+        <b id="89" B="82" E="77" Order="1.5" Display="Solid" />
+        <graphic id="95" GraphicType="Oval" OvalType="Circle" BoundingBox="394.14200 89.00000 401.00000 89.00000" Center3D="401.00000 89.00000 0" MajorAxisEnd3D="394.14200 89.00000 0" MinorAxisEnd3D="401.00000 82.14200 0" />
+      </fragment>
+      <t id="96" p="401 122" Justification="Center" InterpretChemically="no">
+        <s font="3" size="9" face="0">Pyridine</s>
+      </t>
+    </group>
+    <group id="100">
+      <fragment id="101">
+        <n id="102" p="113.00000 161.75196" Element="7" NumHydrogens="1" />
+        <n id="103" p="124.64858 170.21515" />
+        <n id="104" p="120.19922 183.90887" />
+        <n id="105" p="105.80078 183.90887" />
+        <n id="106" p="101.35142 170.21515" />
+        <b id="109" B="102" E="103" Order="1.5" Display="Solid" />
+        <b id="110" B="103" E="104" Order="1.5" Display="Solid" />
+        <b id="111" B="104" E="105" Order="1.5" Display="Solid" />
+        <b id="112" B="105" E="106" Order="1.5" Display="Solid" />
+        <b id="113" B="106" E="102" Order="1.5" Display="Solid" />
+        <graphic id="120" GraphicType="Oval" OvalType="Circle" BoundingBox="107.55000 174.00000 113.00000 174.00000" Center3D="113.00000 174.00000 0" MajorAxisEnd3D="107.55000 174.00000 0" MinorAxisEnd3D="113.00000 168.55000 0" />
+      </fragment>
+      <t id="121" p="113 207" Justification="Center" InterpretChemically="no">
+        <s font="3" size="9" face="0">Pyrrole</s>
+      </t>
+    </group>
+    <group id="125">
+      <fragment id="126">
+        <n id="127" p="257.00000 161.75196" Element="8" />
+        <n id="128" p="268.64858 170.21515" />
+        <n id="129" p="264.19922 183.90887" />
+        <n id="130" p="249.80078 183.90887" />
+        <n id="131" p="245.35142 170.21515" />
+        <b id="134" B="127" E="128" Order="1.5" Display="Solid" />
+        <b id="135" B="128" E="129" Order="1.5" Display="Solid" />
+        <b id="136" B="129" E="130" Order="1.5" Display="Solid" />
+        <b id="137" B="130" E="131" Order="1.5" Display="Solid" />
+        <b id="138" B="131" E="127" Order="1.5" Display="Solid" />
+        <graphic id="145" GraphicType="Oval" OvalType="Circle" BoundingBox="251.55000 174.00000 257.00000 174.00000" Center3D="257.00000 174.00000 0" MajorAxisEnd3D="251.55000 174.00000 0" MinorAxisEnd3D="257.00000 168.55000 0" />
+      </fragment>
+      <t id="146" p="257 207" Justification="Center" InterpretChemically="no">
+        <s font="3" size="9" face="0">Furan</s>
+      </t>
+    </group>
+    <group id="150">
+      <fragment id="151">
+        <n id="152" p="401.00000 159.60156" />
+        <n id="153" p="413.46941 166.80078" />
+        <n id="154" p="413.46941 181.19922" />
+        <n id="155" p="401.00000 188.39844" />
+        <n id="156" p="388.53059 181.19922" />
+        <n id="157" p="388.53059 166.80078" />
+        <b id="159" B="152" E="153" Order="1.5" Display="Solid" />
+        <b id="160" B="153" E="154" Order="1.5" Display="Solid" />
+        <b id="161" B="154" E="155" Order="1.5" Display="Solid" />
+        <b id="162" B="155" E="156" Order="1.5" Display="Solid" />
+        <b id="163" B="156" E="157" Order="1.5" Display="Solid" />
+        <b id="164" B="157" E="152" Order="1.5" Display="Solid" />
+        <n id="167" p="401.00000 145.20312" />
+        <b id="168" B="152" E="167" />
+        <graphic id="170" GraphicType="Oval" OvalType="Circle" BoundingBox="394.14200 174.00000 401.00000 174.00000" Center3D="401.00000 174.00000 0" MajorAxisEnd3D="394.14200 174.00000 0" MinorAxisEnd3D="401.00000 167.14200 0" />
+      </fragment>
+      <t id="171" p="401 207" Justification="Center" InterpretChemically="no">
+        <s font="3" size="9" face="0">Toluene</s>
+      </t>
+    </group>
+  </page>
+</CDXML>

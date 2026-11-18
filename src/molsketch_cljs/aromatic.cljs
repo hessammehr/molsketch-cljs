@@ -44,6 +44,12 @@
 
 (defn paired [points] (map vector points (concat (rest points) [(first points)])))
 
+(defn center [points]
+  (v/scale (reduce v/translate points) (/ 1 (count points))))
+
+(defn mean-edge-length [points]
+  (/ (reduce + (map #(apply v/distance %) (paired points))) (count points)))
+
 (defn normals [points]
   (let [area (reduce + (for [[[x y] [z w]] (paired points)] (- (* x w) (* y z))))
         orientation (if (neg? area) -1 1)]
@@ -53,12 +59,14 @@
 (defn box-distance [[x y] [[l t] [r b]]]
   (v/len [(max 0 (- l x) (- x r)) (max 0 (- t y) (- y b))]))
 
-(defn circle [points inset label-gap boxes]
+(defn circle [points inset label-gap boxes preferred-radius]
   (when-let [inward (normals points)]
-    (let [center (v/scale (reduce v/translate points) (/ 1 (count points)))
+    (let [center (center points)
           clearance (apply min (map #(v/inner-product %1 (v/displacement %2 center)) inward points))
-          ;; Leave conspicuous white space between the circle and the ring.
-          ring-radius (min (- clearance inset) (* 0.55 clearance))
+          ;; Native circles carry their own radius. Reserve space around both
+          ;; authored and imported strokes as ring coordinates are edited.
+          ring-radius (if preferred-radius (min preferred-radius (- clearance label-gap))
+                          (min (- clearance inset) (* 0.55 clearance)))
           radius (reduce (fn [r box] (min r (- (box-distance center box) label-gap))) ring-radius boxes)]
       (when (> radius (* 0.45 clearance)) {:center center :radius radius}))))
 

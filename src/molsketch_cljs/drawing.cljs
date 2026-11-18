@@ -389,19 +389,19 @@
                                         (positions item))) items)))]
       (map second (shapes-for (groups/roots groups (keys positions)))))))
 
-(defn delocalized-shape [document {:keys [boundary seams bonds fused?]}]
+(defn delocalized-shape [document {:keys [boundary seams bonds fused? circle-style]}]
   (let [points (mapv #(get-in document [:nodes % :pos]) boundary)
         boxes (keep (fn [id] (let [{:keys [runs box]} (label-layout document id)] (when (seq runs) box))) boundary)
         styles (map #(style document (get-in document [:bonds %])) (sort bonds))
         widths (map :line-width styles)
-        width (apply max widths)
+        width (or (:line-width circle-style) (apply max widths))
         colors (set (map :color styles))
         s (style document {})
-        edge-length (/ (reduce + (map #(apply v/distance %) (aromatic/paired points))) (count points))
+        edge-length (aromatic/mean-edge-length points)
         inset (max (* 2 width) (or (:bond-spacing-abs s)
                                    (* (:bond-spacing s) edge-length)))
         gap (+ (:margin s) (/ width 2))
-        attrs {:stroke (if (= 1 (count colors)) (first colors) (:color s)) :stroke-width width
+        attrs {:stroke (or (:color circle-style) (if (= 1 (count colors)) (first colors) (:color s))) :stroke-width width
                :fill "none" :stroke-linecap "round" :data-delocalized (first boundary)}]
     (if fused?
       (let [outer-edges (set (aromatic/edges boundary))
@@ -412,7 +412,8 @@
           [:g (select-keys attrs [:data-delocalized])
            (map-indexed (fn [i path]
                           (with-meta [:path (assoc (dissoc attrs :data-delocalized) :d (curves/data path))] {:key i})) paths)]))
-      (when-let [{[x y] :center radius :radius} (aromatic/circle points (* 1.6 inset) gap boxes)]
+      (when-let [{[x y] :center radius :radius} (aromatic/circle points (* 1.6 inset) gap boxes
+                                                                     (some-> (:radius-ratio circle-style) (* edge-length)))]
         [:circle (assoc attrs :cx x :cy y :r radius)]))))
 
 (defn bond-primitives [[_ _ children]]
