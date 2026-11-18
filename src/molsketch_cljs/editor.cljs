@@ -35,7 +35,7 @@
   (let [document (if (identical? (:bonds document) (get-in state [:history :present :bonds])) document
                     (-> document m/synchronize-groups m/reconcile-schemes))
         items (m/all-items document)]
-    (-> state (update :history h/commit document) (dissoc :gesture :nudge :atom-edit :equilibrium-edit :reaction-edit :import-request :bridge)
+    (-> state (update :history h/commit document) (dissoc :gesture :nudge :atom-edit :equilibrium-edit :stereo-edit :reaction-edit :import-request :bridge)
         (update :selection #(m/expand-selection document (set/intersection % items)))
         (update :hover #(when (items %) %)))))
 
@@ -46,14 +46,14 @@
     (catch :default error (assoc state :message (.-message error)))))
 
 (defn cancel [state]
-  (cond-> (dissoc state :gesture :nudge :atom-edit :equilibrium-edit :template-preview :import-request :bridge)
+  (cond-> (dissoc state :gesture :nudge :atom-edit :equilibrium-edit :stereo-edit :template-preview :import-request :bridge)
     (:import-request state) (assoc :message "Import cancelled")
     (:nudge state) (assoc :message "Move cancelled")
     (#{:duplicate :chain :ring :template} (get-in state [:gesture :mode])) (assoc :selection (get-in state [:gesture :before-selection]))))
 
 (defn nudge-ready? [state]
   (and (seq (:selection state)) (#{:select :lasso} (:tool state))
-       (not-any? state [:gesture :atom-edit :equilibrium-edit :reaction-edit :template-panel
+       (not-any? state [:gesture :atom-edit :equilibrium-edit :stereo-edit :reaction-edit :template-panel
                         :condense-edit :text-edit :structure-input :import-request])))
 
 (defn finish-nudge [state]
@@ -634,6 +634,45 @@
 
 (defn active-selection [state]
   (if-let [hover (:hover state)] #{hover} (:selection state)))
+
+(defn stereo-selection [state]
+  (m/stereo-targets (document state) (or (seq (:selection state)) (active-selection state))))
+
+(defn begin-stereo-edit [state]
+  (let [state (cancel state)
+        base (document state)
+        ids (stereo-selection state)
+        groups (set (map #(get-in base [:nodes % :stereo-group]) ids))
+        [kind number :as group] (when (= 1 (count groups)) (first groups))]
+    (if (seq ids)
+      (assoc state :stereo-edit {:base base :ids ids :initial-group group
+                                 :kind (if (= 1 (count groups)) (or kind :none) :keep)
+                                 :number (str number) :visibility :keep})
+      (assoc state :message "Select a stereocentre with a wedge or hashed wedge"))))
+
+(defn change-stereo-kind [state kind]
+  (let [[initial-kind number] (get-in state [:stereo-edit :initial-group])]
+    (update state :stereo-edit assoc :kind kind :number (if (= kind initial-kind) (str number) ""))))
+
+(defn stereo-changes [{:keys [base kind number visibility]}]
+  (let [group (case kind
+                :keep nil
+                :none "none"
+                :absolute "abs"
+                (let [used (m/stereo-group-keys base)
+                      number (if (str/blank? number)
+                               (or (first (remove #(used [kind %]) (range 1 65536)))
+                                   (throw (ex-info "All stereo group numbers of this type are in use" {})))
+                               number)]
+                  (m/stereo-group-label [kind number])))]
+    (cond-> {}
+      group (assoc :group group)
+      (not= visibility :keep) (assoc :show-label (= visibility :show)))))
+
+(defn apply-stereo-result [state draft updated]
+  (if (= draft (:stereo-edit state))
+    (-> state (commit updated) (assoc :message "Stereo groups updated"))
+    state))
 
 (defn condense-selection [document selection label root]
   (let [nodes (map #(get-in document [:nodes %]) (m/selection-nodes document selection))]

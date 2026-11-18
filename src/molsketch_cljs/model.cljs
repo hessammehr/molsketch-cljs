@@ -26,6 +26,13 @@
 (defn ends [bond]
   (or (:ends bond) (vec (sort (:nodes bond)))))
 
+(defn wedged-atom [bond]
+  (when (= 1 (:order bond))
+    (case (:display bond)
+      (:wedge :hash) (first (ends bond))
+      (:wedge-end :hash-end) (second (ends bond))
+      nil)))
+
 (defn bond-end-index [bond id]
   (first (keep-indexed (fn [index end] (when (= end id) index)) (ends bond))))
 
@@ -211,6 +218,14 @@
 
 (defn expand-selection [document selection]
   (groups/expand (:groups document) selection))
+
+(defn stereo-targets [document selection]
+  (let [wedged (into #{} (keep wedged-atom) (vals (:bonds document)))]
+    (into #{}
+          (filter (fn [id]
+                    (let [{:keys [stereo-group abbreviation generic-nickname]} (get-in document [:nodes id])]
+                      (or stereo-group (and (wedged id) (not (or abbreviation generic-nickname)))))))
+          (selection-nodes document (expand-selection document selection)))))
 
 (defn restyle [entity properties]
   (let [run-properties (cond-> (select-keys properties [:font :color])

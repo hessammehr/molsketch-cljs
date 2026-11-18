@@ -108,6 +108,27 @@
           (.then (fn [_] (is (= 3 (count (:nodes ethanol)))) (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest assigning-one-relative-group-to-two-stereocentres
+  (async done
+    (let [commands [{:op "insert" :text "F[C@H](Cl)[C@H](Br)O" :atoms [nil "left" nil "right" nil nil]}
+                    {:op "stereo-group" :group "or14" :items [["nodes" "left"] ["nodes" "right"]]}]]
+      (-> (agent/apply-plan m/blank #{} (plan m/blank #{} commands))
+          (.then (fn [{:keys [document ids]}]
+                   (is (= {[:or 14] #{(second (ids "left")) (second (ids "right"))}} (m/stereo-groups document)))
+                   (js/Promise.all #js [(chemistry/write-smiles document)
+                                        (chemistry/canonical-smiles "F[C@H](Cl)[C@H](Br)O |o1:1,3|")])))
+          (.then (fn [smiles] (is (apply = (array-seq smiles))) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest a-wedge-alone-does-not-make-an-atom-stereogenic
+  (async done
+    (let [commands [{:op "insert" :text "CC" :atoms ["carbon" nil] :bonds ["bond"]}
+                    {:op "set-bond" :id "bond" :properties {:display "wedge"}}
+                    {:op "stereo-group" :group "abs" :items [["nodes" "carbon"]]}]]
+      (-> (agent/apply-plan m/blank #{} (plan m/blank #{} commands))
+          (.then (fn [_] (is false "Accepted an enhanced stereo group on ethane") (done)))
+          (.catch (fn [error] (is (re-find #"^Command 3: .*assigned stereochemistry" (.-message error))) (done)))))))
+
 (deftest attach-a-fused-template-by-atom-and-alias-the-new-bond
   (async done
     (let [request (plan m/blank #{} [{:op "chain" :at [48 60] :bonds 1 :id "ethyl"}

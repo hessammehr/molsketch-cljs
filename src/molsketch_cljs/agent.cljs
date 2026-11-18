@@ -39,7 +39,8 @@
    :style (:style document) :bounds (drawing/bounds document)
    :nodes (mapv (fn [[id node]] (cond-> (assoc (select-keys node (concat atoms/chemical-keys
                                                                       [:pos :label :generic-nickname :style :label-visibility
-                                                                       :label-alignment :hide-hydrogens? :stereo-group]))
+                                                                       :label-alignment :hide-hydrogens? :stereo-group
+                                                                       :stereo-label-hidden?]))
                                               :id id)
                                       (:abbreviation node) (assoc :expandable? true))) (sort-by key (:nodes document)))
    :bonds (mapv (fn [[id bond]] (assoc (select-keys bond [:order :display :display2 :double-side :z-order :style])
@@ -175,6 +176,7 @@
    "bridge" [:ends :length :elements :side :atoms :bonds]
    "ring" [:at :atom :bond :size :angle :side :alternating :atoms :bonds]
    "set-atom" [:id :properties] "set-bond" [:id :properties]
+   "stereo-group" [:items :group :show-label]
    "condense" [:id :items :label :atom] "expand" [:items] "caption" [:id :pos :text :style :text-anchor]
    "plus" [:id :pos :style]
    "arrow" [:id :from :to :control :control2 :bend :arrow-type :style :equilibrium-ratio :shaft-spacing]
@@ -245,6 +247,13 @@
                        edited (m/edit-atom document atom-id node)]
                    (assoc context :document (if (contains? properties :elem) (editor/space-around-atom edited atom-id) edited)))
       "set-bond" (assoc context :document (m/edit-bond document (reference context :bonds id) (bond-properties properties)))
+      "stereo-group" (let [changes (select-keys command [:group :show-label])
+                           ids (m/stereo-targets document (targets context command))]
+                       (require! (seq changes) "Supply a group or label visibility")
+                       (when (contains? changes :show-label)
+                         (require! (boolean? (:show-label changes)) "show-label must be true or false"))
+                       (-> (chemistry/edit-stereo document ids changes)
+                           (.then #(assoc context :document %))))
       "condense" (let [label (:label command)
                        _ (require! (string? label) "Condense needs a label")
                        root (when-let [atom (:atom command)] (reference context :nodes atom))
@@ -394,7 +403,7 @@
       (.then #(update % :document m/retain-warnings))))
 
 (defn apply-result [state base result]
-  (require! (not-any? state [:gesture :atom-edit :equilibrium-edit :text-edit]) "Finish or cancel the current edit before applying commands")
+  (require! (not-any? state [:gesture :atom-edit :equilibrium-edit :stereo-edit :text-edit]) "Finish or cancel the current edit before applying commands")
   (require! (= base (revision (editor/document state) (:selection state)))
             "The drawing or selection changed after preview. Read a fresh snapshot and revise the plan.")
   (-> state (editor/commit (:document result)) (assoc :selection (:selection result) :hover nil)))

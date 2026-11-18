@@ -179,6 +179,25 @@
                    (message! "The drawing or selection changed. Apply aromatic depiction again."))))
         (.catch #(message! (str "Could not change aromatic depiction: " (.-message %)))))))
 
+(defn close-stereo! []
+  (swap! app-state dissoc :stereo-edit)
+  (some-> @svg-element .focus))
+
+(defn apply-stereo! []
+  (let [{:keys [base ids pending] :as edit} (:stereo-edit @app-state)]
+    (when-not pending
+      (let [draft (assoc (dissoc edit :error) :pending (js-obj))]
+        (swap! app-state assoc :stereo-edit draft)
+        (-> (js/Promise.resolve)
+            (.then (fn [] (chemistry/edit-stereo base ids (editor/stereo-changes draft))))
+            (.then (fn [document]
+                     (when (= draft (:stereo-edit @app-state))
+                       (swap! app-state editor/apply-stereo-result draft document)
+                       (some-> @svg-element .focus))))
+            (.catch (fn [error]
+                      (when (= draft (:stereo-edit @app-state))
+                        (swap! app-state update :stereo-edit #(-> % (dissoc :pending) (assoc :error (.-message error))))))))))))
+
 (defn save! [format]
   (let [document (if (= format :native) (current) (exported))]
     (-> (js/Promise.resolve document)
@@ -270,7 +289,7 @@
 (defn key-down! [event]
   (update-gesture-modifiers! event)
   (when-not (or (editing-text? event) (:template-panel @app-state) (:condense-edit @app-state)
-                (:equilibrium-edit @app-state))
+                (:equilibrium-edit @app-state) (:stereo-edit @app-state))
     (let [key (.-key event) lower (str/lower-case key) command (or (.-metaKey event) (.-ctrlKey event))
           direction (nudge-directions key)
           nudge? (and direction (not command) (not (.-altKey event)) (canvas-key? event)
@@ -314,6 +333,7 @@
             (and (= key "Enter") (editor/selected-equilibrium state))
             (do (swap! app-state editor/begin-equilibrium-edit) true)
             (= key "Enter") (do (edit-atom!) true)
+            (and (= lower "s") (.-shiftKey event)) (do (swap! app-state editor/begin-stereo-edit) true)
             (and (= lower "e") (.-shiftKey event)) (do (swap! app-state editor/begin-condensation) true)
             (= lower "e") (do (swap! app-state editor/expand-abbreviations) true)
             (#{"+" "="} key) (do (swap! app-state editor/adjust-charge 1) true)
@@ -492,6 +512,38 @@
      [:div.atom-actions [:button {:type "button" :on-click #(finish-atom-edit! false)} "Cancel"]
       [:button {:type "submit" :disabled (boolean error)} (if id "Apply" "Place")]]]))
 
+(defn stereo-editor [{:keys [ids kind number visibility pending error]}]
+  [:div.dialog-shade
+   [:form.atom-editor.stereo-editor
+    {:role "dialog" :aria-modal true :aria-label "Stereo groups"
+     :on-submit #(do (.preventDefault %) (apply-stereo!))
+     :on-key-down #(when (= "Escape" (.-key %)) (.preventDefault %) (close-stereo!))}
+    [:div.atom-editor-heading [:strong "Stereo groups"]
+     [:span (count ids) (if (= 1 (count ids)) " centre" " centres")]]
+    [:div.atom-properties
+     [:label [:span "Group"]
+      [:select {:auto-focus true :disabled (boolean pending) :value (name kind)
+                :on-change #(swap! app-state editor/change-stereo-kind (keyword (.-value (.-target %))))}
+       [:option {:value "keep"} "Keep current"]
+       [:option {:value "none"} "No group"]
+       [:option {:value "absolute"} "Absolute (abs)"]
+       [:option {:value "or"} "Relative (or)"]
+       [:option {:value "and"} "Mixture (&)"]]]
+     (when (#{:or :and} kind)
+       [:label [:span "Group number"]
+        [:input {:type "text" :input-mode "numeric" :disabled (boolean pending) :value number :placeholder "Next available"
+                 :on-change #(swap! app-state assoc-in [:stereo-edit :number] (.-value (.-target %)))}]])
+     [:label [:span "Label"]
+      [:select {:disabled (boolean pending) :value (name visibility)
+                :on-change #(swap! app-state assoc-in [:stereo-edit :visibility] (keyword (.-value (.-target %))))}
+       [:option {:value "keep"} "Keep current"]
+       [:option {:value "show"} "Show"]
+       [:option {:value "hide"} "Hide"]]]]
+    (when error [:p.atom-error {:role "alert"} error])
+    [:div.atom-actions
+     [:button {:type "button" :on-click close-stereo!} "Cancel"]
+     [:button {:type "submit" :disabled (boolean pending)} (if pending "Checking…" "Apply")]]]])
+
 (defn finish-equilibrium! [apply?]
   (if apply? (swap! app-state editor/apply-equilibrium) (swap! app-state dissoc :equilibrium-edit))
   (when-not (:equilibrium-edit @app-state) (some-> @svg-element .focus)))
@@ -604,6 +656,8 @@
                    :disabled (or (:gesture state) (not (get-in state [:bridge :result :document])))}
           "Place bridge"]])
       [:button {:on-click edit-atom! :title "Edit atom or label (Enter)"} "Atom…"]
+      (when (and (seq (:selection state)) (seq (editor/stereo-selection state)))
+        [:button {:on-click #(swap! app-state editor/begin-stereo-edit) :title "Edit stereo groups (Shift-S)"} "Stereo…"])
       (when (editor/selected-equilibrium state)
         [:button {:on-click #(swap! app-state editor/begin-equilibrium-edit)
                   :title "Edit equilibrium shaft ratios and spacing (Enter)"} "Equilibrium…"])
@@ -712,6 +766,7 @@
       (when (and (empty? (:nodes document)) (empty? (:objects document)) (not (editor/import-placement? state)))
         [:div.empty-hint "B — draw a bond. 6 — place a ring. Paste SMILES or drop a drawing."])]
      (when (:template-panel state) [template-panel/panel app-state])
+     (when-let [edit (:stereo-edit state)] [stereo-editor edit])
      (when-let [edit (:condense-edit state)] [condensation-dialog edit])
      (when-let [{:keys [value position]} (:structure-input state)]
        [:div.dialog-shade

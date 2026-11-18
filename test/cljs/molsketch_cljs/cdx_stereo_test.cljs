@@ -5,6 +5,7 @@
             [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.editor :as editor]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-source :as source]
             [molsketch-cljs.formats.cdx-stereo :as stereo]
@@ -22,6 +23,43 @@
 
 (defn binary-reopen [document]
   (-> document chemdraw/write cdx/write cdx/read chemdraw/read))
+
+(deftest an-imported-group-can-be-renumbered-hidden-and-cleared
+  (async done
+    (let [document (cdxml/read (fs/readFileSync "test/fixtures/native/lactic-acid.cdxml" "utf8"))
+          selection #{[:nodes 3]}
+          state (assoc (editor/create document) :selection selection :hover [:nodes 2])
+          opened (editor/begin-stereo-edit state)
+          draft (assoc (:stereo-edit opened) :number "17" :visibility :hide)
+          editing (assoc opened :stereo-edit draft)]
+      (is (= #{3} (:ids draft)))
+      (is (= {:group "&2"} (editor/stereo-changes (assoc (:stereo-edit opened) :number ""))))
+      (is (= {:group "or1"} (-> opened (editor/change-stereo-kind :or) :stereo-edit editor/stereo-changes)))
+      (-> (chemistry/edit-stereo document (:ids draft) (editor/stereo-changes draft))
+          (.then (fn [hidden]
+                   (let [applied (editor/apply-stereo-result editing draft hidden)
+                         undone (editor/undo applied)]
+                     (is (= 1 (count (get-in applied [:history :past]))))
+                     (is (= selection (:selection applied)))
+                     (is (= document (editor/document undone)))
+                     (is (= hidden (editor/document (editor/redo undone))))
+                     (is (= state (editor/apply-stereo-result state draft hidden))))
+                   (doseq [result [hidden (binary-reopen hidden) (cdxml/read (cdxml/write hidden))]]
+                     (is (= {[:and 17] #{3}} (m/stereo-groups result)))
+                     (is (true? (get-in result [:nodes 3 :stereo-label-hidden?])))
+                     (is (empty? (drawing/stereo-label-layouts result))))
+                   (-> (chemistry/edit-stereo hidden #{3} {:show-label true})
+                       (.then (fn [shown]
+                                (is (= "&17" (get-in (drawing/stereo-label-layouts shown) [3 :runs 0 :text])))
+                                (chemistry/edit-stereo shown #{3} {:group "none"}))))))
+          (.then (fn [cleared]
+                   (doseq [result [cleared (binary-reopen cleared) (cdxml/read (cdxml/write cleared))]]
+                     (is (empty? (m/stereo-groups result)))
+                     (is (empty? (drawing/stereo-label-layouts result)))
+                     (is (seq (filter #(= 3 (m/wedged-atom %)) (vals (:bonds result))))))
+                   (chemistry/write-smiles cleared)))
+          (.then (fn [smiles] (is (= "C[C@H](O)C(=O)O" smiles)) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
 
 (deftest native-stereo-label-follows-its-atom-and-respects-visibility
   (let [source (fs/readFileSync "test/fixtures/native/lactic-acid.cdxml" "utf8")

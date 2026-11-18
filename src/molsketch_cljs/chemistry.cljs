@@ -173,6 +173,35 @@
   (let [graph (require-chemical-graph document)]
     (with-molecule (molfile/write graph) (graph-smiles-writer graph))))
 
+(defn edit-stereo [document ids changes]
+  (when (empty? ids) (throw (ex-info "Select a stereocentre with a wedge or hashed wedge" {})))
+  (let [group-change? (contains? changes :group)
+        group (when group-change? (atoms/parse-stereo-group (:group changes)))
+        visibility-change? (contains? changes :show-label)
+        updated (reduce (fn [doc id]
+                          (update-in doc [:nodes id]
+                                     (fn [node]
+                                       (let [node (cond-> node
+                                                    (and group-change? group) (assoc :stereo-group group)
+                                                    (and group-change? (nil? group))
+                                                    (dissoc :stereo-group :stereo-label :stereo-label-hidden?))]
+                                         (if (and visibility-change? (:stereo-group node))
+                                           (if (:show-label changes) (dissoc node :stereo-label-hidden?)
+                                               (assoc node :stereo-label-hidden? true))
+                                           node)))))
+                        document ids)
+        assigned (when group (into #{} (remove #(= group (get-in document [:nodes % :stereo-group]))) ids))]
+    (if (empty? assigned) (js/Promise.resolve updated)
+      (let [wedged (into #{} (keep m/wedged-atom) (vals (:bonds document)))]
+        (when-not (every? wedged assigned)
+          (throw (ex-info "Draw a wedge or hashed wedge from each stereocentre first" {})))
+        (let [component-ids (into #{} (mapcat identity) (filter #(some assigned %) (m/components document)))
+              part (m/selected-document updated (set (map #(vector :nodes %) component-ids)))
+              ;; Only the newly assigned atoms determine whether this edit is valid.
+              probe (reduce #(update-in %1 [:nodes %2] dissoc :stereo-group) part (set/difference component-ids assigned))]
+          (-> (write-smiles probe)
+              (.then (fn [_] updated))))))))
+
 (defn geometry-smiles [document]
   (let [graph (checked-graph document :geometry)]
     (with-molecule (molfile/write graph) (graph-smiles-writer graph))))

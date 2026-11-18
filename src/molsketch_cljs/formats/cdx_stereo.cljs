@@ -50,9 +50,11 @@
       (let [reserved (into #{} (keep native-group) (remove #(groups (:id %)) atoms))
             entries (sort-by key (group-by #(groups (:id %)) modeled))
             preferences (mapv (fn [[[type number :as group] members]]
-                                (let [old (native-group (first members))]
+                                (let [old (some (fn [atom]
+                                                  (let [original (native-group atom)]
+                                                    (when (= type (first original)) original))) members)]
                                   [group (cond
-                                           (= type (first old)) old
+                                           old old
                                            (= type :absolute) group
                                            :else [type (if (<= 1 number 65535) number 0)])]))
                               entries)

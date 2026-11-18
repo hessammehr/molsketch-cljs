@@ -33,6 +33,7 @@ New documents follow the supplied reference's style (14.3984pt bonds and 10pt He
 | `template` | `name` of `cyclohexane-chair`, `oxane-chair`, `norbornane`, `decalin`, `5alpha-androstane`, `alpha-d-glucose`, or `beta-d-glucose`. Set exactly one of `at:[x,y]`, `atom`, or `bond` (target id or alias). Optional `atoms` and `bonds` alias arrays. Use `angle` for placement or a new attachment, `anchor` and `attachment` for an atom, and `edge` and `side` for a shared bond. |
 | `set-atom` | `id` numeric/alias, `properties` |
 | `set-bond` | `id` numeric/alias, `properties` |
+| `stereo-group` | optional `items`, `group` and/or `show-label` (boolean). Select the atoms at the stereocentre ends of wedge or hashed-wedge bonds. |
 | `condense` | `label` up to 40 characters, optional `items`, optional `atom` anchor (id or alias), optional `id` alias for the remaining atom |
 | `expand` | optional `items`; expands selected condensed groups and restores the endpoints of their attachment bonds |
 | `caption` | `pos`, `text`, optional `id` alias, `style`, and `text-anchor` of `"start"`, `"middle"`, or `"end"` |
@@ -96,5 +97,7 @@ Standalone placement uses the template’s visible centre. Catalog templates inh
 Glucose local IDs 2–6 are carbons C1–C5, and IDs 7–10 are the hydroxyl oxygens on C1–C4. To join two β-D-glucose units into β-cellobiose, place the acceptor and give C4 and its hydroxyl oxygen aliases. Delete that hydroxyl oxygen, attach a second `beta-d-glucose` at C4, and set the new connecting bond to `hash` from the acceptor C4 toward the donor oxygen. Verify the stereochemical SMILES after joining.
 
 Use `aromatic` with `mode` set to `"circle"` to show delocalised rings within the selected connected molecules. SVG and EMF retain the artwork. CDX and CDXML carry editable circles for supported six-membered rings. Other rings use editable bond lines, with a warning when the display changes. SMILES retains the molecular identity.
+
+Use `{"op":"stereo-group","items":[["nodes",3]],"group":"&17","show-label":false}` to assign atom 3 to mixture group 17 and hide its marker. Choose `"abs"` for absolute, `"or1"` for a numbered relative group, or `"none"` to clear membership. Omit `group` to change only visibility. Assign several stereocentres the same group in one command by selecting all their IDs. Read `stereo-group` and `stereo-label-hidden?` in the snapshot to verify the result. Group membership transfers through V3000 and CXSMILES, which omit annotation visibility.
 
 Inspection includes full visible entities, bounds, styles, selection, source conversion warnings, and revision. It intentionally omits large opaque source trees; those remain in the editable document. The CLI result also includes `exports` with warnings for each output. Keep a native drawing or SVG alongside chemical-only exports when the drawing contains captions or arrows.

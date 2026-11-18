@@ -172,12 +172,6 @@
       (prop object 0x603)
       (assoc :double-side (get {0 0 1 -1 2 1} (bit-and 255 (number-prop object 0x603 0)) 0)))))
 
-(defn wedged-atom [bond]
-  (case (:display bond)
-    (:wedge :hash) (first (:ends bond))
-    (:wedge-end :hash-end) (second (:ends bond))
-    nil))
-
 (defn read-stereo [tree incident]
   (stereo/read-memberships
    tree (fn [atom]
@@ -185,7 +179,7 @@
             (and (#{0 1} (number-prop atom 0x400 0))
                  (#{0 7} (number-prop atom 0x430 0))
                  (not-any? #(prop atom %) [0x403 0x404 0x42e 0x42f 0x432])
-                 (some #(= id (wedged-atom (read-bond-data %))) (incident id)))))))
+                 (some #(= id (m/wedged-atom (read-bond-data %))) (incident id)))))))
 
 (def stereo-tag-name (into [0 0] (text/utf8 "enhancedstereo")))
 
@@ -250,7 +244,7 @@
           internal (into {} (for [bond bonds :when (not (connectors (:id bond)))
                                   :let [data (read-bond-data bond) style (object-style bond colors)]]
                               [(:id bond) (cond-> data style (assoc :style style))]))
-          explicit-centers (into #{} (keep wedged-atom) (vals internal))]
+          explicit-centers (into #{} (keep m/wedged-atom) (vals internal))]
       (when (and fragment (not (seq extra)) (seq port-ids) origin root (pos? length)
                  (= (count ports) (count port-ids) (count connectors) (count (distinct port-ids)))
                  (= (set (keys ports)) (set port-ids))
@@ -471,7 +465,7 @@
   (if-not (seq (m/stereo-groups document)) tree
     (letfn [(visit [object]
               (if (and (= 0x8004 (:tag object)) (get-in document [:nodes (:id object) :stereo-group]))
-                (let [{:keys [runs style pos]} (annotations (:id object))
+                (let [{:keys [runs style pos]} (get annotations (:id object))
                       label (m/stereo-group-label (stereo/native-group object))
                       shown? (boolean (and label pos))
                       object (assoc-in object [:properties 0x445] [(if shown? 1 0)])]
@@ -819,7 +813,7 @@
       (and changed-label? (nil? (:radical after))) (update :properties dissoc 0x422)
       (and changed-label? (not (contains? after :hydrogen-count))) (update :properties dissoc 0x42b)
       (and changed-label? (not= :show (:label-visibility after))) (update :properties dissoc 0x442 0x443)
-      (and (:stereo-group before) (nil? (:stereo-group after)))
+      (not= (:stereo-group before) (:stereo-group after))
       (-> (update :properties dissoc 0x445 0x446 0x447)
           (update :children #(filterv (complement stereo-tag?) %)))
       (and changed-label? (not (:hide-hydrogens? after))) (update :properties dissoc 0x444))))

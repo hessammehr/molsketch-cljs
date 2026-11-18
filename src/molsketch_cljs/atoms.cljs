@@ -21,6 +21,14 @@
     (when-not (and (re-matches #"[+-]?[0-9]+" text) (js/Number.isInteger value) (<= low value high))
       (throw (ex-info (str description " must be an integer from " low " to " high) {}))) value))
 
+(defn parse-stereo-group [text]
+  (case text
+    "none" nil
+    "abs" [:absolute]
+    (if-let [[_ prefix number] (and (string? text) (re-matches #"(or|&)([0-9]+)" text))]
+      [(if (= prefix "or") :or :and) (integer number 1 65535 "Group number")]
+      (throw (ex-info "Enter abs, or followed by a group number, & followed by a group number, or none" {})))))
+
 (defn parse-body
   "Parse one atom (Cl, NH2, 13CH3−, [NH4+], D/T), or retain a display label.
   Recognised groups receive their graph when the label is applied."
