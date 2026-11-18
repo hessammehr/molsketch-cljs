@@ -85,3 +85,9 @@ footer { display: flex; justify-content: space-between; gap: 20px; padding: 10px
 .reaction-count { margin-left: 6px; opacity: .74; font-variant-numeric: tabular-nums; }
 .reaction-panel p { margin: 7px 0 0; font-size: 12px; color: #52605c; }
 .canvas.reaction-pick { cursor: crosshair; }
+
+.transform-grip { pointer-events: all; }
+.rotate-grip { cursor: grab; }
+.scale-nwse { cursor: nwse-resize; }
+.scale-nesw { cursor: nesw-resize; }
+.canvas.transforming, .canvas.transforming .transform-grip { cursor: grabbing; }

@@ -15,7 +15,7 @@
                                       (< x (+ ax (* (- bx ax) (/ (- y ay) (- by ay))))))) edges)))))))
 
 (defn object-box [document id]
-  (drawing/bounds (assoc document :nodes {} :bonds {} :objects {id (get-in document [:objects id])})))
+  (drawing/bounds document [] [id]))
 
 (defn box-corners [[l t r b]] [[l t] [r t] [r b] [l b]])
 

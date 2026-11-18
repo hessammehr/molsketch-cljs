@@ -214,12 +214,14 @@
     (swap! app-state editor/rotate-template angle)
     (swap! app-state editor/commit (arrange/rotate (current) (:selection @app-state) angle nil))))
 
-(defn update-placement-modifiers! [event]
-  (let [state @app-state]
-    (when (and (editor/import-placement? state) (:template-point state) (not (:gesture state))
-               (#{"Alt" "Shift"} (.-key event)))
-      (swap! app-state editor/hover-template (:template-point state)
-             {:alt (.-altKey event) :shift (.-shiftKey event)}))))
+(defn update-gesture-modifiers! [event]
+  (when (#{"Alt" "Shift"} (.-key event))
+    (let [{:keys [gesture template-point] :as state} @app-state
+          modifiers {:alt (.-altKey event) :shift (.-shiftKey event)}]
+      (cond
+        (= :transform (:mode gesture)) (swap! app-state editor/pointer-move (:last gesture) modifiers)
+        (and (editor/import-placement? state) template-point (not gesture))
+        (swap! app-state editor/hover-template template-point modifiers)))))
 
 (defn begin-reaction! []
   (swap! app-state editor/begin-reaction)
@@ -245,7 +247,7 @@
       :else false)))
 
 (defn key-down! [event]
-  (update-placement-modifiers! event)
+  (update-gesture-modifiers! event)
   (when-not (or (editing-text? event) (:template-panel @app-state) (:condense-edit @app-state)
                 (:equilibrium-edit @app-state))
     (let [key (.-key event) lower (str/lower-case key) command (or (.-metaKey event) (.-ctrlKey event))
@@ -254,8 +256,10 @@
           (cond
             (:reaction-edit state) (reaction-key event state key lower command)
             (= key "Escape")
-            (do (swap! app-state (if (= :template (:tool state)) editor/disarm-template
-                                     #(-> % editor/cancel (assoc :selection #{} :hover nil :tool :select)))) true)
+            (do (swap! app-state (cond
+                                   (= :transform (get-in state [:gesture :mode])) #(assoc (editor/cancel %) :message "Transform cancelled")
+                                   (= :template (:tool state)) editor/disarm-template
+                                   :else #(-> % editor/cancel (assoc :selection #{} :hover nil :tool :select)))) true)
             (= key " ") (do (swap! app-state assoc :space true) true)
             (and command (= lower "z")) (do (swap! app-state (if (.-shiftKey event) editor/redo editor/undo)) true)
             (and command (= lower "y")) (do (swap! app-state editor/redo) true)
@@ -316,9 +320,25 @@
             :else false)]
       (when handled? (.preventDefault event)))))
 
+(defn transform-overlay [{:keys [corners top handles]} zoom]
+  (let [[x y] (:point (peek handles))
+        s (/ 4 zoom)]
+    [:g {:aria-hidden true :data-transform-frame true :stroke-width (/ 1.25 zoom)}
+     [:polygon {:points (drawing/points corners) :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))}]
+     (drawing/line top [x y] {})
+     (for [{:keys [id operation] [x y] :point} handles]
+       (if (= operation :rotate)
+         ^{:key id} [:circle.transform-grip.rotate-grip {:cx x :cy y :r s :fill "white" :data-transform-handle "rotate"}
+                      [:title "Drag to rotate · Alt for any angle"]]
+         ^{:key id} [:rect.transform-grip.scale-grip {:x (- x s) :y (- y s) :width (* 2 s) :height (* 2 s)
+                                                     :class (if (even? id) "scale-nwse" "scale-nesw")
+                                                     :fill "white" :data-transform-handle id}
+                      [:title "Drag to resize · Alt from centre · Shift for 10% steps"]]))]))
+
 (defn overlay [document state]
   (let [selected (or (get-in state [:gesture :selection-preview]) (:selection state))
-        roots (groups/roots (:groups document) selected)]
+        frame (editor/selection-frame state)
+        roots (when-not frame (groups/roots (:groups document) selected))]
    [:g {:pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.5 (get-in state [:view :zoom])) :fill "none"}
    (for [[kind id :as item] roots :when (= :groups kind)
          :let [members (set (groups/leaves (:groups document) item))
@@ -338,7 +358,8 @@
                               [:circle {:cx (first (:pos object)) :cy (second (:pos object)) :r 5}])) nil)]
          :when shape]
      (with-meta shape {:key (str (name kind) id)}))
-   (for [[kind id] selected :when (= kind :objects)
+   (when frame [transform-overlay frame (get-in state [:view :zoom])])
+   (for [[kind id] (when-not frame selected) :when (= kind :objects)
          :let [object (get-in document [:objects id])] :when (= :arrow (:kind object))
          {:keys [key point]} (arrows/handles object)]
      ^{:key (str "handle" id key)}
@@ -567,7 +588,8 @@
       [:span.zoom (str (js/Math.round (* zoom 100)) "%")]])
      [:div.canvas-wrap
       [:svg.canvas {:ref attach-canvas! :role "application" :aria-label "Chemical structure editor"
-                    :class (cond (:reaction-edit state) "reaction-pick"
+                    :class (cond (= :transform (get-in state [:gesture :mode])) "transforming"
+                                 (:reaction-edit state) "reaction-pick"
                                  (= :lasso (:tool state)) "lasso")
                     :style (when (or (:atom-edit state) (:equilibrium-edit state)) {:pointer-events "none"})
                     :tab-index 0 :viewBox (str x " " y " " (/ width zoom) " " (/ height zoom))
@@ -606,9 +628,10 @@
          [:<>
           (drawing/structure (or (:document preview) document))
           (when (and (= :template (:tool state)) (:template-point state) (nil? (:gesture state)) (nil? preview))
-            (let [{:keys [fragment angle]} (:template state)]
+            (let [{:keys [fragment angle import-source]} (:template state)
+                  positioned (if import-source templates/positioned-import templates/positioned)]
               [:g {:opacity 0.45 :pointer-events "none"}
-               (drawing/structure (templates/positioned fragment (:template-point state) angle))]))
+               (drawing/structure (positioned fragment (:template-point state) angle))]))
           (if-let [draft (:reaction-edit state)]
             [reaction-panel/overlay document draft zoom]
             [overlay document (cond-> state (:target preview) (assoc :hover (:target preview)))])])]
@@ -638,7 +661,8 @@
           [:button {:type "button" :disabled (str/blank? value)
                     :on-click #(submit-structure! value position true)} "Preview placement"]
           [:button {:type "submit" :disabled (str/blank? value)} "Insert"]]]])
-     [:footer [:span {:role "status"} (or (when (= :template (:tool state))
+     [:footer [:span {:role "status"} (or (editor/transform-status state)
+                                              (when (= :template (:tool state))
                                                 (get-in state [:template-preview :error]))
                                               (:message state))]
       [:span (str (count (:nodes document)) (if (= 1 (count (:nodes document))) " atom · " " atoms · ")
@@ -656,7 +680,7 @@
   (.addEventListener js/window "keydown" key-down!)
   (.addEventListener js/window "paste" paste!)
   (.addEventListener js/window "keyup" (fn [event]
-                                         (update-placement-modifiers! event)
+                                         (update-gesture-modifiers! event)
                                          (when (= " " (.-key event)) (swap! app-state assoc :space false))))
   (.addEventListener js/window "blur" #(swap! app-state (fn [state] (-> state editor/cancel (assoc :space false)))))
   (add-watch app-state :autosave

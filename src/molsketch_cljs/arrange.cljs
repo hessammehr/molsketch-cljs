@@ -5,9 +5,14 @@
             [molsketch-cljs.groups :as groups]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.selection :as picking]
             [molsketch-cljs.util :as v]))
 
-(defn bounds [document selection] (drawing/bounds (m/selected-document document selection)))
+(defn bounds [document selection]
+  (if (seq selection)
+    (drawing/bounds document (m/selection-nodes document selection)
+                    (keep (fn [[kind id]] (when (= kind :objects) id)) selection))
+    (drawing/bounds document)))
 (defn center [[l t r b]] [(/ (+ l r) 2) (/ (+ t b) 2)])
 
 (defn units [document selection]
@@ -27,13 +32,74 @@
   (when-not (seq selection) (throw (ex-info "Select something to duplicate" {})))
   (m/append-document document (m/selected-document document selection) offset))
 
+(defn transform-artwork [document selection f]
+  (let [selection (if (seq selection) selection (m/all-items document))]
+    ;; Move the visible centre of a caption while keeping its type upright.
+    (reduce (fn [result [kind id]]
+              (let [object (get-in document [:objects id])]
+                (if (and (= kind :objects) (= :text (:kind object)))
+                  (let [ink (center (picking/object-box document id))
+                        delta (v/displacement ink (f ink))]
+                    (assoc-in result [:objects id] (m/transform-object object #(v/translate % delta))))
+                  result)))
+            (m/transform-selection document selection f) selection)))
+
 (defn rotate [document selection angle origin]
-  (let [origin (or origin (center (bounds document selection)))]
-    (m/transform-selection document selection #(v/transform-with-origin (fn [p] (v/rotate-degrees p angle)) % origin))))
+  (if (zero? angle) document
+    (let [origin (or origin (center (bounds document selection)))
+          f #(v/transform-with-origin (fn [p] (v/rotate-degrees p angle)) % origin)
+          rotated (transform-artwork document selection f)
+          ids (m/selection-nodes document (if (seq selection) selection (m/all-items document)))]
+      (reduce (fn [result id]
+                (let [node (get-in document [:nodes id])]
+                  (if (and (#{:start :end} (:label-anchor node))
+                           (not= (drawing/automatic-label-alignment document id)
+                                 (drawing/automatic-label-alignment rotated id)))
+                    (update-in result [:nodes id] dissoc :label-anchor :label-reverse? :label-alignment)
+                    result))) rotated ids))))
 
 (defn scale [document selection factor origin]
-  (let [origin (or origin (center (bounds document selection)))]
-    (m/transform-selection document selection #(v/transform-with-origin (fn [p] (v/scale p factor)) % origin))))
+  (if (= 1 factor) document
+    (let [origin (or origin (center (bounds document selection)))]
+      (transform-artwork document selection #(v/transform-with-origin (fn [p] (v/scale p factor)) % origin)))))
+
+(defn selection-frame [document selection zoom]
+  (let [ids (m/selection-nodes document selection)
+        objects (count (filter #(= :objects (first %)) selection))]
+    (when (> (+ (count ids) objects) 1)
+      (let [[l t r b :as box] (bounds document selection)
+            pad (/ 8 zoom)
+            corners [[(- l pad) (- t pad)] [(+ r pad) (- t pad)]
+                     [(+ r pad) (+ b pad)] [(- l pad) (+ b pad)]]
+            [x _ :as pivot] (center box)
+            top [x (- t pad)]
+            rotation [x (- (second top) (/ 16 zoom))]
+            grips (mapv (fn [i p]
+                          {:id i :operation :scale :point p :opposite (corners (mod (+ i 2) 4))})
+                        (range 4) corners)]
+        {:corners corners :top top :center pivot :zoom zoom
+         :handles (conj grips {:id :rotation :operation :rotate :point rotation})}))))
+
+(defn frame-transform [{:keys [center zoom]} {:keys [operation point opposite]} start end {:keys [alt shift]}]
+  (let [to (v/translate point (v/displacement start end))]
+    (case operation
+      :rotate (let [axis (v/displacement center to)]
+                (when (> (* zoom (v/len axis)) 2)
+                  (let [angle (- (mod (+ 180 (- (v/angle axis) (v/angle (v/displacement center point)))) 360) 180)
+                        step (if shift 45 15)]
+                    {:pivot center :operation :rotate :value (if alt angle (* step (js/Math.round (/ angle step))))})))
+      :scale (let [pivot (if alt center opposite)
+                   axis (v/displacement pivot point)
+                   raw (/ (v/inner-product axis (v/displacement pivot to)) (v/len-squared axis))
+                   factor (if shift (/ (js/Math.round (* 10 raw)) 10) raw)
+                   minimum (/ 4 (* zoom (v/len axis)))]
+               {:pivot pivot :operation :scale :value (max minimum factor)}))))
+
+(defn moved-frame [frame {:keys [pivot operation value]}]
+  (let [f (if (= operation :rotate) #(v/rotate-degrees % value) #(v/scale % value))
+        point #(v/transform-with-origin f % pivot)]
+    (-> frame (update :corners #(mapv point %)) (update :top point)
+        (update :handles #(mapv (fn [handle] (update handle :point point)) %)))))
 
 (defn reflect [document selection axis]
   (when-not (seq selection) (throw (ex-info "Select something to reflect" {})))
@@ -43,7 +109,7 @@
             (throw (ex-info "Select complete structures before reflecting to preserve stereochemistry" {})))
         origin (center (bounds document selection))
         f #(v/transform-with-origin (fn [[x y]] (if (= axis :x) [(- x) y] [x (- y)])) % origin)
-        result (m/transform-selection document selection f)
+        result (transform-artwork document selection f)
         alignment (if (= axis :x) {:left :right :right :left} {:above :below :below :above})
         result (reduce (fn [doc id]
                          (update-in doc [:nodes id]
@@ -51,18 +117,10 @@
                                       (cond-> (abbreviations/reflect-hidden node)
                                         (:label-alignment node) (update :label-alignment #(get alignment % %))
                                         (and (= axis :x) (:label-anchor node)) (update :label-anchor #(get {:start :end :end :start} % %))
-                                        (and (= axis :x) (contains? node :label-reverse?)) (update :label-reverse? not))))) result ids)
-        result (update result :bonds
-                       #(into {} (for [[id bond] %]
-                                   [id (if (set/subset? (set (:nodes bond)) ids) (m/reverse-wedge bond) bond)])))]
-    ;; Keep captions readable and reflect their centres rather than their left
-    ;; text anchors. Atom labels are laid out around the reflected atom centres.
-    (reduce (fn [doc [kind id]]
-              (let [object (get-in document [kind id])]
-                (if (and (= kind :objects) (= :text (:kind object)))
-                  (let [c (center (drawing/bounds (assoc document :nodes {} :bonds {} :objects {id object})))
-                        delta (v/displacement c (f c))]
-                    (assoc-in doc [:objects id] (m/transform-object object #(v/translate % delta)))) doc))) result selection)))
+                                        (and (= axis :x) (contains? node :label-reverse?)) (update :label-reverse? not))))) result ids)]
+    (update result :bonds
+            #(into {} (for [[id bond] %]
+                        [id (if (set/subset? (set (:nodes bond)) ids) (m/reverse-wedge bond) bond)])))))
 
 (defn align [document selection mode]
   (let [parts (vec (units document selection))

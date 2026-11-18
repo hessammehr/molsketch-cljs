@@ -75,11 +75,17 @@
 (defn place [document fragment position angle]
   (m/append-document document (positioned fragment [0 0] angle) position))
 
+(defn import-pose [fragment position angle]
+  (let [center (arrange/center (drawing/bounds fragment))]
+    [(arrange/rotate fragment #{} angle center) (v/displacement center position)]))
+
+(defn positioned-import [fragment position angle]
+  (let [[fragment offset] (import-pose fragment position angle)]
+    (m/transform-selection fragment #{} #(v/translate % offset))))
+
 (defn place-import [document fragment position angle]
-  (let [center (arrange/center (drawing/bounds fragment))
-        fragment (if (zero? angle) fragment
-                     (m/transform-selection fragment #{} #(v/transform-with-origin (fn [p] (v/rotate-degrees p angle)) % center)))]
-    (m/append-document document fragment (v/displacement center position))))
+  (let [[fragment offset] (import-pose fragment position angle)]
+    (m/append-document document fragment offset)))
 
 (def import-geometry-keys
   [:bond-length :line-width :bold-width :bond-spacing :bond-spacing-abs :margin :hash-spacing])

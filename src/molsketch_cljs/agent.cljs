@@ -144,10 +144,6 @@
       (contains? command :atoms) (bind-ids (:atoms command) :nodes (ids :nodes))
       (contains? command :bonds) (bind-ids (:bonds command) :bonds (ids :bonds)))))
 
-(defn center [document selection supplied]
-  (if supplied (point supplied)
-    (let [[l t r b] (drawing/bounds (m/selected-document document selection))] [(/ (+ l r) 2) (/ (+ t b) 2)])))
-
 (defn reaction-step [context step]
   (known-keys! step reactions/roles)
   (doseq [[_ entries] step] (require! (vector? entries) "Reaction roles must be arrays"))
@@ -283,14 +279,15 @@
                                     (arrows/equilibrium-settings object (drawing/style document object) settings)))
       "translate" (let [selection (targets context command) delta (point (:delta command))]
                     (update context :document m/transform-selection selection #(v/translate % delta)))
-      "rotate" (let [selection (targets context command) origin (center document selection (:center command))
+      "rotate" (let [selection (targets context command)
+                     origin (some-> (:center command) point)
                      angle (finite-number (:angle command) "Angle")]
-                 (update context :document m/transform-selection selection
-                         #(v/transform-with-origin (fn [p] (v/rotate-degrees p angle)) % origin)))
-      "scale" (let [selection (targets context command) origin (center document selection (:center command))
+                 (update context :document arrange/rotate selection angle origin))
+      "scale" (let [selection (targets context command)
+                    origin (some-> (:center command) point)
                     factor (finite-number (:factor command) "Scale")]
                 (require! (pos? factor) "Scale must be positive")
-                (update context :document m/transform-selection selection #(v/transform-with-origin (fn [p] (v/scale p factor)) % origin)))
+                (update context :document arrange/scale selection factor origin))
       "duplicate" (let [[document selection] (arrange/duplicate document (targets context command)
                                                                 (point (:offset command (vec (repeat 2 (get-in document [:style :bond-length]))))))]
                     (assoc context :document document :selection selection))

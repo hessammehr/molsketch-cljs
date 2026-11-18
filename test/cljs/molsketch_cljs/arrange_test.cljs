@@ -61,6 +61,82 @@
       (is (= selected (:selection clicked)))
       (is (empty? (get-in clicked [:history :past]))))))
 
+(deftest rotation-grip-previews-its-snapped-pose-and-commits-once
+  (let [drawing (assoc-in area-document [:objects 7] {:kind :text :text "Unaffected" :pos [150 50]})
+        picked (disj (m/all-items drawing) [:objects 7])
+        before (assoc (editor/create drawing) :selection picked)
+        {:keys [center handles]} (editor/selection-frame before)
+        grip (:point (peek handles))
+        start (v/translate grip [0.8 0])
+        turn #(v/translate start (v/displacement grip (v/transform-with-origin (fn [p] (v/rotate-degrees p %)) grip center)))
+        aim (turn 31)
+        held (editor/pointer-down before start {})
+        snapped (editor/pointer-move held aim {})
+        coarse (editor/pointer-move snapped aim {:shift true})
+        free (editor/pointer-move snapped aim {:alt true})
+        placed (editor/pointer-up free aim {:shift true})
+        expected (arrange/rotate drawing picked 45 center)]
+    (is (= :transform (get-in held [:gesture :mode])))
+    (is (= "Rotation 30°" (editor/transform-status snapped)))
+    (is (= "Rotation 45°" (editor/transform-status coarse)))
+    (is (= "Rotation 31°" (editor/transform-status free)))
+    (is (= drawing (get-in coarse [:history :present]) (editor/document (editor/cancel coarse))))
+    (is (= picked (:selection snapped) (:selection (editor/cancel snapped))))
+    (is (= expected (editor/document coarse) (editor/document placed)))
+    (is (= (get-in drawing [:objects 7]) (get-in (editor/document placed) [:objects 7])))
+    (is (not= (:corners (editor/selection-frame before)) (:corners (editor/selection-frame coarse))))
+    (is (= 1 (count (get-in placed [:history :past]))))
+    (is (= drawing (editor/document (editor/undo placed))))
+    (is (= expected (editor/document (editor/redo (editor/undo placed)))))
+    (is (= drawing (editor/document (editor/pointer-up held start {}))))))
+
+(deftest corner-grips-scale-uniformly-around-opposite-corner-or-centre
+  (let [picked (m/all-items ethanol)
+        before (assoc (editor/create ethanol) :selection picked)
+        {:keys [center handles]} (editor/selection-frame before)
+        {:keys [point opposite]} (handles 2)
+        aim (fn [pivot] (v/transform-with-origin #(v/scale % 1.26) point pivot))
+        held (editor/pointer-down before point {})
+        free (editor/pointer-move held (aim opposite) {})
+        corner (editor/pointer-move held (aim opposite) {:shift true})
+        central (editor/pointer-move held (aim center) {:alt true :shift true})
+        through (editor/pointer-move held (v/translate opposite (v/displacement point opposite)) {})
+        placed (editor/pointer-up central (aim center) {:alt true :shift true})]
+    (is (= "Scale 126%" (editor/transform-status free)))
+    (is (= "Scale 130%" (editor/transform-status corner) (editor/transform-status central)))
+    (is (= opposite (first (:corners (editor/selection-frame corner)))))
+    (is (= (arrange/scale ethanol picked 1.3 opposite) (editor/document corner)))
+    (is (= (arrange/scale ethanol picked 1.3 center) (editor/document central) (editor/document placed)))
+    (is (pos? (get-in through [:gesture :transformation :value])))
+    (is (= (:style ethanol) (:style (editor/document placed))))))
+
+(deftest a-single-arrow-keeps-its-existing-geometry-handles
+  (let [state (assoc (editor/create area-document) :selection #{[:objects 5]})
+        active (editor/pointer-down state [40 0] {})]
+    (is (nil? (editor/selection-frame state)))
+    (is (= :arrow-handle (get-in active [:gesture :mode])))))
+
+(deftest rotating-imported-labels-and-captions-keeps-the-ink-upright
+  (let [source (cdxml/read (cdxml/write ethanol))
+        caption 50
+        document (assoc-in source [:objects caption] {:kind :text :text "Ethyl alcohol" :pos [15 23]
+                                                       :style {:font-size 12 :color "#21773F"}})
+        picked (m/all-items document)
+        pivot [31 18]
+        turned (arrange/rotate document picked 180 pivot)
+        enlarged (arrange/scale document picked 1.5 pivot)
+        reopened (cdxml/read (cdxml/write turned))
+        atom-text #(apply str (map :text (:runs (drawing/label-layout % 3))))
+        ink #(arrange/center (selection/object-box % caption))
+        expected-centre (v/transform-with-origin #(v/rotate-degrees % 180) (ink document) pivot)]
+    (is (= "OH" (atom-text source)))
+    (is (= "HO" (atom-text turned) (atom-text reopened)))
+    (is (= (get-in document [:nodes 3 :label-runs]) (get-in turned [:nodes 3 :label-runs])))
+    (is (< (v/distance expected-centre (ink turned)) 1e-10))
+    (is (< (v/distance (v/transform-with-origin #(v/scale % 1.5) (ink document) pivot) (ink enlarged)) 1e-10))
+    (is (= (get-in document [:objects caption :style]) (get-in turned [:objects caption :style])
+           (get-in enlarged [:objects caption :style])))))
+
 (deftest fragment-alignment-keeps-bond-geometry-rigid
   (let [[document _] (m/append-document ethanol ethanol [80 35])
         selected (m/all-items document)

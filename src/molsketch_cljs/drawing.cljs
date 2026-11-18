@@ -471,18 +471,24 @@
     [:g {:shape-rendering "geometricPrecision"}
      (if-let [groups (not-empty (:groups document))] (grouped-shapes groups shapes) (map second shapes))]))
 
-(defn bounds [document]
-  (let [ps (concat (mapcat (fn [[id n]] (if (seq (atom-runs document id))
-                                         (:box (label-layout document id)) [(:pos n)])) (:nodes document))
-                   (mapcat (fn [[_ o]] (case (:kind o)
-                                         :text (or (typography/bounds (style document o) o (or (:runs o) [{:text (:text o)}]) (:pos o))
-                                                   [(:pos o)])
-                                         :plus (plus-corners o)
-                                         :arrow (arrows/bounds-points o (style document o))
-                                         [])) (:objects document)))]
-    (if (seq ps)
-      (let [xs (map first ps) ys (map second ps)] [(apply min xs) (apply min ys) (apply max xs) (apply max ys)])
-      [0 0 100 100])))
+(defn bounds
+  ([document] (bounds document (keys (:nodes document)) (keys (:objects document))))
+  ([document atom-ids object-ids]
+   (let [ps (concat (mapcat (fn [id] (if (seq (atom-runs document id))
+                                      (:box (label-layout document id))
+                                      [(get-in document [:nodes id :pos])])) atom-ids)
+                    (mapcat (fn [id]
+                              (let [object (get-in document [:objects id])
+                                    s (style document object)]
+                                (case (:kind object)
+                                  :text (or (typography/bounds s object (or (:runs object) [{:text (:text object)}]) (:pos object))
+                                            [(:pos object)])
+                                  :plus (plus-corners object)
+                                  :arrow (arrows/bounds-points object s)
+                                  []))) object-ids))]
+     (if (seq ps)
+       (let [xs (map first ps) ys (map second ps)] [(apply min xs) (apply min ys) (apply max xs) (apply max ys)])
+       [0 0 100 100]))))
 
 (defn export-frame [document]
   (let [[left top right bottom] (bounds document)

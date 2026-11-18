@@ -212,6 +212,16 @@
     (if-let [point (:template-point state)]
       (hover-template state point (:template-modifiers state)) state)))
 
+(defn selection-frame [state]
+  (let [{:keys [mode frame transformation]} (:gesture state)]
+    (cond
+      (= :transform mode) (cond-> frame transformation (arrange/moved-frame transformation))
+      (and (#{:select :lasso} (:tool state)) (not (#{:box :lasso} mode)))
+      (arrange/selection-frame (document state) (:selection state) (get-in state [:view :zoom])))))
+
+(defn transform-handle [frame point]
+  (first (filter #(<= (v/distance point (:point %)) (/ 7 (:zoom frame))) (:handles frame))))
+
 (defn handle-at [state point]
   (when (#{:select :lasso} (:tool state))
     (first (for [[kind id] (:selection state) :when (= kind :objects)
@@ -222,14 +232,18 @@
 (declare pointer-move)
 
 (defn begin-gesture [state point modifiers]
-  (let [doc (document state) handle (handle-at state point)
-        target (if handle [:objects (first handle)] (target state point))
+  (let [doc (document state)
+        frame (when-not (:pan modifiers) (selection-frame state))
+        grip (transform-handle frame point)
+        handle (when-not frame (handle-at state point))
+        target (cond grip nil handle [:objects (first handle)] :else (target state point))
         target-items (if target (m/expand-selection doc #{target}) #{})
-        selection (cond (:pan modifiers) (:selection state)
+        selection (cond (or (:pan modifiers) grip) (:selection state)
                         (:shift modifiers) (into (:selection state) target-items)
                         (contains? (:selection state) target) (:selection state)
                         :else target-items)
         mode (cond (:pan modifiers) :pan
+                   grip :transform
                    handle :arrow-handle
                    (= (:tool state) :bond) :bond
                    (= (:tool state) :chain) :chain
@@ -244,7 +258,8 @@
                        :gesture (cond-> {:mode mode :start point :last point :base doc :working working :target target :points [point]
                                          :selection selection :target-items target-items :before-selection (:selection state)
                                          :view (:view state) :modifiers modifiers :handle handle}
-                                  (= mode :duplicate) (assoc :preview working)))]
+                                  (= mode :duplicate) (assoc :preview working)
+                                  grip (assoc :frame frame :grip grip)))]
       (if (#{:ring :template} mode) (pointer-move (dissoc state :template-preview) point modifiers) state))))
 
 (defn pointer-down [state point modifiers]
@@ -364,12 +379,27 @@
                               (if (:alt modifiers) angle (* 15 (js/Math.round (/ angle 15)))))))]
     (template-placement base template start snap direction)))
 
+(defn preview-transform [state gesture point modifiers]
+  (let [{:keys [base selection frame grip start]} gesture]
+    (if-let [{:keys [pivot operation value] :as transform} (arrange/frame-transform frame grip start point modifiers)]
+      (let [f (case operation :rotate arrange/rotate :scale arrange/scale)]
+        (update state :gesture assoc :transformation transform :preview (f base selection value pivot)))
+      state)))
+
+(defn transform-status [state]
+  (let [{:keys [operation value]} (get-in state [:gesture :transformation])]
+    (when value
+      (case operation
+        :rotate (str "Rotation " (js/Math.round value) "°")
+        :scale (str "Scale " (js/Math.round (* value 100)) "%")))))
+
 (defn pointer-move [state point modifiers]
   (if-let [{:keys [mode start base selection view] :as gesture} (:gesture state)]
     (let [delta (movement start point modifiers)
           state (assoc-in state [:gesture :last] point)]
       (case mode
         :move (assoc-in state [:gesture :preview] (m/transform-selection base selection #(v/translate % delta)))
+        :transform (preview-transform state gesture point modifiers)
         :duplicate (assoc-in state [:gesture :preview] (m/transform-selection (:working gesture) selection #(v/translate % delta)))
         :lasso (let [points (:points gesture)
                      points (if (> (v/distance (peek points) point) (/ 2 (get-in state [:view :zoom]))) (conj points point) points)]
@@ -427,6 +457,9 @@
                (assoc (commit state doc) :selection (get-in state [:gesture :selection])) (cancel state))
       :arrow (if moved? (commit state doc) (cancel state))
       :arrow-handle (if moved? (commit state doc) (cancel state))
+      :transform (if (and moved? (not= base doc))
+                   (assoc (commit state doc) :message (transform-status state))
+                   (cancel state))
       :ring (if (get-in state [:gesture :error]) (cancel state)
               (assoc (commit state doc) :selection (get-in state [:gesture :selection])))
       :template (if (get-in state [:gesture :error])
