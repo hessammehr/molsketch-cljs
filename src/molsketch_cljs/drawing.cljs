@@ -469,12 +469,13 @@
                               pentagon? (= sides 5)
                               ;; Allow the circle to shrink around labels before falling back to bond lines.
                               proportions (case sides
-                                            5 (if fused? [0.64 0.36] [0.76 0.49])
-                                            6 [0.50 0.36]
+                                            5 (if fused? [0.71 0.36] [0.80 0.49])
+                                            6 [0.53 0.36]
                                             (if fused? [0.36 0.33] [0.48 0.45]))
-                              bond-gap (* (if pentagon? 1.2 1.6) inset)
-                              ;; Reserve up to one stroke width beside labels in the tighter pentagons.
-                              label-gap (+ (/ width 2) (if pentagon? (min width (:margin s)) (:margin s)))]
+                              bond-gap (if pentagon? inset (* 1.6 inset))
+                              ;; Allow half a stroke of clear space beside labels in tighter pentagons.
+                              half-stroke (/ width 2)
+                              label-gap (+ half-stroke (if pentagon? (min half-stroke (:margin s)) (:margin s)))]
                           (when-let [{[x y] :center radius :radius} (aromatic/circle points bond-gap label-gap boxes preferred proportions)]
                             (with-meta [:circle (assoc attrs :cx x :cy y :r radius)] {:key index}))))
                       (range) faces)]

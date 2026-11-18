@@ -1,6 +1,7 @@
 (ns molsketch-cljs.aromatic-test
   (:require [cljs.test :refer-macros [async deftest is]]
             [clojure.string :as str]
+            [molsketch-cljs.aromatic :as aromatic]
             [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.formats.cdx :as cdx]
@@ -32,7 +33,7 @@
                                     native (chemdraw/read (chemdraw/write document))]
                                 (is (= :circle tag))
                                 (is (= (get-in document [:style :line-width]) (:stroke-width attrs)))
-                                (is (< (abs (- 6.234 (:r attrs))) 0.003))
+                                (is (< (abs (- 6.608 (:r attrs))) 0.003))
                                 (is (= (:bonds benzene) (:bonds document)))
                                 (is (= 2 (count (m/current-aromatic copied))))
                                 (is (empty? (m/current-aromatic broken)))
@@ -65,7 +66,10 @@
                          fused (map vector [naphthalene indole caffeine azulene pyrene] (map documents [0 1 4 5 6]))
                          crowded (assoc-in (documents 4) [:nodes (first (:boundary caffeine)) :style :font-size] 108)
                          pyrrole (documents 7)
-                         [pyrrole-tag pyrrole-circle] (printed-mark pyrrole)
+                         [pyrrole-tag {:keys [cx cy r stroke-width]}] (printed-mark pyrrole)
+                         nitrogen (some (fn [[id atom]] (when (= :N (:elem atom)) id)) (:nodes pyrrole))
+                         label-box (:box (drawing/label-layout pyrrole nitrogen))
+                         label-gap (- (aromatic/box-distance [cx cy] label-box) r (/ stroke-width 2))
                          [cyclopentadienide-tag cyclopentadienide-circle] (printed-mark (documents 8))
                          larger-pyrrole (-> pyrrole
                                             (assoc-in [:style :bond-spacing-abs] 2.59)
@@ -89,10 +93,11 @@
                      (is (:fused? caffeine))
                      (is (= :circle pyrrole-tag))
                      (is (= :circle cyclopentadienide-tag))
-                     (is (< 6.30 (:r pyrrole-circle) 6.35))
-                     (is (< 6.78 (:r cyclopentadienide-circle) 6.82))
-                     (is (< 15.04 (:r larger-pyrrole-circle) 15.08))
-                     (is (< 6.32 (azulene-radii 5) 6.36))
+                     (is (< 6.76 r 6.80))
+                     (is (< 0.45 label-gap))
+                     (is (< 7.29 (:r cyclopentadienide-circle) 7.34))
+                     (is (< 15.83 (:r larger-pyrrole-circle) 15.88))
+                     (is (< 7.01 (azulene-radii 5) 7.06))
                      (is (< 5.37 (azulene-radii 7) 5.39))
                      (is (nil? (drawing/delocalized-shape crowded caffeine))))
                    (done)))

@@ -4,7 +4,7 @@ cases.json describes the permanent synthetic corpus. Every case has a checked-in
 
 Coverage includes twelve label directions; OH/NH2/Cl attachment; isotope, charge, radical and explicit-H labels; Helvetica/Arial typography; styled and multiline captions; bond orders and stereo displays; E/Z isomers; aromatic, fused, spiro and bridged rings; crowded polyols and a steroid framework; disconnected ions; compact and large styles; and several arrow families.
 
-The delocalisation sheet captures benzene and pyrrole, three fused aromatic systems, a saturated ring fused to benzene, an alternating nonaromatic ring and caffeine. It checks that switching depiction preserves chemical identity. Each aromatic face has a separate circle with clearance from its bonds and labels. The isolated benzene circle has a 5.74pt radius at the reference scale.
+The delocalisation sheet captures benzene and pyrrole, three fused aromatic systems, a saturated ring fused to benzene, an alternating nonaromatic ring and caffeine. It checks that switching depiction preserves chemical identity. Each aromatic face has a separate circle with clearance from its bonds and labels. At the reference scale, the circle radius is 6.61pt in benzene, 6.78pt in pyrrole and 7.03pt in the five-membered ring in azulene.
 
 The drawing-colours sheet exercises the eight palette colours at reference-scale stroke widths, including stereochemical wedges, atom labels, captions and reaction arrows. It captures the joined axial aldehyde stroke and its shorter interior partner. The optional native-reference check compares endpoints from 30 aldehyde strokes.
 
