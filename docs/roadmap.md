@@ -29,7 +29,8 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [ ] Custom abbreviation creation, native multi-ended groups and stereochemical subgraphs, and broader rich-label formatting controls.
 - [x] Local RDKit geometry cleanup with atom-id and stereochemical identity checks.
 - [x] Align nearly vertical opposite sides of generated six-membered rings through a rigid component rotation. Verify caffeine through SMILES generation and Clean, and retain six reviewed render updates.
-- [ ] Efficient chains, spiro/bridged rings, and reusable fragments/templates.
+- [ ] Broader bridged-ring and template coverage.
+- [x] Reusable chair and norbornane templates sized and styled for the current drawing. Place and rotate them on the canvas or use the same catalogue in agent plans. Save selected artwork in a browser-local template library.
 - [x] Drag-grown zigzag chains with 30° axis snapping, free direction, phase flipping, automatic 120° attachment, nearby endpoint reuse, cancellation and one-step undo; shared headless/live command with endpoint aliases and a permanent render case.
 - [x] Previewed regular rings (3–12), explicit spiro/fused attachment, dragged orientation/side, automatic outward placement, valid alternating patterns, and shared atom/bond aliases for agent construction. Verify native chemistry from the actual browser-created naphthalene/pyrrole export and retain its independent render.
 - [ ] Lasso, duplication, grouping, alignment, reflection, scaling, and complete modifier/gesture previews.
@@ -124,7 +125,7 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [x] Apply the approved eight-colour palette to selected artwork in one undoable edit. Preserve the original Vermilion and Leaf accents and verify SVG, EMF, CDX and CDXML colour transfer.
 - [x] Compose an editable structure specimen and SVG at the reference scale. Verify all 11 molecular components, eight groups, native and SVG reopening, and single-step browser editing. A native ChemDraw CDXML re-save preserved its canonical SMILES, eight groups, four arrows, and all 22 drawing objects. The repository builder reproduces the specimen.
 - [x] Add circular delocalisation for isolated rings and rounded contours for fused systems, with reference-scale stroke widths and label clearance. Verify chemical identity, editable SVG, EMF and expected renders.
-- [ ] Characterise ChemDraw's native delocalised depiction in CDX/CDXML and verify editable transfer. The installed 18.0.0.231 build lacks the toggle documented for 18.1. Current exports retain the underlying chemical bond lines.
+- [ ] Characterise ChemDraw's native delocalised depiction in CDX/CDXML and verify editable transfer. The installed 18.0.0.231 build lacks the toggle documented for 18.1. A six-case native save of the oval probe rewrote bond orders, including all-single aromatic bonds without an oval and a 2.5-order bond on the alternating variant. The centred-oval control still needs native verification. Current exports retain the underlying chemical bond lines.
 
 ## Completion evidence still required
 

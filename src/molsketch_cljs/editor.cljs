@@ -10,6 +10,7 @@
             [molsketch-cljs.history :as h]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.selection :as selection]
+            [molsketch-cljs.templates :as templates]
             [molsketch-cljs.util :as v]))
 
 (defn create [document]
@@ -35,7 +36,18 @@
 
 (defn cancel [state]
   (cond-> (dissoc state :gesture :atom-edit)
-    (#{:duplicate :chain :ring} (get-in state [:gesture :mode])) (assoc :selection (get-in state [:gesture :before-selection]))))
+    (#{:duplicate :chain :ring :template} (get-in state [:gesture :mode])) (assoc :selection (get-in state [:gesture :before-selection]))))
+
+(defn arm-template [state template]
+  (-> state cancel (dissoc :template-point)
+      (assoc :template (assoc template :angle 0) :tool :template :hover nil
+             :message "Click to place · drag to rotate · Alt frees the angle")))
+
+(defn place-template [state position]
+  (let [{:keys [fragment angle name]} (:template state)
+        [document selection] (templates/place (document state) fragment position angle)]
+    (-> state (commit document) (dissoc :template :template-point)
+        (assoc :selection selection :tool :select :message (str "Placed " name)))))
 
 (defn hit [document point radius]
   (or (first (sort-by #(v/distance point (get-in document (conj % :pos)))
@@ -75,6 +87,7 @@
                    (= (:tool state) :arrow) :arrow
                    (= (:tool state) :curve) :arrow
                    (= (:tool state) :ring) :ring
+                   (= (:tool state) :template) :template
                    (and target (:alt modifiers)) :duplicate
                    target :move (= :lasso (:tool state)) :lasso :else :box)
         [working selection] (if (= mode :duplicate) (arrange/duplicate doc selection [0 0]) [doc selection])]
@@ -83,7 +96,7 @@
                                          :selection selection :target-items target-items :before-selection (:selection state)
                                          :view (:view state) :modifiers modifiers :handle handle}
                                   (= mode :duplicate) (assoc :preview working)))]
-      (if (= mode :ring) (pointer-move state point modifiers) state))))
+      (if (#{:ring :template} mode) (pointer-move state point modifiers) state))))
 
 (defn movement [start end modifiers]
   (let [[dx dy :as delta] (v/displacement start end)]
@@ -191,6 +204,12 @@
                 (catch :default error
                   (-> state (assoc-in [:gesture :preview] base) (assoc-in [:gesture :error] (.-message error))
                       (assoc :message (.-message error)))))
+        :template (let [{:keys [fragment angle]} (:template state)
+                        moved? (> (v/distance start point) (/ 3 (get-in state [:view :zoom])))
+                        rotation (v/angle (v/displacement start point))
+                        angle (if moved? (if (:alt modifiers) rotation (* 15 (js/Math.round (/ rotation 15)))) angle)
+                        [document selection] (templates/place base fragment start angle)]
+                    (-> state (assoc-in [:gesture :preview] document) (assoc-in [:gesture :selection] selection)))
         :arrow (let [id (m/next-id base)
                      curved? (= :curve (:tool state))
                      type (:arrow-style state :normal)
@@ -209,7 +228,9 @@
                            (v/scale (v/displacement start (:client modifiers)) (/ 1 (:zoom view))) delta)]
                (assoc state :view (-> view (update :x - (first delta)) (update :y - (second delta)))))
         state))
-    (assoc state :hover (target state point) :cursor point)))
+    (if (= :template (:tool state))
+      (assoc state :template-point point :cursor point :hover nil)
+      (assoc state :hover (target state point) :cursor point))))
 
 (defn pointer-up [state point modifiers]
   (let [{:keys [mode base start selection target] :as gesture} (:gesture state)
@@ -232,6 +253,9 @@
       :arrow-handle (if moved? (commit state doc) (cancel state))
       :ring (if (get-in state [:gesture :error]) (cancel state)
               (assoc (commit state doc) :selection (get-in state [:gesture :selection])))
+      :template (-> state (commit doc) (dissoc :template :template-point)
+                    (assoc :selection (get-in state [:gesture :selection]) :tool :select
+                           :message (str "Placed " (get-in state [:template :name]))))
       (:box :lasso) (assoc (cancel state) :selection (get-in state [:gesture :selection-preview]))
       (cancel state))))
 

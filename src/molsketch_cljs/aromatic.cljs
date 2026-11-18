@@ -57,7 +57,9 @@
   (when-let [inward (normals points)]
     (let [center (v/scale (reduce v/translate points) (/ 1 (count points)))
           clearance (apply min (map #(v/inner-product %1 (v/displacement %2 center)) inward points))
-          radius (reduce (fn [r box] (min r (- (box-distance center box) label-gap))) (- clearance inset) boxes)]
+          ;; Leave conspicuous white space between the circle and the ring.
+          ring-radius (min (- clearance inset) (* 0.55 clearance))
+          radius (reduce (fn [r box] (min r (- (box-distance center box) label-gap))) ring-radius boxes)]
       (when (> radius (* 0.45 clearance)) {:center center :radius radius}))))
 
 (defn inset-corners [points inset]
@@ -69,12 +71,28 @@
                         points (cons (peek inward) inward) inward)]
       (when (every? some? corners) corners))))
 
-(defn rounded-corner [vertices vertex]
+(defn same-point? [a b]
+  (< (v/distance a b) 1e-6))
+
+(defn rounded-corner [vertices vertex inset]
   (let [n (count vertices)
         corner (vertices vertex)
-        a (curves/interpolate corner (vertices (mod (dec vertex) n)) 0.5)
-        b (curves/interpolate corner (vertices (mod (inc vertex) n)) 0.5)]
+        previous (vertices (mod (dec vertex) n))
+        following (vertices (mod (inc vertex) n))
+        setback (min (* 1.9 inset)
+                     (* 0.5 (v/distance corner previous))
+                     (* 0.5 (v/distance corner following)))
+        a (v/translate corner (v/normalize (v/displacement corner previous) setback))
+        b (v/translate corner (v/normalize (v/displacement corner following) setback))]
     [a (curves/interpolate a corner (/ 2 3)) (curves/interpolate b corner (/ 2 3)) b]))
+
+(defn rounded-outline [vertices inset]
+  (let [corners (mapv #(rounded-corner vertices % inset) (range (count vertices)))]
+    (into [] cat
+          (for [[corner following] (paired corners)
+                :let [end (peek corner) start (first following)]]
+            (cond-> [corner]
+              (not (same-point? end start)) (conj (curves/line end start)))))))
 
 (defn inside? [edges [x y]]
   (odd? (count (filter (fn [[[ax ay] [bx by]]]
@@ -99,7 +117,7 @@
                 (if (= [a b] [0 1]) segment (curves/section segment a b))))) path))
 
 (defn adjoining? [a b]
-  (< (v/distance (peek a) (first b)) 1e-6))
+  (same-point? (peek a) (first b)))
 
 (defn continuous-paths [segments]
   (let [paths (reduce (fn [paths segment]
@@ -114,7 +132,7 @@
 (defn contour [points fusion-bonds inset fusion-gap label-gap boxes]
   (when-let [vertices (inset-corners points inset)]
     (let [outline (vec (paired points))
-          path (mapv #(rounded-corner vertices %) (range (count vertices)))
+          path (rounded-outline vertices inset)
           clear? (fn [point]
                    (and (inside? outline point)
                         (every? (fn [[a b]] (>= (v/distance-line-section a b point) fusion-gap)) fusion-bonds)

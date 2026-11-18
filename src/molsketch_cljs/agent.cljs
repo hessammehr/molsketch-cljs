@@ -11,6 +11,7 @@
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.transfer :as transfer]
+            [molsketch-cljs.templates :as templates]
             [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.util :as v]))
 
@@ -135,6 +136,12 @@
     (do (require! (and (vector? names) (= (count names) (count ids))) "Aliases must contain one entry per atom or bond")
         (reduce (fn [context [name id]] (bind-id context name kind id)) context (map vector names ids)))))
 
+(defn placed [context document selection command]
+  (let [ids (fn [kind] (sort (keep #(when (= kind (first %)) (second %)) selection)))]
+    (cond-> (assoc context :document document :selection selection)
+      (contains? command :atoms) (bind-ids (:atoms command) :nodes (ids :nodes))
+      (contains? command :bonds) (bind-ids (:bonds command) :bonds (ids :bonds)))))
+
 (defn center [document selection supplied]
   (if supplied (point supplied)
     (let [[l t r b] (drawing/bounds (m/selected-document document selection))] [(/ (+ l r) 2) (/ (+ t b) 2)])))
@@ -147,7 +154,7 @@
    "arrow" [:id :from :to :control :control2 :bend :arrow-type :style]
    "translate" [:items :delta] "rotate" [:items :center :angle] "scale" [:items :center :factor]
    "group" [:id :items] "ungroup" [:items]
-   "aromatic" [:mode :items]
+   "aromatic" [:mode :items] "template" [:name :at :angle :atoms :bonds]
    "duplicate" [:items :offset] "reflect" [:items :axis] "align" [:items :mode] "distribute" [:items :axis]
    "style" [:items :scope :properties] "delete" [:items] "insert" [:text :filename :offset :atoms :bonds] "clean" [:items]})
 
@@ -247,6 +254,11 @@
                 (-> context (assoc :document document :selection selection) (bind-id id :groups group-id)))
       "ungroup" (let [[document selection] (m/ungroup-items document (targets context command))]
                   (assoc context :document document :selection selection))
+      "template" (let [template (templates/find-template (keyword (:name command)) (:style document))
+                       _ (require! template (str "Unknown template: " (:name command)))
+                       [document selection] (templates/place document (:fragment template) (point (:at command))
+                                                               (finite-number (:angle command 0) "Angle"))]
+                   (placed context document selection command))
       "aromatic" (let [mode (choice (:mode command) #{:circle :bonds} "aromatic depiction")]
                    (-> (chemistry/aromatic-depiction document (items context (:items command)) mode)
                        (.then (fn [{:keys [document systems unverified]}]
@@ -265,11 +277,8 @@
                  (require! (and (string? text) (not (str/blank? text))) "Insert needs chemical text")
                  (-> (transfer/read-text text (:filename command))
                      (.then (fn [fragment]
-                              (let [[document selection] (m/append-document document fragment (point (:offset command [0 0])))
-                                    ids (fn [kind] (sort (keep #(when (= kind (first %)) (second %)) selection)))]
-                                (cond-> (assoc context :document document :selection selection)
-                                  (contains? command :atoms) (bind-ids (:atoms command) :nodes (ids :nodes))
-                                  (contains? command :bonds) (bind-ids (:bonds command) :bonds (ids :bonds))))))))
+                              (let [[document selection] (m/append-document document fragment (point (:offset command [0 0])))]
+                                (placed context document selection command))))))
       "clean" (let [selection (targets context command) selected (m/selected-document document selection)]
                 (-> (chemistry/clean-up selected)
                     (.then (fn [tidy] (update context :document #(-> % (update :nodes merge (:nodes tidy))

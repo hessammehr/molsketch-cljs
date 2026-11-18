@@ -1,0 +1,132 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<CDXML BondLength="14.3984375" LineWidth="0.907073974609375" BoldWidth="2" MarginWidth="1.6015625" HashSpacing="1.92755126953125" BondSpacing="18" LabelFont="3" LabelSize="10" CaptionFont="3" CaptionSize="10">
+  <fonttable>
+    <font id="3" charset="iso-8859-1" name="Helvetica" />
+  </fonttable>
+  <colortable>
+    <color r="1.0" g="1.0" b="1.0" />
+    <color r="0.0" g="0.0" b="0.0" />
+    <color r="0.12941176470588237" g="0.4666666666666667" b="0.24705882352941178" />
+  </colortable>
+  <page id="1" BoundingBox="36 36 570 756">
+    <group id="20">
+      <fragment id="21">
+        <n id="22" p="113.00000 74.60156" />
+        <n id="23" p="125.46941 81.80078" />
+        <n id="24" p="125.46941 96.19922" />
+        <n id="25" p="113.00000 103.39844" />
+        <n id="26" p="100.53059 96.19922" />
+        <n id="27" p="100.53059 81.80078" />
+        <b id="28" B="22" E="23" Z="120" Order="1.5" Display="Solid" />
+        <b id="29" B="23" E="24" Z="121" Order="1.5" Display="Solid" />
+        <b id="30" B="24" E="25" Z="122" Order="1.5" Display="Solid" />
+        <b id="31" B="25" E="26" Z="123" Order="1.5" Display="Solid" />
+        <b id="32" B="26" E="27" Z="124" Order="1.5" Display="Solid" />
+        <b id="33" B="27" E="22" Z="125" Order="1.5" Display="Solid" />
+      </fragment>
+      <t id="35" p="113 122" Justification="Center" InterpretChemically="no">
+        <s font="3" size="9" face="0">Aromatic bonds only</s>
+      </t>
+    </group>
+    <group id="45">
+      <fragment id="46">
+        <n id="47" p="257.00000 74.60156" />
+        <n id="48" p="269.46941 81.80078" />
+        <n id="49" p="269.46941 96.19922" />
+        <n id="50" p="257.00000 103.39844" />
+        <n id="51" p="244.53059 96.19922" />
+        <n id="52" p="244.53059 81.80078" />
+        <b id="53" B="47" E="48" Z="145" Order="1.5" Display="Solid" />
+        <b id="54" B="48" E="49" Z="146" Order="1.5" Display="Solid" />
+        <b id="55" B="49" E="50" Z="147" Order="1.5" Display="Solid" />
+        <b id="56" B="50" E="51" Z="148" Order="1.5" Display="Solid" />
+        <b id="57" B="51" E="52" Z="149" Order="1.5" Display="Solid" />
+        <b id="58" B="52" E="47" Z="150" Order="1.5" Display="Solid" />
+      </fragment>
+      <graphic id="59" GraphicType="Oval" OvalType="Circle" LineWidth="0.907073974609375" BoundingBox="248.67800 80.67800 265.32200 97.32200" color="4" />
+      <t id="60" p="257 122" Justification="Center" InterpretChemically="no">
+        <s font="3" size="9" face="0">Aromatic bonds and circle</s>
+      </t>
+    </group>
+    <group id="70">
+      <fragment id="71">
+        <n id="72" p="401.00000 74.60156" />
+        <n id="73" p="413.46941 81.80078" />
+        <n id="74" p="413.46941 96.19922" />
+        <n id="75" p="401.00000 103.39844" />
+        <n id="76" p="388.53059 96.19922" />
+        <n id="77" p="388.53059 81.80078" />
+        <b id="78" B="72" E="73" Z="170" Order="1.5" Display="Solid" Display2="Solid" />
+        <b id="79" B="73" E="74" Z="171" Order="1.5" Display="Solid" Display2="Solid" />
+        <b id="80" B="74" E="75" Z="172" Order="1.5" Display="Solid" Display2="Solid" />
+        <b id="81" B="75" E="76" Z="173" Order="1.5" Display="Solid" Display2="Solid" />
+        <b id="82" B="76" E="77" Z="174" Order="1.5" Display="Solid" Display2="Solid" />
+        <b id="83" B="77" E="72" Z="175" Order="1.5" Display="Solid" Display2="Solid" />
+      </fragment>
+      <graphic id="84" GraphicType="Oval" OvalType="Circle" LineWidth="0.907073974609375" BoundingBox="392.67800 80.67800 409.32200 97.32200" color="4" />
+      <t id="85" p="401 122" Justification="Center" InterpretChemically="no">
+        <s font="3" size="9" face="0">Aromatic with solid secondary</s>
+      </t>
+    </group>
+    <group id="95">
+      <fragment id="96">
+        <n id="97" p="113.00000 159.60156" />
+        <n id="98" p="125.46941 166.80078" />
+        <n id="99" p="125.46941 181.19922" />
+        <n id="100" p="113.00000 188.39844" />
+        <n id="101" p="100.53059 181.19922" />
+        <n id="102" p="100.53059 166.80078" />
+        <b id="103" B="97" E="98" Z="195" Order="1" Display="Solid" />
+        <b id="104" B="98" E="99" Z="196" Order="2" Display="Solid" />
+        <b id="105" B="99" E="100" Z="197" Order="1" Display="Solid" />
+        <b id="106" B="100" E="101" Z="198" Order="2" Display="Solid" />
+        <b id="107" B="101" E="102" Z="199" Order="1" Display="Solid" />
+        <b id="108" B="102" E="97" Z="200" Order="2" Display="Solid" />
+      </fragment>
+      <graphic id="109" GraphicType="Oval" OvalType="Circle" LineWidth="0.907073974609375" BoundingBox="104.67800 165.67800 121.32200 182.32200" color="4" />
+      <t id="110" p="113 207" Justification="Center" InterpretChemically="no">
+        <s font="3" size="9" face="0">Alternating bonds and circle</s>
+      </t>
+    </group>
+    <group id="120">
+      <fragment id="121">
+        <n id="122" p="257.00000 159.60156" />
+        <n id="123" p="269.46941 166.80078" />
+        <n id="124" p="269.46941 181.19922" />
+        <n id="125" p="257.00000 188.39844" />
+        <n id="126" p="244.53059 181.19922" />
+        <n id="127" p="244.53059 166.80078" />
+        <b id="128" B="122" E="123" Z="220" Order="1" Display="Solid" />
+        <b id="129" B="123" E="124" Z="221" Order="1" Display="Solid" />
+        <b id="130" B="124" E="125" Z="222" Order="1" Display="Solid" />
+        <b id="131" B="125" E="126" Z="223" Order="1" Display="Solid" />
+        <b id="132" B="126" E="127" Z="224" Order="1" Display="Solid" />
+        <b id="133" B="127" E="122" Z="225" Order="1" Display="Solid" />
+      </fragment>
+      <graphic id="134" GraphicType="Oval" OvalType="Circle" LineWidth="0.907073974609375" BoundingBox="248.67800 165.67800 265.32200 182.32200" color="4" />
+      <t id="135" p="257 207" Justification="Center" InterpretChemically="no">
+        <s font="3" size="9" face="0">Single bonds and circle</s>
+      </t>
+    </group>
+    <group id="145">
+      <fragment id="146">
+        <n id="147" p="401.00000 159.60156" />
+        <n id="148" p="413.46941 166.80078" />
+        <n id="149" p="413.46941 181.19922" />
+        <n id="150" p="401.00000 188.39844" />
+        <n id="151" p="388.53059 181.19922" />
+        <n id="152" p="388.53059 166.80078" />
+        <b id="153" B="147" E="148" Z="245" Order="1.5" Display="Solid" Display2="Dash" />
+        <b id="154" B="148" E="149" Z="246" Order="1.5" Display="Solid" Display2="Dash" />
+        <b id="155" B="149" E="150" Z="247" Order="1.5" Display="Solid" Display2="Dash" />
+        <b id="156" B="150" E="151" Z="248" Order="1.5" Display="Solid" Display2="Dash" />
+        <b id="157" B="151" E="152" Z="249" Order="1.5" Display="Solid" Display2="Dash" />
+        <b id="158" B="152" E="147" Z="250" Order="1.5" Display="Solid" Display2="Dash" />
+      </fragment>
+      <graphic id="159" GraphicType="Oval" OvalType="Circle" LineWidth="0.907073974609375" BoundingBox="392.67800 165.67800 409.32200 182.32200" color="4" />
+      <t id="160" p="401 207" Justification="Center" InterpretChemically="no">
+        <s font="3" size="9" face="0">Aromatic with dashed secondary</s>
+      </t>
+    </group>
+  </page>
+</CDXML>

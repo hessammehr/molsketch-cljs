@@ -1,0 +1,86 @@
+(ns molsketch-cljs.template-panel
+  (:require [cljs.reader :as reader]
+            [clojure.string :as str]
+            [reagent.core :as r]
+            [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.editor :as editor]
+            [molsketch-cljs.formats.native :as native]
+            [molsketch-cljs.model :as m]
+            [molsketch-cljs.templates :as templates]))
+
+(def storage-key "molsketch.templates.v1")
+
+(defn restored-library []
+  (try
+    (let [stored (reader/read-string (or (.getItem js/localStorage storage-key) "{}"))]
+      (into (sorted-map) (keep (fn [[name data]]
+                                (try (when (and (string? name) (string? data)) [name (native/read data)])
+                                     (catch :default _ nil)))) stored))
+    (catch :default _ (sorted-map))))
+
+(defonce library (r/atom (restored-library)))
+
+(defn persist! [state drawings message]
+  (try
+    (.setItem js/localStorage storage-key (pr-str (update-vals drawings native/write)))
+    (reset! library drawings)
+    (swap! state assoc :template-name "" :template-message message)
+    (catch :default _ (swap! state assoc :template-message "Could not save the template library in this browser."))))
+
+(defn open! [state]
+  (swap! state #(-> % editor/cancel (assoc :template-panel true :template-name "" :template-message nil))))
+
+(defn select-template! [state template]
+  (swap! state #(-> % (dissoc :template-panel) (editor/arm-template template))))
+
+(defn save-selection! [state]
+  (let [{:keys [selection template-name] :as snapshot} @state
+        name (str/trim template-name)]
+    (cond
+      (or (str/blank? name) (empty? selection)) nil
+      (contains? @library name) (swap! state assoc :template-message "A saved template already has that name.")
+      :else (let [fragment (m/selected-document (editor/document snapshot) selection)]
+              (persist! state (assoc @library name fragment) (str "Saved " name))))))
+
+(defn thumbnail [fragment]
+  (let [{:keys [left top width height]} (drawing/export-frame fragment)]
+    [:svg {:viewBox (str left " " top " " width " " height) :aria-hidden true}
+     (drawing/structure fragment)]))
+
+(defn card [state {:keys [name fragment]} saved?]
+  [:div.template-card
+   [:button.template-shape {:type "button" :on-click #(select-template! state {:name name :fragment fragment})}
+    (thumbnail fragment) [:span name]]
+   (when saved?
+     [:button.template-remove {:type "button" :aria-label (str "Remove " name)
+                               :on-click #(persist! state (dissoc @library name) (str "Removed " name))}
+      "Remove"])])
+
+(defn panel [state]
+  (let [{:keys [selection template-name template-message] :as snapshot} @state
+        style (:style (editor/document snapshot))]
+    [:div.dialog-shade
+     [:section.template-dialog {:role "dialog" :aria-modal true :aria-label "Drawing templates"
+                                :on-key-down (fn [event]
+                                               (.stopPropagation event)
+                                               (when (= "Escape" (.-key event))
+                                                 (.preventDefault event)
+                                                 (swap! state dissoc :template-panel)))}
+      [:div.template-heading [:strong "Templates"]
+       [:button {:type "button" :aria-label "Close templates" :auto-focus true
+                 :on-click #(swap! state dissoc :template-panel)} "Close"]]
+      [:div.template-grid
+       (for [{:keys [id] :as definition} templates/catalog]
+         ^{:key id} [card state {:name (:name definition) :fragment (templates/build definition style)} false])]
+      (when (seq @library)
+        [:<> [:div.template-section-label "Saved"]
+         [:div.template-grid
+          (for [[name fragment] @library]
+            ^{:key name} [card state {:name name :fragment fragment} true])]])
+      [:form.template-save {:on-submit #(do (.preventDefault %) (save-selection! state))}
+       [:input {:aria-label "Template name" :placeholder "Name for selected artwork"
+                :value template-name :disabled (empty? selection) :max-length 80
+                :on-change #(swap! state assoc :template-name (.-value (.-target %)))}]
+       [:button {:type "submit" :disabled (or (empty? selection) (str/blank? template-name))}
+        "Save selection"]]
+      (when template-message [:div.template-message {:role "status"} template-message])]]))

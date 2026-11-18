@@ -42,6 +42,7 @@ The production build is a static site in resources/public. No server, installed 
 - Select an arrow to drag its endpoints or middle bend handle. Each handle drag is one undo step. Imported Bézier curves expose their control handles.
 - **[ / ]**: rotate the selection by 15°. **F**: fit the drawing.
 - **⌘/Ctrl-K**: insert SMILES or chemical text. **L**: clean up molecular geometry.
+- **Shift-T** opens **Templates…**. Choose a chair, norbornane, or a saved selection, then click to place or drag to rotate. **Alt** frees the angle during a drag. **[ / ]** rotate the preview and **Enter** places it at the cursor. Save selected artwork by name to keep it in the browser’s template library.
 - **⌘/Ctrl-Shift-K** or **Commands…**: inspect the current drawing and selection, preview a JSON command plan, and apply it as one undoable edit. Plans reject intervening drawing/selection changes.
 - Wheel: zoom around the pointer. **Space-drag** or middle-button drag: pan.
 - **⌘/Ctrl-Z**, **⌘/Ctrl-Shift-Z**: undo and redo. **Escape** cancels a gesture. **Delete** removes the active selection.

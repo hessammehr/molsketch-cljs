@@ -21,7 +21,7 @@
                                     copied (first (m/append-document document document [50 0]))]
                                 (is (= :circle tag))
                                 (is (= (get-in document [:style :line-width]) (:stroke-width attrs)))
-                                (is (< (abs (- 8.322 (:r attrs))) 0.003))
+                                (is (< (abs (- 6.858 (:r attrs))) 0.003))
                                 (is (= (:bonds benzene) (:bonds document)))
                                 (is (= 2 (count (m/current-aromatic copied))))
                                 (is (empty? (m/current-aromatic broken)))

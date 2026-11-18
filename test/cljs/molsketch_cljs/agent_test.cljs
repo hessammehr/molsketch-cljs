@@ -77,6 +77,8 @@
                     (plan ethanol #{} [{:op "ring" :at [0 0] :alternating "yes"}])
                     (plan ethanol #{} [{:op "ring" :at [0 0] :atoms ["a"]}])
                     (plan ethanol #{} [{:op "ring" :atom 999}])
+                    (plan ethanol #{} [{:op "template" :name "missing" :at [0 0]}])
+                    (plan ethanol #{} [{:op "template" :name "norbornane" :at [0 0] :angle js/Infinity}])
                     (plan ethanol #{} [{:op "insert" :text "CCO" :atoms ["incomplete"]}])
                     (plan ethanol #{} [{:op "caption" :text "Label" :pos [0 0] :text-anchor "left"}])
                     (plan ethanol #{} [{:op "set-bond" :id 4 :properties {:display2 "bold"}}])

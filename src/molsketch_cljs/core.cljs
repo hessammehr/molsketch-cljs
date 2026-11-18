@@ -19,7 +19,9 @@
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.native :as native]
             [molsketch-cljs.chemistry :as chemistry]
-            [molsketch-cljs.transfer :as transfer]))
+            [molsketch-cljs.transfer :as transfer]
+            [molsketch-cljs.template-panel :as template-panel]
+            [molsketch-cljs.templates :as templates]))
 
 (def storage-key "molsketch.document.v1")
 
@@ -48,7 +50,7 @@
 (defn exported [] (m/selected-document (current) (:selection @app-state)))
 
 (defn new-drawing! []
-  (swap! app-state #(-> % (editor/commit m/blank) (dissoc :cursor :last-insert) (assoc :selection #{} :hover nil :tool :select
+  (swap! app-state #(-> % (editor/commit m/blank) (dissoc :cursor :last-insert :template :template-point) (assoc :selection #{} :hover nil :tool :select
                                                        :view {:x -20 :y -20 :zoom 2.5})))
   (message! "New drawing"))
 
@@ -71,7 +73,9 @@
   (when file
     (-> (transfer/read-file file)
         (.then (fn [document]
-                 (swap! app-state #(-> % (editor/commit document) (dissoc :cursor :last-insert) (assoc :selection #{} :hover nil)))
+                 (swap! app-state #(-> % (editor/commit document) (dissoc :cursor :last-insert :template :template-point)
+                                       (cond-> (= :template (:tool %)) (assoc :tool :select))
+                                       (assoc :selection #{} :hover nil)))
                  (message! (str "Opened " (.-name file)
                                 (when-let [warning (first (:warnings document))] (str " · " (:message warning)))))
                  (fit!)))
@@ -196,10 +200,12 @@
   (when-not (:atom-edit @app-state) (some-> @svg-element .focus)))
 
 (defn rotate! [angle]
-  (swap! app-state editor/commit (arrange/rotate (current) (:selection @app-state) angle nil)))
+  (if (= :template (:tool @app-state))
+    (swap! app-state update-in [:template :angle] + angle)
+    (swap! app-state editor/commit (arrange/rotate (current) (:selection @app-state) angle nil))))
 
 (defn key-down! [event]
-  (when-not (editing-text? event)
+  (when-not (or (editing-text? event) (:template-panel @app-state))
     (let [key (.-key event) lower (str/lower-case key) command (or (.-metaKey event) (.-ctrlKey event))
           state @app-state selection (editor/active-selection state)
           handled?
@@ -219,6 +225,8 @@
             (do (swap! app-state #(-> % (editor/commit (m/delete-selection (current) (m/expand-selection (current) selection)))
                                      (assoc :selection #{} :hover nil))) true)
             command false
+            (and (= key "Enter") (= :template (:tool state)))
+            (do (swap! app-state editor/place-template (insert-position)) true)
             (= key "Enter") (do (edit-atom!) true)
             (= lower "e") (do (swap! app-state editor/expand-abbreviations) true)
             (#{"+" "="} key) (do (swap! app-state editor/adjust-charge 1) true)
@@ -231,6 +239,8 @@
             (= lower "a") (do (swap! app-state assoc :tool :arrow :arrow-style (cond (.-shiftKey event) :equilibrium
                                                                                   (.-altKey event) :wavy :else :normal)) true)
             (= lower "q") (do (swap! app-state assoc :tool :curve :arrow-style (if (.-shiftKey event) :fishhook :normal)) true)
+            (and (= lower "t") (.-shiftKey event))
+            (do (template-panel/open! app-state) true)
             (= lower "t") (do (swap! app-state assoc :tool :text) true)
             (= lower "f") (do (fit!) true)
             (= lower "l") (do (clean!) true)
@@ -402,7 +412,8 @@
           ^{:key value} [:option {:value (name value)} label])]
        [:button {:on-click #(save! (:export-format @app-state :svg))}
         (str "Save " (str/upper-case (name (:export-format state :svg))))]
-       [:button {:on-click #(save! :native)} "Save drawing"]]]
+       [:button {:on-click #(save! :native)} "Save drawing"]
+       [:button {:on-click #(template-panel/open! app-state) :title "Drawing templates (Shift-T)"} "Templates…"]]]
      [:div.toolbar {:role "toolbar" :aria-label "Drawing tools"}
       [tool-button :select "Select" "V"] [tool-button :lasso "Lasso" "U"] [tool-button :bond "Bond" "B"]
       [tool-button :chain "Chain" "J"]
@@ -458,7 +469,8 @@
                                             (swap! app-state assoc :text-edit {:position (point %) :value ""})
                                             (swap! app-state editor/pointer-down (point %) (modifiers %))))
                     :on-pointer-move #(swap! app-state editor/pointer-move (point %) (modifiers %))
-                    :on-pointer-leave #(when-not (:gesture @app-state) (swap! app-state assoc :hover nil))
+                    :on-pointer-leave #(when-not (:gesture @app-state)
+                                         (swap! app-state (fn [state] (-> state (assoc :hover nil) (dissoc :template-point)))))
                     :on-pointer-up #(when (:gesture @app-state) (swap! app-state editor/pointer-up (point %) (modifiers %)))
                     :on-pointer-cancel #(swap! app-state editor/cancel)
                     :on-double-click #(let [target (editor/target @app-state (point %))]
@@ -478,7 +490,12 @@
                                                  :y (+ (second p) (* (- y (second p)) ratio))))))
                     :on-drag-over #(.preventDefault %)
                     :on-drop drop!}
-       (drawing/structure document) [overlay document state]]
+       (drawing/structure document)
+       (when (and (= :template (:tool state)) (:template-point state) (nil? (:gesture state)))
+         (let [{:keys [fragment angle]} (:template state)]
+           [:g {:opacity 0.45 :pointer-events "none"}
+            (drawing/structure (templates/positioned fragment (:template-point state) angle))]))
+       [overlay document state]]
       (when (:atom-edit state) [atom-editor])
       (when (:agent-edit state) [agent-panel/panel app-state])
       (when (:text-edit state)
@@ -490,6 +507,7 @@
          [:button {:type "submit"} "Place"]])
       (when (and (empty? (:nodes document)) (empty? (:objects document)))
         [:div.empty-hint "B — draw a bond. 6 — place a ring. Paste SMILES or drop a drawing."])]
+     (when (:template-panel state) [template-panel/panel app-state])
      (when-let [{:keys [value position]} (:structure-input state)]
        [:div.dialog-shade
         [:form.structure-dialog {:role "dialog" :aria-label "Insert a structure"

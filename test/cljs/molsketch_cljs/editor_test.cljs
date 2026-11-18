@@ -3,6 +3,7 @@
             [molsketch-cljs.editor :as e]
             [molsketch-cljs.construction :as construction]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.templates :as templates]
             [molsketch-cljs.model-test :refer [ethanol]]))
 
 (deftest drag-is-one-transaction
@@ -53,3 +54,26 @@
     (is (< (abs (- 310 (+ x (/ 900 (* 2 zoom))))) 1e-8))
     (is (< (abs (- 520 (+ y (/ 740 (* 2 zoom))))) 1e-8)))
   (is (pos? (:zoom (e/fitted-view [0 0 0 0] [30 30])))))
+
+(deftest reusable-template-placement
+  (let [style (assoc m/reference-style :bond-length 20 :color "#21773F")
+        template (templates/find-template :oxane-chair style)
+        fragment (:fragment template)
+        base (assoc m/blank :style style)
+        active (-> (e/create base) (e/arm-template template))
+        ghost (e/pointer-move active [70 75] {})
+        dragged (-> ghost (e/pointer-down [70 75] {}) (e/pointer-move [70 90] {}))
+        placed (e/pointer-up dragged [70 90] {})
+        [expected selection] (templates/place base fragment [70 75] -90)]
+    (is (< (abs (- 20 (m/median-bond-length fragment))) 1e-9))
+    (is (= "#21773F" (get-in fragment [:style :color])))
+    (is (= 3 (count (filter #(= :bold (:display %)) (vals (:bonds fragment))))))
+    (is (= base (e/document ghost) (e/document (e/cancel dragged))))
+    (is (= [70 75] (:template-point ghost)))
+    (is (empty? (get-in dragged [:history :past])))
+    (is (= expected (e/document dragged) (e/document placed)))
+    (is (= selection (:selection placed)))
+    (is (= :select (:tool placed)))
+    (is (= 1 (count (get-in placed [:history :past]))))
+    (is (= base (e/document (e/undo placed))))
+    (is (= expected (e/document (e/redo (e/undo placed)))))))

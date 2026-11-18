@@ -28,6 +28,7 @@ New documents follow the supplied reference's style (14.3984pt bonds and 10pt He
 | `add-bond` | `ends:[atom,atom]`, optional `id` alias and `properties` |
 | `chain` | `bonds` (1–128), exactly one of `at:[x,y]` or `atom` numeric/alias; optional `angle` (default 0), `flip` boolean, `id` alias for the last atom; selects the chain |
 | `ring` | exactly one of `at:[x,y]`, `atom`, or `bond` numeric/alias; optional `size` (3–12, default 6), `alternating` boolean, `angle` for a free/atom-anchored ring, `side:left|right` for bond fusion, `atoms`/`bonds` alias arrays; selects the ring |
+| `template` | `name` of `cyclohexane-chair`, `oxane-chair` or `norbornane`, `at:[x,y]`, optional `angle` and `atoms` or `bonds` alias arrays |
 | `set-atom` | `id` numeric/alias, `properties` |
 | `set-bond` | `id` numeric/alias, `properties` |
 | `expand` | optional `items`; expands selected condensed groups while preserving their attachment atom IDs |
@@ -69,6 +70,8 @@ The arrow types are `normal`, `both`, `equilibrium`, `fishhook`, `wavy`, and `no
 Reflection keeps text readable, swaps outward label alignment, and reverses wedge/hash depth so absolute stereochemistry is retained. Select complete connected structures for reflection. Alignment/distribution treat each connected selected fragment as a unit, and each caption/arrow as another unit; they do not flatten molecular bond geometry. Duplication uses the same source-preserving insertion path as normal copy/paste, retaining chemical subgraphs and format metadata.
 
 Style properties: `bond-length`, `line-width`, `bold-width`, `bond-spacing` (fraction of each bond's actual length), `bond-spacing-abs` (points, taking precedence over relative spacing), `margin`, `hash-spacing`, `font`, `font-size`, `color` (`#RRGGBB`). Dimensions must be positive except a zero margin is allowed. Null clears an absolute-spacing override. Selected-node/caption styling updates imported runs as well as their entity styles. Document styling changes defaults; imported per-object/per-run overrides still apply. Absolute-spacing fields survive native ChemDraw's saved data, but its tested CDXML import renders different gaps; the exporter warns. Prefer relative spacing for that workflow until resolved, and use SVG to retain exact artwork. Inspect the actual render when changing fonts or sizes.
+
+A template is placed at its drawing centre, adopts the current bond length and stroke widths, and selects the new molecule. Alias arrays follow the template’s atom and bond order. Browser-saved selections can also be exported as editable SVG and supplied to `insert`.
 
 Use `aromatic` with `mode` set to `"circle"` to show delocalised rings within the selected connected molecules. SVG and EMF retain the artwork. CDX and CDXML export the underlying bond lines and report the display difference. SMILES retains the molecular identity.
 

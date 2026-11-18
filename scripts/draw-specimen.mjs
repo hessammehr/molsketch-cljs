@@ -89,7 +89,7 @@ const commands = [
   figure(['kanamycin'], ['kanamycin-name']),
 
   section('Bonds, labels and delocalisation', 293),
-  structure(lactaldehyde, 48, 337, aliases(5, 'lactaldehyde')), colour(vermilion),
+  structure(lactaldehyde, 48, 337, aliases(5, 'lactaldehyde')), rotate(-60, 48, 337), colour(vermilion),
   ...bocGlycine(176, 332),
   structure(benzene, 279, 337, aliases(6, 'benzene-bonds')), colour(carbon),
   structure(benzene, 341, 337, aliases(6, 'benzene-circle')), colour(teal), aromatic(),
