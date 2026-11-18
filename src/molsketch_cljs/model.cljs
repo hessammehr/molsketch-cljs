@@ -406,7 +406,13 @@
       (assoc-in document [:bonds (next-id document)] bond))))
 
 (defn edit-bond [document id properties]
-  (let [bond (merge (get-in document [:bonds id]) properties)]
+  (let [before (get-in document [:bonds id])
+        bond (merge before properties)
+        stereo-keys [:order :display]
+        bond (cond-> bond
+               (not= (select-keys before stereo-keys) (select-keys bond stereo-keys)) (dissoc :mol-stereo)
+               (and (contains? properties :double-side) (nil? (:double-side properties))) (dissoc :double-side)
+               (and (contains? properties :display2) (nil? (:display2 properties))) (dissoc :display2))]
     (when (and (:abbreviation-ports bond) (not (plain-single-bond? bond)))
       (throw (ex-info "Expand the abbreviation to change this attachment bond type" {:bond id})))
     (assoc-in document [:bonds id] bond)))

@@ -25,6 +25,7 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [x] Edit multiline captions and reaction conditions in place with a live preview, range formatting, alignment, and one-step Undo. Preserve styled text and reaction links through browser SVG copy and molsketch readback of CDX and CDXML.
 - [ ] Rich atom-label editing, charge/isotope/radical controls, abbreviations with chemically valid expansion.
 - [x] Atom/label inspector with preview, cancellation and one-step undo; compact formula input, charge/radical shortcuts, isotope and explicit-H settings, carbon labels and label placement.
+- [x] Bond inspector with numbered endpoints and live previews of bond order, wedge direction and independent double-bond strokes. Verify the reversed wedge and hashed wedge through browser Copy SMILES. Clearing an imported wedge also clears its old MOL stereo code.
 - [x] Preserve imported font styling through atom edits; replace old nickname subgraphs when changing their chemical identity; retain unsupported stereo diagnostics independently of atom/query diagnostics.
 - [x] Encode explicit H counts, including H0, through MOL V2000/V3000 and check their chemical identities, including aromatic NH.
 - [x] Create and expand common one-ended abbreviations in the editor and agent. SMILES expands the group during conversion. CDX/CDXML retain hidden graphs, including supported native one-ended groups. Verified actual ChemDraw expansion of the exported Boc and Ph in CDXML and preserved a render case for both condensed and explicit drawings.

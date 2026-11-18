@@ -29,7 +29,7 @@
      :y (- (/ (+ top bottom) 2) (/ height (* 2 zoom)))}))
 
 (defn document [state]
-  (or (get-in state [:atom-edit :preview]) (get-in state [:equilibrium-edit :preview])
+  (or (get-in state [:atom-edit :preview]) (get-in state [:equilibrium-edit :preview]) (get-in state [:bond-edit :preview])
       (get-in state [:text-edit :preview])
       (get-in state [:gesture :preview]) (get-in state [:nudge :preview]) (get-in state [:history :present])))
 
@@ -37,7 +37,8 @@
   (let [document (if (identical? (:bonds document) (get-in state [:history :present :bonds])) document
                     (-> document m/synchronize-groups m/reconcile-schemes))
         items (m/all-items document)]
-    (-> state (update :history h/commit document) (dissoc :gesture :nudge :atom-edit :equilibrium-edit :stereo-edit :text-edit :reaction-edit :import-request :bridge)
+    (-> state (update :history h/commit document)
+        (dissoc :gesture :nudge :atom-edit :bond-edit :equilibrium-edit :stereo-edit :text-edit :reaction-edit :import-request :bridge)
         (update :selection #(m/expand-selection document (set/intersection % items)))
         (update :hover #(when (items %) %)))))
 
@@ -48,14 +49,14 @@
     (catch :default error (assoc state :message (.-message error)))))
 
 (defn cancel [state]
-  (cond-> (dissoc state :gesture :nudge :atom-edit :equilibrium-edit :stereo-edit :text-edit :template-preview :import-request :bridge)
+  (cond-> (dissoc state :gesture :nudge :atom-edit :bond-edit :equilibrium-edit :stereo-edit :text-edit :template-preview :import-request :bridge)
     (:import-request state) (assoc :message "Import cancelled")
     (:nudge state) (assoc :message "Move cancelled")
     (#{:duplicate :chain :ring :template} (get-in state [:gesture :mode])) (assoc :selection (get-in state [:gesture :before-selection]))))
 
 (defn nudge-ready? [state]
   (and (seq (:selection state)) (#{:select :lasso} (:tool state))
-       (not-any? state [:gesture :atom-edit :equilibrium-edit :stereo-edit :reaction-edit :template-panel
+       (not-any? state [:gesture :atom-edit :bond-edit :equilibrium-edit :stereo-edit :reaction-edit :template-panel
                         :condense-edit :text-edit :structure-input :import-request])))
 
 (defn finish-nudge [state]
@@ -836,6 +837,41 @@
                               (if (= kind :bonds) (m/edit-bond doc id properties) doc))
                             doc (active-selection state)))
       (catch :default error (assoc state :message (.-message error))))))
+
+(defn selected-bond [state]
+  (let [ids (keep (fn [[kind id]] (when (= :bonds kind) id)) (active-selection state))]
+    (when (= 1 (count ids)) (first ids))))
+
+(def multiple-bond-displays #{:solid :dash :bold})
+
+(defn begin-bond-edit [state id]
+  (let [state (cancel state)
+        base (document state)
+        bond (get-in base [:bonds id])
+        fields (merge {:order 1 :display :solid :display2 nil :double-side nil}
+                      (select-keys bond [:order :display :display2 :double-side]))]
+    (assoc state :bond-edit {:id id :base base :initial fields :fields fields})))
+
+(defn preview-bond [state field value]
+  (let [{:keys [id base initial fields]} (:bond-edit state)
+        fields (cond-> (assoc fields field value)
+                 (and (= field :order) (not= value 1) (not (multiple-bond-displays (:display fields))))
+                 (assoc :display :solid))
+        properties (into {} (remove (fn [[key value]] (= value (initial key)))) fields)]
+    (try
+      (assoc state :bond-edit {:id id :base base :initial initial :fields fields
+                               :preview (m/edit-bond base id properties)})
+      (catch :default error
+        (assoc state :bond-edit {:id id :base base :initial initial :fields fields :error (.-message error)})))))
+
+(defn apply-bond-edit [state]
+  (let [{:keys [id base preview error]} (:bond-edit state)]
+    (cond
+      (not= base (get-in state [:history :present])) (assoc (cancel state) :message "The drawing changed. Select the bond again.")
+      error state
+      (nil? preview) (cancel state)
+      :else (-> state (commit preview)
+                (assoc :selection (m/expand-selection preview #{[:bonds id]}) :hover nil :message "Bond updated")))))
 
 (defn sprout-bond [state id]
   (try

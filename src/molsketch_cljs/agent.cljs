@@ -129,7 +129,8 @@
 (defn bond-properties [value]
   (known-keys! value [:order :display :display2 :double-side :z-order :style])
   (when (contains? value :order) (require! (#{1 1.5 2 3} (:order value)) "Bond order must be 1, 1.5, 2, or 3"))
-  (when (contains? value :double-side) (require! (#{-1 0 1} (:double-side value)) "double-side must be -1, 0, or 1"))
+  (when (contains? value :double-side)
+    (require! (contains? #{nil -1 0 1} (:double-side value)) "double-side must be -1, 0, 1, or null"))
   (when-let [layer (:z-order value)]
     (require! (and (js/Number.isInteger layer) (<= -32768 layer 32767)) "Bond drawing order must be a signed 16-bit integer"))
   (cond-> value
@@ -430,7 +431,7 @@
       (.then #(update % :document m/retain-warnings))))
 
 (defn apply-result [state base result]
-  (require! (not-any? state [:gesture :atom-edit :equilibrium-edit :stereo-edit :text-edit]) "Finish or cancel the current edit before applying commands")
+  (require! (not-any? state [:gesture :atom-edit :bond-edit :equilibrium-edit :stereo-edit :text-edit]) "Finish or cancel the current edit before applying commands")
   (require! (= base (revision (editor/document state) (:selection state)))
             "The drawing or selection changed after preview. Read a fresh snapshot and revise the plan.")
   (-> state (editor/commit (:document result)) (assoc :selection (:selection result) :hover nil)))

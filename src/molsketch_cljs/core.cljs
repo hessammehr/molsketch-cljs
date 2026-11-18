@@ -293,7 +293,7 @@
 (defn key-down! [event]
   (update-gesture-modifiers! event)
   (when-not (or (editing-text? event) (:template-panel @app-state) (:condense-edit @app-state)
-                (:equilibrium-edit @app-state) (:stereo-edit @app-state) (:text-edit @app-state))
+                (:bond-edit @app-state) (:equilibrium-edit @app-state) (:stereo-edit @app-state) (:text-edit @app-state))
     (let [key (.-key event) lower (str/lower-case key) command (or (.-metaKey event) (.-ctrlKey event))
           direction (nudge-directions key)
           nudge? (and direction (not command) (not (.-altKey event)) (canvas-key? event)
@@ -302,6 +302,7 @@
               (swap! app-state editor/finish-nudge))
           state @app-state selection (editor/active-selection state)
           caption-id (when (= key "Enter") (editor/selected-caption state))
+          bond-id (when (= key "Enter") (editor/selected-bond state))
           handled?
           (cond
             (:reaction-edit state) (reaction-key event state key lower command)
@@ -338,6 +339,7 @@
             (and (= key "Enter") (editor/selected-equilibrium state))
             (do (swap! app-state editor/begin-equilibrium-edit) true)
             caption-id (do (swap! app-state editor/begin-caption nil caption-id) true)
+            bond-id (do (swap! app-state editor/begin-bond-edit bond-id) true)
             (= key "Enter") (do (edit-atom!) true)
             (and (= lower "s") (.-shiftKey event)) (do (swap! app-state editor/begin-stereo-edit) true)
             (and (= lower "e") (.-shiftKey event)) (do (swap! app-state editor/begin-condensation) true)
@@ -370,8 +372,8 @@
             (= key "0") (do (when (= :nodes (ffirst selection))
                                (swap! app-state editor/sprout-bond (second (first selection)))) true)
             (#{"1" "2" "3"} key) (do (swap! app-state editor/set-bond {:order (js/parseInt key) :display :solid}) true)
-            (= lower "w") (do (swap! app-state editor/set-bond {:display :wedge :order 1}) true)
-            (= lower "h") (do (swap! app-state editor/set-bond {:display :hash :order 1}) true)
+            (= lower "w") (do (swap! app-state editor/set-bond {:display (if (.-shiftKey event) :wedge-end :wedge) :order 1}) true)
+            (= lower "h") (do (swap! app-state editor/set-bond {:display (if (.-shiftKey event) :hash-end :hash) :order 1}) true)
             (#{"4" "5" "6" "7" "8"} key)
             (do (if (#{:nodes :bonds} (first (:hover state)))
                   (swap! app-state editor/graft-ring (js/parseInt key) (.-shiftKey event) (.-altKey event))
@@ -394,6 +396,19 @@
                                                      :class (if (even? id) "scale-nwse" "scale-nesw")
                                                      :fill "white" :data-transform-handle id}
                       [:title "Drag to resize · Alt from centre · Shift for 10% steps"]]))]))
+
+(defn bond-end-labels [document id zoom]
+  (let [[a b] (map #(get-in document [:nodes % :pos]) (m/ends (get-in document [:bonds id])))
+        [dx dy] (v/displacement a b)
+        offset (v/normalize [dy (- dx)] (/ 12 zoom))]
+    [:g {:pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.5 zoom)}
+     (for [[i position] (map-indexed vector [a b])
+           :let [[x y] (v/translate position offset)]]
+       ^{:key i}
+       [:g {:data-bond-end (inc i)}
+        [:circle {:cx x :cy y :r (/ 7 zoom) :fill "white"}]
+        [:text {:x x :y (+ y (/ 3.4 zoom)) :font-size (/ 10 zoom) :text-anchor "middle"
+                :fill "#345e5c" :stroke "none"} (inc i)]])]))
 
 (defn overlay [document state]
   (let [selected (or (get-in state [:gesture :selection-preview]) (:selection state))
@@ -582,6 +597,52 @@
       [:button {:type "button" :on-click #(finish-caption! false)} "Cancel"]
       [:button {:type "submit" :disabled (str/blank? value)} (if existing? "Apply" "Place")]]]))
 
+(def bond-display-options
+  [[:solid "Solid"] [:bold "Bold"] [:dash "Dashed"]
+   [:wedge "Wedge from 1"] [:wedge-end "Wedge from 2"] [:hash "Hashed wedge from 1"] [:hash-end "Hashed wedge from 2"]
+   [:wavy "Wavy"] [:hollow "Hollow wedge from 1"]])
+
+(defn bond-choice [field label value options]
+  [:label [:span label]
+   [:select {:value (str value) :auto-focus (= field :order)
+             :on-change #(let [choice (.-value (.-target %))]
+                           (swap! app-state editor/preview-bond field
+                                  (ffirst (filter (fn [[key]] (= choice (str key))) options))))}
+    (for [[key text] options] ^{:key (str key)} [:option {:value (str key)} text])]])
+
+(defn finish-bond! [apply?]
+  (if apply? (swap! app-state editor/apply-bond-edit) (swap! app-state dissoc :bond-edit))
+  (when-not (:bond-edit @app-state) (some-> @svg-element .focus)))
+
+(defn bond-editor [{:keys [id base fields error]}]
+  (let [{:keys [order display display2 double-side]} fields
+        {:keys [x zoom]} (:view @app-state)
+        [a b] (map #(get-in base [:nodes % :pos]) (m/ends (get-in base [:bonds id])))
+        left? (< (/ (+ (first a) (first b)) 2) (+ x (/ (first (:size @app-state)) (* 2 zoom))))
+        displays (if (= 1 order) bond-display-options
+                   (filter (fn [[type]] (or (= display type) (editor/multiple-bond-displays type))) bond-display-options))]
+    [:form.atom-editor.bond-editor
+     {:role "dialog" :aria-label "Edit bond" :style (when left? {:left "auto" :right 16})
+      :on-submit #(do (.preventDefault %) (finish-bond! true))
+      :on-key-down #(case (.-key %)
+                      "Escape" (do (.preventDefault %) (.stopPropagation %) (finish-bond! false))
+                      "Enter" (when (= "SELECT" (.-tagName (.-target %)))
+                                (.preventDefault %) (.stopPropagation %) (finish-bond! true))
+                      nil)}
+     [:div.atom-editor-heading [:strong "Edit bond"] [:span "Enter to apply · Esc to cancel"]]
+     [:div.atom-properties
+      [bond-choice :order "Order" order [[1 "Single"] [1.5 "Aromatic (1.5)"] [2 "Double"] [3 "Triple"]]]
+      [bond-choice :display "Stroke" display displays]
+      (when (#{1.5 2} order)
+        [bond-choice :double-side "Second stroke position" double-side
+         [[nil "Automatic"] [-1 "Left of 1 → 2"] [0 "Centred"] [1 "Right of 1 → 2"]]])
+      (when (= 2 order)
+        [bond-choice :display2 "Second stroke" display2 [[nil "Inherit"] [:solid "Solid"] [:dash "Dashed"]]])]
+     (when error [:p.atom-error {:role "alert"} error])
+     [:div.atom-actions
+      [:button {:type "button" :on-click #(finish-bond! false)} "Cancel"]
+      [:button {:type "submit" :disabled (boolean error)} "Apply"]]]))
+
 (defn finish-equilibrium! [apply?]
   (if apply? (swap! app-state editor/apply-equilibrium) (swap! app-state dissoc :equilibrium-edit))
   (when-not (:equilibrium-edit @app-state) (some-> @svg-element .focus)))
@@ -694,6 +755,9 @@
                    :disabled (or (:gesture state) (not (get-in state [:bridge :result :document])))}
           "Place bridge"]])
       [:button {:on-click edit-atom! :title "Edit atom or label (Enter)"} "Atom…"]
+      (when-let [id (editor/selected-bond (assoc state :hover nil))]
+        [:button {:on-click #(swap! app-state editor/begin-bond-edit id)
+                  :title "Edit the selected bond (Enter)"} "Bond…"])
       (when (and (seq (:selection state)) (seq (editor/stereo-selection state)))
         [:button {:on-click #(swap! app-state editor/begin-stereo-edit) :title "Edit stereo groups (Shift-S)"} "Stereo…"])
       (when (editor/selected-equilibrium state)
@@ -744,7 +808,8 @@
                     :class (cond (= :transform (get-in state [:gesture :mode])) "transforming"
                                  (:reaction-edit state) "reaction-pick"
                                  (= :lasso (:tool state)) "lasso")
-                    :style (when (or (:atom-edit state) (:equilibrium-edit state) (:text-edit state)) {:pointer-events "none"})
+                    :style (when (or (:atom-edit state) (:bond-edit state) (:equilibrium-edit state) (:text-edit state))
+                             {:pointer-events "none"})
                     :tab-index 0 :viewBox (str x " " y " " (/ width zoom) " " (/ height zoom))
                     :on-context-menu #(.preventDefault %)
                     :on-pointer-down #(do (.preventDefault %) (.focus (.-currentTarget %))
@@ -790,10 +855,12 @@
                   positioned (if import-source templates/positioned-import templates/positioned)]
               [:g {:opacity 0.45 :pointer-events "none"}
                (drawing/structure (positioned fragment (:template-point state) angle))]))
-          (if-let [draft (:reaction-edit state)]
-            [reaction-panel/overlay document draft zoom]
-            [overlay document (cond-> state (:target preview) (assoc :hover (:target preview)))])])]
+          (cond
+            (:reaction-edit state) [reaction-panel/overlay document (:reaction-edit state) zoom]
+            (:bond-edit state) [bond-end-labels document (get-in state [:bond-edit :id]) zoom]
+            :else [overlay document (cond-> state (:target preview) (assoc :hover (:target preview)))])])]
       (when (:atom-edit state) [atom-editor])
+      (when-let [edit (:bond-edit state)] [bond-editor edit])
       (when-let [edit (:equilibrium-edit state)] [equilibrium-editor edit])
       (when (:agent-edit state) [agent-panel/panel app-state])
       (when-let [edit (:text-edit state)] [caption-editor edit])
