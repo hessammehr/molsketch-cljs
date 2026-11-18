@@ -2,7 +2,6 @@
   (:require [clojure.string :as str]
             [molsketch-cljs.aromatic :as aromatic]
             [molsketch-cljs.arrows :as arrows]
-            [molsketch-cljs.curves :as curves]
             [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.groups :as groups]
             [molsketch-cljs.model :as m]
@@ -428,32 +427,43 @@
                                         (positions item))) items)))]
       (map second (shapes-for (groups/roots groups (keys positions)))))))
 
-(defn delocalized-shape [document {:keys [boundary seams bonds fused? circle-style]}]
-  (let [points (mapv #(get-in document [:nodes % :pos]) boundary)
-        boxes (keep (fn [id] (let [{:keys [runs box]} (label-layout document id)] (when (seq runs) box))) boundary)
+(defn aromatic-faces [document {:keys [boundary seams fused?]}]
+  (if fused?
+    (let [outer (set (aromatic/edges boundary))
+          joins (into #{} (comp (map :nodes) (filter #(every? seams %))) (vals (:bonds document)))]
+      (aromatic/enclosed-faces (into outer joins) #(get-in document [:nodes % :pos])))
+    [boundary]))
+
+(defn delocalized-shape [document {:keys [boundary bonds fused? circle-style] :as system}]
+  (let [faces (aromatic-faces document system)
+        boxes (keep (fn [id] (let [{:keys [runs box]} (label-layout document id)] (when (seq runs) box)))
+                    (into #{} cat faces))
         styles (map #(style document (get-in document [:bonds %])) (sort bonds))
         widths (map :line-width styles)
         width (or (:line-width circle-style) (apply max widths))
         colors (set (map :color styles))
         s (style document {})
-        edge-length (aromatic/mean-edge-length points)
-        inset (max (* 2 width) (or (:bond-spacing-abs s)
-                                   (* (:bond-spacing s) edge-length)))
         gap (+ (:margin s) (/ width 2))
         attrs {:stroke (or (:color circle-style) (if (= 1 (count colors)) (first colors) (:color s))) :stroke-width width
-               :fill "none" :stroke-linecap "round" :data-delocalized (first boundary)}]
-    (if fused?
-      (let [outer-edges (set (aromatic/edges boundary))
-            fusion-bonds (for [bond (vals (:bonds document)) :let [ends (:nodes bond)]
-                               :when (and (every? seams ends) (not (outer-edges ends)))]
-                           (mapv #(get-in document [:nodes % :pos]) (m/ends bond)))]
-        (when-let [paths (aromatic/contour points fusion-bonds (* 1.32 inset) (* 2.25 width) gap boxes)]
-          [:g (select-keys attrs [:data-delocalized])
-           (map-indexed (fn [i path]
-                          (with-meta [:path (assoc (dissoc attrs :data-delocalized) :d (curves/data path))] {:key i})) paths)]))
-      (when-let [{[x y] :center radius :radius} (aromatic/circle points (* 1.6 inset) gap boxes
-                                                                     (some-> (:radius-ratio circle-style) (* edge-length)))]
-        [:circle (assoc attrs :cx x :cy y :r radius)]))))
+               :fill "none" :stroke-linecap "round"}
+        marker {:data-delocalized (first boundary)}
+        circles (mapv (fn [index face]
+                        (let [points (mapv #(get-in document [:nodes % :pos]) face)
+                              edge-length (aromatic/mean-edge-length points)
+                              inset (max (* 2 width) (or (:bond-spacing-abs s) (* (:bond-spacing s) edge-length)))
+                              preferred (some-> (:radius-ratio circle-style) (* edge-length))
+                              proportion (case (count face)
+                                           5 (if fused? 0.39 0.52)
+                                           6 0.39
+                                           (if fused? 0.36 0.48))]
+                          (when-let [{[x y] :center radius :radius} (aromatic/circle points (* 1.6 inset) gap boxes preferred proportion)]
+                            (with-meta [:circle (assoc attrs :cx x :cy y :r radius)] {:key index}))))
+                      (range) faces)]
+    ;; Keep the bonds readable if any face is too crowded for its circle.
+    (when (and (<= (if fused? 2 1) (count circles)) (every? some? circles))
+      (if fused?
+        [:g marker circles]
+        [:circle (merge (second (first circles)) marker)]))))
 
 (defn bond-primitives [[_ _ children]]
   (if (keyword? (first children)) [children] children))

@@ -47,19 +47,23 @@ const figure = (atoms, objects) => ({
   items: [...atoms.map(id => ['nodes', id]), ...objects.map(id => ['objects', id])],
 });
 
+const halfBond = 7.19921875;
+const advance = Math.sqrt(3) * halfBond;
+const zigzag = (x, y, length) =>
+  Array.from({length}, (_, i) => [x + (i - 1) * advance, y - (i % 2 ? 0 : halfBond)]);
+
 function drawLactaldehyde(x, y) {
-  const halfBond = 7.19921875;
-  const dx = Math.sqrt(3) * halfBond;
+  const [methyl, alpha, formyl] = zigzag(x, y, 3);
   const style = {color: vermilion};
   const colouredBond = (a, b, properties = {}) => ({
     op: 'add-bond', ends: [a, b], properties: {...properties, style},
   });
   return [
-    atom('lactaldehyde', x, y, {style}),
-    atom('lactaldehyde-methyl', x - dx, y - halfBond, {style}),
+    atom('lactaldehyde', ...alpha, {style}),
+    atom('lactaldehyde-methyl', ...methyl, {style}),
     atom('lactaldehyde-hydroxyl', x, y + 2 * halfBond, {elem: 'O', style}),
-    atom('formyl', x + dx, y - halfBond, {style}),
-    atom('formyl-oxygen', x + dx, y - 3 * halfBond, {elem: 'O', style}),
+    atom('formyl', ...formyl, {style}),
+    atom('formyl-oxygen', formyl[0], y - 3 * halfBond, {elem: 'O', style}),
     colouredBond('lactaldehyde-methyl', 'lactaldehyde'),
     colouredBond('lactaldehyde', 'formyl'),
     colouredBond('formyl', 'formyl-oxygen', {order: 2}),
@@ -68,15 +72,16 @@ function drawLactaldehyde(x, y) {
 }
 
 function bocGlycine(x, y) {
+  const [boc, nitrogen, alpha, acid, hydroxyl] = zigzag(x, y, 5);
   return [
-    atom('boc', x - 34.4, y - 7.2, {label: 'Boc'}),
-    atom('amide', x - 15.4, y, {elem: 'N'}),
-    atom('glycine', x - 2.93, y - 7.2),
-    atom('acid', x + 9.54, y),
-    atom('carbonyl', x + 9.54, y + 14.4, {elem: 'O'}),
-    atom('hydroxyl', x + 22.01, y - 7.2, {elem: 'O'}),
-    bond('boc', 'amide'), bond('amide', 'glycine'), bond('glycine', 'acid'),
-    bond('acid', 'carbonyl', 2), bond('acid', 'hydroxyl'),
+    atom('boc', ...boc, {label: 'Boc'}),
+    atom('amide', ...nitrogen, {elem: 'N'}),
+    atom('glycine', ...alpha),
+    atom('acid', ...acid),
+    atom('carbonyl', acid[0], y + 2 * halfBond, {elem: 'O'}),
+    atom('hydroxyl', ...hydroxyl, {elem: 'O'}),
+    bond('amide', 'glycine'), bond('glycine', 'acid'),
+    bond('acid', 'carbonyl', 2), bond('acid', 'hydroxyl'), bond('amide', 'boc'),
   ];
 }
 
@@ -110,7 +115,7 @@ const commands = [
 
   section('Bonds, labels and delocalisation', 293),
   ...drawLactaldehyde(42, 337),
-  ...bocGlycine(176, 332),
+  ...bocGlycine(160.6, 332),
   structure(benzene, 279, 337, aliases(6, 'benzene-bonds')), colour(carbon),
   structure(benzene, 341, 337, aliases(6, 'benzene-circle')), colour(teal), aromatic(),
   structure(azulene, 445, 337, aliases(10, 'azulene')), colour(leaf), aromatic(),
