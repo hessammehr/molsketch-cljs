@@ -1,0 +1,165 @@
+(ns molsketch-cljs.atoms-test
+  (:require [cljs.test :refer-macros [deftest is async]]
+            [molsketch-cljs.atoms :as atoms]
+            [molsketch-cljs.chemistry :as chemistry]
+            [molsketch-cljs.construction :as construction]
+            [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.editor :as editor]
+            [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.cdxml :as cdxml]
+            [molsketch-cljs.formats.chemdraw :as chemdraw]
+            [molsketch-cljs.formats.molfile :as molfile]
+            [molsketch-cljs.model :as m]
+            [molsketch-cljs.typography :as typography]
+            [molsketch-cljs.model-test :refer [ethanol]]
+            ["fs" :as fs]))
+
+(defn text-of [document id] (apply str (map :text (drawing/atom-runs document id))))
+
+(deftest atom-definitions
+  (doseq [[text expected] [["Cl" {:elem :Cl}] ["Br" {:elem :Br}] ["Og" {:elem :Og}]
+                           ["NH2" {:elem :N :hydrogen-count 2}]
+                           ["[15NH3+]" {:elem :N :isotope 15 :hydrogen-count 3 :charge 1}]
+                           ["Fe+3" {:elem :Fe :charge 3}] ["Fe3+" {:elem :Fe :charge 3}]
+                           ["O−" {:elem :O :charge -1}] ["D" {:elem :H :isotope 2}]
+                           ["CH3•" {:elem :C :hydrogen-count 3 :radical 2}]
+                           ["CH2:" {:elem :C :hydrogen-count 2 :radical 1}]
+                           ["Boc" {:elem :C :label "Boc"}] ["R1" {:elem :C :label "R1"}]]]
+    (is (= expected (atoms/parse-label text))))
+  (doseq [text ["" "\n" "0C" "C2+3" "NH99"]]
+    (is (thrown? js/Error (atoms/parse-label text))))
+  (is (= 118 (count atoms/element-set)))
+  (is (= 118 (atoms/atomic-numbers :Og))))
+
+(deftest property-preview-history-and-cancellation
+  (let [start (assoc (editor/create ethanol) :selection #{[:nodes 3]})
+        editing (-> start (editor/begin-atom-edit [0 0])
+                    (editor/change-atom-field :label "15NH3+")
+                    (editor/change-atom-field :charge "2")
+                    (editor/change-atom-field :charge "1"))
+        applied (editor/apply-atom-edit editing)]
+    (is (= "15NH3+" (text-of (editor/document editing) 3)))
+    (is (= 15 (get-in (editor/document editing) [:nodes 3 :isotope])))
+    (is (empty? (get-in editing [:history :past])))
+    (is (= ethanol (editor/document (editor/cancel editing))))
+    (is (= 1 (count (get-in applied [:history :past]))))
+    (is (= ethanol (editor/document (editor/undo applied))))
+    (is (= (editor/document applied) (editor/document (editor/redo (editor/undo applied))))))
+  (let [start (editor/create m/blank)
+        editing (editor/begin-atom-edit start [50 60])
+        invalid (editor/change-atom-field editing :isotope "bad")
+        placed (editor/apply-atom-edit editing)]
+    (is (= [50 60] (get-in (editor/document editing) [:nodes 1 :pos])))
+    (is (:error (:atom-edit invalid)))
+    (is (= invalid (editor/apply-atom-edit invalid)))
+    (is (= m/blank (editor/document (editor/cancel editing))))
+    (is (= 1 (count (:nodes (editor/document placed))))))
+  (let [unchanged (-> (editor/create ethanol) (assoc :selection #{[:nodes 3]})
+                      (editor/begin-atom-edit [0 0]) editor/apply-atom-edit)]
+    (is (empty? (get-in unchanged [:history :past])))))
+
+(deftest imported-label-editing-clears-derived-data
+  (let [document (cdxml/read "<CDXML><page id='10'><fragment id='11'><n id='1' p='20 20' Element='7' NumHydrogens='2'><t id='12' p='24 24' BoundingBox='24 16 40 26'><s face='97' size='12'>NH2</s></t></n></fragment></page></CDXML>")
+        state (-> (editor/create document) (assoc :selection #{[:nodes 1]}) (editor/adjust-charge 1))
+        edited (editor/document state)
+        node (get-in edited [:nodes 1])]
+    (is (= "NH2+" (text-of edited 1)))
+    (is (nil? (:label-pos node)))
+    (is (= 1 (:label-face node)))
+    (is (= 12 (get-in node [:style :font-size])))
+    (is (= 1 (get-in (-> edited cdxml/write cdxml/read) [:nodes 1 :charge])))))
+
+(deftest label-display-settings-and-chemical-roundtrips
+  (let [state (-> (editor/create ethanol) (assoc :selection #{[:nodes 1]})
+                  (editor/begin-atom-edit [0 0])
+                  (editor/change-atom-field :visibility "show") editor/apply-atom-edit)
+        document (editor/document state)
+        hidden (assoc-in document [:nodes 1 :hide-hydrogens?] true)]
+    (is (= "CH3" (text-of document 1)))
+    (is (= "C" (text-of hidden 1)))
+    (doseq [restored [(-> hidden cdxml/write cdxml/read) (-> hidden chemdraw/write cdx/write cdx/read chemdraw/read)]]
+      (is (= :show (get-in restored [:nodes 1 :label-visibility])))
+      (is (get-in restored [:nodes 1 :hide-hydrogens?])))
+    (let [automatic (-> (editor/create (cdxml/read (cdxml/write hidden))) (assoc :selection #{[:nodes 1]})
+                        (editor/begin-atom-edit [0 0])
+                        (editor/change-atom-field :visibility "auto")
+                        (editor/change-atom-field :show-hydrogens true) editor/apply-atom-edit editor/document
+                        cdxml/write cdxml/read)]
+      (is (nil? (get-in automatic [:nodes 1 :label-visibility])))
+      (is (not (get-in automatic [:nodes 1 :hide-hydrogens?])))))
+  (let [node (atoms/update-node {:pos [0 0] :elem :C :label "R"} {:charge 1})]
+    (is (= "R+" (text-of (assoc m/blank :nodes {1 node}) 1)))))
+
+(deftest explicit-hydrogens-have-the-same-chemical-identity
+  (async done
+    (let [cases [[{:elem :N :charge 1 :hydrogen-count 4} "[NH4+]"]
+                 [{:elem :O :charge -1 :hydrogen-count 1} "[OH-]"]
+                 [{:elem :C :isotope 13 :hydrogen-count 3 :radical 2} "[13CH3]"]
+                 [{:elem :C :hydrogen-count 0} "[C]"]]]
+      (-> (reduce (fn [promise [node smiles]]
+                    (.then promise (fn [_]
+                                     (let [document (assoc m/blank :nodes {1 (assoc node :pos [0 0])})]
+                                       (-> (js/Promise.all (clj->js [(chemistry/write-smiles document)
+                                                                   (chemistry/with-molecule (molfile/write-v3000 document) chemistry/smiles-of)
+                                                                   (chemistry/canonical-smiles smiles)]))
+                                           (.then #(is (= (aget % 0) (aget % 1) (aget % 2)))))))))
+                  (js/Promise.resolve nil) cases)
+          (.then (fn [_] (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest charge-and-radical-shortcuts-update-all-selected-atoms
+  (let [start (assoc (editor/create ethanol) :selection #{[:nodes 1] [:nodes 3]})
+        charged (editor/adjust-charge start -1)
+        radical (editor/cycle-radical start)]
+    (is (= [-1 -1] (mapv #(get-in (editor/document charged) [:nodes % :charge]) [1 3])))
+    (is (= 1 (count (get-in charged [:history :past]))))
+    (is (= [2 2] (mapv #(get-in (editor/document radical) [:nodes % :radical]) [1 3])))
+    (is (= ethanol (editor/document (editor/undo charged))))))
+
+(deftest replacing-an-imported-nickname-clears-its-old-graph
+  (let [document (cdxml/read "<CDXML><page id='10'><fragment id='11'><n id='1' p='20 20' NodeType='Nickname'><t id='12'><s>Ph</s></t><fragment id='21'><n id='22' p='20 20'/></fragment></n></fragment></page></CDXML>")
+        edited (-> (editor/create document) (assoc :selection #{[:nodes 1]}) (editor/set-element :N) editor/document)
+        tree (chemdraw/write edited)
+        all (tree-seq #(seq (:children %)) :children tree)]
+    (is (empty? (:warnings edited)))
+    (is (= "NH3" (text-of edited 1)))
+    (is (not-any? #(= 22 (:id %)) all))
+    (is (nil? (chemdraw/prop (first (filter #(= 1 (:id %)) all)) 0x400)))
+    (is (= 1 (count (:nodes (-> edited cdxml/write cdxml/read)))))))
+
+(deftest native-radical-and-styled-charge-runs
+  (let [document (cdxml/read (fs/readFileSync "test/fixtures/native/atom-properties.cdxml" "utf8"))]
+    (doseq [[id expected face] [[6 "CH2:" 1] [7 "CH3•" 65] [8 "CH2:" 1] [9 "D" 0] [16 "Fe3+" 64]]]
+      (is (= expected (text-of document id)))
+      (is (= face (:face (last (get-in document [:nodes id :label-runs]))))))
+    (doseq [[id rise] [[6 0] [7 -3.5987]]]
+      (let [run (last (:runs (typography/layout (drawing/style document (get-in document [:nodes id]))
+                                              (drawing/atom-runs document id))))]
+        (is (< (abs (- 18.6145 (:x run))) 0.001))
+        (is (< (abs (- rise (:y run))) 0.001)))))
+  (doseq [radical [1 2 3]]
+    (let [node {:elem :C :pos [0 0] :radical radical :hydrogen-count (if (= radical 2) 3 2)}
+          document (assoc m/blank :nodes {1 node})
+          restored (cdxml/read (cdxml/write document))]
+      (is (= radical (get-in restored [:nodes 1 :radical])))
+      (is (= (text-of document 1) (text-of restored 1))))))
+
+(deftest aromatic-hydrogen-overrides-survive-both-mol-versions
+  (async done
+    (let [ring (:document (construction/ring m/blank {:at [0 0] :size 5}))
+          id (first (sort (keys (:nodes ring))))
+          ring (-> ring (assoc-in [:nodes id :elem] :N) (assoc-in [:nodes id :hydrogen-count] 1)
+                   (update :bonds #(into {} (map (fn [[id bond]] [id (assoc bond :order 1.5)]) %))))]
+      (-> (js/Promise.all (clj->js (for [writer [molfile/write-v2000 molfile/write-v3000]]
+                                   (chemistry/with-molecule (writer ring) chemistry/smiles-of))))
+          (.then (fn [smiles] (is (= "c1cc[nH]c1" (aget smiles 0) (aget smiles 1))) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest multivalent-charges-use-explicit-superscript-digits
+  (let [document (assoc m/blank :nodes {1 {:elem :Fe :charge 3 :pos [0 0]}})
+        source (cdxml/write document)
+        restored (cdxml/read source)]
+    (is (= ["Fe" "3" "+"] (mapv :text (chemdraw/native-label-runs document 1))))
+    (is (= [96 64 96] (mapv :face (chemdraw/native-label-runs document 1))))
+    (is (= "Fe3+" (text-of restored 1)))
+    (is (= 3 (get-in restored [:nodes 1 :charge])))))

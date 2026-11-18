@@ -1,0 +1,182 @@
+(ns molsketch-cljs.construction-test
+  (:require [cljs.test :refer-macros [deftest is async]]
+            [molsketch-cljs.chemistry :as chemistry]
+            [molsketch-cljs.construction :as construction]
+            [molsketch-cljs.editor :as editor]
+            [molsketch-cljs.model :as m]
+            [molsketch-cljs.util :as v]))
+
+(defn near? [a b] (< (v/distance a b) 1e-8))
+
+(deftest regular-ring-geometry-and-explicit-attachments
+  (doseq [length [(get-in m/blank [:style :bond-length]) 30] size (range 3 13) angle [0 37 90 -180]]
+    (let [before (assoc-in m/blank [:style :bond-length] length)
+          {:keys [document atoms bonds]} (construction/ring before {:at [7 11] :size size :angle angle})
+          points (mapv #(get-in document [:nodes % :pos]) atoms)]
+      (is (= size (count atoms) (count bonds)))
+      (is (near? [7 11] (first points)))
+      (is (every? #(< (abs (- length (apply v/distance %))) 1e-8) (partition 2 1 (conj points (first points)))))
+      (is (every? #(= 2 (count (m/neighbours document %))) atoms))))
+  (let [before (assoc m/blank :nodes {1 {:pos [0 0] :elem :C}})
+        separate (:document (construction/ring before {:at [0 0]}))
+        attached (:document (construction/ring before {:atom 1}))]
+    (is (= 7 (count (:nodes separate))))
+    (is (= 2 (count (m/components separate))))
+    (is (= 6 (count (:nodes attached))))
+    (is (= 1 (count (m/components attached))))))
+
+(deftest fused-and-spiro-rings-preserve-existing-chemistry
+  (let [{base :document atoms :atoms bonds :bonds} (construction/ring m/blank {:at [0 0] :alternating? true})]
+    (doseq [bond (take 2 bonds) side [:left :right]]
+      (let [{fused :document} (construction/ring base {:bond bond :side side :alternating? true})]
+        (is (= 10 (count (:nodes fused))))
+        (is (= 11 (count (:bonds fused))))
+        (is (= (get-in base [:bonds bond]) (get-in fused [:bonds bond])))
+        (is (= 5 (count (filter #(= 2 (:order %)) (vals (:bonds fused))))))
+        (is (every? #(<= (m/bond-order fused %) 4) (keys (:nodes fused))))))
+    (is (thrown-with-msg? js/Error #"no room" (construction/ring base {:atom (first atoms) :size 5 :alternating? true}))))
+  (let [{base :document atoms :atoms} (construction/ring m/blank {:at [0 0]})
+        {spiro :document} (construction/ring base {:atom (first atoms) :size 5 :alternating? true})]
+    (is (= 10 (count (:nodes spiro))))
+    (is (= 11 (count (:bonds spiro))))
+    (is (= 4 (m/bond-order spiro (first atoms))))
+    (is (= 2 (count (filter #(= 2 (:order %)) (vals (:bonds spiro))))))))
+
+(deftest alternating-rings-honour-explicit-hydrogens
+  (let [before (assoc m/blank :nodes {1 {:elem :N :hydrogen-count 1 :pos [0 0]}})
+        {document :document} (construction/ring before {:atom 1 :size 5 :alternating? true})]
+    (is (= 2 (m/bond-order document 1)))
+    (is (= 1 (get-in document [:nodes 1 :hydrogen-count])))
+    (is (= 2 (count (filter #(= 2 (:order %)) (vals (:bonds document))))))))
+
+(deftest ring-drags-preview-the-final-transaction
+  (let [state (assoc (editor/create m/blank) :tool :ring :ring-size 5)
+        down (editor/pointer-down state [40 50] {})
+        moved (editor/pointer-move down [40 10] {})
+        committed (editor/pointer-up moved [40 10] {})]
+    (is (= 5 (count (:nodes (editor/document down)))))
+    (is (empty? (get-in moved [:history :past])))
+    (is (= (editor/document moved) (editor/document committed)))
+    (is (= 1 (count (get-in committed [:history :past]))))
+    (is (= m/blank (editor/document (editor/cancel moved))))
+    (is (= m/blank (editor/document (editor/undo committed)))))
+  (let [before (:document (construction/ring m/blank {:at [0 0]}))
+        bond (first (sort (keys (:bonds before))))
+        [a b] (m/ends (get-in before [:bonds bond]))
+        middle (v/scale (v/translate (get-in before [:nodes a :pos]) (get-in before [:nodes b :pos])) 0.5)
+        state (assoc (editor/create before) :tool :ring)
+        down (editor/pointer-down state middle {})
+        above (editor/pointer-move down (v/translate middle [0 -60]) {})
+        below (editor/pointer-move above (v/translate middle [0 60]) {})]
+    (is (not= (:nodes (editor/document above)) (:nodes (editor/document below))))
+    (is (= 10 (count (:nodes (editor/document below)))))
+    (is (= before (editor/document (editor/cancel below))))))
+
+(deftest invalid-ring-preview-preserves-the-document-and-selection
+  (let [before (:document (construction/ring m/blank {:at [0 0] :alternating? true}))
+        state (assoc (editor/create before) :tool :ring :selection #{[:nodes 1]})
+        invalid (editor/pointer-down state [0 0] {})
+        released (editor/pointer-up invalid [0 0] {})]
+    (is (re-find #"no room" (:message invalid)))
+    (is (= before (editor/document released)))
+    (is (= (:selection state) (:selection released)))
+    (is (empty? (get-in released [:history :past])))))
+
+(deftest constructed-rings-have-the-expected-chemical-identities
+  (async done
+    (let [{benzene :document bonds :bonds} (construction/ring m/blank {:at [0 0] :alternating? true})
+          cyclo (:document (construction/ring m/blank {:at [0 0]}))
+          spiro (:document (construction/ring cyclo {:atom 1 :size 5}))
+          pyrrole (:document (construction/ring (assoc m/blank :nodes {1 {:elem :N :hydrogen-count 1 :pos [0 0]}})
+                                                {:atom 1 :size 5 :alternating? true}))
+          cases [[benzene "c1ccccc1"] [spiro "C1CCC2(CC1)CCCC2"] [pyrrole "c1cc[nH]c1"]
+                 [(:document (construction/ring benzene {:bond (first bonds) :alternating? true})) "c1ccc2ccccc2c1"]
+                 [(:document (construction/ring benzene {:bond (second bonds) :alternating? true})) "c1ccc2ccccc2c1"]]]
+      (-> (js/Promise.all
+           (clj->js (for [[document smiles] cases]
+                      (-> (js/Promise.all #js [(chemistry/write-smiles document) (chemistry/canonical-smiles smiles)])
+                          (.then (fn [values] (is (= (aget values 0) (aget values 1)))))))))
+          (.then (fn [_] (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest regular-chain-geometry
+  (doseq [angle [0 30 -165 88.2] flip? [false true]]
+    (let [points (construction/chain-points [7 11] 6 30 angle flip?)
+          expected (v/translate [7 11] (v/rotate-degrees [(* 90 (js/Math.sqrt 3)) 0] angle))]
+      (is (= 7 (count points)))
+      (is (near? expected (peek points)))
+      (is (every? #(< (abs (- 30 (apply v/distance %))) 1e-8) (partition 2 1 points)))))
+  (is (near? [(* 15 (js/Math.sqrt 3)) -15]
+             (peek (construction/chain-points [0 0] 1 30 0 true)))))
+
+(deftest building-and-joining-reuse-their-anchors
+  (let [end [(* 90 (js/Math.sqrt 3)) 0]
+        before (assoc m/blank :nodes {1 {:elem :O :pos [0 0]} 2 {:elem :N :pos end}}
+                      :objects {3 {:kind :text :pos [20 80] :text "Keep me"}})
+        {:keys [document atoms selection]} (construction/chain before {:atom 1 :bonds 6 :join 2})]
+    (is (= [1 2] [(first atoms) (peek atoms)]))
+    (is (= 7 (count (:nodes document))))
+    (is (= 6 (count (:bonds document))))
+    (is (= 7 (count (m/component document 1))))
+    (is (= (:objects before) (:objects document)))
+    (is (= 1 (m/hydrogens document 1)))
+    (is (= 2 (m/hydrogens document 2)))
+    (is (not (selection [:objects 3])))
+    (is (= 13 (count selection)))))
+
+(deftest extending-a-terminal-chain-preserves-its-zigzag
+  (let [{first-doc :document ids :atoms} (construction/chain m/blank {:at [0 0] :bonds 3})
+        {extended :document more :atoms} (construction/chain first-doc {:atom (peek ids) :bonds 4})
+        points (mapv #(get-in extended [:nodes % :pos]) (into ids (rest more)))
+        expected (construction/chain-points [0 0] 7 (get-in first-doc [:style :bond-length]) 0 false)]
+    (is (every? true? (map near? points expected))))
+  (let [before (assoc m/blank :nodes {1 {:elem :O :pos [0 0]}})
+        state (assoc (editor/create before) :tool :chain :selection #{[:nodes 1]})
+        cancelled (-> state (editor/pointer-down [80 80] {}) (editor/pointer-move [180 80] {}) editor/cancel)]
+    (is (= (:selection state) (:selection cancelled)))
+    (is (= before (editor/document cancelled)))))
+
+(deftest growing-preview-is-one-cancellable-edit
+  (let [length (get-in m/blank [:style :bond-length])
+        before (assoc (editor/create m/blank) :tool :chain :selection #{})
+        end [(* 2 (js/Math.sqrt 3) length) 0]
+        drag (-> before (editor/pointer-down [0 0] {})
+                 (editor/pointer-move [(* 3 (js/Math.sqrt 3) length) 0] {}) (editor/pointer-move end {}))
+        committed (editor/pointer-up drag end {})]
+    (is (= 5 (count (:nodes (editor/document drag)))))
+    (is (= 4 (count (:bonds (editor/document drag)))))
+    (is (empty? (get-in drag [:history :past])))
+    (is (= m/blank (editor/document (editor/cancel drag))))
+    (is (= 1 (count (get-in committed [:history :past]))))
+    (is (= 9 (count (:selection committed))))
+    (is (= m/blank (editor/document (editor/undo committed))))
+    (is (= (editor/document committed) (editor/document (editor/redo (editor/undo committed)))))
+    (is (= m/blank (editor/document (-> before (editor/pointer-down [0 0] {}) (editor/pointer-up [0 0] {})))))))
+
+(deftest drag-modifiers-and-endpoint-snapping
+  (doseq [[dx dy :as toward] [[100 30] [100 -30] [-100 30] [-10 -100]]]
+    (let [{:keys [bonds angle]} (construction/drag-parameters [0 0] toward 30 true false)
+          [x y] (peek (construction/chain-points [0 0] (* 2 bonds) 30 angle false))]
+      (is (< (abs (- (* x dy) (* y dx))) 1e-8))
+      (is (pos? (+ (* x dx) (* y dy))))))
+  (let [start [0 0] end [105 37]
+        snapped (construction/drag-parameters start end 30 false false)
+        free (construction/drag-parameters start end 30 true true)]
+    (is (= -30 (:angle snapped)))
+    (is (> (abs (- (:angle snapped) (:angle free))) 5))
+    (is (:flip? free))
+    (is (= 128 (:bonds (construction/drag-parameters start [100000 0] 30 false false)))))
+  (let [length (get-in m/blank [:style :bond-length])
+        end [(* (/ 104 30) length) 0]
+        before (assoc m/blank :nodes {1 {:elem :O :pos [0 0]} 2 {:elem :N :pos [(+ (first end) 1) 1]}})
+        committed (-> (editor/create before) (assoc :tool :chain)
+                      (editor/pointer-down [1 0] {}) (editor/pointer-up end {}))
+        after (editor/document committed)]
+    (is (= 5 (count (:nodes after))))
+    (is (= 4 (count (:bonds after))))
+    (is (= #{1 2} (set (filter #{1 2} (m/component after 1)))))))
+
+(deftest invalid-construction-leaves-no-partial-chain
+  (doseq [bonds [0 129 1.5 nil]]
+    (is (thrown? js/Error (construction/chain m/blank {:at [0 0] :bonds bonds}))))
+  (is (thrown? js/Error (construction/chain m/blank {:atom 9 :bonds 2}))))

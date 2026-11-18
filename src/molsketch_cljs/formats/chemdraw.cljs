@@ -1,0 +1,686 @@
+(ns molsketch-cljs.formats.chemdraw
+  (:require [clojure.string :as str]
+            [molsketch-cljs.abbreviations :as abbreviations]
+            [molsketch-cljs.arrows :as arrows]
+            [molsketch-cljs.atoms :as atoms]
+            [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.cdx-groups :as layout]
+            [molsketch-cljs.formats.cdx-text :as text]
+            [molsketch-cljs.formats.cdx-source :as source]
+            [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.typography :as typography]
+            [molsketch-cljs.model :as m]
+            [molsketch-cljs.util :as v]))
+
+(def elements atoms/elements)
+
+(def displays {0 :solid 1 :dash 2 :hash 3 :hash 4 :hash-end 5 :bold
+               6 :wedge 7 :wedge-end 8 :wavy 9 :hollow})
+(def display-codes {:solid 0 :dash 1 :hash 3 :hash-end 4 :bold 5 :wedge 6 :wedge-end 7 :wavy 8 :hollow 9})
+
+(def coordinate-styles {:bond-length 0x805 :line-width 0x807 :bold-width 0x806
+                        :margin 0x808 :hash-spacing 0x809 :bond-spacing-abs 0x822})
+(def geometry-styles (assoc coordinate-styles :bond-spacing 0x804))
+
+(defn geometry-style-properties [style]
+  (into {} (for [[key tag] geometry-styles :let [value (get style key)] :when (some? value)]
+             [tag (if (= key :bond-spacing) (cdx/bytes (* 1000 value) 2) (cdx/coordinate value))])))
+
+(defn patch-geometry-style [object before after]
+  (let [properties (geometry-style-properties after)]
+    (reduce (fn [object [key tag]]
+              (if (= (get before key) (get after key)) object
+                (update object :properties #(if-let [value (get properties tag)] (assoc % tag value) (dissoc % tag)))))
+            object geometry-styles)))
+
+(defn prop [object tag] (get-in object [:properties tag]))
+(defn number-prop [object tag default]
+  (if-let [data (prop object tag)] (cdx/integer data false) default))
+(defn coord-prop [object tag default]
+  (if-let [data (prop object tag)] (cdx/read-coordinate data) default))
+(defn signed-prop [object tag default]
+  (if-let [data (prop object tag)] (cdx/integer data true) default))
+(defn point3-prop [object tag]
+  (when-let [data (prop object tag)]
+    [(cdx/read-coordinate (subvec data 0 4)) (cdx/read-coordinate (subvec data 4 8))]))
+
+(def head-shapes {0 :none 1 :none 2 :full 3 :half-left 4 :half-right})
+(def head-codes {:none 1 :full 2 :half-left 3 :half-right 4})
+(def head-types {1 :solid 2 :hollow 3 :open})
+
+(defn read-arrow [object document-style]
+  (let [width (coord-prop object 0x807 (:line-width document-style))
+        curve-type (number-prop object 0xa08 0)
+        shape (fn [tag full half]
+                (get head-shapes (number-prop object tag
+                                  (cond (pos? (bit-and curve-type half)) 3
+                                        (pos? (bit-and curve-type full)) 2 :else 0)) :none))
+        head (shape 0xa35 8 32) tail (shape 0xa36 16 64)
+        spacing (* width (/ (number-prop object 0xa33 0) 100))]
+    (cond-> {:kind :arrow :from (point3-prop object 0x208) :to (point3-prop object 0x207)
+             :head head :tail tail :head-type (get head-types (number-prop object 0xa2f 1) :solid)
+             :line-type (get {1 :dash 2 :bold 4 :wavy} (number-prop object 0xa01 0) :solid)
+             :arrow-type (cond (and (pos? spacing) (not= tail :none)) :equilibrium
+                               (not= tail :none) :both :else :normal)
+             :style {:line-width width
+                     :head-length (* width (/ (number-prop object 0xa20 563) 100))
+                     :head-center (* width (/ (number-prop object 0xa30 493) 100))
+                     :head-width (* width (/ (number-prop object 0xa31 284) 100))}}
+      (prop object 0xa21) (assoc :arc {:center (point3-prop object 0x20d)
+                                      :major (point3-prop object 0x20e) :minor (point3-prop object 0x20f)
+                                      :angle (/ (signed-prop object 0xa21 0) 10)})
+      (pos? spacing) (assoc :shaft-spacing spacing :equilibrium-ratio (/ (number-prop object 0xa34 100) 100))
+      (= 2 (number-prop object 0xa3b 0)) (assoc :no-go :cross))))
+
+(defn curve-points [object]
+  (when-let [data (prop object 0xa23)]
+    (let [n (cdx/integer (subvec data 0 2) false)
+          points (mapv #(cdx/read-point (subvec data (+ 2 (* % 8)) (+ 10 (* % 8)))) (range n))]
+      ;; ChemDraw keeps an unused incoming and outgoing handle at the ends.
+      (if (and (>= n 6) (zero? (mod n 3))) (subvec points 1 (dec n)) points))))
+(defn font-table [tree]
+  (text/read-fonts (prop tree 0x100)))
+
+(defn color-table [tree]
+  (into ["#000000" "#ffffff"]
+        (when-let [data (prop tree 0x300)]
+          (for [rgb (partition 6 (subvec data 2))]
+            (str "#" (apply str (for [pair (partition 2 rgb)]
+                                   (.padStart (.toString (js/Math.round (/ (cdx/integer (vec pair) false) 257)) 16) 2 "0"))))))))
+
+(defn text-runs [text fonts colors & [charge]]
+  (when-let [data (prop text 0x700)]
+    (let [runs (text/read-runs data fonts colors (first (sort (keys fonts))))]
+      (vec (mapcat
+                (fn [run]
+                  (let [text (:text run)]
+                    (if (= 96 (bit-and (:face run) 96))
+                      (let [charge-text (when (and charge (not (zero? charge)) (re-find #"[+−-]$" text))
+                                          (let [full (str (when (> (abs charge) 1) (abs charge)) (last text))]
+                                            (if (str/ends-with? text full) full (str (last text)))))
+                            formula (if charge-text (subs text 0 (- (count text) (count charge-text))) text)
+                            face (bit-and (:face run) 31)]
+                        (concat
+                         (map (fn [part] (assoc run :text part :formula? true
+                                                    :face (bit-or face (cond (re-matches #"[0-9]+" part) 32
+                                                                             (= part "•") 64 :else 0))))
+                              (re-seq #"[0-9]+|[•:]|[^0-9•:]+" formula))
+                         (when charge-text [(assoc run :text charge-text :formula? true :face (bit-or face 64))])))
+                      [(assoc run :text text)])))
+                runs)))))
+
+(defn document-style [tree fonts colors]
+  (let [label (prop tree 0x80a)]
+    (merge m/reference-style
+           (into {} (for [[k tag] coordinate-styles
+                          :when (prop tree tag)] [k (coord-prop tree tag 0)]))
+           {:bond-spacing (/ (number-prop tree 0x804 180) 1000)}
+           (when label {:font (get-in fonts [(cdx/integer (subvec label 0 2) false) :name] "Helvetica")
+                        :font-size (/ (cdx/integer (subvec label 4 6) false) 20)
+                        :color (get colors (cdx/integer (subvec label 6 8) false) "#000000")}))))
+
+(defn atom-chemistry [object]
+  (cond-> {:elem (get elements (number-prop object 0x402 6) :C)}
+    (prop object 0x421) (assoc :charge (signed-prop object 0x421 0))
+    (prop object 0x420) (assoc :isotope (number-prop object 0x420 0))
+    (prop object 0x422) (assoc :radical (number-prop object 0x422 0))
+    (prop object 0x42b) (assoc :hydrogen-count (number-prop object 0x42b 0))))
+
+(def bond-orders {1 1 2 2 4 3 128 1.5})
+
+(defn read-abbreviation [object length]
+  (when (#{4 5} (number-prop object 0x400 0))
+    (let [[fragment & extra] (filter #(= 0x8003 (:tag %)) (:children object))
+          children (:children fragment)
+          atoms (filter #(= 0x8004 (:tag %)) children)
+          bonds (filter #(= 0x8005 (:tag %)) children)
+          [port & ports] (filter #(= 12 (number-prop % 0x400 0)) atoms)
+          port-id (:id port)
+          ends #(mapv (fn [tag] (number-prop % tag 0)) [0x604 0x605])
+          [external & other-externals] (filter #(some #{port-id} (ends %)) bonds)
+          attachment (first (remove #{port-id} (ends external)))
+          nodes (into {} (for [atom atoms :when (not= port-id (:id atom))]
+                           [(:id atom) (assoc (atom-chemistry atom) :pos (some-> (prop atom 0x200) cdx/read-point))]))
+          origin (get-in nodes [attachment :pos])
+          stub (some-> (prop port 0x200) cdx/read-point)
+          internal (into {} (for [bond bonds :when (not= (:id bond) (:id external))
+                                  :let [[a b] (ends bond)]]
+                              [(:id bond) {:nodes (set [a b]) :ends [a b] :order (bond-orders (number-prop bond 0x600 1))}]))]
+      (when (and fragment (not extra) (not ports) (not other-externals) port origin stub (pos? length)
+                 (> (v/distance origin stub) 1e-8)
+                 (not-any? #(pos? (number-prop fragment % 0)) [0x500 0x501 0x502])
+                 (= (count children) (+ (count atoms) (count bonds)))
+                 (every? :pos (vals nodes))
+                 (every? (fn [atom]
+                           (and (#{0 1 12} (number-prop atom 0x400 0))
+                                (get elements (number-prop atom 0x402 6))
+                                (not-any? #(prop atom %) [0x403 0x404 0x42e 0x42f 0x432])
+                                (< (number-prop atom 0x437 0) 2)
+                                (zero? (number-prop atom 0x446 0))
+                                (every? #(= 0x8006 (:tag %)) (:children atom)))) atoms)
+                 (= 1 (number-prop external 0x600 1))
+                 (every? #(and (zero? (number-prop % 0x601 0)) (< (number-prop % 0x60a 0) 2)
+                               (not-any? (fn [tag] (prop % tag)) [0x606 0x607])) bonds)
+                 (every? #(and (:order %) (= 2 (count (:nodes %))) (every? nodes (:ends %))) (vals internal))
+                 (= (set (keys nodes)) (m/component {:bonds internal} attachment)))
+        [{:attachment attachment :direction (v/displacement stub origin) :bonds internal
+          :nodes (into {} (map (fn [[id node]] [id (update node :pos #(v/scale (v/displacement origin %) (/ 1 length)))]) nodes))}
+         port-id]))))
+
+(defn chemical-warnings [tree supported-atom-types]
+  (vec
+   (for [object (tree-seq #(seq (:children %)) :children tree)
+         :let [unsupported
+               (case (:tag object)
+                 0x8004 (cond-> []
+                          (and (not (#{0 1} (number-prop object 0x400 0))) (not (supported-atom-types (:id object))))
+                          (conj [:atom-type "a query or unexpanded fragment node"])
+                          (some #(prop object %) [0x403 0x404 0x432]) (conj [:atom-query "an unsupported atom/query annotation"])
+                          (some #(prop object %) [0x42e 0x42f]) (conj [:implicit-stereo "implicit hydrogen stereochemistry"])
+                          (#{2 3} (number-prop object 0x446 0)) (conj [:enhanced-stereo "relative or grouped enhanced stereochemistry"]))
+                 0x8005 (when-not (#{1 2 4 128} (number-prop object 0x600 1)) [[:bond-order "an unsupported bond order"]])
+                 0x8003 (when (or (pos? (number-prop object 0x500 0)) (pos? (number-prop object 0x502 0)))
+                          [[:relative-stereo "relative or racemic stereochemistry"]])
+                 nil)]
+         [feature description] unsupported]
+     {:kind :unsupported-chemistry :feature feature :object (:id object)
+      :items (case (:tag object)
+               0x8004 #{[:nodes (:id object)]} 0x8005 #{[:bonds (:id object)]}
+               (set (for [node (tree-seq #(seq (:children %)) :children object) :when (= 0x8004 (:tag node))]
+                      [:nodes (:id node)])))
+      :message (str "The source contains " description ". CDX/CDXML retain it; MOL/SMILES conversion is not yet supported.")})))
+
+(defn read [tree]
+  (let [fonts (font-table tree) colors (color-table tree)
+        object-style (fn [object]
+                      (not-empty
+                       (merge (into {} (for [[k tag] coordinate-styles
+                                             :when (prop object tag)] [k (coord-prop object tag 0)]))
+                              (when (prop object 0x804) {:bond-spacing (/ (number-prop object 0x804 180) 1000)})
+                              (when (prop object 0x301) {:color (get colors (number-prop object 0x301 0) "#000000")}))))
+        source-id (atom (reduce max 0 (map :id (tree-seq #(seq (:children %)) :children tree))))
+        fresh-id #(swap! source-id inc)
+        style (document-style tree fonts colors)
+        groups (into {} (keep (fn [node]
+                                (when (= 0x8004 (:tag node))
+                                  (when-let [group (read-abbreviation node (:bond-length style))] [(:id node) group])))
+                              (source/objects tree)))
+        warnings (chemical-warnings tree (into (set (keys groups)) (map second (vals groups))))
+        absolute? (some #(or (and (= 0x8003 (:tag %)) (pos? (number-prop % 0x501 0)))
+                             (and (= 0x8004 (:tag %)) (= 1 (number-prop % 0x446 0))))
+                        (tree-seq #(seq (:children %)) :children tree))
+        result (atom (cond-> (assoc m/blank :style style)
+                       (seq warnings) (assoc :warnings warnings)
+                       absolute? (assoc :mol-chiral 1)))]
+    (letfn [(visit [object path]
+              (let [id (if (pos? (:id object)) (:id object) (fresh-id))
+                    p (some-> (prop object 0x200) cdx/read-point)
+                    common {:cdx-path path :style (object-style object)}]
+                (case (:tag object)
+                  0x8004
+                  (let [text (first (filter #(= 0x8006 (:tag %)) (:children object)))
+                        runs (text-runs text fonts colors (signed-prop object 0x421 0))
+                        box (prop text 0x204)
+                        alignment (number-prop text 0x705 1)
+                        justification (if-let [data (prop text 0x823)] (cdx/integer data true) 0)
+                        label-pos (some-> (prop text 0x200) cdx/read-point)
+                        label-box (when box [(cdx/read-point (subvec box 0 8)) (cdx/read-point (subvec box 8 16))])
+                        vertical? (#{5 4} alignment)
+                        line-height (when (and vertical? label-pos label-box)
+                                      (/ (- (get-in label-box [1 1]) (second label-pos))
+                                         (get-in @result [:style :font-size])))]
+                    (swap! result assoc-in [:nodes id]
+                           (merge common {:pos p} (atom-chemistry object)
+                                  (when-let [group (first (get groups id))] {:abbreviation group})
+                                  (when (or (prop object 0x442) (prop object 0x443)) {:label-visibility :show})
+                                  (when (prop object 0x444) {:hide-hydrogens? true})
+                                  (when (seq runs) {:label-runs runs :label (apply str (map :text runs))
+                                                   :label-anchor (get {-1 :end 1 :middle} justification :start)
+                                                   :label-reverse? (= 3 alignment)
+                                                   :label-alignment (get {5 :below 4 :above} alignment)
+                                                   :label-pos label-pos})
+                                  (when line-height {:style (assoc (:style common) :line-height line-height)})
+                                  (when label-box {:label-box label-box}))))
+                  0x8005
+                  (let [a (number-prop object 0x604 0) b (number-prop object 0x605 0)]
+                    (swap! result assoc-in [:bonds id]
+                           (merge common {:nodes #{a b} :ends [a b]
+                                          :order (get bond-orders (number-prop object 0x600 1) 1)
+                                          :display (get displays (number-prop object 0x601 0) :solid)}
+                                  (when (prop object 0x602) {:display2 (if (= 1 (number-prop object 0x602 0)) :dash :solid)})
+                                  (when (prop object 0x603)
+                                    {:double-side (get {0 0 1 -1 2 1} (bit-and 255 (number-prop object 0x603 0)) 0)}))))
+                  0x8006
+                  (let [runs (text-runs object fonts colors)]
+                    (swap! result assoc-in [:objects id]
+                           (merge common {:kind :text :pos p :runs runs :text (apply str (map :text runs))}
+                                  (case (signed-prop object 0x701 0) -1 {:text-anchor "end"} 1 {:text-anchor "middle"} {}))))
+                  (0x8021 0x8027)
+                  (let [arrow (read-arrow object (:style @result))]
+                    (when (and (:from arrow) (:to arrow))
+                      (swap! result assoc-in [:objects id]
+                             (merge common arrow {:style (merge (:style common) (:style arrow))}))))
+                  0x8008
+                  (let [arrow (read-arrow object (:style @result))
+                        segments (mapv vec (partition 4 3 (curve-points object)))]
+                    (when (seq segments)
+                      (swap! result assoc-in [:objects id]
+                             (merge common arrow {:from (ffirst segments) :to (peek (peek segments)) :beziers segments
+                                                  :style (merge (:style common) (:style arrow))}))))
+                  ;; Old graphics shadowed by a modern arrow are deliberately not drawn twice.
+                  (doseq [[i child] (map-indexed vector (:children object))
+                          :when (not (and (= (:tag child) 0x8007) (prop child 0x13)))]
+                    (visit child (conj path :children i))))))]
+      (visit tree [])
+      (let [document (assoc @result :last-id @source-id)
+            groups (layout/read-groups tree document)
+            document (cond-> document (seq groups) (assoc :groups groups))]
+        (assoc document :cdx-source {:tree tree :baseline document})))))
+
+(def label-keys [:elem :label :label-runs :label-face :label-visibility :label-alignment :hide-hydrogens?
+                 :style :charge :isotope :radical :hydrogen-count])
+(def caption-keys [:text :runs :style :text-anchor])
+
+(defn export-resources [document tree]
+  (let [baseline (get-in document [:cdx-source :baseline])
+        all-entities (concat (vals (:nodes document)) (vals (:bonds document)) (vals (:objects document)))
+        entities (concat (for [[id node] (:nodes document)
+                               :when (or (nil? (get-in baseline [:nodes id]))
+                                         (not= (select-keys node label-keys) (select-keys (get-in baseline [:nodes id]) label-keys)))] node)
+                         (for [[id object] (:objects document) :when (= :text (:kind object))
+                               :when (not= (select-keys object caption-keys) (select-keys (get-in baseline [:objects id]) caption-keys))] object))
+        runs (mapcat #(concat (:label-runs %) (:runs %)) entities)
+        names (remove nil? (concat (when (seq entities) [(get-in document [:style :font] "Helvetica")])
+                                  (map #(get-in % [:style :font]) entities) (map :font runs)))
+        fonts (text/unicode-fonts (font-table tree) names)
+        colors (reduce (fn [colors color]
+                         (if (or (nil? color) (some #{color} colors)) colors
+                             (if (re-matches #"#[0-9a-fA-F]{6}" color) (conj colors color)
+                                 (throw (ex-info "CDX colors must use six-digit hexadecimal values" {:color color})))))
+                       (color-table tree) (concat [(get-in document [:style :color])]
+                                                  (map #(get-in % [:style :color]) all-entities) (map :color runs)))
+        palette (vec (concat (cdx/bytes (- (count colors) 2) 2)
+                              (mapcat (fn [color] (mapcat #(cdx/bytes (* 257 (js/parseInt % 16)) 2)
+                                                         (re-seq #".." (subs color 1)))) (drop 2 colors))))]
+    {:fonts fonts :colors colors :tree (cond-> tree
+                                        (not= fonts (font-table tree)) (assoc-in [:properties 0x100] (text/write-fonts fonts))
+                                        (not= colors (color-table tree)) (assoc-in [:properties 0x300] palette))}))
+
+(defn color-id [resources color]
+  (first (keep-indexed #(when (= color %2) %1) (:colors resources))))
+
+(defn styled-string [document resources entity runs]
+  (let [style (drawing/style document entity)]
+    (text/write-runs
+     (mapv (fn [run]
+             (assoc run :font-id (text/font-id (:fonts resources) (or (:font run) (:font style)))
+                        :size (or (:size run) (:font-size style))
+                        :color-id (color-id resources (or (:color run) (:color style))))) runs))))
+
+(defn node-properties [resources node]
+  (cond-> {0x200 (cdx/point (:pos node))
+                        0x402 (cdx/bytes (atoms/atomic-numbers (:elem node :C) 6) 2)}
+                 (:charge node) (assoc 0x421 (cdx/bytes (:charge node) 1))
+                 (:isotope node) (assoc 0x420 (cdx/bytes (:isotope node) 2))
+                 (:radical node) (assoc 0x422 (cdx/bytes (:radical node) 1))
+                 (contains? node :hydrogen-count) (assoc 0x42b (cdx/bytes (:hydrogen-count node) 2))
+                 (= :show (:label-visibility node)) (assoc 0x442 [] 0x443 [])
+                 (:hide-hydrogens? node) (assoc 0x444 [])
+                 (get-in node [:style :color]) (assoc 0x301 (cdx/bytes (color-id resources (get-in node [:style :color])) 2))))
+
+(defn native-label-runs [document id]
+  (let [node (get-in document [:nodes id])]
+    (if (seq (:label-runs node))
+      (->> (:label-runs node)
+           (map #(if (:formula? %) (update % :face (fn [face] (bit-or (bit-and face 31) 96))) %))
+           (partition-by #(dissoc % :text :start))
+           (mapv #(assoc (first %) :text (apply str (map :text %)))))
+      (let [runs (drawing/atom-runs document id)
+            isotope (when (and (:isotope node) (not (and (= :H (:elem node)) (#{2 3} (:isotope node))))) (first runs))
+            runs (vec (if isotope (rest runs) runs))
+            radical (when (pos? (:radical node 0)) (peek runs))
+            runs (if radical (pop runs) runs)
+            charge (:charge node 0)
+            charge-run (when-not (zero? charge) (peek runs))
+            formula (if charge-run (pop runs) runs)
+            sign (when charge-run (if (pos? charge) "+" "-"))
+            face (:label-face node 0)]
+        (vec (concat (when isotope [isotope])
+                     (when (seq formula)
+                       [{:text (str (apply str (map :text formula)) (when (= 1 (abs charge)) sign))
+                         :face (bit-or 96 face)}])
+                     (when (> (abs charge) 1)
+                       [{:text (str (abs charge)) :face (bit-or 64 face)} {:text sign :face (bit-or 96 face)}])
+                     (when radical [(assoc radical :face (bit-or 97 face))])))))))
+
+(defn node-tree [document resources id node]
+  {:tag 0x8004 :id id :properties (node-properties resources node)
+   :children (let [runs (native-label-runs document id)
+                   {:keys [pos box anchor alignment]} (drawing/label-layout document id)]
+               (if (seq runs)
+                 [{:tag 0x8006 :id 0
+                   :properties {0x700 (styled-string document resources node runs) 0x200 (cdx/point pos)
+                                0x204 (vec (mapcat cdx/point box))
+                                0x701 (cdx/bytes (get {"end" -1 "middle" 1} anchor 0) 1)
+                                0x823 (cdx/bytes (get {"end" -1 "middle" 1} anchor 0) 1)
+                                0x705 (cdx/bytes (get {:right 3 :above 4 :below 5} alignment 1) 1)} :children []}] []))})
+
+(defn bond-tree [resources id bond]
+  (let [[a b] (m/ends bond)]
+    {:tag 0x8005 :id id :children []
+     :properties (cond-> (merge (geometry-style-properties (:style bond))
+                                {0x604 (cdx/bytes a 4) 0x605 (cdx/bytes b 4)
+                  0x600 (cdx/bytes (get {1 1 2 2 3 4 1.5 128} (:order bond 1) 1) 2)
+                                 0x601 (cdx/bytes (get display-codes (:display bond :solid) 0) 2)})
+                   (some? (:display2 bond)) (assoc 0x602 (cdx/bytes (get {:solid 0 :dash 1} (:display2 bond)) 2))
+                   (some? (:double-side bond)) (assoc 0x603 (cdx/bytes (get {0 256 1 258 -1 257} (:double-side bond)) 2))
+                   (get-in bond [:style :color]) (assoc 0x301 (cdx/bytes (color-id resources (get-in bond [:style :color])) 2)))}))
+
+(defn write-abbreviation [document resources fresh-id object]
+  (let [id (:id object)
+        {:keys [attachment nodes bonds]} (get-in document [:nodes id :abbreviation])
+        {:keys [point port]} (abbreviations/placement document id)
+        fragment-id (fresh-id)
+        port-id (fresh-id)
+        ids (into {} (map (fn [inner-id] [inner-id (fresh-id)]) (sort (keys nodes))))
+        nodes (for [[key node] (sort-by key nodes)]
+                {:tag 0x8004 :id (ids key) :children [] :properties (node-properties resources (update node :pos point))})
+        external {:tag 0x8004 :id port-id :properties {0x200 (cdx/point port) 0x400 (cdx/bytes 12 2)} :children []}
+        bonds (for [[_ bond] (sort-by key bonds)]
+                (bond-tree resources (fresh-id) (assoc bond :ends (mapv ids (m/ends bond)))))
+        fragment {:tag 0x8003 :id fragment-id :properties {0x505 (cdx/bytes port-id 4)}
+                  :children (vec (concat nodes [external] bonds [(bond-tree resources (fresh-id) {:ends [port-id (ids attachment)]})]))}]
+    (-> object (update :properties #(-> % (dissoc 0x402) (assoc 0x400 (cdx/bytes 5 2))))
+        (update :children conj fragment))))
+
+(defn write-abbreviations [document resources tree]
+  (if (some :abbreviation (vals (:nodes document)))
+    (let [last-id (atom (max (source/maximum-id tree) (m/next-id document)))
+          fresh-id #(swap! last-id inc)]
+      (letfn [(visit [object]
+                (cond
+                  (nil? object) nil
+                  (= 0x8004 (:tag object))
+                  (if (and (get-in document [:nodes (:id object) :abbreviation])
+                           (not-any? #(= 0x8003 (:tag %)) (:children object)))
+                    (write-abbreviation document resources fresh-id object) object)
+                  :else (update object :children #(mapv visit %))))]
+        (visit tree)))
+    tree))
+
+(defn patch-bond [resources id original before after]
+  (let [properties (:properties (bond-tree resources id after))
+        managed {:ends [0x604 0x605] :nodes [0x604 0x605] :order [0x600] :display [0x601]
+                 :display2 [0x602] :double-side [0x603]}
+        changed (mapcat (fn [[key tags]] (when (not= (get before key) (get after key)) tags)) managed)
+        changed (cond-> (set changed) (not= (get-in before [:style :color]) (get-in after [:style :color])) (conj 0x301))]
+    (-> (reduce (fn [object tag]
+                  (update object :properties #(if-let [value (get properties tag)] (assoc % tag value) (dissoc % tag)))) original changed)
+        (patch-geometry-style (:style before) (:style after)))))
+
+(defn point3 [[x y]] (vec (concat (cdx/coordinate x) (cdx/coordinate y) [0 0 0 0])))
+
+(defn arrow-properties [document resources object]
+  (let [style (arrows/head-style (drawing/style document object)) width (:line-width style)
+        size (fn [key] (cdx/bytes (js/Math.round (* 100 (/ (get style key) width))) 2))]
+    (cond-> {0x208 (point3 (:from object)) 0x207 (point3 (:to object))
+             0xa2f (cdx/bytes (get {:solid 1 :hollow 2 :open 3} (:head-type object :solid)) 2)
+             0xa35 (cdx/bytes (get head-codes (arrows/head-shape object)) 2)
+             0xa36 (cdx/bytes (get head-codes (arrows/tail-shape object)) 2)
+             0xa20 (size :head-length) 0xa30 (size :head-center) 0xa31 (size :head-width)
+             0xa01 (cdx/bytes (get {:solid 0 :dash 1 :bold 2 :wavy 4} (:line-type object :solid)) 2)
+             0x807 (cdx/coordinate width)}
+      (get-in object [:style :color]) (assoc 0x301 (cdx/bytes (color-id resources (get-in object [:style :color])) 2))
+      (:arc object) (assoc 0xa21 (cdx/bytes (js/Math.round (* 10 (get-in object [:arc :angle]))) 2)
+                           0x20d (point3 (get-in object [:arc :center]))
+                           0x20e (point3 (get-in object [:arc :major]))
+                           0x20f (point3 (get-in object [:arc :minor])))
+      (= :equilibrium (:arrow-type object))
+      (assoc 0xa33 (cdx/bytes (js/Math.round (* 100 (/ (:shaft-spacing object (* 3 width)) width))) 2)
+             0xa34 (cdx/bytes (js/Math.round (* 100 (:equilibrium-ratio object 1))) 2))
+      (= :cross (:no-go object)) (assoc 0xa3b [2]))))
+
+(defn object-tree [document resources id object]
+  (case (:kind object)
+    :text (let [runs (or (:runs object) [{:text (:text object)}])
+                box (typography/bounds (drawing/style document object) object runs (:pos object))]
+            {:tag 0x8006 :id id :children []
+             :properties (cond-> {0x200 (cdx/point (:pos object))
+                                   0x701 (cdx/bytes (get {"end" -1 "middle" 1} (:text-anchor object) 0) 1)
+                                   0x700 (styled-string document resources object runs)}
+                            box (assoc 0x204 (vec (mapcat cdx/point box))))})
+    :arrow (let [curved? (or (:control object) (:beziers object))
+                 points (when curved? (vec (concat [(:from object)]
+                                                   (mapcat #(take 3 %) (arrows/path object))
+                                                   [(:to object) (:to object)])))]
+             {:tag (if curved? 0x8008 0x8021) :id id :children []
+              :properties (cond-> (arrow-properties document resources object)
+                            curved? (assoc 0xa23 (vec (concat (cdx/bytes (count points) 2) (mapcat cdx/point points)))))})))
+
+(defn patch-arrow [document resources id original object]
+  (let [generated (object-tree document resources id object)
+        managed [0xa21 0x20d 0x20e 0x20f 0xa23 0xa33 0xa34 0xa3b]]
+    (-> original (assoc :tag (:tag generated))
+        (update :properties #(merge (apply dissoc % managed) (:properties generated))))))
+
+(defn arrow-warnings [document]
+  (when (some (fn [[_ object]]
+                (and (= :arrow (:kind object)) (or (:control object) (:beziers object))
+                     (or (not= :none (arrows/head-shape object)) (not= :none (arrows/tail-shape object)))))
+              (:objects document))
+    ["ChemDraw uses a different endpoint and head profile for Bézier arrows. Use SVG for exact artwork; circular arrows retain native arrow geometry."]))
+
+(defn radical-warnings [document]
+  (when (some #(= 3 (:radical %)) (abbreviations/chemical-nodes document))
+    ["ChemDraw 18 normalizes triplet radicals to singlets in the tested native imports. The drawing and exported radical flag retain the supplied spin state; verify it in ChemDraw."]))
+
+(defn bond-warnings [document]
+  (cond-> []
+    (some #(and (= 2 (:order %)) (= :dash (:display2 %))) (vals (:bonds document)))
+    (conj "ChemDraw 18 saves a double bond with a dashed secondary stroke as bond order 1.5 in the tested import. Verify the intended bond type after transfer.")
+    (some #(some? (get-in % [:style :bond-spacing-abs])) (cons document (vals (:bonds document))))
+    (conj "Absolute bond spacing is retained as format data, but differs visually in the tested ChemDraw 18 CDXML import. Use SVG for exact artwork and verify spacing in ChemDraw.")))
+
+(defn cdx-radical-warnings [document]
+  (cond-> (vec (radical-warnings document))
+    (some #(= 2 (:radical %)) (abbreviations/chemical-nodes document))
+    (conj "ChemDraw 18 can reinterpret generated doublet labels during binary CDX import. CDXML and MOL retain the doublet chemistry in the tested workflow; keep SVG or the drawing for its artwork.")))
+
+(defn export-warnings [document]
+  (cond-> (vec (concat (arrow-warnings document) (cdx-radical-warnings document) (bond-warnings document)))
+    (some #(seq (get-in % [:cdx-source :tree :xml-losses]))
+          (tree-seq #(seq (:cdx-imports %)) #(map :document (:cdx-imports %)) document))
+    (conj "CDX conversion omits some CDXML-only properties or objects. Save CDXML or the drawing to retain them.")))
+
+(defn empty-tree [document]
+  (let [s (:style document) id (m/next-id document)
+        properties (geometry-style-properties s)]
+    {:tag 0x8000 :id 0
+     :properties (assoc properties
+                        0x804 (cdx/bytes (* 1000 (:bond-spacing s)) 2)
+                        0x80a (vec (concat [3 0 96 0] (cdx/bytes (* 20 (:font-size s)) 2) [3 0]))
+                        0x100 (text/write-fonts {3 {:name (:font s) :charset 65001}})
+                        0x300 [2 0 255 255 255 255 255 255 0 0 0 0 0 0])
+     :children [{:tag 0x8001 :id id :properties {} :children []}]}))
+
+(defn move-text [text delta]
+  (cond-> text
+    (prop text 0x200) (update-in [:properties 0x200] #(cdx/point (mapv + (cdx/read-point %) delta)))
+    (prop text 0x204) (update-in [:properties 0x204]
+                               (fn [box] (vec (concat (cdx/point (mapv + (cdx/read-point (subvec box 0 8)) delta))
+                                                       (cdx/point (mapv + (cdx/read-point (subvec box 8 16)) delta))))))))
+
+(defn patch-node [document resources id original before after]
+  (let [original (if (and (:replace-source-atom? after)
+                          (or (> (number-prop original 0x400 0) 1) (some #(prop original %) [0x403 0x404 0x432])
+                              (some #(= 0x8003 (:tag %)) (:children original))))
+                   (-> original
+                       (update :properties #(apply dissoc % [0x400 0x403 0x404 0x431 0x432 0x433 0x434]))
+                       (update :children #(filterv (fn [child] (not= 0x8003 (:tag child))) %))) original)
+        changed-label? (or (not= (select-keys before label-keys) (select-keys after label-keys))
+                           (some #(and (contains? before %) (not (contains? after %))) [:label-pos :label-box]))
+        generated (if changed-label? (node-tree document resources id after) {:properties (node-properties resources after)})
+        delta (mapv - (:pos after) (:pos before))]
+    (cond-> (-> original
+                (update :properties merge (:properties generated))
+                (update :children #(mapv (fn [child] (source/translate-tree child delta)) %)))
+      changed-label? (update :children
+                             (fn [children]
+                               (let [index (first (keep-indexed #(when (= 0x8006 (:tag %2)) %1) children))
+                                     label (first (:children generated))]
+                                 (cond
+                                   (and (some? index) label)
+                                   (update children index #(update % :properties
+                                                                   (fn [properties]
+                                                                     (merge (dissoc properties 0x204 0x703 0x704) (:properties label)))))
+                                   (some? index) (into (subvec children 0 index) (subvec children (inc index)))
+                                   label (conj children label)
+                                   :else children))))
+      (and changed-label? (nil? (:charge after))) (update :properties dissoc 0x421)
+      (and changed-label? (nil? (:isotope after))) (update :properties dissoc 0x420)
+      (and changed-label? (nil? (:radical after))) (update :properties dissoc 0x422)
+      (and changed-label? (not (contains? after :hydrogen-count))) (update :properties dissoc 0x42b)
+      (and changed-label? (not= :show (:label-visibility after))) (update :properties dissoc 0x442 0x443)
+      (and changed-label? (not (:hide-hydrogens? after))) (update :properties dissoc 0x444))))
+
+(defn page-path [tree]
+  (first (keep-indexed #(when (= 0x8001 (:tag %2)) [:children %1]) (:children tree))))
+
+(declare write-edited)
+
+(defn imported-sources
+  "Materialize retained fragment sources into one ID/resource namespace. The
+  model keeps immutable copy records; the codec owns all format-specific work."
+  [document]
+  (if-not (seq (:cdx-imports document)) document
+    (let [first-source (get-in document [:cdx-imports 0 :document :cdx-source])
+          layout (when-not (or (:partial? first-source) (get-in document [:cdx-source :partial?]))
+                   (some-> (:tree first-source) (get-in (page-path (:tree first-source))) :properties
+                           (select-keys [0x204 0x80f 0x810 0x816 0x818 0x819])))
+          initial (or (get-in document [:cdx-source :tree])
+                      (cond-> (empty-tree document)
+                        (seq layout) (-> (assoc-in [:children 0 :properties] layout)
+                                         (update :properties merge (select-keys (get-in first-source [:tree :properties])
+                                                                               [0x800 0x801 0x802])))))
+          start (max (source/maximum-id initial) (m/next-id document))
+          [tree additions _]
+          (reduce
+           (fn [[tree additions last-id] {:keys [ids offset] fragment :document}]
+             (if-not (some (fn [[[kind _] new-id]] (get-in document [kind new-id])) ids)
+               [tree additions last-id]
+               (let [original (write-edited fragment)
+                     visible-ids (into {} (map (fn [[[kind id] new-id]] [id new-id]) ids))
+                     [mapping last-id] (reduce (fn [[mapping last-id] object]
+                                                (let [id (:id object)]
+                                                  (if (or (zero? id) (contains? mapping id)) [mapping last-id]
+                                                      [(assoc mapping id (inc last-id)) (inc last-id)])))
+                                              [visible-ids last-id] (source/objects original))
+                     resources (source/merge-resources tree original)
+                     imported (source/remap-tree original mapping (:fonts resources) (:colors resources) offset
+                                                 (source/stereo-group-map tree original))
+                     page (page-path (:tree resources))
+                     ;; Page wrappers are layout, not chemical groups. ChemDraw
+                     ;; treats an artificial group as one reaction participant
+                     ;; and discards the schemes inside it on its next save.
+                     children (mapv #(dissoc % :xml-index)
+                                    (mapcat #(if (= 0x8001 (:tag %)) (:children %) [%]) (:children imported)))
+                     tree (update-in (:tree resources) (conj page :children) into children)
+                     additions (reduce-kv
+                                (fn [result [kind id] new-id]
+                                  (assoc-in result [kind new-id] (m/copied-entity fragment kind id ids offset))) additions ids)]
+                 [tree additions last-id])))
+           [initial {} start] (:cdx-imports document))
+          paths (read tree)
+          baseline (reduce (fn [baseline kind]
+                             (reduce-kv (fn [baseline id entity]
+                                          (assoc-in baseline [kind id] (assoc entity :cdx-path (get-in paths [kind id :cdx-path]))))
+                                        baseline (kind additions)))
+                           (or (get-in document [:cdx-source :baseline]) m/blank) [:nodes :bonds :objects])
+          baseline (cond-> baseline (seq (:groups paths)) (assoc :groups (:groups paths)))]
+      (-> document (dissoc :cdx-imports)
+          (assoc :cdx-source {:tree tree :baseline baseline :partial? (get-in document [:cdx-source :partial?])})))))
+
+(defn allocate-fragments [tree page document baseline]
+  (let [components (m/components document)
+        inherited (fn [ids] (some #(some-> (get-in baseline [:nodes % :cdx-path]) pop pop) (sort ids)))
+        last-id (atom (max (source/maximum-id tree) (m/next-id document)))
+        add-fragment (fn [tree]
+                       (let [path (conj page :children (count (:children (get-in tree page))))]
+                         [(assoc-in tree path {:tag 0x8003 :id (swap! last-id inc)
+                                               :properties (if (= 1 (:mol-chiral document)) {0x501 [1]} {})
+                                               :children []}) path]))]
+    (reduce (fn [[tree parents] ids]
+              (if-let [path (inherited ids)]
+                [tree (into parents (map #(vector % path)) ids)]
+                (let [[tree path] (add-fragment tree)]
+                  [tree (into parents (map #(vector % path)) ids)])))
+            [tree {}] components)))
+
+(defn write-edited
+  "Patch source objects in place; retain unrelated properties and document objects."
+  [document]
+  (let [document (imported-sources document)
+        {:keys [tree baseline partial?]} (:cdx-source document)
+        resources (export-resources document (or tree (empty-tree document)))
+        tree (:tree resources)
+        baseline (or baseline m/blank)
+        tree (patch-geometry-style tree (:style baseline) (:style document))
+        page (or (page-path tree) [:children 0])
+        [tree fragment-path] (allocate-fragments tree page document baseline)
+        tree (reduce
+              (fn [tree kind]
+                (reduce (fn [tree [id before]]
+                          (if-let [path (:cdx-path before)]
+                            (if-let [after (get-in document [kind id])]
+                              (if (= (dissoc before :cdx-path) (dissoc after :cdx-path)) (assoc-in tree (conj path :id) id)
+                                  (update-in tree path
+                                             (fn [original]
+                                               (assoc (case kind
+                                                 :nodes (patch-node document resources id original before after)
+                                                 :bonds (patch-bond resources id original before after)
+                                                 :objects (if (= :text (:kind after))
+                                                            (cond-> (move-text original (mapv - (:pos after) (:pos before)))
+                                                              (not= (select-keys after caption-keys) (select-keys before caption-keys))
+                                                              (update :properties merge (:properties (object-tree document resources id after))))
+                                                            (patch-arrow document resources id original after))) :id id))))
+                              (assoc-in tree path nil)) tree)) tree (kind baseline)))
+              tree [:nodes :bonds :objects])
+        tree (reduce (fn [tree kind]
+                       (reduce (fn [tree [id entity]]
+                                 (if (get-in baseline [kind id :cdx-path]) tree
+                                     (let [parent (case kind :nodes (fragment-path id)
+                                                        :bonds (fragment-path (first (m/ends entity))) page)
+                                           object (case kind :nodes (node-tree document resources id entity)
+                                                        :bonds (bond-tree resources id entity) (object-tree document resources id entity))]
+                                       (update-in tree (conj parent :children) conj object))))
+                               tree (kind document))) tree [:nodes :bonds :objects])
+        present (m/all-items document)
+        tree (source/restrict-tree (write-abbreviations document resources tree) baseline present partial?)]
+    (layout/write-groups tree (:groups baseline) (:groups document) present)))
+
+(defn write [document]
+  (let [{:keys [tree baseline]} (:cdx-source document)]
+    (if (and tree (not (get-in document [:cdx-source :partial?]))
+             (= baseline (dissoc document :cdx-source))) tree (write-edited document))))
+
+(defn compact-source
+  "Resolve copy records before portable serialization. Selected artwork must not
+  embed unselected source objects or their old baselines in SVG/clipboard data."
+  [document]
+  (if-not (or (seq (:cdx-imports document)) (get-in document [:cdx-source :partial?])) document
+    (let [tree (dissoc (write document) :xml-original)
+          paths (read tree)
+          document (reduce (fn [doc kind]
+                             (update doc kind #(into {} (map (fn [[id entity]]
+                                                              [id (assoc entity :cdx-path (get-in paths [kind id :cdx-path]))]) %))))
+                           (dissoc document :cdx-source :cdx-imports) [:nodes :bonds :objects])]
+      (assoc document :cdx-source {:tree tree :baseline document}))))
+
+(defn place-on-page
+  "Keep new/selected artwork inside the native page; retain imported page layouts."
+  [document]
+  (if (and (get-in document [:cdx-source :tree]) (not (get-in document [:cdx-source :partial?]))) document
+      (let [[left top] (drawing/bounds document)
+            delta [(max 0 (- 36 left)) (max 0 (- 36 top))]]
+        (if (= [0 0] delta) document
+            (m/transform-selection document (m/all-items document) #(v/translate % delta))))))

@@ -1,0 +1,72 @@
+(ns molsketch-cljs.formats.cdx-text
+  (:require [molsketch-cljs.formats.cdx :as cdx]))
+
+(def encodings
+  {0 "windows-1252" 1 "windows-1252" 65001 "utf-8" 1200 "utf-16le" 1201 "utf-16be"
+   10000 "macintosh" 10007 "x-mac-cyrillic" 874 "windows-874" 932 "shift_jis"
+   936 "gbk" 949 "euc-kr" 950 "big5" 1250 "windows-1250" 1251 "windows-1251"
+   1252 "windows-1252" 1253 "windows-1253" 1254 "windows-1254" 1255 "windows-1255"
+   1256 "windows-1256" 1257 "windows-1257" 1258 "windows-1258" 28591 "iso-8859-1"})
+
+(defn decode [data charset]
+  (let [encoding (get encodings charset)]
+    (when-not encoding (throw (ex-info "Unsupported CDX text character set" {:charset charset})))
+    (.decode (js/TextDecoder. encoding #js {:fatal true}) (js/Uint8Array. (clj->js data)))))
+
+(defn utf8 [text] (vec (.encode (js/TextEncoder.) text)))
+
+(defn read-fonts [data]
+  (if data
+    (loop [offset 4 remaining (cdx/integer (subvec data 2 4) false) result {}]
+      (if (zero? remaining) result
+          (let [id (cdx/integer (subvec data offset (+ offset 2)) false)
+                charset (cdx/integer (subvec data (+ offset 2) (+ offset 4)) false)
+                size (cdx/integer (subvec data (+ offset 4) (+ offset 6)) false)
+                end (+ offset 6 size) name-bytes (subvec data (+ offset 6) end)]
+            (recur end (dec remaining) (assoc result id {:name (try (decode name-bytes 65001)
+                                                                   (catch :default _ (decode name-bytes charset)))
+                                                        :charset charset :name-bytes name-bytes})))))
+    {3 {:name "Helvetica" :charset 10000}}))
+
+(defn write-fonts [fonts]
+  (vec (concat [1 0] (cdx/bytes (count fonts) 2)
+               (mapcat (fn [[id {:keys [name charset name-bytes]}]]
+                         (let [data (or name-bytes (utf8 name))]
+                           (concat (cdx/bytes id 2) (cdx/bytes charset 2) (cdx/bytes (count data) 2) data)))
+                       (sort-by key fonts)))))
+
+(defn unicode-fonts [fonts names]
+  (reduce (fn [fonts name]
+            (if (some #(and (= name (:name %)) (= 65001 (:charset %))) (vals fonts)) fonts
+                (let [id (inc (reduce max 2 (keys fonts)))]
+                  (when (> id 65535) (throw (ex-info "The CDX font table is full" {})))
+                  (assoc fonts id {:name name :charset 65001})))) fonts (distinct names)))
+
+(defn font-id [fonts name]
+  (or (first (for [[id font] (sort-by key fonts) :when (and (= name (:name font)) (= 65001 (:charset font)))] id))
+      (throw (ex-info "The text font was not registered for export" {:font name}))))
+
+(defn read-runs [data fonts colors default-font]
+  (let [n (cdx/integer (subvec data 0 2) false)
+        raw (subvec data (+ 2 (* n 10)))
+        styles (mapv (fn [i]
+                       (let [p (+ 2 (* i 10)) id (cdx/integer (subvec data (+ p 2) (+ p 4)) false)
+                             font (or (get fonts id) (get fonts default-font) {:name "Helvetica" :charset 10000})]
+                         {:start (cdx/integer (subvec data p (+ p 2)) false) :font-id id
+                          :font (:name font) :charset (:charset font)
+                          :face (cdx/integer (subvec data (+ p 4) (+ p 6)) false)
+                          :size (/ (cdx/integer (subvec data (+ p 6) (+ p 8)) false) 20)
+                          :color (get colors (cdx/integer (subvec data (+ p 8) (+ p 10)) false) "#000000")})) (range n))]
+    (if (zero? n)
+      [{:text (decode raw (:charset (get fonts default-font) 10000))}]
+      (mapv (fn [run end] (assoc run :text (decode (subvec raw (:start run) end) (:charset run))))
+            styles (concat (map :start (rest styles)) [(count raw)])))))
+
+(defn write-runs [runs]
+  (let [{:keys [styles data]}
+        (reduce (fn [{:keys [styles data]} {:keys [text font-id face size color-id]
+                                           :or {face 0 size 10 color-id 0}}]
+                  (when (> (count data) 65535) (throw (ex-info "A CDX text run starts beyond the supported byte range" {})))
+                  {:styles (into styles (mapcat #(cdx/bytes % 2) [(count data) font-id face (* 20 size) color-id]))
+                   :data (into data (utf8 text))}) {:styles [] :data []} runs)]
+    (vec (concat (cdx/bytes (count runs) 2) styles data))))

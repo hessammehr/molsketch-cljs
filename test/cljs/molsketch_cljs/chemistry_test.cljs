@@ -1,0 +1,137 @@
+(ns molsketch-cljs.chemistry-test
+  (:require [cljs.test :refer-macros [deftest is async]]
+            [clojure.string :as str]
+            [molsketch-cljs.chemistry :as chemistry]
+            [molsketch-cljs.formats.molfile :as molfile]
+            [molsketch-cljs.formats.svg :as svg]
+            [molsketch-cljs.formats.native :as native]
+            [molsketch-cljs.model :as m]
+            [molsketch-cljs.util :as v]
+            [molsketch-cljs.model-test :refer [ethanol]]))
+
+(defn approx? [a b] (< (abs (- a b)) 0.002))
+
+(deftest connection-table-roundtrips
+  (doseq [writer [molfile/write-v2000 molfile/write-v3000]]
+    (let [restored (molfile/read (writer (-> ethanol
+                                           (assoc :name "ethanol")
+                                           (assoc-in [:nodes 3 :isotope] 18)
+                                           (assoc-in [:nodes 3 :charge] -1)
+                                           (assoc-in [:bonds 4 :display] :wedge))))]
+      (is (= 3 (count (:nodes restored))))
+      (is (= 2 (count (:bonds restored))))
+      (is (= 18 (get-in restored [:nodes 3 :isotope])))
+      (is (= -1 (get-in restored [:nodes 3 :charge])))
+      (is (= :wedge (:display (first (vals (:bonds restored))))))
+      (is (every? true? (map approx? [24 0] (get-in restored [:nodes 3 :pos])))))))
+
+(deftest display-scale-keeps-original-mol-coordinates
+  (let [original (molfile/write ethanol)
+        displayed (chemistry/read-mol original)]
+    (is (approx? (get-in m/blank [:style :bond-length]) (m/median-bond-length displayed)))
+    (is (= original (molfile/write displayed)))))
+
+(deftest sdf-metadata-and-layout
+  (let [documents [(assoc ethanol :name "" :properties {"label" "first α\nsecond line"})
+                   (assoc ethanol :name "second" :properties {"score" "12.5"})]
+        restored (molfile/sdf-records (molfile/write-sdf documents))
+        combined (chemistry/combine-records restored)
+        output (molfile/sdf-records (chemistry/write-sdf combined))]
+    (is (= 2 (count restored)))
+    (is (= "" (:name (first restored))))
+    (is (= "first α\nsecond line" (get-in restored [0 :properties "label"])))
+    (is (= 6 (count (:nodes combined))))
+    (is (= 2 (count (:records combined))))
+    (is (= ["" "second"] (mapv :name output)))
+    (is (= ["first α\nsecond line" "12.5"] [(get-in output [0 :properties "label"]) (get-in output [1 :properties "score"])]))))
+
+(deftest chemical-loss-is-explicit
+  (is (thrown-with-msg? js/Error #"Expand these labels" (chemistry/write-mol (assoc-in ethanol [:nodes 3 :label] "OEt")))))
+
+(deftest insertion-retains-absolute-stereochemistry
+  (let [fragment (assoc ethanol :mol-chiral 1)
+        [document selection] (m/append-document m/blank fragment [40 50])
+        restored (molfile/read (chemistry/write-mol (m/selected-document document selection)))
+        sdf (molfile/sdf-records (chemistry/write-sdf document))]
+    (is (= 1 (:mol-chiral restored)))
+    (is (= 1 (:mol-chiral (first sdf))))))
+
+(deftest svg-retains-the-editable-drawing
+  (let [document (-> ethanol (assoc :name "<draw & edit>")
+                     (assoc-in [:bonds 4 :display] :hash))]
+    (is (= document (svg/read (svg/write document)))))
+  (is (thrown-with-msg? js/Error #"no molsketch chemical data" (svg/read "<svg xmlns='http://www.w3.org/2000/svg'/>"))))
+
+(deftest large-connection-tables
+  (let [document (assoc m/blank :nodes (into {} (for [i (range 1001)] [i {:pos [(* i 14) 0]}])))
+        text (molfile/write document)]
+    (is (.includes text "V3000"))
+    (is (= 1001 (count (:nodes (molfile/read text)))))))
+
+(deftest unsupported-mol-annotations-are-retained-and-reported
+  (let [text (str/replace (molfile/write ethanol) "M  END" "M  STY  1   1 SUP\nM  END")
+        document (molfile/read text)]
+    (is (seq (:warnings document)))
+    (is (= text (molfile/write document)))
+    (is (thrown-with-msg? js/Error #"unsupported MOL" (chemistry/write-mol document)))))
+
+(deftest stereochemical-smiles-roundtrips
+  (async done
+    (-> (js/Promise.all
+         (clj->js
+          (for [smiles ["C[C@H](O)C(=O)O" "C[C@@H](O)C(=O)O" "F/C=C/F" "F/C=C\\F"
+                        "[13CH3][NH3+]" "c1ccncc1" "c1cc[nH]c1" "[Na+].[Cl-]" "[CH2]C" "[H][C@@](F)(Cl)Br"]]
+            (-> (chemistry/canonical-smiles smiles)
+                (.then (fn [expected]
+                         (-> (chemistry/read-smiles smiles)
+                             (.then (fn [document]
+                                      (is (approx? (get-in document [:style :bond-length]) (or (m/median-bond-length document)
+                                                                                             (get-in document [:style :bond-length]))))
+                                      (-> (chemistry/write-smiles document)
+                                          (.then #(is (= expected %) (str "SMILES round trip: " smiles)))))))))))))
+        (.then (fn [_] (done)))
+        (.catch (fn [error] (is false (str error)) (done))))))
+
+(deftest cleanup-retains-identity
+  (async done
+    (let [original (atom nil) expected (atom nil)]
+      (-> (chemistry/read-smiles "C[C@@H](O)C(=O)O")
+          (.then (fn [document]
+                   (let [distorted (assoc-in document [:nodes 1 :pos] [-80 70])]
+                     (reset! original distorted)
+                     (chemistry/write-smiles distorted))))
+          (.then (fn [smiles] (reset! expected smiles) (chemistry/clean-up @original)))
+          (.then (fn [tidy]
+                   (is (= (set (keys (:nodes @original))) (set (keys (:nodes tidy)))))
+                   (is (= (count (:bonds @original)) (count (:bonds tidy))))
+                   (chemistry/write-smiles tidy)))
+          (.then (fn [smiles] (is (= @expected smiles)) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest generated-caffeine-has-upright-ring-sides
+  (async done
+    (let [smiles "Cn1c(=O)c2c(ncn2C)n(C)c1=O"
+          check-sides (fn [document]
+                        (doseq [[a b] [[5 6] [13 2]]]
+                          (let [[[ax ay] [bx by]] (map #(get-in document [:nodes % :pos]) [a b])]
+                            (is (< (abs (- ax bx)) 0.001))
+                            (is (> (abs (- ay by)) 14)))))]
+      (-> (chemistry/with-molecule smiles
+            (fn [^js molecule]
+              (.set_new_coords molecule true)
+              (chemistry/read-mol (.get_molblock molecule))))
+          (.then (fn [original]
+                   (-> (chemistry/read-smiles smiles)
+                       (.then (fn [document]
+                                (check-sides document)
+                                (let [distance (fn [doc [a b]]
+                                                 (v/distance (get-in doc [:nodes a :pos]) (get-in doc [:nodes b :pos])))
+                                      errors (for [a (keys (:nodes original)) b (keys (:nodes original)) :when (< a b)]
+                                               (abs (- (distance original [a b]) (distance document [a b]))))]
+                                  (is (< (apply max errors) 1e-8) "Uprighting is a rigid rotation"))
+                                (chemistry/clean-up document))))))
+          (.then (fn [cleaned]
+                   (check-sides cleaned)
+                   (js/Promise.all #js [(chemistry/write-smiles cleaned) (chemistry/canonical-smiles smiles)])))
+          (.then (fn [result] (is (= (aget result 0) (aget result 1))) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))

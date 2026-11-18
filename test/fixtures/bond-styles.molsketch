@@ -1,0 +1,27 @@
+{:style {:bond-length 30 :line-width 1 :bold-width 4 :bond-spacing 0.12 :margin 2
+         :hash-spacing 2.7 :font "Helvetica" :font-size 10 :color "#000000"}
+ :nodes {1 {:pos [10 20]} 2 {:pos [40 20] :elem :O}
+         3 {:pos [90 20]} 4 {:pos [120 20] :elem :N}
+         5 {:pos [170 20]} 6 {:pos [200 20]}
+         7 {:pos [250 20]} 8 {:pos [280 20]}
+         9 {:pos [10 80]} 10 {:pos [40 65]}
+         11 {:pos [90 80]} 12 {:pos [120 65]}
+         13 {:pos [170 80]} 14 {:pos [200 65]}
+         15 {:pos [250 80]} 16 {:pos [280 65]}
+         17 {:pos [10 140]} 18 {:pos [40 125]}
+         19 {:pos [90 140]} 20 {:pos [120 125]}
+         21 {:pos [170 140]} 22 {:pos [200 125]}
+         23 {:pos [250 140]} 24 {:pos [280 125]}}
+ :bonds {31 {:ends [1 2] :nodes #{1 2}}
+         32 {:ends [3 4] :nodes #{3 4} :order 2}
+         33 {:ends [5 6] :nodes #{5 6} :order 3}
+         34 {:ends [7 8] :nodes #{7 8} :order 1.5}
+         35 {:ends [9 10] :nodes #{9 10} :display :wedge}
+         36 {:ends [11 12] :nodes #{11 12} :display :wedge-end}
+         37 {:ends [13 14] :nodes #{13 14} :display :hash}
+         38 {:ends [15 16] :nodes #{15 16} :display :hash-end}
+         39 {:ends [17 18] :nodes #{17 18} :display :hollow}
+         40 {:ends [19 20] :nodes #{19 20} :display :bold}
+         41 {:ends [21 22] :nodes #{21 22} :display :dash}
+         42 {:ends [23 24] :nodes #{23 24} :display :wavy}}
+ :objects {}}

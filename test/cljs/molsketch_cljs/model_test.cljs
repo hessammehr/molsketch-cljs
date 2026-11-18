@@ -1,0 +1,95 @@
+(ns molsketch-cljs.model-test
+  (:require [cljs.test :refer-macros [deftest is testing]]
+            [molsketch-cljs.history :as history]
+            [molsketch-cljs.model :as m]
+            [molsketch-cljs.util :as v]
+            [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.formats.svg :as svg]))
+
+(def ethanol
+  (assoc m/blank
+         :style m/reference-style
+         :nodes {1 {:pos [0 0]} 2 {:pos [12 -7]} 3 {:pos [24 0] :elem :O}}
+         :bonds {4 {:nodes #{1 2} :ends [1 2]} 5 {:nodes #{2 3} :ends [2 3]}}))
+
+(deftest new-artwork-uses-the-supplied-reference-style
+  (is (= {:bond-length 14.3984375 :line-width 0.907073974609375 :bold-width 2
+          :bond-spacing 0.18 :margin 1.6015625 :hash-spacing 1.92755126953125
+          :font "Helvetica" :font-size 10 :color "#000000"}
+         (:style m/blank))))
+
+(deftest history-boundaries
+  (let [h (-> (history/create ethanol)
+              (history/commit (m/transform-selection ethanol #{[:nodes 3]} #(v/translate % [10 0]))))]
+    (is (= 1 (count (:past h))))
+    (is (= ethanol (:present (history/undo h))))
+    (is (= h (history/redo (history/undo h))))
+    (is (= h (history/commit h (:present h))))
+    (is (empty? (:future (history/commit (history/undo h) m/blank))))))
+
+(deftest selection-integrity
+  (is (= #{1 2 3} (m/component ethanol 1)))
+  (is (= #{1 2} (set (keys (:nodes (m/selected-document ethanol #{[:bonds 4]}))))))
+  (is (= #{4} (set (keys (:bonds (m/selected-document ethanol #{[:nodes 1] [:nodes 2]}))))))
+  (let [deleted (m/delete-selection ethanol #{[:nodes 2]})]
+    (is (= 2 (count (:nodes deleted))))
+    (is (empty? (:bonds deleted))))
+  (let [joined (m/join-atoms ethanol 2 1)]
+    (is (= #{1 3} (set (keys (:nodes joined)))))
+    (is (= [1 3] (m/ends (first (vals (:bonds joined))))))))
+
+(deftest chemistry-and-degenerate-geometry
+  (is (= 3 (m/hydrogens ethanol 1)))
+  (is (= 2 (m/hydrogens ethanol 2)))
+  (is (= 1 (m/hydrogens ethanol 3)))
+  (is (= [0 0] (v/normalize [0 0] 1)))
+  (is (= [[0 0] [0 0]] (v/clip-line [0 0] [0 0] 2 2)))
+  (is (= 4 (count (:nodes (m/sprout ethanol 1))))))
+
+(deftest portable-vector-export
+  (let [source (svg/write (assoc-in ethanol [:nodes 3 :label] "<OH&>"))]
+    (is (.includes source "xmlns=\"http://www.w3.org/2000/svg\""))
+    (is (.includes source "stroke-width=\"0.907073974609375\""))
+    (is (.includes source "font-family=\"Helvetica, Arial, sans-serif\""))
+    (is (.includes source "xml:space=\"preserve\""))
+    (is (.includes source "&lt;OH&amp;&gt;"))
+    (is (not (.includes source "selected")))
+    (is (not (.includes source "NaN"))))
+  (is (.includes (svg/write m/blank) "viewBox=")))
+
+(deftest labels-face-their-bonds
+  (let [left (assoc-in ethanol [:nodes 1 :elem] :O)
+        right (assoc-in ethanol [:nodes 3 :elem] :O)]
+    (is (= "HO" (apply str (map :text (:runs (drawing/label-layout left 1))))))
+    (is (= "end" (:anchor (drawing/label-layout left 1))))
+    (is (= "OH" (apply str (map :text (:runs (drawing/label-layout right 3)))))))
+  (is (= "H2NHN" (apply str (map :text (drawing/reverse-formula-runs (drawing/formula-runs "NHNH2")))))))
+
+(deftest visible-hydrogens-respect-charge-and-carbon-adornments
+  (doseq [[node expected] [[{:elem :Cl :charge -1} "Cl−"]
+                          [{:elem :O :charge -1} "OH−"]
+                          [{:elem :N :charge 1} "NH4+"]
+                          [{:elem :N :charge -1} "NH2−"]
+                          [{:elem :B :charge -1} "BH4−"]
+                          [{:elem :C} "CH4"]
+                          [{:elem :C :isotope 13} "13CH4"]
+                          [{:elem :C :radical 2} "CH3•"]]]
+    (let [document (assoc m/blank :nodes {1 (assoc node :pos [0 0])})]
+      (is (= expected (apply str (map :text (drawing/atom-runs document 1)))))))
+  (let [document (assoc m/blank :nodes {1 {:pos [0 0] :elem :C :radical 2 :valence 3} 2 {:pos [30 0]}}
+                        :bonds {3 {:ends [1 2] :nodes #{1 2}}})]
+    (is (= 2 (m/hydrogens document 1)) "MOL valence already includes the radical adjustment")
+    (is (= "CH2•" (apply str (map :text (drawing/atom-runs document 1)))))))
+
+(deftest warnings-follow-the-affected-items
+  (let [warning {:kind :unsupported-chemistry :items #{[:nodes 3]}}
+        document (assoc ethanol :warnings [warning])
+        selected (m/selected-document document #{[:nodes 1] [:nodes 2]})
+        [inserted selection] (m/append-document document document [50 50])
+        copied (m/selected-document inserted selection)
+        warned (first (:items (first (:warnings copied))))]
+    (is (empty? (:warnings selected)))
+    (is (empty? (:warnings (m/delete-selection document #{[:nodes 3]}))))
+    (is (= 1 (count (:warnings copied))))
+    (is (contains? selection warned))
+    (is (not= [:nodes 3] warned))))

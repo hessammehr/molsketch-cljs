@@ -1,0 +1,187 @@
+(ns molsketch-cljs.bonds-test
+  (:require [clojure.string :as str]
+            [cljs.test :refer-macros [deftest is]]
+            [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.formats.cdxml :as cdxml]
+            [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.chemdraw :as chemdraw]
+            [molsketch-cljs.formats.xml :as xml]
+            [molsketch-cljs.model :as m]
+            [molsketch-cljs.util :as v]
+            ["fs" :as fs]))
+
+(defn midpoint [a b] (v/scale (v/translate a b) 0.5))
+
+(defn path-numbers [text]
+  (mapv js/parseFloat (re-seq #"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?" text)))
+
+(defn native-polygons [filename]
+  (let [svg (xml/parse (fs/readFileSync filename "utf8"))]
+    (keep (fn [path]
+            (let [commands (.getAttribute path "d")]
+              (when (re-matches #"M[MLZ\s.,0-9+eE-]+" commands)
+                ;; Discard the crop translation, retaining document units.
+                (let [[a b c d] (path-numbers (.getAttribute path "transform"))
+                      points (mapv (fn [[x y]] [(+ (* a x) (* c y)) (+ (* b x) (* d y))])
+                                   (partition 2 (path-numbers commands)))]
+                  (if (= (first points) (peek points)) (pop points) points)))))
+          (array-seq (.getElementsByTagName svg "path")))))
+
+(defn native-bond-strokes [filename]
+  (for [[p q r s :as points] (native-polygons filename) :when (= 4 (count points))]
+    {:ends (if (< (v/distance p q) (v/distance q r))
+             [(midpoint p q) (midpoint r s)] [(midpoint q r) (midpoint s p)])
+     :width (min (v/distance p q) (v/distance q r))}))
+
+(defn rendered-polygons [document id]
+  (for [node (tree-seq coll? seq (drawing/bond document id))
+        :when (and (vector? node) (= :polygon (first node)))
+        :let [[_ attrs] node]]
+    (mapv #(mapv js/parseFloat (str/split % #",")) (str/split (:points attrs) #"\s+"))))
+
+(defn polygon-error [a b]
+  (let [directed (fn [p q] (apply max (map (fn [point] (apply min (map #(v/distance-squared point %) q))) p)))]
+    (max (directed a b) (directed b a))))
+
+(defn stereo-matches [document id native]
+  (mapv (fn [points]
+          (let [[index error] (apply min-key second (map-indexed (fn [i polygon] [i (polygon-error points polygon)]) native))]
+            {:path index :error (js/Math.sqrt error)}))
+        (rendered-polygons document id)))
+
+(deftest native-lactic-acid-stereobonds
+  (doseq [[input target id polygons tolerance]
+          [["transfer/reference-style-lactic-acid.cdxml" "native/reference-style-lactic-acid.svg" 7 1 0.001]
+           ["native/lactic-acid.cdxml" "native/lactic-acid.svg" 8 10 0.01]]]
+    (let [document (cdxml/read (fs/readFileSync (str "test/fixtures/" input) "utf8"))
+          matches (stereo-matches document id (native-polygons (str "test/fixtures/" target)))]
+      (is (= polygons (count matches) (count (distinct (map :path matches)))))
+      (is (every? #(< (:error %) tolerance) matches) (str input " " matches)))))
+
+(deftest native-reference-scale-stereobond-joins
+  (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/stereo-controls.cdxml" "utf8"))
+        native (vec (native-polygons "test/fixtures/native/stereo-controls.svg"))]
+    (doseq [[id expected tolerance] [[3 1 0.001] [11 1 0.001] [19 1 0.001] [29 1 0.001] [41 1 0.001]
+                                     [53 6 0.01] [61 5 0.01] [71 4 0.06]]]
+      (let [matches (stereo-matches document id native)]
+        (is (= expected (count matches) (count (distinct (map :path matches)))))
+        (is (every? #(< (:error %) tolerance) matches) (str "Bond " id " " matches))))))
+
+(deftest private-reference-stereobonds
+  (when-let [source (.-MOLSKETCH_REFERENCE_CDXML js/process.env)]
+    (when-let [target (.-MOLSKETCH_REFERENCE_SVG js/process.env)]
+      (let [document (cdxml/read (fs/readFileSync source "utf8"))
+            native (vec (native-polygons target))
+            matches (vec (for [[id bond] (:bonds document)
+                          :let [display (:display bond)]
+                          :when (#{:wedge :wedge-end :hash :hash-end} display)
+                          :let [kind (if (#{:wedge :wedge-end} display) :solid :hashed)
+                                labelled? (boolean (some #(seq (drawing/atom-runs document %)) (m/ends bond)))]
+                          contour (stereo-matches document id native)]
+                           (assoc contour :bond id :kind kind :labelled? labelled?)))]
+        (is (= 107 (count matches) (count (distinct (map :path matches)))))
+        (doseq [[kind labelled? expected tolerance] [[:solid false 22 0.01] [:hashed false 11 0.01]
+                                                    [:solid true 20 0.09] [:hashed true 54 0.08]]]
+          (let [group (filter #(and (= kind (:kind %)) (= labelled? (:labelled? %))) matches)
+                largest (reduce max 0 (map :error group))]
+            (println "Reference stereobond contours" kind (if labelled? "labelled" "unlabelled")
+                     (count group) "largest difference" largest "pt")
+            (is (= expected (count group)))
+            (is (< largest tolerance) (str (filter #(>= (:error %) tolerance) group)))))))))
+
+(defn native-bond-lines [filename] (map :ends (native-bond-strokes filename)))
+
+(defn rendered-strokes [document id]
+  (mapv (fn [[_ {:keys [x1 y1 x2 y2 stroke-width]}]] {:ends [[x1 y1] [x2 y2]] :width stroke-width})
+        (filter #(and (vector? %) (= :line (first %)))
+                (tree-seq coll? seq (drawing/bond document id)))))
+
+(defn rendered-lines [document id] (mapv :ends (rendered-strokes document id)))
+
+(defn endpoint-error [[a b] [p q]]
+  (min (max (v/distance a p) (v/distance b q)) (max (v/distance a q) (v/distance b p))))
+
+(defn closest-stroke [native line]
+  (apply min-key #(v/distance (apply midpoint line) (apply midpoint (:ends %))) native))
+
+(deftest native-carbonyl-junction
+  (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/reference-style-lactic-acid.cdxml" "utf8"))
+        target "test/fixtures/native/reference-style-lactic-acid.svg"
+        native (native-bond-strokes target)
+        corner (nth (first (drop 2 (native-polygons target))) 1)
+        join (drawing/outside-bond-join document 4)
+        joint-tip (mapv js/parseFloat (str/split (second (str/split (get-in join [1 :points]) #"\s+")) #","))]
+    (is (< (v/distance joint-tip corner) 0.001))
+    (doseq [[from :as line] (rendered-lines document 10)]
+      (let [native-end (apply min-key #(v/distance from %) (:ends (closest-stroke native line)))]
+        (is (< (v/distance from native-end) 0.001)
+            (str "The centred carbonyl stroke reaches its diagonal bond at " native-end))))))
+
+(deftest native-bond-contour-geometry
+  (let [document (cdxml/read (fs/readFileSync "test/fixtures/native/bond-contours.cdxml" "utf8"))
+        native (native-bond-strokes "test/fixtures/native/bond-contours.svg")
+        comparisons (for [[id bond] (:bonds document) :when (#{2 3} (:order bond))
+                          [i stroke] (map-indexed vector (rendered-strokes document id))
+                          :when (or (= 3 (:order bond)) (= 1 i))
+                          :let [line (:ends stroke) match (closest-stroke native line) [a b] (m/ends bond)
+                                labelled? (or (seq (drawing/atom-runs document a)) (seq (drawing/atom-runs document b)))]]
+                      {:bond id :labelled? (boolean labelled?) :error (endpoint-error line (:ends match))
+                       :width-error (abs (- (:width match) (:width stroke)))})]
+    (is (= 11 (count comparisons)))
+    (doseq [comparison comparisons]
+      (is (< (:error comparison) (if (:labelled? comparison) 0.1 0.01)) (str comparison))
+      (is (< (:width-error comparison) 0.001) (str comparison)))
+    (is (= :dash (get-in document [:bonds 125 :display2])))
+    (is (= 1.5 (get-in document [:bonds 125 :order])))))
+
+(deftest native-source-flags-survive-unrelated-edits
+  (let [document (-> (fs/readFileSync "test/fixtures/transfer/bond-contours-input.cdx") cdx/read chemdraw/read)]
+    (doseq [[id code side] [[101 1 -1] [102 2 1] [103 257 -1] [104 258 1]]]
+      (let [edited (assoc-in document [:bonds id :style :line-width] 1.25)
+            tree (chemdraw/write edited)
+            object (first (filter #(= id (:id %)) (tree-seq #(seq (:children %)) :children tree)))]
+        (is (= side (get-in document [:bonds id :double-side])))
+        (is (= code (chemdraw/number-prop object 0x603 -1)))
+        (is (= 1.25 (chemdraw/coord-prop object 0x807 -1)))))
+    (is (= :dash (get-in document [:bonds 125 :display2])))
+    (is (= 2 (get-in document [:bonds 125 :order])))
+    (is (some #(.includes % "order 1.5") (cdxml/export-warnings document)))))
+
+(deftest private-reference-offset-bonds
+  (when-let [source (.-MOLSKETCH_REFERENCE_CDXML js/process.env)]
+    (when-let [svg (.-MOLSKETCH_REFERENCE_SVG js/process.env)]
+      (let [document (cdxml/read (fs/readFileSync source "utf8")) native (native-bond-strokes svg)
+            comparisons (for [[id bond] (:bonds document)
+                              :when (and (= 2 (:order bond)) (not (zero? (drawing/double-side document bond))))
+                              :let [[a b] (m/ends bond) line (second (rendered-lines document id))
+                                    labelled? (or (seq (drawing/atom-runs document a)) (seq (drawing/atom-runs document b)))]]
+                          {:bond id :labelled? (boolean labelled?) :error (endpoint-error line (:ends (closest-stroke native line)))})
+            plain (remove :labelled? comparisons) labelled (filter :labelled? comparisons)]
+        (is (= 66 (count plain)))
+        (is (= 5 (count labelled)))
+        (println "Reference offset doubles:" (count plain) "unlabelled; largest endpoint difference" (reduce max 0 (map :error plain))
+                 "pt;" (count labelled) "labelled; largest" (reduce max 0 (map :error labelled)) "pt")
+        (is (every? #(< (:error %) 0.01) plain) (str (filter #(>= (:error %) 0.01) plain)))
+        (is (every? #(< (:error %) 0.1) labelled) (str labelled))))))
+
+(deftest ring-inner-strokes-match-native-endpoints
+  (let [document (cdxml/read (fs/readFileSync "test/fixtures/native/constructed-rings.cdxml" "utf8"))
+        native (native-bond-lines "test/fixtures/native/constructed-rings.svg")
+        comparisons (for [[id bond] (:bonds document) :when (= 2 (:order bond))
+                          :let [line (second (rendered-lines document id))
+                                center (apply midpoint line)
+                                closest (apply min-key #(v/distance center (apply midpoint %)) native)]]
+                      {:bond id :error (endpoint-error line closest)})
+        largest (reduce max 0 (map :error comparisons))]
+    (is (= 7 (count comparisons)))
+    (println "Native ring double bonds:" (count comparisons) "inner strokes; largest endpoint difference" largest "pt")
+    (is (< largest 0.01) (str comparisons))))
+
+(deftest regular-ring-insets-follow-the-interior-angle
+  (let [hexagon (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [30 0]} 3 {:pos [45 26]}
+                                               4 {:pos [30 52]} 5 {:pos [0 52]} 6 {:pos [-15 26]}}
+                       :bonds (into {} (map-indexed (fn [i [a b]] [(inc i) {:nodes #{a b} :ends [a b]}])
+                                                  [[1 2] [2 3] [3 4] [4 5] [5 6] [6 1]])))
+        [a b] (drawing/offset-bond-insets hexagon (get-in hexagon [:bonds 1]) 3.6 30)]
+    (is (< (abs (- 2.0785 a)) 0.003))
+    (is (< (abs (- a b)) 1e-8))))

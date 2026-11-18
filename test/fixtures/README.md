@@ -1,0 +1,55 @@
+# Drawing regression corpus
+
+cases.json describes the permanent synthetic corpus. Every case has a checked-in SVG in expected/. The tests compare the complete rendered artwork, check finite geometry, and exercise editable SVG and CDX structure-count round trips. SMILES cases also check stereochemical identity. These run under **npm test**, including CI, without installed fonts or a browser.
+
+Coverage includes twelve label directions; OH/NH2/Cl attachment; isotope, charge, radical and explicit-H labels; Helvetica/Arial typography; styled and multiline captions; bond orders and stereo displays; E/Z isomers; aromatic, fused, spiro and bridged rings; crowded polyols and a steroid framework; disconnected ions; compact and large styles; and several arrow families.
+
+## Independent targets
+
+native/ contains independent ChemDraw 18 SVG exports of **synthetic test drawings**, created locally for this project, with their CDXML inputs. The label-direction and isotope/ammonium MOL sources are included. The lactic-acid case came from a generated MOL; the arrow cases were generated and manipulated in separate test documents. The typography input was exported by molsketch and translated inside the native page before capturing its native SVG. None contains artwork from the user's private Structures.cdx.
+
+Native SVG files are independent visual targets. The expected/ files are snapshots of the editor's current behaviour. A snapshot match detects side effects; it does **not** establish equivalence to ChemDraw.
+
+The 36 native label endpoints are also compared numerically on every test run. The current largest difference is 0.267pt; automatic label origins agree within 0.015pt, limited by CDXML's rounded coordinates. These tolerances must be tightened as fidelity improves.
+
+Known differences remain: bond joins, wedges/hashes, some angled clearances, enhanced-stereo annotations, Bézier head profiles/endpoints, and curved-arrow joins. Native SVG text positioning also differs slightly from native CDXML baselines. Add focused numerical comparisons as each discrepancy is resolved, rather than accepting new snapshots as evidence that it is fixed.
+
+The constructed-ring target checks seven inner double-bond strokes against native SVG rectangles. Their endpoint difference is below 0.0052pt, with a 0.01pt test limit. The bond-contour sheet adds eleven endpoint/width comparisons across explicit sides, stretched/bold rings, an offset carbonyl and triples. Local angles determine insets and actual bond lengths determine relative spacing; labelled endpoints receive only label clipping. These checks do not cover every outer join or exact labelled clearance. Optional private-reference checks cover 66 unlabelled offset doubles within 0.01pt and five approximate labelled examples within 0.1pt.
+
+The corpus currently has 53 cases and thirteen independent native targets. It includes page-edge isotope placement, charge and formula styling, inferred halide and carbon hydrogens, and explicit MOL radical valences. The isotope/ammonium case checks molecular identity. transfer/copied-typography.cdxml captures the browser SVG clipboard and combined CDXML export. The atom-property sheet uses an independent native render of the included synthetic MOL. Command-driven cases cover grouped reaction artwork, condensed and expanded abbreviations, stereochemical identity after transforms, and shared chain and ring operations, including 3–12 rings, fused aromatic systems and unsaturated spiro junctions. Preserving the native groups adds an SVG wrapper to the label-direction and atom-property snapshots. Their paint order and shape and text attributes agree with the earlier snapshots.
+
+transfer/arc-controls.cdxml and native/arc-controls.svg capture 18 independent circular and elliptical arrow controls at the reference line width. Focused contour checks cover both sweep directions, short arcs, full heads, fishhooks and paired heads. The suite allows 0.003pt for shafts and 0.04pt for heads. The command-driven circular arrow case also checks editable interchange.
+
+The reference-style lactic-acid target checks the shared corner and both carbonyl stroke endpoints against the native SVG within 0.001pt. The 25 affected snapshots add angular join polygons or extend centred double-bond strokes. The exact SVG comparison confirmed that the other geometry, labels, and drawing data stayed the same.
+
+transfer/stereo-controls.cdxml and native/stereo-controls.svg capture the reference-scale synthetic stereobond sheet reopened and rendered in ChemDraw. Five solid wedge contours agree within 0.001pt. Eleven unlabelled hash bars agree within 0.01pt, and four bars on a hash to oxygen agree within 0.06pt. The two native lactic acid examples cover a solid wedge and ten hash bars independently. The optional reference checks pair 107 polygons, with unlabelled examples within 0.01pt and labelled examples within 0.084pt. Ten reviewed baseline updates change only the stereobond outlines.
+
+New generated artwork follows the supplied reference's style, rather than ChemDraw's bundled settings. transfer/reference-style-lactic-acid.cdxml is the actual production browser's New → Insert export, with SMILES stereochemistry checked through the clipboard. native/reference-style-lactic-acid.svg is ChemDraw's independent render of that compact input, reopened without an import warning. Its reference dimensions, 10pt labels and remaining wedge/clearance differences are visible in the gallery. The 27 reviewed default-style baseline updates leave the imported/native examples unchanged. Optional private tests compare the defaults directly with the source CDX's style, label sizes and median bond length.
+
+transfer/bond-contours-input.cdx retains the exact automatic/manual position flags and dashed-secondary input used for the native bond sheet. native/bond-contours.cdxml and .svg capture ChemDraw's result, including its order-2 to order-1.5 normalization for Display2=Dash. Source-property tests retain untouched automatic flags through local-width edits.
+
+transfer/bond-style-edits-input.cdxml is the actual production browser export after one previewed command batch and Undo/Redo verification. native/absolute-spacing.cdxml and .svg retain its native result. Field tests verify document/local absolute spacing, widths, side changes and clearing a secondary display. **The native contours differ from the requested absolute gaps.** This case records that unresolved discrepancy; its snapshot is not evidence of visual equivalence. Both chemical exporters warn until the native transfer is corrected. Relative spacing has separate passing native contour comparisons.
+
+transfer/constructed-rings-input.cdxml is the actual browser export from manual aromatic-ring fusion followed by command-driven pyrrole construction. native/constructed-rings.cdxml and .svg are ChemDraw 18's saved chemical result and independent render. The native result preserves 15 atoms, 16 bonds, molecular identities and the NH hydrogen count, without unspecified-node warnings. Coordinate comparisons allow only its two-decimal CDXML rounding; geometric and chemical retention do not prove exact native line-join artwork.
+
+## Reviewing changes
+
+transfer/doublet-resources-input.cdxml records the corrected exporter output for the synthetic atom sheet. transfer/doublet-resources-native.cdxml is ChemDraw 18's saved result from an XML-equivalent control with its resource tables before the page. The doublet remains chemically identified, without an unspecified-node warning. Moving only the tables resolved the CDXML failure; FractionalWidths-only and InterpretChemically-only controls did not. These are interoperability evidence, not additional independent visual targets. The separate binary CDX doublet issue and native triplet normalization remain under investigation.
+
+~~~
+npm test
+npm run visual:render
+~~~
+
+Open target/visual-regressions/index.html to compare current artwork, recorded editor baselines, and available ChemDraw targets. Each row uses one display scale in document units, so padding or crop differences do not independently enlarge the native fonts. Click artwork to inspect its full SVG. Test failures leave actual renders there; CI retains the review artifacts.
+
+After inspecting an intentional change, explicitly record its new editor baselines:
+
+~~~
+npm run visual:render -- --record
+npm test
+~~~
+
+Normal tests never rewrite expected renders. Review baseline diffs alongside the implementation. Keep the independent native targets unchanged unless deliberately recreating the test in ChemDraw; record the reason when replacing them.
+
+Add each newly fixed rendering bug to this corpus. Extend the independent targets across more structures, fonts, scales and destination applications as those workflows are verified. The private full-reference checks remain optional local tests.

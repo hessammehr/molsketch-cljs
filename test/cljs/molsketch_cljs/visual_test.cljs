@@ -1,0 +1,48 @@
+(ns molsketch-cljs.visual-test
+  (:require [cljs.test :refer-macros [deftest is async]]
+            [molsketch-cljs.visual-fixtures :as fixtures]
+            [molsketch-cljs.chemistry :as chemistry]
+            [molsketch-cljs.formats.chemdraw :as chemdraw]
+            [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.cdxml :as cdxml]
+            [molsketch-cljs.formats.svg :as svg]
+            ["fs" :as fs]
+            ["crypto" :as crypto]))
+
+(defn digest [source] (.digest (.update (crypto/createHash "sha256") source) "hex"))
+
+(deftest corpus-integrity
+  (let [ids (map :id (fixtures/cases))
+        expected (map #(subs % 0 (- (count %) 4))
+                      (filter #(.endsWith % ".svg") (fs/readdirSync (str fixtures/fixture-root "expected"))))]
+    (is (= (count ids) (count (distinct ids))) "Each case needs its own baseline")
+    (is (= (set ids) (set expected)) "Case and expected-render inventories must agree")))
+
+(defn verify-case! [{:keys [id smiles identity cdxml]} document]
+  (let [actual (fixtures/artwork document)]
+    (fixtures/output! id actual)
+    (let [expected (fs/readFileSync (str fixtures/fixture-root "expected/" id ".svg") "utf8")
+          restored (svg/read (svg/write document))
+          binary (-> document chemdraw/write cdx/write cdx/read chemdraw/read)]
+      (is (= (digest expected) (digest actual)) (str id ": render changed; inspect " fixtures/actual-root "index.html"))
+      (is (not (re-find #"NaN|Infinity" actual)) (str id ": invalid geometry"))
+      (is (= document restored) (str id ": editable SVG round trip"))
+      (is (= (count (:nodes document)) (count (:nodes binary))) (str id ": CDX atom count"))
+      (is (= (count (:bonds document)) (count (:bonds binary))) (str id ": CDX bond count"))
+      (cond
+        (or smiles identity) (-> (chemistry/canonical-smiles (or smiles identity))
+                   (.then (fn [expected]
+                            (-> (chemistry/write-smiles document)
+                                (.then #(is (= expected %) (str id ": molecular identity")))))))
+        cdxml (is (= (fs/readFileSync (str fixtures/fixture-root cdxml) "utf8") (cdxml/write document))
+                  (str id ": untouched CDXML source"))))))
+
+(deftest drawing-corpus
+  (async done
+    (let [cases (fixtures/cases)]
+      (-> (reduce (fn [promise fixture]
+                    (.then promise (fn [_] (-> (fixtures/load-document fixture)
+                                              (.then #(verify-case! fixture %))))))
+                  (js/Promise.resolve nil) cases)
+          (.then (fn [_] (fixtures/gallery! cases) (done)))
+          (.catch (fn [error] (fixtures/gallery! cases) (is false (str error)) (done)))))))

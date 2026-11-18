@@ -1,0 +1,18 @@
+(ns molsketch-cljs.formats.native
+  (:require [cljs.reader :as reader]
+            [molsketch-cljs.groups :as groups]
+            [molsketch-cljs.model :as model]
+            [molsketch-cljs.formats.chemdraw :as chemdraw]
+            [molsketch-cljs.formats.molfile :as molfile]))
+
+(defn read [text]
+  (let [document (reader/read-string text)]
+    (when-not (and (map? (:nodes document)) (map? (:bonds document))
+                   (or (nil? (:objects document)) (map? (:objects document))))
+      (throw (ex-info "This is not a molsketch drawing" {})))
+    (when-let [data (:groups document)]
+      (when-not (and (map? data) (every? set? (vals data)) (groups/valid? data (model/all-items document)))
+        (throw (ex-info "The drawing contains invalid group membership" {}))))
+    (molfile/validate (merge model/blank document))))
+
+(defn write [document] (pr-str (chemdraw/compact-source document)))

@@ -1,0 +1,113 @@
+(ns molsketch-cljs.typography-test
+  (:require [cljs.test :refer-macros [deftest is]]
+            [molsketch-cljs.typography :as typography]
+            [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.formats.xml :as xml]
+            [molsketch-cljs.formats.cdxml :as cdxml]
+            [molsketch-cljs.model :as m]
+            [molsketch-cljs.util :as v]
+            ["fs" :as fs]))
+
+(defn near? [a b] (< (abs (- a b)) 0.015))
+
+(deftest measured-helvetica-label-bounds
+  ;; Native ChemDraw reference: atom 24, OH, 10pt Helvetica, baseline below.
+  (let [document (assoc m/blank :nodes {24 {:pos [75 111.70310974121094] :elem :O :hydrogen-count 1}})
+        layout (drawing/label-layout document 24)
+        [x y] (:pos layout) [[left top] [right bottom]] (:box layout)]
+    (is (near? 71.11083984375 x))
+    (is (near? 115.38719177246094 y))
+    (is (every? true? (map near? [71.50 108.02 85.37 115.60] [left top right bottom])))))
+
+(deftest measured-kerning-and-subscript-position
+  (let [font m/default-style
+        caption (typography/measure-run font {:text "Vancomycin"})
+        ammonium (typography/layout font (drawing/formula-runs "NH2"))]
+    (is (near? 53.076171875 (get-in caption [:box 1 0])))
+    (is (near? 2.3 (:y (last (:runs ammonium)))))
+    (is (= 7.5 (:size (last (:runs ammonium)))))
+    (is (not (.includes (str (drawing/rich-text m/blank {} (drawing/formula-runs "NH2") [0 0])) "baseline-shift")))))
+
+(deftest kerning-uses-portable-inline-css
+  (let [text (drawing/rich-text m/blank {} [{:text "Vancomycin"}] [0 0])
+        exported (xml/hiccup text)]
+    (is (= {:font-kerning "normal"} (get-in text [1 :style])))
+    (is (.includes exported "style=\"font-kerning:normal\""))))
+
+(deftest nearly-vertical-bonds-keep-hydroxyl-labels-balanced
+  (let [document (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [0.066 30] :elem :O}}
+                        :bonds {3 {:nodes #{1 2} :ends [1 2]}})
+        layout (drawing/label-layout document 2)]
+    (is (= :left (drawing/automatic-label-alignment document 2)))
+    (is (= "OH" (apply str (map :text (:runs layout)))))))
+
+(deftest two-letter-elements-attach-at-the-near-character
+  (let [document (assoc m/blank :nodes {1 {:pos [0 0] :elem :Cl} 2 {:pos [-30 0]}}
+                        :bonds {3 {:nodes #{1 2} :ends [1 2]}})
+        left (drawing/label-layout document 1)
+        right (drawing/label-layout (assoc-in document [:nodes 2 :pos] [30 0]) 1)]
+    ;; Native ChemDraw centres the near character, rather than the whole symbol.
+    (is (near? -3.61083984375 (first (:pos left))))
+    (is (near? 1.11083984375 (first (:pos right))))
+    (is (near? 3.681640625 (second (:pos left))))
+    (is (near? 3.681640625 (second (:pos right))))))
+
+(deftest reversed-labels-keep-charges-at-the-outer-end
+  (let [document (assoc m/blank :nodes {1 {:pos [0 0] :elem :N :charge 1 :isotope 15} 2 {:pos [30 0]}}
+                        :bonds {3 {:nodes #{1 2} :ends [1 2]}})
+        layout (drawing/label-layout document 1)]
+    (is (= "+H315N" (apply str (map :text (:runs layout)))))
+    (is (near? 3.61083984375 (first (:pos layout))))))
+
+(deftest caption-bounds-include-styled-lines-and-anchors
+  (let [runs [{:text "W\ni" :face 1 :size 20}]
+        entity {:kind :text :pos [50 80] :text-anchor "end" :runs runs}
+        document (assoc m/blank :objects {1 entity})
+        measured (typography/bounds m/default-style entity runs (:pos entity))
+        [left top right bottom] (drawing/bounds document)]
+    (is (= [left top right bottom] (vec (flatten measured))))
+    (is (< left 32))
+    (is (> bottom 90))
+    (is (< right 51))))
+
+(deftest label-clearance-follows-the-ink-in-the-bond-direction
+  (let [document (assoc (assoc-in m/blank [:style :margin] 2) :nodes {1 {:pos [0 0] :elem :O} 2 {:pos [-30 0]}}
+                        :bonds {3 {:nodes #{1 2} :ends [1 2]}})
+        left (drawing/clip-label document 1 [-30 0])
+        diagonal (drawing/clip-label document 1 [-30 17.3205])
+        nitrogen (assoc-in document [:nodes 1 :elem] :N)
+        bottom (drawing/clip-label nitrogen 1 [0 30])]
+    (is (< (abs (- (v/distance left [0 0]) 5.5)) 0.1))
+    (is (< 5.5 (v/distance diagonal [0 0]) 6.1))
+    ;; The subscript sits to the side; it must not extend a vertical bond gap.
+    (is (< 5.4 (v/distance bottom [0 0]) 5.8))
+    (is (= [-30 0] (drawing/clip-label document 2 [0 0])))))
+
+(deftest native-label-clearance
+  (let [path (or (.-MOLSKETCH_LABELS_CDXML js/process.env) "test/fixtures/native/label-directions.cdxml")]
+    (let [document (cdxml/read (fs/readFileSync path "utf8"))
+          native (xml/parse (fs/readFileSync (or (.-MOLSKETCH_LABELS_SVG js/process.env)
+                                                "test/fixtures/native/label-directions.svg") "utf8"))
+          paths (.-childNodes (.-documentElement native))
+          polygons (keep (fn [i]
+                           (let [node (.item paths i)]
+                             (when (= "path" (.-nodeName node))
+                               (mapv (fn [[x y]] [(* 0.05 (js/parseFloat x)) (* 0.05 (js/parseFloat y))])
+                                     (partition 2 (re-seq #"-?[0-9]+(?:\.[0-9]+)?" (.getAttribute node "d")))))))
+                         (range (.-length paths)))
+          errors (for [[[id b] polygon] (map vector (sort-by key (:bonds document)) polygons)
+                       :let [[_ n] (m/ends b) p (get-in document [:nodes n :pos])
+                             centers (map #(v/scale (reduce v/translate [0 0] %) 0.5) (take 2 (partition 2 polygon)))
+                             expected (first (sort-by #(v/distance p %) centers))
+                             actual (drawing/clip-label document n (get-in document [:nodes (first (m/ends b)) :pos]))]]
+                   {:bond id :error (v/distance expected actual)})
+          worst (take 5 (sort-by :error > errors))]
+      (is (= 36 (count errors)))
+      (println "Native label clearances:" (count errors) "bonds; largest endpoint difference" (:error (first worst)) "pt")
+      (is (< (:error (first worst)) 0.27) (str worst))
+      (let [automatic (update document :nodes #(into {} (for [[id node] %]
+                                                        [id (dissoc node :label-pos :label-box :label-anchor
+                                                                    :label-alignment :label-reverse?)])))
+            differences (for [[id node] (:nodes document) :when (:label-pos node)]
+                          (v/distance (:label-pos node) (:pos (drawing/label-layout automatic id))))]
+        (is (< (apply max differences) 0.015) (str "Automatic label origin difference: " (apply max differences)))))))

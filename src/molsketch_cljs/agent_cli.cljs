@@ -1,0 +1,81 @@
+(ns molsketch-cljs.agent-cli
+  (:require ["fs" :as fs]
+            ["path" :as path]
+            [clojure.string :as str]
+            [molsketch-cljs.agent :as agent]
+            [molsketch-cljs.model :as m]
+            [molsketch-cljs.transfer :as transfer]
+            [molsketch-cljs.formats.native :as native]
+            [molsketch-cljs.formats.svg :as svg]
+            [molsketch-cljs.formats.emf :as emf]
+            [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.cdxml :as cdxml]
+            [molsketch-cljs.formats.chemdraw :as chemdraw]
+            [molsketch-cljs.chemistry :as chemistry]))
+
+(def usage "molsketch agent — --input FILE | --new, [--plan JSON_FILE | -], [--inspect JSON_FILE], [--write FILE]…\nOutputs: .molsketch .svg .emf .cdx .cdxml .mol .sdf .smi. Without --inspect, prints the drawing snapshot.")
+
+(defn options [args]
+  (loop [args args result {:write []}]
+    (if-let [flag (first args)]
+      (cond
+        (= flag "--new") (recur (rest args) (assoc result :new true))
+        (= flag "--help") (assoc result :help true)
+        (#{"--input" "--plan" "--inspect" "--write"} flag)
+        (do (agent/require! (and (second args) (not (str/starts-with? (second args) "--"))) (str "Missing value for " flag))
+            (recur (drop 2 args) (if (= flag "--write") (update result :write conj (second args))
+                                   (assoc result (keyword (subs flag 2)) (second args)))))
+        :else (throw (ex-info (str "Unknown option " flag) {}))) result)))
+
+(defn read-input [filename]
+  (if (= ".cdx" (str/lower-case (path/extname filename)))
+    (js/Promise.resolve (chemdraw/read (cdx/read (fs/readFileSync filename))))
+    (transfer/read-text (fs/readFileSync filename "utf8") filename)))
+
+(defn encode [document filename]
+  (case (str/lower-case (path/extname filename))
+    (".molsketch" ".edn") (native/write document)
+    ".svg" (svg/write document)
+    ".emf" (emf/write document)
+    ".cdx" (js/Buffer.from (cdx/write (chemdraw/write (chemdraw/place-on-page document))))
+    ".cdxml" (cdxml/write (chemdraw/place-on-page document))
+    ".mol" (chemistry/write-mol document)
+    ".sdf" (chemistry/write-sdf document)
+    (".smi" ".smiles") (-> (chemistry/write-smiles document) (.then #(str % "\n")))
+    (throw (ex-info (str "Unsupported output extension: " filename) {}))))
+
+(defn export-warnings [document filename]
+  (let [extension (str/lower-case (path/extname filename))]
+    (cond-> (vec (case extension ".cdx" (chemdraw/export-warnings document) ".cdxml" (cdxml/export-warnings document)
+                      (".mol" ".sdf") (chemdraw/radical-warnings document)
+                      (".smi" ".smiles") (chemistry/smiles-warnings document) []))
+      (and (#{".mol" ".sdf" ".smi" ".smiles"} extension) (seq (:objects document)))
+      (conj "This chemical format omits captions and arrows; retain the drawing or SVG as well."))))
+
+(defn run [{:keys [input new plan inspect write]}]
+  (agent/require! (not= (boolean input) (boolean new)) "Choose --input FILE or --new")
+  (let [outputs (cond-> write inspect (conj inspect))
+        resolved (mapv #(path/resolve %) outputs)
+        protected (set (map #(path/resolve %) (remove #(or (nil? %) (= "-" %)) [input plan])))]
+    (agent/require! (= (count resolved) (count (set resolved))) "Output paths must be distinct")
+    (agent/require! (not-any? protected resolved) "An output must not overwrite its input or command plan")
+    (-> (if input (read-input input) (js/Promise.resolve m/blank))
+        (.then (fn [document]
+                 (if plan (agent/apply-plan document #{} (agent/parse (fs/readFileSync (if (= plan "-") 0 plan) "utf8")))
+                   {:document document :selection #{} :ids {}})))
+        (.then (fn [{:keys [document selection ids]}]
+                 ;; Encode every requested format before writing anything. An
+                 ;; unsupported chemical conversion leaves no partial outputs.
+                 (-> (js/Promise.all (clj->js (map #(js/Promise.resolve (encode document %)) write)))
+                     (.then (fn [contents]
+                              (let [snapshot (assoc (agent/inspect document selection) :ids ids
+                                                    :exports (mapv #(hash-map :path % :warnings (export-warnings document %)) write))]
+                                (doseq [[filename content] (map vector write (array-seq contents))]
+                                  (fs/writeFileSync filename content))
+                                (if inspect (fs/writeFileSync inspect (str (agent/json snapshot) "\n"))
+                                  (.write (.-stdout js/process) (str (agent/json snapshot) "\n"))))))))))))
+
+(defn main [& args]
+  (-> (js/Promise.resolve nil)
+      (.then (fn [_] (let [opts (options args)] (if (:help opts) (println usage) (run opts)))))
+      (.catch (fn [error] (.write (.-stderr js/process) (str (.-message error) "\n")) (set! (.-exitCode js/process) 1)))))

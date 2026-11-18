@@ -1,0 +1,120 @@
+# Approved capability checklist
+
+The full goal remains active. A checked entry records implemented and verified behaviour, not completion of its whole area. The original ChemDraw reference and its unsaved work must never be modified; use a separate local duplicate. Keep that private fixture out of the repository. Its measured appearance is the style authority, independently of ChemDraw's bundled settings or template library; future templates must inherit that style.
+
+Measured typography evidence, native vector comparisons, and remaining visual differences are recorded in [visual fidelity checkpoints](visual-fidelity.md).
+
+## Foundations
+
+- [x] ClojureScript development build and executable Node regression target.
+- [x] Immutable molecular operations, isolated history, and preview/commit gesture transitions.
+- [x] One undo step per completed drag; cancellation, redo, and stale-selection cleanup.
+- [x] Shared canvas/SVG renderer with explicit drawing styles.
+- [x] Permanent synthetic structure corpus, complete SVG snapshots, independent ChemDraw targets, chemical/format checks, and a review gallery in normal tests and CI.
+- [x] Remove the unused legacy module scanner; dependency audit reports no vulnerabilities.
+- [ ] Consolidate legacy modules as their remaining useful operations migrate; preserve a small, coherent codebase.
+- [ ] Production build and browser verification for every delivered milestone.
+
+## Drawing and interaction
+
+- [x] Bond creation, angle snapping, atom joining, moving, rectangular selection, and connected-component selection.
+- [x] Regular rings, alternating bonds, and bond fusion.
+- [x] Element changes, multiple bonds, wedge/hash rendering, inferred hydrogens, charges/isotopes in the model.
+- [x] Basic captions, straight/curved arrows, rotation, zoom/pan, native drawing files, and browser autosave.
+- [ ] Rich atom-label editing, charge/isotope/radical controls, abbreviations with chemically valid expansion.
+- [x] Atom/label inspector with preview, cancellation and one-step undo; compact formula input, charge/radical shortcuts, isotope and explicit-H settings, carbon labels and label placement.
+- [x] Preserve imported font styling through atom edits; replace old nickname subgraphs when changing their chemical identity; retain unsupported stereo diagnostics independently of atom/query diagnostics.
+- [x] Encode explicit H counts, including H0, through MOL V2000/V3000 and check their chemical identities, including aromatic NH.
+- [x] Create and expand common one-ended abbreviations in the editor and agent. SMILES, MOL and SDF expand the group during conversion. CDX/CDXML retain hidden graphs, including supported native one-ended groups. Verified actual ChemDraw expansion of the exported Boc and Ph in CDXML and preserved a render case for both condensed and explicit drawings.
+- [ ] Custom abbreviation creation, native multi-ended groups and stereochemical subgraphs, and broader rich-label formatting controls.
+- [x] Local RDKit geometry cleanup with atom-id and stereochemical identity checks.
+- [x] Align nearly vertical opposite sides of generated six-membered rings through a rigid component rotation. Verify caffeine through SMILES generation and Clean, and retain six reviewed render updates.
+- [ ] Efficient chains, spiro/bridged rings, and reusable fragments/templates.
+- [x] Drag-grown zigzag chains with 30° axis snapping, free direction, phase flipping, automatic 120° attachment, nearby endpoint reuse, cancellation and one-step undo; shared headless/live command with endpoint aliases and a permanent render case.
+- [x] Previewed regular rings (3–12), explicit spiro/fused attachment, dragged orientation/side, automatic outward placement, valid alternating patterns, and shared atom/bond aliases for agent construction. Verify native chemistry from the actual browser-created naphthalene/pyrrole export and retain its independent render.
+- [ ] Lasso, duplication, grouping, alignment, reflection, scaling, and complete modifier/gesture previews.
+- [x] Concave freehand lasso and region previews, Shift selection toggling/extension, constrained moves, and source-retaining Alt-drag/Cmd-D duplication with cancellation and one undo boundary.
+- [x] Rigid fragment alignment, equal visible-gap distribution, geometry scaling, and complete-structure reflection with outward labels and wedge/hash compensation; focused stereochemical checks across both reflection axes.
+- [x] Persistent nested grouping, group selection and dragging, grouping-aware alignment and duplication, and undoable group/ungroup. The browser and headless commands share group membership. Native drawings, SVG, CDX and CDXML have automatic grouping round-trip checks.
+- [ ] Broader transform handles, native arrangement/gesture comparisons, and reassignment of native reaction references when ungrouping a referenced participant.
+- [x] Drop/paste chemical text and multiple files at the pointer, with SDF record metadata and undo.
+- [ ] Richer fragment drag/drop and style matching when inserting into an existing drawing.
+- [ ] Retain source-specific ChemDraw subtrees, schemes, queries and enhanced-stereo metadata through fragment copy/paste and insertion.
+- [x] Retain owned abbreviation subgraphs, known object references, stereo groups, and source style/resources through selection and repeated insertion; preserve native automatic bond-position flags.
+- [x] Verify full-reference insertion in ChemDraw: all 573 raw atoms, 557 bonds, 56 fragments, six schemes and nine steps survive the native save.
+- [ ] Complete opaque-reference and source document/table metadata handling when combining different documents.
+- [x] Circular mechanism arrows with endpoint/bend handles, plus fishhook, resonance, equilibrium, no-go, and wavy variants.
+- [x] Bézier control-handle editing, curve-aware picking, exact cubic extrema for bounds, and predictable undo/cancellation.
+- [ ] Full reaction schemes, curved/unequal equilibrium editing, and complete native Bézier-arrow fidelity.
+
+## Formats and fidelity
+
+- [x] Self-contained SVG selection/document export with tight bounds and explicit typography.
+- [x] Native SVG clipboard with feature detection and an explicit fallback.
+- [x] CDX object/property tree reader and writer retaining unknown data.
+- [x] Import the reference duplicate, its document styles, visible atoms/bonds, captions, and modern arrows.
+- [x] Untouched reference CDX export retains every source object/property and opens in ChemDraw.
+- [x] Regression checks for moved atoms and selected/new-structure CDX exports.
+- [x] Reference label alignment and formula reversal, with explicit subscript runs.
+- [x] Measured Helvetica/Arial glyph bounds, advances, kerning, and explicit script positioning shared by SVG and canvas.
+- [x] Recompute all 185 reference atom-label bounds within 0.0002pt, independently of their cached bounds.
+- [x] Normalize generated bond lengths independently of the coordinate engine's units; new drawings use the supplied reference's measured style, with direct private-source regression checks and a compact native comparison from the actual production browser export.
+- [x] Preserve reference arrow head/tail shapes, dimensions, arc axes, signed angles, shaft spacing/ratio, marks, and line types.
+- [x] Compare all eight straight reference arrowhead contours directly with native SVG; largest difference 0.02524pt.
+- [x] Compare both reference arc shafts and heads with native SVG. Add independent controls for signed sweeps, ellipses, short arcs, fishhooks and paired heads. The two reference shafts agree within 0.0004pt and their heads within 0.037pt.
+- [x] SMILES import/export, insertion, and clipboard control, with focused isotope/charge/radical/stereochemistry round-trip tests.
+- [x] MOL V2000/V3000 and SDF codecs, large tables, source-coordinate retention, and unsupported-annotation diagnostics.
+- [x] Import an exported chiral MOL in ChemDraw and independently verify its canonical SMILES through the native clipboard.
+- [x] Reopen saved SVG as an editable drawing, including chemical and source-format metadata.
+- [ ] Exact reference arrow geometry, arrowheads, curves, equilibrium shafts, and line joins.
+- [ ] Complete styled/structural CDX edit round trips: colours, text runs, abbreviations, fragment merges, deletion references, and unsupported-content diagnostics.
+- [x] Honour declared CDX font-table character sets and verify styled Unicode export in native ChemDraw.
+- [x] Calibrate automatic OH/NH2/Cl placement against 36 native angle examples; origins within 0.015pt and bond endpoints within 0.267pt.
+- [ ] Grow independent native expected renders and tighten geometry comparisons for every resolved discrepancy; snapshots alone do not prove aesthetic correctness.
+- [x] CDXML Open/Save, paste/drop, exact untouched-source retention, typed property conversion, and preservation/loss diagnostics.
+- [x] Preserve unrelated XML, comments, label metadata, font/palette metadata, and styled Unicode through tested edits.
+- [x] Native CDXML typography workflow, including charged/isotopic formula styling, caption alignment, and safe page placement for new/selected artwork.
+- [ ] Native full-reference CDXML edit round trips, fragment merges/deletion references, and broader cross-format property coverage.
+- [ ] Per-record enhanced-stereo semantics when combining absolute and relative stereochemical structures; full MOL query/Sgroup/alias support.
+- [ ] Exact bond-to-label clipping, crossing-bond gaps, wedges, hashes, and double-bond junctions, with native vector comparisons.
+- [x] Join the two axial bond outlines at unlabelled corners and extend centred carbonyl strokes into the adjacent bonds. Compare all three positions at the compact lactic-acid junction with the native SVG within 0.001pt.
+- [x] Solid wedge joins at both ends and tapered hash bars at the supplied reference scale. Compare 107 distinct reference polygons within 0.084pt, including 33 unlabelled polygons within 0.01pt. Retain independent synthetic controls for direction, junctions and label clipping.
+- [x] Replace fixed ring-inner-line shortening with local angle geometry; compare all seven pentagon/hexagon double-bond inner strokes against native SVG, with maximum endpoint difference below 0.0056pt and a 0.01pt regression limit.
+- [x] Match all 66 unlabelled reference offset doubles within 0.00613pt; separately measure five approximate labelled endpoints within 0.09163pt. Retain a synthetic native control for stretched/bold bonds, explicit sides, triples and secondary dashes, with eleven focused endpoint/width comparisons.
+- [x] Preserve automatic/manual bond-position flags through unrelated source edits; patch document/local geometry styles and optional secondary display without replacing unrelated source properties. Verify live preview, one-step Undo/Redo and native saved field retention from the actual browser export.
+- [ ] Resolve the demonstrated absolute-spacing native contour mismatch. Retain the browser input, native saved data and independent SVG; warn on transfer until geometry is verified. Field retention alone does not complete this item.
+- [x] Independent native atom target; bold paired-electron and doublet marks, focused radical glyph placement checks, D/T aliases, and explicit multivalent-charge run encoding.
+- [x] Test unchanged native radical controls, six node/text variants, a 24-node native-header probe, and the actual binary CDX product export; isolate doublet preservation to document settings/resources.
+- [x] Resolve CDXML doublet reinterpretation by declaring font/colour tables before the page; retain native saved evidence, verify the production browser export against that successful control, and add focused regressions.
+- [ ] Resolve binary CDX doublet reinterpretation and native triplet normalization. Binary property sorting and a full MacRoman text transcode both failed in native saved results. Accept only demonstrated product workflows.
+
+## Destination workflows
+
+- [x] Browser clipboard SVG pastes into VectorCraft as an editable vector group. Verified again with the native SVG and SVG URL clipboard item.
+- [x] Exported untouched CDX opens in the installed ChemDraw.
+- [x] Gesture-created circular/fishhook arrows, equilibrium shafts, and wavy lines reopen in ChemDraw without import warnings.
+- [x] Browser-generated styled CDXML reopens in ChemDraw and exports intact isotope labels and Unicode artwork.
+- [x] Inkscape 1.4.4 for Mac opens the saved caffeine SVG with vertical ring bonds and editable 10pt labels. File → Import with editable objects inserts the mechanism sample as a group of 11 objects, retaining the shafts, arrowheads, bonds and labels. Chrome's Copy SVG reached Inkscape as text in this test.
+- [x] Word 16.114.3 inserts the exported SVG through Pictures → Picture from File. A saved DOCX references the embedded SVG, with tested bond and glyph positions within 0.001pt of the source. Chrome's direct SVG clipboard pasted text in this version.
+- [x] Tested native SVG alone, SVG URL and HTML SVG image clipboard variants in Word. File insertion is the verified vector workflow on this installation.
+- [x] WordCraft 0.18.1 accepts the browser’s EMF download through Insert → Pictures. Verified the upright caffeine drawing, mechanism arrow shafts and heads, and labels. A saved WordCraft DOCX retained both embedded EMFs byte for byte. SVG pasted as text and the Pictures picker rejected SVG.
+- [x] draw.io Desktop 31.7.0 inserts the exported SVG through Insert → Image → Open. The saved diagram embeds the SVG and reopens with the same artwork. The importer removes bond data attributes and normalizes SVG dimensions to canvas units.
+- [x] Copy SVG in Chrome pastes into draw.io Desktop as an embedded SVG image through Edit → Paste when enabled. In a fresh window with Paste disabled, Insert → Image → paste the URL → Apply succeeds. Verified a saved 41-atom, 39-bond drawing with six captions and matching vector geometry, labels and viewBox.
+- [ ] Edited/new CDX and CDXML reopen in ChemDraw with the expected chemistry and drawing style.
+- [ ] Final visual and chemical rechecks of every destination after the renderer/format work is complete.
+
+## Agent skill
+
+- [x] Read and apply the skill-creator instructions; validate the repository-local molsketch-drawing skill.
+- [x] Versioned shared operations for inspection, atom/bond construction, captions/arrows, selection, styling, transforms, chemical insertion, cleanup and deletion; atomic validation and stale-plan protection.
+- [x] Node CLI for headless execution, rendered SVG, and multi-format file input/output; tested chemical identity through native drawing, SVG, CDX, CDXML and SMILES.
+- [x] Live Commands panel with visible snapshots and previews; verified selection-change rejection, one-step undo/redo, preserved original atoms, and combined chemical identity through browser Copy SMILES.
+- [x] Concise skill instructions, command reference, and executed construction/export example; permanent command-driven expected render.
+- [x] Extend a manually dragged chain through the live Commands panel, preview/apply as one edit, verify Undo/Redo and both chemical identities, and export the shared headless chain example.
+- [x] Inspect/edit secondary bond displays, explicit sides and absolute-spacing overrides through shared command plans; document their demonstrated native transfer limitations.
+- [x] Create editable circular mechanism arrows with the shared `bend` command, using the same construction as the manual bend handle.
+- [ ] Extend commands alongside remaining drawing features and verify collaborative workflows against complex reference structures. Full goal completion remains subject to the drawing, fidelity and destination checks above.
+
+## Completion evidence still required
+
+Recreate representative reference structures using the editor, including complex natural products; verify chemical identity/stereochemistry and visual fidelity; exercise all named application workflows; complete the capability checklist and tests. Importing the reference alone does not prove efficient construction or overall completion.

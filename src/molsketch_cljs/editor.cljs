@@ -1,0 +1,328 @@
+(ns molsketch-cljs.editor
+  (:require [clojure.set :as set]
+            [molsketch-cljs.abbreviations :as abbreviations]
+            [molsketch-cljs.atoms :as atoms]
+            [molsketch-cljs.arrows :as arrows]
+            [molsketch-cljs.arrange :as arrange]
+            [molsketch-cljs.construction :as construction]
+            [molsketch-cljs.curves :as curves]
+            [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.history :as h]
+            [molsketch-cljs.model :as m]
+            [molsketch-cljs.selection :as selection]
+            [molsketch-cljs.util :as v]))
+
+(defn create [document]
+  {:history (h/create document) :selection #{} :tool :select :hover nil
+   :view {:x -20 :y -20 :zoom 2.5} :size [900 600] :message "Ready"})
+
+(defn fitted-view [[left top right bottom] [width height]]
+  (let [zoom (min 5 (/ (max 1 (- width 80)) (max 40 (- right left)))
+                   (/ (max 1 (- height 80)) (max 40 (- bottom top))))]
+    {:zoom zoom :x (- (/ (+ left right) 2) (/ width (* 2 zoom)))
+     :y (- (/ (+ top bottom) 2) (/ height (* 2 zoom)))}))
+
+(defn document [state]
+  (or (get-in state [:atom-edit :preview]) (get-in state [:gesture :preview]) (get-in state [:history :present])))
+
+(defn commit [state document]
+  (let [document (if (identical? (:bonds document) (get-in state [:history :present :bonds])) document
+                    (m/synchronize-groups document))
+        items (m/all-items document)]
+    (-> state (update :history h/commit document) (dissoc :gesture :atom-edit)
+        (update :selection #(m/expand-selection document (set/intersection % items)))
+        (update :hover #(when (items %) %)))))
+
+(defn cancel [state]
+  (cond-> (dissoc state :gesture :atom-edit)
+    (#{:duplicate :chain :ring} (get-in state [:gesture :mode])) (assoc :selection (get-in state [:gesture :before-selection]))))
+
+(defn hit [document point radius]
+  (or (first (sort-by #(v/distance point (get-in document (conj % :pos)))
+                     (for [[id node] (:nodes document) :when (< (v/distance point (:pos node)) radius)] [:nodes id])))
+      (first (for [[id object] (:objects document)
+                   :when (case (:kind object)
+                           :text (let [[l t r b] (selection/object-box document id)]
+                                   (selection/inside-box? [(- l radius) (- t radius) (+ r radius) (+ b radius)] point))
+                           :arrow (< (arrows/distance object (merge (:style document) (:style object)) point) radius)
+                           false)] [:objects id]))
+      (first (sort-by #(v/distance-bond document (second %) point)
+                     (for [[id _] (:bonds document) :when (< (v/distance-bond document id point) radius)] [:bonds id])))))
+
+(defn target [state point] (hit (document state) point (/ 10 (get-in state [:view :zoom]))))
+
+(defn handle-at [state point]
+  (when (#{:select :lasso} (:tool state))
+    (first (for [[kind id] (:selection state) :when (= kind :objects)
+                 :let [object (get-in (document state) [:objects id])] :when (= :arrow (:kind object))
+                 {:keys [key] p :point} (arrows/handles object)
+                 :when (< (v/distance p point) (/ 7 (get-in state [:view :zoom])))] [id key]))))
+
+(declare pointer-move)
+
+(defn pointer-down [state point modifiers]
+  (let [doc (document state) handle (handle-at state point)
+        target (if handle [:objects (first handle)] (target state point))
+        target-items (if target (m/expand-selection doc #{target}) #{})
+        selection (cond (:pan modifiers) (:selection state)
+                        (:shift modifiers) (into (:selection state) target-items)
+                        (contains? (:selection state) target) (:selection state)
+                        :else target-items)
+        mode (cond (:pan modifiers) :pan
+                   handle :arrow-handle
+                   (= (:tool state) :bond) :bond
+                   (= (:tool state) :chain) :chain
+                   (= (:tool state) :arrow) :arrow
+                   (= (:tool state) :curve) :arrow
+                   (= (:tool state) :ring) :ring
+                   (and target (:alt modifiers)) :duplicate
+                   target :move (= :lasso (:tool state)) :lasso :else :box)
+        [working selection] (if (= mode :duplicate) (arrange/duplicate doc selection [0 0]) [doc selection])]
+    (let [state (assoc state :selection selection
+                       :gesture (cond-> {:mode mode :start point :last point :base doc :working working :target target :points [point]
+                                         :selection selection :target-items target-items :before-selection (:selection state)
+                                         :view (:view state) :modifiers modifiers :handle handle}
+                                  (= mode :duplicate) (assoc :preview working)))]
+      (if (= mode :ring) (pointer-move state point modifiers) state))))
+
+(defn movement [start end modifiers]
+  (let [[dx dy :as delta] (v/displacement start end)]
+    (if (:shift modifiers) (if (> (abs dx) (abs dy)) [dx 0] [0 dy]) delta)))
+
+(defn snapped-end [document start point free?]
+  (let [delta (v/displacement start point)
+        angle (* (/ js/Math.PI 6) (js/Math.round (/ (js/Math.atan2 (second delta) (first delta)) (/ js/Math.PI 6))))
+        length (get-in document [:style :bond-length])]
+    (if free? point
+        (v/translate start [(* length (js/Math.cos angle)) (* length (js/Math.sin angle))]))))
+
+(defn space-abbreviation [document id]
+  (let [{:keys [pos abbreviation cdx-path replace-source-atom?]} (get-in document [:nodes id])
+        [other & others] (m/neighbours document id)]
+    (if (and abbreviation (or (not cdx-path) replace-source-atom?) other (not others)
+             (= 1 (m/bond-order document id)) (seq (drawing/atom-runs document other)))
+      (let [from (get-in document [:nodes other :pos])
+            axis (v/displacement from pos)
+            distance (v/len axis)]
+        (if (< distance 1e-8) document
+          (let [a (v/distance from (drawing/clip-label document other pos js/Infinity))
+                b (v/distance pos (drawing/clip-label document id from js/Infinity))
+                visible (* 0.38 (get-in document [:style :bond-length]))
+                required (max (+ a b visible) (/ (max a b) 0.45))]
+            (if (> required (+ distance 1e-8))
+              (update-in document [:nodes id] m/transform-node #(v/translate % (v/normalize axis (- required distance))))
+              document))))
+      document)))
+
+(defn space-around-atom [document id]
+  (reduce space-abbreviation document (cons id (sort (m/neighbours document id)))))
+
+(defn bond-preview [gesture point modifiers]
+  (let [{:keys [base target start]} gesture
+        [kind id] target
+        [doc a] (if (= kind :nodes) [base id] (m/add-atom base start))
+        start (get-in doc [:nodes a :pos])
+        hovered (hit base point 3)
+        b (when (= :nodes (first hovered)) (second hovered))
+        end (if b (get-in base [:nodes b :pos]) (snapped-end doc start point (:alt modifiers)))
+        [doc b] (if (and b (not= a b)) [doc b] (m/add-atom doc end))]
+    (cond-> (m/connect doc a b)
+      (not (:alt modifiers)) (space-around-atom b))))
+
+(defn chain-preview [gesture point modifiers]
+  (let [{:keys [base target start]} gesture
+        atom (when (= :nodes (first target)) (second target))
+        start (if atom (get-in base [:nodes atom :pos]) start)
+        length (get-in base [:style :bond-length])
+        parameters (construction/drag-parameters start point length (:alt modifiers) (:shift modifiers))
+        parameters (assoc parameters :flip? (not= (construction/preferred-flip? base atom (:angle parameters))
+                                                  (boolean (:shift modifiers))))
+        endpoint (peek (construction/chain-points start (:bonds parameters) length (:angle parameters) (:flip? parameters)))
+        [kind id] (hit base endpoint 3)]
+    (construction/chain base (cond-> (assoc parameters :at start :atom atom)
+                              (and (= kind :nodes) (not= id atom)) (assoc :join id)))))
+
+(defn ring-options [state gesture point modifiers]
+  (let [{:keys [base target start]} gesture [kind id] target
+        size (:ring-size state 6)
+        options (merge {:size size :alternating? (or (:alternating state) (:shift modifiers))}
+                       (case kind :nodes {:atom id} :bonds {:bond id} {:at start}))
+        origin (if (= kind :nodes) (get-in base [:nodes id :pos]) start)
+        moved? (> (v/distance start point) (/ 3 (get-in state [:view :zoom])))]
+    (if-not moved? options
+      (if (= kind :bonds) (assoc options :side (construction/side-toward base id point))
+        (let [angle (v/angle (v/displacement origin point))]
+          (assoc options :angle (if (:alt modifiers) angle (* 30 (js/Math.round (/ angle 30))))))))))
+
+(defn graft-ring [state size alternating? flip?]
+  (let [base (document state) [kind id] (:hover state)]
+    (try
+      (let [options (merge {:size size :alternating? alternating?}
+                           (case kind :nodes {:atom id} :bonds {:bond id}))
+            options (cond-> options
+                      (and flip? (= kind :bonds))
+                      (assoc :side (if (= :left (construction/preferred-side base id size)) :right :left))
+                      (and flip? (= kind :nodes)) (assoc :angle (+ 180 (construction/open-direction base id))))
+            {:keys [document selection]} (construction/ring base options)]
+        (-> state (commit document) (assoc :selection selection :hover nil :message "Ring added")))
+      (catch :default error (assoc state :message (.-message error))))))
+
+(defn pointer-move [state point modifiers]
+  (if-let [{:keys [mode start base selection view] :as gesture} (:gesture state)]
+    (let [delta (movement start point modifiers)
+          state (assoc-in state [:gesture :last] point)]
+      (case mode
+        :move (assoc-in state [:gesture :preview] (m/transform-selection base selection #(v/translate % delta)))
+        :duplicate (assoc-in state [:gesture :preview] (m/transform-selection (:working gesture) selection #(v/translate % delta)))
+        :lasso (let [points (:points gesture)
+                     points (if (> (v/distance (peek points) point) (/ 2 (get-in state [:view :zoom]))) (conj points point) points)]
+                 (-> state (assoc-in [:gesture :points] points)
+                     (assoc-in [:gesture :selection-preview] (into selection (m/expand-selection base (selection/lasso base points))))))
+        :box (assoc-in state [:gesture :selection-preview] (into selection (m/expand-selection base (selection/rectangle base start point))))
+        :arrow-handle (let [[id key] (:handle gesture)]
+                        (assoc-in state [:gesture :preview] (update-in base [:objects id] arrows/set-handle key point)))
+        :bond (assoc-in state [:gesture :preview] (bond-preview gesture point modifiers))
+        :chain (let [{:keys [document selection]} (chain-preview gesture point modifiers)]
+                 (-> state (assoc-in [:gesture :preview] document) (assoc-in [:gesture :selection] selection)))
+        :ring (try
+                (let [{:keys [document selection]} (construction/ring base (ring-options state gesture point modifiers))]
+                  (-> state (assoc-in [:gesture :preview] document) (assoc-in [:gesture :selection] selection)
+                      (update :gesture dissoc :error)))
+                (catch :default error
+                  (-> state (assoc-in [:gesture :preview] base) (assoc-in [:gesture :error] (.-message error))
+                      (assoc :message (.-message error)))))
+        :arrow (let [id (m/next-id base)
+                     curved? (= :curve (:tool state))
+                     type (:arrow-style state :normal)
+                     object (merge {:kind :arrow :from start :to point :arrow-type type}
+                                   (case type
+                                     :equilibrium {:head :half-left :tail :half-left}
+                                     :fishhook {:head :half-left}
+                                     :wavy {:head :none :line-type :wavy}
+                                     :no-go {:head :full :no-go :cross} {}))
+                     bend (v/translate (curves/interpolate start point 0.5)
+                                       (v/scale (arrows/normal delta) 0.2))
+                     object (cond-> object (and curved? (not= type :equilibrium))
+                              (assoc :arc (arrows/arc-through start bend point)))]
+                 (assoc-in state [:gesture :preview] (assoc-in base [:objects id] object)))
+        :pan (let [delta (if-let [start (get-in gesture [:modifiers :client])]
+                           (v/scale (v/displacement start (:client modifiers)) (/ 1 (:zoom view))) delta)]
+               (assoc state :view (-> view (update :x - (first delta)) (update :y - (second delta)))))
+        state))
+    (assoc state :hover (target state point) :cursor point)))
+
+(defn pointer-up [state point modifiers]
+  (let [{:keys [mode base start selection target] :as gesture} (:gesture state)
+        state (pointer-move state point modifiers)
+        doc (document state)
+        moved? (> (v/distance start point) (/ 3 (get-in state [:view :zoom])))]
+    (case mode
+      :move (let [near (when (and moved? (= 1 (count selection)) (= :nodes (ffirst selection)))
+                        (hit (m/delete-selection base selection) (get-in doc (conj (first selection) :pos)) 3))
+                  doc (if (and near (= :nodes (first near)))
+                        (m/join-atoms doc (second (first selection)) (second near)) doc)]
+              (if moved? (commit state doc)
+                (cond-> (cancel state)
+                  (and (get-in gesture [:modifiers :shift]) (contains? (:before-selection gesture) target))
+                  (update :selection set/difference (:target-items gesture)))))
+      :duplicate (if moved? (commit state doc) (cancel state))
+      :bond (commit state doc)
+      :chain (if moved? (assoc (commit state doc) :selection (get-in state [:gesture :selection])) (cancel state))
+      :arrow (if moved? (commit state doc) (cancel state))
+      :arrow-handle (if moved? (commit state doc) (cancel state))
+      :ring (if (get-in state [:gesture :error]) (cancel state)
+              (assoc (commit state doc) :selection (get-in state [:gesture :selection])))
+      (:box :lasso) (assoc (cancel state) :selection (get-in state [:gesture :selection-preview]))
+      (cancel state))))
+
+(defn arrange-selection [state operation argument]
+  (if (empty? (:selection state)) (assoc state :message "Select fragments or drawing objects first")
+    (try
+      (let [doc (document state) selection (:selection state)
+            [result selected] (case operation
+                                :duplicate (arrange/duplicate doc selection (or argument (vec (repeat 2 (get-in doc [:style :bond-length])))))
+                                :group (m/group-items doc selection)
+                                :ungroup (m/ungroup-items doc selection)
+                                :reflect [(arrange/reflect doc selection argument) selection]
+                                :align [(arrange/align doc selection argument) selection]
+                                :distribute [(arrange/distribute doc selection argument) selection]
+                                :rotate [(arrange/rotate doc selection argument nil) selection]
+                                :scale [(arrange/scale doc selection argument nil) selection])]
+        (-> state (commit result) (assoc :selection selected :hover nil
+                                        :message (case operation :group "Selection grouped" :ungroup "Selection ungrouped" "Selection arranged"))))
+      (catch :default error (assoc state :message (.-message error))))))
+
+(defn undo [state] (-> state cancel (update :history h/undo) (assoc :selection #{} :hover nil)))
+(defn redo [state] (-> state cancel (update :history h/redo) (assoc :selection #{} :hover nil)))
+
+(defn active-selection [state]
+  (if-let [hover (:hover state)] #{hover} (:selection state)))
+
+(defn expand-abbreviations [state]
+  (let [doc (document state)
+        ids (abbreviations/expandable-ids doc (:selection state))]
+    (if (seq ids)
+      (try
+        (let [expanded (reduce abbreviations/expand doc ids)
+              added (set/difference (m/all-items expanded) (m/all-items doc))]
+          (-> state (commit expanded) (assoc :hover nil :message "Abbreviations expanded")
+              (update :selection into added)))
+        (catch :default error (assoc state :message (.-message error))))
+      (assoc state :message "Select an expandable abbreviation first"))))
+
+(defn change-atoms [state f]
+  (let [doc (document state) ids (m/selection-nodes doc (active-selection state))]
+    (commit state (m/retain-warnings (reduce #(update-in %1 [:nodes %2] f) doc ids)))))
+
+(defn set-element [state element]
+  (change-atoms state #(atoms/update-node % {:elem element :label nil :hydrogen-count nil})))
+
+(defn adjust-charge [state delta]
+  (change-atoms state #(atoms/update-node % {:charge (max -128 (min 127 (+ (:charge % 0) delta)))})))
+
+(defn cycle-radical [state]
+  (change-atoms state #(atoms/update-node % {:radical (get {0 2 2 3 3 1 1 0} (:radical % 0) 0)})))
+
+(defn begin-atom-edit [state position]
+  (let [base (document state) ids (m/selection-nodes base (active-selection state))
+        id (when (= 1 (count ids)) (first ids))
+        fields (atoms/fields (get-in base [:nodes id] {:elem :C}))
+        [preview result-id] (if id [base id] (m/add-atom base position {:elem :C}))]
+    (if (> (count ids) 1) (assoc state :message "Select one atom to edit its label; +/− edits selected charges")
+      (assoc (cancel state) :atom-edit {:base base :id id :position position :fields fields :initial fields
+                                      :preview preview :result-id result-id}))))
+
+(def atom-field-properties
+  {:label [:elem :label :charge :isotope :hydrogen-count :radical]
+   :charge [:charge] :isotope [:isotope] :radical [:radical] :hydrogens [:hydrogen-count]
+   :visibility [:label-visibility] :alignment [:label-alignment] :show-hydrogens [:hide-hydrogens?]})
+
+(defn change-atom-field [state field value]
+  (let [{:keys [base id position fields initial]} (:atom-edit state)
+        fields (assoc fields field value)
+        state (assoc-in state [:atom-edit :fields] fields)]
+    (try
+      (let [fields (if (= field :label) (atoms/label-fields fields value) fields)
+            properties (atoms/properties fields)
+            properties (if id (select-keys properties (mapcat atom-field-properties (filter #(not= (get fields %) (get initial %)) (keys fields)))) properties)
+            [preview id] (if id [(update-in base [:nodes id] atoms/update-node properties) id]
+                                (m/add-atom base position (atoms/update-node {} properties)))
+            preview (if (contains? properties :elem) (space-around-atom preview id) preview)]
+        (-> state (assoc-in [:atom-edit :fields] fields)
+            (assoc-in [:atom-edit :preview] (m/retain-warnings preview)) (assoc-in [:atom-edit :result-id] id)
+            (update :atom-edit dissoc :error)))
+      (catch :default error (-> state (assoc-in [:atom-edit :error] (.-message error))
+                               (update :atom-edit dissoc :preview))))))
+
+(defn apply-atom-edit [state]
+  (let [{:keys [base preview error result-id id]} (:atom-edit state)]
+    (if error state
+      (-> state (dissoc :atom-edit) (commit (or preview base))
+          (assoc :selection (if-let [id (or result-id id)] #{[:nodes id]} #{}) :hover nil :tool :select
+                 :message (if id "Atom updated" "Atom placed"))))))
+
+(defn set-bond [state properties]
+  (let [doc (document state)]
+    (commit state (reduce (fn [doc [kind id]]
+                            (if (= kind :bonds) (update-in doc [:bonds id] merge properties) doc))
+                          doc (active-selection state)))))

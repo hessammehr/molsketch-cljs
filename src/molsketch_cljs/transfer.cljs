@@ -1,0 +1,65 @@
+(ns molsketch-cljs.transfer
+  (:require [clojure.string :as str]
+            [molsketch-cljs.formats.svg :as svg]
+            [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.cdxml :as cdxml]
+            [molsketch-cljs.formats.chemdraw :as chemdraw]
+            [molsketch-cljs.formats.native :as native]
+            [molsketch-cljs.formats.molfile :as molfile]
+            [molsketch-cljs.chemistry :as chemistry]))
+
+(defn download [content mime filename]
+  (let [blob (js/Blob. #js [content] #js {:type mime})
+        url (.createObjectURL js/URL blob)
+        a (.createElement js/document "a")]
+    (set! (.-href a) url)
+    (set! (.-download a) filename)
+    (.click a)
+    (js/setTimeout #(.revokeObjectURL js/URL url) 10000)))
+
+(defn read-text [text & [filename]]
+  (let [source text text (str/trimr text) name (str/lower-case (or filename ""))]
+    (try
+      (cond
+        (str/starts-with? (str/triml text) "{") (js/Promise.resolve (native/read text))
+        (svg/data-url? (str/triml text)) (js/Promise.resolve (svg/read-data-url (str/triml text)))
+        (re-find #"<CDXML\b" text) (js/Promise.resolve (cdxml/read source))
+        (re-find #"<svg\b" text) (js/Promise.resolve (svg/read text))
+        (or (str/ends-with? name ".sdf") (str/includes? text "$$$$"))
+        (js/Promise.resolve (chemistry/combine-records (molfile/sdf-records text)))
+        (re-find #"V(?:2000|3000)" text) (js/Promise.resolve (chemistry/read-mol text))
+        (or (str/ends-with? name ".smi") (str/ends-with? name ".smiles")
+            (> (count (remove str/blank? (str/split-lines text))) 1))
+        (-> (js/Promise.all (clj->js (map chemistry/read-smiles (remove str/blank? (str/split-lines text)))))
+            (.then #(chemistry/combine-records (vec %))))
+        :else (chemistry/read-smiles text))
+      (catch :default error (js/Promise.reject error)))))
+
+(defn read-file [file]
+  (if (str/ends-with? (str/lower-case (.-name file)) ".cdx")
+    (.then (.arrayBuffer file) #(chemdraw/read (cdx/read %)))
+    (.then (.text file) #(read-text % (.-name file)))))
+
+(defn copy-smiles [document]
+  (-> (chemistry/write-smiles document)
+      (.then (fn [text]
+               (if (.-clipboard js/navigator)
+                 (-> (.writeText (.-clipboard js/navigator) text)
+                     (.then (fn [] (str "SMILES copied" (when-let [warnings (seq (chemistry/smiles-warnings document))]
+                                                        (str " · " (str/join " " warnings)))))))
+                 (js/Promise.reject (js/Error. "Clipboard access is unavailable. Save a SMILES file instead.")))))))
+
+(defn copy-svg [document]
+  (if-let [clipboard (.-clipboard js/navigator)]
+    (let [source (svg/write document)
+          url (svg/data-url source)]
+      ;; draw.io understands the plain-text SVG URL. HTML takes precedence in
+      ;; its paste handler and would create a label instead of a vector image.
+      (if (and (exists? js/ClipboardItem) (.-supports js/ClipboardItem)
+               (.supports js/ClipboardItem "image/svg+xml"))
+        (let [item (js/ClipboardItem. #js {"image/svg+xml" (js/Blob. #js [source] #js {:type "image/svg+xml"})
+                                          "text/plain" (js/Blob. #js [url] #js {:type "text/plain"})})]
+          (-> (.write clipboard #js [item]) (.then (fn [] "SVG artwork copied"))))
+        (-> (.writeText clipboard url)
+            (.then (fn [] "SVG link copied for draw.io or molsketch. Use Save SVG for an artwork file.")))))
+    (js/Promise.reject (js/Error. "Clipboard access is unavailable. Use Save SVG."))))

@@ -1,0 +1,72 @@
+# Drawing command plans, version 1
+
+```json
+{
+  "version": 1,
+  "base": "revision from the current snapshot",
+  "commands": [
+    {"op":"add-atom","id":"oxygen","pos":[60,60],"properties":{"elem":"O"}},
+    {"op":"add-atom","id":"carbon","pos":[86,75]},
+    {"op":"add-bond","ends":["oxygen","carbon"]},
+    {"op":"select","items":[["nodes","oxygen"],["nodes","carbon"]]}
+  ]
+}
+```
+
+Plans are atomic: all commands must succeed before the live editor changes. An invalid reference, property, coordinate, or conversion rejects the whole plan. Results expose an `ids` map for new aliases. Aliases belong to a single plan; existing objects use numeric snapshot ids. At most 2000 commands per plan.
+
+Coordinates and style dimensions are points; positive y goes down. Angles use degrees counterclockwise, so -90 points down. Scale changes geometry around a center, retaining font sizes and line widths. There is no implicit cleanup. New atoms, bonds, captions, and arrows do not alter selection; `insert` and `chain` select the inserted items. Use an explicit final `select` to leave a useful manual editing state.
+
+New documents follow the supplied reference's style (14.3984pt bonds and 10pt Helvetica labels), independently of ChemDraw's bundled presets. Imported documents retain their own styles. Read the snapshot's actual style before planning geometry; rings and chains use its bond length. Reusable fragment geometry should inherit the target drawing's style.
+
+`items` is an array of `["nodes"|"bonds"|"objects"|"groups", numericIdOrAlias]`, or `"all"`. Without it, target operations use the current selection. Selecting a group member selects the whole outer group. Selecting bonds includes their endpoints for transforms and export. `select` with `[]` clears selection. The base revision includes selection as well as the full drawing.
+
+| Operation | Fields |
+| --- | --- |
+| `select` | `items` |
+| `add-atom` | `pos`, optional `id` alias and `properties` |
+| `add-bond` | `ends:[atom,atom]`, optional `id` alias and `properties` |
+| `chain` | `bonds` (1–128), exactly one of `at:[x,y]` or `atom` numeric/alias; optional `angle` (default 0), `flip` boolean, `id` alias for the last atom; selects the chain |
+| `ring` | exactly one of `at:[x,y]`, `atom`, or `bond` numeric/alias; optional `size` (3–12, default 6), `alternating` boolean, `angle` for a free/atom-anchored ring, `side:left|right` for bond fusion, `atoms`/`bonds` alias arrays; selects the ring |
+| `set-atom` | `id` numeric/alias, `properties` |
+| `set-bond` | `id` numeric/alias, `properties` |
+| `expand` | optional `items`; expands selected condensed groups while preserving their attachment atom IDs |
+| `caption` | `pos`, `text`, optional `id` alias and `style` |
+| `arrow` | `from`, `to`, optional `bend` or `control` and optional `control2`, `id` alias, `style`, `arrow-type` |
+| `insert` | `text`, optional `filename` hint and `offset:[0,0]` |
+| `translate` | `delta:[dx,dy]`, optional `items` |
+| `rotate` | `angle`, optional `items`, `center` (default selected bounds center) |
+| `scale` | positive `factor`, optional `items`, `center` |
+| `duplicate` | optional `items`, `offset` (default one bond length in each direction); selects the new copy |
+| `group` | optional `items` and `id` alias; groups selected artwork including its complete connected molecules |
+| `ungroup` | optional `items`; releases each selected outer group while leaving nested groups selectable |
+| `reflect` | `axis:"x"` (horizontal flip) or `"y"` (vertical flip), optional `items`; complete structures required to preserve stereochemistry |
+| `align` | `mode:left|center|right|top|middle|bottom`, optional `items`; moves connected selected fragments and drawing objects rigidly |
+| `distribute` | `axis:x|y`, optional `items`; at least three fragments/objects, equal visible gaps with fixed outer items |
+| `style` | `properties`, optional `items`; `scope:"document"` changes document defaults instead |
+| `delete` | optional `items`; deleting atoms also removes incident bonds |
+| `clean` | optional `items`; RDKit geometry cleanup retains atom ids and checks chemical identity |
+
+`insert` accepts SMILES, MOL/SDF, CDXML, native EDN, and molsketch SVG chemical text through the same importer as paste/drop. Its offset translates the imported coordinates; it is not a target center. Binary CDX is a CLI `--input` or browser Open/drop file, not inline JSON text. Inserted source styles and opaque format data are retained by the existing document importer.
+
+`chain` makes regular 120° zigzags at the document's bond length. For example, `{"op":"chain","atom":"oxygen","bonds":6,"id":"end"}` extends an existing oxygen; a following `set-atom` can change `end` to another element. When `flip` is omitted, an attached chain chooses the phase closest to 120° from its neighbours; explicit true/false chooses the mirrored/default phase. The manual **Chain (J)** tool uses the same construction operation: drag to choose length/direction, Shift to reverse its preferred phase, Alt for an unsnapped angle. The manual endpoint also snaps to nearby atoms.
+
+`ring` starts at its first vertex. `atom` shares only that vertex, allowing spiro construction; its default direction faces the largest gap between neighbours. `bond` shares the first edge and matches its actual length, choosing the less crowded side by default. Side means left/right looking along the bond's ordered endpoints. `angle` points from the first vertex toward the ring centre. Coordinate coincidences do not merge additional atoms. `alternating` chooses the fullest valid alternating pattern without changing existing bonds or explicit hydrogen counts; an overfilled attachment is rejected. Optional `atoms` and `bonds` each contain `size` aliases in cyclic order; use null for unnamed entries. Shared vertices/edges can receive new aliases. For example, `{"op":"ring","at":[80,60],"bonds":["edge",null,null,null,null,null]}` followed by `{"op":"ring","bond":"edge"}` makes fused cyclohexanes.
+
+Atom properties: `elem` (element symbol; omitted carbon), `charge` (-128…127), `isotope` (mass number), `radical` (0 none, 1 singlet, 2 doublet, 3 triplet), `hydrogen-count` (0…14), `label`, `label-visibility` (`auto`/`show`), `label-alignment` (`left`/`right`/`above`/`below`), `hide-hydrogens?` (boolean), and `style`. `null` clears optional chemical properties and explicit label alignment. `label` parses `Cl`, `NH2`, `15NH3+`, `Fe3+`, `D`, `T`, `CH3•`, and `CH2:`. Setting a label resets its chemical fields before explicit property overrides; changing just charge/isotope preserves unrelated properties. Source font styling is retained through ordinary atom edits.
+
+Labels such as `Boc`, `Ph`, `Bn`, and `OMe` carry one-ended chemical graphs. Use a single bond to attach the group. The snapshot marks expandable groups with `expandable?`. Use `expand` before `clean`, or leave the drawing condensed for SMILES, MOL and SDF export, which expand a copy. Display-only labels such as `R1` require a chemical graph for molecular export. Adjacent labels may lengthen the attachment bond when `add-bond` or `set-atom` would crowd the text.
+
+Bond properties: `order` (1, 1.5, 2, 3), `display` (`solid`, `dash`, `bold`, `wedge`, `wedge-end`, `hash`, `hash-end`, `wavy`, `hollow`), `display2` (`solid`/`dash`, or null to inherit), `double-side` (-1, 0, 1), `style`. For ordered endpoints `[a,b]`, side +1 offsets along `[-dy,dx]`; -1 reverses it, and 0 centres the double bond. These correspond to ChemDraw Left, Right and Center; imported automatic/manual flags survive unrelated edits. `ends` also controls wedge/hash direction. Duplicate bonds and self bonds are rejected. ChemDraw 18 converts a double bond with an explicitly dashed secondary stroke to order 1.5 in the tested import; read the export warning and verify chemistry.
+
+The arrow types are `normal`, `both`, `equilibrium`, `fishhook`, `wavy`, and `no-go`. Use `bend` for an editable circular arrow passing through three noncollinear points. This uses the same geometry as dragging the manual bend handle. For a Bézier arrow, `control` creates a quadratic and adding `control2` makes it cubic. The `bend` field is incompatible with Bézier controls and equilibrium arrows.
+
+```json
+{"op":"arrow","from":[50,50],"bend":[80,70],"to":[110,50],"arrow-type":"fishhook"}
+```
+
+Reflection keeps text readable, swaps outward label alignment, and reverses wedge/hash depth so absolute stereochemistry is retained. Select complete connected structures for reflection. Alignment/distribution treat each connected selected fragment as a unit, and each caption/arrow as another unit; they do not flatten molecular bond geometry. Duplication uses the same source-preserving insertion path as normal copy/paste, retaining chemical subgraphs and format metadata.
+
+Style properties: `bond-length`, `line-width`, `bold-width`, `bond-spacing` (fraction of each bond's actual length), `bond-spacing-abs` (points, taking precedence over relative spacing), `margin`, `hash-spacing`, `font`, `font-size`, `color` (`#RRGGBB`). Dimensions must be positive except a zero margin is allowed. Null clears an absolute-spacing override. Selected-node/caption styling updates imported runs as well as their entity styles. Document styling changes defaults; imported per-object/per-run overrides still apply. Absolute-spacing fields survive native ChemDraw's saved data, but its tested CDXML import renders different gaps; the exporter warns. Prefer relative spacing for that workflow until resolved, and use SVG to retain exact artwork. Inspect the actual render when changing fonts or sizes.
+
+Inspection includes full visible entities, bounds, styles, selection, source conversion warnings, and revision. It intentionally omits large opaque source trees; those remain in the editable document. The CLI result also includes `exports` with warnings for each output. Keep a native drawing or SVG alongside chemical-only exports when the drawing contains captions or arrows.

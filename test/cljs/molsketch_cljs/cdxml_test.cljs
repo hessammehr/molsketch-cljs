@@ -1,0 +1,270 @@
+(ns molsketch-cljs.cdxml-test
+  (:require [cljs.test :refer-macros [deftest is]]
+            [clojure.string :as str]
+            [molsketch-cljs.formats.cdxml :as cdxml]
+            [molsketch-cljs.formats.cdxml-schema :as schema]
+            [molsketch-cljs.formats.chemdraw :as chemdraw]
+            [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.xml :as xml]
+            [molsketch-cljs.model :as m]
+            [molsketch-cljs.model-test :refer [ethanol]]
+            [molsketch-cljs.util :as v]
+            [molsketch-cljs.chemistry :as chemistry]
+            [molsketch-cljs.drawing :as drawing]
+            ["fs" :as fs]))
+
+(def source
+  (str "<?xml version='1.0' encoding='UTF-8'?>\n<!-- before --><?review keep?>"
+       "<CDXML LabelFont='3' LabelSize='10' BondLength='30' MarginWidth='2' Extra='root'>"
+       "<fonttable Note='keep'><font id='3' name='Helvetica' charset='x-mac-roman' Note='font'/></fonttable>"
+       "<colortable Note='palette'><color r='1' g='1' b='1' Note='white'/><color r='0' g='0' b='0'/></colortable>"
+       "<page id='1'><fragment id='2' Extra='fragment'>"
+       "<n id='3' p='0.0 0.00' Z='-1'/><n id='4' p='30 0' Element='8' NumHydrogens='1' Extra='node'>"
+       "<t id='5' p='26.11084 3.68408' LabelAlignment='Left' Extra='label'>"
+       "<s font='3' size='10' face='96' Extra='run'>OH</s></t></n><b id='6' B='3.0' E='4' Extra='bond'/></fragment>"
+       "<t id='7' p='0 40'><s font='3' size='12'>αβ…</s></t>"
+       "<mystery key='value'><![CDATA[preserve <this>]]></mystery><!-- inside -->"
+       "</page></CDXML><!-- after -->\n"))
+
+(defn parsed [source] (xml/element-tree (.-documentElement (xml/parse source))))
+(defn find-element [tree name id]
+  (first (filter #(and (= name (:name %)) (= (str id) (get-in % [:attrs "id"])))
+                 (tree-seq #(seq (:children %)) :children tree))))
+
+(deftest untouched-source-is-exact
+  (let [document (cdxml/read source)]
+    (is (= source (cdxml/write document)))
+    (is (= "αβ…" (get-in document [:objects 7 :text])))
+    (is (= 2 (count (:nodes document))))
+    (is (= 1 (count (:bonds document))))
+    (is (seq (:warnings document)))
+    (is (seq (chemdraw/export-warnings document)))
+    (is (empty? (cdxml/export-warnings document)))))
+
+(deftest explicit-abnormal-valence-survives-binary-interchange
+  (let [original (str/replace source "Z='-1'" "Z='-1' AbnormalValence='yes'")
+        document (cdxml/read original)
+        binary (-> document chemdraw/write cdx/write cdx/read)
+        node (first (filter #(= 3 (:id %)) (tree-seq #(seq (:children %)) :children binary)))
+        restored (-> binary chemdraw/read cdxml/write parsed)]
+    (is (= original (cdxml/write document)))
+    (is (= [] (get-in node [:properties 0x429])))
+    (is (= "yes" (get-in (find-element restored "n" 3) [:attrs "AbnormalValence"])))))
+
+(deftest unrelated-source-survives-an-edit
+  (let [document (cdxml/read source)
+        moved (m/transform-selection document #{[:nodes 4]} #(v/translate % [5 2]))
+        result (cdxml/write moved) root (parsed result)
+        restored (cdxml/read result)]
+    (is (= [35 2] (get-in restored [:nodes 4 :pos])))
+    (is (= "root" (get-in root [:attrs "Extra"])))
+    (is (= "node" (get-in (find-element root "n" 4) [:attrs "Extra"])))
+    (is (= "label" (get-in (find-element root "t" 5) [:attrs "Extra"])))
+    (is (= "run" (get-in (first (cdxml/children (find-element root "t" 5) "s")) [:attrs "Extra"])))
+    (is (str/includes? result "<![CDATA[preserve <this>]]>"))
+    (is (every? #(str/includes? result %) ["<!-- before -->" "<?review keep?>" "<!-- inside -->" "<!-- after -->"]))
+    (is (= (:children (first (cdxml/children (parsed source) "fonttable")))
+           (:children (first (cdxml/children root "fonttable")))))))
+
+(deftest label-edits-and-resource-additions-preserve-metadata
+  (let [document (cdxml/read source)
+        changed (-> document
+                    (update-in [:nodes 4] #(-> % (dissoc :label-runs :label :label-pos :label-box)
+                                                 (assoc :elem :N :hydrogen-count 2 :style {:font "Arial" :color "#e54438"})))
+                    (assoc-in [:objects 7 :runs] [{:text "γδ…" :font "Arial" :size 12 :face 1 :color "#21773f"}]))
+        result (cdxml/write changed) root (parsed result) restored (cdxml/read result)
+        table (first (cdxml/children root "fonttable"))
+        palette (first (cdxml/children root "colortable"))]
+    (is (= "label" (get-in (find-element root "t" 5) [:attrs "Extra"])))
+    (is (= "run" (get-in (first (cdxml/children (find-element root "t" 5) "s")) [:attrs "Extra"])))
+    (is (= "keep" (get-in table [:attrs "Note"])))
+    (is (= "font" (get-in (first (cdxml/children table "font")) [:attrs "Note"])))
+    (is (= "palette" (get-in palette [:attrs "Note"])))
+    (is (= "white" (get-in (first (cdxml/children palette "color")) [:attrs "Note"])))
+    (is (= :N (get-in restored [:nodes 4 :elem])))
+    (is (= "γδ…" (get-in restored [:objects 7 :text])))
+    (is (= "Arial" (get-in restored [:objects 7 :runs 0 :font])))
+    (is (= "#21773f" (get-in restored [:objects 7 :runs 0 :color])))))
+
+(deftest unsupported-inline-metadata-loss-is-explicit
+  (let [original (str/replace source "<s font='3' size='12'>" "<s font='3' size='12' Extra='caption'>")
+        document (cdxml/read original)
+        reformatted (assoc-in document [:objects 7 :runs] [{:text "α" :size 12} {:text "β…" :size 10}])]
+    (is (empty? (cdxml/export-warnings document)))
+    (is (some #(str/includes? % "inline CDXML metadata") (cdxml/export-warnings reformatted)))))
+
+(deftest new-documents-and-conversion-diagnostics
+  (let [restored (cdxml/read (cdxml/write ethanol))]
+    (is (= 3 (count (:nodes restored))))
+    (is (= 2 (count (:bonds restored))))
+    (is (= [24 0] (get-in restored [:nodes 3 :pos]))))
+  (let [tree (-> (chemdraw/write ethanol)
+                 (assoc-in [:properties 0x4001] [1 2])
+                 (update :children conj {:tag 0x8fff :id 100 :properties {} :children []}))
+        document (chemdraw/read tree)
+        result (cdxml/write document)]
+    (is (= 1 (count (cdxml/export-warnings document))))
+    (is (not (str/includes? result "objecttag")))
+    (is (= 3 (count (:nodes (cdxml/read result)))))))
+
+(deftest absolute-bond-spacing-and-edited-source-styles
+  (let [original (cdxml/read source)
+        edited (-> original (assoc-in [:style :bond-spacing-abs] 4.5) (assoc-in [:style :line-width] 1.75)
+                   (assoc-in [:bonds 6 :style] {:bond-spacing-abs 2 :line-width 0.75}))
+        xml (cdxml/read (cdxml/write edited))
+        binary (-> edited chemdraw/write cdx/write cdx/read chemdraw/read)]
+    (doseq [restored [xml binary]]
+      (is (= 4.5 (get-in restored [:style :bond-spacing-abs])))
+      (is (= 1.75 (get-in restored [:style :line-width])))
+      (is (= 2 (get-in restored [:bonds 6 :style :bond-spacing-abs])))
+      (is (= 0.75 (get-in restored [:bonds 6 :style :line-width])))
+      (is (= 2 (drawing/bond-separation restored (get-in restored [:bonds 6])))))
+    (let [cleared (assoc-in xml [:bonds 6 :style :bond-spacing-abs] nil)
+          restored (cdxml/read (cdxml/write cleared))]
+      (is (nil? (get-in restored [:bonds 6 :style :bond-spacing-abs])))
+      (is (= 4.5 (drawing/bond-separation restored (get-in restored [:bonds 6])))))
+    (is (= "bond" (get-in (find-element (parsed (cdxml/write edited)) "b" 6) [:attrs "Extra"])))))
+
+(deftest native-browser-bond-style-edits
+  (let [input (cdxml/read (fs/readFileSync "test/fixtures/transfer/bond-style-edits-input.cdxml" "utf8"))
+        native (cdxml/read (fs/readFileSync "test/fixtures/native/absolute-spacing.cdxml" "utf8"))]
+    ;; The native save establishes field retention, not equivalent contours.
+    ;; Its independently captured SVG remains in the review gallery.
+    (doseq [document [input native]]
+      (is (= 24 (count (:nodes document))))
+      (is (= 16 (count (:bonds document))))
+      (is (= 5.5 (get-in document [:style :bond-spacing-abs])))
+      (is (= 1.25 (get-in document [:style :line-width])))
+      (is (= 2.25 (get-in document [:bonds 101 :style :bond-spacing-abs])))
+      (is (= 0.75 (get-in document [:bonds 101 :style :line-width])))
+      (is (= 1 (get-in document [:bonds 103 :double-side])))
+      (is (nil? (get-in document [:bonds 125 :display2])))
+      (is (= 2 (get-in document [:bonds 125 :order])))
+      (is (= :dash (get-in document [:bonds 102 :display2])))
+      (doseq [warnings [(cdxml/export-warnings document) (chemdraw/export-warnings document)]]
+        (is (some #(str/includes? % "Absolute bond spacing") warnings))))
+    (is (= 2 (get-in input [:bonds 102 :order])))
+    (is (= 1.5 (get-in native [:bonds 102 :order])))
+    (is (not-any? #(str/includes? % "Absolute bond spacing") (cdxml/export-warnings m/blank)))))
+
+(deftest text-resources-precede-drawing-objects
+  (doseq [document [(assoc m/blank :nodes {1 {:elem :C :pos [50 50] :radical 2 :hydrogen-count 3}})
+                    (-> (cdxml/read source)
+                        (assoc-in [:objects 7 :runs] [{:text "αβ…" :font "Arial" :size 12 :color "#21773f"}]))]]
+    (let [root (parsed (cdxml/write document))
+          names (vec (keep :name (:children root)))
+          page (.indexOf names "page")]
+      (is (< -1 (.indexOf names "fonttable") page))
+      (is (< -1 (.indexOf names "colortable") page)))))
+
+(deftest native-doublet-resource-order-regression
+  (let [input (fs/readFileSync "test/fixtures/transfer/doublet-resources-input.cdxml" "utf8")
+        native (fs/readFileSync "test/fixtures/transfer/doublet-resources-native.cdxml" "utf8")
+        supplied (cdxml/read input)
+        restored (cdxml/read native)
+        root (parsed native)
+        node (find-element root "n" 6)
+        doublet (assoc m/blank :nodes {1 {:elem :C :pos [50 50] :radical 2 :hydrogen-count 3}})]
+    ;; Native evidence is independent of our own writer/reader round trip.
+    (is (= {:elem :C :radical 2 :hydrogen-count 3}
+           (select-keys (get-in supplied [:nodes 6]) [:elem :radical :hydrogen-count])
+           (select-keys (get-in restored [:nodes 6]) [:elem :radical :hydrogen-count])))
+    (is (nil? (get-in node [:attrs "Warning"])))
+    (is (not= "Unspecified" (get-in node [:attrs "NodeType"])))
+    (is (= 17 (count (:nodes restored))))
+    (is (= 5 (count (:bonds restored))))
+    (is (empty? (cdxml/export-warnings doublet)))
+    (is (some #(str/includes? % "binary CDX") (chemdraw/export-warnings doublet)))
+    ;; The separate native triplet conversion is still reported.
+    (is (some #(str/includes? % "triplet") (cdxml/export-warnings supplied)))))
+
+(deftest native-constructed-rings-retain-chemistry-and-coordinates
+  (let [input (cdxml/read (fs/readFileSync "test/fixtures/transfer/constructed-rings-input.cdxml" "utf8"))
+        saved (fs/readFileSync "test/fixtures/native/constructed-rings.cdxml" "utf8")
+        native (cdxml/read saved) root (parsed saved)]
+    (is (= 15 (count (:nodes input)) (count (:nodes native))))
+    (is (= 16 (count (:bonds input)) (count (:bonds native))))
+    (doseq [[id node] (:nodes input)]
+      (is (= (select-keys node [:elem :charge :isotope :radical :hydrogen-count])
+             (select-keys (get-in native [:nodes id]) [:elem :charge :isotope :radical :hydrogen-count])))
+      (is (< (v/distance (:pos node) (get-in native [:nodes id :pos])) 0.008))
+      (is (nil? (get-in (find-element root "n" id) [:attrs "Warning"]))))
+    (doseq [[id bond] (:bonds input)]
+      (is (= (select-keys bond [:nodes :ends :order]) (select-keys (get-in native [:bonds id]) [:nodes :ends :order]))))))
+
+(deftest caption-alignment-and-scripted-colours
+  (let [runs [{:text "αβ…" :font "Arial" :face 1 :size 12 :color "#e54438"}
+              {:text "−2" :font "Helvetica" :face 64 :size 10 :color "#21773f"}]
+        document (assoc ethanol :objects {20 {:kind :text :pos [50 60] :text-anchor "end" :runs runs}})
+        restored (cdxml/read (cdxml/write document))]
+    (is (= "end" (get-in restored [:objects 20 :text-anchor])))
+    (is (= runs (mapv #(select-keys % [:text :font :face :size :color]) (get-in restored [:objects 20 :runs]))))
+    (let [edited (assoc-in restored [:objects 20 :text-anchor] "middle")]
+      (is (= "middle" (get-in (cdxml/read (cdxml/write edited)) [:objects 20 :text-anchor]))))))
+
+(deftest unsupported-chemistry-is-preserved-and-reported
+  (doseq [order ["4" "Any"]]
+    (let [original (str/replace source "B='3.0' E='4'" (str "B='3.0' E='4' Order='" order "'"))
+          document (cdxml/read original)]
+      (is (= original (cdxml/write document)))
+      (is (thrown-with-msg? js/Error #"unsupported source chemistry" (chemistry/write-mol document)))))
+  (let [document (assoc ethanol :mol-chiral 1)
+        restored (cdxml/read (cdxml/write document))]
+    (is (= 1 (:mol-chiral restored)))))
+
+(deftest atomic-formula-runs-retain-native-semantics
+  (let [document (assoc m/blank :nodes {1 {:pos [20 20] :elem :N :isotope 15 :charge 1}
+                                       2 {:pos [50 20]}}
+                        :bonds {3 {:ends [1 2] :nodes #{1 2}}})
+        root (parsed (cdxml/write document))
+        label (first (cdxml/children (find-element root "n" 1) "t"))
+        restored (cdxml/read (cdxml/write document))]
+    (is (= ["15" "NH3+"] (mapv cdxml/contents (cdxml/children label "s"))))
+    (is (= ["64" "96"] (mapv #(get-in % [:attrs "face"]) (cdxml/children label "s"))))
+    (is (= "Right" (get-in label [:attrs "Justification"])))
+    (is (= "Right" (get-in label [:attrs "LabelJustification"])))
+    (is (= "15NH3+" (get-in restored [:nodes 1 :label])))
+    (is (= 64 (:face (last (get-in restored [:nodes 1 :label-runs])))))))
+
+(deftest new-artwork-is-placed-inside-the-native-page
+  (let [document (assoc ethanol :objects {20 {:kind :text :pos [-30 -40] :text "caption"}})
+        placed (chemdraw/place-on-page document)
+        [left top] (drawing/bounds placed)
+        imported (cdxml/read source)]
+    (is (<= 36 left))
+    (is (<= 36 top))
+    (is (= (v/displacement (get-in document [:nodes 1 :pos]) (get-in document [:nodes 3 :pos]))
+           (v/displacement (get-in placed [:nodes 1 :pos]) (get-in placed [:nodes 3 :pos]))))
+    (is (= (:bonds document) (:bonds placed)))
+    (is (identical? imported (chemdraw/place-on-page imported)))))
+
+(deftest typed-properties-and-invalid-input
+  (doseq [[name input expected] [["p" "-1.25 2e1" "-1.25 20"]
+                               ["Head3D" "1 2 3" "1 2 3"]
+                               ["BoundingBox" "-2 -3 10 20" "-2 -3 10 20"]
+                               ["LineStarts" "2 3" "2 3"]
+                               ["AngularSize" "-80" "-80"]
+                               ["Charge" "-2.0" "-2"]]]
+    (let [entry (get schema/by-name name)]
+      (is (= expected (schema/decode entry (schema/encode entry input) 65001)))))
+  (doseq [[name value] [["p" "1"] ["p" "1 NaN"] ["Head3D" "1 2"] ["BoundingBox" "1 2 3"]
+                       ["Charge" "128"] ["Element" "1.5"] ["B" "-1"] ["BondLength" "40000"]
+                       ["Visible" "maybe"] ["LineHeight" "bad"] ["CurvePoints" "1 2 3"] ["MacPrintInfo" "0z"]]]
+    (is (thrown? js/Error (schema/encode (get schema/by-name name) value)) (str name ": " value)))
+  (is (thrown? js/Error (cdxml/read "<svg/>")))
+  (is (thrown? js/Error (cdxml/read "<!DOCTYPE CDXML [<!ENTITY x 'text'>]><CDXML/>"))))
+
+(deftest local-full-reference
+  (when-let [path (.-MOLSKETCH_REFERENCE_CDXML js/process.env)]
+    (let [original (fs/readFileSync path "utf8") document (cdxml/read original)
+          id (first (sort (keys (:nodes document))))
+          moved (m/transform-selection document #{[:nodes id]} #(v/translate % [5 2]))
+          result (cdxml/write moved) restored (cdxml/read result)
+          counts #(frequencies (keep :name (tree-seq (comp seq :children) :children (parsed %))))]
+      (is (= original (cdxml/write document)))
+      (is (= 512 (count (:nodes document))))
+      (is (= 519 (count (:bonds document))))
+      (is (= 17 (count (:objects document))))
+      (is (= (counts original) (counts result)))
+      (is (= (get-in moved [:nodes id :pos]) (get-in restored [:nodes id :pos])))
+      (is (= (get-in document [:objects 192 :text]) (get-in restored [:objects 192 :text]))))))

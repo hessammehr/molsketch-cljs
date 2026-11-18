@@ -1,0 +1,296 @@
+(ns molsketch-cljs.agent
+  "Inspectable, atomic drawing commands shared by the browser and Node."
+  (:require [clojure.set :as set]
+            [clojure.string :as str]
+            [molsketch-cljs.abbreviations :as abbreviations]
+            [molsketch-cljs.arrows :as arrows]
+            [molsketch-cljs.atoms :as atoms]
+            [molsketch-cljs.arrange :as arrange]
+            [molsketch-cljs.construction :as construction]
+            [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.editor :as editor]
+            [molsketch-cljs.model :as m]
+            [molsketch-cljs.transfer :as transfer]
+            [molsketch-cljs.chemistry :as chemistry]
+            [molsketch-cljs.util :as v]))
+
+(defn json [value] (.stringify js/JSON (clj->js value) nil 2))
+(defn parse [text] (js->clj (.parse js/JSON text) :keywordize-keys true))
+
+(defn canonical [value]
+  (cond (map? value) (mapv (fn [[k v]] [k (canonical v)]) (sort-by (comp pr-str key) value))
+        (set? value) (mapv canonical (sort-by pr-str value))
+        (sequential? value) (mapv canonical value)
+        :else value))
+
+(defn revision [document selection]
+  ;; Include opaque source data and selection: a plan must never silently target
+  ;; a changed drawing, even when only an unsupported source object changed.
+  (let [text (pr-str (canonical [document selection]))]
+    (loop [i 0 hash 2166136261]
+      (if (= i (count text)) (str "v1-" (.toString (unsigned-bit-shift-right hash 0) 16) "-" (count text))
+        (recur (inc i) (js/Math.imul (bit-xor hash (.charCodeAt text i)) 16777619))))))
+
+(defn inspect [document selection]
+  {:version 1 :revision (revision document selection) :selection (vec (sort selection))
+   :style (:style document) :bounds (drawing/bounds document)
+   :nodes (mapv (fn [[id node]] (cond-> (assoc (select-keys node (concat atoms/chemical-keys
+                                                                      [:pos :label :style :label-visibility :label-alignment :hide-hydrogens?]))
+                                              :id id)
+                                      (:abbreviation node) (assoc :expandable? true))) (sort-by key (:nodes document)))
+   :bonds (mapv (fn [[id bond]] (assoc (select-keys bond [:order :display :display2 :double-side :style])
+                                     :id id :ends (m/ends bond))) (sort-by key (:bonds document)))
+   :objects (mapv (fn [[id object]] (assoc (dissoc object :cdx-path) :id id)) (sort-by key (:objects document)))
+   :groups (mapv (fn [[id members]] {:id id :members (vec (sort members))}) (sort-by key (:groups document)))
+   :warnings (mapv :message (:warnings document))})
+
+(defn require! [condition message]
+  (when-not condition (throw (ex-info message {}))))
+
+(defn finite-number [value description]
+  (require! (and (number? value) (js/Number.isFinite value)) (str description " must be a finite number")) value)
+
+(defn point [value]
+  (require! (and (vector? value) (= 2 (count value))) "A point must contain two coordinates")
+  (mapv #(finite-number % "Coordinate") value))
+
+(defn known-keys! [value allowed]
+  (require! (map? value) "Properties must be an object")
+  (when-let [unknown (seq (remove (set allowed) (keys value)))]
+    (throw (ex-info (str "Unknown properties: " (str/join ", " (map name unknown))) {}))) value)
+
+(defn choice [value choices description]
+  (let [value (when value (keyword value))]
+    (require! (contains? choices value) (str "Unknown " description ": " value)) value))
+
+(def style-keys [:bond-length :line-width :bold-width :bond-spacing :bond-spacing-abs :margin :hash-spacing :font :font-size :color])
+(defn style [value]
+  (known-keys! value style-keys)
+  (doseq [[key value] value]
+    (case key
+      :font (require! (and (string? value) (not (str/blank? value))) "Font must be a name")
+      :color (require! (and (string? value) (re-matches #"#[0-9a-fA-F]{6}" value)) "Colour must be #RRGGBB")
+      :bond-spacing-abs (require! (or (nil? value) (and (finite-number value "Absolute bond spacing") (pos? value)))
+                                 "Absolute bond spacing must be positive or null")
+      (require! (and (finite-number value (name key)) (if (= key :margin) (>= value 0) (> value 0)))
+                (str (name key) " must be positive")))) value)
+
+(defn atom-properties [value]
+  (known-keys! value (concat atoms/chemical-keys [:label :style :label-visibility :label-alignment :hide-hydrogens?]))
+  (when (contains? value :label) (require! (or (nil? (:label value)) (string? (:label value))) "Label must be text or null"))
+  (let [props (cond-> value
+                (contains? value :elem) (update :elem keyword)
+                (string? (:label value)) (as-> p (merge (zipmap (conj atoms/chemical-keys :label) (repeat nil))
+                                                       (atoms/parse-label (:label value)) (dissoc p :label)))
+                (:label-visibility value) (update :label-visibility #(choice % #{:auto :show} "carbon visibility"))
+                (:label-alignment value) (update :label-alignment #(choice % #{:left :right :above :below} "label alignment"))
+                (:style value) (update :style style))]
+    (when (:elem props) (require! (atoms/element-set (:elem props)) "Unknown element"))
+    (doseq [[key low high] [[:charge -128 127] [:isotope 1 65535] [:radical 0 3] [:hydrogen-count 0 14]]
+            :let [value (get props key)] :when (some? value)]
+      (require! (and (js/Number.isInteger value) (<= low value high)) (str (name key) " is out of range")))
+    (when (contains? props :hide-hydrogens?) (require! (boolean? (:hide-hydrogens? props)) "hide-hydrogens? must be true or false"))
+    props))
+
+(defn bond-properties [value]
+  (known-keys! value [:order :display :display2 :double-side :style])
+  (when (contains? value :order) (require! (#{1 1.5 2 3} (:order value)) "Bond order must be 1, 1.5, 2, or 3"))
+  (when (contains? value :double-side) (require! (#{-1 0 1} (:double-side value)) "double-side must be -1, 0, or 1"))
+  (cond-> value
+    (some? (:display value)) (update :display #(choice % #{:solid :wedge :wedge-end :hash :hash-end :bold :dash :wavy :hollow} "bond display"))
+    (some? (:display2 value)) (update :display2 #(choice % #{:solid :dash} "secondary bond display"))
+    (:style value) (update :style style)))
+
+(defn reference [context kind id]
+  (let [[bound-kind bound-id] (when (string? id) (get-in context [:ids id]))
+        id (if (string? id) (do (require! (= kind bound-kind) (str "Unknown " (name kind) " alias: " id)) bound-id) id)]
+    (require! (contains? (get-in context [:document kind]) id) (str "Missing " (name kind) " id: " id)) id))
+
+(defn items [context value]
+  (let [result (cond (= value "all") (m/all-items (:document context))
+                     (nil? value) (:selection context)
+                     :else (do (require! (vector? value) "Items must be an array or all")
+                               (set (map (fn [item]
+                                           (require! (and (vector? item) (= 2 (count item))) "An item is [kind, id]")
+                                           (let [[kind id] item kind (choice kind #{:nodes :bonds :objects :groups} "item kind")]
+                                             [kind (reference context kind id)])) value))))]
+    (m/expand-selection (:document context) result)))
+
+(defn targets [context command]
+  (let [selection (items context (:items command))]
+    (require! (seq selection) "Select items first, or supply explicit items") selection))
+
+(defn bind-id [context name kind id]
+  (if (nil? name) context
+    (do (require! (and (string? name) (not (str/blank? name))) "An alias must be a nonempty string")
+        (require! (not (contains? (:ids context) name)) (str "Alias is already used: " name))
+        (assoc-in context [:ids name] [kind id]))))
+
+(defn bind-ids [context names kind ids]
+  (if (nil? names) context
+    (do (require! (and (vector? names) (= (count names) (count ids))) "Ring aliases must contain one entry per atom or bond")
+        (reduce (fn [context [name id]] (bind-id context name kind id)) context (map vector names ids)))))
+
+(defn center [document selection supplied]
+  (if supplied (point supplied)
+    (let [[l t r b] (drawing/bounds (m/selected-document document selection))] [(/ (+ l r) 2) (/ (+ t b) 2)])))
+
+(def command-keys
+  {"select" [:items] "add-atom" [:id :pos :properties] "add-bond" [:id :ends :properties]
+   "chain" [:id :at :atom :bonds :angle :flip]
+   "ring" [:at :atom :bond :size :angle :side :alternating :atoms :bonds]
+   "set-atom" [:id :properties] "set-bond" [:id :properties] "expand" [:items] "caption" [:id :pos :text :style]
+   "arrow" [:id :from :to :control :control2 :bend :arrow-type :style]
+   "translate" [:items :delta] "rotate" [:items :center :angle] "scale" [:items :center :factor]
+   "group" [:id :items] "ungroup" [:items]
+   "duplicate" [:items :offset] "reflect" [:items :axis] "align" [:items :mode] "distribute" [:items :axis]
+   "style" [:items :scope :properties] "delete" [:items] "insert" [:text :filename :offset] "clean" [:items]})
+
+(defn restyle [entity properties]
+  (let [run-properties (cond-> (select-keys properties [:font :color])
+                         (:font-size properties) (assoc :size (:font-size properties)))
+        result (update entity :style merge properties)]
+    (reduce (fn [entity key]
+              (if (seq (get entity key)) (update entity key #(mapv (fn [run] (merge run run-properties)) %)) entity))
+            (if (some properties [:font :font-size]) (dissoc result :label-pos :label-box) result)
+            [:label-runs :runs])))
+
+(defn execute [context {:keys [op id properties] :as command}]
+  (let [document (:document context)]
+    (require! (contains? command-keys op) (str "Unknown operation: " op))
+    (known-keys! command (conj (get command-keys op) :op))
+    (case op
+      "select" (assoc context :selection (items context (:items command)))
+      "ring" (let [_ (require! (= 1 (count (filter #(contains? command %) [:at :atom :bond]))) "Supply a ring position, atom, or bond, exclusively")
+                   _ (require! (not (and (contains? command :angle) (contains? command :bond))) "A fused ring uses side, not angle")
+                   _ (require! (or (not (contains? command :side)) (contains? command :bond)) "Ring side needs a shared bond")
+                   _ (when (contains? command :alternating) (require! (boolean? (:alternating command)) "alternating must be true or false"))
+                   options (cond-> {:size (:size command 6) :alternating? (:alternating command false)}
+                             (contains? command :at) (assoc :at (point (:at command)))
+                             (contains? command :atom) (assoc :atom (reference context :nodes (:atom command)))
+                             (contains? command :bond) (assoc :bond (reference context :bonds (:bond command)))
+                             (contains? command :angle) (assoc :angle (finite-number (:angle command) "Angle"))
+                             (contains? command :side) (assoc :side (choice (:side command) #{:left :right} "ring side")))
+                   {result :document selection :selection atoms :atoms bonds :bonds} (construction/ring document options)]
+               (-> context (assoc :document result :selection selection)
+                   (bind-ids (:atoms command) :nodes atoms) (bind-ids (:bonds command) :bonds bonds)))
+      "chain" (let [_ (require! (not= (contains? command :at) (contains? command :atom)) "Supply a chain start point or atom, exclusively")
+                    _ (when (contains? command :flip) (require! (boolean? (:flip command)) "flip must be true or false"))
+                    options (cond-> {:bonds (:bonds command) :angle (finite-number (:angle command 0) "Angle") :flip? (:flip command)}
+                              (contains? command :at) (assoc :at (point (:at command)))
+                              (contains? command :atom) (assoc :atom (reference context :nodes (:atom command))))
+                    {:keys [document selection atoms]} (construction/chain document options)]
+                (-> context (assoc :document document :selection selection) (bind-id id :nodes (peek atoms))))
+      "add-atom" (let [[document atom-id] (m/add-atom document (point (:pos command))
+                                                    (atoms/update-node {} (atom-properties (or properties {}))))]
+                   (-> context (assoc :document document) (bind-id id :nodes atom-id)))
+      "add-bond" (let [ends (:ends command)
+                       _ (require! (and (vector? ends) (= 2 (count ends))) "A bond needs two atom ids")
+                       [a b] (mapv #(reference context :nodes %) ends)
+                       _ (require! (and (not= a b) (not-any? #(= #{a b} (set (:nodes %))) (vals (:bonds document))))
+                                   "Atoms must be distinct and not already bonded")
+                       bond-id (m/next-id document)]
+                   (-> context (assoc :document (editor/space-around-atom (m/connect document a b (bond-properties (or properties {}))) b))
+                       (bind-id id :bonds bond-id)))
+      "set-atom" (let [properties (atom-properties properties)
+                       atom-id (reference context :nodes id)
+                       edited (update-in document [:nodes atom-id]
+                                         #(cond-> (atoms/update-node % (dissoc properties :style))
+                                            (:style properties) (restyle (:style properties))))]
+                   (assoc context :document (if (contains? properties :elem) (editor/space-around-atom edited atom-id) edited)))
+      "set-bond" (update-in context [:document :bonds (reference context :bonds id)] merge (bond-properties properties))
+      "expand" (let [selection (targets context command) ids (abbreviations/expandable-ids document selection)
+                     _ (require! (seq ids) "Select an expandable abbreviation first")
+                     expanded (reduce abbreviations/expand document ids)]
+                 (assoc context :document expanded :selection (into selection (set/difference (m/all-items expanded) (m/all-items document)))))
+      "caption" (let [object-id (m/next-id document) text (:text command)]
+                  (require! (and (string? text) (not (str/blank? text))) "Caption text must not be empty")
+                  (-> context (assoc-in [:document :objects object-id]
+                                        (cond-> {:kind :text :pos (point (:pos command)) :text text}
+                                          (:style command) (assoc :style (style (:style command)))))
+                      (bind-id id :objects object-id)))
+      "arrow" (let [object-id (m/next-id document)
+                    {:keys [bend control control2]} command
+                    _ (require! (or (nil? control2) (some? control)) "A cubic arrow needs both control points")
+                    _ (require! (not (and (some? bend) (some? control))) "Choose a circular bend or Bézier control points")
+                    object (reduce (fn [o key] (if-let [value (get command key)] (assoc o key (point value)) o))
+                                   {:kind :arrow :from (point (:from command)) :to (point (:to command))}
+                                   [:control :control2])
+                    _ (require! (> (v/distance (:from object) (:to object)) 1e-6) "Arrow endpoints must be distinct")
+                    type (choice (:arrow-type command "normal") #{:normal :both :equilibrium :fishhook :wavy :no-go} "arrow type")
+                    arc (when (some? bend)
+                          (require! (not= :equilibrium type) "Equilibrium arrows must be straight")
+                          (let [arc (arrows/arc-through (:from object) (point bend) (:to object))]
+                            (require! (and arc (every? js/Number.isFinite (flatten (vals arc))))
+                                      "A circular bend needs three non-collinear points")
+                            arc))
+                    object (merge object {:arrow-type type}
+                                  (case type :equilibrium {:head :half-left :tail :half-left}
+                                    :fishhook {:head :half-left} :wavy {:head :none :line-type :wavy}
+                                    :no-go {:head :full :no-go :cross} {}))
+                    object (cond-> object
+                             arc (assoc :arc arc)
+                             (:style command) (assoc :style (style (:style command))))]
+                (-> context (assoc-in [:document :objects object-id] object) (bind-id id :objects object-id)))
+      "translate" (let [selection (targets context command) delta (point (:delta command))]
+                    (update context :document m/transform-selection selection #(v/translate % delta)))
+      "rotate" (let [selection (targets context command) origin (center document selection (:center command))
+                     angle (finite-number (:angle command) "Angle")]
+                 (update context :document m/transform-selection selection
+                         #(v/transform-with-origin (fn [p] (v/rotate-degrees p angle)) % origin)))
+      "scale" (let [selection (targets context command) origin (center document selection (:center command))
+                    factor (finite-number (:factor command) "Scale")]
+                (require! (pos? factor) "Scale must be positive")
+                (update context :document m/transform-selection selection #(v/transform-with-origin (fn [p] (v/scale p factor)) % origin)))
+      "duplicate" (let [[document selection] (arrange/duplicate document (targets context command)
+                                                                (point (:offset command (vec (repeat 2 (get-in document [:style :bond-length]))))))]
+                    (assoc context :document document :selection selection))
+      "group" (let [[document selection group-id] (m/group-items document (targets context command))]
+                (-> context (assoc :document document :selection selection) (bind-id id :groups group-id)))
+      "ungroup" (let [[document selection] (m/ungroup-items document (targets context command))]
+                  (assoc context :document document :selection selection))
+      "reflect" (update context :document arrange/reflect (targets context command) (choice (:axis command) #{:x :y} "reflection axis"))
+      "align" (update context :document arrange/align (targets context command) (choice (:mode command) #{:left :center :right :top :middle :bottom} "alignment"))
+      "distribute" (update context :document arrange/distribute (targets context command) (choice (:axis command) #{:x :y} "distribution axis"))
+      "style" (let [properties (style properties)]
+                (if (= "document" (:scope command)) (update-in context [:document :style] merge properties)
+                  (do (require! (or (nil? (:scope command)) (= "selection" (:scope command))) "Style scope must be document or selection")
+                      (reduce #(update-in %1 (into [:document] %2) restyle properties) context (targets context command)))))
+      "delete" (let [document (m/delete-selection document (targets context command))]
+                 (assoc context :document document :selection (set/intersection (:selection context) (m/all-items document))))
+      "insert" (let [text (:text command)]
+                 (require! (and (string? text) (not (str/blank? text))) "Insert needs chemical text")
+                 (-> (transfer/read-text text (:filename command))
+                     (.then (fn [fragment]
+                              (let [[document selection] (m/append-document document fragment (point (:offset command [0 0])))]
+                                (assoc context :document document :selection selection))))))
+      "clean" (let [selection (targets context command) selected (m/selected-document document selection)]
+                (-> (chemistry/clean-up selected)
+                    (.then (fn [tidy] (update context :document #(-> % (update :nodes merge (:nodes tidy))
+                                                                    (update :bonds merge (:bonds tidy))))))))
+      (throw (ex-info (str "Unknown operation: " op) {})))))
+
+(defn apply-plan [document selection plan]
+  (-> (js/Promise.resolve nil)
+      (.then (fn [_]
+               (require! (= 1 (:version plan)) "Command version must be 1")
+               (require! (= (:base plan) (revision document selection)) "The drawing or selection changed. Read a fresh snapshot and revise the plan.")
+               (require! (and (vector? (:commands plan)) (<= (count (:commands plan)) 2000)) "Commands must be an array of at most 2000 operations")
+               (reduce (fn [pending [index command]]
+                         (.then pending (fn [context]
+                                          (-> (js/Promise.resolve nil) (.then #(execute context command))
+                                              (.then (fn [result]
+                                                       (if (identical? (get-in context [:document :bonds]) (get-in result [:document :bonds])) result
+                                                         (let [document (m/synchronize-groups (:document result))]
+                                                           (assoc result :document document
+                                                                         :selection (m/expand-selection document (:selection result)))))))
+                                              (.catch #(throw (ex-info (str "Command " (inc index) ": " (.-message %)) {:index index} %)))))))
+                       (js/Promise.resolve {:document document :selection selection :ids {}})
+                       (map-indexed vector (:commands plan)))))
+      (.then #(update % :document m/retain-warnings))))
+
+(defn apply-result [state base result]
+  (require! (not-any? state [:gesture :atom-edit :text-edit]) "Finish or cancel the current edit before applying commands")
+  (require! (= base (revision (editor/document state) (:selection state)))
+            "The drawing or selection changed after preview. Read a fresh snapshot and revise the plan.")
+  (-> state (editor/commit (:document result)) (assoc :selection (:selection result) :hover nil)))

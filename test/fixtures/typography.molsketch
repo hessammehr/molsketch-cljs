@@ -1,0 +1,28 @@
+{:style {:bond-length 30 :line-width 1 :bold-width 4 :bond-spacing 0.12 :margin 2
+         :hash-spacing 2.7 :font "Helvetica" :font-size 10 :color "#000000"}
+ :nodes {1 {:pos [20 20] :elem :N :charge 1 :hydrogen-count 3 :isotope 15}
+         2 {:pos [50 20]}
+         3 {:pos [100 20] :elem :N :hydrogen-count 1}
+         4 {:pos [80 0]} 5 {:pos [120 0]}
+         6 {:pos [170 20] :elem :N :hydrogen-count 1}
+         7 {:pos [150 40]} 8 {:pos [190 40]}
+         9 {:pos [240 20] :elem :O :charge -1}
+         10 {:pos [210 20]}}
+ :bonds {11 {:ends [1 2] :nodes #{1 2}}
+         12 {:ends [3 4] :nodes #{3 4}}
+         13 {:ends [3 5] :nodes #{3 5}}
+         14 {:ends [6 7] :nodes #{6 7}}
+         15 {:ends [6 8] :nodes #{6 8}}
+         16 {:ends [9 10] :nodes #{9 10}}}
+ :objects {21 {:kind :text :pos [10 90]
+               :runs [{:text "Vancomycin AVATAR " :font "Helvetica" :size 12}
+                      {:text "bold " :font "Helvetica" :size 12 :face 1}
+                      {:text "italic " :font "Helvetica" :size 12 :face 2}
+                      {:text "both" :font "Helvetica" :size 12 :face 3}]}
+           22 {:kind :text :pos [10 120]
+               :runs [{:text "αβ…" :font "Arial" :size 12 :face 1 :color "#e54438"}
+                      {:text "−2" :font "Helvetica" :size 10 :face 64 :color "#21773f"}]}
+           23 {:kind :text :pos [260 150] :text-anchor "end"
+               :runs [{:text "Arial: H" :font "Arial" :size 12}
+                      {:text "2" :font "Arial" :size 12 :face 32}
+                      {:text "O\nsecond line" :font "Arial" :size 12 :face 4}]}}}

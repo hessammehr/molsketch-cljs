@@ -20,7 +20,7 @@
 
 (defn normalize [[x y] l]
   (let [L (len [x y])]
-    (scale [x y] (/ l L))))
+    (if (< L 1e-10) [0 0] (scale [x y] (/ l L)))))
 
 (defn inner-product [[x1 y1] [x2 y2]]
   (+  (* x1 x2)
@@ -33,7 +33,10 @@
 ;; Clip line section by radius clip1 on one side
 ;; and clip2 on the other.
 (defn clip-line [[x1 y1] [x2 y2] clip1 clip2]
-  (let [l (distance [x1 y1] [x2 y2])
+  (let [l (max 1e-10 (distance [x1 y1] [x2 y2]))
+        factor (min 1 (/ l (max 1e-10 (+ clip1 clip2))))
+        clip1 (* factor clip1)
+        clip2 (* factor clip2)
         dx1 (/ (* clip1 (- x2 x1)) l)
         dx2 (/ (* clip2 (- x1 x2)) l)
         dy1 (/ (* clip1 (- y2 y1)) l)
@@ -71,10 +74,7 @@
     (distance-line-section p1 p2 point)))
 
 (defn angle [[x y]]
-  (let [y (- y)
-        a (Math/atan (/ y x))
-        a (if (pos? x) a (+ a (.-PI js/Math)))]
-    (/ (* a 180) (.-PI js/Math))))
+  (radian-to-degree (Math/atan2 (- y) x)))
 
 ; Performs point transformation xform with the origin
 ; set to [ox oy]

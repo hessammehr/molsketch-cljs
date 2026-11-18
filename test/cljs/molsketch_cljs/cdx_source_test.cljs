@@ -1,0 +1,145 @@
+(ns molsketch-cljs.cdx-source-test
+  (:require [cljs.test :refer-macros [deftest is]]
+            [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.cdx-source :as source]
+            [molsketch-cljs.formats.cdxml :as cdxml]
+            [molsketch-cljs.formats.chemdraw :as chemdraw]
+            [molsketch-cljs.formats.native :as native]
+            [molsketch-cljs.construction :as construction]
+            [molsketch-cljs.model :as m]
+            [molsketch-cljs.util :as v]
+            ["fs" :as fs]))
+
+(def complex-source
+  (str "<CDXML BondLength='20' LineWidth='0.8' LabelFont='8' LabelSize='11'>"
+       "<fonttable><font id='8' name='Arial' charset='utf-8'/></fonttable>"
+       "<colortable><color r='0.8' g='0.2' b='0.1'/></colortable><page id='100'>"
+       "<fragment id='10' Relative='yes' custom='retained'>"
+       "<n id='1' p='50 50' NodeType='Nickname' EnhancedStereoType='Or' EnhancedStereoGroupNum='1' BondOrdering='3'>"
+       "<t id='11' p='47 53'><s font='8' face='96' size='11' color='2'>Ph</s></t>"
+       "<fragment id='50' ConnectionOrder='51'><n id='51' p='50 50' NodeType='ExternalConnectionPoint'/>"
+       "<n id='52' p='70 50'/><b id='53' B='51' E='52' Order='1'/></fragment></n>"
+       "<n id='2' p='70 50' Element='8'/><b id='3' B='1' E='2' Order='1' DoublePosition='257'/></fragment>"
+       "<fragment id='20'><n id='4' p='120 50' Element='7'/><n id='5' p='140 50'/>"
+       "<b id='6' B='4' E='5' Order='1'/></fragment>"
+       "<arrow id='30' Tail3D='80 50 0' Head3D='110 50 0' ArrowheadHead='Full'/>"
+       "<scheme id='40'><step id='41' ReactionStepReactants='10' ReactionStepProducts='20' ReactionStepArrows='30' ReactionStepAtomMap='1 4'/></scheme>"
+       "<t id='99' p='50 90'><s font='8' size='11'>caption</s></t>"
+       "<private-note>unselected-payload</private-note></page></CDXML>"))
+
+(defn tagged [tree tag] (filter #(= tag (:tag %)) (source/objects tree)))
+(defn no-dangling-references? [tree]
+  (let [ids (set (map :id (source/objects tree)))]
+    (every? #(or (zero? %) (ids %)) (mapcat source/references (source/objects tree)))))
+
+(deftest ring-additions-stay-in-their-source-fragment
+  (let [document (cdxml/read (str "<CDXML BondLength='30'><page id='10'><fragment id='20' custom='keep'>"
+                                 "<n id='1' p='0 0'/><n id='2' p='30 0'/>"
+                                 "<b id='3' B='1' E='2' Order='2' LineWidth='1.7' custom='bond'/>"
+                                 "</fragment></page></CDXML>"))
+        original (get-in document [:bonds 3])
+        added (:document (construction/ring document {:bond 3 :size 6 :alternating? true}))
+        tree (chemdraw/write added)
+        fragment (first (tagged tree 0x8003))
+        bond (first (filter #(= 3 (:id %)) (tagged tree 0x8005)))
+        restored (-> added cdxml/write cdxml/read)]
+    (is (= original (get-in added [:bonds 3])))
+    (is (= original (get-in restored [:bonds 3])))
+    (is (= 1 (count (tagged tree 0x8003))))
+    (is (= 6 (count (filter #(= 0x8004 (:tag %)) (:children fragment)))))
+    (is (= 6 (count (filter #(= 0x8005 (:tag %)) (:children fragment)))))
+    (is (= "keep" (get-in fragment [:xml :attrs "custom"])))
+    (is (= "bond" (get-in bond [:xml :attrs "custom"])))
+    (is (no-dangling-references? (-> tree cdx/write cdx/read)))))
+
+(deftest counted-and-property-references
+  (let [attachments [2 0 1 0 0 0 2 0 0 0]
+        represented [1 0 0 0 33 4 2 0 0 0 32 4]]
+    (is (= [2 0 11 0 0 0 12 0 0 0] (source/map-references 0x432 attachments #(+ 10 %))))
+    (is (= [1 0 12 0 0 0] (source/map-references 0x432 attachments #(when (= 2 %) 12))))
+    (is (= [11 0 0 0 33 4 12 0 0 0 32 4] (source/map-references 0xe represented #(+ 10 %))))
+    (is (= [1 2] (vec (source/references {:properties {0x432 attachments}}))))))
+
+(deftest selection-retains-owned-chemistry
+  (let [document (cdxml/read complex-source)
+        selected (m/selected-document document #{[:nodes 1] [:nodes 2]})
+        tree (chemdraw/write selected)
+        restored (-> selected cdxml/write cdxml/read)]
+    (is (= #{1 2} (set (keys (:nodes restored)))))
+    (is (= #{1 2 51 52} (set (map :id (tagged tree 0x8004)))))
+    (is (= 2 (count (tagged tree 0x8005))) "Retain the hidden attachment bond")
+    (is (empty? (tagged tree 0x800d)))
+    (is (= "retained" (get-in (first (tagged tree 0x8003)) [:xml :attrs "custom"])))
+    (is (no-dangling-references? tree))))
+
+(deftest insertion-preserves-subtrees-resources-and-identities
+  (let [fragment (cdxml/read complex-source)
+        [once first-selection] (m/append-document m/blank fragment [100 80])
+        [twice second-selection] (m/append-document once fragment [300 80])
+        tree (chemdraw/write twice)
+        restored (-> tree cdx/write cdx/read chemdraw/read)
+        xml-restored (-> twice cdxml/write cdxml/read)
+        ids (remove zero? (map :id (source/objects tree)))
+        labels (filter #(= "Ph" (:label %)) (vals (:nodes restored)))
+        groups (map #(chemdraw/number-prop % 0x447 0) (filter #(chemdraw/prop % 0x447) (tagged tree 0x8004)))]
+    (is (= 8 (count (:nodes restored)) (count (:nodes xml-restored))))
+    (is (= (count ids) (count (set ids))))
+    (is (= 12 (count (tagged tree 0x8004))))
+    (is (= 2 (count (tagged tree 0x800d))))
+    (is (= [257 257] (mapv #(chemdraw/number-prop % 0x603 0) (filter #(chemdraw/prop % 0x603) (tagged tree 0x8005)))))
+    (is (= 2 (count (filter #(= 0x800d (:tag %)) (:children (first (:children tree)))))))
+    (is (= 2 (count (set groups))))
+    (is (= #{[150 130] [350 130]} (set (map :pos labels))))
+    (is (= #{"Arial"} (set (mapcat #(map :font (:label-runs %)) labels))))
+    (is (no-dangling-references? tree))
+    (is (every? #(< (abs (- 0.8 (get-in % [:style :line-width]))) (/ 1 65536)) labels))
+    (is (= tree (chemdraw/write (native/read (native/write twice)))))
+    (let [selected (m/selected-document twice second-selection)
+          moved (m/transform-selection selected #{} #(v/translate % [5 7]))
+          moved-tree (chemdraw/write moved)
+          moved-back (-> moved cdxml/write cdxml/read)]
+      (is (= 4 (count (:nodes moved-back))))
+      (is (= 6 (count (tagged moved-tree 0x8004))))
+      (is (= 1 (count (tagged moved-tree 0x800d))))
+      (is (no-dangling-references? moved-tree))
+      (is (= [355 137] (:pos (first (filter #(= "Ph" (:label %)) (vals (:nodes moved-back))))))))))
+
+(deftest deletion-and-new-atoms-do-not-leave-references
+  (let [document (cdxml/read complex-source)
+        selected (m/selected-document document #{[:nodes 1] [:nodes 2]})
+        [extended atom-id] (m/add-atom selected [90 50])
+        extended (m/connect extended 2 atom-id)
+        roundtrip (-> extended cdxml/write cdxml/read)
+        deleted (m/delete-selection document #{[:nodes 1]})
+        tree (chemdraw/write deleted)]
+    (is (= 3 (count (:nodes roundtrip))))
+    (is (= 2 (count (:bonds roundtrip))))
+    (is (empty? (filter #(#{1 51 52} (:id %)) (tagged tree 0x8004))))
+    (is (no-dangling-references? tree))))
+
+(deftest portable-selection-does-not-embed-unselected-source
+  (let [selected (m/selected-document (cdxml/read complex-source) #{[:nodes 4] [:nodes 5]})
+        portable (native/write selected)
+        restored (native/read portable)
+        tree (chemdraw/write restored)]
+    (is (= #{4 5} (set (keys (:nodes restored)))))
+    (is (not (.includes portable "Ph")))
+    (is (not (.includes portable "caption")))
+    (is (not (.includes portable "xml-original")))
+    (is (not (.includes portable "unselected-payload")))
+    (is (= #{4 5} (set (map :id (tagged tree 0x8004)))))
+    (is (no-dangling-references? tree))))
+
+(deftest local-reference-composition
+  (when-let [path (.-MOLSKETCH_REFERENCE_CDX js/process.env)]
+    (let [document (-> (fs/readFileSync path) cdx/read chemdraw/read)
+          [copied selection] (m/append-document m/blank document [40 40])
+          tree (chemdraw/write copied)
+          original (get-in document [:cdx-source :tree])
+          restored (-> tree cdx/write cdx/read chemdraw/read)]
+      (is (= (count (:nodes document)) (count (:nodes restored))))
+      (is (= (count (:bonds document)) (count (:bonds restored))))
+      (doseq [tag [0x8003 0x8004 0x8005 0x800d 0x800e]]
+        (is (= (count (tagged original tag)) (count (tagged tree tag))) (str "Retain raw objects " tag)))
+      (is (no-dangling-references? tree))
+      (is (= selection (m/all-items copied))))))

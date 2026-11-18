@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - master
+  pull_request:
 
 permissions:
   contents: read
@@ -27,7 +28,7 @@ jobs:
           node-version: '20'
 
       - name: Install dependencies
-        run: npm install
+        run: npm ci
     
       - name: Install Java
         uses: actions/setup-java@v4
@@ -40,8 +41,20 @@ jobs:
         with:
           cli: latest
 
+      - name: Test molecular operations and file formats
+        run: npm test
+
+      - name: Retain rendering comparisons
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: drawing-regressions
+          path: |
+            target/visual-regressions/
+            test/fixtures/
+
       - name: Build with shadow-cljs
-        run: npx shadow-cljs release app
+        run: npm run build
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
@@ -49,6 +62,7 @@ jobs:
           path: ./resources/public
 
   deploy:
+    if: github.event_name == 'push'
     needs: build
     runs-on: ubuntu-latest
     steps:

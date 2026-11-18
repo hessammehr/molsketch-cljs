@@ -1,0 +1,10 @@
+<?xml version="1.0" standalone="no" ?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg width="90px" height="196px" viewBox="0 0 90 196" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" >
+<path stroke="#000000" stroke-width="18" fill="transparent" transform="matrix(0.05 0 0 0.05 -37 -43)" d="M 800,1000 C 1300,1700 1900,1700 2400,1000 " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -37 -43)" d="M 2423.8,1044.96 L 2400,1000 L 2349.75,992.066 L 2471.4,900.034 Z " />
+<path stroke="#000000" stroke-width="18" fill="transparent" transform="matrix(0.05 0 0 0.05 -37 -43)" d="M 800,2600 C 1300,3300 1900,3300 2400,2600 " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -37 -43)" d="M 2416.09,2648.26 L 2400,2600 L 2351.74,2583.91 L 2486.87,2513.13 Z " />
+<path stroke="#000000" stroke-width="18" fill="transparent" transform="matrix(0.05 0 0 0.05 -37 -43)" d="M 800,4200 C 1300,4900 1900,4900 2400,4200 " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -37 -43)" d="M 2416.09,4248.26 L 2400,4200 L 2351.74,4183.91 L 2486.87,4113.13 Z " />
+</svg>

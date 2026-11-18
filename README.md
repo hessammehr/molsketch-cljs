@@ -1,71 +1,114 @@
 # molsketch-cljs
 
-👉 [Try the app live here](https://hessammehr.github.io/molsketch-cljs/)
+A browser-based, keyboard-driven chemical drawing workspace in ClojureScript.
 
-A 2D molecular structure drawing environment in ClojureScript.
+[Try the published app](https://hessammehr.github.io/molsketch-cljs/) (the published version may lag local development).
 
-![screenshot](screenshot.png)
+## Development
 
-## Local development
+Install Node.js and a JDK, then:
 
-You will need Java and [Node.js](https://nodejs.org/) installed.
+~~~sh
+npm ci
+npm run dev
+~~~
 
-To run molsketch-cljs:
+Open [localhost:9500](http://localhost:9500). Java runs the development compiler; users only need a browser. If Java is installed outside the system search path, set JAVA_HOME to its JDK directory before running these commands.
 
-```bash
-# Clone the repo
- git clone https://github.com/hessammehr/molsketch-cljs
- cd molsketch-cljs
+~~~sh
+npm test
+npm run build
+~~~
 
-# Install npm dependencies
- npm install
+The production build is a static site in resources/public. No server, installed helper, or native wrapper is required for editing or export.
 
-# Start the development server (with hot reload)
- npx shadow-cljs watch app
-```
+## Drawing
 
-Then open your browser at [http://localhost:9500](http://localhost:9500).
+- **B**: draw a bond by clicking or dragging. Endpoints snap to atoms and 30° angles; hold **Alt** for a free endpoint.
+- **J**: drag a regular zigzag chain from empty space or an atom. Length grows and shrinks with the drag; **Shift** flips the zigzag and **Alt** frees its direction. Its endpoint can snap to an existing atom. Release for one undo step, or **Escape** to cancel.
+- **4–8**: choose a ring size, then click or drag to place it. Drag from an atom for a shared-atom/spiro attachment, or from a bond to fuse a ring on the chosen side. **Alt** frees the drag angle. Hover an atom/bond and press the number to graft immediately; **Alt-number** reverses the automatic direction/side. **Shift** adds alternating double bonds. The Ring controls offer sizes 3–12 and an Alternating checkbox. Previews cancel with Escape; each placement is one undo step.
+- **V / U**: rectangular or freehand lasso selection. **Shift** extends a region selection or toggles a clicked item. Double-click an atom to select its connected structure. Drag an atom onto another atom to join them.
+- **Alt-drag** a selected atom, fragment, caption, or arrow to duplicate it; release to commit one undo step, or **Escape** to cancel. **Shift-drag** constrains movement or duplication to a horizontal/vertical axis. **⌘/Ctrl-D** duplicates the selection by one bond length in each direction.
+- **Arrange…** aligns or equally spaces connected fragments and drawing objects without changing their internal geometry. **X / Y** reflect complete selected structures horizontally/vertically while retaining stereochemistry. **< / >** scale selected geometry, keeping label sizes and line widths.
+- **⌘/Ctrl-G** groups selected molecules, arrows and captions. Select any member to move or duplicate the whole group. **⌘/Ctrl-Shift-G** releases the outer group. Both commands are also in **Arrange…**.
+- Hover an atom and press **C, N, O, S, P** to change its element, or **0** to sprout a bond.
+- **Enter** or **Atom…** edits the hovered/selected atom, or places a new atom at the pointer. Enter **Cl**, **NH2**, **15NH3+**, **D**, or a display label. The panel previews charge, isotope, radical, hydrogen count/display, carbon labels, and label position; **Enter** applies one undoable edit and **Escape** cancels.
+- Enter **Boc**, **Ph**, **Bn**, **Me**, **Et**, **iPr**, **tBu**, **OMe**, **OEt**, **CO2H**, **CO2Me**, or **TMS** as a label to draw the corresponding one-ended group. Select the label and press **E** or **Expand** to show its atoms and bonds. New bonds between condensed labels and neighbouring atom labels get extra length where needed for legibility.
+- **+ / −** adjusts selected or hovered atom charges; **.** cycles radical types. Imported label styling is retained when editing these properties.
+- Hover a bond and press **1–3** for its order, **W** for a wedge, or **H** for a hashed wedge.
+- **A / Q / T**: reaction arrow, circular mechanism arrow, or caption. **Shift-A** chooses equilibrium, **Shift-Q** a fishhook, and **Alt-A** a headless wavy line. The arrow-style menu also offers resonance and no-reaction marks.
+- Select an arrow to drag its endpoints or middle bend handle. Each handle drag is one undo step. Imported Bézier curves expose their control handles.
+- **[ / ]**: rotate the selection by 15°. **F**: fit the drawing.
+- **⌘/Ctrl-K**: insert SMILES or chemical text. **L**: clean up molecular geometry.
+- **⌘/Ctrl-Shift-K** or **Commands…**: inspect the current drawing and selection, preview a JSON command plan, and apply it as one undoable edit. Plans reject intervening drawing/selection changes.
+- Wheel: zoom around the pointer. **Space-drag** or middle-button drag: pan.
+- **⌘/Ctrl-Z**, **⌘/Ctrl-Shift-Z**: undo and redo. **Escape** cancels a gesture. **Delete** removes the active selection.
 
-## Keybindings
-While hovering on a bond:
-- **del**: Delete bond
-- **1, 2, 3**: Make bond single, double, or triple
+A completed drawing gesture is one undo step. Edits autosave in browser storage; **Save drawing** creates a portable .molsketch file. Opening a drawing is undoable.
 
-While hovering on an atom:
-- **0**: Sprout a new atom
-- **3, 4, 5, 6**: Graft a cyclopropyl, cyclobutyl, cyclopentyl, or cyclohexyl
-ring at atom.
-- **C, N, O, S, P**: Change atom element to C, N, etc.
+## Transfer
 
-## REPL fun
-You can use a ClojureScript REPL with Shadow CLJS. For example, in another terminal:
+**Save SVG** exports the selection, or the complete drawing when nothing is selected. Geometry and text have explicit styles and point dimensions; selection markers are excluded. **Copy SVG** writes native SVG artwork where the browser supports it and a self-contained SVG URL for draw.io and editable paste back into molsketch.
 
-```bash
-npx shadow-cljs cljs-repl app
-```
+In VectorCraft, use **Copy SVG** and paste for an editable group. In Inkscape for Mac, use **Save SVG**, then **File → Import** and choose **Include SVG image as editable object(s) in the current file**. You can also open the saved SVG as its own document.
 
-Then in the REPL:
-```clojure
-(require '[molsketch-cljs.core :as c])
-(require '[molsketch-cljs.fragment.xformations :as x])
-; Sprout an atom at node #1 (doesn't change the state)
-(x/sprout-bond @(:canvas c/app-state) 1)
-; Commit the change. The new atom will show up in your browser now.
-(reset! (:canvas c/app-state) *1)
-```
+In draw.io Desktop, use **Copy SVG**, then paste into the diagram. If draw.io disables Paste in a fresh window, use **Insert → Image**, paste in the URL field, and click **Apply**. You can also use **Insert → Image → Open** with the saved SVG. In Word for Mac, use **Insert → Pictures → Picture from File** with the saved SVG. Both apps store embedded, scalable graphics.
 
-Pull requests are welcome! I have a few ideas listed below.
+In WordCraft, choose **EMF** in the export menu, then **Save EMF** and **Insert → Pictures**. EMF stores vector strokes, fills and text. Keep the molsketch drawing or CDXML for chemical editing.
 
-## Todo
-* [X] Multiple bonds
-* [ ] Custom atom labels
-* [ ] Keeping track of implicit hydrogens
-* [ ] Copy vector graphics to clipboard
-* [ ] Read/write popular chemical structure formats
-* [ ] Style support
+Groups persist in molsketch and editable SVG. CDX and CDXML encode groups that fit on a single ChemDraw page and contain complete source fragments.
+
+**Open** accepts CDX/CDXML, .molsketch, MOL/SDF, SMILES, and SVG saved by molsketch. Paste chemical text or CDXML, or drop files, to insert structures at the pointer; multiple files and SDF records are arranged side by side. Saved SVG includes editable chemical data. Generic SVG without that data remains artwork and cannot be converted back into chemistry.
+
+**Copy SMILES** (⌘/Ctrl-Shift-C) copies the selection's chemistry. Choose SVG, CDX, CDXML, MOL, SDF, or SMILES in the export menu. The ChemDraw codecs retain source data: untouched CDXML keeps its exact original text, while edits patch known properties and retain unrelated XML content. Cross-format conversions report unmapped data. Chemical export reports unsupported annotations and unexpanded abbreviations. See [the capability checklist](docs/roadmap.md) for remaining interoperability and fidelity gaps.
+
+Copy/paste and insertion retain ChemDraw source fragments, including hidden abbreviation graphs, known reaction references, and enhanced-stereo groups. Copies receive independent object, font, colour, and stereo-group identifiers. Selecting part of a drawing retains its owned source content and excludes incomplete reaction steps. Inserting into an empty canvas adopts the source drawing style.
+
+New drawings and selection exports are placed inside the ChemDraw page, with a 36pt margin. Imported document layouts remain unchanged. This prevents page-edge clipping and isotope-label wrapping observed in native ChemDraw exports.
+
+Circular arrows retain native ChemDraw arrow settings in CDX. ChemDraw 18 uses a different head profile and endpoint convention for Bézier arrows; CDX export reports that difference. SVG uses the editor's shared renderer for exact artwork.
+
+The canvas and SVG export use the same renderer. New drawings use the supplied reference document's measured style: 14.3984pt bonds, 10pt Helvetica labels, 0.9071pt lines, 2pt bold width, 1.6016pt margins and 18% multiple-bond spacing. Imported documents retain their own dimensions. ChemDraw's bundled settings and templates do not define the target aesthetics. Helvetica and Arial advances, ink bounds, kerning, and script positions are shared by browser and headless rendering. RDKit runs locally as WebAssembly for chemistry and geometry cleanup; no helper or remote service is involved.
+
+CDX and CDXML retain supported condensed groups with their attachment graphs. SMILES, MOL and SDF export the expanded chemistry while keeping the drawing condensed. Labels without a chemical graph, such as R1, produce an explicit error during chemical export. Changing an imported nickname to an element replaces its old hidden graph. Explicit hydrogen counts are encoded in both MOL versions; hydrogen display settings remain drawing properties in CDX/CDXML.
+
+## Code
+
+- model: immutable molecular and selection operations.
+- atoms: periodic table, compact atom definitions, and property edits that invalidate derived label data.
+- construction: shared chain/ring geometry, explicit attachments, and graph construction for gestures and agent commands.
+- history: undo/redo transactions.
+- editor: gesture previews and transitions.
+- selection/arrange: region picking, rigid fragment layout, duplication, and drawing transforms.
+- drawing: shared vector geometry and chemical typography.
+- arrows/curves: arrow contours, arc and Bézier geometry, bounds, and picking.
+- typography/font-data: measured text layout and portable glyph metrics.
+- chemistry: local RDKit lifecycle, molecular validation, and coordinate generation.
+- formats: file codecs, separated from the browser.
+- transfer: browser clipboard and download operations.
+- agent: versioned atomic command plans and inspection shared by Node and the browser.
+- agent-panel/agent-cli: visible co-drawing controls and headless file/render entry point.
+- core: browser state, controls, and event wiring.
+
+The repository-local [molsketch drawing skill](.agents/skills/molsketch-drawing/SKILL.md) covers headless and live-browser drawing. Compile once with `npx shadow-cljs compile agent`, then run `node target/agent.js --help` for inspection, command execution, rendering, and multi-format export. The same operations run in the browser's Commands panel; no application globals or installed product helper are needed. Its executable example and command reference live with the skill.
+
+## Reference regression checks
+
+The permanent [drawing corpus](test/fixtures/README.md) runs in ordinary tests and CI. It includes chemical, style and geometry examples with expected SVG snapshots, plus independent synthetic ChemDraw targets. Changed artwork fails the test; actual renders and a comparison gallery are written to target/visual-regressions. Run **npm run visual:render** to rebuild the gallery without changing baselines.
+
+Keep the private reference outside the repository and work on a duplicate. After compiling the tests, run them with a local CDX fixture:
+
+~~~sh
+npm test
+MOLSKETCH_REFERENCE_CDX=/absolute/path/to/reference-copy.cdx node target/tests.js
+~~~
+
+The additional checks exercise the full object tree, drawing settings, visible structure counts, edited coordinates, SVG generation, and all visible atom-label bounds. The fixture is optional in ordinary CI.
+
+Set MOLSKETCH_REFERENCE_SVG to a native ChemDraw SVG export of the same duplicate to compare its eight straight arrowhead contours numerically.
+
+The optional scripts/build-font-metrics.py regenerates numeric metrics from installed macOS Helvetica and Arial fonts using fontTools. Normal builds use the checked-in metrics and need neither fontTools nor font files. Font outlines are not embedded.
 
 ## License
 
-Copyright © 2015-2025 S. Hessam M. Mehr
-
-MIT License
+Copyright © 2015-2026 S. Hessam M. Mehr. MIT License.

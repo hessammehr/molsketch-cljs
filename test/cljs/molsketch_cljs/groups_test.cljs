@@ -1,0 +1,82 @@
+(ns molsketch-cljs.groups-test
+  (:require [cljs.test :refer-macros [deftest is]]
+            [clojure.set :as set]
+            [clojure.string :as str]
+            [molsketch-cljs.arrange :as arrange]
+            [molsketch-cljs.editor :as editor]
+            [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.cdxml :as cdxml]
+            [molsketch-cljs.formats.chemdraw :as chemdraw]
+            [molsketch-cljs.formats.native :as native]
+            [molsketch-cljs.formats.svg :as svg]
+            [molsketch-cljs.groups :as groups]
+            [molsketch-cljs.model :as m]))
+
+(def reaction
+  (assoc m/blank :nodes {1 {:pos [20 40] :elem :C} 2 {:pos [34 40] :elem :O}
+                        3 {:pos [130 40] :elem :N}}
+         :bonds {4 {:nodes #{1 2} :ends [1 2] :order 1}}
+         :objects {5 {:kind :arrow :from [55 40] :to [100 40]}
+                   6 {:kind :text :pos [70 25] :text "Conditions"}
+                   7 {:kind :text :pos [20 70] :text "Step one"}}))
+
+(deftest a-group-moves-as-one-and-keeps-the-rest-of-the-drawing
+  (let [[document members id] (m/group-items reaction #{[:nodes 2] [:objects 5] [:objects 6]})
+        start (editor/create document)
+        down (editor/pointer-down start [60 40] {})
+        result (editor/pointer-up down [70 48] {})
+        moved (editor/document result)]
+    (is (= (get-in document [:groups id]) members #{[:nodes 1] [:nodes 2] [:bonds 4] [:objects 5] [:objects 6]}))
+    (is (= members (:selection down)))
+    (is (= [30 48] (get-in moved [:nodes 1 :pos])))
+    (is (= [65 48] (get-in moved [:objects 5 :from])))
+    (is (= [80 33] (get-in moved [:objects 6 :pos])))
+    (is (= (:nodes reaction) (assoc (:nodes moved) 1 (get-in reaction [:nodes 1]) 2 (get-in reaction [:nodes 2]))))
+    (is (= (get-in reaction [:objects 7]) (get-in moved [:objects 7])))
+    (is (= document (editor/document (editor/undo result))))
+    (is (empty? (:selection (-> result (editor/pointer-down [30 48] {:shift true})
+                                (editor/pointer-up [30 48] {:shift true})))))))
+
+(deftest nested-groups-round-trip-in-drawings-and-chemical-formats
+  (let [[inner _ inner-id] (m/group-items reaction #{[:nodes 1] [:objects 5]})
+        [outer selected outer-id] (m/group-items inner #{[:groups inner-id] [:objects 6]})
+        xml (cdxml/write outer)
+        binary (-> outer chemdraw/write cdx/write cdx/read chemdraw/read)
+        reopened (cdxml/read xml)
+        [released restored-selection] (m/ungroup-items reopened #{[:objects 6]})
+        saved (cdxml/write released)
+        [duplicate copied] (arrange/duplicate reopened selected [0 65])]
+    (is (= #{[:groups inner-id] [:objects 6]} (get-in outer [:groups outer-id])))
+    (is (= outer (-> outer native/write native/read) (-> outer svg/write svg/read)))
+    (is (str/includes? (svg/write outer) (str "data-group-id=\"" outer-id "\"")))
+    (is (= (:groups outer) (:groups reopened) (:groups binary)))
+    (is (= xml (cdxml/write reopened)))
+    (is (= selected restored-selection))
+    (is (= {inner-id (get-in outer [:groups inner-id])} (:groups (cdxml/read saved))))
+    (is (empty? (set/intersection selected copied)))
+    (is (= 4 (count (:groups duplicate))))
+    (is (= 4 (count (:groups (cdxml/read (cdxml/write duplicate))))))
+    (is (= 2 (count (:groups (svg/read (svg/write (m/selected-document duplicate copied)))))))
+    (is (groups/valid? (:groups duplicate) (m/all-items duplicate)))))
+
+(deftest group-membership-follows-connectivity-edits-and-alignment
+  (let [[document group-items] (m/group-items reaction #{[:nodes 1] [:objects 5]})
+        [larger new-atom] (m/add-atom document [45 46] {:elem :C})
+        connected (m/synchronize-groups (m/connect larger 2 new-atom))
+        selection (m/expand-selection connected #{[:objects 5] [:objects 6]})
+        aligned (arrange/align connected selection :top)
+        moved (m/expand-selection connected #{[:objects 5]})
+        deleted (m/delete-selection connected moved)]
+    (is (contains? moved [:nodes new-atom]))
+    (is (= 2 (count (arrange/units connected selection))))
+    (is (= (mapv - (get-in aligned [:objects 5 :from]) (get-in connected [:objects 5 :from]))
+           (mapv - (get-in aligned [:nodes 1 :pos]) (get-in connected [:nodes 1 :pos]))))
+    (is (= group-items (m/expand-selection document #{[:objects 5]})))
+    (is (empty? (:groups deleted)))
+    (is (= #{3} (set (keys (:nodes deleted)))))))
+
+(deftest a-malformed-portable-group-forest-is-rejected
+  (doseq [groups [{8 #{[:groups 9]} 9 #{[:groups 8]}}
+                  {8 #{[:nodes 1]} 9 #{[:nodes 1]}}
+                  {8 #{[:nodes 77]}}]]
+    (is (thrown-with-msg? js/Error #"invalid group membership" (native/read (pr-str (assoc reaction :groups groups)))))))

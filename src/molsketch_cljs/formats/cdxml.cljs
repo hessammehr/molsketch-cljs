@@ -1,0 +1,227 @@
+(ns molsketch-cljs.formats.cdxml
+  (:require [clojure.string :as str]
+            [clojure.set :as set]
+            [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.cdx-text :as text]
+            [molsketch-cljs.formats.cdxml-schema :as schema]
+            [molsketch-cljs.formats.chemdraw :as chemdraw]
+            [molsketch-cljs.formats.molfile :as molfile]
+            [molsketch-cljs.formats.xml :as xml]))
+
+(defn element [name attrs children] {:name name :attrs attrs :children (vec children)})
+(defn children [node name] (filter #(= name (:name %)) (:children node)))
+(defn contents [node]
+  (cond (string? node) node (:cdata node) (:cdata node) :else (apply str (map contents (:children node)))))
+
+(defn font-data [root]
+  (let [fonts (for [table (children root "fonttable") font (children table "font")]
+                [(schema/integer (get-in font [:attrs "id"]) 2 false)
+                 {:name (get-in font [:attrs "name"] "Helvetica") :charset 65001}])]
+    (text/write-fonts (if (seq fonts) (into {} fonts) {3 {:name "Helvetica" :charset 65001}}))))
+
+(defn color-data [root]
+  (let [colors (for [table (children root "colortable") color (children table "color")]
+                 (for [component ["r" "g" "b"]]
+                   (let [value (schema/number (get-in color [:attrs component] "0"))]
+                     (when-not (<= 0 value 1) (throw (ex-info "CDXML colour components must be between zero and one" {:value value})))
+                     (cdx/bytes (* 65535 value) 2))))]
+    (vec (concat (cdx/bytes (count colors) 2) (mapcat #(mapcat identity %) colors)))))
+
+(defn style-data [attrs prefix]
+  (let [font (schema/integer (get attrs (str prefix "Font") (get attrs "LabelFont" "3")) 2 false)
+        face (schema/integer (get attrs (str prefix "Face") (if (= prefix "Label") "96" "0")) 2 false)
+        size (schema/number (get attrs (str prefix "Size") "10"))]
+    (vec (mapcat #(cdx/bytes % 2) [font face (schema/integer (js/Math.round (* 20 size)) 2 false)
+                                  (schema/integer (get attrs "color" "0") 2 false)]))))
+
+(defn text-data [node defaults label?]
+  (let [prefix (if label? "Label" "Caption")
+        runs (children node "s")
+        runs (if (seq runs) runs [(element "s" {} [(contents node)])])]
+    (text/write-runs
+     (mapv (fn [run]
+             (let [attrs (:attrs run)]
+               {:text (contents run) :font-id (schema/integer (get attrs "font" (get defaults (str prefix "Font") "3")) 2 false)
+                :face (schema/integer (get attrs "face" (get defaults (str prefix "Face") (if label? "96" "0"))) 2 false)
+                :size (/ (schema/integer (js/Math.round (* 20 (schema/number (get attrs "size" (get defaults (str prefix "Size") "10"))))) 2 false) 20)
+                :color-id (schema/integer (get attrs "color" (get defaults "color" "0")) 2 false)})) runs))))
+
+(def style-attributes #{"LabelFont" "LabelFace" "LabelSize" "CaptionFont" "CaptionFace" "CaptionSize"})
+
+(def special-attributes
+  {"s" #{"font" "face" "size" "color"} "fonttable" #{} "font" #{"id" "name" "charset"}
+   "colortable" #{} "color" #{"r" "g" "b"}})
+
+(def chemical-properties #{"NodeType" "Element" "Charge" "Isotope" "Radical" "NumHydrogens" "Order" "B" "E" "AS" "BS"
+                           "EnhancedStereoType" "EnhancedStereoGroupNum" "Geometry" "BondOrdering" "Attachments"})
+
+(defn special-losses [root]
+  (for [node (tree-seq #(seq (:children %)) :children root)
+        :let [allowed (get special-attributes (:name node))]
+        :when allowed
+        :let [unknown (remove allowed (keys (:attrs node)))] :when (seq unknown)]
+    {:kind :unsupported-cdxml :element (:name node) :attributes (vec unknown)
+     :message "Some CDXML text or table metadata is retained in the source but is not editable."}))
+
+(defn project [root original]
+  (let [warnings (atom (vec (special-losses root))) defaults (:attrs root) ids (atom #{})]
+    (letfn [(visit [node index parent]
+              (let [attrs (:attrs node) id (schema/integer (get attrs "id" "0") 4 false)
+                    _ (when (and (#{"n" "b"} (:name node)) (zero? id))
+                        (throw (ex-info "CDXML atoms and bonds need positive identifiers" {:element (:name node)})))
+                    _ (when (pos? id)
+                        (when (@ids id) (throw (ex-info "CDXML object identifiers must be unique" {:id id})))
+                        (swap! ids conj id))
+                    properties (reduce-kv
+                                (fn [props name value]
+                                  (if-let [entry (get schema/by-name name)]
+                                    (try (if-let [encoded (schema/encode entry value)] (assoc props (first entry) encoded) props)
+                                         (catch :default error
+                                           (if (= :unsupported-cdxml-value (:kind (ex-data error)))
+                                             (do (swap! warnings conj (merge (ex-data error)
+                                                                            {:kind :unsupported-cdxml :element (:name node)
+                                                                             :chemical? (contains? chemical-properties name)
+                                                                             :items (case (:name node) "n" #{[:nodes id]} "b" #{[:bonds id]} nil)
+                                                                             :message "An unsupported CDXML property value is retained in the source."})) props)
+                                             (throw error)))) props)) {} attrs)
+                    properties (cond-> properties
+                                 (= "CDXML" (:name node)) (assoc 0x100 (font-data node) 0x300 (color-data node)
+                                                                 0x80a (style-data attrs "Label") 0x80b (style-data attrs "Caption"))
+                                 (= "t" (:name node)) (assoc 0x700 (text-data node defaults (= parent "n"))))
+                    known (filter (fn [[_ child]] (contains? schema/object-tags (:name child))) (map-indexed vector (:children node)))
+                    indexes (set (map first known))
+                    template (mapv (fn [i child] (if (indexes i) {:object i} child)) (range) (:children node))
+                    unknown (remove #(or (= % "id") (contains? schema/by-name %) (style-attributes %)) (keys attrs))]
+                (doseq [child (:children node)
+                        :when (and (:name child) (not (contains? schema/object-tags (:name child)))
+                                   (not (#{"fonttable" "colortable" "s"} (:name child))))]
+                  (swap! warnings conj {:kind :unsupported-cdxml :element (:name child)
+                                        :message "An unsupported CDXML object is retained in the source but is not yet editable."}))
+                (when (seq unknown)
+                  (swap! warnings conj {:kind :unsupported-cdxml :element (:name node) :attributes (vec unknown)
+                                        :message "Some CDXML properties are retained in the source but are not yet editable."}))
+                {:tag (if (= "arrow" (:name node)) 0x8021 (get schema/object-tags (:name node)))
+                 :id id :properties properties
+                 :children (mapv (fn [[i child]] (visit child i (:name node))) known)
+                 :xml-index index :xml {:name (:name node) :attrs attrs :children template :properties properties}}))]
+      (let [tree (assoc (visit root nil nil) :xml-original original)]
+        {:tree tree :warnings @warnings}))))
+
+(defn read [source]
+  (let [parsed (xml/parse source) root (xml/element-tree (.-documentElement parsed))]
+    (when-not (= "CDXML" (:name root)) (throw (ex-info "This is not a CDXML document" {})))
+    (let [{:keys [tree warnings]} (project root source)
+          tree (assoc tree :xml-surrounding (xml/surrounding-nodes parsed) :xml-losses warnings)
+          document (cond-> (molfile/validate (chemdraw/read tree)) (seq warnings) (update :warnings #(vec (concat % warnings))))]
+      (assoc-in document [:cdx-source :baseline] (dissoc document :cdx-source)))))
+
+(defn tag-name [object]
+  (if (and (#{0x8021 0x8027} (:tag object)) (get-in object [:properties 0x207])) "arrow"
+      (get (set/map-invert schema/object-tags) (:tag object))))
+
+(defn extend-table [name original entries key-fn]
+  (let [old (set (keep key-fn (:children original)))
+        new (remove #(old (key-fn %)) entries)]
+    (element name (:attrs original {}) (concat (:children original) new))))
+
+(defn font-element [tree original]
+  (extend-table "fonttable" original
+           (for [[id font] (sort-by key (chemdraw/font-table tree))]
+             (element "font" {"id" (str id) "name" (:name font)
+                               "charset" (get text/encodings (:charset font) (str (:charset font)))} []))
+           #(when (= "font" (:name %)) (schema/number (get-in % [:attrs "id"])))))
+
+(defn color-element [tree original]
+  (let [data (get-in tree [:properties 0x300])]
+    (element "colortable" (:attrs original {})
+             (concat (:children original)
+                     (for [color (drop (count (children original "color")) (partition 6 (subvec data 2)))]
+                       (element "color" (into {} (map (fn [name component] [name (str (/ (cdx/integer (vec component) false) 65535))])
+                                                      ["r" "g" "b"] (partition 2 color))) []))))))
+
+(defn style-attrs [prefix data]
+  {(str prefix "Font") (str (cdx/integer (subvec data 0 2) false))
+   (str prefix "Face") (str (cdx/integer (subvec data 2 4) false))
+   (str prefix "Size") (str (/ (cdx/integer (subvec data 4 6) false) 20))})
+
+(defn run-elements [tree object]
+  (let [runs (text/read-runs (get-in object [:properties 0x700]) (chemdraw/font-table tree)
+                             (chemdraw/color-table tree) (first (sort (keys (chemdraw/font-table tree)))))
+        originals (vec (children (:xml object) "s"))]
+    (map-indexed
+     (fn [i run]
+       (let [original (when (= (count runs) (count originals)) (get originals i))]
+         (element "s" (merge (apply dissoc (:attrs original) (get special-attributes "s"))
+                              (cond-> {"face" (str (:face run 0))}
+                                (:font-id run) (assoc "font" (str (:font-id run)))
+                                (:size run) (assoc "size" (str (:size run)))
+                                (:color run) (assoc "color" (str (chemdraw/color-id {:colors (chemdraw/color-table tree)} (:color run))))))
+                  (concat (filter #(or (:comment %) (:processing-instruction %)) (:children original)) [(:text run)]))))
+     runs)))
+
+(defn tree-element [tree object]
+  (let [source (:xml object) properties (:properties object)
+        changed (if source (set (filter #(not= (get properties %) (get-in source [:properties %]))
+                                        (concat (keys properties) (keys (:properties source))))) (set (keys properties)))
+        charset (:charset (get (chemdraw/font-table tree) (first (sort (keys (chemdraw/font-table tree))))))
+        attrs (reduce (fn [attrs tag]
+                        (if-let [[_ name :as entry] (get schema/by-tag tag)]
+                          (if-let [data (get properties tag)] (assoc attrs name (schema/decode entry data charset)) (dissoc attrs name)) attrs))
+                      (or (:attrs source) (when (pos? (:id object)) {"id" (str (:id object))})) changed)
+        attrs (cond-> attrs (pos? (:id object)) (assoc "id" (str (:id object))))
+        attrs (reduce (fn [attrs [tag prefix]]
+                        (if (and (changed tag) (get properties tag)) (merge attrs (style-attrs prefix (get properties tag))) attrs))
+                      attrs [[0x80a "Label"] [0x80b "Caption"]])
+        by-index (into {} (for [child (:children object) :when (some? (:xml-index child))] [(:xml-index child) child]))
+        children (vec (concat (keep (fn [child]
+                                      (if (and (map? child) (contains? child :object))
+                                        (when-let [object (get by-index (:object child))] (tree-element tree object)) child)) (:children source))
+                              (map #(tree-element tree %) (remove #(some? (:xml-index %)) (:children object)))))
+        children (reduce (fn [children [tag name replacement]]
+                           (if (and (changed tag) (get properties tag))
+                             (let [original (first (filter #(= name (:name %)) children))]
+                               (conj (vec (remove #(= name (:name %)) children)) (replacement tree original))) children))
+                         children [[0x100 "fonttable" font-element] [0x300 "colortable" color-element]])
+        children (if (and (changed 0x700) (get properties 0x700))
+                   (into (vec (remove #(or (= "s" (:name %)) (and (string? %) (not (str/blank? %))) (:cdata %)) children))
+                         (run-elements tree object)) children)
+        ;; ChemDraw resolves text resources as it reads the page. Tables must
+        ;; precede their consumers, including when an edit adds a new font.
+        children (if (= 0x8000 (:tag object))
+                   (let [resource? #(contains? #{"fonttable" "colortable"} (:name %))]
+                     (concat (filter resource? children) (remove resource? children))) children)]
+    (when-let [name (or (tag-name object) (:name source))] (element name attrs children))))
+
+(defn write [document]
+  (let [tree (chemdraw/write document)]
+    (if (and (:xml-original tree) (identical? tree (get-in document [:cdx-source :tree]))) (:xml-original tree)
+      (str "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+           "<!DOCTYPE CDXML SYSTEM \"http://www.cambridgesoft.com/xml/cdxml.dtd\">\n"
+           (apply str (map xml/write-tree (get-in tree [:xml-surrounding :before])))
+           (xml/write-tree (tree-element tree tree))
+           (apply str (map xml/write-tree (get-in tree [:xml-surrounding :after])))))))
+
+(def special-properties #{0x100 0x300 0x700 0x80a 0x80b})
+
+(defn changed-run-metadata? [object]
+  (let [source (:xml object) original (get-in source [:properties 0x700]) current (get-in object [:properties 0x700])
+        runs (children source "s")
+        regrouped? (not= (count runs) (when current (cdx/integer (subvec current 0 2) false)))]
+    (and source original (not= original current)
+         (some (fn [run]
+                 (or (some :name (:children run))
+                     (and regrouped? (seq (remove (get special-attributes "s") (keys (:attrs run))))))) runs))))
+
+(defn export-warnings [document]
+  (let [tree (chemdraw/write document)
+        objects (tree-seq #(seq (:children %)) :children tree)
+        unknown-objects (filter #(nil? (or (tag-name %) (get-in % [:xml :name]))) objects)
+        unknown (for [object objects
+                      [tag _] (:properties object)
+                      :when (and (nil? (:xml object)) (not (get schema/by-tag tag)) (not (special-properties tag)))] tag)]
+    (cond-> (vec (concat (chemdraw/arrow-warnings document) (chemdraw/radical-warnings document) (chemdraw/bond-warnings document)))
+      (some changed-run-metadata? objects)
+      (conj "Reformatting this text omits unsupported inline CDXML metadata. The original remains in the saved drawing.")
+      (or (seq unknown) (seq unknown-objects))
+      (conj (str "CDXML conversion omits " (count unknown) " unmapped binary properties and "
+                 (count unknown-objects) " object types. Save CDX or the drawing to retain the complete source.")))))

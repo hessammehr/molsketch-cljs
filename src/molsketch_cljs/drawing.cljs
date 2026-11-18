@@ -1,0 +1,397 @@
+(ns molsketch-cljs.drawing
+  (:require [clojure.string :as str]
+            [molsketch-cljs.arrows :as arrows]
+            [molsketch-cljs.groups :as groups]
+            [molsketch-cljs.model :as m]
+            [molsketch-cljs.typography :as typography]
+            [molsketch-cljs.util :as v]))
+
+(defn style [document entity]
+  (merge m/reference-style (:style document) (into {} (remove (comp nil? val) (:style entity)))))
+
+(defn formula-runs [text]
+  (mapv (fn [part] {:text part :face (if (re-matches #"[0-9]+" part) 32 0)})
+        (re-seq #"[0-9]+|[^0-9]+" text)))
+
+(defn atom-runs [document id]
+  (let [{:keys [elem label label-runs label-face label-visibility hide-hydrogens? charge isotope radical]
+         :or {elem :C charge 0 label-face 0}} (get-in document [:nodes id])
+        hydrogen-isotope (when (= elem :H) (get {2 "D" 3 "T"} isotope))
+        h (m/hydrogens document id)]
+    (cond
+      (seq label-runs) label-runs
+      (and (nil? label) (not= label-visibility :show) (= elem :C) (zero? charge) (nil? isotope) (not (pos? (or radical 0)))
+           (seq (m/neighbours document id))) []
+      :else (mapv #(update % :face (fn [face] (bit-or label-face (or face 0))))
+                   (concat (when (and isotope (not hydrogen-isotope)) [{:text (str isotope) :face 64}])
+                         (if label (formula-runs label) [{:text (or hydrogen-isotope (name elem))}])
+                         (when (and (not label) (not hide-hydrogens?) (pos? h))
+                           (cond-> [{:text "H"}] (> h 1) (conj {:text (str h) :face 32})))
+                         (when-not (zero? charge)
+                           [{:text (str (when (> (abs charge) 1) (abs charge)) (if (pos? charge) "+" "−")) :face 64}])
+                         (when (pos? (or radical 0)) [{:text (if (= radical 2) "•" ":") :face (if (= radical 2) 65 1)}]))))))
+
+(defn formula-groups [runs]
+  (let [radical (when (#{":" "•"} (:text (last runs))) (last runs))
+        runs (if radical (vec (butlast runs)) runs)
+        charge (when (and (= 64 (bit-and 96 (:face (last runs) 0)))
+                          (re-matches #"[0-9]*[+−-]+" (:text (last runs)))) (last runs))
+        runs (if charge (vec (butlast runs)) runs)
+        text (apply str (map :text runs))
+        tokens (re-seq #"(?:[0-9]+)?[A-Z][a-z]?[0-9]*|[0-9]*[+−-]+" text)]
+    (if (= text (apply str tokens))
+      (let [characters (vec (mapcat (fn [run] (map #(assoc run :text (str %)) (:text run))) runs))
+            groups (loop [offset 0 tokens tokens result []]
+                     (if-let [token (first tokens)]
+                       (let [end (+ offset (count token))]
+                         (recur end (rest tokens) (conj result (subvec characters offset end)))) result))]
+        {:groups groups :charge charge :radical radical}))))
+
+(defn join-runs [runs]
+  (mapv #(assoc (first %) :text (apply str (map :text %))) (partition-by #(dissoc % :text) runs)))
+
+(defn reverse-formula-runs [runs]
+  (if-let [{:keys [groups charge radical]} (formula-groups runs)]
+    (join-runs (concat (when radical [radical]) (when charge [charge]) (mapcat identity (reverse groups)))) runs))
+
+(defn stack-formula-runs [runs above?]
+  (if-let [{:keys [groups charge radical]} (formula-groups runs)]
+    (let [groups (cond-> groups (and charge (seq groups)) (update 0 conj charge)
+                                (and radical (seq groups)) (update 0 conj radical))
+          groups (if above? (reverse groups) groups)]
+      (join-runs (mapcat identity (interpose [{:text "\n"}] groups)))) runs))
+
+(defn automatic-label-alignment [document id]
+  (let [node (get-in document [:nodes id])
+        vectors (map #(v/displacement (:pos node) (get-in document [:nodes % :pos])) (m/neighbours document id))
+        [x y] (reduce v/translate [0 0] (map #(v/normalize % 1) vectors))]
+    (cond
+      (and (= :N (:elem node)) (>= (count vectors) 2) (pos? (m/hydrogens document id))
+           (> (abs y) (max 0.1 (abs x)))) (if (pos? y) :above :below)
+      (> x (* 0.1 (count vectors))) :right
+      :else :left)))
+
+(defn label-layout [document id]
+  (let [node (get-in document [:nodes id])
+        alignment (or (:label-alignment node)
+                      (when (:label-reverse? node) :right)
+                      (if (:label-anchor node) :left (automatic-label-alignment document id)))
+        s (style document node)
+        s (if (and (#{:above :below} alignment) (nil? (get-in node [:style :line-height])))
+            (assoc s :line-height (* (/ 7 6) (/ (- (get-in (typography/measure-run s {:text "N"}) [:box 0 1])) (:font-size s)))) s)
+        canonical-runs (atom-runs document id)
+        right? (= alignment :right)
+        runs (case alignment
+               :above (stack-formula-runs canonical-runs true)
+               :below (stack-formula-runs canonical-runs false)
+               (if right? (reverse-formula-runs canonical-runs) canonical-runs))
+        anchor (case (:label-anchor node) :end "end" :middle "middle" :start "start" (if right? "end" "start"))
+        layout (typography/layout s runs)
+        width (:width layout)
+        ;; The condensed label is connected at its facing letter. Its hidden
+        ;; attachment element need not occur anywhere in the printed name.
+        edge (when (:abbreviation node)
+               (let [letters (filter #(re-matches #"[A-Za-z]" %) (mapcat :text runs))]
+                 ((if right? last first) letters)))
+        attachment (typography/attachment s layout (or edge (name (:elem node :C))) right?)
+        [x y] (:pos node)
+        pos (or (:label-pos node) [(+ x (- (:x attachment)) (if right? width 0))
+                                  (+ y (/ (:ascent attachment) 2) (- (:y attachment)))])
+        [anchor-x baseline] pos
+        left (- anchor-x (case anchor "end" width "middle" (/ width 2) 0))]
+    {:runs runs :pos pos :anchor anchor :alignment alignment :style s
+     :box (or (:label-box node) (typography/translate-box (:box layout) [left baseline])
+              [[x y] [x y]])}))
+
+(defn rich-text [document entity runs [x y]]
+  (typography/text (style document entity) entity runs [x y]))
+
+(defn atom-label [document id]
+  (let [{:keys [runs pos anchor style]} (label-layout document id)]
+    (when (seq runs) (rich-text document (assoc (get-in document [:nodes id]) :text-anchor anchor :style style) runs pos))))
+
+(defn clip-label
+  ([document id toward] (clip-label document id toward 0.45))
+  ([document id toward limit]
+   (let [p (get-in document [:nodes id :pos])
+         {:keys [runs pos anchor style]} (label-layout document id)
+         [dx dy] (v/displacement p toward)
+         length (v/distance p toward)]
+     (if (or (empty? runs) (zero? length)) p
+       (let [clearance (typography/label-clearance style {:text-anchor anchor} runs pos p
+                                                  (js/Math.atan2 dy dx) (:margin style))]
+         (v/translate p (v/scale [dx dy] (min limit (/ clearance length)))))))))
+
+(defn line [a b attrs]
+  (let [[x1 y1] a [x2 y2] b]
+    [:line (merge {:x1 x1 :y1 y1 :x2 x2 :y2 y2} attrs)]))
+
+(defn points [ps]
+  (str/join " " (map #(str/join "," %) ps)))
+
+(defn ring-path [document a b]
+  (let [neighbours #(disj (m/neighbours document %)
+                          (cond (= % a) b (= % b) a :else -1))]
+    (loop [queue [[a]] seen #{a}]
+      (when-let [path (first queue)]
+        (let [id (peek path)]
+          (if (= id b) path
+              (let [next (remove seen (neighbours id))]
+                (recur (into (subvec queue 1) (map #(conj path %) next)) (into seen next)))))))))
+
+(defn double-side [document bond]
+  (or (:double-side bond)
+      (let [[a b] (m/ends bond)]
+        (if-let [ring (ring-path document a b)]
+          (let [positions (map #(get-in document [:nodes % :pos]) ring)
+                center (v/scale (reduce v/translate [0 0] positions) (/ 1 (count positions)))
+                pa (get-in document [:nodes a :pos]) pb (get-in document [:nodes b :pos])
+                [dx dy] (v/displacement pa pb) [cx cy] (v/displacement pa center)]
+            (if (pos? (- (* dx cy) (* dy cx))) 1 -1))
+          0))))
+
+(defn offset-bond-insets [document bond offset length]
+  (let [[a b] (m/ends bond)]
+    (let [inset (fn [id toward offset]
+                  (if (seq (atom-runs document id)) 0
+                    (let [p (get-in document [:nodes id :pos])
+                          [ux uy :as axis] (v/normalize (v/displacement p (get-in document [:nodes toward :pos])) 1)
+                          distances (for [other (disj (m/neighbours document id) toward)
+                                          :let [[vx vy :as edge] (v/normalize (v/displacement p (get-in document [:nodes other :pos])) 1)]
+                                          :when (> (* offset (- (* ux vy) (* uy vx))) 1e-9)
+                                          :let [cosine (max -1 (min 1 (v/inner-product axis edge)))]]
+                                      (* (abs offset) (js/Math.sqrt (/ (+ 1 cosine) (max 1e-12 (- 1 cosine))))))]
+                      ;; Label clipping is already applied; unlabelled joins
+                      ;; meet the bisector of neighbours on this stroke's side.
+                      (min (* 0.45 length) (reduce max 0 distances)))))]
+      [(inset a b offset) (inset b a (- offset))])))
+
+(defn stroke-display [bond index]
+  (let [display (:display bond :solid) order (:order bond 1)]
+    (cond (and (= 3 order) (= :bold display)) :solid
+          (and (> order 1) (< order 3) (pos? index)) (or (:display2 bond) (if (= :dash display) :dash :solid))
+          :else display)))
+
+(defn bond-separation [document bond]
+  (let [[a b] (m/ends bond) s (style document bond)
+        length (v/distance (get-in document [:nodes a :pos]) (get-in document [:nodes b :pos]))
+        base (or (:bond-spacing-abs s) (* length (:bond-spacing s)))
+        widths (for [i [0 1]] (if (= :bold (stroke-display bond i)) (:bold-width s) (:line-width s)))]
+    (max 0 (+ base (if (#{2 1.5} (:order bond)) (/ (apply - widths) 2) 0)))))
+
+(defn centred-double? [document bond]
+  (and (= 2 (:order bond)) (zero? (double-side document bond))))
+
+(defn axial-joins [document end opposite]
+  (when-not (seq (atom-runs document end))
+    (for [bond (vals (:bonds document))
+          :when (and ((:nodes bond) end) (not ((:nodes bond) opposite))
+                     (#{:solid :bold} (:display bond :solid))
+                     (not (centred-double? document bond)))
+          :let [other (first (disj (:nodes bond) end))
+                tip (get-in document [:nodes end :pos])
+                direction (v/normalize (v/displacement tip (get-in document [:nodes other :pos])) 1)
+                s (style document bond)]]
+      [direction
+       (/ (if (= :bold (:display bond)) (:bold-width s) (:line-width s)) 2)
+       (:color s)])))
+
+(defn outside-bond-join [document id]
+  (let [[[[ax ay :as a] wa color] [[bx by :as b] wb other-color] & more] (axial-joins document id nil)]
+    (when (and b (empty? more) (= color other-color)
+               ;; The two strokes can meet alone or straddle a centred double.
+               (let [degree (count (m/neighbours document id))]
+                 (or (= degree 2)
+                     (and (= degree 3) (some #(and ((:nodes %) id) (centred-double? document %))
+                                             (vals (:bonds document)))))))
+      (let [cross (- (* ax by) (* ay bx))
+            cosine (v/inner-product a b)]
+        (when (and (> (v/len a) 0) (> (v/len b) 0) (or (> (abs cross) 1e-8) (neg? cosine)))
+          (let [p (get-in document [:nodes id :pos])
+                side (if (neg? cross) 1 -1)
+                na (v/scale [(- ay) ax] (* side wa))
+                nb (v/scale [(- by) bx] (* (- side) wb))
+                ;; The outer edges intersect behind the butt caps. Limit
+                ;; acute miters and overlap the caps to avoid a raster seam.
+                limit (* 2 (max wa wb))
+                reach (if (> (abs cross) 1e-8) (/ (+ wb (* cosine wa)) (- (abs cross))) 0)
+                corner (v/translate na (v/scale a (max (- limit) (min limit reach))))
+                band (* 0.25 (min wa wb))
+                outline (mapv #(v/translate p %) [(v/translate na (v/scale a band))
+                                                  corner
+                                                  (v/translate nb (v/scale b band))
+                                                  [0 0]])]
+            [:polygon {:fill color :points (points outline)}]))))))
+
+(defn centred-double-inset [joins axis offset length]
+  (when (= 2 (count joins))
+    (let [normal (arrows/normal axis)
+          ;; Extend only into the adjacent stroke on the same side.
+          [[edge sine] [_ other]] (sort-by #(* (- offset) (second %))
+                                          (map (fn [[edge]] [edge (v/inner-product normal edge)]) joins))]
+      (when (and (> (* offset sine) 1e-8) (< (* offset other) -1e-8))
+        (max (* -0.45 length) (min 0 (/ (* offset (v/inner-product axis edge)) sine)))))))
+
+(defn wedge-shoulder [joins axis normal side half-width slope limit]
+  (let [edges (for [[edge width] joins
+                    :let [sine (* side (v/inner-product normal edge))
+                          cosine (v/inner-product axis edge)
+                          angle (js/Math.atan2 sine cosine)]
+                    :when (or (neg? cosine) (> (abs sine) 1e-8))]
+                {:sine sine :cosine cosine :width width
+                 :angle (if (neg? angle) (+ angle (* 2 js/Math.PI)) angle)})
+        {:keys [sine cosine width]} (when (seq edges) (apply min-key :angle edges))
+        divisor (when sine (- sine (* cosine slope)))]
+    ;; Intersect the taper with the closest neighbour's outline. Limit miters
+    ;; at nearly parallel bonds so a short bond still has a readable contour.
+    (if (and divisor (> (abs divisor) 1e-8))
+      (max (- limit) (min limit (/ (+ width (* cosine half-width)) divisor)))
+      0)))
+
+(defn stereo-outline [document display narrow wide p q s]
+  (let [length (v/distance p q)
+        [dx dy :as axis] (v/normalize (v/displacement p q) 1)
+        normal [(- dy) dx]
+        point (fn [x y] (v/translate p (v/translate (v/scale axis x) (v/scale normal y))))
+        outer (* 0.75 (:bold-width s))
+        inner (min outer (/ (:line-width s) 2))]
+    (when (> length 1e-8)
+      (case display
+        (:wedge :wedge-end)
+        (let [slope (/ (- outer inner) length)
+              limit (* 0.45 length)
+              tip-joins (axial-joins document narrow wide)
+              cap-joins (axial-joins document wide narrow)
+              shoulder (fn [side]
+                         (let [x (wedge-shoulder tip-joins axis normal side inner slope limit)]
+                           (point x (* side (+ inner (* slope x))))))
+              cap (fn [side]
+                    (let [x (wedge-shoulder cap-joins (v/invert axis) normal side outer (- slope) limit)]
+                      (point (- length x) (* side (- outer (* slope x))))))]
+          [(into (cond-> [(cap -1)] (> (count cap-joins) 1) (conj q))
+                 [(cap 1) (shoulder 1) p (shoulder -1)])])
+
+        (:hash :hash-end)
+        (let [spacing (:hash-spacing s)
+              joined-wide? (and (empty? (atom-runs document wide))
+                                (seq (disj (m/neighbours document wide) narrow)))
+              end (if joined-wide? (max (/ length 2) (- length spacing)) length)
+              thickness (min (:line-width s) end)
+              start (min spacing (- end thickness))
+              span (- end start)
+              count (max 1 (min (js/Math.round (/ span spacing)) (js/Math.floor (/ span thickness))))
+              pitch (if (> count 1) (/ (- span thickness) (dec count)) 0)
+              half-width (fn [x] (+ inner (* (- outer inner) (/ (- x start) span))))]
+          (mapv (fn [i]
+                  (let [a (if (= count 1) (- end thickness) (+ start (* i pitch)))
+                        b (+ a thickness) w1 (half-width a) w2 (half-width b)]
+                    [(point a (- w1)) (point b (- w2)) (point b w2) (point a w1)]))
+                (range count)))))))
+
+(defn bond [document id]
+  (let [b (get-in document [:bonds id]) [a z] (m/ends b)
+        pa (get-in document [:nodes a :pos]) pz (get-in document [:nodes z :pos])
+        s (style document b) color (:color s) width (:line-width s)
+        order (:order b 1) display (:display b :solid)
+        stereo? (#{:wedge :wedge-end :hash :hash-end} display)
+        ;; A single label can take more than half of a compact stereobond.
+        ;; Leave room at both ends if two labels share the bond.
+        limit (fn [other] (if (and stereo? (empty? (atom-runs document other))) 1 0.45))
+        p (clip-label document a pz (limit z)) q (clip-label document z pa (limit a))
+        direction (v/normalize (v/displacement p q) 1)
+        [dx dy] direction normal [(- dy) dx]
+        shift #(v/translate %1 (v/scale normal %2))
+        attrs {:stroke color :stroke-width width :fill "none" :stroke-linecap "butt" :stroke-linejoin "miter"}
+        [narrow wide p q] (if (#{:wedge-end :hash-end} display) [z a q p] [a z p q])
+        wedge-width (* 1.5 (:bold-width s))]
+    [:g {:data-bond id}
+     (cond
+       stereo?
+       (map-indexed (fn [i outline]
+                      (with-meta [:polygon {:points (points outline) :fill color}] {:key i}))
+                    (stereo-outline document display narrow wide p q s))
+       (= :hollow display)
+       [:polygon (merge attrs {:points (points [p (shift q (/ wedge-width 2)) (shift q (- (/ wedge-width 2)))])
+                              :fill "white"})]
+       (= display :wavy)
+       (let [n 12]
+         [:polyline (merge attrs {:points (points (for [i (range (inc n))]
+                                                   (shift (v/translate p (v/scale (v/displacement p q) (/ i n)))
+                                                          (* (if (odd? i) 1 -1) width))))})])
+       :else
+       (let [spacing (bond-separation document b)
+             side (double-side document b)
+             centred? (and (= order 2) (zero? side) (= display :solid))
+             start-joins (when centred? (axial-joins document a z))
+             end-joins (when centred? (axial-joins document z a))
+             length (v/distance p q)
+             offsets (cond (= order 3) [(- spacing) 0 spacing]
+                           (= order 2) (if (zero? side) [(/ spacing -2) (/ spacing 2)] [0 (* side spacing)])
+                           (= order 1.5) [0 (* (if (zero? side) 1 side) spacing)]
+                           :else [0])]
+         (map-indexed
+          (fn [i offset]
+            (let [stroke (stroke-display b i)
+                  [start-inset end-inset] (cond
+                                            (and centred? (= stroke :solid))
+                                            [(or (centred-double-inset start-joins direction offset length) 0)
+                                             (or (centred-double-inset end-joins (v/invert direction) (- offset) length) 0)]
+                                            (and (not (zero? offset)) (or (not (zero? side)) (= order 3)))
+                                            (offset-bond-insets document b offset length)
+                                            :else [0 0])
+                  from (shift (v/translate p (v/scale direction start-inset)) offset)
+                  to (shift (v/translate q (v/scale direction (- end-inset))) offset)]
+              (with-meta (line from to (cond-> attrs
+                             (= stroke :bold) (assoc :stroke-width (:bold-width s))
+                             (or (= stroke :dash) (and (= order 1.5) (pos? i)))
+                             (assoc :stroke-dasharray (str width " " (* width 2))))) {:key i}))) offsets)))]))
+
+(defn object [document id]
+  (let [{:keys [kind pos runs text] :as obj} (get-in document [:objects id])
+        s (style document obj)]
+    (case kind
+      :text (rich-text document obj (or runs [{:text text}]) pos)
+      :arrow (arrows/render obj s)
+      nil)))
+
+(defn grouped-shapes [groups shapes]
+  (let [positions (reduce (fn [positions [order [item shape]]]
+                            (update positions item (fnil conj []) [order shape])) {} (map-indexed vector shapes))]
+    (letfn [(shapes-for [items]
+              (sort-by first (mapcat (fn [[kind id :as item]]
+                                      (if (= kind :groups)
+                                        (when-let [children (seq (shapes-for (groups id)))]
+                                          [[(ffirst children) (with-meta [:g {:data-group-id id} (map second children)]
+                                                                  {:key (str "g" id)})]])
+                                        (positions item))) items)))]
+      (map second (shapes-for (groups/roots groups (keys positions)))))))
+
+(defn structure [document]
+  (let [shapes (concat
+                (for [id (sort (keys (:nodes document))) :let [join (outside-bond-join document id)] :when join]
+                  [[:nodes id] (with-meta join {:key (str "j" id)})])
+                (for [id (sort (keys (:bonds document)))] [[:bonds id] (with-meta (bond document id) {:key (str "b" id)})])
+                (for [id (sort (keys (:nodes document))) :let [label (atom-label document id)] :when label]
+                  [[:nodes id] (with-meta label {:key (str "n" id)})])
+                (for [id (sort (keys (:objects document))) :let [shape (object document id)] :when shape]
+                  [[:objects id] (with-meta shape {:key (str "o" id)})]))]
+    [:g {:shape-rendering "geometricPrecision"}
+     (if-let [groups (not-empty (:groups document))] (grouped-shapes groups shapes) (map second shapes))]))
+
+(defn bounds [document]
+  (let [ps (concat (mapcat (fn [[id n]] (if (seq (atom-runs document id))
+                                         (:box (label-layout document id)) [(:pos n)])) (:nodes document))
+                   (mapcat (fn [[_ o]] (if (= :text (:kind o))
+                                         (or (typography/bounds (style document o) o (or (:runs o) [{:text (:text o)}]) (:pos o))
+                                             [(:pos o)])
+                                         (arrows/bounds-points o (style document o)))) (:objects document)))]
+    (if (seq ps)
+      (let [xs (map first ps) ys (map second ps)] [(apply min xs) (apply min ys) (apply max xs) (apply max ys)])
+      [0 0 100 100])))
+
+(defn export-frame [document]
+  (let [[left top right bottom] (bounds document)
+        padding (max 4 (* 3 (get-in document [:style :line-width] 1)))]
+    {:left (- left padding) :top (- top padding)
+     :width (+ (- right left) (* 2 padding))
+     :height (+ (- bottom top) (* 2 padding))}))

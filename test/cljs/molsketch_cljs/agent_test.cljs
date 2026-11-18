@@ -1,0 +1,202 @@
+(ns molsketch-cljs.agent-test
+  (:require [cljs.test :refer-macros [deftest is async]]
+            [molsketch-cljs.agent :as agent]
+            [molsketch-cljs.curves :as curves]
+            [molsketch-cljs.editor :as editor]
+            [molsketch-cljs.model :as m]
+            [molsketch-cljs.chemistry :as chemistry]
+            [molsketch-cljs.formats.svg :as svg]
+            [molsketch-cljs.formats.cdxml :as cdxml]
+            [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.util :as v]
+            [molsketch-cljs.model-test :refer [ethanol]]))
+
+(defn plan [document selection commands]
+  {:version 1 :base (agent/revision document selection) :commands commands})
+
+(def ammonium
+  [{:op "add-atom" :id "nitrogen" :pos [60 60] :properties {:label "15NH3+"}}
+   {:op "add-atom" :id "carbon" :pos [86 75]}
+   {:op "add-bond" :id "bond" :ends ["nitrogen" "carbon"]}
+   {:op "caption" :id "caption" :pos [45 110] :text "Isotope example" :style {:font-size 9}}
+   {:op "arrow" :id "arrow" :from [120 60] :to [170 60] :arrow-type "equilibrium"}
+   {:op "select" :items [["nodes" "nitrogen"] ["nodes" "carbon"]]}])
+
+(deftest snapshots-identify-stale-documents-and-selections
+  (let [snapshot (agent/inspect ethanol #{[:nodes 1]})]
+    (is (= (:revision snapshot) (:revision (agent/parse (agent/json snapshot)))))
+    (is (= "O" (get-in (agent/parse (agent/json snapshot)) [:nodes 2 :elem])))
+    (is (= [[:nodes 1]] (:selection snapshot)))
+    (is (= (:revision snapshot) (agent/revision (into {} (reverse ethanol)) #{[:nodes 1]})))
+    (is (not= (:revision snapshot) (agent/revision ethanol #{}))))
+  (is (not= (agent/revision ethanol #{}) (agent/revision (assoc ethanol :opaque-source {:value 2}) #{}))))
+
+(deftest construction-preview-and-one-undo-boundary
+  (async done
+    (let [base m/blank state (editor/create base) request (plan base #{} ammonium)]
+      (-> (agent/apply-plan base #{} request)
+          (.then (fn [{:keys [document selection ids] :as result}]
+                   (is (= base (editor/document state)) "Preparing a plan must not mutate the editor")
+                   (is (= 2 (count (:nodes document))))
+                   (is (= 2 (count (:objects document))))
+                   (is (= (set (keys ids)) #{"nitrogen" "carbon" "bond" "caption" "arrow"}))
+                   (is (= document (svg/read (svg/write document))))
+                   (is (= :half-left (get-in document [:objects (second (ids "arrow")) :tail])))
+                   (let [applied (agent/apply-result state (:base request) result)]
+                     (is (= 1 (count (get-in applied [:history :past]))))
+                     (is (= selection (:selection applied)))
+                     (is (= base (editor/document (editor/undo applied))))
+                     (is (= document (editor/document (editor/redo (editor/undo applied))))))
+                   (chemistry/write-smiles document)))
+          (.then (fn [smiles] (is (= "C[15NH3+]" smiles)) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest invalid-or-stale-plans-leave-the-original-alone
+  (async done
+    (let [invalid (conj (vec (take 1 ammonium)) {:op "add-bond" :ends ["nitrogen" "missing"]} {:op "select" :items "all"})
+          requests [(assoc (plan ethanol #{} []) :base (agent/revision ethanol #{[:nodes 1]}))
+                    (plan ethanol #{} invalid)
+                    (plan ethanol #{} [{:op "translate" :delta [3 4]}])
+                    (plan ethanol #{} [{:op "set-atom" :id 1 :properties {:charge 1.5}}])
+                    (plan ethanol #{} [{:op "add-atom" :pos [1 js/NaN]}])
+                    (plan ethanol #{} [{:op "set-bond" :id 4 :properties {:display "unknown"}}])
+                    (plan ethanol #{} [{:op "select" :item "all"}])
+                    (plan ethanol #{} [{:op "chain" :atom 3 :bonds 0}])
+                    (plan ethanol #{} [{:op "chain" :atom 3 :bonds 129}])
+                    (plan ethanol #{} [{:op "chain" :atom 3 :bonds 1.5}])
+                    (plan ethanol #{} [{:op "chain" :atom 3 :at [0 0] :bonds 2}])
+                    (plan ethanol #{} [{:op "chain" :at [0 js/NaN] :bonds 2}])
+                    (plan ethanol #{} [{:op "chain" :atom 3 :bonds 2 :flip "yes"}])
+                    (plan ethanol #{} [{:op "ring" :at [0 0] :size 2}])
+                    (plan ethanol #{} [{:op "ring" :at [0 0] :size 13}])
+                    (plan ethanol #{} [{:op "ring" :at [0 0] :size 4.5}])
+                    (plan ethanol #{} [{:op "ring" :at [0 0] :atom 1}])
+                    (plan ethanol #{} [{:op "ring" :bond 4 :angle 30}])
+                    (plan ethanol #{} [{:op "ring" :at [0 0] :side "left"}])
+                    (plan ethanol #{} [{:op "ring" :at [0 0] :alternating "yes"}])
+                    (plan ethanol #{} [{:op "ring" :at [0 0] :atoms ["a"]}])
+                    (plan ethanol #{} [{:op "ring" :atom 999}])
+                    (plan ethanol #{} [{:op "set-bond" :id 4 :properties {:display2 "bold"}}])
+                    (plan ethanol #{} [{:op "set-bond" :id 4 :properties {:display2 false}}])
+                    (plan ethanol #{} [{:op "arrow" :from [0 0] :bend [10 0] :to [20 0]}])
+                    (plan ethanol #{} [{:op "arrow" :from [0 0] :bend [10 10] :to [20 0] :control [10 20]}])
+                    (plan ethanol #{} [{:op "arrow" :from [0 0] :bend [10 10] :to [20 0] :arrow-type "equilibrium"}])
+                    (plan ethanol #{} [{:op "style" :scope "document" :properties {:bond-spacing-abs -1}}])]]
+      (-> (js/Promise.all
+           (clj->js (map-indexed
+                     (fn [index request]
+                       (-> (agent/apply-plan ethanol #{} request)
+                           (.then (fn [_] (is false "Invalid plan was accepted")))
+                           (.catch (fn [error]
+                                     (is (seq (.-message error)))
+                                     (when (= index 1) (is (re-find #"^Command 2: Missing|^Command 2: Unknown" (.-message error)))))))) requests)))
+          (.then (fn [_] (is (= 3 (count (:nodes ethanol)))) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest circular-arrow-plans-retain-their-native-bend
+  (async done
+    (let [commands [{:op "arrow" :id "hook" :from [50 50] :bend [80 70] :to [110 50] :arrow-type "fishhook"}]
+          request (plan ethanol #{} commands)]
+      (-> (agent/apply-plan ethanol #{} request)
+          (.then (fn [{:keys [document ids] :as result}]
+                   (let [id (second (ids "hook"))
+                         restored (cdxml/read (cdxml/write document))
+                         arrow (get-in restored [:objects id])
+                         {:keys [start sweep position]} (curves/ellipse-frame (:from arrow) (:arc arrow))
+                         applied (agent/apply-result (editor/create ethanol) (:base request) result)]
+                     (is (= :half-left (:head arrow)))
+                     (is (empty? (cdxml/export-warnings document)))
+                     ;; Native angular size is encoded in tenths of a degree.
+                     (is (< (v/distance [80 70] (position (+ start (/ sweep 2)))) 0.02))
+                     (is (= (:nodes ethanol) (:nodes document)))
+                     (is (= ethanol (editor/document (editor/undo applied)))))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest live-result-cannot-overwrite-intervening-work
+  (let [state (editor/create ethanol) base (agent/revision ethanol #{}) result {:document m/blank :selection #{}}]
+    (is (thrown-with-msg? js/Error #"changed after preview" (agent/apply-result (assoc state :selection #{[:nodes 1]}) base result)))
+    (is (thrown-with-msg? js/Error #"changed after preview" (agent/apply-result (editor/commit state m/blank) base result)))
+    (is (thrown-with-msg? js/Error #"Finish or cancel" (agent/apply-result (assoc state :text-edit {:value "Draft"}) base result)))))
+
+(deftest chain-commands-extend-an-atom-and-bind-the-endpoint
+  (async done
+    (let [commands [{:op "add-atom" :id "oxygen" :pos [30 50] :properties {:elem "O"}}
+                    {:op "chain" :atom "oxygen" :bonds 4 :id "end"}
+                    {:op "chain" :atom "end" :bonds 3 :angle -60 :flip true :id "amine"}
+                    {:op "set-atom" :id "amine" :properties {:elem "N"}}]]
+      (-> (agent/apply-plan m/blank #{} (plan m/blank #{} commands))
+          (.then (fn [{:keys [document selection ids] :as result}]
+                   (is (= 8 (count (:nodes document))))
+                   (is (= 7 (count (:bonds document))))
+                   (is (= :N (get-in document (conj (ids "amine") :elem))))
+                   (is (= 7 (count selection)))
+                   (let [applied (agent/apply-result (editor/create m/blank) (agent/revision m/blank #{}) result)]
+                     (is (= 1 (count (get-in applied [:history :past]))))
+                     (is (= m/blank (editor/document (editor/undo applied)))))
+                   (chemistry/write-smiles document)))
+          (.then (fn [smiles] (is (= "NCCCCCCO" smiles)) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest ring-commands-bind-shared-atoms-and-bonds
+  (async done
+    (let [commands [{:op "ring" :at [80 50] :atoms ["a" nil nil nil nil nil]}
+                    {:op "ring" :atom "a" :size 5 :atoms ["junction" nil nil nil nil]}
+                    {:op "ring" :at [220 50] :alternating true :bonds ["edge" nil nil nil nil nil]}
+                    {:op "ring" :bond "edge" :alternating true :bonds ["shared" nil nil nil nil nil]}]]
+      (-> (agent/apply-plan m/blank #{} (plan m/blank #{} commands))
+          (.then (fn [{:keys [document selection ids] :as result}]
+                   (is (= 20 (count (:nodes document))))
+                   (is (= 22 (count (:bonds document))))
+                   (is (= (ids "a") (ids "junction")))
+                   (is (= (ids "edge") (ids "shared")))
+                   (is (= 12 (count selection)))
+                   (let [applied (agent/apply-result (editor/create m/blank) (agent/revision m/blank #{}) result)]
+                     (is (= m/blank (editor/document (editor/undo applied)))))
+                   (js/Promise.all #js [(chemistry/write-smiles document)
+                                        (chemistry/canonical-smiles "C1CCC2(CC1)CCCC2.c1ccc2ccccc2c1")])))
+          (.then (fn [values] (is (= (aget values 0) (aget values 1))) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest styling-updates-imported-runs-and-invalidates-their-measurements
+  (let [node {:elem :O :pos [0 0] :label-runs [{:text "OH" :font "Helvetica" :size 10 :face 0}]
+              :label-box [[0 0] [5 5]] :label-pos [0 0]}
+        result (agent/restyle node {:font-size 12 :color "#ff0000"})]
+    (is (= {:font-size 12 :color "#ff0000"} (:style result)))
+    (is (= 12 (get-in result [:label-runs 0 :size])))
+    (is (= "#ff0000" (get-in result [:label-runs 0 :color])))
+    (is (= "OH" (get-in result [:label-runs 0 :text])))
+    (is (nil? (:label-box result)))
+    (is (nil? (:label-pos result)))))
+
+(deftest imported-labels-stay-upright-through-geometry-transforms
+  (let [original (cdxml/read (cdxml/write ethanol))
+        width (fn [box] (- (get-in box [1 0]) (get-in box [0 0])))
+        height (fn [box] (- (get-in box [1 1]) (get-in box [0 1])))
+        original-box (:box (drawing/label-layout original 3))]
+    (doseq [transform [#(v/rotate-degrees % 90) #(v/scale % 2)]]
+      (let [moved (m/transform-selection original (m/all-items original) transform)
+            moved-box (:box (drawing/label-layout moved 3))
+            exported (cdxml/read (cdxml/write moved))
+            exported-box (:box (drawing/label-layout exported 3))]
+        (is (< (abs (- (width moved-box) (width original-box))) 0.001))
+        (is (< (abs (- (height moved-box) (height original-box))) 0.001))
+        (is (< (abs (- (width exported-box) (width moved-box))) 0.001))
+        (is (< (abs (- (height exported-box) (height moved-box))) 0.001))))))
+
+(deftest insert-transform-and-clean-retain-chemical-identity
+  (async done
+    (let [smiles "C[C@@H](O)C(=O)O"
+          commands [{:op "insert" :text smiles :offset [100 80]}
+                    {:op "translate" :delta [20 -10]}
+                    {:op "rotate" :angle 30}
+                    {:op "scale" :factor 1.2}
+                    {:op "clean"}]]
+      (-> (agent/apply-plan m/blank #{} (plan m/blank #{} commands))
+          (.then (fn [{:keys [document selection]}]
+                   (is (= 6 (count (:nodes document))))
+                   (is (seq selection))
+                   (chemistry/write-smiles document)))
+          (.then #(js/Promise.all #js [(js/Promise.resolve %) (chemistry/canonical-smiles smiles)]))
+          (.then (fn [values] (is (= (aget values 0) (aget values 1))) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))

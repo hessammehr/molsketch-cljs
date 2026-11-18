@@ -1,0 +1,177 @@
+(ns molsketch-cljs.formats.cdx-source
+  "Source-tree operations for selection and composition; no editor or UI state."
+  (:require [clojure.set :as set]
+            [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.cdx-text :as text]))
+
+(defn objects [tree] (tree-seq #(seq (:children %)) :children tree))
+(defn maximum-id [tree] (reduce max 0 (map :id (objects tree))))
+
+;; These values contain object identifiers, not arbitrary integers. Font and
+;; palette indexes use separate tables and must never be remapped as objects.
+(def scalar-references #{0x12 0x13 0x434 0x604 0x605 0xa2b 0xa2c 0xa2d 0xbb1})
+(def list-references #{0x431 0x505 0x60b 0x60e 0xa27 0xb82
+                       0xc00 0xc01 0xc02 0xc03 0xc04 0xc05 0xc06 0xc07 0xc08})
+(defn reference-property? [tag] (or (scalar-references tag) (list-references tag) (#{0xe 0x432} tag)))
+(defn map-references [tag data f]
+  (cond
+    (scalar-references tag) (when-let [id (f (cdx/integer data false))] (cdx/bytes id 4))
+    (= tag 0xe) (vec (mapcat (fn [entry]
+                              (when-let [id (f (cdx/integer (vec (take 4 entry)) false))]
+                                (concat (cdx/bytes id 4) (drop 4 entry)))) (partition 6 data)))
+    :else (let [ids (keep #(f (cdx/integer (vec %) false)) (partition 4 (if (= tag 0x432) (drop 2 data) data)))]
+            (vec (concat (when (= tag 0x432) (cdx/bytes (count ids) 2)) (mapcat #(cdx/bytes % 4) ids))))))
+(defn references [object]
+  (mapcat (fn [[tag data]]
+            (cond
+              (scalar-references tag) [(cdx/integer data false)]
+              (= tag 0xe) (map #(cdx/integer (vec (take 4 %)) false) (partition 6 data))
+              (reference-property? tag) (map #(cdx/integer (vec %) false)
+                                             (partition 4 (if (= tag 0x432) (drop 2 data) data)))))
+          (:properties object)))
+
+(defn restrict-tree
+  "Select visible source paths and their owned subtrees. Retain complete source
+  contexts and referenced metadata; discard incomplete reaction steps."
+  [tree baseline present partial?]
+  (let [original-paths (into {} (for [kind [:nodes :bonds :objects] [id entity] (kind baseline)
+                                      :when (:cdx-path entity)] [(:cdx-path entity) [kind id]]))
+        original-items (set (vals original-paths))
+        paths (letfn [(visit [paths object path]
+                       (let [kind (case (:tag object) 0x8004 :nodes 0x8005 :bonds
+                                        (0x8006 0x8008 0x8021 0x8027) :objects nil)
+                             item [kind (:id object)]
+                             paths (if (and (present item) (not (original-items item))) (assoc paths path item) paths)]
+                         (reduce (fn [paths [i child]] (visit paths child (conj path :children i))) paths
+                                 (map-indexed vector (:children object)))))]
+                (visit original-paths tree []))
+        items-below (reduce-kv (fn [index path item]
+                                (reduce (fn [index n] (update index (subvec path 0 n) (fnil conj #{}) item))
+                                        index (range (inc (count path))))) {} paths)
+        below #(get items-below % #{})
+        visible (set (vals paths))
+        kept (set/intersection visible present)]
+    (letfn [(slice [object path full?]
+              (when object
+                (let [descendants (below path) item (get paths path)
+                      complete? (and (seq descendants) (set/subset? descendants kept))
+                      retained? (seq (set/intersection descendants kept))]
+                  (cond
+                    item (when (kept item) object)
+                    (and (seq descendants) (not retained?) (not (empty? path))) nil
+                    (or (empty? path) retained? full? (seq (mapcat references (objects object)))
+                        (and (not partial?) (empty? descendants)))
+                    (cond-> (update object :children
+                                    #(vec (keep-indexed (fn [i child] (slice child (conj path :children i) (or complete? full?))) %)))
+                      (and (:xml object) partial? (not full?) (not complete?))
+                      (update-in [:xml :children]
+                                 #(filterv (fn [child] (or (contains? child :object)
+                                                          (#{"fonttable" "colortable"} (:name child))))
+                                           (filter map? %))))))))
+            (clean [object ids]
+              (let [refs (remove zero? (references object))
+                    missing (remove ids refs)
+                    properties (reduce-kv
+                                (fn [props tag data]
+                                  (if (reference-property? tag)
+                                    (if-let [data (map-references tag data #(when (or (zero? %) (ids %)) %))]
+                                      (assoc props tag data) props)
+                                    (assoc props tag data))) {} (:properties object))
+                    children (vec (keep #(clean % ids) (:children object)))]
+                (when-not (or (and (= 0x800e (:tag object)) (seq missing))
+                              (and (#{0x800d 0x8002 0x8003} (:tag object)) (seq (:children object)) (empty? children))
+                              (and (#{0x8007 0x8017 0x8018 0x8019} (:tag object)) (seq refs) (empty? (filter ids refs))))
+                  (assoc object :properties properties :children children))))]
+      (let [sliced (slice tree [] (not partial?))]
+        ;; Removal of a step can invalidate its scheme, then a reference to that
+        ;; scheme. Iterate to a fixed point rather than leaving dangling IDs.
+        (loop [current sliced]
+          (let [next (clean current (set (map :id (objects current))))]
+            (if (= current next) next (recur next))))))))
+
+(defn palette [tree]
+  (into ["#ffffff" "#000000"]
+        (for [rgb (partition 6 (drop 2 (get-in tree [:properties 0x300])))]
+          (str "#" (apply str (map (fn [pair]
+                                    (.padStart (.toString (js/Math.round (/ (cdx/integer (vec pair) false) 257)) 16) 2 "0"))
+                                  (partition 2 rgb)))))))
+
+(defn palette-data [colors]
+  (vec (concat (cdx/bytes (- (count colors) 2) 2)
+               (mapcat (fn [color] (mapcat #(cdx/bytes (* 257 (js/parseInt % 16)) 2)
+                                          (re-seq #".." (subs color 1)))) (drop 2 colors)))))
+
+(defn merge-resources [target source]
+  (let [fonts (text/read-fonts (get-in target [:properties 0x100]))
+        [fonts font-ids] (reduce (fn [[fonts ids] [id font]]
+                                  (let [existing (first (for [[i f] fonts :when (= (select-keys f [:name :charset])
+                                                                                                (select-keys font [:name :charset]))] i))
+                                        i (or existing (inc (reduce max 2 (keys fonts))))]
+                                    [(assoc fonts i font) (assoc ids id i)]))
+                                [fonts {}] (sort-by key (text/read-fonts (get-in source [:properties 0x100]))))
+        [colors color-ids] (reduce (fn [[colors ids] [id color]]
+                                    (let [i (or (first (keep-indexed #(when (= color %2) %1) colors)) (count colors))]
+                                      [(if (= i (count colors)) (conj colors color) colors) (assoc ids id i)]))
+                                  [(palette target) {}] (map-indexed vector (palette source)))]
+    {:tree (-> target (assoc-in [:properties 0x100] (text/write-fonts fonts))
+               (assoc-in [:properties 0x300] (palette-data colors)))
+     :fonts font-ids :colors color-ids}))
+
+(defn remap-text [data fonts colors]
+  (let [n (cdx/integer (subvec data 0 2) false)]
+    (reduce (fn [data i]
+              (reduce (fn [data [offset mapping]]
+                        (let [p (+ 2 (* i 10) offset) old (cdx/integer (subvec data p (+ p 2)) false)]
+                          (into (into (subvec data 0 p) (cdx/bytes (get mapping old old) 2)) (subvec data (+ p 2)))))
+                      data [[2 fonts] [8 colors]])) data (range n))))
+
+(defn translate [tag data offset]
+  (let [point #(cdx/point (mapv + (cdx/read-point %) offset))
+        point3 #(vec (concat (mapcat cdx/coordinate (mapv + (mapv cdx/read-coordinate (mapv vec (take 2 (partition 4 %)))) offset))
+                             (drop 8 %)))]
+    (cond (= tag 0x200) (point data)
+          (#{0x201 0x207 0x208 0x20d 0x20e 0x20f} tag) (point3 data)
+          (#{0x209 0x20a 0x20b 0x20c} tag) (point data)
+          (#{0x204 0x206 0xb00 0xb01} tag) (vec (mapcat #(point (vec %)) (partition 8 data)))
+          (= tag 0xa23) (vec (concat (take 2 data) (mapcat #(point (vec %)) (partition 8 (drop 2 data)))))
+          (= tag 0xa2e) (vec (concat (take 2 data) (mapcat #(point3 (vec %)) (partition 12 (drop 2 data)))))
+          :else data)))
+
+(def inherited-style-tags [0x804 0x805 0x806 0x807 0x808 0x809])
+
+(defn translate-tree [tree offset]
+  (-> tree
+      (update :properties #(into {} (map (fn [[tag data]] [tag (translate tag data offset)]) %)))
+      (update :children #(mapv (fn [child] (translate-tree child offset)) %))))
+
+(defn remap-tree
+  "Remap source IDs/resources and every supported absolute position. Opaque data
+  stays byte-for-byte; only declared reference properties are interpreted."
+  [tree ids fonts colors offset stereo-groups]
+  (let [style (select-keys (:properties tree) inherited-style-tags)]
+    (letfn [(visit [object]
+              (let [id (get ids (:id object) (:id object))
+                    properties (reduce-kv
+                                (fn [props tag data]
+                                  (assoc props tag
+                                         (cond
+                                           (reference-property? tag) (map-references tag data #(get ids % %))
+                                           (#{0x301 0x302} tag) (cdx/bytes (get colors (cdx/integer data false) 0) 2)
+                                           (= tag 0x700) (remap-text data fonts colors)
+                                           (= tag 0x447) (cdx/bytes (get stereo-groups [(cdx/integer (get-in object [:properties 0x446] [0]) false)
+                                                                                       (cdx/integer data false)] (cdx/integer data false)) 2)
+                                           :else (translate tag data offset))))
+                                (if (#{0x8003 0x8004 0x8005 0x8007 0x8008 0x8021 0x8027} (:tag object)) style {}) (:properties object))]
+                (cond-> (assoc object :id id :properties properties :children (mapv visit (:children object)))
+                  (:xml object) (assoc-in [:xml :attrs "id"] (str id)))))]
+      (visit tree))))
+
+(defn stereo-group-map [target source]
+  (let [groups (fn [tree] (set (for [o (objects tree)
+                                    :let [kind (cdx/integer (get-in o [:properties 0x446] [0]) false)
+                                          group (cdx/integer (get-in o [:properties 0x447] [0]) false)]
+                                    :when (and (#{2 3} kind) (pos? group))] [kind group])))
+        used (groups target)]
+    (first (reduce (fn [[mapping used] [kind group :as key]]
+                     (let [new-group (inc (reduce max 0 (for [[k n] used :when (= kind k)] n)))]
+                       [(assoc mapping key new-group) (conj used [kind new-group])])) [{} used] (sort (groups source))))))

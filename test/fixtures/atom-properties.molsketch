@@ -1,0 +1,27 @@
+{:style {:bond-length 30 :line-width 1 :bold-width 4 :bond-spacing 0.12 :margin 2 :hash-spacing 2.7 :font "Helvetica" :font-size 10 :color "#000000"}
+ :nodes {1 {:pos [60 50] :elem :N :isotope 15 :charge 1 :hydrogen-count 3}
+         2 {:pos [90 50] :elem :C}
+         3 {:pos [180 50] :elem :C}
+         4 {:pos [210 50] :elem :N :isotope 15 :charge 1 :hydrogen-count 3}
+         5 {:pos [60 130] :elem :C :radical 1 :hydrogen-count 2}
+         6 {:pos [150 130] :elem :C :radical 2 :hydrogen-count 3}
+         7 {:pos [240 130] :elem :C :radical 3 :hydrogen-count 2}
+         8 {:pos [60 210] :elem :H :isotope 2}
+         9 {:pos [90 210] :elem :C}
+         10 {:pos [180 210] :elem :C :label-visibility :show}
+         11 {:pos [210 210] :elem :O}
+         12 {:pos [300 210] :elem :N :hydrogen-count 2 :hide-hydrogens? true}
+         13 {:pos [330 210] :elem :C}
+         14 {:pos [60 290] :elem :Cl :charge -1}
+         15 {:pos [150 290] :elem :Fe :charge 3 :hydrogen-count 0}
+         16 {:pos [240 290] :elem :Si :hydrogen-count 4}
+         17 {:pos [330 290] :elem :Xe}}
+ :bonds {101 {:nodes #{1 2} :ends [1 2] :order 1}
+         102 {:nodes #{3 4} :ends [3 4] :order 1}
+         103 {:nodes #{8 9} :ends [8 9] :order 1}
+         104 {:nodes #{10 11} :ends [10 11] :order 1}
+         105 {:nodes #{12 13} :ends [12 13] :order 1}}
+ :objects {201 {:kind :text :pos [40 30] :text "Ionic labels" :style {:font-size 9 :color "#526865"}}
+           202 {:kind :text :pos [40 110] :text "Radical electron counts" :style {:font-size 9 :color "#526865"}}
+           203 {:kind :text :pos [40 190] :text "Hydrogen display" :style {:font-size 9 :color "#526865"}}
+           204 {:kind :text :pos [40 270] :text "Other elements" :style {:font-size 9 :color "#526865"}}}}

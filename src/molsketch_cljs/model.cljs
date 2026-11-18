@@ -1,0 +1,285 @@
+(ns molsketch-cljs.model
+  (:require [clojure.set :as set]
+            [molsketch-cljs.groups :as groups]
+            [molsketch-cljs.util :as v]))
+
+;; Coordinates and drawing dimensions are points, as in the reference CDX.
+(def reference-style
+  {:bond-length 14.3984375 :line-width 0.907073974609375 :bold-width 2
+   :bond-spacing 0.18 :margin 1.6015625 :hash-spacing 1.92755126953125
+   :font "Helvetica" :font-size 10 :color "#000000"})
+
+;; New artwork follows the supplied reference, independently of native presets.
+(def default-style reference-style)
+
+(def blank {:nodes {} :bonds {} :objects {} :style default-style})
+
+(defn next-id [document]
+  (inc (reduce max 0 (concat (keys (:nodes document)) (keys (:bonds document))
+                             (keys (:objects document)) (keys (:groups document)) [(:last-id document 0)]))))
+
+(defn ends [bond]
+  (or (:ends bond) (vec (sort (:nodes bond)))))
+
+(defn neighbours [document id]
+  (into #{} (mapcat (fn [[_ bond]]
+                     (when (contains? (set (:nodes bond)) id)
+                       (remove #{id} (:nodes bond)))) (:bonds document))))
+
+(defn component [document start]
+  (loop [todo [start] visited #{}]
+    (if-let [id (peek todo)]
+      (if (visited id)
+        (recur (pop todo) visited)
+        (recur (into (pop todo) (neighbours document id)) (conj visited id)))
+      visited)))
+
+(defn components [document]
+  (loop [remaining (set (keys (:nodes document))) result []]
+    (if-let [id (first (sort remaining))]
+      (let [ids (component document id)]
+        (recur (set/difference remaining ids) (conj result ids))) result)))
+
+(defn all-items [document]
+  (into #{} (for [kind [:nodes :bonds :objects] id (keys (kind document))] [kind id])))
+
+(defn retain-warnings [document]
+  (let [items (all-items document)]
+    (cond-> document
+      (contains? document :warnings)
+      (update :warnings #(filterv (fn [warning]
+                                    (and (or (nil? (:items warning)) (seq (set/intersection items (:items warning))))
+                                         (not (and (#{:atom-type :atom-query} (:feature warning))
+                                                   (seq (:items warning))
+                                                   (every? (fn [item] (get-in document (conj item :replace-source-atom?))) (:items warning)))))) %)))))
+
+(defn selection-nodes [document selection]
+  (reduce (fn [ids [kind id]]
+            (case kind :nodes (conj ids id)
+                  :bonds (into ids (get-in document [:bonds id :nodes])) ids))
+          #{} selection))
+
+(defn expand-selection [document selection]
+  (groups/expand (:groups document) selection))
+
+(defn molecular-items [document ids]
+  (into (set (map #(vector :nodes %) ids))
+        (keep (fn [[id bond]] (when (every? ids (:nodes bond)) [:bonds id]))) (:bonds document)))
+
+(defn retain-groups [document]
+  (if-let [groups (not-empty (groups/retain (:groups document) (all-items document)))]
+    (assoc document :groups groups) (dissoc document :groups)))
+
+(defn synchronize-groups [document]
+  (if-not (seq (:groups document)) document
+    (let [document (retain-groups document) parent (groups/parent-index (:groups document))]
+      (reduce (fn [doc ids]
+                (let [items (molecular-items document ids)
+                      [owner & others] (set (keep parent items))]
+                  (if (and owner (not others)) (update-in doc owner into items) doc)))
+              document (components document)))))
+
+(defn group-items [document selection]
+  (let [groups (:groups document)
+        ;; Keep connected molecules intact when grouping artwork.
+        expanded (loop [items (expand-selection document selection)]
+                   (let [ids (selection-nodes document items)
+                         molecules (filter #(some ids %) (components document))
+                         enlarged (expand-selection document (into items (mapcat #(molecular-items document %) molecules)))]
+                     (if (= items enlarged) items (recur enlarged))))
+        members (groups/roots groups expanded)]
+    (when (< (count members) 2) (throw (ex-info "Select at least two items to group" {})))
+    (let [id (next-id document)]
+      [(assoc-in document [:groups id] members) expanded id])))
+
+(defn ungroup-items [document selection]
+  (let [outer (filter #(= :groups (first %)) (groups/roots (:groups document) selection))]
+    (when-not (seq outer) (throw (ex-info "Select a group to ungroup" {})))
+    [(retain-groups (update document :groups #(apply dissoc % (map second outer))))
+     (expand-selection document selection)]))
+
+(defn selected-document [document selection]
+  (if (empty? selection)
+    document
+    (let [ids (selection-nodes document selection)]
+      (-> document
+          (assoc :nodes (select-keys (:nodes document) ids))
+          (assoc :bonds (into {} (filter (fn [[_ b]] (set/subset? (set (:nodes b)) ids))
+                                        (:bonds document))))
+          (assoc :objects (select-keys (:objects document)
+                                      (keep (fn [[k id]] (when (= k :objects) id)) selection)))
+          (update :records #(vec (keep (fn [record]
+                                         (let [included (set/intersection ids (:nodes record))]
+                                           (when (seq included) (assoc record :nodes included)))) %)))
+          (dissoc :source :mol-source)
+          (cond-> (or (:cdx-source document) (seq (:cdx-imports document)))
+            (assoc-in [:cdx-source :partial?] true))
+          retain-groups retain-warnings))))
+
+(defn delete-selection [document selection]
+  (let [ids (into #{} (keep (fn [[k id]] (when (= k :nodes) id))) selection)
+        selected (group-by first selection)]
+    (-> document
+        (update :nodes #(apply dissoc % ids))
+        (update :bonds #(into {} (remove (fn [[id b]]
+                                          (or (some ids (:nodes b))
+                                              (contains? selection [:bonds id]))) %)))
+        (update :objects #(apply dissoc % (map second (:objects selected))))
+        retain-groups retain-warnings)))
+
+(defn translation? [f]
+  (let [origin (f [0 0])]
+    (every? #(< (abs %) 1e-9)
+            (concat (map - (v/displacement origin (f [1 0])) [1 0])
+                    (map - (v/displacement origin (f [0 1])) [0 1])))))
+
+(defn transform-node [node f]
+  (if (translation? f)
+    (cond-> (update node :pos f)
+      (:label-pos node) (update :label-pos f)
+      (:label-box node) (update :label-box (fn [[a b]] [(f a) (f b)])))
+    ;; Labels stay upright at their font size while molecular geometry moves.
+    ;; Rotating/scaling cached text boxes would corrupt picking and clipping.
+    (-> node (update :pos f) (dissoc :label-pos :label-box))))
+
+(defn transform-object [object f]
+  (let [result (reduce (fn [o k] (if (get o k) (update o k f) o)) object
+                       [:pos :from :to :control :control2])
+        ;; A reflection reverses an arc's sweep as well as its axis points.
+        origin (f [0 0]) [ax ay] (v/displacement origin (f [1 0]))
+        [bx by] (v/displacement origin (f [0 1]))]
+    (cond-> result
+      (:beziers object) (update :beziers #(mapv (fn [segment] (mapv f segment)) %))
+      (:arc object) (update :arc (fn [arc]
+                                  (cond-> (reduce #(update %1 %2 f) arc [:center :major :minor])
+                                    (neg? (- (* ax by) (* ay bx))) (update :angle -)))))))
+
+(defn transform-selection [document selection f]
+  (let [selection (if (seq selection) selection (all-items document))
+        ids (selection-nodes document selection)]
+    (-> document
+        (update :nodes #(reduce (fn [nodes id] (update nodes id transform-node f)) % ids))
+        (update :objects #(reduce (fn [objects [kind id]]
+                                    (if (= kind :objects) (update objects id transform-object f) objects))
+                                  % selection)))))
+
+(defn median-bond-length [document]
+  (let [lengths (sort (keep (fn [[_ b]]
+                              (let [[a z] (ends b)
+                                    length (v/distance (get-in document [:nodes a :pos]) (get-in document [:nodes z :pos]))]
+                                (when (> length 1e-6) length))) (:bonds document)))
+        count (count lengths)]
+    (when (pos? count)
+      (if (odd? count) (nth lengths (quot count 2))
+          (/ (+ (nth lengths (dec (quot count 2))) (nth lengths (quot count 2))) 2)))))
+
+(defn normalize-bonds [document length]
+  (if-let [actual (median-bond-length document)]
+    (let [factor (/ length actual)]
+      (-> (transform-selection document #{} #(v/scale % factor))
+          (assoc-in [:style :bond-length] length))) document))
+
+(defn add-atom [document pos & [properties]]
+  (let [id (next-id document)]
+    [(assoc-in document [:nodes id] (merge {:pos pos} properties)) id]))
+
+(defn connect [document a b & [properties]]
+  (if (or (= a b) (some (fn [[_ bond]] (= #{a b} (set (:nodes bond)))) (:bonds document)))
+    document
+    (assoc-in document [:bonds (next-id document)]
+              (merge {:nodes #{a b} :ends [a b] :order 1} properties))))
+
+(defn join-atoms [document from to]
+  (if (= from to) document
+      (-> document
+          (update :nodes dissoc from)
+          (update :bonds
+                  (fn [bonds]
+                    (:bonds
+                     (reduce (fn [{:keys [seen] :as result} [id bond]]
+                               (let [es (mapv #(if (= from %) to %) (ends bond))
+                                     key (set es)]
+                                 (if (or (= 1 (count key)) (seen key)) result
+                                     (-> result (update :seen conj key)
+                                         (assoc-in [:bonds id] (assoc bond :nodes key :ends es))))))
+                             {:seen #{} :bonds {}} (sort-by key bonds))))))))
+
+(defn bond-order [document id]
+  (reduce + 0 (for [[_ bond] (:bonds document) :when (contains? (set (:nodes bond)) id)]
+                (:order bond 1))))
+
+(def valences {:C [4] :N [3 5] :O [2] :S [2 4 6] :P [3 5]
+               :F [1] :Cl [1] :Br [1] :I [1] :B [3] :Si [4]})
+
+(def charged-valences
+  {[:B -1] [4] [:B 1] [2] [:C -1] [3] [:C 1] [3]
+   [:N -1] [2] [:N 1] [4] [:O -1] [1] [:O 1] [3]
+   [:F -1] [0] [:Cl -1] [0] [:Br -1] [0] [:I -1] [0]
+   [:S -1] [1 3 5] [:S 1] [3 5] [:P 1] [4 6]})
+
+(defn hydrogens [document id]
+  (let [{:keys [elem charge hydrogen-count radical valence] :or {elem :C charge 0}} (get-in document [:nodes id])
+        order (bond-order document id)
+        targets (cond (some? valence) [valence]
+                      (get charged-valences [elem charge]) (get charged-valences [elem charge])
+                      :else (get valences elem [order]))]
+    (or hydrogen-count
+        (max 0 (- (or (first (filter #(>= % order) targets)) order)
+                  order (if (some? valence) 0 (get {1 2 2 1 3 2} radical 0)))))))
+
+(defn sprout [document id]
+  (let [pos (get-in document [:nodes id :pos])
+        neighbours (neighbours document id)
+        directions (map #(v/displacement pos (get-in document [:nodes % :pos])) neighbours)
+        candidates (for [angle (range -30 330 30)] (v/rotate-degrees [1 0] angle))
+        direction (apply max-key (fn [d] (reduce min 2 (map #(- 1 (v/inner-product d (v/normalize % 1))) directions))) candidates)
+        [document new-id] (add-atom document (v/translate pos (v/scale direction (get-in document [:style :bond-length]))))]
+    (connect document id new-id)))
+
+(defn insert-fragment [document fragment pos]
+  (let [offset (next-id document)
+        mapping (into {} (map-indexed (fn [i id] [id (+ i offset)]) (sort (keys (:nodes fragment)))))
+        document (reduce (fn [doc [id node]]
+                           (assoc-in doc [:nodes (mapping id)] (transform-node node #(v/translate % pos))))
+                         document (:nodes fragment))
+        document (reduce (fn [doc [_ bond]]
+                           (connect doc (mapping (first (ends bond))) (mapping (second (ends bond)))
+                                    (dissoc bond :nodes :ends :source))) document (:bonds fragment))]
+    [document (into #{} (map (fn [id] [:nodes id]) (vals mapping)))]))
+
+(defn copied-entity [fragment kind id ids offset]
+  (if (= kind :groups)
+    (into #{} (map (fn [[kind _ :as item]] [kind (ids item)])) (get-in fragment [kind id]))
+    (let [entity (-> (get-in fragment [kind id]) (dissoc :cdx-path)
+                     (assoc :style (merge (:style fragment) (get-in fragment [kind id :style]))))
+          translate #(v/translate % offset)]
+      (case kind
+        :nodes (transform-node entity translate)
+        :objects (transform-object entity translate)
+        :bonds (assoc entity :nodes (set (map #(ids [:nodes %]) (:nodes entity)))
+                            :ends (mapv #(ids [:nodes %]) (ends entity)))))))
+
+(defn append-document
+  "Copy a drawing at an offset. Retain source material for the format codec to merge."
+  [document fragment offset]
+  (let [start (next-id document)
+        entities (for [kind [:nodes :bonds :objects :groups] [id value] (sort-by key (kind fragment))] [kind id value])
+        ids (into {} (map-indexed (fn [i [kind id _]] [[kind id] (+ start i)]) entities))
+        node-id #(ids [:nodes %])
+        result (reduce (fn [doc [kind id _]]
+                         (assoc-in doc [kind (ids [kind id])] (copied-entity fragment kind id ids offset))) document entities)
+        records (or (:records fragment) [{:name (:name fragment) :properties (:properties fragment)
+                                           :mol-chiral (:mol-chiral fragment 0)
+                                           :nodes (set (keys (:nodes fragment)))}])]
+    [(-> result
+         (cond-> (empty? (all-items document)) (assoc :style (:style fragment)))
+         (cond-> (or (:cdx-source fragment) (seq (:cdx-imports fragment)))
+           (update :cdx-imports (fnil conj []) {:document fragment :ids ids :offset offset}))
+         (cond-> (empty? (:nodes document)) (assoc :mol-chiral (:mol-chiral fragment 0)))
+         (update :records (fnil into []) (map #(update % :nodes (fn [nodes] (set (map node-id nodes)))) records))
+         (update :warnings (fnil into [])
+                 (map (fn [warning]
+                        (cond-> warning (:items warning)
+                          (update :items #(set (keep (fn [[kind id]] (when-let [new-id (ids [kind id])] [kind new-id])) %)))))
+                      (:warnings fragment))))
+     (into #{} (keep (fn [[[kind _] id]] (when (not= kind :groups) [kind id]))) ids)]))

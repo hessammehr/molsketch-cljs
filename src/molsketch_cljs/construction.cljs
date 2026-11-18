@@ -1,0 +1,146 @@
+(ns molsketch-cljs.construction
+  (:require [clojure.set :as set]
+            [molsketch-cljs.model :as m]
+            [molsketch-cljs.util :as v]))
+
+(def max-chain-bonds 128)
+
+(defn ring-radius [size length]
+  (/ length (* 2 (js/Math.sin (/ js/Math.PI size)))))
+
+(defn ring-points [anchor size length angle]
+  (let [axis (v/rotate-degrees [(ring-radius size length) 0] angle)
+        center (v/translate anchor axis)]
+    (mapv #(v/translate center (v/rotate-degrees (v/invert axis) (* % (/ 360 size)))) (range size))))
+
+(defn open-direction [document atom]
+  (let [start (get-in document [:nodes atom :pos])
+        angles (sort (map #(mod (v/angle (v/displacement start (get-in document [:nodes % :pos]))) 360)
+                          (m/neighbours document atom)))]
+    (if (seq angles)
+      (let [[a b] (apply max-key (fn [[a b]] (- b a)) (map vector angles (concat (rest angles) [(+ 360 (first angles))])))]
+        (mod (/ (+ a b) 2) 360)) 0)))
+
+(defn fused-points [document bond size side]
+  (let [[a b] (m/ends (get-in document [:bonds bond]))
+        start (get-in document [:nodes a :pos]) edge (v/displacement start (get-in document [:nodes b :pos]))
+        turn (* (if (= side :left) 1 -1) (/ 360 size))]
+    (when (< (v/len edge) 1e-6) (throw (ex-info "A ring cannot be fused onto a zero-length bond" {})))
+    (loop [points [start] edge edge]
+      (if (= size (count points)) points
+        (recur (conj points (v/translate (peek points) edge)) (v/rotate-degrees edge turn))))))
+
+(defn preferred-side [document bond size]
+  (let [ends (set (m/ends (get-in document [:bonds bond])))
+        length (get-in document [:style :bond-length])
+        others (map :pos (vals (apply dissoc (:nodes document) ends)))
+        penalty (fn [side]
+                  (reduce + 0 (for [p (drop 2 (fused-points document bond size side)) q others]
+                                (/ 1 (+ 0.01 (/ (v/distance-squared p q) (* length length)))))))]
+    (if (< (penalty :right) (penalty :left)) :right :left)))
+
+(defn side-toward [document bond point]
+  (let [[a b] (m/ends (get-in document [:bonds bond]))
+        start (get-in document [:nodes a :pos])
+        [ex ey] (v/displacement start (get-in document [:nodes b :pos]))
+        [px py] (v/displacement start point)
+        cross (- (* ex py) (* ey px))]
+    (when (> (abs cross) 1e-6) (if (pos? cross) :right :left))))
+
+(defn edge-id [document a b]
+  (first (keep (fn [[id bond]] (when (= #{a b} (set (:nodes bond))) id)) (:bonds document))))
+
+(defn available-hydrogens [document id]
+  (let [fixed (get-in document [:nodes id :hydrogen-count])]
+    (if (some? fixed)
+      (max 0 (- (m/hydrogens (update-in document [:nodes id] dissoc :hydrogen-count) id) fixed))
+      (m/hydrogens document id))))
+
+(defn alternate-ring [document bonds existing]
+  (let [size (count bonds)
+        score (fn [doc] (reduce + (map #(get-in doc [:bonds % :order]) bonds)))]
+    (reduce (fn [best offset]
+              (let [candidate (reduce (fn [doc i]
+                                        (let [id (nth bonds (mod i size)) [a b] (m/ends (get-in doc [:bonds id]))]
+                                          (if (and (not (existing id)) (pos? (available-hydrogens doc a)) (pos? (available-hydrogens doc b)))
+                                            (assoc-in doc [:bonds id :order] 2) doc)))
+                                      document (range offset (+ offset (* 2 (quot size 2))) 2))]
+                (if (> (score candidate) (score best)) candidate best)))
+            document (range (if (even? size) 2 size)))))
+
+(defn ring
+  "Place a regular ring, sharing only an explicitly supplied atom or bond."
+  [document {:keys [at atom bond size angle side alternating?] :or {size 6}}]
+  (when-not (and (js/Number.isInteger size) (<= 3 size 12))
+    (throw (ex-info "A ring needs between 3 and 12 atoms" {})))
+  (when-not (= 1 (count (filter some? [at atom bond])))
+    (throw (ex-info "Supply a ring position, atom, or bond, exclusively" {})))
+  (when (and atom (not (get-in document [:nodes atom]))) (throw (ex-info "The ring's starting atom is missing" {})))
+  (when (and bond (not (get-in document [:bonds bond]))) (throw (ex-info "The ring's shared bond is missing" {})))
+  (when (and side (not (#{:left :right} side))) (throw (ex-info "Ring side must be left or right" {})))
+  (when-let [id (some (fn [id]
+                       (when (and (contains? m/valences (get-in document [:nodes id :elem] :C))
+                                  (< (available-hydrogens document id) (if atom 2 1))) id))
+                     (cond atom [atom] bond (m/ends (get-in document [:bonds bond])) :else []))]
+    (throw (ex-info "This atom has no room for the additional ring bonds; check its charge and explicit hydrogens" {:atom id})))
+  (let [before (m/all-items document) existing-bonds (set (keys (:bonds document)))
+        shared (cond bond (m/ends (get-in document [:bonds bond])) atom [atom] :else [])
+        points (if bond (fused-points document bond size (or side (preferred-side document bond size)))
+                 (ring-points (if atom (get-in document [:nodes atom :pos]) at) size
+                              (get-in document [:style :bond-length]) (or angle (when atom (open-direction document atom)) 0)))
+        [document ids] (reduce (fn [[doc ids] [i p]]
+                                 (if-let [id (get shared i)] [doc (conj ids id)]
+                                   (let [[doc id] (m/add-atom doc p)] [doc (conj ids id)])))
+                               [document []] (map-indexed vector points))
+        pairs (partition 2 1 (conj ids (first ids)))
+        [document bonds] (reduce (fn [[doc bonds] [a b]]
+                                   (let [id (or (edge-id doc a b) (m/next-id doc))]
+                                     [(m/connect doc a b) (conj bonds id)])) [document []] pairs)
+        document (if alternating? (alternate-ring document bonds existing-bonds) document)]
+    {:document document :atoms ids :bonds bonds
+     :selection (into (set/difference (m/all-items document) before)
+                      (concat (map #(vector :nodes %) ids) (map #(vector :bonds %) bonds)))}))
+
+(defn chain-points [start bonds length angle flip?]
+  (vec (reductions v/translate start
+                   (for [i (range bonds)]
+                     (v/rotate-degrees [length 0]
+                                       (+ angle (* (if flip? 1 -1) (if (even? i) 30 -30))))))))
+
+(defn drag-parameters [start toward length free? flip?]
+  (let [angle (v/angle (v/displacement start toward))]
+    {:bonds (max 1 (min max-chain-bonds (js/Math.round (/ (v/distance start toward) (* length (js/Math.cos (/ js/Math.PI 6)))))))
+     :angle (if free? angle (* 30 (js/Math.round (/ angle 30))))
+     :flip? (boolean flip?)}))
+
+(defn preferred-flip? [document atom angle]
+  (if-not atom false
+    (let [start (get-in document [:nodes atom :pos])
+          neighbours (map #(v/normalize (v/displacement start (get-in document [:nodes % :pos])) 1)
+                          (m/neighbours document atom))
+          penalty (fn [flip?]
+                    (let [edge (second (chain-points [0 0] 1 1 angle flip?))]
+                      (reduce + 0 (map #(js/Math.pow (+ 0.5 (v/inner-product edge %)) 2) neighbours))))]
+      ;; Prefer the 120° continuation over a straight extra segment.
+      (< (penalty true) (- (penalty false) 1e-9)))))
+
+(defn chain
+  "Build a regular zigzag from a point or existing atom. Optional join reuses its endpoint."
+  [document {:keys [at atom bonds angle flip? join] :or {angle 0}}]
+  (when-not (and (js/Number.isInteger bonds) (<= 1 bonds max-chain-bonds))
+    (throw (ex-info "A chain needs between 1 and 128 bonds" {})))
+  (when (and atom (not (get-in document [:nodes atom])))
+    (throw (ex-info "The chain's starting atom is missing" {})))
+  (when (and join (or (= atom join) (not (get-in document [:nodes join]))))
+    (throw (ex-info "The chain's endpoint must be another existing atom" {})))
+  (let [start (if atom (get-in document [:nodes atom :pos]) at)
+        flip? (if (some? flip?) flip? (preferred-flip? document atom angle))
+        points (chain-points start bonds (get-in document [:style :bond-length]) angle flip?)
+        before (m/all-items document)
+        [document first-id] (if atom [document atom] (m/add-atom document start))
+        [document ids] (reduce (fn [[doc ids] [i point]]
+                                 (let [[doc id] (if (and join (= i (dec bonds))) [doc join] (m/add-atom doc point))]
+                                   [(m/connect doc (peek ids) id) (conj ids id)]))
+                               [document [first-id]] (map-indexed vector (rest points)))]
+    {:document document :atoms ids
+     :selection (into (set/difference (m/all-items document) before) (map #(vector :nodes %) ids))}))

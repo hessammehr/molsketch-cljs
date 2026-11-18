@@ -2,8 +2,18 @@
   "name": "molsketch-cljs",
   "version": "0.1.0",
   "private": true,
+  "scripts": {
+    "predev": "node scripts/prepare-assets.mjs",
+    "dev": "shadow-cljs watch app",
+    "test": "shadow-cljs compile test && node target/tests.js",
+    "agent": "shadow-cljs compile agent && node target/agent.js",
+    "visual:render": "shadow-cljs compile visual && node target/visual-fixtures.js",
+    "prebuild": "node scripts/prepare-assets.mjs",
+    "build": "shadow-cljs release app"
+  },
   "dependencies": {
-    "@cljs-oss/module-deps": "^1.1.1",
+    "@rdkit/rdkit": "2026.9.2",
+    "@xmldom/xmldom": "0.9.12",
     "react": "18.3.1",
     "react-dom": "18.3.1"
   },

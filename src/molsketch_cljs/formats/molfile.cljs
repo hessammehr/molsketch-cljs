@@ -1,0 +1,222 @@
+(ns molsketch-cljs.formats.molfile
+  (:require [clojure.string :as str]
+            [molsketch-cljs.model :as m]))
+
+(defn fail [message data] (throw (ex-info message data)))
+(defn number-field [value]
+  (let [n (js/Number (str/trim (or value "")))]
+    (if (js/Number.isFinite n) n (fail "Invalid number in MOL file" {:value value}))))
+(defn field [line start end] (number-field (subs line (min start (count line)) (min end (count line)))))
+(defn pad [value width] (.padStart (str value) width " "))
+(defn scale-factor [document] (:mol-scale document 20))
+
+(defn bond [a b order stereo]
+  {:nodes #{a b} :ends [a b] :order (if (= order 4) 1.5 order)
+   :display (get {1 :wedge 6 :hash 4 :wavy} stereo :solid)
+   :mol-stereo stereo})
+
+(defn validate [document]
+  (doseq [[id node] (:nodes document)]
+    (when-not (and (= 2 (count (:pos node))) (every? js/Number.isFinite (:pos node)))
+      (fail "An atom has invalid coordinates" {:atom id})))
+  (doseq [[id b] (:bonds document)]
+    (when-not (and (= 2 (count (:nodes b))) (every? (:nodes document) (:nodes b)))
+      (fail "A bond refers to a missing atom" {:bond id})))
+  document)
+
+(defn read-v2000 [lines]
+  (let [counts (nth lines 3 "") na (field counts 0 3) nb (field counts 3 6)
+        scale (scale-factor m/blank)
+        doc (assoc m/blank :name (first lines) :mol-chiral (field counts 12 15)
+                   :nodes (into {} (for [i (range na) :let [line (nth lines (+ 4 i) "")
+                                                         element (str/trim (subs line (min 31 (count line)) (min 34 (count line))))]]
+                                     [(inc i) (cond-> {:pos [(* scale (field line 0 10)) (* (- scale) (field line 10 20))]
+                                                      :elem (keyword element)}
+                                                (not (zero? (field line 34 36))) (assoc :mass-difference (field line 34 36))
+                                                (not (zero? (field line 36 39))) (assoc :charge (get {1 3 2 2 3 1 5 -1 6 -2 7 -3} (field line 36 39) 0))
+                                                (= 4 (field line 36 39)) (assoc :radical 2)
+                                                (pos? (field line 39 42)) (assoc :mol-parity (field line 39 42))
+                                                (pos? (field line 48 51)) (assoc :valence (if (= 15 (field line 48 51)) 0 (field line 48 51)))
+                                                (pos? (field line 60 63)) (assoc :atom-map (field line 60 63)))]))
+                   :bonds (into {} (for [i (range nb) :let [line (nth lines (+ 4 na i) "")]]
+                                     [(+ na i 1) (bond (field line 0 3) (field line 3 6) (field line 6 9) (field line 9 12))])))
+        tail (drop (+ 4 na nb) lines)]
+    (when-not (some #(str/starts-with? % "M  END") tail) (fail "The MOL file is incomplete" {}))
+    (validate
+     (reduce (fn [doc line]
+               (if-let [[_ kind values] (re-matches #"M  (CHG|ISO|RAD)\s+(.*)" line)]
+                 (let [values (map number-field (str/split (str/trim values) #"\s+"))
+                       property (get {"CHG" :charge "ISO" :isotope "RAD" :radical} kind)]
+                   (reduce (fn [doc [id value]] (assoc-in doc [:nodes id property] value)) doc
+                           (partition 2 (rest values)))) doc)) doc tail))))
+
+(defn v3000-lines [lines]
+  (->> lines (filter #(str/starts-with? % "M  V30 "))
+       (map #(subs % 7))
+       (reduce (fn [result line]
+                 (if (and (seq result) (str/ends-with? (peek result) "-"))
+                   (conj (pop result) (str (subs (peek result) 0 (dec (count (peek result)))) line))
+                   (conj result line))) [])))
+
+(defn v3000-attributes [tokens]
+  (into {} (keep (fn [token] (when-let [[_ name value] (re-matches #"([A-Z]+)=(-?[0-9]+)" token)]
+                              [name (number-field value)])) tokens)))
+
+(defn read-v3000 [lines]
+  (let [scale (scale-factor m/blank)
+        records (v3000-lines lines)
+        doc (loop [records records section nil doc (assoc m/blank :name (first lines))]
+              (if-let [line (first records)]
+                (let [tokens (str/split (str/trim line) #"\s+")]
+                  (cond
+                    (= "BEGIN" (first tokens)) (recur (rest records) (second tokens) doc)
+                    (= "END" (first tokens)) (recur (rest records) nil doc)
+                    (= "COUNTS" (first tokens)) (recur (rest records) section (assoc doc :mol-chiral (number-field (nth tokens 5 "0"))))
+                    (= section "ATOM")
+                    (let [[id element x y _ mapping & attributes] tokens
+                          attrs (v3000-attributes attributes)
+                          attrs (cond (zero? (get attrs "VAL" -2)) (dissoc attrs "VAL")
+                                      (= -1 (get attrs "VAL")) (assoc attrs "VAL" 0) :else attrs)
+                          node (merge {:elem (keyword element) :pos [(* scale (number-field x)) (* (- scale) (number-field y))]}
+                                      (into {} (for [[name key] {"CHG" :charge "MASS" :isotope "RAD" :radical "CFG" :mol-parity "VAL" :valence}
+                                                     :when (contains? attrs name)] [key (get attrs name)]))
+                                      (when (pos? (number-field mapping)) {:atom-map (number-field mapping)}))]
+                      (recur (rest records) section (assoc-in doc [:nodes (number-field id)] node)))
+                    (= section "BOND")
+                    (let [[id order a b & attributes] tokens attrs (v3000-attributes attributes)]
+                      (recur (rest records) section
+                             (assoc-in doc [:bonds (number-field id)]
+                                       (bond (number-field a) (number-field b) (number-field order)
+                                             (get {1 1 2 4 3 6} (get attrs "CFG" 0) 0)))))
+                    :else (recur (rest records) section doc))) doc))]
+    (when-not (some #{"END CTAB"} records) (fail "The V3000 connection table is incomplete" {}))
+    ;; V3000 atom and bond ids have separate namespaces; the editor uses one.
+    (validate (update doc :bonds #(into {} (map-indexed (fn [i [_ b]] [(+ (reduce max 0 (keys (:nodes doc))) i 1) b])
+                                                      (sort-by key %)))))))
+
+(defn import-warnings [text]
+  (cond-> []
+    (or (re-find #"(?m)^M  S[A-Z]{2}\b" text) (str/includes? text "BEGIN SGROUP"))
+    (conj {:kind :unsupported-mol :message "MOL Sgroup annotations are retained in the original file but are not yet editable."})
+    (or (re-find #"(?m)^M  (?:ALS|RGP|LOG)\b" text) (str/includes? text "BEGIN COLLECTION")
+        (re-find #"\b(?:ENDPTS|ATTCHPT|RGROUPS|SUBST|UNSAT|RBCNT)=" text))
+    (conj {:kind :unsupported-mol :message "Some query or enhanced-stereo information is not yet represented in the editor."})
+    (re-find #"(?m)^A\s+[0-9]+" text)
+    (conj {:kind :unsupported-mol :message "MOL atom aliases are not yet editable; their original file data is retained."})))
+
+(defn read [text]
+  (let [lines (str/split (str/replace text "\r\n" "\n") #"\n" -1)
+        document (cond (str/includes? (nth lines 3 "") "V3000") (read-v3000 lines)
+                       (str/includes? (nth lines 3 "") "V2000") (read-v2000 lines)
+                       :else (fail "Unsupported or missing MOL file version" {}))
+        document (assoc document :mol-scale 20 :warnings (import-warnings text))]
+    (assoc document :mol-source {:text text :baseline document})))
+
+(defn bond-fields [mapping b]
+  (let [[a z] (m/ends b)
+        reversed? (#{:wedge-end :hash-end} (:display b))
+        [a z] (if reversed? [z a] [a z])]
+    [(mapping a) (mapping z) (if (= 1.5 (:order b)) 4 (:order b 1))
+     (get {:wedge 1 :wedge-end 1 :hash 6 :hash-end 6 :wavy 4} (:display b) (:mol-stereo b 0))]))
+
+(defn property-lines [nodes mapping property code]
+  (for [entries (partition-all 8 (filter (fn [[_ node]] (some? (get node property))) nodes))]
+    (str "M  " code (pad (count entries) 3)
+         (apply str (for [[id node] entries] (str (pad (mapping id) 4) (pad (get node property) 4)))))))
+
+(defn export-valence [document id]
+  (let [{:keys [hydrogen-count valence]} (get-in document [:nodes id])]
+    (if (some? hydrogen-count)
+      (+ (m/bond-order document id) hydrogen-count) valence)))
+
+(defn write-v2000 [document]
+  (validate document)
+  (let [nodes (sort-by key (:nodes document)) bonds (sort-by key (:bonds document))
+        mapping (into {} (map-indexed (fn [i [id _]] [id (inc i)]) nodes))
+        scale (scale-factor document)
+        coordinate #(pad (.toFixed (/ % scale) 4) 10)]
+    (when (or (> (count nodes) 999) (> (count bonds) 999)) (fail "Use V3000 for structures with more than 999 atoms or bonds" {}))
+    (str/join "\n"
+              (concat [(str/replace (:name document "molsketch") #"[\r\n]" " ") "  molsketch        2D" ""
+                       (str (pad (count nodes) 3) (pad (count bonds) 3) "  0  0" (pad (:mol-chiral document 0) 3) "  0  0  0  0  0999 V2000")]
+                      (for [[id {:keys [pos elem mass-difference mol-parity atom-map]}] nodes
+                            :let [valence (export-valence document id)]]
+                        (str (coordinate (first pos)) (coordinate (- (second pos))) (coordinate 0) " "
+                             (.padEnd (name (or elem :C)) 3 " ") (pad (or mass-difference 0) 2) "  0"
+                             (pad (or mol-parity 0) 3) "  0  0" (pad (if (= valence 0) 15 (or valence 0)) 3)
+                             "  0  0  0" (pad (or atom-map 0) 3) "  0  0"))
+                      (for [[_ b] bonds] (str (apply str (map #(pad % 3) (bond-fields mapping b))) "  0  0  0"))
+                      (property-lines nodes mapping :charge "CHG")
+                      (property-lines nodes mapping :isotope "ISO")
+                      (property-lines nodes mapping :radical "RAD") ["M  END" ""]))))
+
+(defn write-v3000 [document]
+  (validate document)
+  (let [nodes (sort-by key (:nodes document)) bonds (sort-by key (:bonds document))
+        mapping (into {} (map-indexed (fn [i [id _]] [id (inc i)]) nodes))
+        scale (scale-factor document)]
+    (str/join "\n"
+              (concat [(:name document "molsketch") "  molsketch        2D" "" "  0  0  0     0  0            999 V3000"
+                       "M  V30 BEGIN CTAB" (str "M  V30 COUNTS " (count nodes) " " (count bonds) " 0 0 " (:mol-chiral document 0))
+                       "M  V30 BEGIN ATOM"]
+                      (for [[id {:keys [pos elem atom-map] :as node}] nodes
+                            :let [node (cond-> node (some? (export-valence document id))
+                                                  (assoc :valence (export-valence document id)))]]
+                        (str "M  V30 " (mapping id) " " (name (or elem :C)) " " (/ (first pos) scale) " " (/ (- (second pos)) scale)
+                             " 0 " (or atom-map 0)
+                             (apply str (for [[key code] {:charge "CHG" :isotope "MASS" :radical "RAD" :valence "VAL" :mol-parity "CFG"}
+                                              :when (some? (get node key))]
+                                          (str " " code "=" (if (and (= key :valence) (zero? (get node key))) -1 (get node key)))))))
+                      ["M  V30 END ATOM" "M  V30 BEGIN BOND"]
+                      (map-indexed (fn [i [_ b]]
+                                     (let [[a z order stereo] (bond-fields mapping b)]
+                                       (str "M  V30 " (inc i) " " order " " a " " z
+                                            (when (pos? stereo) (str " CFG=" (get {1 1 4 2 6 3 3 2} stereo 0)))))) bonds)
+                      ["M  V30 END BOND" "M  V30 END CTAB" "M  END" ""]))))
+
+(defn source-matches? [document baseline]
+  (and baseline
+       (= (select-keys document [:name :mol-chiral]) (select-keys baseline [:name :mol-chiral]))
+       (= (set (keys (:nodes document))) (set (keys (:nodes baseline))))
+       (= (set (keys (:bonds document))) (set (keys (:bonds baseline))))
+       (every? (fn [[id node]]
+                 (let [before (get-in baseline [:nodes id])
+                       properties [:elem :charge :isotope :radical :valence :hydrogen-count :mol-parity :mass-difference :atom-map]]
+                   (and (= (select-keys node properties) (select-keys before properties))
+                        (every? #(< (abs %) 1e-10)
+                                (map - (map #(/ % (scale-factor document)) (:pos node))
+                                       (map #(/ % (scale-factor baseline)) (:pos before))))))) (:nodes document))
+       (every? (fn [[id bond]]
+                 (= (select-keys bond [:nodes :ends :order :display :mol-stereo])
+                    (select-keys (get-in baseline [:bonds id]) [:nodes :ends :order :display :mol-stereo]))) (:bonds document))))
+
+(defn write [document]
+  (if (source-matches? document (get-in document [:mol-source :baseline]))
+    (get-in document [:mol-source :text])
+    ((if (or (> (count (:nodes document)) 999) (> (count (:bonds document)) 999)) write-v3000 write-v2000) document)))
+
+(defn sdf-properties [text]
+  (let [finish (fn [result name lines] (if name (assoc result name (str/join "\n" lines)) result))]
+    (loop [lines (str/split text #"\n" -1) name nil value [] result {}]
+      (if-let [line (first lines)]
+        (if-let [[_ next-name] (re-matches #">[^<]*<([^>]+)>.*" line)]
+          (recur (rest lines) next-name [] (finish result name value))
+          (if (empty? line)
+            (recur (rest lines) nil [] (finish result name value))
+            (recur (rest lines) name (if name (conj value line) value) result)))
+        (finish result name value)))))
+
+(defn sdf-records [text]
+  (mapv (fn [record]
+          (let [end (re-find #"(?m)^M  END[^\S\n]*$" record)]
+            (when-not end (fail "An SDF record has no connection table" {}))
+            (let [offset (+ (str/index-of record end) (count end))
+                  properties (sdf-properties (subs record offset))]
+              (assoc (read (subs record 0 offset)) :properties properties))))
+        (remove str/blank? (str/split (str/replace text "\r\n" "\n") #"(?m)^\$\$\$\$[^\S\n]*\n?"))))
+
+(defn write-sdf [documents]
+  (apply str (for [document documents]
+               (str (write document)
+                    (apply str (for [[name value] (sort-by key (:properties document))]
+                                 (str ">  <" name ">\n" value "\n\n"))) "$$$$\n"))))
