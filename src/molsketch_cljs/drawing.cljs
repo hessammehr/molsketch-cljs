@@ -76,7 +76,9 @@
 
 (defn label-layout [document id]
   (let [node (get-in document [:nodes id])
+        centered? (and (seq (get-in node [:abbreviation :ports])) (nil? (:label-pos node)))
         alignment (or (:label-alignment node)
+                      (when centered? :left)
                       (when (:label-reverse? node) :right)
                       (if (:label-anchor node) :left (automatic-label-alignment document id)))
         s (style document node)
@@ -88,7 +90,8 @@
                :above (stack-formula-runs canonical-runs true)
                :below (stack-formula-runs canonical-runs false)
                (if right? (reverse-formula-runs canonical-runs) canonical-runs))
-        anchor (case (:label-anchor node) :end "end" :middle "middle" :start "start" (if right? "end" "start"))
+        anchor (if centered? "middle"
+                   (case (:label-anchor node) :end "end" :middle "middle" :start "start" (if right? "end" "start")))
         layout (typography/layout s runs)
         width (:width layout)
         ;; The condensed label is connected at its facing letter. Its hidden
@@ -98,7 +101,7 @@
                  ((if right? last first) letters)))
         attachment (typography/attachment s layout (or edge (name (:elem node :C))) right?)
         [x y] (:pos node)
-        pos (or (:label-pos node) [(+ x (- (:x attachment)) (if right? width 0))
+        pos (or (:label-pos node) [(if centered? x (+ x (- (:x attachment)) (if right? width 0)))
                                   (+ y (/ (:ascent attachment) 2) (- (:y attachment)))])
         [anchor-x baseline] pos
         left (- anchor-x (case anchor "end" width "middle" (/ width 2) 0))]
@@ -316,8 +319,12 @@
         stereo? (#{:wedge :wedge-end :hash :hash-end} display)
         ;; A single label can take more than half of a compact stereobond.
         ;; Leave room at both ends if two labels share the bond.
-        limit (fn [other] (if (and stereo? (empty? (atom-runs document other))) 1 0.45))
-        p (clip-label document a pz (limit z)) q (clip-label document z pa (limit a))
+        centered-label? (or (seq (get-in document [:nodes a :abbreviation :ports]))
+                            (seq (get-in document [:nodes z :abbreviation :ports])))
+        limit (fn [other] (if (or centered-label? (and stereo? (empty? (atom-runs document other)))) 1 0.45))
+        p (clip-label document a pz (limit z))
+        q (clip-label document z pa (limit a))
+        q (if (and centered-label? (neg? (v/inner-product (v/displacement pa pz) (v/displacement p q)))) p q)
         direction (v/normalize (v/displacement p q) 1)
         [dx dy] direction normal [(- dy) dx]
         shift #(v/translate %1 (v/scale normal %2))

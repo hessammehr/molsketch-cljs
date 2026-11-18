@@ -32,7 +32,7 @@ New documents follow the supplied reference's style (14.3984pt bonds and 10pt He
 | `set-atom` | `id` numeric/alias, `properties` |
 | `set-bond` | `id` numeric/alias, `properties` |
 | `condense` | `label` up to 40 characters, optional `items`, optional `atom` anchor (id or alias), optional `id` alias for the remaining atom |
-| `expand` | optional `items`; expands selected condensed groups while preserving their attachment atom IDs |
+| `expand` | optional `items`; expands selected condensed groups and restores the endpoints of their attachment bonds |
 | `caption` | `pos`, `text`, optional `id` alias, `style`, and `text-anchor` of `"start"`, `"middle"`, or `"end"` |
 | `arrow` | `from`, `to`, optional `bend` or `control` and optional `control2`, `id` alias, `style`, `arrow-type` |
 | `insert` | `text`, optional `filename` hint, `offset:[0,0]` and `atoms` or `bonds` alias arrays |
@@ -59,7 +59,7 @@ New documents follow the supplied reference's style (14.3984pt bonds and 10pt He
 
 Atom properties: `elem` (element symbol; omitted carbon), `charge` (-128…127), `isotope` (mass number), `radical` (0 none, 1 singlet, 2 doublet, 3 triplet), `hydrogen-count` (0…14), `label`, `label-visibility` (`auto`/`show`), `label-alignment` (`left`/`right`/`above`/`below`), `hide-hydrogens?` (boolean), and `style`. `null` clears optional chemical properties and explicit label alignment. `label` parses `Cl`, `NH2`, `15NH3+`, `Fe3+`, `D`, `T`, `CH3•`, and `CH2:`. Setting a label resets its chemical fields before explicit property overrides; changing just charge/isotope preserves unrelated properties. Source font styling is retained through ordinary atom edits.
 
-`condense` takes a connected selection with at most one plain single attachment bond. The attached atom becomes the anchor and keeps its ID. For a standalone fragment, the leftmost atom is the default anchor. Supply `atom` to control it. Condensing an existing abbreviation changes its name while preserving the hidden graph. `expand` restores the fragment, and SMILES, MOL and SDF use its expanded chemistry.
+`condense` takes a connected selection bounded by plain single bonds. For an attached fragment, the atom at the lowest-numbered attachment bond keeps its ID. Supply `atom` to choose another attachment atom. A standalone fragment uses its leftmost atom by default. Condensing an existing abbreviation changes its name while preserving the hidden graph. `expand` restores the fragment, and SMILES, MOL and SDF use its expanded chemistry. CDX/CDXML retain connected positions. Use molsketch or editable SVG to retain vacant positions.
 
 Labels such as `Boc`, `Ph`, `Bn`, and `OMe` carry one-ended chemical graphs. Use a single bond to attach the group. The snapshot marks expandable groups with `expandable?`. Use `expand` before `clean`, or leave the drawing condensed for SMILES, MOL and SDF export, which expand a copy. Display-only labels such as `R1` require a chemical graph for molecular export. Adjacent labels may lengthen the attachment bond when `add-bond` or `set-atom` would crowd the text.
 

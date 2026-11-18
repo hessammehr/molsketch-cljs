@@ -41,24 +41,31 @@
   (some hidden (for [[_ steps] (:schemes document)
                     step steps role m/reaction-map-roles pair (get step role) id pair] id)))
 
+(defn center [points]
+  (v/scale (reduce v/translate [0 0] points) (/ 1 (count points))))
+
 (defn fragment-selection [document selection requested-root]
   (let [ids (m/selection-nodes document selection)
         parts (group-by (fn [[_ bond]] (count (filter ids (m/ends bond)))) (:bonds document))
-        internal (get parts 2)
-        [[_ external] & others] (get parts 1)
+        internal (into {} (get parts 2))
+        cuts (for [[id bond] (sort-by key (get parts 1))
+                   :let [ends (m/ends bond)
+                         attached (first (filter ids ends))
+                         outer (first (remove ids ends))]]
+               {:bond id :atom attached :outer outer :outside (get-in document [:nodes outer :pos])})
+        anchors (set (map :atom cuts))
         nodes (select-keys (:nodes document) ids)
         position #(:pos (get nodes %))
-        anchored (when external (first (filter ids (m/ends external))))
-        root (or anchored requested-root (first (sort-by (fn [id] [(position id) id]) ids)))
-        outside (when external (first (remove ids (m/ends external))))
+        root (or requested-root (:atom (first cuts)) (first (sort-by (fn [id] [(position id) id]) ids)))
         hidden (disj ids root)
-        affected (into (m/molecular-items document ids) (map (fn [[id _]] [:bonds id])) (get parts 1))]
-    (when-not (and root (ids root) (or (nil? requested-root) (= requested-root root)))
-      (throw (ex-info "Select the fragment and use its attachment atom as the anchor" {})))
-    (when (or others (and external (or (not= 1 (:order external 1))
-                                       (not (#{:solid :bold} (:display external :solid))))))
-      (throw (ex-info "Condense a fragment with at most one plain single attachment bond" {})))
-    (when-not (= ids (m/component {:bonds (into {} internal)} root))
+        affected (into (m/molecular-items document ids) (map #(vector :bonds (:bond %))) cuts)]
+    (when-not (and root (ids root) (or (empty? anchors) (anchors root)))
+      (throw (ex-info "Select a connected fragment and choose one of its attachment atoms as the anchor" {})))
+    (when-not (every? (fn [{:keys [bond]}] (m/plain-single-bond? (get-in document [:bonds bond]))) cuts)
+      (throw (ex-info "Condensation needs plain single attachment bonds" {})))
+    (when-not (= (count cuts) (count (distinct (map :outer cuts))))
+      (throw (ex-info "Leave more of the ring visible so each attachment has its own bond" {})))
+    (when-not (= ids (m/component {:bonds internal} root))
       (throw (ex-info "Select a connected fragment to condense" {})))
     (when (some :abbreviation (vals nodes))
       (throw (ex-info "Expand selected abbreviations before condensing them together" {})))
@@ -68,14 +75,21 @@
       (throw (ex-info "The selection contains chemical annotations that cannot be condensed safely" {})))
     (when (linked-hidden-atoms document hidden)
       (throw (ex-info "Keep mapped reaction atoms visible when condensing a fragment" {})))
-    (let [origin (position root)
-          direction (if outside (v/displacement (get-in document [:nodes outside :pos]) origin)
-                        (v/displacement origin (v/scale (reduce v/translate [0 0] (map position (sort ids))) (/ 1 (count ids)))))
-          direction (if (< (v/len direction) 1e-8) [1 0] direction)]
-      {:root root :nodes nodes :bonds (into {} internal) :hidden hidden :direction direction})))
+    {:root root :nodes nodes :bonds internal :hidden hidden
+     :cuts (vec (sort-by (fn [{:keys [atom bond]}] [(if (= atom root) 0 1) bond]) cuts))}))
+
+(defn fragment-frame [nodes root cuts]
+  (let [positions #(get-in nodes [% :pos])
+        multi? (> (count cuts) 1)
+        origin (if multi? (center (mapv (comp positions :atom) cuts)) (positions root))
+        direction (case (count cuts)
+                    0 (v/displacement origin (center (mapv :pos (vals nodes))))
+                    1 (v/displacement (:outside (first cuts)) origin)
+                    (v/displacement (:outside (first cuts)) (:outside (peek cuts))))]
+    [origin (if (< (v/len direction) 1e-8) [1 0] direction)]))
 
 (defn condense
-  "Store one selected connected fragment behind its label, retaining the attachment atom and bond."
+  "Store a selected connected fragment behind its label, preserving its attachment bonds."
   [document selection label requested-root]
   (let [label (condense-label label)
         ids (m/selection-nodes document selection)
@@ -85,45 +99,71 @@
       [(update-in document [:nodes selected]
                   #(-> % (assoc :label label) (dissoc :label-runs :label-pos :label-box :label-anchor :label-reverse?)))
        selected]
-      (let [{:keys [root nodes bonds hidden direction]} (fragment-selection document selection requested-root)
+      (let [{:keys [root nodes bonds hidden cuts]} (fragment-selection document selection requested-root)
             node (get nodes root)
-            origin (:pos node)
+            [origin direction] (fragment-frame nodes root cuts)
+            multi? (> (count cuts) 1)
             length (get-in document [:style :bond-length])
             local #(v/scale (v/rotate-degrees (v/displacement origin %) (- (v/angle direction))) (/ 1 length))
-            graph {:attachment root :direction [1 0]
-                   :nodes (update-vals nodes #(-> % (dissoc :cdx-path :replace-source-atom?) (m/transform-node local)))
-                   :bonds (update-vals bonds #(dissoc % :cdx-path))}
+            graph (cond-> {:attachment root :direction [1 0]
+                           :nodes (update-vals nodes #(-> % (dissoc :cdx-path :replace-source-atom?) (m/transform-node local)))
+                           :bonds (update-vals bonds #(dissoc % :cdx-path))}
+                    multi? (assoc :ports (mapv (fn [{:keys [atom outside]}] {:atom atom :pos (local outside)}) cuts)))
             removed (into (set (map #(vector :nodes %) hidden)) (map #(vector :bonds %) (keys bonds)))
-            shell (assoc (select-keys node [:pos :elem :style :cdx-path]) :label label :abbreviation graph
+            ;; Rewire first, so removing hidden atoms never drops a crossing bond.
+            wired (reduce (fn [doc [index {:keys [bond atom]}]]
+                            (update-in doc [:bonds bond]
+                                       (fn [entity]
+                                         (let [ends (mapv #(if (= atom %) root %) (m/ends entity))]
+                                           (m/set-bond-port (assoc entity :ends ends :nodes (set ends)) root index)))))
+                          document (if multi? (map-indexed vector cuts) []))
+            shell (assoc (select-keys node [:elem :style :cdx-path]) :pos origin :label label :abbreviation graph
                          :abbreviation-axis (v/translate origin (v/normalize direction length)) :replace-source-atom? true)]
-        [(cond-> (-> (m/delete-selection document removed)
-                     (assoc-in [:nodes root] shell)
-                     m/retain-aromatic)
+        [(cond-> (-> (m/delete-selection wired removed) (assoc-in [:nodes root] shell) m/retain-aromatic)
            (:records document) (update :records #(mapv (fn [record] (update record :nodes set/difference hidden)) %)))
          root]))))
 
+(defn external-bonds [document id]
+  (sort-by key (filter (fn [[_ bond]] (contains? (:nodes bond) id)) (:bonds document))))
+
+(defn bound-ports [external id ports]
+  (let [indices (mapv (fn [[_ bond]] (m/bond-port bond id)) external)]
+    (when-not (and (every? #(and (integer? %) (<= 0 %) (< % (count ports))) indices)
+                   (= (count indices) (count (distinct indices))))
+      (throw (ex-info "Expand the abbreviation before changing ambiguous attachments" {:atom id})))
+    (into {} (map (fn [[[bond _] index]] [bond (assoc (ports index) :index index)])) (map vector external indices))))
+
 (defn placement [document id]
-  (let [{:keys [pos label abbreviation abbreviation-axis charge isotope radical hydrogen-count]} (get-in document [:nodes id])
-        external (filter #(contains? (:nodes %) id) (vals (:bonds document)))
+  (let [{:keys [pos label abbreviation abbreviation-axis charge isotope radical hydrogen-count] :as node}
+        (get-in document [:nodes id])
+        ports (:ports abbreviation)
+        external (external-bonds document id)
         neighbour (first (m/neighbours document id))
         axis (when abbreviation-axis (v/displacement pos abbreviation-axis))
         direction (if neighbour (v/displacement (get-in document [:nodes neighbour :pos]) pos) (or axis [1 0]))
         direction (if (< (v/len direction) 1e-9) [1 0] direction)
         angle (- (v/angle direction) (v/angle (:direction abbreviation)))
         length (if (and axis (> (v/len axis) 1e-9)) (v/len axis) (get-in document [:style :bond-length]))]
-    (when (or (> (count external) 1) (some #(not= 1 (:order % 1)) external))
-      (throw (ex-info (str label " supports a single attachment bond") {:atom id})))
+    (when (or (> (count external) (if ports (count ports) 1)) (some #(not= 1 (:order (val %) 1)) external))
+      (throw (ex-info (str label " supports " (if ports (str (count ports) " single attachment bonds") "a single attachment bond")) {:atom id})))
+    (when (and ports (some #(not (m/plain-single-bond? (val %))) external))
+      (throw (ex-info "Expand the abbreviation before changing the stereo or line type of its attachment bonds" {:atom id})))
     (when (or (not (zero? (or charge 0))) isotope (pos? (or radical 0)) (some? hydrogen-count))
       (throw (ex-info (str "Expand " label " before editing its charge, isotope, radical or hydrogen count") {:atom id})))
-    {:point #(v/translate pos (v/rotate-degrees (v/scale % length) angle))
-     :port (v/translate pos (v/normalize direction (- length)))}))
+    (if ports
+      (let [point #(m/abbreviation-port-point node %)
+            connections (bound-ports external id ports)]
+        {:point point :connections connections
+         :port (point (:pos (first ports)))})
+      {:point #(v/translate pos (v/rotate-degrees (v/scale % length) angle))
+       :port (v/translate pos (v/normalize direction (- length)))})))
 
 (defn expand
-  "Replace a displayed group while keeping the attachment atom's ID and its external bond."
+  "Expand the hidden graph and reconnect each external bond to its original atom."
   [document id]
   (let [{:keys [abbreviation style cdx-path]} (get-in document [:nodes id])
         {:keys [nodes bonds attachment]} abbreviation
-        {:keys [point]} (placement document id)
+        {:keys [point connections]} (placement document id)
         start (m/next-id document)
         ids (assoc (zipmap (sort (remove #{attachment} (keys nodes))) (range start (+ start (dec (count nodes))))) attachment id)
         nodes (into {} (map (fn [[key node]]
@@ -134,7 +174,14 @@
         bond-start (+ start (dec (count nodes)))
         bonds (into {} (map-indexed (fn [index [_ bond]]
                                       (let [ends (mapv ids (m/ends bond))]
-                                        [(+ bond-start index) (assoc bond :nodes (set ends) :ends ends)])) (sort-by key bonds)))]
+                                        [(+ bond-start index) (assoc bond :nodes (set ends) :ends ends)])) (sort-by key bonds)))
+        document (reduce-kv (fn [doc bond {:keys [atom]}]
+                              (update-in doc [:bonds bond]
+                                         (fn [entity]
+                                           (let [entity (m/set-bond-port entity id nil)
+                                                 ends (mapv #(if (= id %) (ids atom) %) (m/ends entity))]
+                                             (assoc entity :ends ends :nodes (set ends))))))
+                            document connections)]
     (cond-> (-> document (update :nodes merge nodes) (update :bonds merge bonds))
       (:records document) (update :records (fn [records]
                                              (mapv #(if (contains? (:nodes %) id) (update % :nodes into (keys nodes)) %) records))))))
@@ -147,7 +194,8 @@
                       (v/rotate-degrees [x (- y)] angle)))]
       (-> node (assoc :replace-source-atom? true)
           (update-in [:abbreviation :nodes] #(update-vals % (fn [atom] (m/transform-node atom reflect))))
-          (update-in [:abbreviation :bonds] #(update-vals % m/reverse-wedge))))
+          (update-in [:abbreviation :bonds] #(update-vals % m/reverse-wedge))
+          (cond-> (:ports group) (update-in [:abbreviation :ports] #(mapv (fn [port] (update port :pos reflect)) %)))))
     node))
 
 (defn expandable-ids [document items]

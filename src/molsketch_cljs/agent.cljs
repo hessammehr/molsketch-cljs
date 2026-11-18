@@ -228,11 +228,11 @@
                        (bind-id id :bonds bond-id)))
       "set-atom" (let [properties (atom-properties properties)
                        atom-id (reference context :nodes id)
-                       edited (update-in document [:nodes atom-id]
-                                         #(cond-> (atoms/update-node % (dissoc properties :style))
-                                            (:style properties) (m/restyle (:style properties))))]
+                       node (cond-> (atoms/update-node (get-in document [:nodes atom-id]) (dissoc properties :style))
+                              (:style properties) (m/restyle (:style properties)))
+                       edited (m/edit-atom document atom-id node)]
                    (assoc context :document (if (contains? properties :elem) (editor/space-around-atom edited atom-id) edited)))
-      "set-bond" (update-in context [:document :bonds (reference context :bonds id)] merge (bond-properties properties))
+      "set-bond" (assoc context :document (m/edit-bond document (reference context :bonds id) (bond-properties properties)))
       "condense" (let [label (:label command)
                        _ (require! (string? label) "Condense needs a label")
                        root (when-let [atom (:atom command)] (reference context :nodes atom))

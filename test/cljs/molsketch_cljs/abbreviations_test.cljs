@@ -1,5 +1,6 @@
 (ns molsketch-cljs.abbreviations-test
   (:require [cljs.test :refer-macros [deftest is async]]
+            [clojure.string :as str]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.chemistry :as chemistry]
@@ -139,7 +140,7 @@
                  (done)))
         (.catch (fn [error] (is false (str error)) (done))))))
 
-(deftest standalone-condensation-follows-transforms-and-rejects-two-attachments
+(deftest standalone-condensation-follows-transforms-and-rejects-a-double-attachment
   (let [doc (-> m/blank (assoc :nodes {1 {:pos [20 20] :elem :C}
                                       2 {:pos [30 31] :elem :C}
                                       3 {:pos [44 29] :elem :O}}) (m/connect 1 2) (m/connect 2 3))
@@ -148,13 +149,91 @@
         rotated (abbreviations/expand (rotation condensed) root)
         expected (rotation doc)
         positions #(sort (map :pos (vals (:nodes %))))
-        rejected (editor/begin-condensation (assoc (editor/create doc) :selection #{[:nodes 2]}))
+        double-attachment (assoc-in doc [:bonds 4 :order] 2)
+        rejected (editor/begin-condensation (assoc (editor/create double-attachment) :selection #{[:nodes 2]}))
         with-placeholder (update-in doc [:nodes 3] assoc :elem :C :label "R1")
         unknown (editor/begin-condensation (assoc (editor/create with-placeholder) :selection (m/all-items doc)))]
     (is (= 1 root))
     (is (every? #(< % 1e-8) (map v/distance (positions rotated) (positions expected))))
     (is (nil? (:condense-edit rejected)))
-    (is (re-find #"one plain single attachment" (:message rejected)))
-    (is (= doc (editor/document rejected)))
+    (is (re-find #"plain single attachment" (:message rejected)))
+    (is (= double-attachment (editor/document rejected)))
     (is (nil? (:condense-edit unknown)))
     (is (re-find #"display-only labels" (:message unknown)))))
+
+(deftest ordered-attachments-survive-expansion-and-native-copy
+  (async done
+    (-> (chemistry/read-smiles "COC(=O)[C@H](O)NCC")
+        (.then (fn [original]
+                 (let [members (into #{} (map #(vector :nodes %)) (range 2 8))
+                       initial (assoc (editor/create original) :selection members)
+                       preview (-> initial editor/begin-condensation (editor/preview-condensation "Link"))
+                       applied (editor/apply-condensation preview)
+                       result (editor/document applied)
+                       id (second (first (:selection applied)))
+                       incident (abbreviations/external-bonds result id)
+                       [methoxy-bond ethyl-bond] (mapv key incident)
+                       expanded (editor/document (editor/expand-abbreviations applied))
+                       explicit #(sort (map :pos (vals (:nodes %))))
+                       xml (cdxml/write result)
+                       reopened (cdxml/read xml)
+                       binary (-> result chemdraw/write cdx/write cdx/read chemdraw/read)
+                       malformed (cdxml/read (str/replace-first xml #" BondOrdering=\"[^\"]+\"" ""))
+                       reflected (arrange/reflect reopened (m/all-items reopened) :x)
+                       [copy] (m/append-document m/blank reopened [55 17])
+                       copy-reopened (cdxml/read (cdxml/write copy))
+                       partial (m/selected-document reopened (into #{[:nodes id]} (map #(vector :nodes %) [8 9])))
+                       partial-xml (cdxml/write partial)
+                       detached (m/delete-selection result #{[:bonds ethyl-bond]})
+                       reattached (m/connect detached 8 id)
+                       overfilled (editor/sprout-bond applied id)
+                       redraw (editor/set-bond (assoc applied :selection #{[:bonds ethyl-bond]}) {:display :wedge})
+                       relabel (editor/set-element applied :O)]
+                   (is (= [0 1] (mapv #(m/bond-port (val %) id) incident)))
+                   (is (= "middle" (:anchor (drawing/label-layout result id))))
+                   (is (= original (editor/document (editor/undo applied))))
+                   (is (every? #(< % 1e-8) (map v/distance (explicit original) (explicit expanded))))
+                   (is (= :O (get-in expanded [:nodes (first (disj (get-in expanded [:bonds methoxy-bond :nodes]) 1)) :elem])))
+                   (is (= :N (get-in expanded [:nodes (first (disj (get-in expanded [:bonds ethyl-bond :nodes]) 8)) :elem])))
+                   (is (= 1 (m/bond-port (get-in reattached [:bonds (m/next-id detached)]) id)))
+                   (is (every? #(= result (editor/document %)) [overfilled redraw relabel]))
+                   (is (every? #(str/includes? (:message %) "Expand the abbreviation") [overfilled redraw relabel]))
+                   (is (some? (re-find #"BondOrdering=\"[0-9]+ [0-9]+\"" xml)))
+                   (is (some? (re-find #"ConnectionOrder=\"[0-9]+ [0-9]+\"" xml)))
+                   (is (nil? (get-in malformed [:nodes id :abbreviation])))
+                   (is (some #(= :atom-type (:feature %)) (:warnings malformed)))
+                   (is (= 2 (count (get-in (svg/read (svg/write partial)) [:nodes id :abbreviation :ports]))))
+                   (is (some #(str/includes? % "unused attachment") (chemdraw/bond-warnings partial)))
+                   (is (not (str/includes? partial-xml "BondOrdering=")))
+                   (let [full [original expanded result reopened binary reflected
+                               (cdxml/read (cdxml/write reflected)) copy-reopened
+                               (svg/read (svg/write result)) reattached]]
+                     (js/Promise.all
+                      #js [(js/Promise.all (into-array (map chemistry/write-smiles full)))
+                           (chemistry/write-smiles partial)
+                           (chemistry/write-smiles (cdxml/read partial-xml))])))))
+        (.then (fn [identities]
+                 (is (= ["CCN[C@@H](O)C(=O)OC"] (distinct (array-seq (aget identities 0)))))
+                 (is (= "CCN[C@@H](O)C(=O)O" (aget identities 1) (aget identities 2)))
+                 (done)))
+        (.catch (fn [error] (is false (str error)) (done))))))
+
+(deftest three-attachments-can-share-an-internal-atom
+  (async done
+    (let [original (-> m/blank
+                       (assoc :nodes {1 {:pos [45 45] :elem :C}
+                                      2 {:pos [28 55] :elem :F}
+                                      3 {:pos [62 55] :elem :Cl}
+                                      4 {:pos [45 25] :elem :Br}})
+                       (m/connect 2 1) (m/connect 1 3) (m/connect 1 4))
+          [result id] (editor/condense-selection original #{[:nodes 1]} "C′" 1)
+          incident (abbreviations/external-bonds result id)
+          roundtrip (cdxml/read (cdxml/write result))
+          overlap (-> original (m/connect 2 3) (m/connect 2 4))]
+      (is (= [0 1 2] (mapv #(m/bond-port (val %) id) incident)))
+      (is (= [1 1 1] (mapv :atom (get-in result [:nodes id :abbreviation :ports]))))
+      (is (thrown-with-msg? js/Error #"Leave more of the ring visible"
+                           (editor/condense-selection overlap #{[:nodes 1] [:nodes 3] [:nodes 4]} "C′" nil)))
+      (-> (js/Promise.all (into-array (map chemistry/write-smiles [original result roundtrip])))
+          (.then (fn [identities] (is (= ["FC(Cl)Br"] (distinct (array-seq identities)))) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))

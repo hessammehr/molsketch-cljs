@@ -254,7 +254,7 @@
             (= key "<") (do (swap! app-state editor/arrange-selection :scale (/ 1 1.1)) true)
             (= key ">") (do (swap! app-state editor/arrange-selection :scale 1.1) true)
             (= key "0") (do (when (= :nodes (ffirst selection))
-                               (swap! app-state editor/commit (m/sprout (current) (second (first selection))))) true)
+                               (swap! app-state editor/sprout-bond (second (first selection)))) true)
             (#{"1" "2" "3"} key) (do (swap! app-state editor/set-bond {:order (js/parseInt key) :display :solid}) true)
             (= lower "w") (do (swap! app-state editor/set-bond {:display :wedge :order 1}) true)
             (= lower "h") (do (swap! app-state editor/set-bond {:display :hash :order 1}) true)

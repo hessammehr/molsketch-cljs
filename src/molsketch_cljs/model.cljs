@@ -26,6 +26,26 @@
 (defn ends [bond]
   (or (:ends bond) (vec (sort (:nodes bond)))))
 
+(defn bond-end-index [bond id]
+  (first (keep-indexed (fn [index end] (when (= end id) index)) (ends bond))))
+
+(defn bond-port [bond id]
+  (when-some [index (bond-end-index bond id)]
+    (get (:abbreviation-ports bond) index)))
+
+(defn set-bond-port [bond id port]
+  (let [ports (assoc (:abbreviation-ports bond [nil nil]) (bond-end-index bond id) port)]
+    (if (some some? ports) (assoc bond :abbreviation-ports ports) (dissoc bond :abbreviation-ports))))
+
+(defn plain-single-bond? [bond]
+  (and (= 1 (:order bond 1)) (#{:solid :bold} (:display bond :solid))))
+
+(defn abbreviation-port-point
+  "Convert a coordinate in a multi-ended fragment's local frame into drawing coordinates."
+  [{:keys [pos abbreviation-axis]} [x y]]
+  (let [[dx dy] (v/displacement pos abbreviation-axis)]
+    (v/translate pos [(- (* x dx) (* y dy)) (+ (* x dy) (* y dx))])))
+
 (defn reverse-wedge [bond]
   (if-let [display (get {:wedge :hash :hash :wedge :wedge-end :hash-end :hash-end :wedge-end} (:display bond))]
     (assoc bond :display display)
@@ -283,11 +303,44 @@
   (let [id (next-id document)]
     [(assoc-in document [:nodes id] (merge {:pos pos} properties)) id]))
 
+(defn edit-atom [document id node]
+  (let [original (get-in document [:nodes id])
+        chemical-keys [:abbreviation :elem :charge :isotope :radical :hydrogen-count]]
+    (when (and (get-in original [:abbreviation :ports])
+               (not= (select-keys original chemical-keys) (select-keys node chemical-keys)))
+      (throw (ex-info "Expand the abbreviation before editing its atoms. Use Condense to change its name." {:atom id})))
+    (assoc-in document [:nodes id] node)))
+
+(defn nearest-free-port [document id other]
+  (let [node (get-in document [:nodes id])
+        ports (get-in node [:abbreviation :ports])]
+    (when (seq ports)
+      (let [used (into #{} (keep #(bond-port % id)) (vals (:bonds document)))
+            target (v/normalize (v/displacement (:pos node) (get-in document [:nodes other :pos])) 1)
+            distance (fn [[index {:keys [pos]}]]
+                       [(v/distance target (v/normalize (v/displacement (:pos node) (abbreviation-port-point node pos)) 1))
+                        index])]
+        (ffirst (sort-by distance (remove (comp used first) (map-indexed vector ports))))))))
+
 (defn connect [document a b & [properties]]
   (if (or (= a b) (some (fn [[_ bond]] (= #{a b} (set (:nodes bond)))) (:bonds document)))
     document
-    (assoc-in document [:bonds (next-id document)]
-              (merge {:nodes #{a b} :ends [a b] :order 1} properties))))
+    (let [ports [(nearest-free-port document a b) (nearest-free-port document b a)]
+          bond (merge (cond-> {:nodes #{a b} :ends [a b] :order 1}
+                        (some some? ports) (assoc :abbreviation-ports ports))
+                      properties)]
+      (when (or (and (nil? (first ports)) (get-in document [:nodes a :abbreviation :ports]))
+                (and (nil? (second ports)) (get-in document [:nodes b :abbreviation :ports])))
+        (throw (ex-info "Expand the abbreviation to add another attachment bond" {})))
+      (when (and (:abbreviation-ports bond) (not (plain-single-bond? bond)))
+        (throw (ex-info "Expand the abbreviation to draw this attachment bond type" {})))
+      (assoc-in document [:bonds (next-id document)] bond))))
+
+(defn edit-bond [document id properties]
+  (let [bond (merge (get-in document [:bonds id]) properties)]
+    (when (and (:abbreviation-ports bond) (not (plain-single-bond? bond)))
+      (throw (ex-info "Expand the abbreviation to change this attachment bond type" {:bond id})))
+    (assoc-in document [:bonds id] bond)))
 
 (defn join-atoms [document from to]
   (if (= from to) document

@@ -120,7 +120,7 @@
 (defn space-abbreviation [document id]
   (let [{:keys [pos abbreviation cdx-path replace-source-atom?]} (get-in document [:nodes id])
         [other & others] (m/neighbours document id)]
-    (if (and abbreviation (or (not cdx-path) replace-source-atom?) other (not others)
+    (if (and abbreviation (not (:ports abbreviation)) (or (not cdx-path) replace-source-atom?) other (not others)
              (= 1 (m/bond-order document id)) (seq (drawing/atom-runs document other)))
       (let [from (get-in document [:nodes other :pos])
             axis (v/displacement from pos)
@@ -188,6 +188,16 @@
         (-> state (commit document) (assoc :selection selection :hover nil :message "Ring added")))
       (catch :default error (assoc state :message (.-message error))))))
 
+(defn preview-construction [state build]
+  (try
+    (let [{:keys [document selection]} (build)]
+      (cond-> (-> state (assoc-in [:gesture :preview] document) (update :gesture dissoc :error))
+        selection (assoc-in [:gesture :selection] selection)))
+    (catch :default error
+      (-> state (update :gesture dissoc :preview)
+          (assoc-in [:gesture :error] (.-message error))
+          (assoc :message (.-message error))))))
+
 (defn pointer-move [state point modifiers]
   (if-let [{:keys [mode start base selection view] :as gesture} (:gesture state)]
     (let [delta (movement start point modifiers)
@@ -202,16 +212,9 @@
         :box (assoc-in state [:gesture :selection-preview] (into selection (m/expand-selection base (selection/rectangle base start point))))
         :arrow-handle (let [[id key] (:handle gesture)]
                         (assoc-in state [:gesture :preview] (update-in base [:objects id] arrows/set-handle key point)))
-        :bond (assoc-in state [:gesture :preview] (bond-preview gesture point modifiers))
-        :chain (let [{:keys [document selection]} (chain-preview gesture point modifiers)]
-                 (-> state (assoc-in [:gesture :preview] document) (assoc-in [:gesture :selection] selection)))
-        :ring (try
-                (let [{:keys [document selection]} (construction/ring base (ring-options state gesture point modifiers))]
-                  (-> state (assoc-in [:gesture :preview] document) (assoc-in [:gesture :selection] selection)
-                      (update :gesture dissoc :error)))
-                (catch :default error
-                  (-> state (assoc-in [:gesture :preview] base) (assoc-in [:gesture :error] (.-message error))
-                      (assoc :message (.-message error)))))
+        :bond (preview-construction state #(hash-map :document (bond-preview gesture point modifiers)))
+        :chain (preview-construction state #(chain-preview gesture point modifiers))
+        :ring (preview-construction state #(construction/ring base (ring-options state gesture point modifiers)))
         :template (let [{:keys [fragment angle]} (:template state)
                         moved? (> (v/distance start point) (/ 3 (get-in state [:view :zoom])))
                         rotation (v/angle (v/displacement start point))
@@ -248,15 +251,19 @@
     (case mode
       :move (let [near (when (and moved? (= 1 (count selection)) (= :nodes (ffirst selection)))
                         (hit (m/delete-selection base selection) (get-in doc (conj (first selection) :pos)) 3))
-                  doc (if (and near (= :nodes (first near)))
-                        (m/join-atoms doc (second (first selection)) (second near)) doc)]
-              (if moved? (commit state doc)
-                (cond-> (cancel state)
-                  (and (get-in gesture [:modifiers :shift]) (contains? (:before-selection gesture) target))
-                  (update :selection set/difference (:target-items gesture)))))
+                  join? (= :nodes (first near))]
+              (cond
+                (and join? (some #(get-in doc (into % [:abbreviation :ports])) [near (first selection)]))
+                (assoc (cancel state) :message "Expand the abbreviation before joining its atoms")
+                join? (commit state (m/join-atoms doc (second (first selection)) (second near)))
+                moved? (commit state doc)
+                :else (cond-> (cancel state)
+                        (and (get-in gesture [:modifiers :shift]) (contains? (:before-selection gesture) target))
+                        (update :selection set/difference (:target-items gesture)))))
       :duplicate (if moved? (commit state doc) (cancel state))
-      :bond (commit state doc)
-      :chain (if moved? (assoc (commit state doc) :selection (get-in state [:gesture :selection])) (cancel state))
+      :bond (if (get-in state [:gesture :error]) (cancel state) (commit state doc))
+      :chain (if (and moved? (not (get-in state [:gesture :error])))
+               (assoc (commit state doc) :selection (get-in state [:gesture :selection])) (cancel state))
       :arrow (if moved? (commit state doc) (cancel state))
       :arrow-handle (if moved? (commit state doc) (cancel state))
       :ring (if (get-in state [:gesture :error]) (cancel state)
@@ -295,13 +302,20 @@
     (when (some #(and (not (:abbreviation %)) (not (atoms/simple-label? %))) nodes)
       (throw (ex-info "Assign chemical identities to display-only labels before condensing" {})))
     (let [[result id] (abbreviations/condense document selection label root)]
+      (when (get-in result [:nodes id :abbreviation :ports])
+        (when-let [bond (some (fn [[bid bond]]
+                                (let [[from to] (::drawing/axis (meta (drawing/bond result bid)))]
+                                  (when (< (v/distance from to) (* 2 (:line-width (drawing/style result bond))))
+                                    bid)))
+                              (abbreviations/external-bonds result id))]
+          (throw (ex-info "Shorten the label or make room for its attachment bonds" {:bond bond}))))
       [(space-abbreviation result id) id])))
 
 (defn preview-condensation [state label]
   (let [{:keys [base selection]} (:condense-edit state)
         state (assoc-in state [:condense-edit :label] label)]
     (try
-      (let [[preview id] (condense-selection base selection (if (str/blank? label) "Group" label) nil)]
+      (let [[preview id] (condense-selection base selection (if (str/blank? label) "R" label) nil)]
         (update state :condense-edit #(-> % (assoc :preview preview :id id) (dissoc :error))))
       (catch :default error (update state :condense-edit #(-> % (dissoc :preview) (assoc :error (.-message error))))))))
 
@@ -341,7 +355,9 @@
 
 (defn change-atoms [state f]
   (let [doc (document state) ids (m/selection-nodes doc (active-selection state))]
-    (commit state (m/retain-warnings (reduce #(update-in %1 [:nodes %2] f) doc ids)))))
+    (try
+      (commit state (m/retain-warnings (reduce (fn [doc id] (m/edit-atom doc id (f (get-in doc [:nodes id])))) doc ids)))
+      (catch :default error (assoc state :message (.-message error))))))
 
 (defn set-element [state element]
   (change-atoms state #(atoms/update-node % {:elem element :label nil :hydrogen-count nil})))
@@ -374,7 +390,7 @@
       (let [fields (if (= field :label) (atoms/label-fields fields value) fields)
             properties (atoms/properties fields)
             properties (if id (select-keys properties (mapcat atom-field-properties (filter #(not= (get fields %) (get initial %)) (keys fields)))) properties)
-            [preview id] (if id [(update-in base [:nodes id] atoms/update-node properties) id]
+            [preview id] (if id [(m/edit-atom base id (atoms/update-node (get-in base [:nodes id]) properties)) id]
                                 (m/add-atom base position (atoms/update-node {} properties)))
             preview (if (contains? properties :elem) (space-around-atom preview id) preview)]
         (-> state (assoc-in [:atom-edit :fields] fields)
@@ -392,6 +408,13 @@
 
 (defn set-bond [state properties]
   (let [doc (document state)]
-    (commit state (reduce (fn [doc [kind id]]
-                            (if (= kind :bonds) (update-in doc [:bonds id] merge properties) doc))
-                          doc (active-selection state)))))
+    (try
+      (commit state (reduce (fn [doc [kind id]]
+                              (if (= kind :bonds) (m/edit-bond doc id properties) doc))
+                            doc (active-selection state)))
+      (catch :default error (assoc state :message (.-message error))))))
+
+(defn sprout-bond [state id]
+  (try
+    (commit state (m/sprout (document state) id))
+    (catch :default error (assoc state :message (.-message error)))))

@@ -155,31 +155,53 @@
                       (:wedge-end :hash-end) (second (:ends bond))
                       nil))) (vals bonds)))
 
-(defn read-abbreviation [object length colors]
+(defn id-list [object property]
+  (mapv #(cdx/integer (vec %) false) (partition 4 (prop object property))))
+
+(defn native-port [port bonds]
+  (let [id (:id port)
+        [connector & others] (filter #(some #{id} (bond-end-ids %)) bonds)
+        [attached] (remove #{id} (bond-end-ids connector))]
+    (when (and connector (not (seq others)) (= 1 (number-prop connector 0x600 1))
+               (zero? (number-prop connector 0x601 0)) attached)
+      {:atom attached :pos (some-> (prop port 0x200) cdx/read-point) :connector (:id connector)})))
+
+(defn read-abbreviation [object length colors external]
   (when (#{4 5} (number-prop object 0x400 0))
     (let [[fragment & extra] (filter #(= 0x8003 (:tag %)) (:children object))
           children (:children fragment)
           atoms (filter #(= 0x8004 (:tag %)) children)
           bonds (filter #(= 0x8005 (:tag %)) children)
-          [port & ports] (filter #(= 12 (number-prop % 0x400 0)) atoms)
-          port-id (:id port)
-          [external & other-externals] (filter #(some #{port-id} (bond-end-ids %)) bonds)
-          attachment (first (remove #{port-id} (bond-end-ids external)))
-          nodes (into {} (for [atom atoms :when (not= port-id (:id atom)) :let [style (object-style atom colors)]]
+          ports (into {} (keep #(when (= 12 (number-prop % 0x400 0)) [(:id %) %])) atoms)
+          port-ids (if (= 1 (count ports)) (vec (keys ports)) (id-list fragment 0x505))
+          order (id-list object 0x431)
+          multi? (> (count ports) 1)
+          ordered (mapv #(native-port (ports %) bonds) port-ids)
+          connectors (set (map :connector ordered))
+          nodes (into {} (for [atom atoms :when (not (ports (:id atom))) :let [style (object-style atom colors)]]
                            [(:id atom) (cond-> (assoc (atom-chemistry atom) :pos (some-> (prop atom 0x200) cdx/read-point))
                                          style (assoc :style style))]))
-          origin (get-in nodes [attachment :pos])
-          stub (some-> (prop port 0x200) cdx/read-point)
-          internal (into {} (for [bond bonds :when (not= (:id bond) (:id external))
+          attachment (:atom (first ordered))
+          root (get-in nodes [attachment :pos])
+          origin (if multi? (some-> (prop object 0x200) cdx/read-point) root)
+          internal (into {} (for [bond bonds :when (not (connectors (:id bond)))
                                   :let [data (read-bond-data bond) style (object-style bond colors)]]
                               [(:id bond) (cond-> data style (assoc :style style))]))
           explicit-centers (stereo-centers internal)]
-      (when (and fragment (not extra) (not ports) (not other-externals) port origin stub (pos? length)
-                 (> (v/distance origin stub) 1e-8)
+      (when (and fragment (not (seq extra)) (seq port-ids) origin root (pos? length)
+                 (= (count ports) (count port-ids) (count connectors) (count (distinct port-ids)))
+                 (= (set (keys ports)) (set port-ids))
+                 (if multi?
+                   (and (= (count ports) (count order) (count external) (count (distinct order)))
+                        (= (set order) (set (map :id external)))
+                        (every? #(m/plain-single-bond? (read-bond-data %)) external))
+                   (<= (count external) 1))
+                 (every? :pos (vals nodes))
+                 (every? (fn [{:keys [pos atom]}]
+                           (and pos (nodes atom) (> (v/distance pos (get-in nodes [atom :pos])) 1e-8))) ordered)
                  (not-any? #(pos? (number-prop fragment % 0)) [0x500 0x502])
                  (or (zero? (number-prop fragment 0x501 0)) (seq explicit-centers))
                  (= (count children) (+ (count atoms) (count bonds)))
-                 (every? :pos (vals nodes))
                  (every? (fn [atom]
                            (and (#{0 1 12} (number-prop atom 0x400 0))
                                 (get elements (number-prop atom 0x402 6))
@@ -188,14 +210,16 @@
                                 (or (zero? (number-prop atom 0x446 0))
                                     (and (= 1 (number-prop atom 0x446 0)) (explicit-centers (:id atom))))
                                 (every? #(= 0x8006 (:tag %)) (:children atom)))) atoms)
-                 (and (= 1 (number-prop external 0x600 1)) (zero? (number-prop external 0x601 0)))
                  (every? #(and (bond-orders (number-prop % 0x600 1)) (displays (number-prop % 0x601 0))
                                (< (number-prop % 0x60a 0) 2) (not-any? (fn [tag] (prop % tag)) [0x606 0x607])) bonds)
-                 (every? #(and (:order %) (= 2 (count (:nodes %))) (every? nodes (:ends %))) (vals internal))
+                 (every? #(and (= 2 (count (:nodes %))) (every? nodes (:ends %))) (vals internal))
                  (= (set (keys nodes)) (m/component {:bonds internal} attachment)))
-        [{:attachment attachment :direction (v/displacement stub origin) :bonds internal
-          :nodes (into {} (map (fn [[id node]] [id (update node :pos #(v/scale (v/displacement origin %) (/ 1 length)))]) nodes))}
-         port-id]))))
+        (let [local #(v/scale (v/displacement origin %) (/ 1 length))
+              direction (if multi? [1 0] (v/displacement (:pos (first ordered)) root))]
+          {:port-ids port-ids :bond-order (when multi? order)
+           :fragment (cond-> {:attachment attachment :direction direction :bonds internal
+                             :nodes (update-vals nodes #(update % :pos local))}
+                       multi? (assoc :ports (mapv #(-> % (dissoc :connector) (update :pos local)) ordered)))})))))
 
 (defn chemical-warnings [tree supported-atom-types]
   (vec
@@ -225,11 +249,18 @@
         source-id (atom (reduce max 0 (map :id (tree-seq #(seq (:children %)) :children tree))))
         fresh-id #(swap! source-id inc)
         style (document-style tree fonts colors)
+        objects (source/objects tree)
+        incident (reduce (fn [index bond]
+                           (reduce #(update %1 %2 (fnil conj []) bond) index (bond-end-ids bond)))
+                         {} (filter #(= 0x8005 (:tag %)) objects))
         groups (into {} (keep (fn [node]
                                 (when (= 0x8004 (:tag node))
-                                  (when-let [group (read-abbreviation node (:bond-length style) colors)] [(:id node) group])))
-                              (source/objects tree)))
-        warnings (chemical-warnings tree (into (set (keys groups)) (map second (vals groups))))
+                                  (when-let [group (read-abbreviation node (:bond-length style) colors (get incident (:id node)))]
+                                    [(:id node) group])))) objects)
+        attached (reduce-kv (fn [index node {:keys [bond-order]}]
+                              (reduce (fn [index [port bond]] (assoc-in index [bond node] port))
+                                      index (map-indexed vector bond-order))) {} groups)
+        warnings (chemical-warnings tree (into (set (keys groups)) (mapcat :port-ids (vals groups))))
         absolute? (some #(or (and (= 0x8003 (:tag %)) (pos? (number-prop % 0x501 0)))
                              (and (= 0x8004 (:tag %)) (= 1 (number-prop % 0x446 0))))
                         (tree-seq #(seq (:children %)) :children tree))
@@ -255,7 +286,7 @@
                                          (get-in @result [:style :font-size])))]
                     (swap! result assoc-in [:nodes id]
                            (merge common {:pos p} (atom-chemistry object)
-                                  (when-let [group (first (get groups id))]
+                                  (when-let [group (get-in groups [id :fragment])]
                                     {:abbreviation group
                                      :abbreviation-axis (v/translate p (v/normalize (:direction group) (:bond-length style)))})
                                   (when (or (prop object 0x442) (prop object 0x443)) {:label-visibility :show})
@@ -268,7 +299,8 @@
                                   (when line-height {:style (assoc (:style common) :line-height line-height)})
                                   (when label-box {:label-box label-box}))))
                   0x8005
-                  (swap! result assoc-in [:bonds id] (merge common (read-bond-data object)))
+                  (swap! result assoc-in [:bonds id]
+                         (reduce-kv m/set-bond-port (merge common (read-bond-data object)) (get attached id {})))
                   0x8006
                   (let [runs (text-runs object fonts colors)]
                     (swap! result assoc-in [:objects id]
@@ -402,24 +434,41 @@
                    (some? (:double-side bond)) (assoc 0x603 (cdx/bytes (get {0 256 1 258 -1 257} (:double-side bond)) 2))
                    (get-in bond [:style :color]) (assoc 0x301 (cdx/bytes (color-id resources (get-in bond [:style :color])) 2)))}))
 
+(defn ordered-native-ports [{:keys [point port connections]} abbreviation]
+  (let [linked (sort-by (comp :index val) connections)]
+    (if (seq linked)
+      (mapv (fn [[bond {:keys [atom pos]}]] {:bond bond :atom atom :pos (point pos)}) linked)
+      [{:atom (or (get-in abbreviation [:ports 0 :atom]) (:attachment abbreviation)) :pos port}])))
+
 (defn write-abbreviation [document resources fresh-id object]
   (let [id (:id object)
-        {:keys [attachment nodes bonds]} (get-in document [:nodes id :abbreviation])
+        {:keys [nodes bonds] :as abbreviation} (get-in document [:nodes id :abbreviation])
         _ (when-not (every? atoms/simple-label? (vals nodes))
             (throw (ex-info "An abbreviation contains a display-only label without a chemical identity" {:atom id})))
-        {:keys [point port]} (abbreviations/placement document id)
+        {:keys [point] :as placement} (abbreviations/placement document id)
         fragment-id (fresh-id)
-        port-id (fresh-id)
+        ports (mapv #(assoc % :id (fresh-id)) (ordered-native-ports placement abbreviation))
         ids (into {} (map (fn [inner-id] [inner-id (fresh-id)]) (sort (keys nodes))))
-        nodes (for [[key node] (sort-by key nodes)]
+        atoms (for [[key node] (sort-by key nodes)]
                 {:tag 0x8004 :id (ids key) :children [] :properties (node-properties resources (update node :pos point))})
-        external {:tag 0x8004 :id port-id :properties {0x200 (cdx/point port) 0x400 (cdx/bytes 12 2)} :children []}
+        stubs (for [{:keys [id pos]} ports]
+                {:tag 0x8004 :id id :properties {0x200 (cdx/point pos) 0x400 (cdx/bytes 12 2)} :children []})
         bonds (for [[_ bond] (sort-by key bonds)]
                 (bond-tree resources (fresh-id) (assoc bond :ends (mapv ids (m/ends bond)))))
-        fragment {:tag 0x8003 :id fragment-id :properties {0x505 (cdx/bytes port-id 4)}
-                  :children (vec (concat nodes [external] bonds [(bond-tree resources (fresh-id) {:ends [port-id (ids attachment)]})]))}]
-    (-> object (update :properties #(-> % (dissoc 0x402) (assoc 0x400 (cdx/bytes 5 2))))
-        (update :children conj fragment))))
+        connectors (for [{:keys [id atom]} ports] (bond-tree resources (fresh-id) {:ends [id (ids atom)]}))
+        child {:tag 0x8003 :id fragment-id :properties (when (> (count ports) 1) {0x505 (vec (mapcat #(cdx/bytes (:id %) 4) ports))})
+               :children (vec (concat atoms stubs bonds connectors))}]
+    (-> object
+        (update :properties #(cond-> (assoc (dissoc % 0x402 0x431) 0x400 (cdx/bytes 5 2))
+                               (> (count ports) 1) (assoc 0x431 (vec (mapcat (fn [port] (cdx/bytes (:bond port) 4)) ports)))))
+        (update :children (fn [children] (conj (filterv #(not= 0x8003 (:tag %)) children) child))))))
+
+(defn refresh-abbreviation? [document object abbreviation]
+  (or (not-any? #(= 0x8003 (:tag %)) (:children object))
+      (when-let [ports (seq (:ports abbreviation))]
+        (let [{:keys [connections]} (abbreviations/placement document (:id object))
+              order (mapv key (sort-by (comp :index val) connections))]
+          (or (not= (count ports) (count order)) (not= order (id-list object 0x431)))))))
 
 (defn write-abbreviations [document resources tree]
   (if (some :abbreviation (vals (:nodes document)))
@@ -429,12 +478,11 @@
                 (cond
                   (nil? object) nil
                   (= 0x8004 (:tag object))
-                  (if (and (get-in document [:nodes (:id object) :abbreviation])
-                           (not-any? #(= 0x8003 (:tag %)) (:children object)))
-                    (write-abbreviation document resources fresh-id object) object)
+                  (let [abbreviation (get-in document [:nodes (:id object) :abbreviation])]
+                    (if (and abbreviation (refresh-abbreviation? document object abbreviation))
+                      (write-abbreviation document resources fresh-id object) object))
                   :else (update object :children #(mapv visit %))))]
-        (visit tree)))
-    tree))
+        (visit tree))) tree))
 
 (defn patch-bond [resources id original before after]
   (let [properties (:properties (bond-tree resources id after))
@@ -511,6 +559,10 @@
    (cond-> []
      (:aromatic-omissions tree)
      (conj "Some delocalisation marks use editable bond lines in CDX/CDXML. Use SVG or EMF for the complete circular depiction.")
+     (some (fn [[id node]]
+             (> (count (get-in node [:abbreviation :ports]))
+                (count (abbreviations/external-bonds document id)))) (:nodes document))
+     (conj "CDX/CDXML omit unused attachment positions on a partially connected abbreviation. Molsketch and editable SVG retain them.")
      (some #(and (= 2 (:order %)) (= :dash (:display2 %))) (abbreviations/chemical-bonds document))
      (conj "ChemDraw 18 saves a double bond with a dashed secondary stroke as bond order 1.5 in the tested import. Verify the intended bond type after transfer.")
      (some #(some? (get-in % [:style :bond-spacing-abs])) (cons document (abbreviations/chemical-bonds document)))
