@@ -205,7 +205,7 @@
     (swap! app-state editor/commit (arrange/rotate (current) (:selection @app-state) angle nil))))
 
 (defn key-down! [event]
-  (when-not (or (editing-text? event) (:template-panel @app-state))
+  (when-not (or (editing-text? event) (:template-panel @app-state) (:condense-edit @app-state))
     (let [key (.-key event) lower (str/lower-case key) command (or (.-metaKey event) (.-ctrlKey event))
           state @app-state selection (editor/active-selection state)
           handled?
@@ -228,6 +228,7 @@
             (and (= key "Enter") (= :template (:tool state)))
             (do (swap! app-state editor/place-template (insert-position)) true)
             (= key "Enter") (do (edit-atom!) true)
+            (and (= lower "e") (.-shiftKey event)) (do (swap! app-state editor/begin-condensation) true)
             (= lower "e") (do (swap! app-state editor/expand-abbreviations) true)
             (#{"+" "="} key) (do (swap! app-state editor/adjust-charge 1) true)
             (= key "-") (do (swap! app-state editor/adjust-charge -1) true)
@@ -327,6 +328,24 @@
    [:select {:value (get-in @app-state [:atom-edit :fields key])
              :on-change #(swap! app-state editor/change-atom-field key (.-value (.-target %)))}
     (for [[value text] choices] ^{:key value} [:option {:value value} text])]])
+
+(defn condensation-dialog [{:keys [label preview id error]}]
+  [:div.dialog-shade
+   [:form.structure-dialog.condensation-dialog
+    {:role "dialog" :aria-modal true :aria-label "Condense fragment"
+     :on-submit #(do (.preventDefault %) (swap! app-state editor/apply-condensation))
+     :on-key-down #(when (= "Escape" (.-key %))
+                     (.preventDefault %) (.stopPropagation %) (swap! app-state dissoc :condense-edit))}
+    [:label {:for "condensation-label"} "Abbreviation"]
+    [:input#condensation-label {:auto-focus true :value label :max-length 40
+                                :placeholder "e.g. Lac"
+                                :on-change #(swap! app-state editor/preview-condensation (.-value (.-target %)))}]
+    (when error [:p {:role "status"} error])
+    (when preview
+      [template-panel/thumbnail
+       (m/selected-document preview (m/molecular-items preview (m/component preview id)))])
+    [:div [:button {:type "button" :on-click #(swap! app-state dissoc :condense-edit)} "Cancel"]
+     [:button {:type "submit" :disabled (or (nil? preview) (str/blank? label))} "Condense"]]]])
 
 (defn atom-editor []
   (let [{:keys [error fields id position base]} (:atom-edit @app-state)
@@ -428,6 +447,8 @@
                                           :on-change #(swap! app-state assoc :alternating (.-checked (.-target %)))}]
           "Alternating"]])
       [:button {:on-click edit-atom! :title "Edit atom or label (Enter)"} "Atom…"]
+      (when (and (not (:atom-edit state)) (seq (m/selection-nodes document (:selection state))))
+        [:button {:on-click #(swap! app-state editor/begin-condensation) :title "Condense selected fragment (Shift-E)"} "Condense…"])
       (when (and (not (:atom-edit state)) (seq (abbreviations/expandable-ids document (:selection state))))
         [:button {:on-click #(swap! app-state editor/expand-abbreviations) :title "Expand selected abbreviations (E)"} "Expand"])
       [:select {:aria-label "Arrange selection" :value "" :disabled (empty? (:selection state))
@@ -511,6 +532,7 @@
       (when (and (empty? (:nodes document)) (empty? (:objects document)))
         [:div.empty-hint "B — draw a bond. 6 — place a ring. Paste SMILES or drop a drawing."])]
      (when (:template-panel state) [template-panel/panel app-state])
+     (when-let [edit (:condense-edit state)] [condensation-dialog edit])
      (when-let [{:keys [value position]} (:structure-input state)]
        [:div.dialog-shade
         [:form.structure-dialog {:role "dialog" :aria-label "Insert a structure"

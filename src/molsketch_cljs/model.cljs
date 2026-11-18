@@ -26,6 +26,11 @@
 (defn ends [bond]
   (or (:ends bond) (vec (sort (:nodes bond)))))
 
+(defn reverse-wedge [bond]
+  (if-let [display (get {:wedge :hash :hash :wedge :wedge-end :hash-end :hash-end :wedge-end} (:display bond))]
+    (assoc bond :display display)
+    bond))
+
 (defn neighbours [document id]
   (into #{} (mapcat (fn [[_ bond]]
                      (when (contains? (set (:nodes bond)) id)
@@ -228,13 +233,14 @@
                     (map - (v/displacement origin (f [0 1])) [0 1])))))
 
 (defn transform-node [node f]
-  (if (translation? f)
-    (cond-> (update node :pos f)
-      (:label-pos node) (update :label-pos f)
-      (:label-box node) (update :label-box (fn [[a b]] [(f a) (f b)])))
-    ;; Labels stay upright at their font size while molecular geometry moves.
-    ;; Rotating/scaling cached text boxes would corrupt picking and clipping.
-    (-> node (update :pos f) (dissoc :label-pos :label-box))))
+  (let [node (cond-> (update node :pos f) (:abbreviation-axis node) (update :abbreviation-axis f))]
+    (if (translation? f)
+      (cond-> node
+        (:label-pos node) (update :label-pos f)
+        (:label-box node) (update :label-box (fn [[a b]] [(f a) (f b)])))
+      ;; Labels stay upright. Recompute their bounds after rotation or scaling.
+      (cond-> (dissoc node :label-pos :label-box)
+        (:abbreviation node) (assoc :replace-source-atom? true)))))
 
 (defn transform-object [object f]
   (let [result (reduce (fn [o k] (if (get o k) (update o k f) o)) object

@@ -1,6 +1,7 @@
 (ns molsketch-cljs.arrange
   "Rigid fragment layout and drawing transforms, shared by manual and agent edits."
   (:require [clojure.set :as set]
+            [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.groups :as groups]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.drawing :as drawing]
@@ -47,15 +48,13 @@
         result (reduce (fn [doc id]
                          (update-in doc [:nodes id]
                                     (fn [node]
-                                      (cond-> node
+                                      (cond-> (abbreviations/reflect-hidden node)
                                         (:label-alignment node) (update :label-alignment #(get alignment % %))
                                         (and (= axis :x) (:label-anchor node)) (update :label-anchor #(get {:start :end :end :start} % %))
                                         (and (= axis :x) (contains? node :label-reverse?)) (update :label-reverse? not))))) result ids)
         result (update result :bonds
                        #(into {} (for [[id bond] %]
-                                   [id (if-let [display (and (set/subset? (set (:nodes bond)) ids)
-                                                            (get {:wedge :hash :hash :wedge :wedge-end :hash-end :hash-end :wedge-end} (:display bond)))]
-                                         (assoc bond :display display) bond)])))]
+                                   [id (if (set/subset? (set (:nodes bond)) ids) (m/reverse-wedge bond) bond)])))]
     ;; Keep captions readable and reflect their centres rather than their left
     ;; text anchors. Atom labels are laid out around the reflected atom centres.
     (reduce (fn [doc [kind id]]

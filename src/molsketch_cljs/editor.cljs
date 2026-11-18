@@ -1,5 +1,6 @@
 (ns molsketch-cljs.editor
   (:require [clojure.set :as set]
+            [clojure.string :as str]
             [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.arrows :as arrows]
@@ -288,6 +289,43 @@
 
 (defn active-selection [state]
   (if-let [hover (:hover state)] #{hover} (:selection state)))
+
+(defn condense-selection [document selection label root]
+  (let [nodes (map #(get-in document [:nodes %]) (m/selection-nodes document selection))]
+    (when (some #(and (not (:abbreviation %)) (not (atoms/simple-label? %))) nodes)
+      (throw (ex-info "Assign chemical identities to display-only labels before condensing" {})))
+    (let [[result id] (abbreviations/condense document selection label root)]
+      [(space-abbreviation result id) id])))
+
+(defn preview-condensation [state label]
+  (let [{:keys [base selection]} (:condense-edit state)
+        state (assoc-in state [:condense-edit :label] label)]
+    (try
+      (let [[preview id] (condense-selection base selection (if (str/blank? label) "Group" label) nil)]
+        (update state :condense-edit #(-> % (assoc :preview preview :id id) (dissoc :error))))
+      (catch :default error (update state :condense-edit #(-> % (dissoc :preview) (assoc :error (.-message error))))))))
+
+(defn begin-condensation [state]
+  (let [state (cancel state)
+        base (document state)
+        selection (:selection state)
+        ids (m/selection-nodes base selection)
+        node (when (= 1 (count ids)) (get-in base [:nodes (first ids)]))
+        label (if (:abbreviation node) (:label node) "")
+        edited (preview-condensation (assoc state :condense-edit {:base base :selection selection}) label)]
+    (if-let [error (get-in edited [:condense-edit :error])]
+      (assoc state :message error)
+      edited)))
+
+(defn apply-condensation [state]
+  (let [{:keys [base preview id label]} (:condense-edit state)]
+    (cond
+      (not= base (document state))
+      (assoc (dissoc state :condense-edit) :message "The drawing changed. Select the fragment again.")
+      (and preview (not (str/blank? label)))
+      (-> state (dissoc :condense-edit) (commit preview)
+          (assoc :selection #{[:nodes id]} :hover nil :tool :select :message (str "Condensed as " (str/trim label))))
+      :else state)))
 
 (defn expand-abbreviations [state]
   (let [doc (document state)

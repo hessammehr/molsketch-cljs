@@ -26,7 +26,8 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [x] Preserve imported font styling through atom edits; replace old nickname subgraphs when changing their chemical identity; retain unsupported stereo diagnostics independently of atom/query diagnostics.
 - [x] Encode explicit H counts, including H0, through MOL V2000/V3000 and check their chemical identities, including aromatic NH.
 - [x] Create and expand common one-ended abbreviations in the editor and agent. SMILES, MOL and SDF expand the group during conversion. CDX/CDXML retain hidden graphs, including supported native one-ended groups. Verified actual ChemDraw expansion of the exported Boc and Ph in CDXML and preserved a render case for both condensed and explicit drawings.
-- [ ] Custom abbreviation creation, native multi-ended groups and stereochemical subgraphs, and broader rich-label formatting controls.
+- [x] Create, rename and expand custom one-ended labels from selected drawings. Verify keyboard preview, cancellation, undo, stereochemistry under reflection, the SMILES clipboard and editable CDX/CDXML and SVG readback in molsketch.
+- [ ] Verify generated custom abbreviations in a native ChemDraw re-save. Extend native multi-ended groups, other stereo annotations and rich-label controls.
 - [x] Local RDKit geometry cleanup with atom-id and stereochemical identity checks.
 - [x] Align nearly vertical opposite sides of generated six-membered rings through a rigid component rotation. Verify caffeine through SMILES generation and Clean, and retain six reviewed render updates.
 - [ ] Broader bridged-ring and template coverage.

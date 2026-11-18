@@ -109,7 +109,7 @@
                             (update :style merge style))
                  (and label? (simple-label? node)) (dissoc :label)
                  (or (changed :elem) (and (changed :label) (not (simple-label? node)))) (assoc :replace-source-atom? true)
-                 (or (changed :elem) (changed :label)) (dissoc :abbreviation)
+                 (or (changed :elem) (changed :label)) (dissoc :abbreviation :abbreviation-axis)
                  abbreviation (assoc :abbreviation abbreviation :replace-source-atom? true)
                  placement? (dissoc :label-pos :label-box :label-anchor :label-reverse?)
                  chemical? (dissoc :valence :mass-difference))]

@@ -180,7 +180,8 @@
   {"select" [:items] "add-atom" [:id :pos :properties] "add-bond" [:id :ends :properties]
    "chain" [:id :at :atom :bonds :angle :flip]
    "ring" [:at :atom :bond :size :angle :side :alternating :atoms :bonds]
-   "set-atom" [:id :properties] "set-bond" [:id :properties] "expand" [:items] "caption" [:id :pos :text :style :text-anchor]
+   "set-atom" [:id :properties] "set-bond" [:id :properties]
+   "condense" [:id :items :label :atom] "expand" [:items] "caption" [:id :pos :text :style :text-anchor]
    "arrow" [:id :from :to :control :control2 :bend :arrow-type :style]
    "translate" [:items :delta] "rotate" [:items :center :angle] "scale" [:items :center :factor]
    "group" [:id :items] "ungroup" [:items] "reaction" [:id :scheme :steps]
@@ -232,6 +233,11 @@
                                             (:style properties) (m/restyle (:style properties))))]
                    (assoc context :document (if (contains? properties :elem) (editor/space-around-atom edited atom-id) edited)))
       "set-bond" (update-in context [:document :bonds (reference context :bonds id)] merge (bond-properties properties))
+      "condense" (let [label (:label command)
+                       _ (require! (string? label) "Condense needs a label")
+                       root (when-let [atom (:atom command)] (reference context :nodes atom))
+                       [document root] (editor/condense-selection document (targets context command) label root)]
+                   (-> context (assoc :document document :selection #{[:nodes root]}) (bind-id id :nodes root)))
       "expand" (let [selection (targets context command) ids (abbreviations/expandable-ids document selection)
                      _ (require! (seq ids) "Select an expandable abbreviation first")
                      expanded (reduce abbreviations/expand document ids)]

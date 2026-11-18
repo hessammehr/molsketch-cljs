@@ -3,6 +3,7 @@
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.chemistry :as chemistry]
+            [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.formats.cdx :as cdx]
@@ -10,6 +11,7 @@
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.molfile :as molfile]
+            [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.util :as v]))
 
@@ -93,3 +95,66 @@
     (is (= "Ph" (get-in named [:nodes 3 :label])))
     (is (= 2 (count (get-in named [:nodes 3 :abbreviation :nodes]))))
     (is (= 4 (count (:nodes (abbreviations/expand named 3)))))))
+
+(deftest custom-condensation-preserves-attachment-style-and-absolute-stereochemistry
+  (async done
+    (-> (chemistry/read-smiles "C[C@H](O)C(=O)NC")
+        (.then (fn [structure]
+                 (let [stereo (first (for [[id bond] (:bonds structure) :when (= :hash (:display bond))] id))
+                       original (assoc-in structure [:bonds stereo :style :color] "#21773F")
+                       members (into #{} (map #(vector :nodes %)) (range 1 6))
+                       state (assoc (editor/create original) :selection members)
+                       preview (-> state editor/begin-condensation (editor/preview-condensation "Lac"))
+                       applied (editor/apply-condensation preview)
+                       result (editor/document applied)
+                       copy-xml (-> result cdxml/write cdxml/read)
+                       copy-cdx (-> result chemdraw/write cdx/write cdx/read chemdraw/read)
+                       reflected (arrange/reflect copy-xml (m/all-items copy-xml) :x)
+                       reflected-xml (-> reflected cdxml/write cdxml/read)
+                       expanded (abbreviations/expand result 4)
+                       [renamed id] (abbreviations/condense result #{[:nodes 4]} "Lactoyl" nil)
+                       distance-list (fn [doc atoms]
+                                       (sort (map #(v/distance (get-in doc [:nodes 4 :pos]) (get-in doc [:nodes % :pos])) atoms)))
+                       before (distance-list original (range 1 6))
+                       after (distance-list expanded (remove #{6 7} (keys (:nodes expanded))))]
+                   (is (= original (editor/document preview)))
+                   (is (= original (editor/document (editor/undo applied))))
+                   (is (= #{4 6 7} (set (keys (:nodes result)))))
+                   (is (= 4 id))
+                   (is (= "Lactoyl" (get-in renamed [:nodes 4 :label])))
+                   (is (= (get-in result [:nodes 4 :abbreviation]) (get-in renamed [:nodes 4 :abbreviation])))
+                   (is (= (get-in original [:bonds 12]) (get-in expanded [:bonds 12])))
+                   (is (= (count before) (count after)))
+                   (is (every? #(< (abs %) 1e-8) (map - before after)))
+                   (is (= 5 (count (get-in reflected-xml [:nodes 4 :abbreviation :nodes]))))
+                   (is (some #(and (= :hash (:display %)) (= "#21773f" (get-in % [:style :color])))
+                             (vals (get-in copy-cdx [:nodes 4 :abbreviation :bonds]))))
+                   (is (some #(= :wedge (:display %)) (vals (get-in reflected-xml [:nodes 4 :abbreviation :bonds]))))
+                   (js/Promise.all
+                    (into-array (map chemistry/write-smiles
+                                     [original result expanded renamed copy-xml copy-cdx reflected reflected-xml
+                                      (svg/read (svg/write result))]))))))
+        (.then (fn [identities]
+                 (is (= ["CNC(=O)[C@H](C)O"] (distinct (array-seq identities))))
+                 (done)))
+        (.catch (fn [error] (is false (str error)) (done))))))
+
+(deftest standalone-condensation-follows-transforms-and-rejects-two-attachments
+  (let [doc (-> m/blank (assoc :nodes {1 {:pos [20 20] :elem :C}
+                                      2 {:pos [30 31] :elem :C}
+                                      3 {:pos [44 29] :elem :O}}) (m/connect 1 2) (m/connect 2 3))
+        [condensed root] (abbreviations/condense doc (m/all-items doc) "EtOH" 1)
+        rotation #(arrange/rotate % #{} 60 [20 20])
+        rotated (abbreviations/expand (rotation condensed) root)
+        expected (rotation doc)
+        positions #(sort (map :pos (vals (:nodes %))))
+        rejected (editor/begin-condensation (assoc (editor/create doc) :selection #{[:nodes 2]}))
+        with-placeholder (update-in doc [:nodes 3] assoc :elem :C :label "R1")
+        unknown (editor/begin-condensation (assoc (editor/create with-placeholder) :selection (m/all-items doc)))]
+    (is (= 1 root))
+    (is (every? #(< % 1e-8) (map v/distance (positions rotated) (positions expected))))
+    (is (nil? (:condense-edit rejected)))
+    (is (re-find #"one plain single attachment" (:message rejected)))
+    (is (= doc (editor/document rejected)))
+    (is (nil? (:condense-edit unknown)))
+    (is (re-find #"display-only labels" (:message unknown)))))

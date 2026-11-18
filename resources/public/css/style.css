@@ -55,6 +55,9 @@ kbd { margin-left: 9px; opacity: .55; font-size: 10px; font-family: inherit; }
 .structure-dialog label { display: block; font-size: 17px; font-weight: 600; margin-bottom: 14px; }
 .structure-dialog textarea { display: block; width: 100%; min-height: 140px; margin-bottom: 16px; padding: 12px; border: 1px solid #d5ded9; font: 12px/1.5 monospace; resize: vertical; }
 .structure-dialog > div { display: flex; justify-content: flex-end; gap: 8px; }
+.condensation-dialog input { width: 100%; padding: 9px; border: 1px solid #d5ded9; border-radius: 4px; font: inherit; }
+.condensation-dialog svg { display: block; width: 100%; height: 116px; padding: 12px; margin: 12px 0; background: white; border: 1px solid #e0e6e0; border-radius: 4px; }
+.condensation-dialog p { margin: 12px 0; }
 nav select, .toolbar select { padding: 6px; border: 1px solid #d5ded9; background: white; border-radius: 4px; color: inherit; }
 .toolbar select { font: inherit; font-size: 12px; max-width: 120px; }
 .ring-alternating { display: flex; align-items: center; gap: 4px; font-size: 12px; margin: 0 5px; }
