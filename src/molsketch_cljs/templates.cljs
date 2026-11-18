@@ -44,7 +44,8 @@
 (def norbornane
   (let [h (/ (js/Math.sqrt 3) 2)]
     {:id :norbornane :name "Norbornane"
-     :points [[-1 0] [-0.5 (- h)] [0.5 (- h)] [1 0] [0.5 h] [-0.5 h] [0 -0.4]]
+     :points (mapv #(v/rotate-degrees % -30)
+                   [[-1 0] [-0.5 (- h)] [0.5 (- h)] [1 0] [0.5 h] [-0.5 h] [0 -0.28]])
      :bonds [[0 1] [1 2] [2 3] [3 4] [4 5] [5 0] [0 6] [6 3]]}))
 
 (def catalog

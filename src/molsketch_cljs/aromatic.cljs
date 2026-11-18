@@ -65,7 +65,7 @@
           clearance (apply min (map #(v/inner-product %1 (v/displacement %2 center)) inward points))
           ;; Native circles carry their own radius. Reserve space around both
           ;; authored and imported strokes as ring coordinates are edited.
-          proportion (if (= 6 (count points)) 0.44 0.48)
+          proportion (if (= 6 (count points)) 0.35 0.48)
           ring-radius (if preferred-radius (min preferred-radius (- clearance label-gap))
                           (min (- clearance inset) (* proportion clearance)))
           radius (reduce (fn [r box] (min r (- (box-distance center box) label-gap))) ring-radius boxes)]
@@ -83,26 +83,21 @@
 (defn same-point? [a b]
   (< (v/distance a b) 1e-6))
 
-(defn rounded-corner [vertices vertex inset fusion?]
-  (let [n (count vertices)
-        corner (vertices vertex)
-        previous (v/displacement corner (vertices (mod (dec vertex) n)))
-        following (v/displacement corner (vertices (mod (inc vertex) n)))
-        ;; Keep visible straight runs around the perimeter. Round more broadly
-        ;; at the fusion so the two ends of the interrupted curve read together.
-        setback (min (* (if fusion? 2.2 1.55) inset)
-                     (* (if fusion? 0.5 0.44) (min (v/len previous) (v/len following))))
-        a (v/translate corner (v/normalize previous setback))
-        b (v/translate corner (v/normalize following setback))]
-    [a (curves/interpolate a corner (/ 2 3)) (curves/interpolate b corner (/ 2 3)) b]))
+(defn rounded-outline [vertices]
+  (let [midpoints (mapv (fn [[a b]] (curves/interpolate a b 0.5)) (paired vertices))]
+    (mapv (fn [a corner b]
+            [a (curves/interpolate a corner (/ 2 3)) (curves/interpolate b corner (/ 2 3)) b])
+          (cons (peek midpoints) midpoints) vertices midpoints)))
 
-(defn rounded-outline [vertices inset fusions]
-  (let [corners (mapv #(rounded-corner vertices % inset (fusions %)) (range (count vertices)))]
-    (into [] cat
-          (for [[corner following] (paired corners)
-                :let [end (peek corner) start (first following)]]
-            (cond-> [corner]
-              (not (same-point? end start)) (conj (curves/line end start)))))))
+(defn relax-fusions [vertices points junctions]
+  ;; At an inward junction the offset corner exaggerates the notch. Pull
+  ;; the curve gently toward the outside of the bend before rounding it.
+  (mapv (fn [previous vertex following point]
+          (let [midpoint (curves/interpolate previous following 0.5)]
+            (if (and (junctions point) (< (v/distance point midpoint) (v/distance point vertex)))
+              (curves/interpolate vertex midpoint 0.3)
+              vertex)))
+        (cons (peek vertices) vertices) vertices (concat (rest vertices) [(first vertices)]) points))
 
 (defn inside? [edges [x y]]
   (odd? (count (filter (fn [[[ax ay] [bx by]]]
@@ -143,10 +138,11 @@
   (when-let [vertices (inset-corners points inset)]
     (let [outline (vec (paired points))
           junctions (into #{} cat fusion-bonds)
-          fusions (into #{} (keep-indexed #(when (junctions %2) %1)) points)
-          path (rounded-outline vertices inset fusions)
+          path (rounded-outline (relax-fusions vertices points junctions))
+          edge-gap (* 0.55 inset)
           clear? (fn [point]
                    (and (inside? outline point)
+                        (every? (fn [[a b]] (>= (v/distance-line-section a b point) edge-gap)) outline)
                         (every? (fn [[a b]] (>= (v/distance-line-section a b point) fusion-gap)) fusion-bonds)
                         (every? #(>= (box-distance point %) label-gap) boxes)))
           visible (filterv #(> (curves/length %) (* 3.2 inset))

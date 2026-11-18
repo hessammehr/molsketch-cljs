@@ -72,7 +72,7 @@
         penalty (fn [d] (let [shortfall (max 0 (- 1 (/ d (* 0.30 length))))] (* shortfall shortfall)))
         span [(first points) (peek points)]
         rise (/ (reduce max (map #(point-gap span %) internal)) length)
-        target-rise (* 0.4 (min 1 (/ (apply v/distance span) (* 2 length))))
+        target-rise (* 0.24 (min 1 (/ (apply v/distance span) (* 2 length))))
         pitch (/ (apply v/distance (first geometry)) length)]
     (when-not (some #(< % (* 0.75 width)) distances)
       [(count (for [edge geometry other bonds :when (crossings/crossing-point [edge other])] edge))
