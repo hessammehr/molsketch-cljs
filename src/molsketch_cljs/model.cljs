@@ -70,6 +70,12 @@
       (let [ids (component document id)]
         (recur (set/difference remaining ids) (conj result ids))) result)))
 
+(defn component-chiral-flag [document ids]
+  (let [records (filter #(some ids (:nodes %)) (:records document))]
+    (if (seq records)
+      (if (every? #(= 1 (:mol-chiral %)) records) 1 0)
+      (:mol-chiral document 0))))
+
 (defn all-items [document]
   (into #{} (for [kind [:nodes :bonds :objects] id (keys (kind document))] [kind id])))
 

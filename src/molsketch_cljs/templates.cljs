@@ -49,25 +49,62 @@
      :points (conj ring (bridge 1))
      :bonds [[0 1] [1 2] [2 3] [3 4] [4 5] [5 0] [0 6] [6 3]]}))
 
+(def androstane
+  (let [h (/ (js/Math.sqrt 3) 2)
+        pentagon-turn (* 2 (/ js/Math.PI 5))
+        spread (js/Math.sin pentagon-turn)
+        slope (js/Math.cos pentagon-turn)
+        tip (+ spread (js/Math.sin (/ js/Math.PI 5)))
+        right (* 4 h)]
+    {:id :5alpha-androstane :name "5α-Androstane" :mol-chiral 1
+     ;; Standard steroid carbon numbering, including the angular methyls 18 and 19.
+     :points [[0 -1] [(- h) -0.5] [(- h) 0.5] [0 1] [h 0.5]
+              [(* 2 h) 1] [(* 3 h) 0.5] [(* 3 h) -0.5] [(* 2 h) -1] [h -0.5]
+              [(* 2 h) -2] [(* 3 h) -2.5] [right -2] [right -1]
+              [(+ right spread) (+ -1 slope)] [(+ right tip) -1.5] [(+ right spread) (- -2 slope)]
+              [right -3] [h -1.5]]
+     :bonds (mapv (fn [[a b display]] [(dec a) (dec b) display])
+                  [[1 2] [2 3] [3 4] [5 4 :wedge] [5 6] [6 7] [8 7 :hash] [8 9] [9 10] [10 1] [10 5]
+                   [9 11 :wedge] [11 12] [12 13] [13 14] [14 8] [14 15 :wedge] [15 16] [16 17] [17 13]
+                   [13 18 :wedge] [10 19 :wedge]])}))
+
+(defn glucose [id label anomeric-display]
+  (let [h (/ (js/Math.sqrt 3) 2)
+        w (* 2 h)]
+    {:id id :name label :mol-chiral 1 :anchor 7
+     ;; Ring oxygen, C1-C5, then the four ring hydroxyls and C6-O6.
+     :points [[0 -1] [h -0.5] [h 0.5] [0 1] [(- h) 0.5] [(- h) -0.5]
+              [w -1] [w 1] [0 2] [(- w) 1] [(- w) -1] [(- w) -2]]
+     :elements {0 :O 6 :O 7 :O 8 :O 9 :O 11 :O}
+     :bonds [[0 1] [1 2] [2 3] [3 4] [4 5] [5 0] [1 6 anomeric-display]
+             [2 7 :hash] [3 8 :wedge] [4 9 :hash] [5 10 :wedge] [10 11]]}))
+
 (def catalog
   [{:id :cyclohexane-chair :name "Cyclohexane chair" :points chair-points :bonds chair-bonds}
    {:id :oxane-chair :name "Oxane chair" :points chair-points :bonds chair-bonds :elements {2 :O}}
    norbornane
-   decalin])
+   decalin
+   androstane
+   (glucose :alpha-d-glucose "α-D-Glucose" :hash)
+   (glucose :beta-d-glucose "β-D-Glucose" :wedge)])
 
-(defn build [{:keys [points bonds elements]} style]
+(defn build [{:keys [points bonds elements mol-chiral]} style]
   (let [[fragment ids] (reduce (fn [[document ids] [index point]]
                                 (let [elem (get elements index :C)
                                       [document id] (m/add-atom document point {:elem elem})]
                                   [document (conj ids id)]))
-                              [(assoc m/blank :style style) []] (map-indexed vector points))
+                              [(cond-> (assoc m/blank :style style) mol-chiral (assoc :mol-chiral mol-chiral)) []]
+                              (map-indexed vector points))
         fragment (reduce (fn [doc [a b display]] (m/connect doc (ids a) (ids b) {:display (or display :solid)}))
                          fragment bonds)]
     (m/normalize-bonds fragment (:bond-length style))))
 
+(defn catalog-entry [definition style]
+  (assoc (select-keys definition [:name :anchor]) :fragment (build definition style)))
+
 (defn find-template [id style]
   (when-let [definition (some #(when (= id (:id %)) %) catalog)]
-    {:name (:name definition) :fragment (build definition style)}))
+    (catalog-entry definition style)))
 
 (defn positioned [fragment position angle]
   (let [[left top right bottom] (drawing/bounds fragment)

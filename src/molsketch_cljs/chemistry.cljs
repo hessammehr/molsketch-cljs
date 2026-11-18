@@ -320,9 +320,8 @@
   (mapv (fn [ids]
           (let [record (some #(when (set/subset? ids (:nodes %)) %) (:records document))]
             (cond-> (-> (m/selected-document document (set (map (fn [id] [:nodes id]) ids)))
-                        (assoc :objects {}))
-              record (assoc :name (or (:name record) "molsketch") :properties (:properties record)
-                            :mol-chiral (:mol-chiral record 0)))))
+                        (assoc :objects {} :mol-chiral (m/component-chiral-flag document ids)))
+              record (assoc :name (or (:name record) "molsketch") :properties (:properties record)))))
         (m/components document)))
 
 (defn write-mol [document]

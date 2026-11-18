@@ -79,7 +79,7 @@
       [:p "Click a template atom or bond to choose where it joins."]
       [:div.template-grid
        (for [{:keys [id] :as definition} templates/catalog]
-         ^{:key id} [card state {:name (:name definition) :fragment (templates/build definition style)} false])]
+         ^{:key id} [card state (templates/catalog-entry definition style) false])]
       (when (seq @library)
         [:<> [:div.template-section-label "Saved"]
          [:div.template-grid

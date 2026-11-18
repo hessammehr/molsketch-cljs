@@ -40,6 +40,8 @@ The bridge sheet fits shallow carbon, oxygen and nitrogen bridges to fixed six- 
 
 The template sheet captures cyclohexane and oxane chairs, a symmetric norbornane bridge inside a regular hexagon, and decalin with an upright shared edge. It checks reusable placement and all four molecular identities. The generated-bicyclics sheet checks the regular outer rings and symmetric bridges for norbornane, 7-oxanorbornane, bicyclo[2.2.2]octane and nortropane from SMILES.
 
+The stereochemical template sheet checks a 5α-androstane scaffold, both D-glucose anomers, and a β-cellobiose assembled from two β-D-glucose units. The expected identities come from [PubChem CID 94144](https://pubchem.ncbi.nlm.nih.gov/compound/94144), [ChEBI α-D-glucose](https://www.ebi.ac.uk/chebi/CHEBI:17925), [ChEBI β-D-glucose](https://www.ebi.ac.uk/chebi/CHEBI:15903), and [ChEBI β-cellobiose](https://www.ebi.ac.uk/chebi/CHEBI:36217).
+
 ## Independent targets
 
 native/ contains independent ChemDraw 18 SVG exports of **synthetic test drawings**, created locally for this project, with their CDXML inputs. The label-direction and isotope/ammonium MOL sources are included. The lactic-acid case came from a generated MOL; the arrow cases were generated and manipulated in separate test documents. The typography input was exported by molsketch and translated inside the native page before capturing its native SVG. None contains artwork from the user's private Structures.cdx.

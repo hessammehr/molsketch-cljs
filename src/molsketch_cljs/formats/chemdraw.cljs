@@ -834,15 +834,15 @@
   (let [components (m/components document)
         inherited (fn [ids] (some #(some-> (get-in baseline [:nodes % :cdx-path]) pop pop) (sort ids)))
         last-id (atom (max (source/maximum-id tree) (m/next-id document)))
-        add-fragment (fn [tree]
+        add-fragment (fn [tree ids]
                        (let [path (conj page :children (count (:children (get-in tree page))))]
                          [(assoc-in tree path {:tag 0x8003 :id (swap! last-id inc)
-                                               :properties (if (= 1 (:mol-chiral document)) {0x501 [1]} {})
+                                               :properties (if (= 1 (m/component-chiral-flag document ids)) {0x501 [1]} {})
                                                :children []}) path]))]
     (reduce (fn [[tree parents] ids]
               (if-let [path (inherited ids)]
                 [tree (into parents (map #(vector % path)) ids)]
-                (let [[tree path] (add-fragment tree)]
+                (let [[tree path] (add-fragment tree ids)]
                   [tree (into parents (map #(vector % path)) ids)])))
             [tree {}] components)))
 

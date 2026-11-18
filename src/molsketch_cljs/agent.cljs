@@ -332,7 +332,8 @@
                                 result (templates/fuse document fragment (reference context :bonds bond) {:edge edge :side side})]
                             (placed context (:document result) (:selection result) command))
                      atom (let [{:keys [document selection attachment]}
-                                (templates/attach document fragment (reference context :nodes atom) {:anchor anchor :angle angle})]
+                                (templates/attach document fragment (reference context :nodes atom)
+                                                  {:anchor (or anchor (:anchor template)) :angle angle})]
                             (-> (placed context document selection command) (bind-id (:attachment command) :bonds attachment)))
                      :else (let [[document selection] (templates/place document fragment (point at) (or angle 0))]
                              (placed context document selection command))))

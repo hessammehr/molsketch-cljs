@@ -6,8 +6,13 @@
             [molsketch-cljs.model :as m]
             [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.formats.svg :as svg]
+            [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.cdx-source :as source]
             [molsketch-cljs.formats.cdxml :as cdxml]
+            [molsketch-cljs.formats.chemdraw :as chemdraw]
+            [molsketch-cljs.formats.molfile :as molfile]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.templates :as templates]
             [molsketch-cljs.util :as v]
             [molsketch-cljs.model-test :refer [ethanol]]))
 
@@ -121,6 +126,51 @@
                    (js/Promise.all #js [(chemistry/canonical-smiles "CCC12CCCCC1CCCC2")
                                         (chemistry/write-smiles document)
                                         (chemistry/write-smiles (cdxml/read (cdxml/write document)))])))
+          (.then (fn [smiles] (is (apply = (array-seq smiles))) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest stereochemical-template-identities
+  (async done
+    (let [style (assoc m/default-style :bond-length 22)
+          [steroid alpha beta :as fragments] (mapv #(:fragment (templates/find-template % style))
+                                                   [:5alpha-androstane :alpha-d-glucose :beta-d-glucose])
+          expected ["C[C@@]12CCC[C@H]1[C@@H]3CC[C@H]4CCCC[C@@]4([C@H]3CC2)C"
+                    "OC[C@H]1O[C@H](O)[C@H](O)[C@@H](O)[C@@H]1O"
+                    "OC[C@H]1O[C@@H](O)[C@H](O)[C@@H](O)[C@@H]1O"]]
+      (is (= 19 (count (:nodes steroid))))
+      (is (every? #(< (abs (- 22 (m/median-bond-length %))) 1e-8) fragments))
+      (is (= (:nodes alpha) (:nodes beta)))
+      (is (= [[2 7]] (for [[id bond] (:bonds alpha) :when (not= bond (get-in beta [:bonds id]))] (m/ends bond))))
+      (-> (js/Promise.all (into-array (map chemistry/write-smiles fragments)))
+          (.then (fn [actual]
+                   (-> (js/Promise.all (into-array (map chemistry/canonical-smiles expected)))
+                       (.then (fn [canonical] (is (= (vec canonical) (vec actual))) (done))))))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest a-glucose-template-joins-through-its-anomeric-oxygen
+  (async done
+    (let [request (plan ethanol #{} [{:op "template" :name "beta-d-glucose" :at [200 90]
+                                      :atoms [nil nil nil nil "C4" nil nil nil nil "OH4" nil nil]}
+                                     {:op "delete" :items [["nodes" "OH4"]]}
+                                     {:op "template" :name "beta-d-glucose" :atom "C4" :attachment "link"}
+                                     {:op "set-bond" :id "link" :properties {:display "hash"}}])
+          expected "CCO.OC[C@H]1O[C@@H](O[C@H]2[C@H](O)[C@@H](O)[C@H](O)O[C@@H]2CO)[C@H](O)[C@@H](O)[C@@H]1O"]
+      (-> (agent/apply-plan ethanol #{} request)
+          (.then (fn [{:keys [document ids]}]
+                   (let [[acceptor donor] (m/ends (get-in document (ids "link")))
+                         tree (-> document chemdraw/write cdx/write cdx/read)
+                         fragments (filter #(= 0x8003 (:tag %)) (source/objects tree))]
+                     (is (= (second (ids "C4")) acceptor))
+                     (is (= :O (get-in document [:nodes donor :elem])))
+                     (is (= 2 (m/bond-order document donor)))
+                     (is (= [3 23] (mapv count (m/components document))))
+                     (is (= [0 1] (mapv #(chemdraw/number-prop % 0x501 0) fragments)))
+                     (is (= [0 1] (mapv :mol-chiral (molfile/sdf-records (chemistry/write-sdf document)))))
+                     (is (= document (svg/read (svg/write document))))
+                     (js/Promise.all #js [(chemistry/canonical-smiles expected)
+                                          (chemistry/write-smiles document)
+                                          (chemistry/write-smiles (chemdraw/read tree))
+                                          (chemistry/write-smiles (cdxml/read (cdxml/write document)))]))))
           (.then (fn [smiles] (is (apply = (array-seq smiles))) (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
