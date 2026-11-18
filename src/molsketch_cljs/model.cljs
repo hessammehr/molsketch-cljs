@@ -43,6 +43,26 @@
 (defn all-items [document]
   (into #{} (for [kind [:nodes :bonds :objects] id (keys (kind document))] [kind id])))
 
+(defn aromatic-signature [document ids]
+  (when (every? (:nodes document) ids)
+    (let [index (zipmap ids (range))]
+      [(mapv (fn [id] (select-keys (get-in document [:nodes id])
+                                  [:elem :charge :isotope :radical :hydrogen-count :valence :mass-difference :label :abbreviation])) ids)
+       (vec (sort (for [[_ bond] (:bonds document) :when (some index (:nodes bond))]
+                    [(vec (sort (map index (:nodes bond)))) (:order bond 1)])))])))
+
+(defn current-aromatic [document]
+  (filterv (fn [{:keys [atoms signature systems]}]
+             (and (seq atoms) (seq signature) (seq systems) (= signature (aromatic-signature document atoms))
+                  (every? (fn [{:keys [boundary seams bonds]}]
+                            (and (>= (count boundary) 3) (set? seams) (every? (:nodes document) boundary)
+                                 (seq bonds) (every? (:bonds document) bonds))) systems)))
+           (:aromatic document)))
+
+(defn retain-aromatic [document]
+  (if-let [active (not-empty (current-aromatic document))]
+    (assoc document :aromatic active) (dissoc document :aromatic)))
+
 (defn retain-warnings [document]
   (let [items (all-items document)]
     (cond-> document
@@ -114,7 +134,7 @@
           (dissoc :source :mol-source)
           (cond-> (or (:cdx-source document) (seq (:cdx-imports document)))
             (assoc-in [:cdx-source :partial?] true))
-          retain-groups retain-warnings))))
+          retain-groups retain-warnings retain-aromatic))))
 
 (defn delete-selection [document selection]
   (let [ids (into #{} (keep (fn [[k id]] (when (= k :nodes) id))) selection)
@@ -125,7 +145,7 @@
                                           (or (some ids (:nodes b))
                                               (contains? selection [:bonds id]))) %)))
         (update :objects #(apply dissoc % (map second (:objects selected))))
-        retain-groups retain-warnings)))
+        retain-groups retain-warnings retain-aromatic)))
 
 (defn translation? [f]
   (let [origin (f [0 0])]
@@ -268,11 +288,20 @@
         node-id #(ids [:nodes %])
         result (reduce (fn [doc [kind id _]]
                          (assoc-in doc [kind (ids [kind id])] (copied-entity fragment kind id ids offset))) document entities)
+        aromatic (mapv (fn [entry]
+                         (-> entry (update :atoms #(mapv node-id %))
+                             (update :systems (fn [systems]
+                                                (mapv (fn [system]
+                                                        (-> system (update :boundary #(mapv node-id %))
+                                                            (update :seams #(into #{} (map node-id) %))
+                                                            (update :bonds #(into #{} (map (fn [id] (ids [:bonds id]))) %)))) systems)))))
+                       (current-aromatic fragment))
         records (or (:records fragment) [{:name (:name fragment) :properties (:properties fragment)
                                            :mol-chiral (:mol-chiral fragment 0)
                                            :nodes (set (keys (:nodes fragment)))}])]
     [(-> result
          (cond-> (empty? (all-items document)) (assoc :style (:style fragment)))
+         (cond-> (seq aromatic) (update :aromatic (fnil into []) aromatic))
          (cond-> (or (:cdx-source fragment) (seq (:cdx-imports fragment)))
            (update :cdx-imports (fnil conj []) {:document fragment :ids ids :offset offset}))
          (cond-> (empty? (:nodes document)) (assoc :mol-chiral (:mol-chiral fragment 0)))

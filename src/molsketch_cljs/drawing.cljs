@@ -1,6 +1,8 @@
 (ns molsketch-cljs.drawing
   (:require [clojure.string :as str]
+            [molsketch-cljs.aromatic :as aromatic]
             [molsketch-cljs.arrows :as arrows]
+            [molsketch-cljs.curves :as curves]
             [molsketch-cljs.groups :as groups]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.typography :as typography]
@@ -166,8 +168,10 @@
                       (min (* 0.45 length) (reduce max 0 distances)))))]
       [(inset a b offset) (inset b a (- offset))])))
 
+(defn bond-draw-order [bond] (or (::draw-order bond) (:order bond 1)))
+
 (defn stroke-display [bond index]
-  (let [display (:display bond :solid) order (:order bond 1)]
+  (let [display (:display bond :solid) order (bond-draw-order bond)]
     (cond (and (= 3 order) (= :bold display)) :solid
           (and (> order 1) (< order 3) (pos? index)) (or (:display2 bond) (if (= :dash display) :dash :solid))
           :else display)))
@@ -180,7 +184,7 @@
     (max 0 (+ base (if (#{2 1.5} (:order bond)) (/ (apply - widths) 2) 0)))))
 
 (defn centred-double? [document bond]
-  (and (= 2 (:order bond)) (zero? (double-side document bond))))
+  (and (= 2 (bond-draw-order bond)) (zero? (double-side document bond))))
 
 (defn axial-joins [document end opposite]
   (when-not (seq (atom-runs document end))
@@ -292,7 +296,7 @@
   (let [b (get-in document [:bonds id]) [a z] (m/ends b)
         pa (get-in document [:nodes a :pos]) pz (get-in document [:nodes z :pos])
         s (style document b) color (:color s) width (:line-width s)
-        order (:order b 1) display (:display b :solid)
+        order (bond-draw-order b) display (:display b :solid)
         stereo? (#{:wedge :wedge-end :hash :hash-end} display)
         ;; A single label can take more than half of a compact stereobond.
         ;; Leave room at both ends if two labels share the bond.
@@ -320,7 +324,7 @@
                                                           (* (if (odd? i) 1 -1) width))))})])
        :else
        (let [spacing (bond-separation document b)
-             side (double-side document b)
+             side (if (> order 1) (double-side document b) 0)
              centred? (and (= order 2) (zero? side) (= display :solid))
              start-joins (when centred? (axial-joins document a z))
              end-joins (when centred? (axial-joins document z a))
@@ -366,11 +370,40 @@
                                         (positions item))) items)))]
       (map second (shapes-for (groups/roots groups (keys positions)))))))
 
+(defn delocalized-shape [document {:keys [boundary seams bonds fused?]}]
+  (let [points (mapv #(get-in document [:nodes % :pos]) boundary)
+        boxes (keep (fn [id] (let [{:keys [runs box]} (label-layout document id)] (when (seq runs) box))) boundary)
+        styles (map #(style document (get-in document [:bonds %])) (sort bonds))
+        widths (map :line-width styles)
+        width (apply max widths)
+        colors (set (map :color styles))
+        s (style document {})
+        edge-length (/ (reduce + (map #(apply v/distance %) (aromatic/paired points))) (count points))
+        inset (max (* 2 width) (or (:bond-spacing-abs s)
+                                   (* (:bond-spacing s) edge-length)))
+        gap (+ (:margin s) (/ width 2))
+        attrs {:stroke (if (= 1 (count colors)) (first colors) (:color s)) :stroke-width width
+               :fill "none" :stroke-linecap "round" :data-delocalized (first boundary)}]
+    (if fused?
+      (let [joints (keep-indexed #(when (seams %2) %1) boundary)]
+        (when-let [paths (aromatic/contour points (set joints) inset gap boxes)]
+          [:g (select-keys attrs [:data-delocalized])
+           (map-indexed (fn [i path]
+                          (with-meta [:path (assoc (dissoc attrs :data-delocalized) :d (curves/data path))] {:key i})) paths)]))
+      (when-let [{[x y] :center radius :radius} (aromatic/circle points inset gap boxes)]
+        [:circle (assoc attrs :cx x :cy y :r radius)]))))
+
 (defn structure [document]
-  (let [shapes (concat
+  (let [aromatic (keep (fn [system]
+                         (when-let [shape (delocalized-shape document system)] [(:bonds system) shape]))
+                       (mapcat :systems (m/current-aromatic document)))
+        document (reduce #(assoc-in %1 [:bonds %2 ::draw-order] 1) document (mapcat first aromatic))
+        shapes (concat
                 (for [id (sort (keys (:nodes document))) :let [join (outside-bond-join document id)] :when join]
                   [[:nodes id] (with-meta join {:key (str "j" id)})])
                 (for [id (sort (keys (:bonds document)))] [[:bonds id] (with-meta (bond document id) {:key (str "b" id)})])
+                (for [[bonds shape] aromatic :let [id (apply min bonds)]]
+                  [[:bonds id] (with-meta shape {:key (str "aromatic" id)})])
                 (for [id (sort (keys (:nodes document))) :let [label (atom-label document id)] :when label]
                   [[:nodes id] (with-meta label {:key (str "n" id)})])
                 (for [id (sort (keys (:objects document))) :let [shape (object document id)] :when shape]

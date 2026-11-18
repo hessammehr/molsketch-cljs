@@ -2,6 +2,7 @@
   (:require [clojure.string :as str]
             [clojure.set :as set]
             [molsketch-cljs.abbreviations :as abbreviations]
+            [molsketch-cljs.aromatic :as aromatic]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.util :as v]
@@ -118,6 +119,42 @@
 (defn validate-molecule [document]
   (with-molecule (molfile/write (require-chemical-graph document))
     (fn [^js molecule] {:smiles (.get_smiles molecule) :atoms (.get_num_atoms molecule) :bonds (.get_num_bonds molecule)})))
+
+(defn aromatic-component [document ids]
+  (let [part (m/selected-document document (into #{} (map #(vector :nodes %)) ids))
+        graph (require-chemical-graph part)
+        atoms (vec (sort (keys (:nodes graph))))
+        bonds (vec (sort (keys (:bonds graph))))
+        bond-ids (into {} (map (fn [[id bond]] [(:nodes bond) id])) (:bonds graph))]
+    (with-molecule (molfile/write graph)
+      (fn [^js molecule]
+        (let [data (js->clj (js/JSON.parse (.get_json molecule)) :keywordize-keys true)
+              perception (some #(when (= "rdkitRepresentation" (:name %)) %) (get-in data [:molecules 0 :extensions]))
+              systems (aromatic/systems (mapv #(mapv atoms %) (:atomRings perception))
+                                        (set (map atoms (:aromaticAtoms perception)))
+                                        (set (map bonds (:aromaticBonds perception))) bond-ids)
+              visible (filterv #(and (every? ids (:boundary %)) (every? (:bonds part) (:bonds %))) systems)
+              ids (vec (sort ids))]
+          (when (seq visible) {:atoms ids :signature (m/aromatic-signature document ids) :systems visible}))))))
+
+(defn aromatic-depiction [document selection mode]
+  (let [selected (m/selection-nodes document selection)
+        targets (filterv #(or (empty? selection) (some selected %)) (m/components document))
+        touched (into #{} cat targets)
+        [prior untouched] ((juxt filter remove) #(some touched (:atoms %)) (m/current-aromatic document))
+        mode (if (= mode :toggle) (if (seq prior) :bonds :circle) mode)]
+    (-> (if (= mode :circle)
+          (js/Promise.all (into-array (for [ids targets]
+                                       (-> (js/Promise.resolve nil) (.then #(aromatic-component document ids))
+                                           (.catch (constantly :unverified))))))
+          (js/Promise.resolve #js []))
+        (.then (fn [values]
+                 (let [results (array-seq values)
+                       verified (filter map? results)
+                       entries (vec (concat untouched verified))]
+                   {:document (cond-> (dissoc document :aromatic) (seq entries) (assoc :aromatic entries))
+                    :mode mode :systems (reduce + (map #(count (:systems %)) (if (= mode :circle) verified prior)))
+                    :unverified (count (filter #{:unverified} results))}))))))
 
 (defn clean-up [document]
   (when (some :abbreviation (vals (:nodes document)))

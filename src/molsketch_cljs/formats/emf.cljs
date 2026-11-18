@@ -9,7 +9,7 @@
 
 (def record-types
   {:header 1 :bezier-to 5 :eof 14 :background-mode 18 :fill-mode 19
-   :text-align 22 :text-color 24 :move-to 27 :select-object 37 :brush 39 :delete-object 40
+   :text-align 22 :text-color 24 :move-to 27 :select-object 37 :brush 39 :delete-object 40 :ellipse 42
    :line-to 54 :miter-limit 58 :begin-path 59 :end-path 60 :close-figure 61 :fill-path 62
    :stroke-and-fill-path 63 :stroke-path 64 :font 82 :text 84 :pen 95})
 
@@ -129,6 +129,10 @@
         :tspan (text-records frame attrs (first children))
         :line (let [{:keys [x1 y1 x2 y2]} attrs]
                 (artwork-path frame attrs (polyline-records (:project frame) [[x1 y1] [x2 y2]] false)))
+        :circle (let [{:keys [cx cy r]} attrs project (:project frame)]
+                  [(pen-record attrs) (select-object 1) (select-object null-brush)
+                   (record :ellipse (concat (project [(- cx r) (- cy r)]) (project [(+ cx r) (+ cy r)])))
+                   (select-object null-pen) (record :delete-object [1])])
         (:polygon :polyline)
         (let [points (partition 2 (map js/parseFloat (str/split (:points attrs) #"[,\s]+")))]
           (artwork-path frame attrs (polyline-records (:project frame) points (= tag :polygon))))

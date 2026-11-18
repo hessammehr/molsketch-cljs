@@ -477,6 +477,8 @@
 
 (defn bond-warnings [document]
   (cond-> []
+    (seq (m/current-aromatic document))
+    (conj "CDX/CDXML retain the original chemical bonds. Use SVG or EMF to retain the circular depiction.")
     (some #(and (= 2 (:order %)) (= :dash (:display2 %))) (vals (:bonds document)))
     (conj "ChemDraw 18 saves a double bond with a dashed secondary stroke as bond order 1.5 in the tested import. Verify the intended bond type after transfer.")
     (some #(some? (get-in % [:style :bond-spacing-abs])) (cons document (vals (:bonds document))))

@@ -42,6 +42,8 @@
                                      :id id :ends (m/ends bond))) (sort-by key (:bonds document)))
    :objects (mapv (fn [[id object]] (assoc (dissoc object :cdx-path) :id id)) (sort-by key (:objects document)))
    :groups (mapv (fn [[id members]] {:id id :members (vec (sort members))}) (sort-by key (:groups document)))
+   :aromatic (mapv (fn [{:keys [boundary fused?]}] {:boundary boundary :fused? fused?})
+                   (mapcat :systems (m/current-aromatic document)))
    :warnings (mapv :message (:warnings document))})
 
 (defn require! [condition message]
@@ -143,6 +145,7 @@
    "arrow" [:id :from :to :control :control2 :bend :arrow-type :style]
    "translate" [:items :delta] "rotate" [:items :center :angle] "scale" [:items :center :factor]
    "group" [:id :items] "ungroup" [:items]
+   "aromatic" [:mode :items]
    "duplicate" [:items :offset] "reflect" [:items :axis] "align" [:items :mode] "distribute" [:items :axis]
    "style" [:items :scope :properties] "delete" [:items] "insert" [:text :filename :offset] "clean" [:items]})
 
@@ -249,6 +252,11 @@
                 (-> context (assoc :document document :selection selection) (bind-id id :groups group-id)))
       "ungroup" (let [[document selection] (m/ungroup-items document (targets context command))]
                   (assoc context :document document :selection selection))
+      "aromatic" (let [mode (choice (:mode command) #{:circle :bonds} "aromatic depiction")]
+                   (-> (chemistry/aromatic-depiction document (items context (:items command)) mode)
+                       (.then (fn [{:keys [document systems unverified]}]
+                                (require! (or (pos? systems) (zero? unverified)) "No aromatic systems could be verified in the selected structures")
+                                (assoc context :document document)))))
       "reflect" (update context :document arrange/reflect (targets context command) (choice (:axis command) #{:x :y} "reflection axis"))
       "align" (update context :document arrange/align (targets context command) (choice (:mode command) #{:left :center :right :top :middle :bottom} "alignment"))
       "distribute" (update context :document arrange/distribute (targets context command) (choice (:axis command) #{:x :y} "distribution axis"))

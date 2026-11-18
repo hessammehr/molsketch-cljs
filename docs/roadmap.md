@@ -121,7 +121,8 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [x] Measure the two principal accent colours from the native render of the reference. Show a proposal using actual molsketch strokes, wedges and labels on white.
 - [ ] Obtain user approval for the proposed palette, then apply it to drawing and transfer workflows.
 - [ ] Create an editable showcase document and matching SVG. Use a type specimen’s care with composition and typography to present representative molecules, reaction artwork and drawing details. Verify chemical identity and rendering.
-- [ ] Add a circular delocalisation display alongside alternating aromatic bonds. Refine ring outlines, circle weight, placement and clearance at the reference scale. Retain chemical identity and verify isolated and fused rings, export, and expected renders.
+- [x] Add circular delocalisation for isolated rings and rounded contours for fused systems, with reference-scale stroke widths and label clearance. Verify chemical identity, editable SVG, EMF and expected renders.
+- [ ] Characterise ChemDraw's native delocalised depiction in CDX/CDXML and verify editable transfer. Current exports retain the underlying chemical bond lines.
 
 ## Completion evidence still required
 

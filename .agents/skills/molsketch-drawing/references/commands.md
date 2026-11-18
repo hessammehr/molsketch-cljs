@@ -46,6 +46,7 @@ New documents follow the supplied reference's style (14.3984pt bonds and 10pt He
 | `style` | `properties`, optional `items`; `scope:"document"` changes document defaults instead |
 | `delete` | optional `items`; deleting atoms also removes incident bonds |
 | `clean` | optional `items`; RDKit geometry cleanup retains atom ids and checks chemical identity |
+| `aromatic` | `mode` set to `"circle"` or `"bonds"`, optional `items`; changes how the selected connected molecules are drawn |
 
 `insert` accepts SMILES, MOL/SDF, CDXML, native EDN, and molsketch SVG chemical text through the same importer as paste/drop. Its offset translates the imported coordinates; it is not a target center. Binary CDX is a CLI `--input` or browser Open/drop file, not inline JSON text. Inserted source styles and opaque format data are retained by the existing document importer.
 
@@ -68,5 +69,7 @@ The arrow types are `normal`, `both`, `equilibrium`, `fishhook`, `wavy`, and `no
 Reflection keeps text readable, swaps outward label alignment, and reverses wedge/hash depth so absolute stereochemistry is retained. Select complete connected structures for reflection. Alignment/distribution treat each connected selected fragment as a unit, and each caption/arrow as another unit; they do not flatten molecular bond geometry. Duplication uses the same source-preserving insertion path as normal copy/paste, retaining chemical subgraphs and format metadata.
 
 Style properties: `bond-length`, `line-width`, `bold-width`, `bond-spacing` (fraction of each bond's actual length), `bond-spacing-abs` (points, taking precedence over relative spacing), `margin`, `hash-spacing`, `font`, `font-size`, `color` (`#RRGGBB`). Dimensions must be positive except a zero margin is allowed. Null clears an absolute-spacing override. Selected-node/caption styling updates imported runs as well as their entity styles. Document styling changes defaults; imported per-object/per-run overrides still apply. Absolute-spacing fields survive native ChemDraw's saved data, but its tested CDXML import renders different gaps; the exporter warns. Prefer relative spacing for that workflow until resolved, and use SVG to retain exact artwork. Inspect the actual render when changing fonts or sizes.
+
+Use `aromatic` with `mode` set to `"circle"` to show delocalised rings within the selected connected molecules. SVG and EMF retain the artwork. CDX and CDXML export the underlying bond lines and report the display difference. SMILES retains the molecular identity.
 
 Inspection includes full visible entities, bounds, styles, selection, source conversion warnings, and revision. It intentionally omits large opaque source trees; those remain in the editable document. The CLI result also includes `exports` with warnings for each output. Keep a native drawing or SVG alongside chemical-only exports when the drawing contains captions or arrows.

@@ -143,6 +143,20 @@
                    (message! "The drawing changed during cleanup. Run cleanup again to use the current drawing."))))
         (.catch #(message! (str "Could not clean up structure: " (.-message %)))))))
 
+(defn depict-aromatic! [mode]
+  (let [base (current) selection (:selection @app-state)]
+    (-> (chemistry/aromatic-depiction base selection mode)
+        (.then (fn [{:keys [document mode systems unverified]}]
+                 (if (and (= base (current)) (= selection (:selection @app-state)))
+                   (do (when (not= base document) (swap! app-state editor/commit document))
+                       (message! (str (cond
+                                        (zero? systems) "No aromatic depiction changed"
+                                        (= mode :circle) "Delocalised depiction enabled"
+                                        :else "Bond-line depiction restored")
+                                      (when (pos? unverified) (str " · " unverified " structures could not be verified")))))
+                   (message! "The drawing or selection changed. Apply aromatic depiction again."))))
+        (.catch #(message! (str "Could not change aromatic depiction: " (.-message %)))))))
+
 (defn save! [format]
   (let [document (if (= format :native) (current) (exported))]
     (-> (js/Promise.resolve document)
@@ -220,6 +234,7 @@
             (= lower "t") (do (swap! app-state assoc :tool :text) true)
             (= lower "f") (do (fit!) true)
             (= lower "l") (do (clean!) true)
+            (= lower "m") (do (depict-aromatic! :toggle) true)
             (= key "[") (do (rotate! 15) true)
             (= key "]") (do (rotate! -15) true)
             (= lower "x") (do (swap! app-state editor/arrange-selection :reflect :x) true)
@@ -383,6 +398,11 @@
       [:button {:on-click #(swap! app-state editor/redo) :disabled (empty? (get-in state [:history :future]))} "Redo"]
       [:button {:on-click fit!} "Fit"]
       [:button {:on-click clean! :title "Clean up geometry (L)"} "Clean"]
+      [:select {:aria-label "Aromatic depiction" :value ""
+                :on-change #(depict-aromatic! (keyword (.-value (.-target %))))}
+       [:option {:value "" :disabled true} "Aromatic…"]
+       [:option {:value "circle"} "Delocalised rings"]
+       [:option {:value "bonds"} "Bond lines"]]
       [:button {:on-click #(swap! app-state assoc :structure-input {:value "" :position (insert-position)})
                 :title "Insert SMILES or chemical text (⌘/Ctrl-K)"} "Insert…"]
       [:button {:on-click #(agent-panel/open! app-state) :title "Drawing commands (⌘/Ctrl-Shift-K)"} "Commands…"]

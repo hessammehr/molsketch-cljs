@@ -34,6 +34,7 @@ The production build is a static site in resources/public. No server, installed 
 - Hover an atom and press **C, N, O, S, P** to change its element, or **0** to sprout a bond.
 - **Enter** or **Atom…** edits the hovered/selected atom, or places a new atom at the pointer. Enter **Cl**, **NH2**, **15NH3+**, **D**, or a display label. The panel previews charge, isotope, radical, hydrogen count/display, carbon labels, and label position; **Enter** applies one undoable edit and **Escape** cancels.
 - Enter **Boc**, **Ph**, **Bn**, **Me**, **Et**, **iPr**, **tBu**, **OMe**, **OEt**, **CO2H**, **CO2Me**, or **TMS** as a label to draw the corresponding one-ended group. Select the label and press **E** or **Expand** to show its atoms and bonds. New bonds between condensed labels and neighbouring atom labels get extra length where needed for legibility.
+- **M** or **Aromatic…** switches the selected molecules between bond lines and delocalised rings. With no selection it applies to the drawing. Isolated rings use circles, and fused rings use rounded contours with gaps at their junctions. Crowded rings retain their bond lines.
 - **+ / −** adjusts selected or hovered atom charges; **.** cycles radical types. Imported label styling is retained when editing these properties.
 - Hover a bond and press **1–3** for its order, **W** for a wedge, or **H** for a hashed wedge.
 - **A / Q / T**: reaction arrow, circular mechanism arrow, or caption. **Shift-A** chooses equilibrium, **Shift-Q** a fishhook, and **Alt-A** a headless wavy line. The arrow-style menu also offers resonance and no-reaction marks.
@@ -55,6 +56,8 @@ In VectorCraft, use **Copy SVG** and paste for an editable group. In Inkscape fo
 In draw.io Desktop, use **Copy SVG**, then paste into the diagram. If draw.io disables Paste in a fresh window, use **Insert → Image**, paste in the URL field, and click **Apply**. You can also use **Insert → Image → Open** with the saved SVG. In Word for Mac, use **Insert → Pictures → Picture from File** with the saved SVG. Both apps store embedded, scalable graphics.
 
 In WordCraft, choose **EMF** in the export menu, then **Save EMF** and **Insert → Pictures**. EMF stores vector strokes, fills and text. Keep the molsketch drawing or CDXML for chemical editing.
+
+Delocalised ring artwork is retained in molsketch, SVG and EMF. CDX and CDXML export the underlying bond lines and report the display difference. SMILES retains the molecular identity.
 
 Groups persist in molsketch and editable SVG. CDX and CDXML encode groups that fit on a single ChemDraw page and contain complete source fragments.
 
