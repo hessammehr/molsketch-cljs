@@ -48,9 +48,9 @@
         preview (e/pointer-move held [164 81] {})
         joined (e/pointer-up preview [164 81] {})
         result (e/document joined)
-        untouched (e/pointer-move preview [164 81] {:align true})]
+        untouched (e/refresh-modifiers preview {:align true})]
     (is (= to (get-in preview [:gesture :join-preview :target])))
-    (is (= "Release to join atoms" (e/join-status preview)))
+    (is (= "Release to join atoms · Alt for free placement" (e/join-status preview)))
     (is (= 11 (count (:nodes (e/document untouched)))))
     (is (= 10 (count (:nodes result))))
     (is (= 11 (count (:bonds result))))
@@ -77,6 +77,60 @@
     (is (= "The atoms have different chemical properties" (e/join-status preview) (:message released)))
     (is (= base (e/document released)))
     (is (empty? (get-in released [:history :past])))))
+
+(deftest live-modifiers-switch-between-joining-aligning-and-free-placement
+  (let [base (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [25 1]}})
+        aim [24 1]
+        drag (-> (e/create base) (e/pointer-down [0 0] {}) (e/pointer-move aim {}))
+        free (e/refresh-modifiers drag {:alt true})
+        aligned (e/refresh-modifiers drag {:align true})
+        constrained (e/refresh-modifiers drag {:shift true})
+        placed (e/pointer-up free aim {:alt true})
+        join-restored (e/refresh-modifiers free {})
+        horizontal (-> (assoc-in base [:nodes 2 :pos] [25 0]) e/create
+                       (e/pointer-down [0 0] {}) (e/pointer-move aim {:shift true}))]
+    (is (= 2 (get-in drag [:gesture :join-preview :target]) (get-in horizontal [:gesture :join-preview :target])))
+    (is (= (e/document drag) (e/document join-restored)))
+    (is (= [24 1] (get-in (e/document free) [:nodes 1 :pos])))
+    (is (= [25 1] (get-in (e/document aligned) [:nodes 1 :pos])))
+    (is (= [24 0] (get-in (e/document constrained) [:nodes 1 :pos])))
+    (is (= [0 1] (mapv :axis (get-in aligned [:gesture :guides]))))
+    (is (every? #(nil? (get-in % [:gesture :join-preview])) [free aligned constrained]))
+    (is (every? #(empty? (get-in % [:history :past])) [drag free aligned constrained join-restored]))
+    (is (= 2 (count (:nodes (e/document placed)))))
+    (is (= 1 (count (get-in placed [:history :past]))))
+    (is (= base (e/document (e/undo placed))))))
+
+(deftest straight-and-curved-arrows-constrain-the-actual-endpoint
+  (doseq [tool [:arrow :curve]]
+    (let [base (assoc m/blank :nodes {1 {:pos [5 5]}})
+          aim [70 36]
+          initial (assoc (e/create base) :tool tool)
+          armed (e/pointer-down initial [20 20] {})
+          drag (e/pointer-move armed aim {})
+          preview (e/refresh-modifiers drag {:shift true})
+          finished (e/pointer-up preview aim {:shift true})]
+      (is (= aim (get-in (e/document drag) [:objects 2 :to])))
+      (is (= base (e/document (e/refresh-modifiers armed {:shift true}))))
+      (is (= [70 20] (get-in (e/document preview) [:objects 2 :to])))
+      (is (= (e/document preview) (e/document finished)))
+      (is (= (:nodes base) (:nodes (e/document finished))))
+      (is (= (e/document drag) (e/document (e/refresh-modifiers preview {}))))
+      (is (= (= tool :curve) (boolean (get-in (e/document finished) [:objects 2 :arc]))))
+      (is (= base (e/document (e/cancel preview)) (e/document (e/undo finished)))))))
+
+(deftest arrow-handles-move-from-their-original-position
+  (let [base (assoc m/blank :nodes {1 {:pos [5 5]}}
+                    :objects {2 {:kind :arrow :from [20 20] :to [80 30] :arrow-type :normal}})
+        initial (assoc (e/create base) :selection #{[:objects 2]})
+        aim [94 39]
+        drag (-> initial (e/pointer-down [79 31] {}) (e/pointer-move aim {}))
+        preview (e/refresh-modifiers drag {:shift true})
+        placed (e/pointer-up preview aim {:shift true})]
+    (is (= [95 38] (get-in (e/document drag) [:objects 2 :to])))
+    (is (= [95 30] (get-in (e/document placed) [:objects 2 :to])))
+    (is (= (:nodes base) (:nodes (e/document placed))))
+    (is (= base (e/document (e/cancel preview)) (e/document (e/undo placed))))))
 
 (deftest deleted-items-leave-the-selection
   (let [state (assoc (e/create ethanol) :selection #{[:nodes 2]} :hover [:bonds 4])
@@ -165,8 +219,8 @@
         target (get-in ethanol [:nodes 1 :pos])
         active (e/arm-import (e/create ethanol) template [75 33])
         free (e/pointer-move active target {})
-        snap (e/pointer-move active target {:shift true})
-        bypass (e/pointer-move snap target {:shift true :alt true})
+        snap (e/refresh-modifiers free {:shift true})
+        bypass (e/refresh-modifiers snap {:shift true :alt true})
         attached (e/place-template snap target)
         click (-> active (e/pointer-down target {:shift true}) (e/pointer-up target {:shift true}))
         collection (-> template (assoc-in [:objects 90] {:kind :text :text "Ring" :pos [0 22]}))

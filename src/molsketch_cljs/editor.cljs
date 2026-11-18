@@ -289,7 +289,7 @@
     (first (for [[kind id] (:selection state) :when (= kind :objects)
                  :let [object (get-in (document state) [:objects id])] :when (= :arrow (:kind object))
                  {:keys [key] p :point} (arrows/handles object)
-                 :when (< (v/distance p point) (/ 7 (get-in state [:view :zoom])))] [id key]))))
+                 :when (< (v/distance p point) (/ 7 (get-in state [:view :zoom])))] [id key p]))))
 
 (declare pointer-move)
 
@@ -344,14 +344,16 @@
   (let [[dx dy :as delta] (v/displacement start end)]
     (if (:shift modifiers) (if (> (abs dx) (abs dy)) [dx 0] [0 dy]) delta)))
 
-(defn preview-join [document selection anchor delta zoom previous]
+(defn preview-join [document selection anchor delta zoom fixed-axis previous]
   (when (and anchor (> (* zoom (v/len delta)) 3))
     (let [moving (m/selection-nodes document selection)
           proposed (v/translate (get-in document [:nodes anchor :pos]) delta)
           target (->> (:nodes document)
                       (keep (fn [[id {:keys [pos]}]]
-                              (let [distance (v/distance proposed pos)]
-                                (when (and (not (moving id)) (<= (* distance zoom) 8)) [distance id]))))
+                              (let [distance (v/distance proposed pos)
+                                    on-axis? (or (nil? fixed-axis)
+                                                 (<= (abs (- (nth proposed fixed-axis) (nth pos fixed-axis))) 1e-8))]
+                                (when (and (not (moving id)) on-axis? (<= (* distance zoom) 8)) [distance id]))))
                       sort first second)]
       (when target
         (if (= target (:target previous)) previous
@@ -361,18 +363,20 @@
             (catch :default error {:target target :error (.-message error)})))))))
 
 (defn preview-translation [state {:keys [working selection alignment join-anchor join-preview]} delta modifiers]
-  (let [axes (if (:shift modifiers) [(if (zero? (first delta)) 1 0)] [0 1])
+  (let [fixed-axis (when (:shift modifiers) (if (zero? (first delta)) 0 1))
+        axes (if (some? fixed-axis) [(- 1 fixed-axis)] [0 1])
         zoom (get-in state [:view :zoom])
         snap (when (and (:align modifiers) (not= [0 0] delta))
                (arrange/alignment-snap @alignment delta axes (/ 7 zoom)))
         offset (:delta snap delta)
-        join (when-not (:align modifiers) (preview-join working selection join-anchor delta zoom join-preview))]
+        join (when-not (or (:align modifiers) (:alt modifiers))
+               (preview-join working selection join-anchor delta zoom fixed-axis join-preview))]
     (update state :gesture assoc :guides (:guides snap) :join-preview join :selection-preview (:selection join)
             :preview (or (:document join) (m/transform-selection working selection #(v/translate % offset))))))
 
 (defn join-status [state]
   (when-let [{:keys [error]} (get-in state [:gesture :join-preview])]
-    (or error "Release to join atoms")))
+    (or error "Release to join atoms · Alt for free placement")))
 
 (defn snapped-end [document start point free?]
   (let [delta (v/displacement start point)
@@ -495,26 +499,28 @@
                  (-> state (assoc-in [:gesture :points] points)
                      (assoc-in [:gesture :selection-preview] (into selection (m/expand-selection base (selection/lasso base points))))))
         :box (assoc-in state [:gesture :selection-preview] (into selection (m/expand-selection base (selection/rectangle base start point))))
-        :arrow-handle (let [[id key] (:handle gesture)]
-                        (assoc-in state [:gesture :preview] (update-in base [:objects id] arrows/set-handle key point)))
+        :arrow-handle (let [[id key grip] (:handle gesture)]
+                        (assoc-in state [:gesture :preview]
+                                  (update-in base [:objects id] arrows/set-handle key (v/translate grip delta))))
         :bond (preview-construction state #(hash-map :document (bond-preview gesture point modifiers)))
         :chain (preview-construction state #(chain-preview gesture point modifiers))
         :ring (preview-construction state #(construction/ring base (ring-options state gesture point modifiers)))
         :bridge (drag-bridge state gesture point modifiers)
         :template (preview-construction state #(template-drag state gesture point modifiers))
         :arrow (let [id (m/next-id base)
+                     end (if (:shift modifiers) (v/translate start delta) point)
                      curved? (= :curve (:tool state))
                      type (:arrow-style state :normal)
-                     object (merge {:kind :arrow :from start :to point :arrow-type type}
+                     object (merge {:kind :arrow :from start :to end :arrow-type type}
                                    (case type
                                      :equilibrium {:head :half-left :tail :half-left}
                                      :fishhook {:head :half-left}
                                      :wavy {:head :none :line-type :wavy}
                                      :no-go {:head :full :no-go :cross} {}))
-                     bend (v/translate (curves/interpolate start point 0.5)
+                     bend (v/translate (curves/interpolate start end 0.5)
                                        (v/scale (arrows/normal delta) 0.2))
                      object (cond-> object curved?
-                              (assoc :arc (arrows/arc-through start bend point)))]
+                              (assoc :arc (arrows/arc-through start bend end)))]
                  (assoc-in state [:gesture :preview] (assoc-in base [:objects id] object)))
         :pan (let [delta (if-let [start (get-in gesture [:modifiers :client])]
                            (v/scale (v/displacement start (:client modifiers)) (/ 1 (:zoom view))) delta)]
@@ -524,6 +530,18 @@
       :template (hover-template state point modifiers)
       :bridge (preview-bridge state point modifiers)
       (assoc state :hover (target state point) :cursor point))))
+
+(defn refresh-modifiers [state modifiers]
+  (let [{:keys [mode start last]} (:gesture state)]
+    (cond
+      (and (#{:move :duplicate :transform :bond :chain :ring :template :bridge :arrow :arrow-handle} mode)
+           (or (not= start last) (#{:ring :template :bridge} mode)))
+      (pointer-move state last modifiers)
+      mode state
+      (and (= :template (:tool state)) (:template-point state))
+      (hover-template state (:template-point state) modifiers)
+      (= :bridge (:tool state)) (refresh-bridge state modifiers)
+      :else state)))
 
 (defn finish-bridge-drag [state point modifiers]
   (let [{:keys [bridge-start bridge-result]} (:gesture state)]

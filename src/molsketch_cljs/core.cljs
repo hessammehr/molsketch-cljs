@@ -67,10 +67,12 @@
 (defn point [event]
   (events/svg-point @svg-element event))
 
+(defn drawing-modifiers [event]
+  {:shift (.-shiftKey event) :alt (.-altKey event) :align (or (.-metaKey event) (.-ctrlKey event))})
+
 (defn modifiers [event]
-  {:shift (.-shiftKey event) :alt (.-altKey event) :client [(.-clientX event) (.-clientY event)]
-   :align (or (.-metaKey event) (.-ctrlKey event))
-   :pan (or (= 1 (.-button event)) (:space @app-state))})
+  (assoc (drawing-modifiers event) :client [(.-clientX event) (.-clientY event)]
+         :pan (or (= 1 (.-button event)) (:space @app-state))))
 
 (defn load-file! [file]
   (when file
@@ -231,14 +233,8 @@
     (swap! app-state editor/commit (arrange/rotate (current) (:selection @app-state) angle nil))))
 
 (defn update-gesture-modifiers! [event]
-  (when (#{"Alt" "Shift"} (.-key event))
-    (let [{:keys [gesture template-point] :as state} @app-state
-          modifiers {:alt (.-altKey event) :shift (.-shiftKey event)}]
-      (cond
-        (#{:transform :bridge} (:mode gesture)) (swap! app-state editor/pointer-move (:last gesture) modifiers)
-        (and (= :bridge (:tool state)) (not gesture)) (swap! app-state editor/refresh-bridge modifiers)
-        (and (editor/import-placement? state) template-point (not gesture))
-        (swap! app-state editor/hover-template template-point modifiers)))))
+  (when (#{"Alt" "Shift" "Meta" "Control"} (.-key event))
+    (swap! app-state editor/refresh-modifiers (drawing-modifiers event))))
 
 (defn begin-reaction! []
   (swap! app-state editor/begin-reaction)
