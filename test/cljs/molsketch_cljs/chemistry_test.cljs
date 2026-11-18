@@ -2,12 +2,14 @@
   (:require [cljs.test :refer-macros [deftest is async]]
             [clojure.string :as str]
             [molsketch-cljs.chemistry :as chemistry]
+            [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.molfile :as molfile]
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.formats.native :as native]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.util :as v]
-            [molsketch-cljs.model-test :refer [ethanol]]))
+            [molsketch-cljs.model-test :refer [ethanol]]
+            ["fs" :as fs]))
 
 (defn approx? [a b] (< (abs (- a b)) 0.002))
 
@@ -107,6 +109,82 @@
                    (chemistry/write-smiles tidy)))
           (.then (fn [smiles] (is (= @expected smiles)) (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest cleanup-keeps-complete-molecules-in-place
+  (async done
+    (-> (chemistry/read-smiles "F/C=C\\F")
+        (.then (fn [alkene]
+                 (let [left (-> ethanol
+                                (assoc-in [:nodes 2 :pos] [14 -19])
+                                (assoc-in [:nodes 3 :label-alignment] :right)
+                                (assoc-in [:style :bond-length] 19)
+                                (assoc-in [:bonds 4 :display] :bold)
+                                (assoc-in [:bonds 5 :display] :dash))
+                       right (assoc-in alkene [:nodes 1 :pos] [-22 14])
+                       [document _ ids] (m/append-document m/blank left [65 70])
+                       left-ids (mapv #(ids [:nodes %]) [1 2 3])
+                       [document _ ids] (m/append-document document right [230 70])
+                       right-ids (mapv #(ids [:nodes %]) [1 2 3 4])
+                       arrow (m/next-id document)
+                       caption (inc arrow)
+                       document (assoc document :objects {arrow {:kind :arrow :from [125 66] :to [176 66]}
+                                                         caption {:kind :text :text "Starting material" :pos [65 100]}})
+                       [document _ group] (m/group-items document #{[:nodes (first left-ids)] [:objects caption]})
+                       positions (fn [doc ids] (mapv #(get-in doc [:nodes % :pos]) ids))
+                       center (fn [doc ids] (chemistry/centroid (positions doc ids)))]
+                   (is (thrown-with-msg? js/Error #"molecular structure"
+                                         (chemistry/clean-up document #{[:objects arrow]})))
+                   (-> (js/Promise.all #js [(chemistry/clean-up document #{[:nodes (second left-ids)]})
+                                            (chemistry/clean-up document #{[:groups group]})
+                                            (chemistry/clean-up document)
+                                            (chemistry/write-smiles document)])
+                       (.then (fn [[part grouped all identity]]
+                                (is (= part grouped))
+                                (is (= (positions document right-ids) (positions part right-ids)))
+                                (is (not= (positions document left-ids) (positions part left-ids)))
+                                (is (not= (positions document right-ids) (positions all right-ids)))
+                                (is (= (select-keys document [:objects :groups :bonds])
+                                       (select-keys all [:objects :groups :bonds])))
+                                (is (= :right (get-in all [:nodes (peek left-ids) :label-alignment])))
+                                (doseq [ids [left-ids right-ids]]
+                                  (is (< (v/distance (center document ids) (center all ids)) 1e-8)))
+                                (doseq [[a b] (partition 2 1 (positions all left-ids))]
+                                  (is (approx? (v/distance a b) 19)))
+                                (-> (chemistry/write-smiles all)
+                                    (.then #(is (= identity %))))))))))
+        (.then (fn [_] (done)))
+        (.catch (fn [error] (is false (str error)) (done))))))
+
+(deftest cleanup-reports-unverified-molecules
+  (async done
+    (let [distorted (assoc-in ethanol [:nodes 2 :pos] [10 -24])
+          placeholder (assoc-in ethanol [:nodes 3 :label] "R1")
+          [document items] (m/append-document distorted placeholder [100 60])
+          unchecked (m/selected-document document items)]
+      (-> (chemistry/cleanup-result document #{})
+          (.then (fn [{:keys [document cleaned skipped]}]
+                   (is (= 1 cleaned (count skipped)))
+                   (is (str/includes? (:error (first skipped)) "R1"))
+                   (is (not= (get-in distorted [:nodes 2 :pos]) (get-in document [:nodes 2 :pos])))
+                   (is (= (:nodes unchecked) (select-keys (:nodes document) (keys (:nodes unchecked)))))
+                   (chemistry/clean-up document)))
+          (.then (fn [_] (is false "Atomic cleanup must report the unsupported component") (done)))
+          (.catch (fn [error] (is (str/includes? (.-message error) "R1")) (done)))))))
+
+(deftest cleanup-on-the-private-reference-keeps-reaction-artwork
+  (when-let [path (.-MOLSKETCH_REFERENCE_CDXML js/process.env)]
+    (async done
+      (let [document (cdxml/read (fs/readFileSync path "utf8"))]
+        (-> (chemistry/cleanup-result document #{})
+            (.then (fn [{after :document :keys [cleaned skipped]}]
+                     (println "Reference cleanup:" cleaned "molecules edited," (count skipped) "skipped")
+                     (is (pos? cleaned))
+                     (is (seq skipped))
+                     (is (= (select-keys document [:objects :groups :schemes :warnings])
+                            (select-keys after [:objects :groups :schemes :warnings])))
+                     (is (= (set (keys (:nodes document))) (set (keys (:nodes after)))))
+                     (done)))
+            (.catch (fn [error] (is false (str error)) (done))))))))
 
 (deftest generated-caffeine-has-upright-ring-sides
   (async done

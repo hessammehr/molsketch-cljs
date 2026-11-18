@@ -22,6 +22,8 @@ The linker sheet pairs condensed and expanded carbamates with different connecti
 
 The linked-reaction sheet captures a two-step oxidation with a shared intermediate, linked captions and atom maps. The neutralisation sheet adds two plus signs, four participants and manual atom maps. Format tests check the scheme links, copy/removal behaviour, native group references after ungrouping, and all six schemes and nine steps in a local reference copy.
 
+The cleanup sheet shows the same esterification before and after cleaning one atom in each participant. It checks the positions of both molecules, the retained linked arrows and conditions, and the identity of both stereocentres.
+
 The fused-template sheet checks an upright three-ring framework and a fused pair of chairs. The accompanying source tests cover single connection tables for native imports, retained bond styles and stereochemistry when a template needs reflection.
 
 The transform sheet uses native hydroxyl labels to compare a source molecule, a half-turn and a larger copy. It checks outward labels, fixed type sizes and retained chemistry.

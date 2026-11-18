@@ -359,10 +359,9 @@
                               (let [fragment (if (:match-style command) (templates/match-import-style document fragment) fragment)
                                     [document selection] (m/append-document document fragment (point (:offset command [0 0])))]
                                 (placed context document selection command))))))
-      "clean" (let [selection (targets context command) selected (m/selected-document document selection)]
-                (-> (chemistry/clean-up selected)
-                    (.then (fn [tidy] (update context :document #(-> % (update :nodes merge (:nodes tidy))
-                                                                    (update :bonds merge (:bonds tidy))))))))
+      "clean" (let [selection (if (contains? command :items) (targets context command) (:selection context))]
+                (-> (chemistry/clean-up document selection)
+                    (.then #(assoc context :document %))))
       (throw (ex-info (str "Unknown operation: " op) {})))))
 
 (defn apply-plan [document selection plan]

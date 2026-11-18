@@ -29,7 +29,7 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [x] Create, rename and expand custom one-ended labels from selected drawings. Verify keyboard preview, cancellation, undo, stereochemistry under reflection, the SMILES clipboard and editable CDX/CDXML and SVG readback in molsketch.
 - [x] Condense and expand custom linkers with multiple single attachment bonds. Ordered CDX/CDXML fields retain each connection through molsketch readback, including asymmetric and stereochemical linkers. Editable SVG retains vacant attachment positions for reuse.
 - [ ] Verify generated custom abbreviations and multi-ended groups in a native ChemDraw re-save. Extend other stereo annotations and rich-label controls.
-- [x] Local RDKit geometry cleanup with atom-id and stereochemical identity checks.
+- [x] Local geometry cleanup of complete molecules from atom, bond or group selections. Keep each molecule in its place in a scheme, preserve authored styles and condensed groups, and verify chemical identity and stereochemistry before committing the edit.
 - [x] Align nearly vertical opposite sides of generated six-membered rings through a rigid component rotation. Verify caffeine through SMILES generation and Clean, and retain six reviewed render updates.
 - [x] Add one- to six-atom bridges to existing ring systems or connected fragments. Preview the clear side automatically, flip the route, and use carbon or heteroatoms. Verify browser drag placement, chemical round trips and four rendered cage examples.
 - [ ] Broaden template coverage and verify authored bridges through a native ChemDraw re-save.

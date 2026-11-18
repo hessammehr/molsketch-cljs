@@ -64,9 +64,30 @@
     (is (= (get-in original [:nodes 2 :pos]) amine))
     (is (<= 5.4 (v/distance from to) 5.5))
     (is (< (abs (- (v/angle (v/displacement amine pos)) -30)) 0.01))
-    (is (= result (editor/space-abbreviation result 3)))
-    (is (= reimported (editor/space-abbreviation reimported 3)))
+    (is (= result (drawing/space-abbreviation result 3)))
+    (is (= reimported (drawing/space-abbreviation reimported 3)))
     (is (= original (editor/document (editor/undo (editor/apply-atom-edit edit)))))))
+
+(deftest cleanup-keeps-boc-condensed-and-maintains-label-clearance
+  (async done
+    (let [before (assoc-in (collapsed "Boc") [:nodes 1 :pos] [0 22])
+          native (cdxml/read (cdxml/write before))
+          verify (fn [before after]
+                   (let [boc (get-in after [:nodes 3 :pos])
+                         nitrogen (get-in after [:nodes 2 :pos])
+                         a (drawing/clip-label after 2 boc)
+                         b (drawing/clip-label after 3 nitrogen)]
+                     (is (not= (:nodes before) (:nodes after)))
+                     (is (= (get-in before [:nodes 3 :abbreviation]) (get-in after [:nodes 3 :abbreviation])))
+                     (is (= "Boc" (get-in after [:nodes 3 :label])))
+                     (is (>= (v/distance a b) 5.4))
+                     (chemistry/write-smiles after)))]
+      (-> (js/Promise.all (into-array
+                           (for [input [before native]]
+                             (-> (chemistry/clean-up input #{[:nodes 2]})
+                                 (.then #(verify input %))))))
+          (.then (fn [[before after]] (is (= "CNC(=O)OC(C)(C)C" before after)) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
 
 (deftest abbreviated-and-explicit-chemistry-agree-through-real-codecs
   (async done
@@ -216,6 +237,24 @@
                  (is (= ["CCN[C@@H](O)C(=O)OC"] (distinct (array-seq (aget identities 0)))))
                  (is (= "CCN[C@@H](O)C(=O)O" (aget identities 1) (aget identities 2)))
                  (done)))
+        (.catch (fn [error] (is false (str error)) (done))))))
+
+(deftest cleanup-preserves-ordered-linker-attachments
+  (async done
+    (-> (chemistry/read-smiles "COC(=O)[C@H](O)NCC")
+        (.then (fn [original]
+                 (let [items (set (map #(vector :nodes %) (range 2 8)))
+                       [linker id] (editor/condense-selection original items "Link" nil)
+                       link (get-in linker [:nodes id :abbreviation])
+                       before (update-in linker [:nodes 9 :pos] v/translate [7 -14])]
+                   (-> (chemistry/clean-up before #{[:nodes 9]})
+                       (.then (fn [after]
+                                (is (not= (:nodes before) (:nodes after)))
+                                (is (= link (get-in after [:nodes id :abbreviation])))
+                                (is (= (:bonds before) (:bonds after)))
+                                (js/Promise.all #js [(chemistry/write-smiles original)
+                                                     (chemistry/write-smiles (cdxml/read (cdxml/write after)))])))))))
+        (.then (fn [[before after]] (is (= before after)) (done)))
         (.catch (fn [error] (is false (str error)) (done))))))
 
 (deftest three-attachments-can-share-an-internal-atom

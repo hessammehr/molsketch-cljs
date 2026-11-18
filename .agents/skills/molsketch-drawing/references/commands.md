@@ -51,7 +51,7 @@ New documents follow the supplied reference's style (14.3984pt bonds and 10pt He
 | `distribute` | `axis:x|y`, optional `items`; at least three fragments/objects, equal visible gaps with fixed outer items |
 | `style` | `properties`, optional `items`; `scope:"document"` changes document defaults instead |
 | `delete` | optional `items`; deleting atoms also removes incident bonds |
-| `clean` | optional `items`; RDKit geometry cleanup retains atom ids and checks chemical identity |
+| `clean` | optional `items`. Cleans complete molecules touched by the selection, or all molecules when nothing is selected. Keeps their centres, labels and atom IDs. A plan fails atomically if any target's chemistry cannot be verified. |
 | `aromatic` | `mode` set to `"circle"` or `"bonds"`, optional `items`; changes how the selected connected molecules are drawn |
 
 `insert` accepts SMILES, MOL/SDF, CDXML, native EDN, and molsketch SVG chemical text through the same importer as paste/drop. Its offset translates the imported coordinates; it is not a target center. Binary CDX is a CLI `--input` or browser Open/drop file, not inline JSON text. Inserted source styles and opaque format data are retained by the existing document importer. Alias arrays are ordered by source ID, which follows atom and bond order for SMILES and MOL. Supply one entry per inserted atom or bond, using null for entries without an alias.

@@ -341,26 +341,8 @@
     (if free? point
         (v/translate start [(* length (js/Math.cos angle)) (* length (js/Math.sin angle))]))))
 
-(defn space-abbreviation [document id]
-  (let [{:keys [pos abbreviation cdx-path replace-source-atom?]} (get-in document [:nodes id])
-        [other & others] (m/neighbours document id)]
-    (if (and abbreviation (not (:ports abbreviation)) (or (not cdx-path) replace-source-atom?) other (not others)
-             (= 1 (m/bond-order document id)) (seq (drawing/atom-runs document other)))
-      (let [from (get-in document [:nodes other :pos])
-            axis (v/displacement from pos)
-            distance (v/len axis)]
-        (if (< distance 1e-8) document
-          (let [a (v/distance from (drawing/clip-label document other pos js/Infinity))
-                b (v/distance pos (drawing/clip-label document id from js/Infinity))
-                visible (* 0.38 (get-in document [:style :bond-length]))
-                required (max (+ a b visible) (/ (max a b) 0.45))]
-            (if (> required (+ distance 1e-8))
-              (update-in document [:nodes id] m/transform-node #(v/translate % (v/normalize axis (- required distance))))
-              document))))
-      document)))
-
 (defn space-around-atom [document id]
-  (reduce space-abbreviation document (cons id (sort (m/neighbours document id)))))
+  (reduce drawing/space-abbreviation document (cons id (sort (m/neighbours document id)))))
 
 (defn bond-preview [gesture point modifiers]
   (let [{:keys [base target start]} gesture
@@ -587,7 +569,7 @@
                                     bid)))
                               (abbreviations/external-bonds result id))]
           (throw (ex-info "Shorten the label or make room for its attachment bonds" {:bond bond}))))
-      [(space-abbreviation result id) id])))
+      [(drawing/space-abbreviation result id) id])))
 
 (defn preview-condensation [state label]
   (let [{:keys [base selection]} (:condense-edit state)

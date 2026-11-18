@@ -4,6 +4,7 @@
             [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.aromatic :as aromatic]
             [molsketch-cljs.atoms :as atoms]
+            [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.util :as v]
             [molsketch-cljs.formats.molfile :as molfile]))
@@ -153,32 +154,127 @@
                     :mode mode :systems (reduce + (map #(count (:systems %)) (if (= mode :circle) verified prior)))
                     :unverified (count (filter #{:unverified} results))}))))))
 
-(defn clean-up [document]
-  (when (some :abbreviation (vals (:nodes document)))
-    (throw (ex-info "Expand abbreviations before cleaning their geometry" {})))
-  (with-molecule (molfile/write (require-chemical-graph document))
-    (fn [^js molecule]
-      (let [arranged (generated-document molecule (get-in document [:style :bond-length]))
-            old-ids (vec (sort (keys (:nodes document))))
-            id-map (into {} (map-indexed (fn [i id] [(inc i) id]) old-ids))
-            old-center (v/scale (reduce v/translate [0 0] (map :pos (vals (:nodes document)))) (/ 1 (count old-ids)))
-            new-center (v/scale (reduce v/translate [0 0] (map :pos (vals (:nodes arranged)))) (/ 1 (count old-ids)))
-            delta (v/displacement new-center old-center)
-            stereo (into {} (for [[_ b] (:bonds arranged)] [(set (map id-map (:nodes b))) b]))]
-        (when-not (= (count old-ids) (count (:nodes arranged)))
-          (throw (ex-info "Cleanup would change the number of atoms" {})))
-        (-> document
-            (update :nodes
-                    (fn [nodes]
-                      (reduce (fn [nodes [id node]]
-                                (update nodes (id-map id)
-                                        #(-> % (assoc :pos (v/translate (:pos node) delta))
-                                             (dissoc :label-pos :label-box :label-anchor :label-reverse? :label-alignment)))) nodes (:nodes arranged))))
-            (update :bonds
-                    (fn [bonds]
-                      (into {} (for [[id b] bonds :let [new (get stereo (set (:nodes b)))]]
-                                 [id (if new (assoc b :display (:display new) :ends (mapv id-map (m/ends new))
-                                                   :mol-stereo (:mol-stereo new)) b)])))))))))
+(defn centroid [points]
+  (v/scale (reduce v/translate [0 0] points) (/ 1 (count points))))
+
+(defn fitted-angle [from to]
+  ;; Fit a proper rotation in the y-down drawing coordinates.
+  (v/angle
+   (reduce v/translate [0 0]
+           (map (fn [[x y :as a] [u w :as b]]
+                  [(v/inner-product a b) (- (* x w) (* y u))]) from to))))
+
+(defn cleanup-bond-length [document]
+  (let [lengths (sort (map #(:bond-length (drawing/style document %)) (vals (:bonds document))))]
+    (nth lengths (quot (count lengths) 2))))
+
+(defn place-cleaned-component [document generated ids]
+  (let [old #(get-in document [:nodes % :pos])
+        center (centroid (mapv old ids))
+        new-center (centroid (mapv generated ids))
+        angle (fitted-angle (map #(v/displacement new-center (generated %)) ids)
+                            (map #(v/displacement center (old %)) ids))
+        ;; Use the closest orientation on the drawing's 30-degree grid.
+        snapped (* 30 (js/Math.round (/ angle 30)))
+        position #(v/translate center (v/rotate-degrees (v/displacement new-center (generated %)) snapped))
+        placed (reduce (fn [doc id]
+                         (let [{:keys [abbreviation-axis pos]} (get-in doc [:nodes id])
+                               target (position id)
+                               turn (if abbreviation-axis
+                                      (let [neighbours (sort (m/neighbours document id))]
+                                        (fitted-angle (map #(v/displacement pos (old %)) neighbours)
+                                                      (map #(v/displacement target (position %)) neighbours)))
+                                      0)
+                               pose #(v/translate target (v/rotate-degrees (v/displacement pos %) turn))]
+                           (if (and (< (v/distance pos target) 1e-4) (< (abs turn) 1e-4))
+                             doc
+                             (update-in doc [:nodes id] m/transform-node pose)))) document ids)
+        labelled (drawing/reflow-imported-labels document placed ids)
+        spaced (reduce drawing/space-abbreviation labelled ids)
+        delta (v/displacement (centroid (mapv #(get-in spaced [:nodes % :pos]) ids)) center)]
+    (if (< (v/len delta) 1e-4) spaced
+        (m/transform-selection spaced #{} #(v/translate % delta)))))
+
+(defn cleanup-stereobond [bond {:keys [ends mol-stereo]}]
+  (cond
+    (= :wavy (:display bond)) bond
+    (#{1 6} mol-stereo)
+    (let [forward? (= (first ends) (first (m/ends bond)))
+          display (if (= 1 mol-stereo) (if forward? :wedge :wedge-end) (if forward? :hash :hash-end))]
+      (assoc bond :display display :mol-stereo mol-stereo))
+    (or (#{:wedge :wedge-end :hash :hash-end} (:display bond)) (#{1 6} (:mol-stereo bond)))
+    (assoc bond :display :solid :mol-stereo 0)
+    :else bond))
+
+(defn verified-cleanup [geometry identity graph stereo]
+  (-> (write-smiles geometry)
+      (.then (fn [smiles]
+               (if (= identity smiles)
+                 geometry
+                 ;; Keep the original endpoints and line styles unless a wedge needs to change.
+                 (let [rewedged (update geometry :bonds
+                                         (fn [bonds]
+                                           (into {} (map (fn [[id bond]]
+                                                           [id (cleanup-stereobond bond (stereo (get-in graph [:bonds id :nodes])))]))
+                                                 bonds)))]
+                   (-> (write-smiles rewedged)
+                       (.then (fn [verified]
+                                (when-not (= identity verified)
+                                  (throw (ex-info "Cleanup would change molecular identity or stereochemistry" {})))
+                                rewedged)))))))))
+
+(defn cleaned-component [document]
+  (let [graph (require-chemical-graph document)
+        ids (vec (sort (keys (:nodes document))))
+        index (vec (cons nil (sort (keys (:nodes graph)))))]
+    (-> (with-molecule (molfile/write graph)
+          (fn [^js molecule]
+            (let [identity (smiles-of molecule)
+                  arranged (generated-document molecule (cleanup-bond-length document))
+                  positions (into {} (map (fn [[id node]] [(get index id) (:pos node)])) (:nodes arranged))
+                  bonds (into {} (map (fn [bond]
+                                        [(set (map #(get index %) (:nodes bond)))
+                                         (assoc bond :ends (mapv #(get index %) (m/ends bond)))])) (vals (:bonds arranged)))]
+              (when-not (and (= (set (rest index)) (set (keys positions)))
+                             (= (set (map :nodes (vals (:bonds graph)))) (set (keys bonds))))
+                (throw (ex-info "Cleanup could not match the original atoms and bonds" {})))
+              {:identity identity :geometry (place-cleaned-component document positions ids) :stereo bonds})))
+        (.then (fn [{:keys [identity geometry stereo]}]
+                 (verified-cleanup geometry identity graph stereo))))))
+
+(defn cleanup-result
+  "Clean complete molecules independently and report any whose chemistry could not be checked."
+  [document selection]
+  (let [selected (m/selection-nodes document (m/expand-selection document selection))
+        targets (filter #(or (empty? selection) (some selected %)) (m/components document))]
+    (when-not (seq targets) (throw (ex-info "Select or draw a molecular structure first" {})))
+    (-> (js/Promise.all
+         (into-array
+          (for [ids targets :when (> (count ids) 1)
+                :let [part (m/selected-document document (m/molecular-items document ids))]]
+            (-> (js/Promise.resolve nil)
+                (.then #(cleaned-component part))
+                (.then #(when (not= part %) {:part %}))
+                (.catch (fn [error] {:error (.-message error) :atoms (vec (sort ids))}))))))
+        (.then (fn [results]
+                 (reduce (fn [result {:keys [part error] :as entry}]
+                           (cond
+                             error (update result :skipped conj entry)
+                             part (-> result (update :cleaned inc)
+                                      (update :document (fn [doc] (-> doc (update :nodes merge (:nodes part))
+                                                                        (update :bonds merge (:bonds part))))))
+                             :else result))
+                         {:document document :cleaned 0 :skipped []} (array-seq results)))))))
+
+(defn clean-up
+  "Apply cleanup atomically. Use cleanup-result to report separately on unchecked components."
+  ([document] (clean-up document #{}))
+  ([document selection]
+   (-> (cleanup-result document selection)
+       (.then (fn [{:keys [document skipped]}]
+                (when-let [{:keys [error] :as details} (first skipped)]
+                  (throw (ex-info error details)))
+                document)))))
 
 (defn combine-records [documents]
   (if (= 1 (count documents))

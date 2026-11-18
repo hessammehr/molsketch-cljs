@@ -144,16 +144,21 @@
   (receive-import! (transfer/read-text value) position preview? "Could not insert structure: "))
 
 (defn clean! []
-  (let [base (current) selected (exported)]
+  (let [base (current) selection (:selection @app-state)]
     (message! "Cleaning up structure…")
-    (-> (js/Promise.resolve selected)
-        (.then chemistry/clean-up)
-        (.then (fn [tidy]
-                 (if (= base (current))
-                   (do (swap! app-state editor/commit (-> base (update :nodes merge (:nodes tidy))
-                                                          (update :bonds merge (:bonds tidy))))
-                       (message! "Structure cleaned up"))
-                   (message! "The drawing changed during cleanup. Run cleanup again to use the current drawing."))))
+    (-> (js/Promise.resolve nil)
+        (.then #(chemistry/cleanup-result base selection))
+        (.then (fn [{:keys [document cleaned skipped]}]
+                 (if (and (= base (current)) (= selection (:selection @app-state)))
+                   (let [skipped-note (when (seq skipped)
+                                        (str " · Skipped " (count skipped) ": " (:error (first skipped))))]
+                     (when (pos? cleaned) (swap! app-state editor/commit document))
+                     (message! (str (cond
+                                      (pos? cleaned) (str "Cleaned " cleaned (if (= cleaned 1) " molecule" " molecules"))
+                                      (seq skipped) "No geometry changed"
+                                      :else "Molecular geometry is already clean")
+                                    skipped-note)))
+                   (message! "The drawing or selection changed during cleanup. Run cleanup again."))))
         (.catch #(message! (str "Could not clean up structure: " (.-message %)))))))
 
 (defn depict-aromatic! [mode]

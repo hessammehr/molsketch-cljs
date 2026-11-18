@@ -74,6 +74,13 @@
       (> x (* 0.1 (count vectors))) :right
       :else :left)))
 
+(defn reflow-imported-labels [before after ids]
+  (reduce (fn [document id]
+            (if (and (#{:start :end} (get-in before [:nodes id :label-anchor]))
+                     (not= (automatic-label-alignment before id) (automatic-label-alignment after id)))
+              (update-in document [:nodes id] dissoc :label-pos :label-box :label-anchor :label-reverse? :label-alignment)
+              document)) after ids))
+
 (defn label-layout [document id]
   (let [node (get-in document [:nodes id])
         centered? (and (seq (get-in node [:abbreviation :ports])) (nil? (:label-pos node)))
@@ -127,6 +134,24 @@
        (let [clearance (typography/label-clearance style {:text-anchor anchor} runs pos p
                                                   (js/Math.atan2 dy dx) (:margin style))]
          (v/translate p (v/scale [dx dy] (min limit (/ clearance length)))))))))
+
+(defn space-abbreviation [document id]
+  (let [{:keys [pos abbreviation cdx-path replace-source-atom?]} (get-in document [:nodes id])
+        [other & others] (m/neighbours document id)]
+    (if (and abbreviation (not (:ports abbreviation)) (or (not cdx-path) replace-source-atom?) other (not others)
+             (= 1 (m/bond-order document id)) (seq (atom-runs document other)))
+      (let [from (get-in document [:nodes other :pos])
+            axis (v/displacement from pos)
+            distance (v/len axis)]
+        (if (< distance 1e-8) document
+          (let [a (v/distance from (clip-label document other pos js/Infinity))
+                b (v/distance pos (clip-label document id from js/Infinity))
+                visible (* 0.38 (:bond-length (style document {})))
+                required (max (+ a b visible) (/ (max a b) 0.45))]
+            (if (> required (+ distance 1e-8))
+              (update-in document [:nodes id] m/transform-node #(v/translate % (v/normalize axis (- required distance))))
+              document))))
+      document)))
 
 (defn line [a b attrs]
   (let [[x1 y1] a [x2 y2] b]

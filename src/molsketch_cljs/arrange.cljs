@@ -50,13 +50,7 @@
           f #(v/transform-with-origin (fn [p] (v/rotate-degrees p angle)) % origin)
           rotated (transform-artwork document selection f)
           ids (m/selection-nodes document (if (seq selection) selection (m/all-items document)))]
-      (reduce (fn [result id]
-                (let [node (get-in document [:nodes id])]
-                  (if (and (#{:start :end} (:label-anchor node))
-                           (not= (drawing/automatic-label-alignment document id)
-                                 (drawing/automatic-label-alignment rotated id)))
-                    (update-in result [:nodes id] dissoc :label-anchor :label-reverse? :label-alignment)
-                    result))) rotated ids))))
+      (drawing/reflow-imported-labels document rotated ids))))
 
 (defn scale [document selection factor origin]
   (if (= 1 factor) document
