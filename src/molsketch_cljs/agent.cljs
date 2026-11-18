@@ -79,6 +79,8 @@
     (case key
       :font (require! (and (string? value) (not (str/blank? value))) "Font must be a name")
       :color (require! (and (string? value) (re-matches #"#[0-9a-fA-F]{6}" value)) "Colour must be #RRGGBB")
+      :bond-spacing (require! (and (m/relative-spacing? value) (pos? value))
+                              "Relative bond spacing must be greater than zero and at most 32.767")
       :bond-spacing-abs (require! (or (nil? value) (and (finite-number value "Absolute bond spacing") (pos? value)))
                                  "Absolute bond spacing must be positive or null")
       (require! (and (finite-number value (name key)) (if (= key :margin) (>= value 0) (> value 0)))

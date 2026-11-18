@@ -31,9 +31,17 @@
              [tag (if (= key :bond-spacing) (cdx/bytes (* 1000 value) 2) (cdx/coordinate value))])))
 
 (defn patch-geometry-style [object before after]
-  (let [properties (geometry-style-properties after)]
+  (let [old-spacing (get-in object [:properties 0x804])
+        ;; ChemDraw can save a negative relative field alongside an absolute gap.
+        clear-marker? (and (:bond-spacing-abs before) (nil? (:bond-spacing-abs after))
+                           old-spacing (neg? (cdx/integer old-spacing true)))
+        after (if (and clear-marker? (not (m/relative-spacing? (:bond-spacing after))))
+                (if (= 0x8000 (:tag object)) (assoc after :bond-spacing (:bond-spacing m/reference-style))
+                  (dissoc after :bond-spacing))
+                after)
+        properties (geometry-style-properties after)]
     (reduce (fn [object [key tag]]
-              (if (= (get before key) (get after key)) object
+              (if (and (= (get before key) (get after key)) (not (and clear-marker? (= key :bond-spacing)))) object
                 (update object :properties #(if-let [value (get properties tag)] (assoc % tag value) (dissoc % tag)))))
             object geometry-styles)))
 
@@ -44,6 +52,9 @@
   (if-let [data (prop object tag)] (cdx/read-coordinate data) default))
 (defn signed-prop [object tag default]
   (if-let [data (prop object tag)] (cdx/integer data true) default))
+(defn relative-bond-spacing [object]
+  (when-let [raw (signed-prop object 0x804 nil)]
+    (when-not (neg? raw) {:bond-spacing (/ raw 1000)})))
 (defn point3-prop [object tag]
   (when-let [data (prop object tag)]
     [(cdx/read-coordinate (subvec data 0 4)) (cdx/read-coordinate (subvec data 4 8))]))
@@ -132,7 +143,7 @@
     (merge m/reference-style
            (into {} (for [[k tag] coordinate-styles
                           :when (prop tree tag)] [k (coord-prop tree tag 0)]))
-           {:bond-spacing (/ (number-prop tree 0x804 180) 1000)}
+           (relative-bond-spacing tree)
            (when label {:font (get-in fonts [(cdx/integer (subvec label 0 2) false) :name] "Helvetica")
                         :font-size (/ (cdx/integer (subvec label 4 6) false) 20)
                         :color (get colors (cdx/integer (subvec label 6 8) false) "#000000")}))))
@@ -157,7 +168,7 @@
 (defn object-style [object colors]
   (not-empty
    (merge (into {} (for [[key tag] coordinate-styles :when (prop object tag)] [key (coord-prop object tag 0)]))
-          (when (prop object 0x804) {:bond-spacing (/ (number-prop object 0x804 180) 1000)})
+          (relative-bond-spacing object)
           (when (prop object 0x301) {:color (get colors (number-prop object 0x301 0) "#000000")}))))
 
 (defn bond-end-ids [object]
@@ -910,6 +921,13 @@
        tree))
    tree (m/components document)))
 
+(defn copied-bond-baseline [document bond source]
+  (let [fields [:bond-spacing :bond-spacing-abs]
+        spacing #(select-keys (drawing/style document %) fields)]
+    (if (= (spacing bond) (spacing source)) bond
+      ;; A copied bond can no longer inherit its original document's gap.
+      (update bond :style #(merge (apply dissoc % fields) (select-keys (:style source) fields))))))
+
 (defn imported-sources
   "Materialize retained fragment sources into one ID/resource namespace. The
   model keeps immutable copy records; the codec owns all format-specific work."
@@ -962,7 +980,9 @@
           paths (read tree)
           baseline (reduce (fn [baseline kind]
                              (reduce-kv (fn [baseline id entity]
-                                          (assoc-in baseline [kind id] (assoc entity :cdx-path (get-in paths [kind id :cdx-path]))))
+                                          (let [source (get-in paths [kind id])
+                                                entity (if (= :bonds kind) (copied-bond-baseline document entity source) entity)]
+                                            (assoc-in baseline [kind id] (assoc entity :cdx-path (:cdx-path source)))))
                                         baseline (kind additions)))
                            (or (get-in document [:cdx-source :baseline]) m/blank) [:nodes :bonds :objects])
           baseline (cond-> baseline

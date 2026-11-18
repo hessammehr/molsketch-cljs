@@ -125,6 +125,56 @@
       (is (= 4.5 (drawing/bond-separation restored (get-in restored [:bonds 6])))))
     (is (= "bond" (get-in (find-element (parsed (cdxml/write edited)) "b" 6) [:attrs "Extra"])))))
 
+(deftest per-bond-spacing-takes-precedence-over-document-spacing
+  (let [text (-> source
+                 (str/replace "BondLength='30'" "BondLength='30' BondSpacing='12' BondSpacingAbs='5.5'")
+                 (str/replace "Extra='bond'" "Extra='bond' Order='2' BondSpacing='8'"))
+        document (cdxml/read text)
+        absolute (assoc-in document [:bonds 6 :style :bond-spacing-abs] 1.5)
+        inherited (update-in document [:bonds 6 :style] dissoc :bond-spacing)
+        [pasted _ ids] (m/append-document m/blank document [100 100])
+        separation #(drawing/bond-separation %1 (get-in %1 [:bonds %2]))]
+    (doseq [reopened [document (cdxml/read (cdxml/write document))
+                      (-> document chemdraw/write cdx/write cdx/read chemdraw/read)]]
+      (is (= 2.4 (separation reopened 6))))
+    (is (= 1.5 (separation absolute 6)))
+    (is (= 5.5 (separation inherited 6)))
+    (is (= 2.4 (separation pasted (ids [:bonds 6]))))))
+
+(deftest copied-bonds-retain-spacing-across-document-defaults
+  (let [control (str/replace source "Extra='bond'" "Extra='bond' Order='2'")
+        relative (cdxml/read (str/replace control "BondLength='30'" "BondLength='30' BondSpacing='8'"))
+        absolute (cdxml/read (str/replace control "BondLength='30'" "BondLength='30' BondSpacingAbs='5.5'"))]
+    (doseq [[target fragment host-gap copied-gap] [[absolute relative 5.5 2.4] [relative absolute 2.4 5.5]]
+            :let [[merged _ ids] (m/append-document target fragment [100 100])
+                  copied (ids [:bonds 6])]
+            reopened [merged (cdxml/read (cdxml/write merged))
+                      (-> merged chemdraw/write cdx/write cdx/read chemdraw/read)]]
+      (is (= host-gap (drawing/bond-separation reopened (get-in reopened [:bonds 6]))))
+      (is (= copied-gap (drawing/bond-separation reopened (get-in reopened [:bonds copied])))))))
+
+(deftest clearing-native-absolute-spacing-clears-its-signed-marker
+  (let [text (fs/readFileSync "test/fixtures/native/absolute-spacing.cdxml" "utf8")
+        document (cdxml/read text)
+        signed (-> text (str/replace "6535.4" "-18.2") (str/replace "6546.2" "-7.4") cdxml/read)
+        old-drawing (-> document (assoc-in [:style :bond-spacing] 65.354)
+                        (assoc-in [:bonds 101 :style :bond-spacing] 65.462))
+        separation #(drawing/bond-separation % (get-in % [:bonds 101]))]
+    (is (= text (cdxml/write document)))
+    (is (= (:style document) (:style signed)))
+    (is (= 0.18 (get-in document [:style :bond-spacing])))
+    (is (nil? (get-in document [:bonds 101 :style :bond-spacing])))
+    (is (= 2.25 (separation document) (separation signed) (separation old-drawing)))
+    (doseq [original [document old-drawing]
+            :let [cleared (-> original
+                              (update :style dissoc :bond-spacing-abs)
+                              (update-in [:bonds 101 :style] dissoc :bond-spacing-abs))
+                  xml (cdxml/write cleared)]
+            restored [cleared (cdxml/read xml) (-> cleared chemdraw/write cdx/write cdx/read chemdraw/read)]]
+      (is (< (abs (- 10.8 (separation restored))) 1e-9))
+      (is (not (str/includes? xml "BondSpacingAbs=")))
+      (is (not-any? #(str/includes? xml %) ["6535.4" "6546.2"])))))
+
 (deftest native-browser-bond-style-edits
   (let [input (cdxml/read (fs/readFileSync "test/fixtures/transfer/bond-style-edits-input.cdxml" "utf8"))
         native (cdxml/read (fs/readFileSync "test/fixtures/native/absolute-spacing.cdxml" "utf8"))]

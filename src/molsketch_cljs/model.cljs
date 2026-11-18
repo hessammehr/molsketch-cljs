@@ -12,6 +12,17 @@
 ;; New artwork follows the supplied reference, independently of native presets.
 (def default-style reference-style)
 
+(defn relative-spacing? [value]
+  ;; The native field stores tenths of a percent in a signed 16-bit integer.
+  (and (number? value) (<= 0 value 32.767)))
+
+(defn inherit-style [defaults overrides]
+  (let [overrides (into {} (remove (comp nil? val)) overrides)
+        relative? (relative-spacing? (:bond-spacing overrides))
+        overrides (cond-> overrides (not relative?) (dissoc :bond-spacing))]
+    (cond-> (merge defaults overrides)
+      (and relative? (not (:bond-spacing-abs overrides))) (dissoc :bond-spacing-abs))))
+
 (def drawing-colours
   [["Carbon" "#181919"] ["Vermilion" "#E54438"] ["Leaf" "#21773F"] ["Cobalt" "#355CAB"]
    ["Teal" "#3B7E88"] ["Gold" "#A86B00"] ["Plum" "#784F86"] ["Slate" "#536876"]])
@@ -492,8 +503,9 @@
 (defn copied-entity [fragment kind id ids offset]
   (if (= kind :groups)
     (into #{} (map (fn [[kind _ :as item]] [kind (ids item)])) (get-in fragment [kind id]))
-    (let [entity (-> (get-in fragment [kind id]) (dissoc :cdx-path)
-                     (assoc :style (merge (:style fragment) (get-in fragment [kind id :style]))))
+    (let [defaults (inherit-style reference-style (:style fragment))
+          entity (-> (get-in fragment [kind id]) (dissoc :cdx-path)
+                     (update :style #(inherit-style defaults %)))
           translate #(v/translate % offset)]
       (case kind
         :nodes (transform-node entity translate)

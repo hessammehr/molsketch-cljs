@@ -123,7 +123,9 @@
       :bool [(if (boolean-value value) 1 0)]
       :implied (if (boolean-value value) [] (when (= tag 0x708) [0]))
       (:coordinate :angle) (coordinate value)
-      :spacing (cdx/bytes (integer (js/Math.round (* 10 (number value))) 2 false) 2)
+      :spacing (let [scaled (js/Math.round (* 10 (number value)))]
+                 ;; Native CDXML sometimes prints the signed field as unsigned.
+                 (cdx/bytes (integer scaled 2 (neg? scaled)) 2))
       :decidegrees (cdx/bytes (integer (js/Math.round (* 10 (number value))) 2 true) 2)
       :point (let [[x y] (tuple value 2 name)] (vec (concat (coordinate y) (coordinate x))))
       :point3 (vec (mapcat coordinate (tuple value 3 name)))

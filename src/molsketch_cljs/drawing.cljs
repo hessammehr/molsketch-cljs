@@ -10,7 +10,7 @@
             [molsketch-cljs.util :as v]))
 
 (defn style [document entity]
-  (merge m/reference-style (:style document) (into {} (remove (comp nil? val) (:style entity)))))
+  (m/inherit-style (m/inherit-style m/reference-style (:style document)) (:style entity)))
 
 (defn formula-runs [text]
   (mapv (fn [part] {:text part :face (if (re-matches #"[0-9]+" part) 32 0)})
