@@ -8,7 +8,7 @@ The delocalisation sheet captures benzene and pyrrole, three fused aromatic syst
 
 The drawing-colours sheet exercises the eight palette colours at reference-scale stroke widths, including stereochemical wedges, atom labels, captions and reaction arrows. It captures the joined axial aldehyde stroke and its shorter interior partner. The optional native-reference check compares endpoints from 30 aldehyde strokes.
 
-The aldehyde sheet checks two orientations of lactaldehyde alongside propanal and benzaldehyde. Its left-to-right zigzag places the formyl oxygen away from the hydroxyl. All four preserve the outer carbonyl join and their chemical identities.
+The aldehyde sheet checks two orientations of lactaldehyde alongside propanal and benzaldehyde. The specimen uses an upright formyl carbonyl and an angled backbone. All four preserve the outer carbonyl join and their chemical identities.
 
 The natural-product panel captures 20-hydroxyecdysone and Kanamycin A at the reference scale. It checks stereochemical identity and composed label clearance, including the explicit placement of a hydroxyl next to a glycosidic oxygen. The structures use public connection tables. [20-Hydroxyecdysone](https://pubchem.ncbi.nlm.nih.gov/compound/5459840) · [Kanamycin A](https://pubchem.ncbi.nlm.nih.gov/compound/6032)
 
@@ -36,7 +36,7 @@ The attached-template sheet checks a chair joined through a labelled oxygen and 
 
 The bridge sheet fits shallow carbon, oxygen and nitrogen bridges to fixed six- and seven-membered rings. It checks one- and two-atom paths, printed label clearance and the chemical identity of all four molecules.
 
-The template sheet captures cyclohexane and oxane chairs, a symmetric norbornane bridge inside a regular hexagon, and decalin with an upright shared edge. It checks reusable placement and all four molecular identities.
+The template sheet captures cyclohexane and oxane chairs, a symmetric norbornane bridge inside a regular hexagon, and decalin with an upright shared edge. It checks reusable placement and all four molecular identities. The generated-bicyclics sheet checks the regular outer rings and symmetric bridges for norbornane, 7-oxanorbornane, bicyclo[2.2.2]octane and nortropane from SMILES.
 
 ## Independent targets
 

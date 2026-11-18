@@ -4,6 +4,7 @@
             [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.aromatic :as aromatic]
             [molsketch-cljs.atoms :as atoms]
+            [molsketch-cljs.bridges :as bridges]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.util :as v]
@@ -81,7 +82,11 @@
         data (js->clj (js/JSON.parse (.get_json molecule)) :keywordize-keys true)
         rings (some :atomRings (get-in data [:molecules 0 :extensions]))]
     ;; RDKit indexes the connection table from zero. MOL files start at one.
-    (orient-generated-rings document (map #(mapv inc %) rings))))
+    (reduce (fn [doc ids]
+              (reduce-kv (fn [result id point] (assoc-in result [:nodes id :pos] point))
+                         doc (bridges/regular-layout doc ids length)))
+            (orient-generated-rings document (map #(mapv inc %) rings))
+            (m/components document))))
 
 (defn read-smiles [text]
   (with-molecule (str/trim text)

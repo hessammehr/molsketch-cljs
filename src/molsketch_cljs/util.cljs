@@ -76,6 +76,11 @@
 (defn angle [[x y]]
   (radian-to-degree (Math/atan2 (- y) x)))
 
+(defn inside-polygon? [edges [x y]]
+  (odd? (count (filter (fn [[[ax ay] [bx by]]]
+                        (and (not= (> ay y) (> by y))
+                             (< x (+ ax (* (- bx ax) (/ (- y ay) (- by ay))))))) edges))))
+
 ; Performs point transformation xform with the origin
 ; set to [ox oy]
 (defn transform-with-origin [xform [x y] [ox oy]]

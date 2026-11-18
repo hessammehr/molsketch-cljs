@@ -65,7 +65,7 @@
           clearance (apply min (map #(v/inner-product %1 (v/displacement %2 center)) inward points))
           ;; Native circles carry their own radius. Reserve space around both
           ;; authored and imported strokes as ring coordinates are edited.
-          proportion (if (= 6 (count points)) 0.35 0.48)
+          proportion (if (= 6 (count points)) 0.30 0.48)
           ring-radius (if preferred-radius (min preferred-radius (- clearance label-gap))
                           (min (- clearance inset) (* proportion clearance)))
           radius (reduce (fn [r box] (min r (- (box-distance center box) label-gap))) ring-radius boxes)]
@@ -98,11 +98,6 @@
               (curves/interpolate vertex midpoint 0.3)
               vertex)))
         (cons (peek vertices) vertices) vertices (concat (rest vertices) [(first vertices)]) points))
-
-(defn inside? [edges [x y]]
-  (odd? (count (filter (fn [[[ax ay] [bx by]]]
-                        (and (not= (> ay y) (> by y))
-                             (< x (+ ax (* (- bx ax) (/ (- y ay) (- by ay))))))) edges))))
 
 (defn clearance-boundary [clear-at a b]
   (let [starts-clear? (clear-at a)]
@@ -141,7 +136,7 @@
           path (rounded-outline (relax-fusions vertices points junctions))
           edge-gap (* 0.55 inset)
           clear? (fn [point]
-                   (and (inside? outline point)
+                   (and (v/inside-polygon? outline point)
                         (every? (fn [[a b]] (>= (v/distance-line-section a b point) edge-gap)) outline)
                         (every? (fn [[a b]] (>= (v/distance-line-section a b point) fusion-gap)) fusion-bonds)
                         (every? #(>= (box-distance point %) label-gap) boxes)))

@@ -206,7 +206,7 @@
     (is (thrown-with-msg? js/Error #"room for a single bond" (bridges/bridge (:document twice) {:ends ends})))
     (is (< (abs (- x mx)) 1e-8))
     (is (< (abs (- (+ y my) (* 2 centre))) 1e-8))
-    (is (< 0.22 (/ (- centre y) (get-in document [:style :bond-length])) 0.26))
+    (is (< 0.33 (/ (- centre y) (get-in document [:style :bond-length])) 0.36))
     (is (= (:nodes document) (select-keys (:nodes after) (keys (:nodes document)))))
     (is (= (:bonds document) (select-keys (:bonds after) (keys (:bonds document)))))
     (is (= (set ends) (m/neighbours after (first (:atoms upper)))))

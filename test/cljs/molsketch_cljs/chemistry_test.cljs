@@ -1,6 +1,7 @@
 (ns molsketch-cljs.chemistry-test
   (:require [cljs.test :refer-macros [deftest is async]]
             [clojure.string :as str]
+            [molsketch-cljs.bridges :as bridges]
             [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.molfile :as molfile]
@@ -12,6 +13,30 @@
             ["fs" :as fs]))
 
 (defn approx? [a b] (< (abs (- a b)) 0.002))
+
+(deftest generated-bicyclics-use-a-regular-ring-and-a-balanced-bridge
+  (async done
+    (let [smiles ["C1CC2CCC1C2" "C1CC2CCC1O2" "C1CC2CCC1CC2" "C1CC2CCC(C1)N2"]]
+      (-> (js/Promise.all (into-array (map chemistry/read-smiles smiles)))
+          (.then (fn [drawings]
+                   (doseq [document (array-seq drawings)]
+                     (let [[bridge short-side long-side] (bridges/simple-bridge-paths document (keys (:nodes document)))
+                           points (fn [path] (mapv #(get-in document [:nodes % :pos]) path))
+                           [[lx ly] [rx ry]] (points [(first bridge) (peek bridge)])
+                           inner (subvec (points bridge) 1 (dec (count bridge)))
+                           length (:bond-length m/default-style)
+                           perimeter (mapcat #(bridges/segments (points %)) [short-side long-side])]
+                       (is (< lx rx))
+                       (is (approx? ly ry))
+                       (is (every? #(< (second %) ly) inner))
+                       (is (every? #(v/inside-polygon? perimeter %) inner))
+                       (is (approx? (+ lx rx) (+ (ffirst inner) (first (peek inner)))))
+                       (is (every? #(approx? length (apply v/distance %)) perimeter))))
+                   (js/Promise.all (into-array (map chemistry/write-smiles (array-seq drawings))))))
+          (.then (fn [actual]
+                   (-> (js/Promise.all (into-array (map chemistry/canonical-smiles smiles)))
+                       (.then (fn [expected] (is (= (vec expected) (vec actual))) (done))))))
+          (.catch (fn [error] (is false (str error)) (done)))))))
 
 (deftest connection-table-roundtrips
   (doseq [writer [molfile/write-v2000 molfile/write-v3000]]

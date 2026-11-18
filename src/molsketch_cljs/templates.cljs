@@ -1,6 +1,7 @@
 (ns molsketch-cljs.templates
   (:require [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.atoms :as atoms]
+            [molsketch-cljs.bridges :as bridges]
             [molsketch-cljs.constants :as const]
             [molsketch-cljs.construction :as construction]
             [molsketch-cljs.drawing :as drawing]
@@ -42,10 +43,10 @@
      :bonds (conj (mapv vector (range 10) [1 2 3 4 5 6 7 8 9 0]) [2 7])}))
 
 (def norbornane
-  (let [h (/ (js/Math.sqrt 3) 2)]
+  (let [ring (construction/ring-points [-1 0] 6 1 0)
+        bridge (bridges/bridge-points (ring 0) (ring 3) 2 76 :left)]
     {:id :norbornane :name "Norbornane"
-     :points (mapv #(v/rotate-degrees % -30)
-                   [[-1 0] [-0.5 (- h)] [0.5 (- h)] [1 0] [0.5 h] [-0.5 h] [0 -0.28]])
+     :points (conj ring (bridge 1))
      :bonds [[0 1] [1 2] [2 3] [3 4] [4 5] [5 0] [0 6] [6 3]]}))
 
 (def catalog

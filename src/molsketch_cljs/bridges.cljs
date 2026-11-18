@@ -72,13 +72,68 @@
         penalty (fn [d] (let [shortfall (max 0 (- 1 (/ d (* 0.30 length))))] (* shortfall shortfall)))
         span [(first points) (peek points)]
         rise (/ (reduce max (map #(point-gap span %) internal)) length)
-        target-rise (* 0.24 (min 1 (/ (apply v/distance span) (* 2 length))))
+        target-rise (* 0.34 (min 1 (/ (apply v/distance span) (* 2 length))))
         pitch (/ (apply v/distance (first geometry)) length)]
     (when-not (some #(< % (* 0.75 width)) distances)
       [(count (for [edge geometry other bonds :when (crossings/crossing-point [edge other])] edge))
        (js/Math.round (* 1e7 (+ (reduce + 0 (map penalty distances))
                                 (* 1.8 (js/Math.pow (- rise target-rise) 2))
                                 (js/Math.pow (- pitch 1) 2))))])))
+
+(defn fitted-paths [from to elements style obstructions sides]
+  (sort-by :rank
+           (for [side sides sweep (range 52 329 12)
+                 :let [points (bridge-points from to (inc (count elements)) sweep side)
+                       rank (candidate-rank points elements style obstructions)] :when rank]
+             {:side side :points points :rank rank})))
+
+(defn simple-bridge-paths [document ids]
+  (let [neighbours (into {} (map #(vector % (m/neighbours document %))) ids)
+        [start end :as heads] (sort (filter #(= 3 (count (neighbours %))) ids))]
+    (when (and (= 2 (count heads)) (every? #{2 3} (map count (vals neighbours))))
+      (let [paths (for [next (sort (neighbours start))]
+                    (loop [path [start next]]
+                      (let [tip (peek path)]
+                        (cond
+                          (= tip end) path
+                          (= tip start) nil
+                          :else (recur (conj path (first (disj (neighbours tip) (peek (pop path))))))))))
+            paths (sort-by count paths)]
+        (when (#{[3 4 4] [4 4 4] [3 4 5]} (mapv count paths)) paths)))))
+
+(defn regular-layout
+  "Depict a simple saturated bridged skeleton with a regular outer ring and a symmetric bridge."
+  [document ids length]
+  (when (and (<= 7 (count ids) 8)
+             (not-any? #(get-in document [:nodes % :mol-parity]) ids)
+             (every? #(or (not (every? ids (:nodes %)))
+                          (and (m/plain-single-bond? %) (zero? (:mol-stereo % 0))))
+                     (vals (:bonds document))))
+    (when-let [[inner lower upper] (simple-bridge-paths document ids)]
+      ;; Ring points run counterclockwise in mathematical coordinates. Trace
+      ;; the lower side first so the longer arc leaves room above the bridge.
+      (let [middle (subvec inner 1 (dec (count inner)))
+            outline (into lower (reverse (subvec upper 1 (dec (count upper)))))
+            element #(get-in document [:nodes % :elem] :C)]
+        ;; Labelled perimeter atoms need the toolkit's full-molecule layout.
+        (when (every? #(and (= :C (element %)) (empty? (drawing/atom-runs document %))) outline)
+          (let [ring (construction/ring-points [0 0] (count outline) length 0)
+                end-index (dec (count lower))
+                angle (- (v/angle (ring end-index)))
+                ring (mapv #(v/rotate-degrees % angle) ring)
+                [from to] [(ring 0) (ring end-index)]
+                obstacles {:points (keep-indexed #(when-not (#{0 end-index} %1) %2) ring)
+                           :bonds (segments (conj ring from))}
+                candidates (fitted-paths from to (mapv element middle)
+                                         (assoc (drawing/style document {}) :bond-length length) obstacles [:left])
+                interior (fn [path] (subvec (:points path) 1 (inc (count middle))))]
+            (when-let [bridge (first (filter #(every? (partial v/inside-polygon? (:bonds obstacles)) (interior %))
+                                             candidates))]
+              (let [points (into ring (interior bridge))
+                    delta (v/scale (v/displacement (reduce v/translate points)
+                                                    (reduce v/translate (map #(get-in document [:nodes % :pos]) (sort ids))))
+                                   (/ 1 (count ids)))]
+                (zipmap (into outline middle) (map #(v/translate % delta) points))))))))))
 
 (defn endpoint? [document id]
   (when-let [node (get-in document [:nodes id])]
@@ -116,13 +171,10 @@
     (when (< (v/distance from to) 1e-6)
       (throw (ex-info "The bridgeheads occupy the same position" {})))
     (let [obstructions (obstacles document ends from to (:bond-length style))
-          candidates (for [side (if side [side] [:left :right]) sweep (range 52 329 12)
-                           :let [points (bridge-points from to (inc length) sweep side)
-                                 rank (candidate-rank points elements style obstructions)] :when rank]
-                       {:side side :points points :rank rank})
-          best (first (sort-by :rank candidates))
+          candidates (fitted-paths from to elements style obstructions (if side [side] [:left :right]))
+          best (first candidates)
           {:keys [points side]} (if (and flip? best)
-                                  (first (sort-by :rank (filter #(= (opposite-side (:side best)) (:side %)) candidates)))
+                                  (first (filter #(= (opposite-side (:side best)) (:side %)) candidates))
                                   best)]
       (when-not points
         (throw (ex-info "There is no clear space for this bridge. Try fewer atoms or the other side." {})))
