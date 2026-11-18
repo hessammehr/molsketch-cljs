@@ -18,7 +18,7 @@
   [{:op "add-atom" :id "nitrogen" :pos [60 60] :properties {:label "15NH3+"}}
    {:op "add-atom" :id "carbon" :pos [86 75]}
    {:op "add-bond" :id "bond" :ends ["nitrogen" "carbon"]}
-   {:op "caption" :id "caption" :pos [45 110] :text "Isotope example" :style {:font-size 9}}
+   {:op "caption" :id "caption" :pos [45 110] :text "Isotope example" :style {:font-size 9} :text-anchor "middle"}
    {:op "arrow" :id "arrow" :from [120 60] :to [170 60] :arrow-type "equilibrium"}
    {:op "select" :items [["nodes" "nitrogen"] ["nodes" "carbon"]]}])
 
@@ -41,6 +41,7 @@
                    (is (= 2 (count (:objects document))))
                    (is (= (set (keys ids)) #{"nitrogen" "carbon" "bond" "caption" "arrow"}))
                    (is (= document (svg/read (svg/write document))))
+                   (is (= "middle" (get-in document [:objects (second (ids "caption")) :text-anchor])))
                    (is (= :half-left (get-in document [:objects (second (ids "arrow")) :tail])))
                    (let [applied (agent/apply-result state (:base request) result)]
                      (is (= 1 (count (get-in applied [:history :past]))))
@@ -76,6 +77,8 @@
                     (plan ethanol #{} [{:op "ring" :at [0 0] :alternating "yes"}])
                     (plan ethanol #{} [{:op "ring" :at [0 0] :atoms ["a"]}])
                     (plan ethanol #{} [{:op "ring" :atom 999}])
+                    (plan ethanol #{} [{:op "insert" :text "CCO" :atoms ["incomplete"]}])
+                    (plan ethanol #{} [{:op "caption" :text "Label" :pos [0 0] :text-anchor "left"}])
                     (plan ethanol #{} [{:op "set-bond" :id 4 :properties {:display2 "bold"}}])
                     (plan ethanol #{} [{:op "set-bond" :id 4 :properties {:display2 false}}])
                     (plan ethanol #{} [{:op "arrow" :from [0 0] :bend [10 0] :to [20 0]}])
@@ -199,4 +202,22 @@
                    (chemistry/write-smiles document)))
           (.then #(js/Promise.all #js [(js/Promise.resolve %) (chemistry/canonical-smiles smiles)]))
           (.then (fn [values] (is (= (aget values 0) (aget values 1))) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest inserted-aliases-target-the-new-molecule
+  (async done
+    (let [commands [{:op "insert" :text "CCO" :offset [90 80]
+                     :atoms [nil nil "oxygen"] :bonds [nil "attachment"]}
+                    {:op "set-atom" :id "oxygen" :properties {:label-alignment "left"}}
+                    {:op "style" :items [["bonds" "attachment"]] :properties {:color "#21773F"}}]]
+      (-> (agent/apply-plan ethanol #{} (plan ethanol #{} commands))
+          (.then (fn [{:keys [document ids]}]
+                   (let [oxygen (second (ids "oxygen"))
+                         attachment (second (ids "attachment"))]
+                     (is (= :O (get-in document [:nodes oxygen :elem])))
+                     (is (= :left (get-in document [:nodes oxygen :label-alignment])))
+                     (is (= "#21773F" (get-in document [:bonds attachment :style :color])))
+                     (is (contains? (get-in document [:bonds attachment :nodes]) oxygen))
+                     (is (nil? (get-in document [:nodes 3 :label-alignment])))
+                     (done))))
           (.catch (fn [error] (is false (str error)) (done)))))))

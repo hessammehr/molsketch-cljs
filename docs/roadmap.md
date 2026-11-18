@@ -114,13 +114,14 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [x] Extend a manually dragged chain through the live Commands panel, preview/apply as one edit, verify Undo/Redo and both chemical identities, and export the shared headless chain example.
 - [x] Inspect/edit secondary bond displays, explicit sides and absolute-spacing overrides through shared command plans; document their demonstrated native transfer limitations.
 - [x] Create editable circular mechanism arrows with the shared `bend` command, using the same construction as the manual bend handle.
+- [x] Target inserted atoms and bonds by alias and anchor captions precisely. The specimen uses those commands for label clearance and movable figure groups in both browser and Node.
 - [ ] Extend commands alongside remaining drawing features and verify collaborative workflows against complex reference structures. Full goal completion remains subject to the drawing, fidelity and destination checks above.
 
 ## Palette, specimen and aromatic depiction
 
 - [x] Measure the two principal accent colours from the native render of the reference. Show a proposal using actual molsketch strokes, wedges and labels on white.
 - [x] Apply the approved eight-colour palette to selected artwork in one undoable edit. Preserve the original Vermilion and Leaf accents and verify SVG, EMF, CDX and CDXML colour transfer.
-- [ ] Create an editable showcase document and matching SVG. Use a type specimen’s care with composition and typography to present representative molecules, reaction artwork and drawing details. Verify chemical identity and rendering.
+- [x] Compose an editable structure specimen and SVG at the reference scale. Verify all 11 molecular components, eight groups, native and SVG reopening, and single-step browser editing. The generated CDXML opened in ChemDraw. The repository builder reproduces the specimen.
 - [x] Add circular delocalisation for isolated rings and rounded contours for fused systems, with reference-scale stroke widths and label clearance. Verify chemical identity, editable SVG, EMF and expected renders.
 - [ ] Characterise ChemDraw's native delocalised depiction in CDX/CDXML and verify editable transfer. Current exports retain the underlying chemical bond lines.
 

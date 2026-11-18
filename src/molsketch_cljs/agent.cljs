@@ -130,7 +130,7 @@
 
 (defn bind-ids [context names kind ids]
   (if (nil? names) context
-    (do (require! (and (vector? names) (= (count names) (count ids))) "Ring aliases must contain one entry per atom or bond")
+    (do (require! (and (vector? names) (= (count names) (count ids))) "Aliases must contain one entry per atom or bond")
         (reduce (fn [context [name id]] (bind-id context name kind id)) context (map vector names ids)))))
 
 (defn center [document selection supplied]
@@ -141,13 +141,13 @@
   {"select" [:items] "add-atom" [:id :pos :properties] "add-bond" [:id :ends :properties]
    "chain" [:id :at :atom :bonds :angle :flip]
    "ring" [:at :atom :bond :size :angle :side :alternating :atoms :bonds]
-   "set-atom" [:id :properties] "set-bond" [:id :properties] "expand" [:items] "caption" [:id :pos :text :style]
+   "set-atom" [:id :properties] "set-bond" [:id :properties] "expand" [:items] "caption" [:id :pos :text :style :text-anchor]
    "arrow" [:id :from :to :control :control2 :bend :arrow-type :style]
    "translate" [:items :delta] "rotate" [:items :center :angle] "scale" [:items :center :factor]
    "group" [:id :items] "ungroup" [:items]
    "aromatic" [:mode :items]
    "duplicate" [:items :offset] "reflect" [:items :axis] "align" [:items :mode] "distribute" [:items :axis]
-   "style" [:items :scope :properties] "delete" [:items] "insert" [:text :filename :offset] "clean" [:items]})
+   "style" [:items :scope :properties] "delete" [:items] "insert" [:text :filename :offset :atoms :bonds] "clean" [:items]})
 
 (defn execute [context {:keys [op id properties] :as command}]
   (let [document (:document context)]
@@ -201,7 +201,9 @@
                   (require! (and (string? text) (not (str/blank? text))) "Caption text must not be empty")
                   (-> context (assoc-in [:document :objects object-id]
                                         (cond-> {:kind :text :pos (point (:pos command)) :text text}
-                                          (:style command) (assoc :style (style (:style command)))))
+                                          (:style command) (assoc :style (style (:style command)))
+                                          (some? (:text-anchor command)) (assoc :text-anchor
+                                                                         (name (choice (:text-anchor command) #{:start :middle :end} "text anchor")))))
                       (bind-id id :objects object-id)))
       "arrow" (let [object-id (m/next-id document)
                     {:keys [bend control control2]} command
@@ -261,8 +263,11 @@
                  (require! (and (string? text) (not (str/blank? text))) "Insert needs chemical text")
                  (-> (transfer/read-text text (:filename command))
                      (.then (fn [fragment]
-                              (let [[document selection] (m/append-document document fragment (point (:offset command [0 0])))]
-                                (assoc context :document document :selection selection))))))
+                              (let [[document selection] (m/append-document document fragment (point (:offset command [0 0])))
+                                    ids (fn [kind] (sort (keep #(when (= kind (first %)) (second %)) selection)))]
+                                (cond-> (assoc context :document document :selection selection)
+                                  (contains? command :atoms) (bind-ids (:atoms command) :nodes (ids :nodes))
+                                  (contains? command :bonds) (bind-ids (:bonds command) :bonds (ids :bonds))))))))
       "clean" (let [selection (targets context command) selected (m/selected-document document selection)]
                 (-> (chemistry/clean-up selected)
                     (.then (fn [tidy] (update context :document #(-> % (update :nodes merge (:nodes tidy))

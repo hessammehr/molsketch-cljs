@@ -96,6 +96,10 @@ CDX and CDXML retain supported condensed groups with their attachment graphs. SM
 
 The repository-local [molsketch drawing skill](.agents/skills/molsketch-drawing/SKILL.md) covers headless and live-browser drawing. Compile once with `npx shadow-cljs compile agent`, then run `node target/agent.js --help` for inspection, command execution, rendering, and multi-format export. The same operations run in the browser's Commands panel; no application globals or installed product helper are needed. Its executable example and command reference live with the skill.
 
+## Structure specimen
+
+Run `node scripts/draw-specimen.mjs` after compiling the agent to generate an editable drawing and a matching SVG in `target/specimen`. The builder checks all molecular identities and confirms that both files reopen with the same artwork, captions, and groups.
+
 ## Reference regression checks
 
 The permanent [drawing corpus](test/fixtures/README.md) runs in ordinary tests and CI. It includes chemical, style and geometry examples with expected SVG snapshots, plus independent synthetic ChemDraw targets. Changed artwork fails the test; actual renders and a comparison gallery are written to target/visual-regressions. Run **npm run visual:render** to rebuild the gallery without changing baselines.
