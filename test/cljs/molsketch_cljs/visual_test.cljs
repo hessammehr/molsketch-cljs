@@ -1,12 +1,14 @@
 (ns molsketch-cljs.visual-test
   (:require [clojure.string :as str]
             [cljs.test :refer-macros [deftest is async]]
+            [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.visual-fixtures :as fixtures]
             [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.svg :as svg]
+            [reagent.dom.server :as server]
             ["fs" :as fs]
             ["crypto" :as crypto]))
 
@@ -27,6 +29,8 @@
           binary (-> document chemdraw/write cdx/write cdx/read chemdraw/read)]
       (is (= (digest expected) (digest actual)) (str id ": render changed; inspect " fixtures/actual-root "index.html"))
       (is (not (re-find #"NaN|Infinity" actual)) (str id ": invalid geometry"))
+      (is (str/starts-with? (server/render-to-static-markup [:svg (drawing/structure document)]) "<svg")
+          (str id ": canvas markup"))
       (is (= (chemdraw/compact-source document) restored) (str id ": editable SVG round trip"))
       (is (= (count (:nodes document)) (count (:nodes binary))) (str id ": CDX atom count"))
       (is (= (count (:bonds document)) (count (:bonds binary))) (str id ": CDX bond count"))

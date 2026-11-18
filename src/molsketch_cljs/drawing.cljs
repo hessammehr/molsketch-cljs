@@ -463,7 +463,7 @@
     ;; Keep the bonds readable if any face is too crowded for its circle.
     (when (and (<= (if fused? 2 1) (count circles)) (every? some? circles))
       (if fused?
-        [:g marker circles]
+        (into [:g marker] circles)
         [:circle (merge (second (first circles)) marker)]))))
 
 (defn bond-primitives [[_ _ children]]

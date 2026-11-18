@@ -10,7 +10,7 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [x] Immutable molecular operations, isolated history, and preview/commit gesture transitions.
 - [x] One undo step per completed drag; cancellation, redo, and stale-selection cleanup.
 - [x] Shared canvas/SVG renderer with explicit drawing styles.
-- [x] Permanent synthetic structure corpus, complete SVG snapshots, independent ChemDraw targets, chemical/format checks, and a review gallery in normal tests and CI.
+- [x] Permanent synthetic structure corpus, complete SVG snapshots, independent ChemDraw targets, chemical/format checks, and a review gallery in normal tests and CI. Render every case through Reagent as well as the SVG exporter to catch browser markup errors.
 - [x] Remove the unused legacy module scanner; dependency audit reports no vulnerabilities.
 - [ ] Consolidate legacy modules as their remaining useful operations migrate; preserve a small, coherent codebase.
 - [ ] Production build and browser verification for every delivered milestone.
@@ -110,12 +110,12 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 
 ## Destination workflows
 
-- [x] Browser clipboard SVG pastes into VectorCraft as an editable vector group. Verified again with the native SVG and SVG URL clipboard item.
+- [x] Browser clipboard SVG pastes into VectorCraft as an editable vector group. Verified the full specimen from the current Chrome editor, including the enlarged benzene and azulene circles, natural-product stereobonds, and reaction artwork.
 - [x] Exported untouched CDX opens in the installed ChemDraw.
 - [x] Gesture-created circular/fishhook arrows, equilibrium shafts, and wavy lines reopen in ChemDraw without import warnings.
 - [x] Browser-generated styled CDXML reopens in ChemDraw and exports intact isotope labels and Unicode artwork.
 - [x] ChemDraw 18 opens the grouped lactic-acid reaction from CDXML and enables Ungroup. Its subsequent save retains 13 atoms, 11 bonds, the arrow, and the `MeOH` caption. The canonical SMILES agree before and after. New captions explicitly disable chemical interpretation, and new groups use ChemDraw’s editable group semantics.
-- [x] Inkscape 1.4.4 for Mac opens the saved caffeine SVG with vertical ring bonds and editable 10pt labels. File → Import with editable objects inserts the mechanism sample as a group of 11 objects, retaining the shafts, arrowheads, bonds and labels. Chrome's Copy SVG reached Inkscape as text in this test.
+- [x] Inkscape 1.4.4 for Mac opens the saved caffeine SVG with vertical ring bonds and editable 10pt labels. File → Import with editable objects inserts the mechanism sample as a group of 11 objects, retaining the shafts, arrowheads, bonds and labels. A plain SVG round trip of the full specimen retained all three circle radii and all 56 text objects. Chrome's Copy SVG reached Inkscape as text in the clipboard test.
 - [x] Word 16.114.3 inserts the exported SVG through Pictures → Picture from File. A saved DOCX references the embedded SVG, with tested bond and glyph positions within 0.001pt of the source. Chrome's direct SVG clipboard pasted text in this version.
 - [x] Print the selected artwork or whole drawing at its SVG scale through the browser. Chrome saved the specimen to one vector PDF page with embedded Helvetica and searchable labels. Inkscape reopened it as 244 paths and 76 text objects. Word stored the original PDF alongside a bitmap rendition, so SVG remains the verified vector route for Word.
 - [x] Tested native SVG alone, SVG URL and HTML SVG image clipboard variants in Word. File insertion is the verified vector workflow on this installation.

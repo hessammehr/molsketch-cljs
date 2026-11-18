@@ -64,13 +64,13 @@
                          fused (map vector [naphthalene indole caffeine azulene pyrene] (map documents [0 1 4 5 6]))
                          crowded (assoc-in (documents 4) [:nodes (first (:boundary caffeine)) :style :font-size] 108)
                          [pyrrole-tag pyrrole-circle] (printed-mark (peek documents))
-                         [_ _ azulene-circles] (drawing/delocalized-shape (documents 5) azulene)]
+                         [_ _ & azulene-circles] (drawing/delocalized-shape (documents 5) azulene)]
                      (is (= [10 9 nil 6] (mapv #(when % (count (:boundary %))) [naphthalene indole nonaromatic indane])))
                      (is (= [2 2] (mapv #(count (:seams %)) [naphthalene indole])))
                      (is (= [[6 6] [5 6] [5 6] [5 7] [6 6 6 6]]
                             (mapv (fn [[system doc]] (sort (map count (drawing/aromatic-faces doc system)))) fused)))
                      (doseq [[expected [system doc]] (map vector [2 2 2 2 4] fused)]
-                       (let [[tag _ circles] (drawing/delocalized-shape doc system)]
+                       (let [[tag _ & circles] (drawing/delocalized-shape doc system)]
                          (is (= :g tag))
                          (is (= (repeat expected :circle) (map first circles)))
                          (is (= expected (count (filter #(= 42 (first %)) (records (emf/write doc))))))))
