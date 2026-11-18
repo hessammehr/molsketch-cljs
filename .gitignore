@@ -1,19 +1,32 @@
-/resources/public/js/compiled/**
-figwheel_server.log
-pom.xml
+# Dependencies, caches and generated browser assets
+/node_modules/
+/.shadow-cljs/
+/.cpcache/
+/target/
+/resources/public/js/compiled/
+/resources/public/vendor/
+
+# Private reference fixtures and local configuration
+/test/fixtures/private/
+/.env
+/.env.local
+/.env.*.local
+
+# JVM tooling and REPL files
+/figwheel_server.log
+/pom.xml
 *.jar
 /lib/
 /classes/
 /out/
-/target/
-.lein-deps-sum
-.lein-repl-history
-.lein-plugins/
-.repl
-.nrepl-port
-repl
+/.lein-deps-sum
+/.lein-repl-history
+/.lein-plugins/
+/.repl
+/.nrepl-port
+/repl
+
+# Editor and OS files
 .DS_Store
+._*
 *.swp
-.cpcache/
-.shadow-cljs/
-node_modules/
