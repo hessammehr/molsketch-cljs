@@ -64,6 +64,29 @@
   (into {} (keep (fn [token] (when-let [[_ name value] (re-matches #"([A-Z]+)=(-?[0-9]+)" token)]
                               [name (number-field value)])) tokens)))
 
+(defn read-v3000-collections [document records]
+  (let [lines (->> records (drop-while #(not= "BEGIN COLLECTION" (str/trim %))) rest
+                   (take-while #(not= "END COLLECTION" (str/trim %))))
+        nodes (:nodes document)
+        warning {:kind :unsupported-mol
+                 :message "Some V3000 collections are unsupported. Their annotations are retained in the original file."}]
+    (reduce (fn [doc line]
+              (if-let [[_ type group size members]
+                       (re-matches #"\s*MDLV30/(STEABS|STEREL|STERAC)(\d*)\s+ATOMS\s*=\s*\(\s*(\d+)\s+([\d\s]+)\)\s*" line)]
+                (let [kind ({"STEABS" :absolute "STEREL" :or "STERAC" :and} type)
+                      number (number-field group)
+                      ids (mapv number-field (str/split (str/trim members) #"\s+"))
+                      stereo (if (= :absolute kind) [:absolute] [kind number])]
+                  (when-not (and (if (= :absolute kind) (empty? group) (and (js/Number.isSafeInteger number) (pos? number)))
+                                 (= (number-field size) (count ids) (count (set ids))) (every? nodes ids))
+                    (fail "Invalid V3000 stereo collection" {:line line}))
+                  (reduce (fn [doc id]
+                            (when-let [previous (get-in doc [:nodes id :stereo-group])]
+                              (when (not= previous stereo)
+                                (fail "An atom belongs to conflicting V3000 stereo collections" {:atom id})))
+                            (assoc-in doc [:nodes id :stereo-group] stereo)) doc ids))
+                (assoc doc :warnings [warning]))) document lines)))
+
 (defn read-v3000 [lines]
   (let [scale (scale-factor m/blank)
         records (v3000-lines lines)
@@ -96,6 +119,7 @@
     (when-not (some #{"END CTAB"} records) (fail "The V3000 connection table is incomplete" {}))
     ;; V3000 atom and bond ids have separate namespaces; the editor uses one.
     (validate (-> doc
+                  (read-v3000-collections records)
                   (update :bonds #(into {} (map (fn [[id b]] [(bond-ids id) b])) %))
                   (assoc :mol-sgroups (sgroups/read-v3000 records bond-ids))))))
 
@@ -105,9 +129,9 @@
     (conj {:kind :unsupported-mol :message "Some MOL Sgroups could not be represented. Their annotations are retained in the original file."})
     (some (comp seq :vectors) groups)
     (conj {:kind :mol-sgroup-display :message "MOL abbreviation bond vectors are retained in the original file. The editor lays out the label using atom coordinates."})
-    (or (re-find #"(?m)^M  (?:ALS|RGP|LOG)\b" text) (str/includes? text "BEGIN COLLECTION")
+    (or (re-find #"(?m)^M  (?:ALS|RGP|LOG)\b" text)
         (re-find #"\b(?:ENDPTS|ATTCHPT|RGROUPS|SUBST|UNSAT|RBCNT)=" text))
-    (conj {:kind :unsupported-mol :message "Some query or enhanced-stereo information is not yet represented in the editor."})
+    (conj {:kind :unsupported-mol :message "Some query information is not yet represented in the editor."})
     (re-find #"(?m)^A\s+[0-9]+" text)
     (conj {:kind :unsupported-mol :message "MOL atom aliases are not yet editable; their original file data is retained."})))
 
@@ -118,7 +142,8 @@
                        :else (fail "Unsupported or missing MOL file version" {}))
         groups (:mol-sgroups document)
         groups (when (sgroups/supported? document groups) groups)
-        document (assoc (dissoc document :mol-sgroups) :mol-scale 20 :warnings (import-warnings text groups))]
+        document (-> document (dissoc :mol-sgroups) (assoc :mol-scale 20)
+                     (update :warnings (fnil into []) (import-warnings text groups)))]
     (assoc document :mol-source (cond-> {:text text :baseline document} (seq groups) (assoc :groups groups)))))
 
 (defn bond-fields [mapping b]
@@ -140,6 +165,7 @@
 
 (defn write-v2000 [document]
   (validate document)
+  (when (seq (m/stereo-groups document)) (fail "Use V3000 to retain enhanced stereo groups" {}))
   (let [nodes (sort-by key (:nodes document)) bonds (sort-by key (:bonds document))
         mapping (into {} (map-indexed (fn [i [id _]] [id (inc i)]) nodes))
         bond-ids (into {} (map-indexed (fn [i [id _]] [id (inc i)]) bonds))
@@ -161,6 +187,16 @@
                       (property-lines nodes mapping :radical "RAD")
                       (sgroups/v2000-lines (:mol-sgroups document) mapping bond-ids)
                       ["M  END" ""]))))
+
+(defn collection-lines [document mapping]
+  (when-let [groups (seq (sort-by key (m/stereo-groups document)))]
+    (concat ["M  V30 BEGIN COLLECTION"]
+            (mapcat (fn [[[kind number] ids]]
+                      (let [type ({:absolute "STEABS" :or "STEREL" :and "STERAC"} kind)]
+                        (sgroups/continued-lines
+                         (str "MDLV30/" type number " ATOMS=(" (count ids) " "
+                              (str/join " " (sort (map mapping ids))) ")")))) groups)
+            ["M  V30 END COLLECTION"])))
 
 (defn write-v3000 [document]
   (validate document)
@@ -188,6 +224,7 @@
                                             (when (pos? stereo) (str " CFG=" (get {1 1 4 2 6 3 3 2} stereo 0)))))) bonds)
                       ["M  V30 END BOND"]
                       (sgroups/v3000-lines (:mol-sgroups document) mapping bond-ids)
+                      (collection-lines document mapping)
                       ["M  V30 END CTAB" "M  END" ""]))))
 
 (defn source-matches? [document baseline]
@@ -197,7 +234,8 @@
        (= (set (keys (:bonds document))) (set (keys (:bonds baseline))))
        (every? (fn [[id node]]
                  (let [before (get-in baseline [:nodes id])
-                       properties [:elem :charge :isotope :radical :valence :hydrogen-count :mol-parity :mass-difference :atom-map]]
+                       properties [:elem :charge :isotope :radical :valence :hydrogen-count
+                                   :mol-parity :mass-difference :atom-map :stereo-group]]
                    (and (= (select-keys node properties) (select-keys before properties))
                         (every? #(< (abs %) 1e-10)
                                 (map - (map #(/ % (scale-factor document)) (:pos node))
@@ -210,7 +248,8 @@
   (if (and (not (contains? document :mol-sgroups))
            (source-matches? document (get-in document [:mol-source :baseline])))
     (get-in document [:mol-source :text])
-    ((if (or (> (count (:nodes document)) 999) (> (count (:bonds document)) 999)) write-v3000 write-v2000) document)))
+    ((if (or (seq (m/stereo-groups document)) (> (count (:nodes document)) 999) (> (count (:bonds document)) 999))
+       write-v3000 write-v2000) document)))
 
 (defn sdf-properties [text]
   (let [finish (fn [result name lines] (if name (assoc result name (str/join "\n" lines)) result))]

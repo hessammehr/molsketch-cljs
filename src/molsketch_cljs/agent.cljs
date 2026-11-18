@@ -38,7 +38,8 @@
   {:version 1 :revision (revision document selection) :selection (vec (sort selection))
    :style (:style document) :bounds (drawing/bounds document)
    :nodes (mapv (fn [[id node]] (cond-> (assoc (select-keys node (concat atoms/chemical-keys
-                                                                      [:pos :label :generic-nickname :style :label-visibility :label-alignment :hide-hydrogens?]))
+                                                                      [:pos :label :generic-nickname :style :label-visibility
+                                                                       :label-alignment :hide-hydrogens? :stereo-group]))
                                               :id id)
                                       (:abbreviation node) (assoc :expandable? true))) (sort-by key (:nodes document)))
    :bonds (mapv (fn [[id bond]] (assoc (select-keys bond [:order :display :display2 :double-side :z-order :style])

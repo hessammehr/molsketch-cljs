@@ -109,8 +109,9 @@
 (defn read-smiles [text]
   (with-molecule (str/trim text)
     (fn [^js molecule]
-      (cond-> (generated-document molecule (:bond-length m/default-style))
-        (str/includes? text "@") (assoc :mol-chiral 1)))))
+      (let [document (generated-document molecule (:bond-length m/default-style))]
+        (cond-> document
+          (and (str/includes? text "@") (empty? (m/stereo-groups document))) (assoc :mol-chiral 1))))))
 
 (defn geometry-r-group? [document id node]
   (and (abbreviations/r-group? node)
@@ -149,17 +150,36 @@
 
 (defn smiles-of [^js molecule] (.get_smiles molecule))
 
+(defn enhanced-smiles-of [^js molecule groups]
+  (let [[smiles extensions] (str/split (.get_cxsmiles molecule) #" \|" 2)
+        stereo (re-seq #"(?:^|,)(([ao&])\d*:\d+(?:,\d+)*)" (or extensions ""))
+        kinds {"a" :absolute "o" :or "&" :and}
+        expected (sort (map (fn [[[kind] ids]] [kind (count ids)]) groups))
+        actual (sort (map (fn [[_ field kind]] [(kinds kind) (count (str/split field #","))]) stereo))]
+    (when (and (seq groups) (not= expected actual))
+      (throw (ex-info "Some enhanced stereo groups no longer have assigned stereochemistry" {})))
+    (if (seq stereo) (str smiles " |" (str/join "," (map second stereo)) "|") smiles)))
+
+(defn graph-smiles-writer [graph]
+  (if-let [groups (not-empty (m/stereo-groups graph))]
+    #(enhanced-smiles-of % groups)
+    smiles-of))
+
 (defn smiles-warnings [document]
   (when (some #(#{1 3} (:radical %)) (abbreviations/chemical-nodes document))
     ["SMILES retains radical electron counts but does not distinguish singlet and triplet spin states."]))
 
 (defn write-smiles [document]
-  (with-molecule (molfile/write (require-chemical-graph document)) smiles-of))
+  (let [graph (require-chemical-graph document)]
+    (with-molecule (molfile/write graph) (graph-smiles-writer graph))))
 
 (defn geometry-smiles [document]
-  (with-molecule (molfile/write (checked-graph document :geometry)) smiles-of))
+  (let [graph (checked-graph document :geometry)]
+    (with-molecule (molfile/write graph) (graph-smiles-writer graph))))
 
-(defn canonical-smiles [text] (with-molecule text smiles-of))
+(defn canonical-smiles [text]
+  (with-molecule text (if (or (str/includes? text " |") (str/includes? text "BEGIN COLLECTION"))
+                        #(enhanced-smiles-of % nil) smiles-of)))
 
 (defn validate-molecule [document]
   (with-molecule (molfile/write (require-chemical-graph document))
@@ -276,7 +296,7 @@
         index (vec (cons nil (sort (keys (:nodes graph)))))]
     (-> (with-molecule (molfile/write graph)
           (fn [^js molecule]
-            (let [identity (smiles-of molecule)
+            (let [identity ((graph-smiles-writer graph) molecule)
                   arranged (generated-document molecule (cleanup-bond-length document))
                   positions (into {} (map (fn [[id node]] [(get index id) (:pos node)])) (:nodes arranged))
                   bonds (into {} (map (fn [bond]
@@ -338,10 +358,11 @@
 
 (defn sdf-record-parts [document]
   (let [records (filterv #(map? (:properties %)) (m/drawing-records document))
-        parts (reduce (fn [parts {:keys [nodes]}]
+        correlated (keep (fn [[[kind] ids]] (when (#{:and :or} kind) ids)) (m/stereo-groups document))
+        parts (reduce (fn [parts nodes]
                         (let [{joined true separate false} (group-by #(boolean (some nodes %)) parts)]
                           (cond-> (vec separate) (seq joined) (conj (reduce set/union joined)))))
-                      (m/components document) records)]
+                      (m/components document) (concat (map :nodes records) correlated))]
     (mapv (fn [ids] [ids (filterv #(some ids (:nodes %)) records)])
           (sort-by #(apply min %) parts))))
 

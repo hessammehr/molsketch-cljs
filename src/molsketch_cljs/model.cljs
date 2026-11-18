@@ -92,6 +92,13 @@
       (if (every? #(= 1 (:mol-chiral %)) records) 1 0)
       (:mol-chiral document 0))))
 
+(defn stereo-groups [document]
+  (reduce-kv (fn [groups id node]
+               (if-let [group (:stereo-group node)]
+                 (update groups group (fnil conj #{}) id)
+                 groups))
+             {} (:nodes document)))
+
 (defn all-items [document]
   (into #{} (for [kind [:nodes :bonds :objects] id (keys (kind document))] [kind id])))
 
@@ -454,11 +461,36 @@
         :bonds (assoc entity :nodes (set (map #(ids [:nodes %]) (:nodes entity)))
                             :ends (mapv #(ids [:nodes %]) (ends entity)))))))
 
+(defn stereo-group-keys [document]
+  (letfn [(groups [node]
+            (concat (when-let [group (:stereo-group node)] [group])
+                    (mapcat groups (vals (get-in node [:abbreviation :nodes])))))]
+    (into #{} (mapcat groups) (vals (:nodes document)))))
+
+(defn remap-atom-stereo [node mapping]
+  (cond-> node
+    (mapping (:stereo-group node)) (update :stereo-group mapping)
+    (:abbreviation node) (update-in [:abbreviation :nodes] update-vals #(remap-atom-stereo % mapping))))
+
+(defn separate-stereo-groups [document fragment]
+  (let [existing (stereo-group-keys document)
+        incoming (stereo-group-keys fragment)
+        used (set/union existing incoming)
+        duplicates (set/intersection existing incoming)
+        mapping (into {} (mapcat (fn [kind]
+                                   (let [groups (sort (filter #(= kind (first %)) duplicates))
+                                         free (remove used (map #(vector kind %) (iterate inc 1)))]
+                                     (map vector groups free)))
+                                 [:or :and]))]
+    (cond-> fragment
+      (seq mapping) (update :nodes update-vals #(remap-atom-stereo % mapping)))))
+
 (defn append-document
   "Copy a drawing at an offset, reusing any explicitly matched nodes and bonds.
   Return the drawing, new selection and item ID map."
   [document fragment offset & [shared]]
-  (let [start (next-id document)
+  (let [fragment (separate-stereo-groups document fragment)
+        start (next-id document)
         entities (for [kind [:nodes :bonds :objects :groups] id (sort (keys (kind fragment)))
                        :let [item [kind id]] :when (not (contains? shared item))] item)
         scheme-items (mapcat (fn [[id steps]] (cons [:schemes id] (map #(vector :steps (:id %)) steps)))

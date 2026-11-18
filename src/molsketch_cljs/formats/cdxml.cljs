@@ -219,7 +219,8 @@
         unknown (for [object objects
                       [tag _] (:properties object)
                       :when (and (nil? (:xml object)) (not (get schema/by-tag tag)) (not (special-properties tag)))] tag)]
-    (cond-> (vec (concat (chemdraw/arrow-warnings document) (chemdraw/radical-warnings document) (chemdraw/bond-warnings document tree)))
+    (cond-> (vec (concat (chemdraw/arrow-warnings document) (chemdraw/radical-warnings document)
+                         (chemdraw/bond-warnings document tree) (chemdraw/stereo-warnings document)))
       (some changed-run-metadata? objects)
       (conj "Reformatting this text omits unsupported inline CDXML metadata. The original remains in the saved drawing.")
       (or (seq unknown) (seq unknown-objects))

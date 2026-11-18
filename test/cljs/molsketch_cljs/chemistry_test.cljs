@@ -14,6 +14,75 @@
 
 (defn approx? [a b] (< (abs (- a b)) 0.002))
 
+(def enhanced-smiles
+  "F[C@H](Cl)[C@H](Br)[C@H](O)[C@H](N)[C@H](S)I |a:1,o1:3,5,&1:7,9|")
+
+(deftest v3000-enhanced-stereo-survives-edits-and-sdf-records
+  (async done
+    (let [source (fs/readFileSync "test/fixtures/transfer/enhanced-stereo.sdf" "utf8")
+          [main other :as records] (mapv chemistry/display-mol (molfile/sdf-records source))
+          combined (chemistry/combine-records records)
+          moved (m/transform-selection combined #{} #(v/translate % [12 21]))
+          [main-out other-out :as output] (molfile/sdf-records (chemistry/write-sdf moved))
+          duplicated (first (m/append-document moved main [0 70]))]
+      (is (= {[:absolute] #{2}, [:or 1] #{4 6}, [:and 1] #{8 10}} (m/stereo-groups main) (m/stereo-groups main-out)))
+      (is (= {[:or 1] #{2}} (m/stereo-groups other)))
+      (is (= {[:or 2] #{2}} (m/stereo-groups other-out)))
+      (is (= {[:absolute] 1, [:or 1] 2, [:or 2] 1, [:and 1] 2} (update-vals (m/stereo-groups moved) count)))
+      (is (= {[:absolute] 2, [:or 1] 2, [:or 2] 1, [:or 3] 2, [:and 1] 2, [:and 2] 2}
+             (update-vals (m/stereo-groups duplicated) count)))
+      (is (= (mapv :name records) (mapv :name output)))
+      (is (= (mapv :properties records) (mapv :properties output)))
+      (is (empty? (:warnings moved)))
+      (is (some #(str/includes? % "drops enhanced stereo") (cdxml/export-warnings moved)))
+      (is (thrown-with-msg? cljs.core/ExceptionInfo #"Use V3000" (molfile/write-v2000 main)))
+      (-> (js/Promise.all
+           #js [(chemistry/canonical-smiles enhanced-smiles)
+                (chemistry/write-smiles main-out)
+                (-> main chemistry/clean-up (.then chemistry/write-smiles))
+                (-> main svg/write svg/read chemistry/write-smiles)
+                (-> enhanced-smiles chemistry/read-smiles (.then chemistry/write-smiles))])
+          (.then (fn [representations]
+                   (is (apply = (array-seq representations)))
+                   (is (re-find #" \|a:\d+,o1:\d+,\d+,&1:\d+,\d+\|$" (aget representations 0)))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest sdf-keeps-disconnected-centres-in-the-same-relative-group
+  (async done
+    (let [smiles "F[C@H](Cl)Br.C[C@H](O)Cl |o1:1,5|"]
+      (-> (chemistry/read-smiles smiles)
+          (.then (fn [document]
+                   (is (= 2 (count (m/components document))))
+                   (let [[record :as records] (molfile/sdf-records (chemistry/write-sdf document))]
+                     (is (= 1 (count records)))
+                     (is (= {[:or 1] #{2 6}} (m/stereo-groups record)))
+                     (js/Promise.all #js [(chemistry/canonical-smiles smiles) (chemistry/write-smiles record)]))))
+          (.then (fn [representations] (is (apply = (array-seq representations))) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest unrecognized-v3000-collections-still-report-a-conversion-loss
+  (let [source (fs/readFileSync "test/fixtures/transfer/enhanced-stereo.sdf" "utf8")
+        text (first (str/split source #"\n>  <Record ID>"))
+        edited (-> text
+                   (str/replace "ATOMS=(2 4 6)" "ATOMS=(2 4 -\nM  V30 6)")
+                   (str/replace "M  V30 END COLLECTION" "M  V30 MDLV30/HILITE ATOMS=(1 1)\nM  V30 END COLLECTION"))
+        document (chemistry/read-mol edited)]
+    (is (= #{4 6} (get (m/stereo-groups document) [:or 1])))
+    (is (= [:unsupported-mol] (mapv :kind (:warnings document))))
+    (is (= edited (molfile/write document)))
+    (is (thrown-with-msg? cljs.core/ExceptionInfo #"unsupported MOL annotations" (chemistry/write-smiles document)))))
+
+(deftest cxsmiles-warns-when-a-selection-loses-the-stereocentre
+  (async done
+    (-> (chemistry/read-smiles "C[C@H](F)Cl |o1:1|")
+        (.then (fn [document]
+                 (chemistry/write-smiles (m/selected-document document #{[:nodes 2]}))))
+        (.then (fn [smiles] (is false (str "The lost centre was accepted: " smiles)) (done)))
+        (.catch (fn [error]
+                  (is (str/includes? (.-message error) "no longer have assigned stereochemistry"))
+                  (done))))))
+
 (deftest generated-bicyclics-use-a-regular-ring-and-a-balanced-bridge
   (async done
     (let [smiles ["C1CC2CCC1C2" "C1CC2CCC1O2" "C1CC2CCC1CC2" "C1CC2CCC(C1)N2"]]

@@ -45,7 +45,8 @@
       (.then (fn [text]
                (if (.-clipboard js/navigator)
                  (-> (.writeText (.-clipboard js/navigator) text)
-                     (.then (fn [] (str "SMILES copied" (when-let [warnings (seq (chemistry/smiles-warnings document))]
+                     (.then (fn [] (str (if (str/includes? text " |") "CXSMILES copied" "SMILES copied")
+                                        (when-let [warnings (seq (chemistry/smiles-warnings document))]
                                                         (str " · " (str/join " " warnings)))))))
                  (js/Promise.reject (js/Error. "Clipboard access is unavailable. Save a SMILES file instead.")))))))
 

@@ -104,6 +104,6 @@ The saved ChemDraw 18 Bézier controls run the shaft through its original anchor
 
 ## Verification limits
 
-The production build and chemical/geometry regression tests pass. Exported MOL files reopen in ChemDraw; insertion now retains the absolute-stereo flag. Mixed absolute/relative records and enhanced-stereo groups still require further work.
+The production build and chemical/geometry regression tests pass. Exported MOL files reopen in ChemDraw; insertion now retains the absolute-stereo flag. Explicit V3000 stereo groups survive MOL, SDF and CXSMILES exchange. Mixed legacy chiral flags in a single connection table, graphical group labels and native ChemDraw transfer still require work.
 
 The embedded test browser's clipboard is isolated from the system pasteboard in the current environment. A browser clipboard success message or a read from that browser's clipboard API does not prove transfer into a native application. Repeat clipboard acceptance checks in a standard browser and inspect actual pasted content in every named destination.

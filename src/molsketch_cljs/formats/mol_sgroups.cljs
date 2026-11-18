@@ -86,7 +86,7 @@
     (when (and (= (js/Number count-field) (count groups))
                (or (empty? block) (seq after))
                (not-any? #{"BEGIN SGROUP" "END SGROUP"} (rest after))
-               (every? some? groups) (apply distinct? (map :id groups)))
+               (every? some? groups) (= (count groups) (count (set (map :id groups)))))
       (mapv (fn [group]
               (cond-> group
                 (:bonds group) (update :bonds #(mapv bond-ids %))

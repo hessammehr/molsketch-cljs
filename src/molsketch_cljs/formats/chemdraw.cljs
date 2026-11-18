@@ -681,8 +681,12 @@
     (some #(= 2 (:radical %)) (abbreviations/chemical-nodes document))
     (conj "ChemDraw 18 can reinterpret generated doublet labels during binary CDX import. CDXML and MOL retain the doublet chemistry in the tested workflow; keep SVG or the drawing for its artwork.")))
 
+(defn stereo-warnings [document]
+  (when (seq (m/stereo-group-keys document))
+    ["CDX/CDXML export drops enhanced stereo groups imported from MOL/SDF or CXSMILES. Use V3000 MOL/SDF to retain the groups."]))
+
 (defn export-warnings [document]
-  (cond-> (vec (concat (arrow-warnings document) (cdx-radical-warnings document) (bond-warnings document)))
+  (cond-> (vec (concat (arrow-warnings document) (cdx-radical-warnings document) (bond-warnings document) (stereo-warnings document)))
     (some #(seq (get-in % [:cdx-source :tree :xml-losses]))
           (tree-seq #(seq (:cdx-imports %)) #(map :document (:cdx-imports %)) document))
     (conj "CDX conversion omits some CDXML-only properties or objects. Save CDXML or the drawing to retain them.")))

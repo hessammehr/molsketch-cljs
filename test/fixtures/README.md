@@ -50,6 +50,8 @@ The template sheet captures cyclohexane and oxane chairs, a symmetric norbornane
 
 The stereochemical template sheet checks a 5α-androstane scaffold, both D-glucose anomers, and a β-cellobiose assembled from two β-D-glucose units. The expected identities come from [PubChem CID 94144](https://pubchem.ncbi.nlm.nih.gov/compound/94144), [ChEBI α-D-glucose](https://www.ebi.ac.uk/chebi/CHEBI:17925), [ChEBI β-D-glucose](https://www.ebi.ac.uk/chebi/CHEBI:15903), and [ChEBI β-cellobiose](https://www.ebi.ac.uk/chebi/CHEBI:36217).
 
+The enhanced-stereo sheet uses two RDKit-generated V3000 SDF records. The first mixes absolute, relative and mixture groups. The second reuses the relative group number and must remain independent when both records are placed in the editor. The tests check edited SDF records, extended SMILES identity, and editable SVG. [RDKit enhanced stereochemistry](https://www.rdkit.org/docs/RDKit_Book.html#support-for-enhanced-stereochemistry)
+
 ## Independent targets
 
 native/ contains independent ChemDraw 18 SVG exports of **synthetic test drawings**, created locally for this project, with their CDXML inputs. The label-direction and isotope/ammonium MOL sources are included. The lactic-acid case came from a generated MOL; the arrow cases were generated and manipulated in separate test documents. The typography input was exported by molsketch and translated inside the native page before capturing its native SVG. None contains artwork from the user's private Structures.cdx.

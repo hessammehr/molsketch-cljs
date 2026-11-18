@@ -78,6 +78,8 @@ Groups and linked reaction steps persist in molsketch and editable SVG. CDX and 
 
 **Copy SMILES** (⌘/Ctrl-Shift-C) copies the selection's chemistry. Choose SVG, CDX, CDXML, MOL, SDF, or SMILES in the export menu. The ChemDraw codecs retain source data: untouched CDXML keeps its exact original text, while edits patch known properties and retain unrelated XML content. Cross-format conversions report unmapped data. Chemical export reports unsupported annotations and unexpanded abbreviations. See [the capability checklist](docs/roadmap.md) for remaining interoperability and fidelity gaps.
 
+MOL and SDF retain absolute, relative and mixture stereo groups in V3000. **Copy SMILES** uses CXSMILES for structures with those groups. The Commands snapshot shows group membership. CDX and CDXML export report the loss of groups imported from MOL, SDF or CXSMILES.
+
 SDF export keeps the ions or fragments of each imported record together with its title and data fields. Joining two records by a bond combines their fields. The first record supplies the title and any conflicting values, and the export reports the merge.
 
 Copy/paste and insertion retain ChemDraw source fragments, including hidden abbreviation graphs, known reaction references, and enhanced-stereo groups. Copies receive independent object, font, colour, and stereo-group identifiers. Selecting part of a drawing retains its owned source content and excludes incomplete reaction steps. Inserting into an empty canvas adopts the source drawing style.
