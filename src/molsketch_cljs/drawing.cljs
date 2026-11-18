@@ -455,7 +455,6 @@
         width (or (:line-width circle-style) (apply max widths))
         colors (set (map :color styles))
         s (style document {})
-        gap (+ (:margin s) (/ width 2))
         attrs {:stroke (or (:color circle-style) (if (= 1 (count colors)) (first colors) (:color s))) :stroke-width width
                :fill "none" :stroke-linecap "round"}
         marker {:data-delocalized (first boundary)}
@@ -465,13 +464,16 @@
                               inset (max (* 2 width) (or (:bond-spacing-abs s) (* (:bond-spacing s) edge-length)))
                               preferred (some-> (:radius-ratio circle-style) (* edge-length))
                               sides (count face)
+                              pentagon? (= sides 5)
                               ;; Allow the circle to shrink around labels before falling back to bond lines.
                               proportions (case sides
-                                            5 (if fused? [0.59 0.36] [0.72 0.49])
-                                            6 [0.46 0.36]
+                                            5 (if fused? [0.64 0.36] [0.76 0.49])
+                                            6 [0.50 0.36]
                                             (if fused? [0.36 0.33] [0.48 0.45]))
-                              bond-gap (* (if (= sides 5) 1.4 1.6) inset)]
-                          (when-let [{[x y] :center radius :radius} (aromatic/circle points bond-gap gap boxes preferred proportions)]
+                              bond-gap (* (if pentagon? 1.2 1.6) inset)
+                              ;; Reserve up to one stroke width beside labels in the tighter pentagons.
+                              label-gap (+ (/ width 2) (if pentagon? (min width (:margin s)) (:margin s)))]
+                          (when-let [{[x y] :center radius :radius} (aromatic/circle points bond-gap label-gap boxes preferred proportions)]
                             (with-meta [:circle (assoc attrs :cx x :cy y :r radius)] {:key index}))))
                       (range) faces)]
     ;; Keep the bonds readable if any face is too crowded for its circle.
