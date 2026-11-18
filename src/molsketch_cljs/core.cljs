@@ -7,6 +7,7 @@
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.bridges :as bridges]
+            [molsketch-cljs.captions :as captions]
             [molsketch-cljs.agent-panel :as agent-panel]
             [molsketch-cljs.groups :as groups]
             [molsketch-cljs.model :as m]
@@ -39,6 +40,7 @@
 (defonce app-state (r/atom (editor/create (restored-document))))
 (defonce root (atom nil))
 (defonce svg-element (atom nil))
+(defonce caption-element (atom nil))
 
 (defonce resize-observer
   (js/ResizeObserver. (fn [entries]
@@ -228,14 +230,16 @@
   (-> (printing/print-drawing (exported))
       (.catch #(message! (str "Could not prepare the print preview: " (.-message %))))))
 
-(defn commit-caption! []
-  (let [{:keys [position value]} (:text-edit @app-state)]
-    (when-not (str/blank? value)
-      (swap! app-state editor/commit (assoc-in (current) [:objects (m/next-id (current))]
-                                             (if (= "+" (str/trim value))
-                                               (m/plus-mark (current) position)
-                                               {:kind :text :pos position :text value}))))
-    (swap! app-state dissoc :text-edit)))
+(defn finish-caption! [apply?]
+  (if apply? (swap! app-state editor/apply-caption) (swap! app-state dissoc :text-edit))
+  (when-not (:text-edit @app-state) (some-> @svg-element .focus)))
+
+(defn format-caption! [face]
+  (when-let [input @caption-element]
+    (let [start (.-selectionStart input) end (.-selectionEnd input)]
+      (swap! app-state editor/format-caption start end face)
+      (.focus input)
+      (.setSelectionRange input start end))))
 
 (defn edit-atom! []
   (swap! app-state editor/begin-atom-edit (insert-position)))
@@ -289,7 +293,7 @@
 (defn key-down! [event]
   (update-gesture-modifiers! event)
   (when-not (or (editing-text? event) (:template-panel @app-state) (:condense-edit @app-state)
-                (:equilibrium-edit @app-state) (:stereo-edit @app-state))
+                (:equilibrium-edit @app-state) (:stereo-edit @app-state) (:text-edit @app-state))
     (let [key (.-key event) lower (str/lower-case key) command (or (.-metaKey event) (.-ctrlKey event))
           direction (nudge-directions key)
           nudge? (and direction (not command) (not (.-altKey event)) (canvas-key? event)
@@ -297,6 +301,7 @@
           _ (when (and (:nudge @app-state) (not (or nudge? (modifier-keys key) (= key "Escape"))))
               (swap! app-state editor/finish-nudge))
           state @app-state selection (editor/active-selection state)
+          caption-id (when (= key "Enter") (editor/selected-caption state))
           handled?
           (cond
             (:reaction-edit state) (reaction-key event state key lower command)
@@ -332,6 +337,7 @@
             (do (swap! app-state editor/place-template (insert-position)) true)
             (and (= key "Enter") (editor/selected-equilibrium state))
             (do (swap! app-state editor/begin-equilibrium-edit) true)
+            caption-id (do (swap! app-state editor/begin-caption nil caption-id) true)
             (= key "Enter") (do (edit-atom!) true)
             (and (= lower "s") (.-shiftKey event)) (do (swap! app-state editor/begin-stereo-edit) true)
             (and (= lower "e") (.-shiftKey event)) (do (swap! app-state editor/begin-condensation) true)
@@ -544,6 +550,38 @@
      [:button {:type "button" :on-click close-stereo!} "Cancel"]
      [:button {:type "submit" :disabled (boolean pending)} (if pending "Checking…" "Apply")]]]])
 
+(defn caption-editor [{:keys [runs anchor existing? caption]}]
+  (let [value (captions/text runs)
+        {:keys [x zoom]} (:view @app-state)
+        left? (< (first (:pos caption)) (+ x (/ (first (:size @app-state)) (* 2 zoom))))]
+    [:form.atom-editor.caption-editor
+     {:role "dialog" :aria-label (if existing? "Edit caption" "Place caption")
+      :style (when left? {:left "auto" :right 16})
+      :on-submit #(do (.preventDefault %) (finish-caption! true))
+      :on-key-down #(cond
+                      (= "Escape" (.-key %)) (do (.preventDefault %) (.stopPropagation %) (finish-caption! false))
+                      (and (= "Enter" (.-key %)) (or (.-metaKey %) (.-ctrlKey %)))
+                      (do (.preventDefault %) (.stopPropagation %) (finish-caption! true)))}
+     [:div.atom-editor-heading [:strong (if existing? "Edit caption" "Place caption")]
+      [:span "⌘/Ctrl-Enter to apply · Esc to cancel"]]
+     [:textarea {:ref #(reset! caption-element %) :auto-focus true :aria-label "Caption"
+                 :placeholder "Caption or reaction conditions" :value value
+                 :on-change #(swap! app-state editor/change-caption-text (.-value (.-target %)))}]
+     [:div.caption-controls
+      (for [[face label example] [[1 "Bold" [:strong "B"]] [2 "Italic" [:em "I"]]
+                                 [32 "Subscript" [:<> "x" [:sub "2"]]] [64 "Superscript" [:<> "x" [:sup "2"]]]]]
+        ^{:key face}
+        [:button {:type "button" :aria-label label :title label
+                  :on-mouse-down #(.preventDefault %) :on-click #(format-caption! face)} example])
+      [:select {:aria-label "Caption alignment" :value anchor
+                :on-change #(swap! app-state editor/preview-caption runs (.-value (.-target %)))}
+       [:option {:value "start"} "Left"]
+       [:option {:value "middle"} "Centre"]
+       [:option {:value "end"} "Right"]]]
+     [:div.atom-actions
+      [:button {:type "button" :on-click #(finish-caption! false)} "Cancel"]
+      [:button {:type "submit" :disabled (str/blank? value)} (if existing? "Apply" "Place")]]]))
+
 (defn finish-equilibrium! [apply?]
   (if apply? (swap! app-state editor/apply-equilibrium) (swap! app-state dissoc :equilibrium-edit))
   (when-not (:equilibrium-edit @app-state) (some-> @svg-element .focus)))
@@ -706,13 +744,15 @@
                     :class (cond (= :transform (get-in state [:gesture :mode])) "transforming"
                                  (:reaction-edit state) "reaction-pick"
                                  (= :lasso (:tool state)) "lasso")
-                    :style (when (or (:atom-edit state) (:equilibrium-edit state)) {:pointer-events "none"})
+                    :style (when (or (:atom-edit state) (:equilibrium-edit state) (:text-edit state)) {:pointer-events "none"})
                     :tab-index 0 :viewBox (str x " " y " " (/ width zoom) " " (/ height zoom))
                     :on-context-menu #(.preventDefault %)
                     :on-pointer-down #(do (.preventDefault %) (.focus (.-currentTarget %))
                                           (.setPointerCapture (.-currentTarget %) (.-pointerId %))
-                                          (if (= :text (:tool @app-state))
-                                            (swap! app-state assoc :text-edit {:position (point %) :value ""})
+                                          (if (and (= :text (:tool @app-state)) (nil? (:reaction-edit @app-state)))
+                                            (let [p (point %) state @app-state]
+                                              (swap! app-state editor/begin-caption p
+                                                     (editor/caption-id (editor/document state) (editor/target state p))))
                                             (swap! app-state editor/pointer-down (point %) (modifiers %))))
                     :on-pointer-move #(swap! app-state editor/pointer-move (point %) (modifiers %))
                     :on-pointer-leave #(when-not (:gesture @app-state)
@@ -756,13 +796,7 @@
       (when (:atom-edit state) [atom-editor])
       (when-let [edit (:equilibrium-edit state)] [equilibrium-editor edit])
       (when (:agent-edit state) [agent-panel/panel app-state])
-      (when (:text-edit state)
-        [:form.caption-editor {:on-submit #(do (.preventDefault %) (commit-caption!))}
-         [:input {:auto-focus true :aria-label "Caption" :placeholder "Caption or reaction conditions"
-                  :value (get-in state [:text-edit :value])
-                  :on-change #(swap! app-state assoc-in [:text-edit :value] (.-value (.-target %)))
-                  :on-key-down #(when (= "Escape" (.-key %)) (swap! app-state dissoc :text-edit))}]
-         [:button {:type "submit"} "Place"]])
+      (when-let [edit (:text-edit state)] [caption-editor edit])
       (when (and (empty? (:nodes document)) (empty? (:objects document)) (not (editor/import-placement? state)))
         [:div.empty-hint "B — draw a bond. 6 — place a ring. Paste SMILES or drop a drawing."])]
      (when (:template-panel state) [template-panel/panel app-state])

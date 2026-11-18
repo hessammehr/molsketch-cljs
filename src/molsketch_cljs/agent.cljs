@@ -7,6 +7,7 @@
             [molsketch-cljs.bridges :as bridges]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.arrange :as arrange]
+            [molsketch-cljs.captions :as captions]
             [molsketch-cljs.construction :as construction]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
@@ -82,6 +83,31 @@
                                  "Absolute bond spacing must be positive or null")
       (require! (and (finite-number value (name key)) (if (= key :margin) (>= value 0) (> value 0)))
                 (str (name key) " must be positive")))) value)
+
+(defn caption-properties [caption command]
+  (let [{:keys [text runs text-anchor]} command
+        explicit-runs? (contains? command :runs)]
+    (when (contains? command :text)
+      (require! (and (not explicit-runs?) (string? text) (not (str/blank? text)))
+                "Use nonempty caption text or styled runs"))
+    (when explicit-runs?
+      (require! (and (vector? runs) (seq runs)) "Caption runs must be a nonempty array")
+      (doseq [run runs]
+        (known-keys! run [:text :font :size :color :face])
+        (require! (string? (:text run)) "Caption runs need text")
+        (when (contains? run :face)
+          (let [face (:face run)]
+            (require! (and (js/Number.isInteger face) (<= 0 face 103)
+                           (zero? (bit-and face (bit-not 103))) (not= 96 (bit-and face 96)))
+                      "Unsupported caption face")))
+        (style (cond-> (select-keys run [:font :color]) (contains? run :size) (assoc :font-size (:size run))))))
+    (let [edited (cond-> caption
+                   (contains? command :text) (captions/with-runs (captions/change-text (captions/editing-runs caption) text))
+                   explicit-runs? (captions/with-runs (captions/compact runs))
+                   (:style command) (update :style merge (style (:style command)))
+                   (some? text-anchor) (assoc :text-anchor (name (choice text-anchor #{:start :middle :end} "text anchor"))))]
+      (require! (not (str/blank? (:text edited))) "Caption text must not be empty")
+      edited)))
 
 (defn atom-properties [value]
   (known-keys! value (concat atoms/chemical-keys [:label :style :label-visibility :label-alignment :hide-hydrogens?]))
@@ -177,7 +203,8 @@
    "ring" [:at :atom :bond :size :angle :side :alternating :atoms :bonds]
    "set-atom" [:id :properties] "set-bond" [:id :properties]
    "stereo-group" [:items :group :show-label]
-   "condense" [:id :items :label :atom] "expand" [:items] "caption" [:id :pos :text :style :text-anchor]
+   "condense" [:id :items :label :atom] "expand" [:items]
+   "caption" [:id :pos :text :runs :style :text-anchor] "set-caption" [:id :text :runs :style :text-anchor]
    "plus" [:id :pos :style]
    "arrow" [:id :from :to :control :control2 :bend :arrow-type :style :equilibrium-ratio :shaft-spacing]
    "set-equilibrium" [:id :equilibrium-ratio :shaft-spacing]
@@ -263,14 +290,14 @@
                      _ (require! (seq ids) "Select an expandable abbreviation first")
                      expanded (reduce abbreviations/expand document ids)]
                  (assoc context :document expanded :selection (into selection (set/difference (m/all-items expanded) (m/all-items document)))))
-      "caption" (let [object-id (m/next-id document) text (:text command)]
-                  (require! (and (string? text) (not (str/blank? text))) "Caption text must not be empty")
-                  (-> context (assoc-in [:document :objects object-id]
-                                        (cond-> {:kind :text :pos (point (:pos command)) :text text}
-                                          (:style command) (assoc :style (style (:style command)))
-                                          (some? (:text-anchor command)) (assoc :text-anchor
-                                                                         (name (choice (:text-anchor command) #{:start :middle :end} "text anchor")))))
+      "caption" (let [object-id (m/next-id document)
+                      caption (caption-properties {:kind :text :pos (point (:pos command))} command)]
+                  (-> context (assoc-in [:document :objects object-id] caption)
                       (bind-id id :objects object-id)))
+      "set-caption" (let [object-id (reference context :objects id)
+                          caption (get-in document [:objects object-id])]
+                      (require! (= :text (:kind caption)) "Choose an existing caption")
+                      (assoc-in context [:document :objects object-id] (caption-properties caption command)))
       "plus" (let [object-id (m/next-id document)
                    object (cond-> (m/plus-mark document (point (:pos command)))
                             (:style command) (assoc :style (style (:style command))))]

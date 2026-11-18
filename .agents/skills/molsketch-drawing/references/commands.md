@@ -36,7 +36,8 @@ New documents follow the supplied reference's style (14.3984pt bonds and 10pt He
 | `stereo-group` | optional `items`, `group` and/or `show-label` (boolean). Select the atoms at the stereocentre ends of wedge or hashed-wedge bonds. |
 | `condense` | `label` up to 40 characters, optional `items`, optional `atom` anchor (id or alias), optional `id` alias for the remaining atom |
 | `expand` | optional `items`; expands selected condensed groups and restores the endpoints of their attachment bonds |
-| `caption` | `pos`, `text`, optional `id` alias, `style`, and `text-anchor` of `"start"`, `"middle"`, or `"end"` |
+| `caption` | `pos`, `text` or `runs`, optional `id` alias, `style`, and `text-anchor` of `"start"`, `"middle"`, or `"end"` |
+| `set-caption` | Existing caption `id` or alias. Optional `text` or `runs`, `style`, and `text-anchor`. Keeps the caption's position and reaction links. |
 | `plus` | `pos`, optional `id` alias and `style`. Assign the alias to `pluses` in a reaction step |
 | `arrow` | `from`, `to`, optional `bend` or `control` and optional `control2`, `id` alias, `style`, `arrow-type`, optional `equilibrium-ratio` and `shaft-spacing` |
 | `set-equilibrium` | `id` of an existing equilibrium arrow and one or both of `equilibrium-ratio` and `shaft-spacing` |
@@ -89,6 +90,8 @@ The snapshot exposes schemes and their step IDs. Use `scheme` with an existing I
 Reflection keeps text readable, swaps outward label alignment, and reverses wedge/hash depth so absolute stereochemistry is retained. Select complete connected structures for reflection. Alignment/distribution treat each connected selected fragment as a unit, and each caption/arrow as another unit; they do not flatten molecular bond geometry. Duplication uses the same source-preserving insertion path as normal copy/paste, retaining chemical subgraphs and format metadata.
 
 An alignment reference can be an atom, bond, drawing object or group. The visible bounds of its complete molecule or outer group set the target. For example, `{"op":"align","mode":"center","items":[["objects","conditions"]],"to":["objects","arrow"]}` centres a caption above the arrow without moving the arrow or changing the caption's height.
+
+Caption `runs` have `text` and optional `font`, `size` in points, `color`, and numeric `face`. Add the flags for bold (1), italic (2), underline (4), subscript (32), or superscript (64). Use one script flag per run. For example, `{"op":"caption","id":"acid","pos":[100,72],"runs":[{"text":"H"},{"text":"2","face":32},{"text":"SO"},{"text":"4","face":32}]}` draws H₂SO₄. Use JSON newline escapes for multiple lines. `set-caption` with plain `text` preserves the styles on the unchanged prefix and suffix. Supply `runs` when you want to control the formatting of replacement text.
 
 Style properties: `bond-length`, `line-width`, `bold-width`, `bond-spacing` (fraction of each bond's actual length), `bond-spacing-abs` (points, taking precedence over relative spacing), `margin`, `hash-spacing`, `font`, `font-size`, `color` (`#RRGGBB`). Dimensions must be positive except a zero margin is allowed. Null clears an absolute-spacing override. Selected-node/caption styling updates imported runs as well as their entity styles. Document styling changes defaults; imported per-object/per-run overrides still apply. Absolute-spacing fields survive native ChemDraw's saved data, but its tested CDXML import renders different gaps; the exporter warns. Prefer relative spacing for that workflow until resolved, and use SVG to retain exact artwork. Inspect the actual render when changing fonts or sizes.
 

@@ -6,6 +6,7 @@
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.bridges :as bridges]
             [molsketch-cljs.arrange :as arrange]
+            [molsketch-cljs.captions :as captions]
             [molsketch-cljs.construction :as construction]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.drawing :as drawing]
@@ -29,13 +30,14 @@
 
 (defn document [state]
   (or (get-in state [:atom-edit :preview]) (get-in state [:equilibrium-edit :preview])
+      (get-in state [:text-edit :preview])
       (get-in state [:gesture :preview]) (get-in state [:nudge :preview]) (get-in state [:history :present])))
 
 (defn commit [state document]
   (let [document (if (identical? (:bonds document) (get-in state [:history :present :bonds])) document
                     (-> document m/synchronize-groups m/reconcile-schemes))
         items (m/all-items document)]
-    (-> state (update :history h/commit document) (dissoc :gesture :nudge :atom-edit :equilibrium-edit :stereo-edit :reaction-edit :import-request :bridge)
+    (-> state (update :history h/commit document) (dissoc :gesture :nudge :atom-edit :equilibrium-edit :stereo-edit :text-edit :reaction-edit :import-request :bridge)
         (update :selection #(m/expand-selection document (set/intersection % items)))
         (update :hover #(when (items %) %)))))
 
@@ -46,7 +48,7 @@
     (catch :default error (assoc state :message (.-message error)))))
 
 (defn cancel [state]
-  (cond-> (dissoc state :gesture :nudge :atom-edit :equilibrium-edit :stereo-edit :template-preview :import-request :bridge)
+  (cond-> (dissoc state :gesture :nudge :atom-edit :equilibrium-edit :stereo-edit :text-edit :template-preview :import-request :bridge)
     (:import-request state) (assoc :message "Import cancelled")
     (:nudge state) (assoc :message "Move cancelled")
     (#{:duplicate :chain :ring :template} (get-in state [:gesture :mode])) (assoc :selection (get-in state [:gesture :before-selection]))))
@@ -634,6 +636,50 @@
 
 (defn active-selection [state]
   (if-let [hover (:hover state)] #{hover} (:selection state)))
+
+(defn caption-id [document [kind id]]
+  (when (and (= kind :objects) (= :text (get-in document [:objects id :kind]))) id))
+
+(defn selected-caption [state]
+  (let [doc (document state)
+        ids (keep #(caption-id doc %) (active-selection state))]
+    (when (= 1 (count ids)) (first ids))))
+
+(defn begin-caption [state position id]
+  (let [state (cancel state)
+        base (document state)
+        caption (get-in base [:objects id] {:kind :text :pos position :text ""})
+        runs (captions/editing-runs caption)]
+    (assoc state :text-edit {:base base :caption caption :id (or id (m/next-id base)) :existing? (some? id)
+                             :runs runs :initial-runs runs :anchor (:text-anchor caption "start")})))
+
+(defn preview-caption [state runs anchor]
+  (let [{:keys [base caption id existing? initial-runs]} (:text-edit state)
+        value (captions/text runs)
+        caption (cond-> caption
+                  (not= runs initial-runs) (captions/with-runs runs)
+                  (not= anchor (:text-anchor caption "start")) (assoc :text-anchor anchor))
+        object (if (and (not existing?) (nil? (:runs caption)) (= "start" anchor) (= "+" (str/trim value)))
+                 (m/plus-mark base (:pos caption))
+                 caption)]
+    (update state :text-edit assoc :runs runs :anchor anchor
+            :preview (when-not (str/blank? value) (assoc-in base [:objects id] object)))))
+
+(defn change-caption-text [state value]
+  (let [{:keys [runs anchor]} (:text-edit state)]
+    (preview-caption state (captions/change-text runs value) anchor)))
+
+(defn format-caption [state start end face]
+  (let [{:keys [runs anchor]} (:text-edit state)]
+    (preview-caption state (captions/toggle-face runs start end face) anchor)))
+
+(defn apply-caption [state]
+  (let [{:keys [base id preview existing? runs]} (:text-edit state)]
+    (if (str/blank? (captions/text runs)) state
+      (let [updated (or preview base)]
+        (-> state (commit updated)
+            (assoc :selection (m/expand-selection updated #{[:objects id]}) :hover nil
+                   :message (if existing? "Caption updated" "Caption placed")))))))
 
 (defn stereo-selection [state]
   (m/stereo-targets (document state) (or (seq (:selection state)) (active-selection state))))

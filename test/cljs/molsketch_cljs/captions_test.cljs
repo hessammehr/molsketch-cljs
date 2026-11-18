@@ -1,0 +1,70 @@
+(ns molsketch-cljs.captions-test
+  (:require [cljs.test :refer-macros [deftest is]]
+            [clojure.string :as str]
+            [molsketch-cljs.captions :as captions]
+            [molsketch-cljs.editor :as editor]
+            [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.cdxml :as cdxml]
+            [molsketch-cljs.formats.chemdraw :as chemdraw]
+            [molsketch-cljs.formats.svg :as svg]
+            [molsketch-cljs.model :as m]))
+
+(deftest changing-a-caption-preserves-untouched-ranges
+  (let [initial [{:text "H" :face 1} {:text "2" :face 32} {:text "O\r" :font "Arial"} {:text "\nHeat 🧪"}]
+        editable (captions/editing-runs {:runs initial})
+        changed (captions/change-text editable "H2O\nHeat 🧫")
+        script (captions/toggle-face changed 1 2 64)]
+    (is (= "H2O\nHeat 🧪" (captions/text editable)))
+    (is (= [{:text "H" :face 1} {:text "2" :face 32} {:text "O\n" :font "Arial"} {:text "Heat 🧫"}] changed))
+    (is (= {:text "2" :face 64} (second script)))
+    (is (= {:text "2"} (second (captions/toggle-face script 1 2 64))))))
+
+(deftest linked-conditions-edit-in-place-and-undo-once
+  (let [document (assoc m/blank
+                        :nodes {5 {:pos [10 75] :elem :N} 6 {:pos [118 75] :elem :O}}
+                        :objects {1 {:kind :arrow :from [25 75] :to [100 75]}
+                                  2 {:kind :text :pos [62.5 46] :runs [{:text "H"} {:text "2" :face 32} {:text "O"}]
+                                     :text "H2O" :text-anchor "middle"}}
+                        :schemes {3 [{:id 4 :arrows [1] :reactants [[5]] :products [[6]] :above [{:object 2}]}]})
+        state (assoc (editor/create document) :selection #{[:objects 2]})
+        start (editor/begin-caption state nil (editor/selected-caption state))
+        preview (-> start (editor/change-caption-text "H2O\nHeat") (editor/format-caption 4 8 2))
+        applied (editor/apply-caption preview)
+        result (editor/document applied)
+        {:keys [text-anchor runs pos]} (get-in result [:objects 2])]
+    (is (= document (editor/document (editor/cancel preview))))
+    (is (empty? (get-in preview [:history :past])))
+    (is (= result (editor/document preview)))
+    (is (= document (editor/document (editor/apply-caption start))))
+    (is (= "middle" text-anchor))
+    (is (= [62.5 46] pos))
+    (is (= [{:text "H"} {:text "2" :face 32} {:text "O\n"} {:text "Heat" :face 2}] runs))
+    (is (= (:schemes document) (:schemes result)))
+    (is (= 1 (count (get-in applied [:history :past]))))
+    (is (= document (editor/document (editor/undo applied))))
+    (is (= result (editor/document (editor/redo (editor/undo applied)))))
+    (doseq [restored [(svg/read (svg/write result))
+                      (cdxml/read (cdxml/write result))
+                      (-> result chemdraw/write cdx/write cdx/read chemdraw/read)]]
+      (let [object (get-in restored [:objects 2])]
+        (is (= "H2O\nHeat" (:text object)))
+        (is (= "middle" (:text-anchor object)))
+        (is (= (mapv #(:face % 0) runs) (mapv #(:face % 0) (:runs object))))
+        (is (= [{:object 2}] (-> restored :schemes vals first first :above)))))))
+
+(deftest editing-native-text-discards-stale-line-positions
+  (let [source (str "<CDXML><page id=\"1\"><t id=\"2\" p=\"25 75\" Justification=\"Center\""
+                    " LineStarts=\"0 4\" WordWrapWidth=\"60\"><s face=\"2\">one\ntwo</s></t></page></CDXML>")
+        document (cdxml/read source)
+        edited (-> (editor/create document)
+                   (editor/begin-caption nil 2)
+                   (editor/change-caption-text "longer\ntwo")
+                   editor/apply-caption
+                   editor/document)
+        exported (cdxml/write edited)
+        object (get-in (cdxml/read exported) [:objects 2])]
+    (is (= source (cdxml/write document)))
+    (is (str/includes? exported "WordWrapWidth=\"60\""))
+    (is (not (str/includes? exported "LineStarts")))
+    (is (= "longer\ntwo" (:text object)))
+    (is (= [2] (mapv :face (:runs object))))))

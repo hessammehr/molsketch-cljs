@@ -1017,7 +1017,9 @@
                                                  :objects (case (:kind after)
                                                             :text (cond-> (move-text original (mapv - (:pos after) (:pos before)))
                                                               (not= (select-keys after caption-keys) (select-keys before caption-keys))
-                                                              (update :properties merge (dissoc (:properties (object-tree document resources id after)) 0x708)))
+                                                              (update :properties
+                                                                      #(merge (dissoc % 0x704)
+                                                                              (dissoc (:properties (object-tree document resources id after)) 0x708))))
                                                             :plus (update original :properties merge (:properties (object-tree document resources id after)))
                                                             :arrow (patch-arrow document resources id original after))) :id id))))
                               (assoc-in tree path nil)) tree)) tree (kind baseline)))
