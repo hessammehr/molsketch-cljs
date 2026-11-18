@@ -29,13 +29,13 @@
 
 (defn document [state]
   (or (get-in state [:atom-edit :preview]) (get-in state [:equilibrium-edit :preview])
-      (get-in state [:gesture :preview]) (get-in state [:history :present])))
+      (get-in state [:gesture :preview]) (get-in state [:nudge :preview]) (get-in state [:history :present])))
 
 (defn commit [state document]
   (let [document (if (identical? (:bonds document) (get-in state [:history :present :bonds])) document
                     (-> document m/synchronize-groups m/reconcile-schemes))
         items (m/all-items document)]
-    (-> state (update :history h/commit document) (dissoc :gesture :atom-edit :equilibrium-edit :reaction-edit :import-request :bridge)
+    (-> state (update :history h/commit document) (dissoc :gesture :nudge :atom-edit :equilibrium-edit :reaction-edit :import-request :bridge)
         (update :selection #(m/expand-selection document (set/intersection % items)))
         (update :hover #(when (items %) %)))))
 
@@ -46,9 +46,32 @@
     (catch :default error (assoc state :message (.-message error)))))
 
 (defn cancel [state]
-  (cond-> (dissoc state :gesture :atom-edit :equilibrium-edit :template-preview :import-request :bridge)
+  (cond-> (dissoc state :gesture :nudge :atom-edit :equilibrium-edit :template-preview :import-request :bridge)
     (:import-request state) (assoc :message "Import cancelled")
+    (:nudge state) (assoc :message "Move cancelled")
     (#{:duplicate :chain :ring :template} (get-in state [:gesture :mode])) (assoc :selection (get-in state [:gesture :before-selection]))))
+
+(defn nudge-ready? [state]
+  (and (seq (:selection state)) (#{:select :lasso} (:tool state))
+       (not-any? state [:gesture :atom-edit :equilibrium-edit :reaction-edit :template-panel
+                        :condense-edit :text-edit :structure-input :import-request])))
+
+(defn finish-nudge [state]
+  (if-let [preview (get-in state [:nudge :preview])]
+    (assoc (commit state preview) :message "Selection moved")
+    state))
+
+(defn nudge [state key delta repeat?]
+  (let [continuing? (and repeat? (= key (get-in state [:nudge :key])))]
+    (if (and (nudge-ready? state) (or (not repeat?) continuing?))
+      (let [state (if continuing? state (finish-nudge state))
+            base (get-in state [:history :present])
+            selection (m/expand-selection base (:selection state))
+            offset (v/translate (get-in state [:nudge :offset] [0 0]) delta)]
+        (assoc state :nudge {:key key :offset offset
+                             :preview (m/transform-selection base selection #(v/translate % offset))}
+               :message "Moving selection · Esc cancels"))
+      state)))
 
 (defn begin-reaction [state]
   (let [state (cancel state)]

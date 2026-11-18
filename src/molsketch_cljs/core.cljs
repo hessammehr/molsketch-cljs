@@ -232,9 +232,17 @@
               (swap! app-state editor/bridge-option :bridge-length (min bridges/max-atoms (max 1 length))))
     (swap! app-state editor/commit (arrange/rotate (current) (:selection @app-state) angle nil))))
 
+(def modifier-keys #{"Alt" "Shift" "Meta" "Control"})
+
 (defn update-gesture-modifiers! [event]
-  (when (#{"Alt" "Shift" "Meta" "Control"} (.-key event))
+  (when (modifier-keys (.-key event))
     (swap! app-state editor/refresh-modifiers (drawing-modifiers event))))
+
+(def nudge-directions {"ArrowLeft" [-1 0] "ArrowRight" [1 0] "ArrowUp" [0 -1] "ArrowDown" [0 1]})
+
+(defn canvas-key? [event]
+  (let [target (.-target event)]
+    (or (= @svg-element target) (= (.-body js/document) target))))
 
 (defn begin-reaction! []
   (swap! app-state editor/begin-reaction)
@@ -264,12 +272,20 @@
   (when-not (or (editing-text? event) (:template-panel @app-state) (:condense-edit @app-state)
                 (:equilibrium-edit @app-state))
     (let [key (.-key event) lower (str/lower-case key) command (or (.-metaKey event) (.-ctrlKey event))
+          direction (nudge-directions key)
+          nudge? (and direction (not command) (not (.-altKey event)) (canvas-key? event)
+                      (editor/nudge-ready? @app-state))
+          _ (when (and (:nudge @app-state) (not (or nudge? (modifier-keys key) (= key "Escape"))))
+              (swap! app-state editor/finish-nudge))
           state @app-state selection (editor/active-selection state)
           handled?
           (cond
             (:reaction-edit state) (reaction-key event state key lower command)
+            nudge?
+            (do (swap! app-state editor/nudge key (v/scale direction (if (.-shiftKey event) 10 1)) (.-repeat event)) true)
             (= key "Escape")
             (do (swap! app-state (cond
+                                   (:nudge state) editor/cancel
                                    (= :transform (get-in state [:gesture :mode])) #(assoc (editor/cancel %) :message "Transform cancelled")
                                    (= :template (:tool state)) editor/disarm-template
                                    (= :bridge (:tool state)) editor/cancel-bridge
@@ -541,7 +557,7 @@
   (let [state @app-state document (editor/document state)
         export-format (:export-format state :svg)
         {:keys [x y zoom]} (:view state) [width height] (:size state)]
-    [:main
+    [:main {:on-pointer-down-capture #(when (:nudge @app-state) (swap! app-state editor/finish-nudge))}
      [:header [:div.brand "molsketch" [:span "a chemical drawing workspace"]]
       [:nav {:aria-label "Drawing files"}
        [:button {:on-click new-drawing!} "New"]
@@ -732,6 +748,8 @@
   (.addEventListener js/window "paste" paste!)
   (.addEventListener js/window "keyup" (fn [event]
                                          (update-gesture-modifiers! event)
+                                         (when (= (.-key event) (get-in @app-state [:nudge :key]))
+                                           (swap! app-state editor/finish-nudge))
                                          (when (= " " (.-key event)) (swap! app-state assoc :space false))))
   (.addEventListener js/window "blur" #(swap! app-state (fn [state] (-> state editor/cancel (assoc :space false)))))
   (add-watch app-state :autosave

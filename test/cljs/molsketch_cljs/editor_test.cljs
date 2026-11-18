@@ -22,6 +22,55 @@
       (is (= 1 (count (get-in committed [:history :past]))))
       (is (= ethanol (e/document (e/undo committed)))))))
 
+(deftest keyboard-nudges-use-drawing-points-and-one-undo-step
+  (let [unrelated {:kind :text :text "Reference" :pos [95 80]}
+        drawing (-> ethanol
+                    (assoc-in [:nodes 3 :label-pos] [24 3])
+                    (assoc :objects {11 {:kind :arrow :from [34 10] :to [62 10] :control [48 5]}
+                                     12 {:kind :text :text "MeOH" :pos [42 2]}
+                                     13 unrelated}))
+        [base _ group] (m/group-items drawing (disj (m/all-items drawing) [:objects 13]))
+        initial (assoc (e/create base) :selection #{[:groups group]})
+        preview (-> initial
+                    (e/nudge "ArrowRight" [1 0] false)
+                    (e/nudge "ArrowRight" [1 0] true)
+                    (e/nudge "ArrowRight" [10 0] true))
+        moved (e/document preview)
+        committed (e/finish-nudge preview)]
+    (is (empty? (get-in preview [:history :past])))
+    (is (= base (get-in preview [:history :present])))
+    (is (= [12 0] (get-in moved [:nodes 1 :pos])))
+    (is (= [36 3] (get-in moved [:nodes 3 :label-pos])))
+    (is (= {:kind :arrow :from [46 10] :to [74 10] :control [60 5]} (get-in moved [:objects 11])))
+    (is (= [54 2] (get-in moved [:objects 12 :pos])))
+    (is (= unrelated (get-in moved [:objects 13])))
+    (is (= (:style base) (:style moved)))
+    (is (= (:bonds base) (:bonds moved)))
+    (is (= moved (e/document committed) (e/document (e/redo (e/undo committed)))))
+    (is (= [base] (get-in committed [:history :past])))
+    (is (= base (e/document (e/undo committed)) (e/document (e/cancel preview))))
+    (is (= (e/document preview)
+           (e/document (-> initial (assoc-in [:view :zoom] 7)
+                           (e/nudge "ArrowRight" [1 0] false)
+                           (e/nudge "ArrowRight" [1 0] true)
+                           (e/nudge "ArrowRight" [10 0] true)))))))
+
+(deftest a-cancelled-nudge-ignores-autorepeat-until-the-next-press
+  (let [initial (assoc (e/create ethanol) :selection #{[:nodes 1]})
+        active (e/nudge initial "ArrowUp" [0 -1] false)
+        cancelled (e/cancel active)
+        changed-key (e/nudge active "ArrowLeft" [-1 0] false)
+        second (e/finish-nudge changed-key)]
+    (is (= ethanol (e/document cancelled)))
+    (is (= (:selection initial) (:selection cancelled)))
+    (is (= cancelled (e/nudge cancelled "ArrowUp" [0 -1] true)))
+    (is (= changed-key (e/nudge changed-key "ArrowUp" [0 -1] true)))
+    (is (= [-1 -1] (get-in (e/document second) [:nodes 1 :pos])))
+    (is (= [0 -1] (get-in (e/document (e/undo second)) [:nodes 1 :pos])))
+    (is (= ethanol (e/document (e/undo (e/undo second)))))
+    (is (not (e/nudge-ready? (e/create ethanol))))
+    (is (not (e/nudge-ready? (assoc initial :tool :template))))))
+
 (deftest drawing-and-joining
   (let [state (-> (e/create m/blank) (assoc :tool :bond)
                   (e/pointer-down [0 0] {}) (e/pointer-up [14 0] {}))
