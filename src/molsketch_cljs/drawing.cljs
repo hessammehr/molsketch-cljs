@@ -607,3 +607,7 @@
     {:left (- left padding) :top (- top padding)
      :width (+ (- right left) (* 2 padding))
      :height (+ (- bottom top) (* 2 padding))}))
+
+(defn artwork-warnings [document]
+  (when (some #(= :bracketed-group (:feature %)) (:warnings document))
+    ["The vector artwork omits repeat brackets. CDX and CDXML retain complete repeat units."]))

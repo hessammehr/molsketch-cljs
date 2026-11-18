@@ -1,5 +1,6 @@
 (ns molsketch-cljs.cdx-source-test
-  (:require [cljs.test :refer-macros [async deftest is]]
+  (:require [clojure.string :as str]
+            [cljs.test :refer-macros [async deftest is]]
             [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-source :as source]
@@ -140,6 +141,67 @@
     (is (= [1 0 12 0 0 0] (source/map-references 0x432 attachments #(when (= 2 %) 12))))
     (is (= [11 0 0 0 33 4 12 0 0 0 32 4] (source/map-references 0xe represented #(+ 10 %))))
     (is (= [1 2] (vec (source/references {:properties {0x432 attachments}}))))))
+
+(deftest copying-complete-repeat-units-keeps-their-native-brackets
+  (let [input (fs/readFileSync "test/fixtures/transfer/bracketed-repeat-unit.cdxml" "utf8")
+        document (cdxml/read input)
+        selected (m/selected-document document #{[:nodes 1] [:nodes 2] [:nodes 3] [:nodes 4]})
+        [duplicated copied ids] (m/append-document document selected [0 55])
+        repeated-members [[2 3 6] (mapv ids [[:nodes 2] [:nodes 3] [:bonds 6]])]
+        repeated-connections [[[5 2] [7 3]]
+                              (mapv #(mapv ids %) [[[:bonds 5] [:nodes 2]] [[:bonds 7] [:nodes 3]]])]
+        check-graphics (fn [tree]
+                         (mapv #(mapv (comp cdx/read-point vec) (partition 8 (chemdraw/prop % 0x204)))
+                               (tagged tree 0x8007)))]
+    (is (= input (cdxml/write document)))
+    (is (= #{1 2 3 4} (set (keys (:nodes (-> selected cdxml/write cdxml/read))))))
+    (is (empty? (tagged (chemdraw/write selected) 0x8006)) "Leave unrelated text behind")
+    (is (= 2 (count (source/bracket-graphics (chemdraw/write selected)))))
+    (doseq [reopened [(-> duplicated cdxml/write cdxml/read)
+                      (-> duplicated chemdraw/write cdx/write cdx/read chemdraw/read)]]
+      (let [tree (chemdraw/write reopened)
+            units (tagged tree 0x8017)
+            links (mapv #(mapv (comp vec source/references first :children) (:children %)) units)
+            [left right moved-left moved-right] (check-graphics tree)
+            remap (mapv #(mapv (fn [p] (v/translate p [0 55])) %) [left right])]
+        (is (= 2 (count units)))
+        (is (= repeated-members (mapv source/bracket-members units)))
+        (is (= repeated-connections links))
+        (is (= remap [moved-left moved-right]))
+        (is (= 4 (count (source/bracket-graphics tree))))
+        (is (every? #(= 3 (chemdraw/number-prop % 0xa06 0)) (tagged tree 0x8007)))
+        (is (every? #(= [0 0 110] (chemdraw/prop % 0xa2a)) units))
+        (is (no-dangling-references? tree))
+        (is (empty? (chemdraw/bracket-warnings duplicated tree)))))
+    (let [tree (chemdraw/write duplicated)
+          moved (m/transform-selection duplicated copied #(v/translate % [5 12]))
+          original (check-graphics tree)
+          after (check-graphics (chemdraw/write moved))]
+      (is (= (take 2 original) (take 2 after)))
+      (is (= (map (fn [points] (mapv #(v/translate % [5 12]) points)) (drop 2 original)) (drop 2 after))))
+    (let [finite (-> input
+                     (str/replace "BracketUsage=\"SRU\" BracketedObjectIDs" "BracketUsage=\"MultipleGroup\" RepeatCount=\"2.75\" BracketedObjectIDs")
+                     cdxml/read chemdraw/write cdx/write cdx/read chemdraw/read cdxml/write)]
+      (is (str/includes? finite "RepeatCount=\"2.75\"")))))
+
+(deftest repeat-unit-selection-and-chemical-export-respect-the-bracket-scope
+  (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/bracketed-repeat-unit.cdxml" "utf8"))
+        cut (m/selected-document document #{[:nodes 2] [:nodes 3]})
+        unrelated (m/selected-document document #{[:nodes 8] [:nodes 9]})
+        deleted (m/delete-selection document #{[:nodes 1]})]
+    (doseq [incomplete [cut deleted]]
+      (let [tree (chemdraw/write incomplete)]
+        (is (empty? (tagged tree 0x8017)))
+        (is (empty? (tagged tree 0x8007)))
+        (is (no-dangling-references? tree))
+        (is (some #(str/includes? % "crossing bonds") (cdxml/export-warnings incomplete)))))
+    (is (empty? (tagged (chemdraw/write unrelated) 0x8017)))
+    (is (empty? (chemdraw/bracket-warnings unrelated (chemdraw/write unrelated))))
+    (is (seq (drawing/artwork-warnings cut)))
+    (is (empty? (drawing/artwork-warnings unrelated)))
+    (is (= 2 (count (:nodes (chemistry/require-chemical-graph unrelated)))))
+    (is (thrown-with-msg? js/Error #"bracketed chemistry" (chemistry/export-smiles cut)))
+    (is (thrown-with-msg? js/Error #"bracketed chemistry" (chemistry/export-ctfile document :sdf)))))
 
 (deftest selection-retains-owned-chemistry
   (let [document (cdxml/read complex-source)

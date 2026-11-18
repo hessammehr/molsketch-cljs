@@ -3,6 +3,7 @@
             ["path" :as path]
             [clojure.string :as str]
             [molsketch-cljs.agent :as agent]
+            [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.transfer :as transfer]
             [molsketch-cljs.formats.native :as native]
@@ -45,6 +46,7 @@
 (defn export-warnings [document filename]
   (let [extension (str/lower-case (path/extname filename))]
     (cond-> (vec (case extension ".cdx" (chemdraw/export-warnings document) ".cdxml" (cdxml/export-warnings document)
+                      (".svg" ".emf") (drawing/artwork-warnings document)
                       (".mol" ".sdf") (chemdraw/radical-warnings document)
                       (".smi" ".smiles") (chemistry/smiles-warnings document) []))
       (and (#{".mol" ".sdf" ".smi" ".smiles"} extension) (seq (:objects document)))

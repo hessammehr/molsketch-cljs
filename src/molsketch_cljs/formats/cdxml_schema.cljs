@@ -18,6 +18,11 @@
 (def bond-displays {0 "Solid" 1 "Dash" 2 "Hash" 3 "WedgedHashBegin" 4 "WedgedHashEnd" 5 "Bold"
                     6 "WedgeBegin" 7 "WedgeEnd" 8 "Wavy" 9 "HollowWedgeBegin" 10 "HollowWedgeEnd"
                     11 "WavyWedgeBegin" 12 "WavyWedgeEnd" 13 "Dot" 14 "DashDot"})
+(def bracket-uses
+  {0 "Unspecified" 1 "Unused1" 2 "Unused2" 3 "SRU" 4 "Monomer" 5 "Mer" 6 "Copolymer"
+   7 "CopolymerAlternating" 8 "CopolymerRandom" 9 "CopolymerBlock" 10 "Crosslink" 11 "Graft"
+   12 "Modification" 13 "Component" 14 "MixtureUnordered" 15 "MixtureOrdered" 16 "MultipleGroup"
+   17 "Generic" 18 "Anypolymer"})
 
 ;; The binary tag, XML attribute, representation, and optional enumeration.
 (def properties
@@ -64,9 +69,15 @@
    [0xa00 "GraphicType" :enum {0 "Undefined" 1 "Line" 2 "Arc" 3 "Rectangle" 4 "Oval" 5 "Orbital" 6 "Bracket" 7 "Symbol"}]
    [0xa01 "LineType" :enum lines] [0xa02 "ArrowType" :enum {0 "NoHead" 1 "HalfHead" 2 "FullHead" 4 "Resonance" 8 "Equilibrium" 16 "Hollow" 32 "RetroSynthetic"}]
    [0xa04 "OvalType" :enum {0 "Plain" 1 "Circle" 2 "Shaded" 4 "Filled" 8 "Dashed" 16 "Bold" 32 "Shadowed"}]
+   [0xa06 "BracketType" :enum {0 "RoundPair" 1 "SquarePair" 2 "CurlyPair" 3 "Square" 4 "Curly" 5 "Round"}]
    [0xa07 "SymbolType" :enum {8 "Plus"}]
    [0xa08 "CurveType" :u16] [0xa20 "HeadSize" :u16] [0xa21 "AngularSize" :decidegrees]
-   [0xa23 "CurvePoints" :curve-points] [0xa27 "BracketedObjectIDs" :ids]
+   [0xa22 "LipSize" :i16] [0xa23 "CurvePoints" :curve-points]
+   [0xa24 "BracketUsage" :enum8 bracket-uses]
+   [0xa25 "PolymerRepeatPattern" :enum8 {0 "HeadToTail" 1 "HeadToHead" 2 "EitherUnknown"}]
+   [0xa26 "PolymerFlipType" :enum8 {0 "Unspecified" 1 "NoFlip" 2 "Flip"}]
+   [0xa27 "BracketedObjectIDs" :ids] [0xa28 "RepeatCount" :f64] [0xa29 "ComponentOrder" :i16]
+   [0xa2a "SRULabel" :string]
    [0xa2b "GraphicID" :u32] [0xa2c "BondID" :u32] [0xa2d "InnerAtomID" :u32]
    [0xa2f "ArrowheadType" :enum {0 "Unspecified" 1 "Solid" 2 "Hollow" 3 "Angle"}]
    [0xa30 "ArrowheadCenterSize" :u16] [0xa31 "ArrowheadWidth" :u16] [0xa33 "ArrowShaftSpacing" :u16]
@@ -120,6 +131,9 @@
                                 (throw (ex-info "Unsupported CDXML property value" {:kind :unsupported-cdxml-value :property name :value value})))]
                       (cdx/bytes (integer n size (neg? n)) size))
       (:u8 :u16 :u32 :i8 :i16 :i32) (cdx/bytes (integer value size (#{:i8 :i16 :i32} kind)) size)
+      :f64 (let [buffer (js/ArrayBuffer. 8)]
+             (.setFloat64 (js/DataView. buffer) 0 (number value) true)
+             (vec (js/Uint8Array. buffer)))
       :bool [(if (boolean-value value) 1 0)]
       :implied (if (boolean-value value) [] (when (= tag 0x708) [0]))
       (:coordinate :angle) (coordinate value)
@@ -151,6 +165,7 @@
     (:enum :enum8) (or (get values (cdx/integer data false)) (get values (cdx/integer data true)) (str (cdx/integer data false)))
     (:u8 :u16 :u32) (str (cdx/integer data false))
     (:i8 :i16 :i32) (str (cdx/integer data true))
+    :f64 (str (.getFloat64 (js/DataView. (.-buffer (js/Uint8Array. (clj->js data)))) 0 true))
     (:bool :implied) (if (or (empty? data) (pos? (cdx/integer data false))) "yes" "no")
     (:coordinate :angle) (str (cdx/read-coordinate data))
     :spacing (str (/ (cdx/integer data false) 10))

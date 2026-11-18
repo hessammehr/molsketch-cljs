@@ -53,6 +53,18 @@
     0x8007 (when (plus-symbol? object) :objects)
     nil))
 
+(defn bracket-members [group]
+  (mapv #(cdx/integer (vec %) false) (partition 4 (get-in group [:properties 0xa27]))))
+
+(defn bracket-graphics [tree]
+  (into #{} (keep (fn [object]
+                   (when (= 0x8018 (:tag object))
+                     (when-let [data (get-in object [:properties 0xa2b])]
+                       (let [id (cdx/integer data false)]
+                         (when (pos? id) id)))))) (objects tree)))
+
+(def bracket-parts #{0x8017 0x8018 0x8019})
+
 (defn restrict-tree
   "Select visible source paths and their owned subtrees. Retain complete source
   contexts and referenced metadata; discard incomplete reaction steps."
@@ -72,25 +84,28 @@
                                         index (range (inc (count path))))) {} paths)
         below #(get items-below % #{})
         visible (set (vals paths))
-        kept (set/intersection visible present)]
+        kept (set/intersection visible present)
+        linked-graphics (bracket-graphics tree)]
     (letfn [(slice [object path full?]
               (when object
                 (let [descendants (below path) item (get paths path)
                       complete? (and (seq descendants) (set/subset? descendants kept))
-                      retained? (seq (set/intersection descendants kept))]
+                      retained? (seq (set/intersection descendants kept))
+                      bracket-graphic? (linked-graphics (:id object))]
                   (cond
                     item (when (kept item) object)
-                    (and (seq descendants) (not retained?) (not (empty? path))) nil
-                    (or (empty? path) retained? full? (seq (mapcat references (objects object)))
+                    (and (seq descendants) (not retained?) (not bracket-graphic?) (not (empty? path))) nil
+                    (or (empty? path) retained? full? bracket-graphic? (seq (mapcat references (objects object)))
                         (and (not partial?) (empty? descendants)))
                     (cond-> (update object :children
                                     #(vec (keep-indexed (fn [i child] (slice child (conj path :children i) (or complete? full?))) %)))
-                      (and (:xml object) partial? (not full?) (not complete?))
+                      (and (:xml object) partial? (not full?) (not complete?)
+                           (not bracket-graphic?) (not (bracket-parts (:tag object))))
                       (update-in [:xml :children]
                                  #(filterv (fn [child] (or (contains? child :object)
                                                           (#{"fonttable" "colortable"} (:name child))))
                                            (filter map? %))))))))
-            (clean [object ids]
+            (clean [object ids graphics]
               (let [refs (remove zero? (references object))
                     missing (remove ids refs)
                     properties (reduce-kv
@@ -99,16 +114,20 @@
                                     (if-let [data (map-references tag data #(when (or (zero? %) (ids %)) %))]
                                       (assoc props tag data) props)
                                     (assoc props tag data))) {} (:properties object))
-                    children (vec (keep #(clean % ids) (:children object)))]
+                    children (vec (keep #(clean % ids graphics) (:children object)))]
                 (when-not (or (and (= 0x800e (:tag object)) (seq missing))
+                              ;; A partially retained repeat would describe different chemistry.
+                              (and (bracket-parts (:tag object))
+                                   (or (seq missing) (not= (count children) (count (:children object)))))
+                              (and (linked-graphics (:id object)) (not (graphics (:id object))))
                               (and (#{0x800d 0x8002 0x8003} (:tag object)) (seq (:children object)) (empty? children))
-                              (and (#{0x8007 0x8017 0x8018 0x8019} (:tag object)) (seq refs) (empty? (filter ids refs))))
+                              (and (= 0x8007 (:tag object)) (seq refs) (empty? (filter ids refs))))
                   (assoc object :properties properties :children children))))]
       (let [sliced (slice tree [] (not partial?))]
         ;; Removal of a step can invalidate its scheme, then a reference to that
         ;; scheme. Iterate to a fixed point rather than leaving dangling IDs.
         (loop [current sliced]
-          (let [next (clean current (set (map :id (objects current))))]
+          (let [next (clean current (set (map :id (objects current))) (bracket-graphics current))]
             (if (= current next) next (recur next))))))))
 
 (defn palette [tree]

@@ -62,6 +62,7 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [x] Retain owned abbreviation subgraphs, known object references, stereo groups, and source style/resources through selection and repeated insertion; preserve native automatic bond-position flags.
 - [x] Verify full-reference insertion in ChemDraw: all 573 raw atoms, 557 bonds, 56 fragments, six schemes and nine steps survive the native save.
 - [x] Preserve inherited styles when combining differently styled source drawings. Verify bond width and label clearance, dashed arrow artwork, inherited caption runs, and generated label typography after CDX and CDXML reopen in molsketch.
+- [x] Keep native bracketed groups, bracket graphics, repeat metadata and crossing-bond links together when copying or translating a complete repeat unit. Diagnose an incomplete bracket group on native export and guard chemical conversion when it would flatten the repeat. [ChemDraw bracketed group specification](https://iupac.github.io/IUPAC-FAIRSpec/cdx_sdk/BracketedGroup.htm)
 - [ ] Complete opaque-reference and source document/table metadata handling when combining different documents.
 - [x] Circular mechanism arrows with endpoint/bend handles, plus fishhook, resonance, equilibrium, no-go, and wavy variants.
 - [x] Match wavy shaft spacing and endpoints against the two reference waves and an independent horizontal control. Check fractional lengths, rotation and curved waves in the render corpus.

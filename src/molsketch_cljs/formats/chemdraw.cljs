@@ -295,6 +295,47 @@
                              :nodes (update-vals nodes #(update % :pos local))}
                        multi? (assoc :ports (mapv #(-> % (select-keys [:atom :pos]) (update :pos local)) ordered)))})))))
 
+(defn bracketed-items [tree]
+  (let [objects (source/objects tree)
+        groups (seq (filter #(= 0x8017 (:tag %)) objects))]
+    (when groups
+      (let [by-id (into {} (map (juxt :id identity)) objects)]
+        (for [group groups
+              :let [items (into #{} (keep (fn [object]
+                                            (let [kind (source/visible-kind object)]
+                                              (when (#{:nodes :bonds} kind) [kind (:id object)]))))
+                                (mapcat #(source/objects (by-id %)) (source/bracket-members group)))]
+              :when (seq items)]
+          [group items])))))
+
+(defn bracketed-chemistry-warnings [tree]
+  (for [[group items] (bracketed-items tree)]
+    {:kind :unsupported-chemistry :feature :bracketed-group :object (:id group) :items items
+     :message "The source includes bracketed chemistry that cannot be represented by this MOL, SDF or SMILES exporter. Use CDX or CDXML for the bracketed group."}))
+
+(defn move-bracket-graphics [tree baseline document]
+  (let [moves (reduce (fn [moves [group items]]
+                        (let [offsets (for [id (sort (m/selection-nodes baseline items))
+                                            :let [before (get-in baseline [:nodes id :pos])
+                                                  after (get-in document [:nodes id :pos])]]
+                                        (when (and before after) (v/displacement before after)))
+                              offset (first offsets)
+                              translation (when (and offset (every? #(and % (< (v/distance offset %) 1e-8)) offsets))
+                                            offset)]
+                          (reduce (fn [moves id] (update moves id (fnil conj #{}) translation))
+                                  moves (source/bracket-graphics group))))
+                      {} (bracketed-items tree))
+        translations (into {} (keep (fn [[id offsets]]
+                                     (let [offset (first offsets)]
+                                       (when (and (= 1 (count offsets)) offset (not= [0 0] offset))
+                                         [id offset])))) moves)]
+    (if (empty? translations) tree
+      (letfn [(move [object]
+                (let [offset (translations (:id object))]
+                  (cond-> (update object :children #(mapv move %))
+                    offset (update :properties #(into {} (map (fn [[tag data]] [tag (source/translate tag data offset)])) %)))))]
+        (move tree)))))
+
 (defn chemical-warnings [tree supported-atom-types stereo-groups]
   (vec
    (for [object (tree-seq #(seq (:children %)) :children tree)
@@ -339,7 +380,8 @@
         attached (reduce-kv (fn [index node {:keys [bond-order]}]
                               (reduce (fn [index [port bond]] (assoc-in index [bond node] port))
                                       index (map-indexed vector bond-order))) {} groups)
-        warnings (chemical-warnings tree (into (set (keys groups)) (mapcat :port-ids (vals groups))) stereo-groups)
+        warnings (into (chemical-warnings tree (into (set (keys groups)) (mapcat :port-ids (vals groups))) stereo-groups)
+                       (bracketed-chemistry-warnings tree))
         absolute? (some #(pos? (number-prop % 0x501 0)) (stereo/fragments tree))
         result (atom (cond-> (assoc m/blank :style style)
                        (seq warnings) (assoc :warnings warnings)
@@ -760,10 +802,17 @@
   (when (:split-stereo-groups tree)
     ["An enhanced stereo group spans separate ChemDraw fragments or abbreviations. Use V3000 MOL/SDF or CXSMILES to retain the relationship."]))
 
+(defn bracket-warnings [document tree]
+  (when-let [expected (seq (filter #(= :bracketed-group (:feature %)) (:warnings document)))]
+    (let [retained (frequencies (map second (bracketed-items tree)))]
+      (when (some (fn [[items n]] (> n (get retained items 0))) (frequencies (map :items expected)))
+        ["This export omits a bracketed group whose members or crossing bonds are missing."]))))
+
 (defn export-warnings [document]
   (let [tree (when (or (:cdx-source document) (seq (:cdx-imports document))
                       (seq (m/current-aromatic document)) (seq (m/stereo-group-keys document))) (write document))]
-    (cond-> (vec (concat (arrow-warnings document) (cdx-radical-warnings document) (bond-warnings document tree) (stereo-warnings tree)))
+    (cond-> (vec (concat (arrow-warnings document) (cdx-radical-warnings document) (bond-warnings document tree)
+                         (stereo-warnings tree) (bracket-warnings document tree)))
       (some #(seq (get-in % [:cdx-source :tree :xml-losses]))
             (tree-seq #(seq (:cdx-imports %)) #(map :document (:cdx-imports %)) document))
       (conj "CDX conversion omits some CDXML-only properties or objects. Save CDXML or the drawing to retain them."))))
@@ -1084,6 +1133,7 @@
         rewired (rewired-atom-references document baseline)
         tree (reduce-kv source/replace-reference (write-abbreviations document resources tree) rewired)
         tree (source/restrict-tree tree baseline present partial?)
+        tree (move-bracket-graphics tree baseline document)
         tree (if (seq rewired) (coalesce-rewired-fragments tree document (set (vals rewired))) tree)]
     (-> (reactions/write-schemes tree document (:schemes baseline)
                                  #(layout/write-groups % (:groups baseline) (:groups document) present))

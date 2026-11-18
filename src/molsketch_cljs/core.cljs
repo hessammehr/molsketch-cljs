@@ -219,7 +219,9 @@
                    :smiles (-> (chemistry/export-smiles document)
                                (.then #(transfer/download (str % "\n") "chemical/x-daylight-smiles" "structure.smi")))
                    :native (transfer/download (native/write document) "application/edn" "drawing.molsketch"))))
-        (.then (fn [format-warnings] (message! (or (when-let [warnings (seq (case format :cdx (chemdraw/export-warnings document)
+        (.then (fn [format-warnings] (message! (or (when-let [warnings (seq (case format
+                                                                         (:svg :emf) (drawing/artwork-warnings document)
+                                                                         :cdx (chemdraw/export-warnings document)
                                                                          :cdxml (cdxml/export-warnings document)
                                                                          (:mol :sdf) (concat (chemdraw/radical-warnings document)
                                                                                              format-warnings)
@@ -231,9 +233,10 @@
         (.catch #(message! (str "Export failed: " (.-message %)))))))
 
 (defn print! []
-  (message! "Choose Save as PDF in the print dialog")
-  (-> (printing/print-drawing (exported))
-      (.catch #(message! (str "Could not prepare the print preview: " (.-message %))))))
+  (let [document (exported)]
+    (message! (str/join " · " (cons "Choose Save as PDF in the print dialog" (drawing/artwork-warnings document))))
+    (-> (printing/print-drawing document)
+        (.catch #(message! (str "Could not prepare the print preview: " (.-message %)))))))
 
 (defn finish-caption! [apply?]
   (if apply? (swap! app-state editor/apply-caption) (swap! app-state dissoc :text-edit))

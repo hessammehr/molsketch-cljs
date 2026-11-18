@@ -1,5 +1,6 @@
 (ns molsketch-cljs.transfer
   (:require [clojure.string :as str]
+            [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdxml :as cdxml]
@@ -54,8 +55,9 @@
   (if-let [clipboard (.-clipboard js/navigator)]
     (let [source (svg/write document)
           url (svg/data-url source)
+          status #(str/join " · " (cons % (drawing/artwork-warnings document)))
           copy-link #(-> (.writeText clipboard url)
-                         (.then (fn [] "SVG link copied for draw.io or molsketch. Use Save SVG for an artwork file.")))]
+                         (.then (fn [] (status "SVG link copied for draw.io or molsketch. Use Save SVG for an artwork file."))))]
       ;; draw.io understands the plain-text SVG URL. HTML takes precedence in
       ;; its paste handler and would create a label instead of a vector image.
       (if (and (exists? js/ClipboardItem) (.-supports js/ClipboardItem)
@@ -64,7 +66,7 @@
           (let [item (js/ClipboardItem. #js {"image/svg+xml" (js/Blob. #js [source] #js {:type "image/svg+xml"})
                                             "text/plain" (js/Blob. #js [url] #js {:type "text/plain"})})]
             (-> (.write clipboard #js [item])
-                (.then (fn [] "SVG artwork copied"))
+                (.then (fn [] (status "SVG artwork copied")))
                 (.catch (fn [_] (copy-link)))))
           (catch :default _ (copy-link)))
         (copy-link)))

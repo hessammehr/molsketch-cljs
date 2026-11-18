@@ -1,0 +1,32 @@
+<CDXML BondLength="14.3984375" LineWidth="0.907073974609375">
+  <page id="31">
+    <fragment id="20">
+      <n id="1" p="48 72"/>
+      <n id="2" p="60.47 64.80"/>
+      <n id="3" p="72.94 72"/>
+      <n id="4" p="85.41 64.80"/>
+      <b id="5" B="1" E="2" Order="1"/>
+      <b id="6" B="2" E="3" Order="1"/>
+      <b id="7" B="3" E="4" Order="1"/>
+    </fragment>
+    <graphic id="21" GraphicType="Bracket" BracketType="Square"
+             BracketUsage="SRU" PolymerRepeatPattern="HeadToTail" LipSize="144" BoundingBox="54 80 54 56"/>
+    <graphic id="22" GraphicType="Bracket" BracketType="Square"
+             BracketUsage="SRU" PolymerRepeatPattern="HeadToTail" LipSize="144" BoundingBox="79 56 79 80"/>
+    <bracketedgroup id="23" BracketUsage="SRU" BracketedObjectIDs="2 3 6"
+                    PolymerRepeatPattern="HeadToTail" SRULabel="n">
+      <bracketattachment id="24" GraphicID="21">
+        <crossingbond id="25" BondID="5" InnerAtomID="2"/>
+      </bracketattachment>
+      <bracketattachment id="26" GraphicID="22">
+        <crossingbond id="27" BondID="7" InnerAtomID="3"/>
+      </bracketattachment>
+    </bracketedgroup>
+    <fragment id="28">
+      <n id="8" p="137 64.8"/>
+      <n id="9" p="149.47 72" Element="8"/>
+      <b id="10" B="8" E="9" Order="1"/>
+    </fragment>
+    <t id="29" p="135 89"><s>Unrelated molecule</s></t>
+  </page>
+</CDXML>
