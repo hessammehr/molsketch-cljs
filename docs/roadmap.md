@@ -107,6 +107,7 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [x] Display owned ABS, OR and AND labels in the editor and vector exports. Match the native lactic-acid label baseline and ink bounds. Retain native visibility, placement, font and ownership through edits and CDX/CDXML codec reopens.
 - [x] Assign, renumber and clear enhanced stereo groups as one undoable edit. Toggle marker visibility independently. Verify two-centre assignment and CXSMILES copying in the browser, and authored group membership through CDX, CDXML, MOL and SDF readback.
 - [x] Keep legacy V2000 stereochemical scopes when several records become one MOL or a joined SDF table. Verify explicit absolute and independent mixture groups, relative isotope mass, unchanged unassigned centres and retained separate SDF record flags.
+- [x] Use the same legacy stereo scopes for Copy SMILES and SMILES file export. Verify CXSMILES readback for the combined drawing and a single selected mixture, and plain SMILES for a standalone absolute or unassigned record.
 - [ ] Re-save the labelled enhanced-stereo export in ChemDraw and extend MOL query/Sgroup/alias support.
 - [ ] Exact bond-to-label clipping, wedges, hashes, and double-bond junctions, with native vector comparisons.
 - [x] Transparent crossing gaps in the renderer and vector exports. Retain native bond drawing order and compare ten outlines in independent native controls.

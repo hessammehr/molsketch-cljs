@@ -244,9 +244,36 @@
                      (is (not-any? #(str/includes? % "uses the cleared flag") (:warnings connected)))
                      (js/Promise.all
                       #js [(chemistry/write-smiles graph)
+                           (chemistry/export-smiles combined)
+                           (chemistry/export-smiles legacy-drawing)
                            (chemistry/canonical-smiles
                             "[13CH3][C@H](O)C(=O)O.C[C@H](Br)[C@@H](Cl)CO.C[C@H](F)Cl.CC(O)C(=O)O |a:1,&1:7,9,&2:14|")]))))
           (.then (fn [smiles] (is (apply = (array-seq smiles))) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest smiles-export-retains-the-selected-legacy-mixture
+  (async done
+    (let [source (fs/readFileSync "test/fixtures/transfer/legacy-stereo.sdf" "utf8")
+          [absolute mixture _ unassigned :as records] (mapv chemistry/display-mol (molfile/sdf-records source))
+          document (chemistry/combine-records records)
+          ids (:nodes (second (m/drawing-records document)))
+          selected (m/selected-document document (m/molecular-items document ids))]
+      (-> (js/Promise.all #js [(chemistry/export-smiles selected)
+                              (chemistry/export-smiles mixture)
+                              (chemistry/canonical-smiles "C[C@H](Br)[C@@H](Cl)CO |&1:1,3|")
+                              (chemistry/export-smiles absolute)
+                              (chemistry/export-smiles unassigned)])
+          (.then (fn [result]
+                   (let [[copied standalone expected absolute unassigned] (array-seq result)]
+                     (is (= expected copied standalone))
+                     (is (= "[13CH3][C@H](O)C(=O)O" absolute))
+                     (is (= "CC(O)C(=O)O" unassigned))
+                     (-> (chemistry/read-smiles copied)
+                         (.then (fn [pasted]
+                                  (is (= {[:and 1] 2} (update-vals (m/stereo-groups pasted) count)))
+                                  (chemistry/export-smiles pasted)))
+                         (.then (fn [reopened] (is (= copied reopened))))))))
+          (.then done)
           (.catch (fn [error] (is false (str error)) (done)))))))
 
 (deftest insertion-retains-absolute-stereochemistry

@@ -39,7 +39,7 @@
     ".emf" (emf/write document)
     ".cdx" (js/Buffer.from (cdx/write (chemdraw/write (chemdraw/place-on-page document))))
     ".cdxml" (cdxml/write (chemdraw/place-on-page document))
-    (".smi" ".smiles") (-> (chemistry/write-smiles document) (.then #(str % "\n")))
+    (".smi" ".smiles") (-> (chemistry/export-smiles document) (.then #(str % "\n")))
     (throw (ex-info (str "Unsupported output extension: " filename) {}))))
 
 (defn export-warnings [document filename]

@@ -169,9 +169,11 @@
   (when (some #(#{1 3} (:radical %)) (abbreviations/chemical-nodes document))
     ["SMILES retains radical electron counts but does not distinguish singlet and triplet spin states."]))
 
+(defn write-graph-smiles [graph]
+  (with-molecule (molfile/write graph) (graph-smiles-writer graph)))
+
 (defn write-smiles [document]
-  (let [graph (require-chemical-graph document)]
-    (with-molecule (molfile/write graph) (graph-smiles-writer graph))))
+  (write-graph-smiles (require-chemical-graph document)))
 
 (defn edit-stereo [document ids changes]
   (when (empty? ids) (throw (ex-info "Select a stereocentre with a wedge or hashed wedge" {})))
@@ -513,15 +515,20 @@
         (assoc graph :mol-chiral (if (every? #{[:absolute]} (keys (m/stereo-groups graph))) 1 0)))
       graph)))
 
-(defn retain-legacy-stereo [graph]
+(defn retain-legacy-stereo [graph format]
   (let [records (vec (m/drawing-records graph))
         legacy (filterv #(legacy-record? graph %) records)
         one-scope? (and (= 1 (count records)) (= (set (keys (:nodes graph))) (:nodes (first records))))
         marked (into #{} (keep m/wedged-atom) (vals (:bonds graph)))
         to-check? (fn [id]
                     (let [node (get-in graph [:nodes id])]
-                      (and (nil? (:stereo-group node)) (or (marked id) (#{1 2} (:mol-parity node))))))]
-    (if (and (not one-scope?) (some #(some to-check? (:nodes %)) legacy))
+                      (and (nil? (:stereo-group node)) (or (marked id) (#{1 2} (:mol-parity node))))))
+        candidates (filter #(some to-check? (:nodes %)) legacy)
+        ;; SMILES has no counts line. A single mixture also needs a group.
+        promote? (if (= format :smiles)
+                   (some #(= 0 (:mol-chiral %)) candidates)
+                   (and (seq candidates) (not one-scope?)))]
+    (if promote?
       (-> (resolve-relative-isotopes graph)
           (.then (fn [resolved]
                    (-> (assigned-tetrahedra resolved)
@@ -531,10 +538,14 @@
                                   (if (= explicit resolved) graph explicit))))))))
       (js/Promise.resolve graph))))
 
+(defn export-smiles [document]
+  (-> (retain-legacy-stereo (require-chemical-graph document) :smiles)
+      (.then write-graph-smiles)))
+
 (defn export-ctfile [document format]
   (let [graph (mol-graph document)
         graphs (if (= format :sdf) (sdf-documents graph) [graph])]
-    (-> (js/Promise.all (into-array (map retain-legacy-stereo graphs)))
+    (-> (js/Promise.all (into-array (map #(retain-legacy-stereo % format) graphs)))
         (.then (fn [result]
                  (let [result (vec (array-seq result))
                        promoted? (not= graphs result)

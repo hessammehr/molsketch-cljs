@@ -216,7 +216,7 @@
                                   (transfer/download text "chemical/x-mdl-molfile" "structure.mol")
                                   (transfer/download text "chemical/x-mdl-sdfile" "structures.sdf"))
                                 warnings)))
-                   :smiles (-> (chemistry/write-smiles document)
+                   :smiles (-> (chemistry/export-smiles document)
                                (.then #(transfer/download (str % "\n") "chemical/x-daylight-smiles" "structure.smi")))
                    :native (transfer/download (native/write document) "application/edn" "drawing.molsketch"))))
         (.then (fn [format-warnings] (message! (or (when-let [warnings (seq (case format :cdx (chemdraw/export-warnings document)

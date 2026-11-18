@@ -41,7 +41,7 @@
     (.then (.text file) #(read-text % (.-name file)))))
 
 (defn copy-smiles [document]
-  (-> (chemistry/write-smiles document)
+  (-> (chemistry/export-smiles document)
       (.then (fn [text]
                (if (.-clipboard js/navigator)
                  (-> (.writeText (.-clipboard js/navigator) text)
