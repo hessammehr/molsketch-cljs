@@ -18,6 +18,7 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 ## Drawing and interaction
 
 - [x] Bond creation, angle snapping, atom joining, moving, rectangular selection, and connected-component selection.
+- [x] Preview joining a whole selected molecule at a shared atom. Keep the target position and the moving fragment’s internal geometry. Verify cancellation, valence and isotope checks, and one-step undo. Recombine plain sibling CDX/CDXML connection tables after joining and preserve annotated tables with a warning.
 - [x] Regular rings, alternating bonds, and bond fusion.
 - [x] Element changes, multiple bonds, wedge/hash rendering, inferred hydrogens, charges/isotopes in the model.
 - [x] Basic captions, straight/curved arrows, rotation, zoom/pan, native drawing files, and browser autosave.

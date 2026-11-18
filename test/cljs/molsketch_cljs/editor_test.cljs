@@ -37,6 +37,47 @@
     (is (= 10 (count (:nodes fused))))
     (is (= 11 (count (:bonds fused))))))
 
+(deftest a-whole-ring-can-preview-a-shared-atom-with-another-ring
+  (let [left (construction/ring m/blank {:at [95 80] :size 5 :angle 180})
+        right (construction/ring (:document left) {:at [165 80] :size 6})
+        base (:document right)
+        from (first (:atoms left))
+        to (first (:atoms right))
+        initial (assoc (e/create base) :selection (:selection left))
+        held (e/pointer-down initial [95 80] {})
+        preview (e/pointer-move held [164 81] {})
+        joined (e/pointer-up preview [164 81] {})
+        result (e/document joined)
+        untouched (e/pointer-move preview [164 81] {:align true})]
+    (is (= to (get-in preview [:gesture :join-preview :target])))
+    (is (= "Release to join atoms" (e/join-status preview)))
+    (is (= 11 (count (:nodes (e/document untouched)))))
+    (is (= 10 (count (:nodes result))))
+    (is (= 11 (count (:bonds result))))
+    (is (= 4 (m/bond-order result to)))
+    (is (= [165 80] (get-in result [:nodes to :pos])))
+    (is (not (contains? (:nodes result) from)))
+    (is (every? (fn [id] (= [70 0] (v/displacement (get-in base [:nodes id :pos])
+                                                     (get-in result [:nodes id :pos]))))
+                (rest (:atoms left))))
+    (is (= (select-keys (:nodes base) (:atoms right)) (select-keys (:nodes result) (:atoms right))))
+    (is (= result (e/document preview)))
+    (is (e/selection-frame preview))
+    (is (empty? (get-in preview [:history :past])))
+    (is (= base (e/document (e/cancel preview)) (e/document (e/undo joined))))
+    (is (= result (e/document (e/redo (e/undo joined)))))
+    (is (= 1 (count (get-in joined [:history :past]))))))
+
+(deftest an-incompatible-drop-cancels-without-altering-the-graph
+  (let [base (assoc m/blank :nodes {1 {:elem :O :pos [0 0]} 2 {:elem :N :pos [25 0]}})
+        held (e/pointer-down (e/create base) [0 0] {})
+        preview (e/pointer-move held [25 0] {})
+        released (e/pointer-up preview [25 0] {})]
+    (is (= 2 (get-in preview [:gesture :join-preview :target])))
+    (is (= "The atoms have different chemical properties" (e/join-status preview) (:message released)))
+    (is (= base (e/document released)))
+    (is (empty? (get-in released [:history :past])))))
+
 (deftest deleted-items-leave-the-selection
   (let [state (assoc (e/create ethanol) :selection #{[:nodes 2]} :hover [:bonds 4])
         result (e/commit state (m/delete-selection ethanol #{[:nodes 2]}))]

@@ -631,11 +631,14 @@
 (declare write)
 
 (defn bond-warnings
-  ([document] (bond-warnings document (when (seq (m/current-aromatic document)) (write document))))
+  ([document] (bond-warnings document (when (or (:cdx-source document) (seq (:cdx-imports document))
+                                               (seq (m/current-aromatic document))) (write document))))
   ([document tree]
    (cond-> []
      (:aromatic-omissions tree)
      (conj "Some delocalisation marks use editable bond lines in CDX/CDXML. Use SVG or EMF for the complete circular depiction.")
+     (:cross-fragment-edits tree)
+     (conj "A joined structure spans native fragments with independent metadata. Verify editing after reopening in ChemDraw.")
      (some (fn [[id node]]
              (> (count (get-in node [:abbreviation :ports]))
                 (count (abbreviations/external-bonds document id)))) (:nodes document))
@@ -730,15 +733,19 @@
                     (map-indexed vector (:children object)))))]
     (find-path tree [])))
 
+(defn append-connection-children [tree host-path incoming children]
+  (let [host (get-in tree host-path)]
+    (cond-> (update-in tree (conj host-path :children) into (map #(dissoc % :xml-index) children))
+      (> (number-prop incoming 0x501 0) (number-prop host 0x501 0))
+      (assoc-in (conj host-path :properties 0x501) (prop incoming 0x501)))))
+
 (defn merge-connection-table [tree imported host-path incoming-path children]
   (let [incoming (get-in imported incoming-path)
         host (get-in tree host-path)
         remap #(source/replace-reference % (:id incoming) (:id host))
         {nodes-and-bonds true others false}
         (group-by #(contains? #{0x8004 0x8005} (:tag %)) (map remap children))
-        tree (cond-> (update-in tree (conj host-path :children) into (map #(dissoc % :xml-index) nodes-and-bonds))
-               (> (number-prop incoming 0x501 0) (number-prop host 0x501 0))
-               (assoc-in (conj host-path :properties 0x501) (prop incoming 0x501)))
+        tree (append-connection-children tree host-path incoming nodes-and-bonds)
         imported (cond-> (remap imported)
                    (seq others) (assoc-in (conj incoming-path :children) others)
                    (empty? others) (update-in (pop incoming-path)
@@ -767,6 +774,42 @@
     (if (and host-path incoming-path (= #{target anchor} (get-in document [:bonds bond :nodes])))
       (merge-connection-table tree imported host-path incoming-path (get-in imported (conj incoming-path :children)))
       [tree imported])))
+
+(defn rewired-atom-references [document baseline]
+  (into {}
+        (for [[id bond] (:bonds document)
+              :let [before (get-in baseline [:bonds id])] :when before
+              [old current] (map vector (m/ends before) (m/ends bond))
+              :when (and (not= old current) (nil? (get-in document [:nodes old])))]
+          [old current])))
+
+(defn plain-connection-table? [{:keys [properties children xml]}]
+  (and (every? (into #{0xa 0x204 0x501} (vals geometry-styles)) (keys properties))
+       (every? #(#{0x8004 0x8005} (:tag %)) children)
+       (every? #{"id" "Z" "BoundingBox" "Absolute" "BondLength" "BondSpacing" "BondSpacingAbs"
+                 "LineWidth" "BoldWidth" "MarginWidth" "HashSpacing"} (keys (:attrs xml)))
+       (not-any? #(and (map? %) (not (contains? % :object))) (:children xml))))
+
+(defn coalesce-rewired-fragments [tree document targets]
+  (reduce
+   (fn [tree component]
+     (if-let [target (first (sort (filter targets component)))]
+       (let [host (fragment-containing tree 0x8004 target)
+             paths (set (keep #(fragment-containing tree 0x8004 %) component))
+             geometry #(select-keys (get-in tree (conj % :properties)) (vals geometry-styles))]
+         (cond
+           (< (count paths) 2) tree
+           (and host (apply = (map geometry paths)) (every? #(= (pop host) (pop %)) paths)
+                (every? #(plain-connection-table? (get-in tree %)) paths))
+           (let [incoming (mapv #(get-in tree %) (sort (disj paths host)))
+                 remove-ids (set (map :id incoming))
+                 host-id (get-in tree (conj host :id))
+                 combined (reduce #(append-connection-children %1 host %2 (:children %2)) tree incoming)]
+             (-> (reduce #(source/replace-reference %1 %2 host-id) combined (sort remove-ids))
+                 (update-in (pop host) #(filterv (fn [object] (not (remove-ids (:id object)))) %))))
+           :else (assoc tree :cross-fragment-edits true)))
+       tree))
+   tree (m/components document)))
 
 (defn imported-sources
   "Materialize retained fragment sources into one ID/resource namespace. The
@@ -886,7 +929,10 @@
                                        (update-in tree (conj parent :children) conj object))))
                                tree (kind document))) tree [:nodes :bonds :objects])
         present (m/all-items document)
-        tree (source/restrict-tree (write-abbreviations document resources tree) baseline present partial?)]
+        rewired (rewired-atom-references document baseline)
+        tree (reduce-kv source/replace-reference (write-abbreviations document resources tree) rewired)
+        tree (source/restrict-tree tree baseline present partial?)
+        tree (if (seq rewired) (coalesce-rewired-fragments tree document (set (vals rewired))) tree)]
     (circular/write-circles
      (reactions/write-schemes tree document (:schemes baseline)
                               #(layout/write-groups % (:groups baseline) (:groups document) present))

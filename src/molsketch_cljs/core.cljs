@@ -382,6 +382,10 @@
    (when frame [transform-overlay frame (get-in state [:view :zoom])])
    (when-let [[a b] (editor/bridge-guide state)]
      (drawing/line a b {:stroke-dasharray "2 2" :opacity 0.6 :data-bridge-guide true}))
+   (when-let [{:keys [target error]} (get-in state [:gesture :join-preview])]
+     (let [[x y] (get-in document [:nodes target :pos])]
+       [:circle {:cx x :cy y :r (/ 8 (get-in state [:view :zoom]))
+                 :stroke (if error "#E54438" "#367d80") :data-atom-join (if error "invalid" "ready")}]))
    (for [{:keys [axis ends]} (get-in state [:gesture :guides])
          :let [[a b] ends zoom (get-in state [:view :zoom])]]
      (with-meta (drawing/line a b {:stroke-width (/ 1 zoom) :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))
@@ -708,7 +712,7 @@
           [:button {:type "button" :disabled (str/blank? value)
                     :on-click #(submit-structure! value position true)} "Preview placement"]
           [:button {:type "submit" :disabled (str/blank? value)} "Insert"]]]])
-     [:footer [:span {:role "status"} (or (editor/transform-status state)
+     [:footer [:span {:role "status"} (or (editor/join-status state) (editor/transform-status state)
                                               (when (= :template (:tool state))
                                                 (get-in state [:template-preview :error]))
                                               (when (= :bridge (:tool state))

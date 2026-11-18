@@ -174,6 +174,23 @@
           (.then (fn [smiles] (is (apply = (array-seq smiles))) (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest a-joined-ligand-keeps-its-stereochemical-bonds
+  (async done
+    (let [request (plan m/blank #{} [{:op "insert" :text "C[C@H](F)Cl" :offset [58 90]
+                                      :atoms ["terminal" "chiral" nil nil]}
+                                     {:op "ring" :at [154 90] :atoms ["ring-C" nil nil nil nil nil]}
+                                     {:op "join" :from "terminal" :to "ring-C" :id "shared"}])]
+      (-> (agent/apply-plan m/blank #{} request)
+          (.then (fn [{:keys [document ids selection]}]
+                   (is (= (ids "ring-C") (ids "shared")))
+                   (is (contains? selection (ids "shared")))
+                   (is (= 9 (count (:nodes document))))
+                   (js/Promise.all #js [(chemistry/canonical-smiles "C1(CCCCC1)[C@H](F)Cl")
+                                        (chemistry/write-smiles document)
+                                        (chemistry/write-smiles (cdxml/read (cdxml/write document)))])))
+          (.then (fn [smiles] (is (apply = (array-seq smiles))) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
 (deftest graft-a-template-along-an-existing-bond
   (async done
     (let [request (plan m/blank #{} [{:op "ring" :at [38 66] :angle 30

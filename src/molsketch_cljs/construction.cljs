@@ -1,5 +1,6 @@
 (ns molsketch-cljs.construction
   (:require [clojure.set :as set]
+            [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.util :as v]))
 
@@ -49,6 +50,61 @@
 
 (defn edge-id [document a b]
   (first (keep (fn [[id bond]] (when (= #{a b} (set (:nodes bond))) id)) (:bonds document))))
+
+(defn stereobond-centre [bond]
+  (let [[a b] (m/ends bond)]
+    (case (:display bond)
+      (:wedge :hash :hollow) a
+      (:wedge-end :hash-end) b
+      nil)))
+
+(defn join-identity [node]
+  (assoc (select-keys node [:isotope :hydrogen-count :valence :mass-difference :atom-map])
+         :elem (:elem node :C) :charge (:charge node 0) :radical (:radical node 0)))
+
+(defn incident-bonds [document id]
+  (into {} (keep (fn [bond] (when ((:nodes bond) id)
+                              [(first (disj (:nodes bond) id)) bond])))
+        (vals (:bonds document))))
+
+(defn join-atoms
+  "Share one atom between two pieces of artwork. The target keeps its ID and position."
+  [document from to & [moving]]
+  (let [source (get-in document [:nodes from])
+        target (get-in document [:nodes to])]
+    (when-not (and source target (not= from to))
+      (throw (ex-info "Choose two different atoms to join" {})))
+    (when-not (every? #(and (atoms/simple-label? %) (nil? (:abbreviation %))) [source target])
+      (throw (ex-info "Expand abbreviations or resolve display labels before joining atoms" {})))
+    (let [outgoing (incident-bonds document from)
+          incoming (incident-bonds document to)
+          identity (join-identity source)
+          placeholder? (and (= (join-identity {}) identity) (<= (count outgoing) 1)
+                            (every? m/plain-single-bond? (vals outgoing)))
+          touched #{[:nodes from] [:nodes to]}]
+      (when-not (or placeholder? (= identity (join-identity target)))
+        (throw (ex-info "The atoms have different chemical properties" {})))
+      (when (or (some :mol-parity [source target])
+                (some #(#{from to} (stereobond-centre %)) (concat (vals outgoing) (vals incoming))))
+        (throw (ex-info "Join at an atom without assigned tetrahedral stereochemistry" {})))
+      (when (some #(and (#{:unsupported-chemistry :unsupported-mol} (:kind %))
+                        (or (nil? (:items %)) (some touched (:items %)))) (:warnings document))
+        (throw (ex-info "Resolve the source atom annotations before joining" {})))
+      (when (or (and (outgoing to) (not (m/plain-single-bond? (outgoing to))))
+                (some (fn [[neighbour bond]]
+                        (when-let [existing (incoming neighbour)]
+                          (not (and (m/plain-single-bond? bond) (m/plain-single-bond? existing)))))
+                      outgoing))
+        (throw (ex-info "The join would discard a multiple or stereochemical bond" {})))
+      (let [component (m/component document from)
+            moving (or moving (if (component to) #{[:nodes from]} (m/molecular-items document component)))
+            offset (v/displacement (:pos source) (:pos target))
+            joined (-> (m/transform-selection document moving #(v/translate % offset)) (m/join-atoms from to))
+            order (+ (m/bond-order joined to) (:hydrogen-count target 0) (m/radical-valence target))
+            valences (or (m/allowed-valences target) (when (= :H (:elem target)) [1]))]
+        (when (and (seq valences) (> order (apply max valences)))
+          (throw (ex-info "The join would exceed the target atom’s valence" {:atom to})))
+        joined))))
 
 (defn available-hydrogens [document id]
   (let [fixed (get-in document [:nodes id :hydrogen-count])]

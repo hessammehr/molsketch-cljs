@@ -169,6 +169,7 @@
 
 (def command-keys
   {"select" [:items] "add-atom" [:id :pos :properties] "add-bond" [:id :ends :properties]
+   "join" [:from :to :id]
    "chain" [:id :at :atom :bonds :angle :flip]
    "bridge" [:ends :length :elements :side :atoms :bonds]
    "ring" [:at :atom :bond :size :angle :side :alternating :atoms :bonds]
@@ -189,6 +190,11 @@
     (known-keys! command (conj (get command-keys op) :op))
     (case op
       "select" (assoc context :selection (items context (:items command)))
+      "join" (let [from (reference context :nodes (:from command))
+                   to (reference context :nodes (:to command))
+                   joined (construction/join-atoms document from to)
+                   selection (m/molecular-items joined (m/component joined to))]
+               (-> context (assoc :document joined :selection selection) (bind-id id :nodes to)))
       "ring" (let [_ (require! (= 1 (count (filter #(contains? command %) [:at :atom :bond]))) "Supply a ring position, atom, or bond, exclusively")
                    _ (require! (not (and (contains? command :angle) (contains? command :bond))) "A fused ring uses side, not angle")
                    _ (require! (or (not (contains? command :side)) (contains? command :bond)) "Ring side needs a shared bond")

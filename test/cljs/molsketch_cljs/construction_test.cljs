@@ -2,7 +2,10 @@
   (:require [cljs.test :refer-macros [deftest is async]]
             [molsketch-cljs.bridges :as bridges]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.cdx-source :as source]
             [molsketch-cljs.formats.cdxml :as cdxml]
+            [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.construction :as construction]
             [molsketch-cljs.editor :as editor]
@@ -183,6 +186,52 @@
   (doseq [bonds [0 129 1.5 nil]]
     (is (thrown? js/Error (construction/chain m/blank {:at [0 0] :bonds bonds}))))
   (is (thrown? js/Error (construction/chain m/blank {:atom 9 :bonds 2}))))
+
+(deftest joining-protects-explicit-chemistry-and-bond-orders
+  (let [document (assoc m/blank :nodes {1 {:pos [20 20]} 2 {:pos [45 20]} 3 {:pos [32 30]}})
+        double (-> document (m/connect 1 3 {:order 2}) (m/connect 2 3))
+        directed (m/connect document 1 3 {:display :wedge})]
+    (is (thrown-with-msg? js/Error #"multiple" (construction/join-atoms double 1 2)))
+    (is (thrown-with-msg? js/Error #"tetrahedral" (construction/join-atoms directed 1 2)))
+    (let [full (-> document (m/connect 1 3) (assoc-in [:nodes 2 :elem] :O) (assoc-in [:nodes 2 :hydrogen-count] 2))]
+      (is (thrown-with-msg? js/Error #"valence" (construction/join-atoms full 1 2))))
+    (let [source (assoc-in document [:nodes 1 :isotope] 13)]
+      (is (thrown-with-msg? js/Error #"different chemical properties" (construction/join-atoms source 1 2))))
+    (let [source (-> document (m/connect 1 3) (assoc-in [:nodes 2 :elem] :O))
+          result (construction/join-atoms source 1 2)]
+      (is (= :O (get-in result [:nodes 2 :elem])))
+      (is (= #{2 3} (:nodes (first (vals (:bonds result)))))))))
+
+(deftest a-native-join-writes-one-connection-table
+  (async done
+    (let [moving (construction/ring m/blank {:at [96 84] :size 5 :angle 180})
+          fixed (construction/ring (:document moving) {:at [174 84] :size 6})
+          from (first (:atoms moving))
+          to (first (:atoms fixed))
+          tree (chemdraw/write (:document fixed))
+          binary #(chemdraw/read (cdx/read (cdx/write %)))
+          inputs [(binary tree) (cdxml/read (cdxml/write (:document fixed)))]
+          [inserted _ ids] (m/append-document m/blank (peek inputs) [0 0])
+          joined (conj (mapv #(construction/join-atoms % from to) inputs)
+                       (construction/join-atoms inserted (ids [:nodes from]) (ids [:nodes to])))
+          results (mapv chemdraw/write joined)
+          fragment-path (chemdraw/fragment-containing tree 0x8004 from)
+          annotated (chemdraw/read (assoc-in tree (conj fragment-path :properties 0x4001) [7 9]))
+          annotated-output (chemdraw/write (construction/join-atoms annotated from to))
+          restyled (chemdraw/read (assoc-in tree (conj fragment-path :properties 0x807) (cdx/coordinate 1.3)))
+          restyled-output (chemdraw/write (construction/join-atoms restyled from to))]
+      (doseq [output results]
+        (let [fragments (filter #(= 0x8003 (:tag %)) (source/objects output))]
+          (is (= 1 (count fragments)))
+          (is (= {0x8004 10, 0x8005 11} (frequencies (map :tag (:children (first fragments))))))))
+      (is (:cross-fragment-edits annotated-output))
+      (is (:cross-fragment-edits restyled-output))
+      (is (some #(= [7 9] (get-in % [:properties 0x4001])) (source/objects annotated-output)))
+      (-> (js/Promise.all #js [(chemistry/canonical-smiles "C1CCC2(CC1)CCCC2")
+                               (chemistry/write-smiles (binary (first results)))
+                               (chemistry/write-smiles (cdxml/read (cdxml/write (peek joined))))])
+          (.then (fn [smiles] (is (apply = (array-seq smiles))) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
 
 
 (deftest regular-bridge-routes-retain-the-host-and-mirror-cleanly

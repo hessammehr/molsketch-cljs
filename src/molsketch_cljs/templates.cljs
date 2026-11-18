@@ -223,12 +223,7 @@
   (when-let [node (get-in document [:nodes id])]
     (let [{:keys [elem charge radical isotope hydrogen-count]
            :or {elem :C charge 0 radical 0}} node
-          drawn-stereo? (some (fn [[_ bond]]
-                               (let [[a b] (m/ends bond)]
-                                 (= id (case (:display bond)
-                                         (:wedge :hash :hollow) a
-                                         (:wedge-end :hash-end) b
-                                         nil)))) (:bonds document))]
+          drawn-stereo? (some #(= id (construction/stereobond-centre %)) (vals (:bonds document)))]
       (when (and (atoms/simple-label? node) (nil? (:abbreviation node)) (not drawn-stereo?)
                  (not-any? #(contains? node %) [:mol-parity :atom-map]))
         [elem (or charge 0) (or radical 0) isotope hydrogen-count (:valence node)]))))

@@ -126,15 +126,17 @@
                       (empty? (set/intersection left right)))
              step)))))))
 
-(defn remap-step [step ids]
-  (let [node #(get ids [:nodes %])
-        object #(get ids [:objects %])
-        condition (fn [ref] (if (:atoms ref) (update ref :atoms #(mapv node %)) (update ref :object object)))]
+(defn remap-step-items [step node object]
+  (let [condition (fn [ref] (if (:atoms ref) (update ref :atoms #(mapv node %)) (update ref :object object)))]
     (reduce (fn [step [roles remap]]
               (reduce (fn [step role] (cond-> step (contains? step role) (update role #(mapv remap %)))) step roles))
-            (assoc step :id (get ids [:steps (:id step)]))
+            step
             [[(concat reaction-molecule-roles reaction-map-roles) #(mapv node %)]
              [reaction-object-roles object] [reaction-condition-roles condition]])))
+
+(defn remap-step [step ids]
+  (remap-step-items (assoc step :id (get ids [:steps (:id step)]))
+                    #(get ids [:nodes %]) #(get ids [:objects %])))
 
 (defn aromatic-signature [document ids]
   (when (every? (:nodes document) ids)
@@ -355,18 +357,23 @@
 
 (defn join-atoms [document from to]
   (if (= from to) document
+    (let [replace #(if (= from %) to %)
+          ordered (sort-by (fn [[id bond]] [(if ((:nodes bond) from) 1 0) id]) (:bonds document))
+          bonds (:bonds
+                 (reduce (fn [{:keys [seen] :as result} [id bond]]
+                           (let [es (mapv replace (ends bond))
+                                 key (set es)]
+                             (if (or (= 1 (count key)) (seen key)) result
+                               (-> result (update :seen conj key)
+                                   (assoc-in [:bonds id] (assoc bond :nodes key :ends es))))))
+                         {:seen #{} :bonds {}} ordered))]
       (-> document
           (update :nodes dissoc from)
-          (update :bonds
-                  (fn [bonds]
-                    (:bonds
-                     (reduce (fn [{:keys [seen] :as result} [id bond]]
-                               (let [es (mapv #(if (= from %) to %) (ends bond))
-                                     key (set es)]
-                                 (if (or (= 1 (count key)) (seen key)) result
-                                     (-> result (update :seen conj key)
-                                         (assoc-in [:bonds id] (assoc bond :nodes key :ends es))))))
-                             {:seen #{} :bonds {}} (sort-by key bonds))))))))
+          (assoc :bonds bonds)
+          (cond-> (contains? document :records)
+            (update :records #(mapv (fn [record] (update record :nodes (fn [ids] (into #{} (map replace) ids)))) %)))
+          (map-scheme-steps #(remap-step-items % replace identity))
+          synchronize-groups retain-warnings retain-aromatic reconcile-schemes))))
 
 (defn bond-order [document id]
   (reduce + 0 (for [[_ bond] (:bonds document) :when (contains? (set (:nodes bond)) id)]
@@ -381,15 +388,21 @@
    [:F -1] [0] [:Cl -1] [0] [:Br -1] [0] [:I -1] [0]
    [:S -1] [1 3 5] [:S 1] [3 5] [:P 1] [4 6]})
 
+(defn allowed-valences [{:keys [elem charge valence] :or {elem :C charge 0}}]
+  (or (when (some? valence) [valence])
+      (get charged-valences [elem charge])
+      (get valences elem)))
+
+(defn radical-valence [{:keys [valence radical]}]
+  (if (some? valence) 0 (get {1 2 2 1 3 2} radical 0)))
+
 (defn hydrogens [document id]
-  (let [{:keys [elem charge hydrogen-count radical valence] :or {elem :C charge 0}} (get-in document [:nodes id])
+  (let [{:keys [hydrogen-count] :as node} (get-in document [:nodes id])
         order (bond-order document id)
-        targets (cond (some? valence) [valence]
-                      (get charged-valences [elem charge]) (get charged-valences [elem charge])
-                      :else (get valences elem [order]))]
+        targets (allowed-valences node)]
     (or hydrogen-count
         (max 0 (- (or (first (filter #(>= % order) targets)) order)
-                  order (if (some? valence) 0 (get {1 2 2 1 3 2} radical 0)))))))
+                  order (radical-valence node))))))
 
 (defn sprout [document id]
   (let [pos (get-in document [:nodes id :pos])

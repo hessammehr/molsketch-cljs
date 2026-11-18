@@ -16,6 +16,8 @@ The compact label clearance sheet checks two 9pt bonds and a 12pt N–O link. It
 
 The anchored reaction sheet checks caption alignment to the visible positions of complete molecules and an equilibrium arrow. It retains the artwork's chemistry and the editable link from the reaction conditions to their arrow.
 
+The joined spiro sheet checks a whole-ring translation and shared-carbon join. The two rings retain their authored geometry and the resulting connection table matches [PubChem CID 135982](https://pubchem.ncbi.nlm.nih.gov/compound/135982).
+
 The natural-product panel captures 20-hydroxyecdysone and Kanamycin A at the reference scale. It checks stereochemical identity and composed label clearance, including the explicit placement of a hydroxyl next to a glycosidic oxygen. The structures use public connection tables. [20-Hydroxyecdysone](https://pubchem.ncbi.nlm.nih.gov/compound/5459840) · [Kanamycin A](https://pubchem.ncbi.nlm.nih.gov/compound/6032)
 
 The equilibrium sheet captures straight and curved arrows with equal and unequal shafts. The native arrow sheet and optional private reference supply independent shaft and head contours for the straight cases.

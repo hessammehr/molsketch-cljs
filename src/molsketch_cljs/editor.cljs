@@ -278,7 +278,8 @@
     (cond
       (= :transform mode) (cond-> frame transformation (arrange/moved-frame transformation))
       (and (#{:select :lasso} (:tool state)) (not (#{:box :lasso} mode)))
-      (arrange/selection-frame (document state) (:selection state) (get-in state [:view :zoom])))))
+      (arrange/selection-frame (document state) (or (get-in state [:gesture :selection-preview]) (:selection state))
+                               (get-in state [:view :zoom])))))
 
 (defn transform-handle [frame point]
   (first (filter #(<= (v/distance point (:point %)) (/ 7 (:zoom frame))) (:handles frame))))
@@ -291,6 +292,13 @@
                  :when (< (v/distance p point) (/ 7 (get-in state [:view :zoom])))] [id key]))))
 
 (declare pointer-move)
+
+(defn movable-join-anchor [document selection [kind id :as target]]
+  (when (and (= :nodes kind)
+             (or (= #{target} selection)
+                 (and (not-any? #(= :objects (first %)) selection)
+                      (= (m/component document id) (m/selection-nodes document selection)))))
+    id))
 
 (defn begin-gesture [state point modifiers]
   (let [doc (document state)
@@ -322,6 +330,7 @@
                                          :view (:view state) :modifiers modifiers :handle handle}
                                   (= mode :duplicate) (assoc :preview working)
                                   (#{:move :duplicate} mode) (assoc :alignment (delay (arrange/alignment-geometry working selection)))
+                                  (= mode :move) (assoc :join-anchor (movable-join-anchor doc selection target))
                                   (= mode :bridge) (assoc :bridge-start (or (get-in state [:bridge :start]) (bridge-atom target)))
                                   grip (assoc :frame frame :grip grip)))]
       (if (#{:ring :template :bridge} mode) (pointer-move (dissoc state :template-preview) point modifiers) state))))
@@ -335,13 +344,35 @@
   (let [[dx dy :as delta] (v/displacement start end)]
     (if (:shift modifiers) (if (> (abs dx) (abs dy)) [dx 0] [0 dy]) delta)))
 
-(defn preview-translation [state {:keys [working selection alignment]} delta modifiers]
+(defn preview-join [document selection anchor delta zoom previous]
+  (when (and anchor (> (* zoom (v/len delta)) 3))
+    (let [moving (m/selection-nodes document selection)
+          proposed (v/translate (get-in document [:nodes anchor :pos]) delta)
+          target (->> (:nodes document)
+                      (keep (fn [[id {:keys [pos]}]]
+                              (let [distance (v/distance proposed pos)]
+                                (when (and (not (moving id)) (<= (* distance zoom) 8)) [distance id]))))
+                      sort first second)]
+      (when target
+        (if (= target (:target previous)) previous
+          (try
+            (let [joined (construction/join-atoms document anchor target selection)]
+              {:target target :document joined :selection (m/molecular-items joined (m/component joined target))})
+            (catch :default error {:target target :error (.-message error)})))))))
+
+(defn preview-translation [state {:keys [working selection alignment join-anchor join-preview]} delta modifiers]
   (let [axes (if (:shift modifiers) [(if (zero? (first delta)) 1 0)] [0 1])
+        zoom (get-in state [:view :zoom])
         snap (when (and (:align modifiers) (not= [0 0] delta))
-               (arrange/alignment-snap @alignment delta axes (/ 7 (get-in state [:view :zoom]))))
-        offset (:delta snap delta)]
-    (update state :gesture assoc :guides (:guides snap)
-            :preview (m/transform-selection working selection #(v/translate % offset)))))
+               (arrange/alignment-snap @alignment delta axes (/ 7 zoom)))
+        offset (:delta snap delta)
+        join (when-not (:align modifiers) (preview-join working selection join-anchor delta zoom join-preview))]
+    (update state :gesture assoc :guides (:guides snap) :join-preview join :selection-preview (:selection join)
+            :preview (or (:document join) (m/transform-selection working selection #(v/translate % offset))))))
+
+(defn join-status [state]
+  (when-let [{:keys [error]} (get-in state [:gesture :join-preview])]
+    (or error "Release to join atoms")))
 
 (defn snapped-end [document start point free?]
   (let [delta (v/displacement start point)
@@ -504,21 +535,19 @@
       :else (assoc (cancel state) :message "Start on a bridgehead atom"))))
 
 (defn pointer-up [state point modifiers]
-  (let [{:keys [mode base start selection target] :as gesture} (:gesture state)
+  (let [{:keys [mode base start] :as gesture} (:gesture state)
         state (pointer-move state point modifiers)
         doc (document state)
         moved? (> (v/distance start point) (/ 3 (get-in state [:view :zoom])))]
     (case mode
-      :move (let [near (when (and moved? (not (:align modifiers)) (= 1 (count selection)) (= :nodes (ffirst selection)))
-                        (hit (m/delete-selection base selection) (get-in doc (conj (first selection) :pos)) 3))
-                  join? (= :nodes (first near))]
+      :move (let [{:keys [target error selection]} (get-in state [:gesture :join-preview])]
               (cond
-                (and join? (some #(get-in doc (into % [:abbreviation :ports])) [near (first selection)]))
-                (assoc (cancel state) :message "Expand the abbreviation before joining its atoms")
-                join? (commit state (m/join-atoms doc (second (first selection)) (second near)))
+                (and moved? error) (assoc (cancel state) :message error)
+                (and moved? target) (-> state (commit doc)
+                                        (assoc :selection (m/expand-selection doc selection) :hover nil :message "Atoms joined"))
                 moved? (commit state doc)
                 :else (cond-> (cancel state)
-                        (and (get-in gesture [:modifiers :shift]) (contains? (:before-selection gesture) target))
+                        (and (get-in gesture [:modifiers :shift]) (contains? (:before-selection gesture) (:target gesture)))
                         (update :selection set/difference (:target-items gesture)))))
       :duplicate (if moved? (commit state doc) (cancel state))
       :bond (if (get-in state [:gesture :error]) (cancel state) (commit state doc))
