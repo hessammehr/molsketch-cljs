@@ -83,7 +83,7 @@
 (defn box-distance [[x y] [[l t] [r b]]]
   (v/len [(max 0 (- l x) (- x r)) (max 0 (- t y) (- y b))]))
 
-(defn circle [points inset label-gap boxes preferred-radius proportion]
+(defn circle [points inset label-gap boxes preferred-radius [proportion minimum-proportion]]
   (when-let [inward (normals points)]
     (let [center (center points)
           clearance (apply min (map #(v/inner-product %1 (v/displacement %2 center)) inward points))
@@ -92,4 +92,4 @@
           ring-radius (if preferred-radius (min preferred-radius (- clearance label-gap))
                           (min (- clearance inset) (* proportion clearance)))
           radius (reduce (fn [r box] (min r (- (box-distance center box) label-gap))) ring-radius boxes)]
-      (when (> radius (* (- proportion 0.03) clearance)) {:center center :radius radius}))))
+      (when (> radius (* minimum-proportion clearance)) {:center center :radius radius}))))

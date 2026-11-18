@@ -32,7 +32,7 @@
                                     native (chemdraw/read (chemdraw/write document))]
                                 (is (= :circle tag))
                                 (is (= (get-in document [:style :line-width]) (:stroke-width attrs)))
-                                (is (< (abs (- 4.863 (:r attrs))) 0.003))
+                                (is (< (abs (- 5.736 (:r attrs))) 0.003))
                                 (is (= (:bonds benzene) (:bonds document)))
                                 (is (= 2 (count (m/current-aromatic copied))))
                                 (is (empty? (m/current-aromatic broken)))
@@ -53,7 +53,7 @@
 (deftest ring-perception-distinguishes-fused-aromatic-and-localized-edges
   (async done
     (let [inputs ["c1ccc2ccccc2c1" "c1ccc2[nH]ccc2c1" "C1=CC=CC=CC=C1" "c1ccc2c(c1)CCC2"
-                  "Cn1c(=O)c2c(ncn2C)n(C)c1=O" "c1ccc2cccc-2cc1" "c1cc2ccc3cccc4ccc(c1)c2c34"]]
+                  "Cn1c(=O)c2c(ncn2C)n(C)c1=O" "c1ccc2cccc-2cc1" "c1cc2ccc3cccc4ccc(c1)c2c34" "c1cc[nH]c1"]]
       (-> (js/Promise.all (into-array (map chemistry/read-smiles inputs)))
           (.then (fn [molecules]
                    (js/Promise.all (into-array (map #(chemistry/aromatic-depiction % #{} :circle) (array-seq molecules))))))
@@ -62,7 +62,9 @@
                          systems (mapv #(mapcat :systems (m/current-aromatic %)) documents)
                          [naphthalene indole nonaromatic indane caffeine azulene pyrene] (mapv first systems)
                          fused (map vector [naphthalene indole caffeine azulene pyrene] (map documents [0 1 4 5 6]))
-                         crowded (assoc-in (documents 4) [:nodes (first (:boundary caffeine)) :style :font-size] 108)]
+                         crowded (assoc-in (documents 4) [:nodes (first (:boundary caffeine)) :style :font-size] 108)
+                         [pyrrole-tag pyrrole-circle] (printed-mark (peek documents))
+                         [_ _ azulene-circles] (drawing/delocalized-shape (documents 5) azulene)]
                      (is (= [10 9 nil 6] (mapv #(when % (count (:boundary %))) [naphthalene indole nonaromatic indane])))
                      (is (= [2 2] (mapv #(count (:seams %)) [naphthalene indole])))
                      (is (= [[6 6] [5 6] [5 6] [5 7] [6 6 6 6]]
@@ -75,6 +77,9 @@
                      (is (some #(str/includes? % "SVG or EMF") (chemdraw/bond-warnings (first documents))))
                      (is (not (:fused? indane)))
                      (is (:fused? caffeine))
+                     (is (= :circle pyrrole-tag))
+                     (is (< 5.5 (:r pyrrole-circle) 5.9))
+                     (is (< 4.55 (apply min (map #(get-in % [1 :r]) azulene-circles)) 4.57))
                      (is (nil? (drawing/delocalized-shape crowded caffeine))))
                    (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
