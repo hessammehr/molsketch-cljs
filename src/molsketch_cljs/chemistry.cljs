@@ -96,7 +96,10 @@
 
 (defn generated-document [^js molecule length]
   (.set_new_coords molecule true)
-  (let [document (normalize-display (dissoc (molfile/read (.get_molblock molecule)) :mol-version) length)
+  (let [document (-> (molfile/read (.get_molblock molecule)) (dissoc :mol-version)
+                     ;; RDKit flags unspecified alkenes even in a generated Kekulé drawing.
+                     (update :bonds update-vals #(if (m/crossed-double? %) (assoc % :display :solid) %))
+                     (normalize-display length))
         data (js->clj (js/JSON.parse (.get_json molecule)) :keywordize-keys true)
         rings (some :atomRings (get-in data [:molecules 0 :extensions]))]
     ;; RDKit indexes the connection table from zero. MOL files start at one.
@@ -298,9 +301,12 @@
     (= :wavy (:display bond)) bond
     (#{1 6} mol-stereo)
     (let [forward? (= (first ends) (first (m/ends bond)))
-          display (if (= 1 mol-stereo) (if forward? :wedge :wedge-end) (if forward? :hash :hash-end))]
+          display (cond
+                    (= 6 mol-stereo) (if forward? :hash :hash-end)
+                    (#{:hollow :hollow-end} (:display bond)) (if forward? :hollow :hollow-end)
+                    :else (if forward? :wedge :wedge-end))]
       (assoc bond :display display :mol-stereo mol-stereo))
-    (or (#{:wedge :wedge-end :hash :hash-end} (:display bond)) (#{1 6} (:mol-stereo bond)))
+    (or (m/wedged-atom bond) (#{1 6} (:mol-stereo bond)))
     (assoc bond :display :solid :mol-stereo 0)
     :else bond))
 
@@ -422,6 +428,8 @@
   (let [ids (abbreviations/expandable-ids document (m/all-items document))
         joined (when (= :sdf format) (filter #(> (count %) 1) (map second (sdf-record-parts document))))]
     (cond-> []
+      (some #(#{:hollow :hollow-end} (:display %)) (abbreviations/chemical-bonds document))
+      (conj "MOL/SDF retain hollow wedge stereochemistry using a solid wedge. CDX, CDXML, and editable SVG retain its hollow appearance.")
       (some #(not (mol-label-supported? document %)) ids)
       (conj "Some abbreviations were exported as expanded atoms and bonds. Their labels or attachment bonds could not be retained.")
       (and (some #(= :mol-sgroup-display (:kind %)) (:warnings document))

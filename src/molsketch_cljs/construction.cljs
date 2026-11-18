@@ -51,13 +51,6 @@
 (defn edge-id [document a b]
   (first (keep (fn [[id bond]] (when (= #{a b} (set (:nodes bond))) id)) (:bonds document))))
 
-(defn stereobond-centre [bond]
-  (let [[a b] (m/ends bond)]
-    (case (:display bond)
-      (:wedge :hash :hollow) a
-      (:wedge-end :hash-end) b
-      nil)))
-
 (defn join-identity [node]
   (assoc (select-keys node [:isotope :hydrogen-count :valence :mass-difference :atom-map])
          :elem (:elem node :C) :charge (:charge node 0) :radical (:radical node 0)))
@@ -85,7 +78,7 @@
       (when-not (or placeholder? (= identity (join-identity target)))
         (throw (ex-info "The atoms have different chemical properties" {})))
       (when (or (some :mol-parity [source target])
-                (some #(#{from to} (stereobond-centre %)) (concat (vals outgoing) (vals incoming))))
+                (some #(#{from to} (m/wedged-atom %)) (concat (vals outgoing) (vals incoming))))
         (throw (ex-info "Join at an atom without assigned tetrahedral stereochemistry" {})))
       (when (some #(and (#{:unsupported-chemistry :unsupported-mol} (:kind %))
                         (or (nil? (:items %)) (some touched (:items %)))) (:warnings document))

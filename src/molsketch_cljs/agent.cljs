@@ -138,7 +138,7 @@
   (when-let [layer (:z-order value)]
     (require! (and (js/Number.isInteger layer) (<= -32768 layer 32767)) "Bond drawing order must be a signed 16-bit integer"))
   (cond-> value
-    (some? (:display value)) (update :display #(choice % #{:solid :wedge :wedge-end :hash :hash-end :bold :dash :wavy :hollow} "bond display"))
+    (some? (:display value)) (update :display #(choice % #{:solid :wedge :wedge-end :hash :hash-end :bold :dash :wavy :hollow :hollow-end} "bond display"))
     (some? (:display2 value)) (update :display2 #(choice % #{:solid :dash} "secondary bond display"))
     (:style value) (update :style style)))
 

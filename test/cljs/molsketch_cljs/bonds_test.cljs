@@ -1,11 +1,15 @@
 (ns molsketch-cljs.bonds-test
   (:require [clojure.string :as str]
-            [cljs.test :refer-macros [deftest is]]
+            [cljs.test :refer-macros [async deftest is]]
+            [molsketch-cljs.arrange :as arrange]
+            [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.editor :as editor]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.emf :as emf]
+            [molsketch-cljs.formats.molfile :as molfile]
             [molsketch-cljs.emf-test :refer [records]]
             [molsketch-cljs.formats.xml :as xml]
             [molsketch-cljs.model :as m]
@@ -124,6 +128,42 @@
                 (tree-seq coll? seq (drawing/bond document id)))))
 
 (defn rendered-lines [document id] (mapv :ends (rendered-strokes document id)))
+
+(deftest hollow-wedges-and-crossed-alkenes-keep-their-stereo-semantics
+  (async done
+    (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/stereo-bond-displays.cdxml" "utf8"))
+          moved (m/transform-selection document #{} #(v/translate % [10 20]))
+          native [(-> moved cdxml/write cdxml/read) (-> moved chemdraw/write cdx/write cdx/read chemdraw/read)]
+          connection-tables [(molfile/write-v2000 document) (molfile/write-v3000 document)]
+          molecules (mapv molfile/read connection-tables)
+          reflected (arrange/reflect document (m/all-items document) :x)
+          legacy (update-in document [:bonds 13] assoc :display :solid :mol-stereo 3)
+          active (editor/begin-bond-edit (editor/create document) 13)
+          ordinary (editor/document (editor/apply-bond-edit (editor/preview-bond active :display :solid)))
+          [[[ax ay] [bx by]] [[cx cy] [dx dy]] :as strokes] (rendered-lines document 13)]
+      (doseq [result (cons document native)]
+        (is (= [:hollow :hollow-end :wavy] (mapv #(get-in result [:bonds % :display]) [9 109 13])))
+        (is (= [2 102] (mapv #(m/wedged-atom (get-in result [:bonds %])) [9 109])))
+        (doseq [[id centre] [[9 2] [109 102]]]
+          (is (= (get-in result [:nodes centre :pos]) (ffirst (rendered-polygons result id))))
+          (is (= "none" (get-in (drawing/bond result id) [2 1 :fill])))))
+      (is (neg? (* (- ay cy) (- by dy))) "The two strokes exchange sides along the bond")
+      (is (neg? (* (- ax cx) (- bx dx))))
+      (doseq [[bond endpoints] [[12 (map first strokes)] [14 (map second strokes)]]]
+        (let [[a b] (first (rendered-lines document bond))]
+          (is (< (apply min (map #(v/distance-line-section a b %) endpoints)) 1e-7))))
+      (is (= (rendered-lines ordinary 13) (rendered-lines legacy 13)))
+      (is (= :wavy (get-in active [:bond-edit :fields :display])))
+      (is (nil? (get-in ordinary [:bonds 13 :mol-stereo])))
+      (is (not (m/crossed-double? (get-in ordinary [:bonds 13]))))
+      (is (every? (fn [result] (some #(and (m/crossed-double? %) (= 3 (:mol-stereo %))) (vals (:bonds result)))) molecules))
+      (is (some #(str/includes? % "solid wedge") (chemistry/mol-warnings document :mol)))
+      (-> (js/Promise.all (into-array (concat (map chemistry/export-smiles (concat [document reflected] native))
+                                               (map chemistry/canonical-smiles connection-tables))))
+          (.then (fn [smiles]
+                   (is (every? #{"CC=CC.C[C@H](Cl)Br.C[C@H](Cl)Br"} (array-seq smiles)))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
 
 (deftest imported-local-margin-controls-label-clearance
   (let [text (str "<CDXML MarginWidth='1.5'><page id='6'><fragment id='5'>"

@@ -611,7 +611,7 @@
 (def bond-display-options
   [[:solid "Solid"] [:bold "Bold"] [:dash "Dashed"]
    [:wedge "Wedge from 1"] [:wedge-end "Wedge from 2"] [:hash "Hashed wedge from 1"] [:hash-end "Hashed wedge from 2"]
-   [:wavy "Wavy"] [:hollow "Hollow wedge from 1"]])
+   [:wavy "Wavy"] [:hollow "Hollow wedge from 1"] [:hollow-end "Hollow wedge from 2"]])
 
 (defn bond-choice [field label value options]
   [:label [:span label]
@@ -631,7 +631,10 @@
         [a b] (map #(get-in base [:nodes % :pos]) (m/ends (get-in base [:bonds id])))
         left? (< (/ (+ (first a) (first b)) 2) (+ x (/ (first (:size @app-state)) (* 2 zoom))))
         displays (if (= 1 order) bond-display-options
-                   (filter (fn [[type]] (or (= display type) (editor/multiple-bond-displays type))) bond-display-options))]
+                   (for [[type label] bond-display-options
+                         :when (or (= display type) ((editor/multiple-bond-displays order) type))]
+                     [type (if (and (= 2 order) (= type :wavy)) "Crossed (unknown E/Z)" label)]))
+        crossed? (m/crossed-double? fields)]
     [:form.atom-editor.bond-editor
      {:role "dialog" :aria-label "Edit bond" :style (when left? {:left "auto" :right 16})
       :on-submit #(do (.preventDefault %) (finish-bond! true))
@@ -644,10 +647,10 @@
      [:div.atom-properties
       [bond-choice :order "Order" order [[1 "Single"] [1.5 "Aromatic (1.5)"] [2 "Double"] [3 "Triple"]]]
       [bond-choice :display "Stroke" display displays]
-      (when (#{1.5 2} order)
+      (when (and (#{1.5 2} order) (not crossed?))
         [bond-choice :double-side "Second stroke position" double-side
          [[nil "Automatic"] [-1 "Left of 1 → 2"] [0 "Centred"] [1 "Right of 1 → 2"]]])
-      (when (= 2 order)
+      (when (and (= 2 order) (not crossed?))
         [bond-choice :display2 "Second stroke" display2 [[nil "Inherit"] [:solid "Solid"] [:dash "Dashed"]]])]
      (when error [:p.atom-error {:role "alert"} error])
      [:div.atom-actions

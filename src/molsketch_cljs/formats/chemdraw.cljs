@@ -19,8 +19,9 @@
 (def elements atoms/elements)
 
 (def displays {0 :solid 1 :dash 2 :hash 3 :hash 4 :hash-end 5 :bold
-               6 :wedge 7 :wedge-end 8 :wavy 9 :hollow})
-(def display-codes {:solid 0 :dash 1 :hash 3 :hash-end 4 :bold 5 :wedge 6 :wedge-end 7 :wavy 8 :hollow 9})
+               6 :wedge 7 :wedge-end 8 :wavy 9 :hollow 10 :hollow-end})
+(def display-codes {:solid 0 :dash 1 :hash 3 :hash-end 4 :bold 5 :wedge 6 :wedge-end 7
+                    :wavy 8 :hollow 9 :hollow-end 10})
 
 (def coordinate-styles {:bond-length 0x805 :line-width 0x807 :bold-width 0x806
                         :margin 0x808 :hash-spacing 0x809 :bond-spacing-abs 0x822})
@@ -214,7 +215,8 @@
   (mapv #(cdx/integer (vec %) false) (partition 4 (prop object property))))
 
 (defn attachment-display [display reversed?]
-  (if-let [reversed ({:wedge :wedge-end :wedge-end :wedge :hash :hash-end :hash-end :hash} display)]
+  (if-let [reversed ({:wedge :wedge-end :wedge-end :wedge :hash :hash-end :hash-end :hash
+                      :hollow :hollow-end :hollow-end :hollow} display)]
     (if reversed? reversed display)
     (if (= :wavy display) :wavy :solid)))
 
@@ -228,7 +230,7 @@
         [attached] (remove #{id} (bond-end-ids connector))
         display (number-prop connector 0x601 0)]
     (when (and connector (not (seq others)) (= 1 (number-prop connector 0x600 1))
-               (#{0 3 4 6 7 8} display) attached)
+               (#{0 3 4 6 7 8 9 10} display) attached)
       {:atom attached :pos (some-> (prop port 0x200) cdx/read-point) :connector (:id connector)
        :display (port-display (read-bond-data connector) attached)})))
 

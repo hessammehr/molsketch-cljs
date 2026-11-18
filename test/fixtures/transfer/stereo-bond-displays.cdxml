@@ -1,0 +1,64 @@
+<?xml version='1.0' encoding='utf-8'?>
+<CDXML BoldWidth="2" BondLength="14.3984375" BondSpacing="18" HashSpacing="1.92755126953125" LabelFace="96" LabelFont="3" LabelSize="10" LineWidth="0.907073974609375" MarginWidth="1.6015625">
+  <fonttable>
+    <font charset="utf-8" id="3" name="Helvetica" />
+  </fonttable>
+  <colortable>
+    <color b="1" g="1" r="1" />
+    <color b="0" g="0" r="0" />
+  </colortable>
+  <page id="15">
+    <fragment Absolute="yes" id="16">
+      <n Element="6" id="1" p="42.211395263671875 61.137664794921875" />
+      <n Element="6" id="2" p="54.70616149902344 53.98463439941406" />
+      <n Element="17" id="3" p="67.14909362792969 61.22694396972656">
+        <t BoundingBox="63.97770690917969 57.54286193847656 72.30778503417969 65.09657287597656" Justification="Left" LabelAlignment="Left" LabelJustification="Left" p="63.53825378417969 64.91102600097656">
+          <s color="0" face="96" font="3" size="10">Cl</s>
+        </t>
+      </n>
+      <n Element="35" id="4" p="54.75799560546875 39.58642578125">
+        <t BoundingBox="52.16033935546875 36 61.30584716796875 43.1728515625" Justification="Left" LabelAlignment="Left" LabelJustification="Left" p="51.42303466796875 43.1728515625">
+          <s color="0" face="96" font="3" size="10">Br</s>
+        </t>
+      </n>
+      <b B="2" Display="HollowWedgeBegin" E="1" Order="1" id="9" />
+      <b B="2" Display="Solid" E="3" Order="1" id="10" />
+      <b B="2" Display="Solid" E="4" Order="1" id="11" />
+    </fragment>
+    <fragment Absolute="yes" id="116">
+      <n Element="6" id="101" p="136.21139526 61.13766479" />
+      <n Element="6" id="102" p="148.70616150 53.98463440" />
+      <n Element="17" id="103" p="161.14909363 61.22694397">
+        <t BoundingBox="157.97770691 57.54286194 166.30778503 65.09657288" Justification="Left" LabelAlignment="Left" LabelJustification="Left" p="157.53825378 64.91102600">
+          <s color="0" face="96" font="3" size="10">Cl</s>
+        </t>
+      </n>
+      <n Element="35" id="104" p="148.75799561 39.58642578">
+        <t BoundingBox="146.16033936 36.00000000 155.30584717 43.17285156" Justification="Left" LabelAlignment="Left" LabelJustification="Left" p="145.42303467 43.17285156">
+          <s color="0" face="96" font="3" size="10">Br</s>
+        </t>
+      </n>
+      <b B="101" Display="HollowWedgeEnd" E="102" Order="1" id="109" />
+      <b B="102" Display="Solid" E="103" Order="1" id="110" />
+      <b B="102" Display="Solid" E="104" Order="1" id="111" />
+    </fragment>
+    <fragment Absolute="yes" id="17">
+      <n Element="6" id="5" p="244.41232300 51.59268188" />
+      <n Element="6" id="6" p="231.93769836 58.78315735" />
+      <n Element="6" id="7" p="219.47460938 51.57252502" />
+      <n Element="6" id="8" p="207.00000000 58.76300049" />
+      <b B="5" Display="Solid" E="6" Order="1" id="12" />
+      <b B="6" Display="Wavy" E="7" Order="2" id="13" />
+      <b B="7" Display="Solid" E="8" Order="1" id="14" />
+    </fragment>
+    <t id="200" p="56 88" Justification="Center">
+      <s size="9" font="3" face="0" color="0">Hollow wedge</s>
+    </t>
+    <t id="201" p="150 88" Justification="Center">
+      <s size="9" font="3" face="0" color="0">Reversed ends</s>
+    </t>
+    <t id="202" p="226 88" Justification="Center">
+      <s size="9" font="3" face="0" color="0">Unknown E/Z</s>
+    </t>
+  </page>
+</CDXML>

@@ -13,7 +13,7 @@
 
 (defn bond [a b order stereo]
   {:nodes #{a b} :ends [a b] :order (if (= order 4) 1.5 order)
-   :display (get {1 :wedge 6 :hash 4 :wavy} stereo :solid)
+   :display (if (and (= order 2) (= stereo 3)) :wavy (get {1 :wedge 6 :hash 4 :wavy} stereo :solid))
    :mol-stereo stereo})
 
 (defn validate [document]
@@ -108,11 +108,13 @@
                                       (when (pos? (number-field mapping)) {:atom-map (number-field mapping)}))]
                       (recur (rest records) section (assoc-in doc [:nodes (number-field id)] node)))
                     (= section "BOND")
-                    (let [[id order a b & attributes] tokens attrs (v3000-attributes attributes)]
+                    (let [[id order a b & attributes] tokens
+                          order (number-field order)
+                          cfg (get (v3000-attributes attributes) "CFG" 0)
+                          stereo (get {1 1 2 (if (= order 2) 3 4) 3 6} cfg 0)]
                       (recur (rest records) section
                              (assoc-in doc [:bonds (number-field id)]
-                                       (bond (number-field a) (number-field b) (number-field order)
-                                             (get {1 1 2 4 3 6} (get attrs "CFG" 0) 0)))))
+                                       (bond (number-field a) (number-field b) order stereo))))
                     :else (recur (rest records) section doc))) doc))
         offset (reduce max 0 (keys (:nodes doc)))
         bond-ids (into {} (map-indexed (fn [i id] [id (+ offset i 1)]) (sort (keys (:bonds doc)))))]
@@ -149,10 +151,12 @@
 
 (defn bond-fields [mapping b]
   (let [[a z] (m/ends b)
-        reversed? (#{:wedge-end :hash-end} (:display b))
+        reversed? (m/reversed-wedge? b)
         [a z] (if reversed? [z a] [a z])]
     [(mapping a) (mapping z) (if (= 1.5 (:order b)) 4 (:order b 1))
-     (get {:wedge 1 :wedge-end 1 :hash 6 :hash-end 6 :wavy 4} (:display b) (:mol-stereo b 0))]))
+     (if (m/crossed-double? b) 3
+       (get {:wedge 1 :wedge-end 1 :hollow 1 :hollow-end 1 :hash 6 :hash-end 6 :wavy 4}
+            (:display b) (:mol-stereo b 0)))]))
 
 (defn property-lines [nodes mapping property code]
   (for [entries (partition-all 8 (filter (fn [[_ node]] (some? (get node property))) nodes))]

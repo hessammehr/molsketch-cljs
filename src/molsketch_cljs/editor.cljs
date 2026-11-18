@@ -852,7 +852,8 @@
   (let [ids (keep (fn [[kind id]] (when (= :bonds kind) id)) (active-selection state))]
     (when (= 1 (count ids)) (first ids))))
 
-(def multiple-bond-displays #{:solid :dash :bold})
+(defn multiple-bond-displays [order]
+  (cond-> #{:solid :dash :bold} (= 2 order) (conj :wavy)))
 
 (defn begin-bond-edit [state id]
   (let [state (cancel state)
@@ -865,7 +866,7 @@
 (defn preview-bond [state field value]
   (let [{:keys [id base initial fields]} (:bond-edit state)
         fields (cond-> (assoc fields field value)
-                 (and (= field :order) (not= value 1) (not (multiple-bond-displays (:display fields))))
+                 (and (= field :order) (not= value 1) (not ((multiple-bond-displays value) (:display fields))))
                  (assoc :display :solid))
         properties (into {} (remove (fn [[key value]] (= value (initial key)))) fields)]
     (try

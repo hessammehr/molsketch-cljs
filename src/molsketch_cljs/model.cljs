@@ -37,12 +37,17 @@
 (defn ends [bond]
   (or (:ends bond) (vec (sort (:nodes bond)))))
 
+(defn reversed-wedge? [bond] (contains? #{:wedge-end :hash-end :hollow-end} (:display bond)))
+
 (defn wedged-atom [bond]
-  (when (= 1 (:order bond))
+  (when (= 1 (:order bond 1))
     (case (:display bond)
-      (:wedge :hash) (first (ends bond))
-      (:wedge-end :hash-end) (second (ends bond))
+      (:wedge :hash :hollow) (first (ends bond))
+      (:wedge-end :hash-end :hollow-end) (second (ends bond))
       nil)))
+
+(defn crossed-double? [bond]
+  (and (= 2 (:order bond)) (= :wavy (:display bond))))
 
 (defn bond-end-index [bond id]
   (first (keep-indexed (fn [index end] (when (= end id) index)) (ends bond))))
@@ -65,7 +70,8 @@
     (v/translate pos [(- (* x dx) (* y dy)) (+ (* x dy) (* y dx))])))
 
 (defn reverse-wedge [bond]
-  (if-let [display (get {:wedge :hash :hash :wedge :wedge-end :hash-end :hash-end :wedge-end} (:display bond))]
+  (if-let [display (get {:wedge :hash :hash :wedge :wedge-end :hash-end :hash-end :wedge-end
+                        :hollow :hash :hollow-end :hash-end} (:display bond))]
     (assoc bond :display display)
     bond))
 

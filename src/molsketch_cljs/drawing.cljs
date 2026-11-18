@@ -247,7 +247,7 @@
     (max 0 (+ base (if (#{2 1.5} (:order bond)) (/ (apply - widths) 2) 0)))))
 
 (defn centred-double? [document bond]
-  (and (= 2 (bond-draw-order bond)) (zero? (double-side document bond))))
+  (and (= 2 (bond-draw-order bond)) (not (m/crossed-double? bond)) (zero? (double-side document bond))))
 
 (defn axial-joins [document end opposite]
   (when-not (seq (atom-runs document end))
@@ -299,6 +299,21 @@
                                           (map (fn [[edge]] [edge (v/inner-product normal edge)]) joins))]
       (when (and (> (* offset sine) 1e-8) (< (* offset other) -1e-8))
         (max (* -0.45 length) (min 0 (/ (* offset (v/inner-product axis edge)) sine)))))))
+
+(defn crossed-bond-end [origin from toward joins color]
+  (let [axis (v/displacement from toward)
+        delta (v/displacement from origin)
+        ;; Extend the slanted stroke to a nearby adjacent stroke if they meet.
+        intersections (for [[edge _ paint] joins
+                            :let [divisor (crossings/cross axis edge)]
+                            :when (and (= color paint) (> (abs divisor) 1e-8))
+                            :let [t (/ (crossings/cross delta edge) divisor)
+                                  u (/ (crossings/cross delta axis) divisor)]
+                            :when (and (<= -0.45 t 0) (pos? u))]
+                        t)]
+    (if (seq intersections)
+      (v/translate from (v/scale axis (apply max intersections)))
+      from)))
 
 (defn wedge-shoulder [joins axis normal side half-width slope limit]
   (let [edges (for [[edge width] joins
@@ -367,7 +382,7 @@
         [dx dy] direction normal [(- dy) dx]
         shift #(v/translate %1 (v/scale normal %2))
         attrs {:stroke color :stroke-width width :fill "none" :stroke-linecap "butt" :stroke-linejoin "miter"}
-        [narrow wide p q] (if (#{:wedge-end :hash-end} display) [z a q p] [a z p q])
+        [narrow wide p q] (if (m/reversed-wedge? b) [z a q p] [a z p q])
         wedge-width (* 1.5 (:bold-width s))]
     (with-meta
       [:g {:data-bond id}
@@ -377,9 +392,20 @@
          (map-indexed (fn [i outline]
                         (with-meta [:polygon {:points (points outline) :fill color}] {:key i}))
                       (stereo-outline document display narrow wide p q s))
-         (= :hollow display)
+         (#{:hollow :hollow-end} display)
          [:polygon (merge attrs {:points (points [p (shift q (/ wedge-width 2)) (shift q (- (/ wedge-width 2)))])
-                                :fill "white"})]
+                                :stroke-linejoin "bevel"})]
+         (m/crossed-double? b)
+         (let [offset (/ (bond-separation document b) 2)
+               start-joins (axial-joins document a z)
+               end-joins (axial-joins document z a)]
+           (map-indexed (fn [i offset]
+                          (let [from (shift p offset)
+                                to (shift q (- offset))]
+                            (with-meta (line (crossed-bond-end p from to start-joins color)
+                                             (crossed-bond-end q to from end-joins color) attrs)
+                                       {:key i})))
+                        [offset (- offset)]))
          (= display :wavy)
          (let [n 12]
            [:polyline (merge attrs {:points (points (for [i (range (inc n))]
