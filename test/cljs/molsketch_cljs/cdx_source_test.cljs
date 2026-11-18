@@ -7,9 +7,11 @@
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.native :as native]
             [molsketch-cljs.construction :as construction]
+            [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.templates :as templates]
             [molsketch-cljs.util :as v]
+            [molsketch-cljs.visual-fixtures :as visual]
             ["fs" :as fs]))
 
 (def complex-source
@@ -182,6 +184,36 @@
       (is (= 1 (count (tagged moved-tree 0x800d))))
       (is (no-dangling-references? moved-tree))
       (is (= [355 137] (:pos (first (filter #(= "Ph" (:label %)) (vals (:nodes moved-back))))))))))
+
+(deftest inserting-a-differently-styled-source-preserves-its-artwork
+  (let [fixture (first (filter #(= "combined-document-styles" (:id %)) (visual/cases)))
+        [host incoming] (mapv #(cdxml/read (:text %)) (take 2 (:commands fixture)))
+        caption-path (get-in incoming [:objects 7 :cdx-path])
+        no-runs (into [0 0] (.encode (js/TextEncoder.) "Imported style"))
+        binary-incoming (-> (chemdraw/write incoming) (assoc-in (conj caption-path :properties 0x700) no-runs)
+                            cdx/write cdx/read chemdraw/read)]
+    (is (= (get-in host [:cdx-source :tree :xml-original]) (cdxml/write host)))
+    (doseq [fragment [incoming binary-incoming]
+            :let [[document _ ids] (m/append-document host fragment [152 49])
+                  xml (cdxml/write document)
+                  tree (chemdraw/write document)
+                  oxygen (ids [:nodes 3])
+                  imported-arrow (ids [:objects 6])
+                  imported-caption (ids [:objects 7])
+                  label-pos (:pos (drawing/label-layout document oxygen))]]
+      (is (no-dangling-references? tree))
+      (doseq [restored [(cdxml/read xml) (-> tree cdx/write cdx/read chemdraw/read)]]
+        (is (= (:style host) (:style restored)))
+        (is (= (m/components document) (m/components restored)))
+        (doseq [id (keys (:bonds document))]
+          (is (= (drawing/bond document id) (drawing/bond restored id)) (str "Bond " id)))
+        (is (= (drawing/object document imported-arrow) (drawing/object restored imported-arrow)))
+        (doseq [id [4 imported-caption]]
+          (is (= (nth (drawing/object document id) 2) (nth (drawing/object restored id) 2)) (str "Caption " id)))
+        (let [{:keys [runs pos]} (drawing/label-layout restored oxygen)]
+          (is (= "OH" (apply str (map :text runs))))
+          (is (every? #(= ["Arial" 12 "#21773f"] ((juxt :font :size :color) %)) runs))
+          (is (< (v/distance label-pos pos) 0.00002)))))))
 
 (deftest deletion-and-new-atoms-do-not-leave-references
   (let [document (cdxml/read complex-source)

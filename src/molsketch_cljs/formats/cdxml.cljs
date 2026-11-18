@@ -182,7 +182,7 @@
                              (let [original (first (filter #(= name (:name %)) children))]
                                (conj (vec (remove #(= name (:name %)) children)) (replacement tree original))) children))
                          children [[0x100 "fonttable" font-element] [0x300 "colortable" color-element]])
-        children (if (and (changed 0x700) (get properties 0x700))
+        children (if (and (or (changed 0x700) (:materialize-runs? object)) (get properties 0x700))
                    (into (vec (remove #(or (= "s" (:name %)) (and (string? %) (not (str/blank? %))) (:cdata %)) children))
                          (run-elements tree object)) children)
         ;; ChemDraw resolves text resources as it reads the page. Tables must
@@ -207,7 +207,7 @@
   (let [source (:xml object) original (get-in source [:properties 0x700]) current (get-in object [:properties 0x700])
         runs (children source "s")
         regrouped? (not= (count runs) (when current (cdx/integer (subvec current 0 2) false)))]
-    (and source original (not= original current)
+    (and source original (or (not= original current) (:materialize-runs? object))
          (some (fn [run]
                  (or (some :name (:children run))
                      (and regrouped? (seq (remove (get special-attributes "s") (keys (:attrs run))))))) runs))))

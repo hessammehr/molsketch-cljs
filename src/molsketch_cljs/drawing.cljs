@@ -125,23 +125,25 @@
 
 (defn clip-label
   ([document id toward] (clip-label document id toward (:line-width (style document {}))))
-  ([document id toward width]
+  ([document id toward width] (clip-label document id toward width nil))
+  ([document id toward width margin]
    (let [p (get-in document [:nodes id :pos])
          {:keys [runs pos anchor style]} (label-layout document id)
          [dx dy :as axis] (v/displacement p toward)
          length (v/len axis)]
      (if (or (empty? runs) (zero? length)) p
          (let [clearance (typography/label-clearance style {:text-anchor anchor} runs pos p
-                                                    (js/Math.atan2 dy dx) (:margin style) width)]
+                                                    (js/Math.atan2 dy dx) (or margin (:margin style)) width)]
            (v/translate p (v/scale axis (/ clearance length))))))))
 
 (defn visible-bond-axis
   ([document a b] (visible-bond-axis document a b (:line-width (style document {}))))
-  ([document a b width]
+  ([document a b width] (visible-bond-axis document a b width nil))
+  ([document a b width margin]
    (let [from (get-in document [:nodes a :pos])
          to (get-in document [:nodes b :pos])
-         p (clip-label document a to width)
-         q (clip-label document b from width)]
+         p (clip-label document a to width margin)
+         q (clip-label document b from width margin)]
      (when (pos? (v/inner-product (v/displacement from to) (v/displacement p q)))
        [p q]))))
 
@@ -255,7 +257,7 @@
                      (not (centred-double? document bond)))
           :let [other (first (disj (:nodes bond) end))
                 s (style document bond)]
-          :when (visible-bond-axis document end other (bond-clearance-width bond s))
+          :when (visible-bond-axis document end other (bond-clearance-width bond s) (get-in bond [:style :margin]))
           :let [tip (get-in document [:nodes end :pos])
                 direction (v/normalize (v/displacement tip (get-in document [:nodes other :pos])) 1)]]
       [direction
@@ -360,7 +362,7 @@
         s (style document b) color (:color s) width (:line-width s)
         order (bond-draw-order b) display (:display b :solid)
         stereo? (#{:wedge :wedge-end :hash :hash-end} display)
-        [p q :as axis] (or (visible-bond-axis document a z (bond-clearance-width b s)) [pa pa])
+        [p q :as axis] (or (visible-bond-axis document a z (bond-clearance-width b s) (get-in b [:style :margin])) [pa pa])
         direction (v/normalize (v/displacement p q) 1)
         [dx dy] direction normal [(- dy) dx]
         shift #(v/translate %1 (v/scale normal %2))

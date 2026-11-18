@@ -921,12 +921,27 @@
        tree))
    tree (m/components document)))
 
-(defn copied-bond-baseline [document bond source]
-  (let [fields [:bond-spacing :bond-spacing-abs]
-        spacing #(select-keys (drawing/style document %) fields)]
-    (if (= (spacing bond) (spacing source)) bond
-      ;; A copied bond can no longer inherit its original document's gap.
-      (update bond :style #(merge (apply dissoc % fields) (select-keys (:style source) fields))))))
+(defn copied-style-baseline [document entity source fields]
+  (let [style #(select-keys (drawing/style document %) fields)]
+    (if (= (style entity) (style source)) entity
+      (update entity :style #(merge (apply dissoc % fields) (select-keys (:style source) fields))))))
+
+(defn uses-document-text-style? [runs]
+  (or (empty? runs) (some #(not-every? % [:font :size :color]) runs)))
+
+(defn inherited-copy-properties [document fragment tree]
+  (let [style (drawing/style fragment {})
+        target (drawing/style document {})
+        differences (into {} (remove (fn [[key value]] (= value (get target key)))) style)
+        differences (cond-> differences
+                      (and (:bond-spacing-abs target) (nil? (:bond-spacing-abs style)))
+                      (assoc :bond-spacing (:bond-spacing style)))
+        ;; Keep both explicit source fields and the effective defaults that differ from the host.
+        properties (merge (geometry-style-properties differences)
+                          (select-keys (:properties tree) (vals geometry-styles)))]
+    (cond-> properties
+      (not= (:color style) (:color target))
+      (assoc 0x301 (cdx/bytes (color-id {:colors (color-table tree)} (:color style)) 2)))))
 
 (defn imported-sources
   "Materialize retained fragment sources into one ID/resource namespace. The
@@ -958,7 +973,8 @@
                                               [visible-ids last-id] (source/objects original))
                      resources (source/merge-resources tree original)
                      imported (source/remap-tree original mapping (:fonts resources) (:colors resources) offset
-                                                 (source/stereo-group-map tree original))
+                                                 (source/stereo-group-map tree original)
+                                                 (inherited-copy-properties document fragment original))
                      [merged imported] (cond
                                          (seq shared) (merge-fused-source (:tree resources) imported shared)
                                          attachment (merge-attached-source (:tree resources) imported document attachment)
@@ -981,7 +997,16 @@
           baseline (reduce (fn [baseline kind]
                              (reduce-kv (fn [baseline id entity]
                                           (let [source (get-in paths [kind id])
-                                                entity (if (= :bonds kind) (copied-bond-baseline document entity source) entity)]
+                                                fields (case kind
+                                                         :bonds [:bond-spacing :bond-spacing-abs]
+                                                         :nodes (when (and (uses-document-text-style? (:label-runs source))
+                                                                           (seq (drawing/atom-runs document id)))
+                                                                  [:font :font-size :color])
+                                                         :objects (when (and (= :text (:kind source))
+                                                                             (uses-document-text-style? (:runs source)))
+                                                                    [:font :font-size :color])
+                                                         nil)
+                                                entity (if fields (copied-style-baseline document entity source fields) entity)]
                                             (assoc-in baseline [kind id] (assoc entity :cdx-path (:cdx-path source)))))
                                         baseline (kind additions)))
                            (or (get-in document [:cdx-source :baseline]) m/blank) [:nodes :bonds :objects])

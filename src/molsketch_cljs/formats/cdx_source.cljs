@@ -159,7 +159,11 @@
           (= tag 0xa2e) (vec (concat (take 2 data) (mapcat #(point3 (vec %)) (partition 12 (drop 2 data)))))
           :else data)))
 
-(def inherited-style-tags [0x804 0x805 0x806 0x807 0x808 0x809])
+(defn implicit-run-style? [{:keys [tag xml]}]
+  (when (and (= tag 0x8006) xml)
+    (let [runs (filter #(= "s" (:name %)) (:children xml))]
+      (or (empty? runs)
+          (some #(not-every? (:attrs %) ["font" "size" "face" "color"]) runs)))))
 
 (defn translate-tree [tree offset]
   (-> tree
@@ -169,10 +173,14 @@
 (defn remap-tree
   "Remap source IDs/resources and every supported absolute position. Opaque data
   stays byte-for-byte; only declared reference properties are interpreted."
-  [tree ids fonts colors offset stereo-groups]
-  (let [style (select-keys (:properties tree) inherited-style-tags)]
-    (letfn [(visit [object]
+  [tree ids fonts colors offset stereo-groups style]
+  (letfn [(visit [object]
               (let [id (get ids (:id object) (:id object))
+                    local (:properties object)
+                    inherited (when (#{0x8003 0x8004 0x8005 0x8007 0x8008 0x8021 0x8027} (:tag object))
+                                (cond-> style
+                                  (and (contains? local 0x804) (not (neg? (cdx/integer (local 0x804) true)))
+                                       (not (contains? local 0x822))) (dissoc 0x822)))
                     properties (reduce-kv
                                 (fn [props tag data]
                                   (assoc props tag
@@ -183,10 +191,11 @@
                                            (= tag 0x447) (cdx/bytes (get stereo-groups [(cdx/integer (get-in object [:properties 0x446] [0]) false)
                                                                                        (cdx/integer data false)] (cdx/integer data false)) 2)
                                            :else (translate tag data offset))))
-                                (if (#{0x8003 0x8004 0x8005 0x8007 0x8008 0x8021 0x8027} (:tag object)) style {}) (:properties object))]
+                                {} (merge inherited local))]
                 (cond-> (assoc object :id id :properties properties :children (mapv visit (:children object)))
+                  (implicit-run-style? object) (assoc :materialize-runs? true)
                   (:xml object) (assoc-in [:xml :attrs "id"] (str id)))))]
-      (visit tree))))
+    (visit tree)))
 
 (defn stereo-group-map [target source]
   (let [groups (fn [tree] (set (for [o (objects tree)

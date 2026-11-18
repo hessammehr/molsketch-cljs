@@ -90,7 +90,7 @@ When an export combines V2000 records into one table, molsketch can promote thei
 
 Copying or saving SMILES uses CXSMILES when the source contains an assigned V2000 mixture. The group preserves the relationship between its centres, including when copying just one mixture from a larger drawing.
 
-Copy/paste and insertion retain ChemDraw source fragments, including hidden abbreviation graphs, known reaction references, and enhanced-stereo groups. Copies receive independent object, font, colour, and stereo-group identifiers. Selecting part of a drawing retains its owned source content and excludes incomplete reaction steps. Inserting into an empty canvas adopts the source drawing style.
+Copy/paste and insertion retain ChemDraw source fragments, including hidden abbreviation graphs, known reaction references, and enhanced-stereo groups. Copies receive independent object, font, colour, and stereo-group identifiers. Selecting part of a drawing retains its owned source content and excludes incomplete reaction steps. Inserting into an empty canvas adopts the source drawing style. When combining differently styled drawings, editable exports retain the incoming stroke settings, colours and text styles.
 
 New drawings and selection exports are placed inside the ChemDraw page, with a 36pt margin. Imported document layouts remain unchanged. This prevents page-edge clipping and isotope-label wrapping observed in native ChemDraw exports.
 

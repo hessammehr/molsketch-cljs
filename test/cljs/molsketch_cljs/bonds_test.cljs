@@ -125,6 +125,16 @@
 
 (defn rendered-lines [document id] (mapv :ends (rendered-strokes document id)))
 
+(deftest imported-local-margin-controls-label-clearance
+  (let [text (str "<CDXML MarginWidth='1.5'><page id='6'><fragment id='5'>"
+                  "<n id='1' p='0 0'/><n id='2' p='30 0' Element='8'/>"
+                  "<b id='3' B='1' E='2' MarginWidth='4.5'/></fragment></page></CDXML>")
+        document (cdxml/read text)
+        fallback (update-in document [:bonds 3 :style] dissoc :margin)
+        endpoint-x #(-> (rendered-lines % 3) first second first)]
+    (is (< (abs (- (endpoint-x fallback) (endpoint-x document) 3)) 1e-9))
+    (is (= (endpoint-x document) (endpoint-x (cdxml/read (cdxml/write document)))))))
+
 (defn endpoint-error [[a b] [p q]]
   (min (max (v/distance a p) (v/distance b q)) (max (v/distance a q) (v/distance b p))))
 

@@ -60,6 +60,7 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [ ] Retain source-specific ChemDraw subtrees, schemes, queries and enhanced-stereo metadata through fragment copy/paste and insertion.
 - [x] Retain owned abbreviation subgraphs, known object references, stereo groups, and source style/resources through selection and repeated insertion; preserve native automatic bond-position flags.
 - [x] Verify full-reference insertion in ChemDraw: all 573 raw atoms, 557 bonds, 56 fragments, six schemes and nine steps survive the native save.
+- [x] Preserve inherited styles when combining differently styled source drawings. Verify bond width and label clearance, dashed arrow artwork, inherited caption runs, and generated label typography after CDX and CDXML reopen in molsketch.
 - [ ] Complete opaque-reference and source document/table metadata handling when combining different documents.
 - [x] Circular mechanism arrows with endpoint/bend handles, plus fishhook, resonance, equilibrium, no-go, and wavy variants.
 - [x] Match wavy shaft spacing and endpoints against the two reference waves and an independent horizontal control. Check fractional lengths, rotation and curved waves in the render corpus.
