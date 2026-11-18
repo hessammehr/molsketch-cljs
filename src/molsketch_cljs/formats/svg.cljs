@@ -27,12 +27,13 @@
   (read (crypt/utf8ByteArrayToString (base64/decodeStringToByteArray
                                      (subs source (count data-url-prefix))))))
 
+(defn artwork [document {:keys [left top width height]}]
+  [:svg {:xmlns "http://www.w3.org/2000/svg" :version "1.1"
+         :width (str width "pt") :height (str height "pt")
+         :viewBox (str left " " top " " width " " height)}
+   (drawing/structure document)])
+
 (defn write [document]
-  (let [{:keys [left top width height]} (drawing/export-frame document)]
+  (let [[tag attributes drawing] (artwork document (drawing/export-frame document))]
     (str "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-         (xml/hiccup
-          [:svg {:xmlns "http://www.w3.org/2000/svg" :version "1.1"
-                 :width (str width "pt") :height (str height "pt")
-                 :viewBox (str left " " top " " width " " height)}
-           [:metadata {:id "molsketch"} (native/write document)]
-           (drawing/structure document)]))))
+         (xml/hiccup [tag attributes [:metadata {:id "molsketch"} (native/write document)] drawing]))))

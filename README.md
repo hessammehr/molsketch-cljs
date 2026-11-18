@@ -59,6 +59,8 @@ A completed drawing gesture is one undo step. Edits autosave in browser storage;
 
 **Save SVG** exports the selection, or the complete drawing when nothing is selected. Geometry and text have explicit styles and point dimensions; selection markers are excluded. **Copy SVG** writes native SVG artwork where the browser supports it and a self-contained SVG URL for draw.io and editable paste back into molsketch.
 
+Choose **PDF** and click **Print / PDF**, or press **⌘/Ctrl-P**, for a vector print preview of the selection or drawing. Choose **Save as PDF** in the browser’s print dialog.
+
 In VectorCraft, use **Copy SVG** and paste for an editable group. In Inkscape for Mac, use **Save SVG**, then **File → Import** and choose **Include SVG image as editable object(s) in the current file**. You can also open the saved SVG as its own document.
 
 In draw.io Desktop, use **Copy SVG**, then paste into the diagram. If draw.io disables Paste in a fresh window, use **Insert → Image**, paste in the URL field, and click **Apply**. You can also use **Insert → Image → Open** with the saved SVG. In Word for Mac, use **Insert → Pictures → Picture from File** with the saved SVG. Both apps store embedded, scalable graphics.

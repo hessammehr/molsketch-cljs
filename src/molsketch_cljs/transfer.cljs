@@ -52,14 +52,19 @@
 (defn copy-svg [document]
   (if-let [clipboard (.-clipboard js/navigator)]
     (let [source (svg/write document)
-          url (svg/data-url source)]
+          url (svg/data-url source)
+          copy-link #(-> (.writeText clipboard url)
+                         (.then (fn [] "SVG link copied for draw.io or molsketch. Use Save SVG for an artwork file.")))]
       ;; draw.io understands the plain-text SVG URL. HTML takes precedence in
       ;; its paste handler and would create a label instead of a vector image.
       (if (and (exists? js/ClipboardItem) (.-supports js/ClipboardItem)
                (.supports js/ClipboardItem "image/svg+xml"))
-        (let [item (js/ClipboardItem. #js {"image/svg+xml" (js/Blob. #js [source] #js {:type "image/svg+xml"})
-                                          "text/plain" (js/Blob. #js [url] #js {:type "text/plain"})})]
-          (-> (.write clipboard #js [item]) (.then (fn [] "SVG artwork copied"))))
-        (-> (.writeText clipboard url)
-            (.then (fn [] "SVG link copied for draw.io or molsketch. Use Save SVG for an artwork file.")))))
+        (try
+          (let [item (js/ClipboardItem. #js {"image/svg+xml" (js/Blob. #js [source] #js {:type "image/svg+xml"})
+                                            "text/plain" (js/Blob. #js [url] #js {:type "text/plain"})})]
+            (-> (.write clipboard #js [item])
+                (.then (fn [] "SVG artwork copied"))
+                (.catch (fn [_] (copy-link)))))
+          (catch :default _ (copy-link)))
+        (copy-link)))
     (js/Promise.reject (js/Error. "Clipboard access is unavailable. Use Save SVG."))))

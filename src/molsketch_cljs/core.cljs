@@ -23,6 +23,7 @@
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.native :as native]
             [molsketch-cljs.chemistry :as chemistry]
+            [molsketch-cljs.printing :as printing]
             [molsketch-cljs.transfer :as transfer]
             [molsketch-cljs.template-panel :as template-panel]
             [molsketch-cljs.templates :as templates]))
@@ -199,6 +200,11 @@
                                     "Drawing exported"))))
         (.catch #(message! (str "Export failed: " (.-message %)))))))
 
+(defn print! []
+  (message! "Choose Save as PDF in the print dialog")
+  (-> (printing/print-drawing (exported))
+      (.catch #(message! (str "Could not prepare the print preview: " (.-message %))))))
+
 (defn commit-caption! []
   (let [{:keys [position value]} (:text-edit @app-state)]
     (when-not (str/blank? value)
@@ -278,6 +284,7 @@
             (and command (= lower "k") (.-shiftKey event)) (do (agent-panel/open! app-state) true)
             (and command (= lower "k")) (do (swap! app-state assoc :structure-input {:value "" :position (insert-position)}) true)
             (and command (= lower "s")) (do (save! :native) true)
+            (and command (= lower "p")) (do (print!) true)
             (and command (= lower "d")) (do (swap! app-state editor/arrange-selection :duplicate nil) true)
             (and command (= lower "g")) (do (swap! app-state editor/arrange-selection (if (.-shiftKey event) :ungroup :group) nil) true)
             (#{"Backspace" "Delete"} key)
@@ -525,6 +532,7 @@
 
 (defn editor-view []
   (let [state @app-state document (editor/document state)
+        export-format (:export-format state :svg)
         {:keys [x y zoom]} (:view state) [width height] (:size state)]
     [:main
      [:header [:div.brand "molsketch" [:span "a chemical drawing workspace"]]
@@ -536,12 +544,13 @@
                                                     (set! (.-value input) ""))}]]
        [:button {:on-click copy!} "Copy SVG"]
        [:button {:on-click copy-smiles! :title "Copy SMILES (⌘/Ctrl-Shift-C)"} "Copy SMILES"]
-       [:select {:aria-label "Export format" :value (name (:export-format state :svg))
+       [:select {:aria-label "Export format" :value (name export-format)
                  :on-change #(swap! app-state assoc :export-format (keyword (.-value (.-target %))))}
-        (for [[value label] [[:svg "SVG"] [:emf "EMF"] [:cdx "CDX"] [:cdxml "CDXML"] [:mol "MOL"] [:sdf "SDF"] [:smiles "SMILES"]]]
+        (for [[value label] [[:svg "SVG"] [:emf "EMF"] [:pdf "PDF"] [:cdx "CDX"] [:cdxml "CDXML"] [:mol "MOL"] [:sdf "SDF"] [:smiles "SMILES"]]]
           ^{:key value} [:option {:value (name value)} label])]
-       [:button {:on-click #(save! (:export-format @app-state :svg))}
-        (str "Save " (str/upper-case (name (:export-format state :svg))))]
+       (if (= :pdf export-format)
+         [:button {:on-click print! :title "Print or save a vector PDF (⌘/Ctrl-P)"} "Print / PDF"]
+         [:button {:on-click #(save! export-format)} (str "Save " (str/upper-case (name export-format)))])
        [:button {:on-click #(save! :native)} "Save drawing"]
        [:button {:on-click #(template-panel/open! app-state) :title "Drawing templates (Shift-T)"} "Templates…"]]]
      (if-let [draft (:reaction-edit state)]
