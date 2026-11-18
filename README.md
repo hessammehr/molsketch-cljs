@@ -34,6 +34,7 @@ The production build is a static site in resources/public. No server, installed 
 - Hover an atom and press **C, N, O, S, P** to change its element, or **0** to sprout a bond.
 - **Enter** or **Atom…** edits the hovered/selected atom, or places a new atom at the pointer. Enter **Cl**, **NH2**, **15NH3+**, **D**, or a display label. The panel previews charge, isotope, radical, hydrogen count/display, carbon labels, and label position; **Enter** applies one undoable edit and **Escape** cancels.
 - Enter **Boc**, **Ph**, **Bn**, **Me**, **Et**, **iPr**, **tBu**, **OMe**, **OEt**, **CO2H**, **CO2Me**, or **TMS** as a label to draw the corresponding one-ended group. Select the label and press **E** or **Expand** to show its atoms and bonds. New bonds between condensed labels and neighbouring atom labels get extra length where needed for legibility.
+- Select atoms, bonds, captions or arrows, then use **Colour…** to apply a drawing swatch in one undoable edit. The palette includes the reference’s original Vermilion and Leaf.
 - **M** or **Aromatic…** switches the selected molecules between bond lines and delocalised rings. With no selection it applies to the drawing. Isolated rings use circles, and fused rings use rounded contours with gaps at their junctions. Crowded rings retain their bond lines.
 - **+ / −** adjusts selected or hovered atom charges; **.** cycles radical types. Imported label styling is retained when editing these properties.
 - Hover a bond and press **1–3** for its order, **W** for a wedge, or **H** for a hashed wedge.

@@ -119,7 +119,7 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 ## Palette, specimen and aromatic depiction
 
 - [x] Measure the two principal accent colours from the native render of the reference. Show a proposal using actual molsketch strokes, wedges and labels on white.
-- [ ] Obtain user approval for the proposed palette, then apply it to drawing and transfer workflows.
+- [x] Apply the approved eight-colour palette to selected artwork in one undoable edit. Preserve the original Vermilion and Leaf accents and verify SVG, EMF, CDX and CDXML colour transfer.
 - [ ] Create an editable showcase document and matching SVG. Use a type specimen’s care with composition and typography to present representative molecules, reaction artwork and drawing details. Verify chemical identity and rendering.
 - [x] Add circular delocalisation for isolated rings and rounded contours for fused systems, with reference-scale stroke widths and label clearance. Verify chemical identity, editable SVG, EMF and expected renders.
 - [ ] Characterise ChemDraw's native delocalised depiction in CDX/CDXML and verify editable transfer. Current exports retain the underlying chemical bond lines.

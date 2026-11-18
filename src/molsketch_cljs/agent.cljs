@@ -149,15 +149,6 @@
    "duplicate" [:items :offset] "reflect" [:items :axis] "align" [:items :mode] "distribute" [:items :axis]
    "style" [:items :scope :properties] "delete" [:items] "insert" [:text :filename :offset] "clean" [:items]})
 
-(defn restyle [entity properties]
-  (let [run-properties (cond-> (select-keys properties [:font :color])
-                         (:font-size properties) (assoc :size (:font-size properties)))
-        result (update entity :style merge properties)]
-    (reduce (fn [entity key]
-              (if (seq (get entity key)) (update entity key #(mapv (fn [run] (merge run run-properties)) %)) entity))
-            (if (some properties [:font :font-size]) (dissoc result :label-pos :label-box) result)
-            [:label-runs :runs])))
-
 (defn execute [context {:keys [op id properties] :as command}]
   (let [document (:document context)]
     (require! (contains? command-keys op) (str "Unknown operation: " op))
@@ -199,7 +190,7 @@
                        atom-id (reference context :nodes id)
                        edited (update-in document [:nodes atom-id]
                                          #(cond-> (atoms/update-node % (dissoc properties :style))
-                                            (:style properties) (restyle (:style properties))))]
+                                            (:style properties) (m/restyle (:style properties))))]
                    (assoc context :document (if (contains? properties :elem) (editor/space-around-atom edited atom-id) edited)))
       "set-bond" (update-in context [:document :bonds (reference context :bonds id)] merge (bond-properties properties))
       "expand" (let [selection (targets context command) ids (abbreviations/expandable-ids document selection)
@@ -263,7 +254,7 @@
       "style" (let [properties (style properties)]
                 (if (= "document" (:scope command)) (update-in context [:document :style] merge properties)
                   (do (require! (or (nil? (:scope command)) (= "selection" (:scope command))) "Style scope must be document or selection")
-                      (reduce #(update-in %1 (into [:document] %2) restyle properties) context (targets context command)))))
+                      (update context :document m/style-items (targets context command) properties))))
       "delete" (let [document (m/delete-selection document (targets context command))]
                  (assoc context :document document :selection (set/intersection (:selection context) (m/all-items document))))
       "insert" (let [text (:text command)]

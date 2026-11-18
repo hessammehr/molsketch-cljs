@@ -345,6 +345,44 @@
      [:div.atom-actions [:button {:type "button" :on-click #(finish-atom-edit! false)} "Cancel"]
       [:button {:type "submit" :disabled (boolean error)} (if id "Apply" "Place")]]]))
 
+(defn apply-colour! [colour-name colour]
+  (swap! app-state
+         (fn [state]
+           (let [document (editor/document state)
+                 selection (m/expand-selection document (:selection state))]
+             (if (seq selection)
+               (-> state (editor/commit (m/style-items document selection {:color colour}))
+                   (assoc :message (str "Applied " colour-name " to selection")))
+               state)))))
+
+(defn close-colours! [menu]
+  (set! (.-open menu) false)
+  (some-> (.querySelector menu "summary") .focus))
+
+(defn colour-picker [selection]
+  [:details.drawing-colours
+   {:on-key-down (fn [event]
+                   (case (.-key event)
+                     "Escape" (when (.-open (.-currentTarget event))
+                                (.stopPropagation event)
+                                (close-colours! (.-currentTarget event)))
+                     ("Enter" " ") (.stopPropagation event)
+                     nil))
+    :on-blur (fn [event]
+               (let [menu (.-currentTarget event)]
+                 (when-not (.contains menu (.-relatedTarget event))
+                   (set! (.-open menu) false))))}
+   [:summary "Colour…"]
+   [:div.colour-options
+    (when (empty? selection) [:p "Select artwork to apply a colour."])
+    (for [[label colour] m/drawing-colours]
+      ^{:key colour}
+      [:button {:type "button" :disabled (empty? selection) :title colour
+                :on-click (fn [event]
+                            (apply-colour! label colour)
+                            (close-colours! (.closest (.-currentTarget event) "details")))}
+       [:span.colour-swatch {:style {:background-color colour} :aria-hidden true}] label])]])
+
 (defn editor-view []
   (let [state @app-state document (editor/document state)
         {:keys [x y zoom]} (:view state) [width height] (:size state)]
@@ -397,6 +435,7 @@
       [:button {:on-click #(swap! app-state editor/undo) :disabled (empty? (get-in state [:history :past]))} "Undo"]
       [:button {:on-click #(swap! app-state editor/redo) :disabled (empty? (get-in state [:history :future]))} "Redo"]
       [:button {:on-click fit!} "Fit"]
+      [colour-picker (:selection state)]
       [:button {:on-click clean! :title "Clean up geometry (L)"} "Clean"]
       [:select {:aria-label "Aromatic depiction" :value ""
                 :on-change #(depict-aromatic! (keyword (.-value (.-target %))))}

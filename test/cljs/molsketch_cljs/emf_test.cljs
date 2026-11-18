@@ -1,8 +1,14 @@
 (ns molsketch-cljs.emf-test
   (:require [cljs.test :refer-macros [deftest is]]
+            [clojure.string :as str]
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.formats.emf :as emf]
+            [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.cdxml :as cdxml]
+            [molsketch-cljs.formats.chemdraw :as chemdraw]
+            [molsketch-cljs.formats.svg :as svg]
+            [molsketch-cljs.model :as m]
             [molsketch-cljs.model-test :refer [ethanol]]))
 
 (defn records [file]
@@ -46,3 +52,38 @@
     (is (some #(< 0 (.getUint32 (second %) 48 true)) paints) "Dashes retain explicit lengths")
     (is (some #{"ΔG° — 𝛼"} texts) "The text run and supplementary UTF-16 character survive")
     (is (every? (set (vals emf/record-types)) kinds) "Only vector and drawing-state records are emitted")))
+
+(deftest palette-colours-survive-vector-and-chemdraw-exports
+  (let [colours (into {} m/drawing-colours)
+        gold (colours "Gold")
+        teal (colours "Teal")
+        vermilion (colours "Vermilion")
+        leaf (colours "Leaf")
+        document (-> (assoc ethanol :objects {6 {:kind :text :pos [36 25] :runs [{:text "EtOH" :face 1 :color "#000000"}]
+                                                 :text "EtOH"}
+                                             7 {:kind :arrow :from [32 0] :to [80 0]}})
+                     (m/style-items #{[:nodes 3]} {:color vermilion})
+                     (m/style-items #{[:bonds 5]} {:color gold})
+                     (m/style-items #{[:objects 6]} {:color leaf})
+                     (m/style-items #{[:objects 7]} {:color teal}))
+        source (svg/write document)
+        packets (records (emf/write document))
+        paint (into #{} (keep (fn [[tag view]]
+                                (case tag
+                                  24 (.getUint32 view 8 true)
+                                  39 (.getUint32 view 16 true)
+                                  95 (.getUint32 view 40 true)
+                                  nil))) packets)]
+    (is (= ["#E54438" "#21773F" "#3B7E88" "#A86B00"] [vermilion leaf teal gold]))
+    (is (nil? (get-in document [:bonds 4 :style])))
+    (is (= document (svg/read source)))
+    (doseq [colour [gold teal vermilion leaf]]
+      (is (contains? paint (emf/color-ref colour))))
+    (doseq [actual [(chemdraw/read (cdx/read (cdx/write (chemdraw/write document))))
+                    (cdxml/read (cdxml/write document))]]
+      (is (= (mapv str/lower-case [vermilion gold leaf teal])
+             (mapv str/lower-case
+                   [(get-in actual [:nodes 3 :style :color])
+                    (get-in actual [:bonds 5 :style :color])
+                    (get-in actual [:objects 6 :runs 0 :color])
+                    (get-in actual [:objects 7 :style :color])]))))))

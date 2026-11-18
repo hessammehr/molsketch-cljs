@@ -161,7 +161,7 @@
 (deftest styling-updates-imported-runs-and-invalidates-their-measurements
   (let [node {:elem :O :pos [0 0] :label-runs [{:text "OH" :font "Helvetica" :size 10 :face 0}]
               :label-box [[0 0] [5 5]] :label-pos [0 0]}
-        result (agent/restyle node {:font-size 12 :color "#ff0000"})]
+        result (m/restyle node {:font-size 12 :color "#ff0000"})]
     (is (= {:font-size 12 :color "#ff0000"} (:style result)))
     (is (= 12 (get-in result [:label-runs 0 :size])))
     (is (= "#ff0000" (get-in result [:label-runs 0 :color])))

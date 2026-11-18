@@ -11,8 +11,17 @@ button:hover, .button:hover { background: #edf3ef; border-color: #8da9a1; }
 button:focus-visible, .button:focus-within { outline: 2px solid #367d80; outline-offset: 2px; }
 button.active { color: #fff; background: #345e5c; border-color: #345e5c; }
 button:disabled { opacity: .35; cursor: default; }
-.toolbar { padding: 10px 24px; gap: 4px; }
-.toolbar button { background: transparent; border-color: transparent; padding: 7px 8px; }
+.toolbar { position: relative; padding: 10px 24px; gap: 4px; }
+.drawing-colours { position: relative; font-size: 12px; }
+.drawing-colours summary { cursor: pointer; border: 1px solid #d5ded9; border-radius: 4px; padding: 6px 8px; background: white; }
+.drawing-colours summary:focus-visible { outline: 2px solid #367d80; outline-offset: 2px; }
+.colour-options { position: absolute; z-index: 4; top: calc(100% + 6px); right: 0; display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; min-width: 194px; padding: 7px; background: white; border: 1px solid #d5ded9; border-radius: 6px; box-shadow: 0 3px 18px #26383b22; }
+.colour-options p { grid-column: 1 / -1; margin: 5px; line-height: 1.3; }
+.colour-options button { display: flex; align-items: center; gap: 7px; text-align: left; }
+.colour-options button:not(:disabled):hover { background: #edf3ef; }
+.colour-swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; }
+@media (max-width: 960px) { .drawing-colours { position: static; } .colour-options { top: 100%; right: 8px; } }
+.toolbar button { background: transparent; border-color: transparent; padding: 7px 6px; }
 .toolbar button.active { background: #345e5c; }
 kbd { margin-left: 9px; opacity: .55; font-size: 10px; font-family: inherit; }
 .separator { height: 18px; width: 1px; background: #d5ded9; margin: 0 8px; }

@@ -12,6 +12,10 @@
 ;; New artwork follows the supplied reference, independently of native presets.
 (def default-style reference-style)
 
+(def drawing-colours
+  [["Carbon" "#181919"] ["Vermilion" "#E54438"] ["Leaf" "#21773F"] ["Cobalt" "#355CAB"]
+   ["Teal" "#3B7E88"] ["Gold" "#A86B00"] ["Plum" "#784F86"] ["Slate" "#536876"]])
+
 (def blank {:nodes {} :bonds {} :objects {} :style default-style})
 
 (defn next-id [document]
@@ -81,6 +85,18 @@
 
 (defn expand-selection [document selection]
   (groups/expand (:groups document) selection))
+
+(defn restyle [entity properties]
+  (let [run-properties (cond-> (select-keys properties [:font :color])
+                         (:font-size properties) (assoc :size (:font-size properties)))
+        result (update entity :style merge properties)]
+    (reduce (fn [entity key]
+              (if (seq (get entity key)) (update entity key #(mapv (fn [run] (merge run run-properties)) %)) entity))
+            (if (some properties [:font :font-size]) (dissoc result :label-pos :label-box) result)
+            [:label-runs :runs])))
+
+(defn style-items [document selection properties]
+  (reduce #(update-in %1 %2 restyle properties) document selection))
 
 (defn molecular-items [document ids]
   (into (set (map #(vector :nodes %) ids))
