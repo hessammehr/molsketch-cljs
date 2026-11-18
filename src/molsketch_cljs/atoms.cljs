@@ -50,8 +50,16 @@
         body (if radical (subs text 0 (dec (count text))) text)]
     (cond-> (parse-body body) radical (assoc :radical radical))))
 
-(defn simple-label? [{:keys [label elem] :or {elem :C}}]
+(defn hydrogen-first-formula? [{:keys [label elem hydrogen-count label-runs] :or {elem :C}}]
+  ;; Some native labels store the outward group in reading order, e.g. HO.
+  (when (and (seq label-runs) (every? :formula? label-runs))
+    (when-let [[_ count element] (re-matches #"H([0-9]*)([A-Z][a-z]?)" (str/trim label))]
+      (and (= elem (keyword element))
+           (= hydrogen-count (js/parseInt (or (not-empty count) "1") 10))))))
+
+(defn simple-label? [{:keys [label elem] :or {elem :C} :as node}]
   (or (str/blank? label)
+      (hydrogen-first-formula? node)
       (try (let [parsed (parse-label label)] (and (nil? (:label parsed)) (= elem (:elem parsed))))
            (catch :default _ false))))
 

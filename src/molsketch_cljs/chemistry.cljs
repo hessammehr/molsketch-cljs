@@ -88,12 +88,9 @@
       (cond-> (generated-document molecule (:bond-length m/default-style))
         (str/includes? text "@") (assoc :mol-chiral 1)))))
 
-(defn simple-label? [{:keys [label elem] :or {elem :C}}]
-  (atoms/simple-label? {:label label :elem elem}))
-
 (defn require-chemical-graph [document]
   (let [document (abbreviations/expand-all document)
-        unexpanded (keep (fn [[id node]] (when-not (simple-label? node) [id (:label node)])) (:nodes document))]
+        unexpanded (keep (fn [[id node]] (when-not (atoms/simple-label? node) [id (:label node)])) (:nodes document))]
     (when (some #(= :unsupported-mol (:kind %)) (:warnings document))
       (throw (ex-info "Resolve the unsupported MOL annotations before chemical conversion" {:warnings (:warnings document)})))
     (when (seq unexpanded)

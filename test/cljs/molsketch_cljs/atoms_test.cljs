@@ -163,3 +163,22 @@
     (is (= [96 64 96] (mapv :face (chemdraw/native-label-runs document 1))))
     (is (= "Fe3+" (text-of restored 1)))
     (is (= 3 (get-in restored [:nodes 1 :charge])))))
+
+(deftest native-hydrogen-first-label-is-a-single-atom
+  (async done
+    (let [source (str "<CDXML><page id='10'><fragment id='11'>"
+                      "<n id='1' p='35 20'/>"
+                      "<n id='2' p='20 20' Element='8' NumHydrogens='1' LabelDisplay='Right'>"
+                      "<t id='12' p='23 24' LabelAlignment='Left'><s face='96' size='10'>HO</s></t></n>"
+                      "<b id='3' B='1' E='2'/></fragment></page></CDXML>")
+          document (cdxml/read source)
+          oxygen (get-in document [:nodes 2])
+          from-cdx (-> document chemdraw/write cdx/write cdx/read chemdraw/read)]
+      (is (= "HO" (text-of document 2) (text-of from-cdx 2)))
+      (is (atoms/simple-label? oxygen))
+      (is (not (atoms/simple-label? (dissoc oxygen :label-runs))))
+      (is (not (atoms/simple-label? (assoc oxygen :hydrogen-count 0))))
+      (is (= source (cdxml/write document)))
+      (-> (js/Promise.all #js [(chemistry/write-smiles document) (chemistry/write-smiles from-cdx)])
+          (.then (fn [results] (is (= ["CO" "CO"] (vec (array-seq results)))) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
