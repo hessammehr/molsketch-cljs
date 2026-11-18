@@ -454,7 +454,7 @@
                               preferred (some-> (:radius-ratio circle-style) (* edge-length))
                               ;; Allow the circle to shrink around labels before falling back to bond lines.
                               proportions (case (count face)
-                                            5 (if fused? [0.46 0.36] [0.60 0.49])
+                                            5 (if fused? [0.52 0.36] [0.66 0.49])
                                             6 [0.46 0.36]
                                             (if fused? [0.36 0.33] [0.48 0.45]))]
                           (when-let [{[x y] :center radius :radius} (aromatic/circle points (* 1.6 inset) gap boxes preferred proportions)]

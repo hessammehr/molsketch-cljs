@@ -63,8 +63,16 @@
                          [naphthalene indole nonaromatic indane caffeine azulene pyrene] (mapv first systems)
                          fused (map vector [naphthalene indole caffeine azulene pyrene] (map documents [0 1 4 5 6]))
                          crowded (assoc-in (documents 4) [:nodes (first (:boundary caffeine)) :style :font-size] 108)
-                         [pyrrole-tag pyrrole-circle] (printed-mark (peek documents))
-                         [_ _ & azulene-circles] (drawing/delocalized-shape (documents 5) azulene)]
+                         pyrrole (peek documents)
+                         [pyrrole-tag pyrrole-circle] (printed-mark pyrrole)
+                         larger-pyrrole (-> pyrrole
+                                            (assoc-in [:style :bond-spacing-abs] 2.59)
+                                            (m/transform-selection #{} (fn [pos] (mapv #(* 2 %) pos))))
+                         [_ larger-pyrrole-circle] (printed-mark larger-pyrrole)
+                         azulene-doc (documents 5)
+                         [_ _ & azulene-circles] (drawing/delocalized-shape azulene-doc azulene)
+                         azulene-radii (zipmap (map count (drawing/aromatic-faces azulene-doc azulene))
+                                              (map #(get-in % [1 :r]) azulene-circles))]
                      (is (= [10 9 nil 6] (mapv #(when % (count (:boundary %))) [naphthalene indole nonaromatic indane])))
                      (is (= [2 2] (mapv #(count (:seams %)) [naphthalene indole])))
                      (is (= [[6 6] [5 6] [5 6] [5 7] [6 6 6 6]]
@@ -79,7 +87,9 @@
                      (is (:fused? caffeine))
                      (is (= :circle pyrrole-tag))
                      (is (< 5.5 (:r pyrrole-circle) 5.9))
-                     (is (< 4.55 (apply min (map #(get-in % [1 :r]) azulene-circles)) 4.57))
+                     (is (< 13.06 (:r larger-pyrrole-circle) 13.10))
+                     (is (< 5.14 (azulene-radii 5) 5.16))
+                     (is (< 5.37 (azulene-radii 7) 5.39))
                      (is (nil? (drawing/delocalized-shape crowded caffeine))))
                    (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
