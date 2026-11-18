@@ -41,6 +41,7 @@ New documents follow the supplied reference's style (14.3984pt bonds and 10pt He
 | `duplicate` | optional `items`, `offset` (default one bond length in each direction); selects the new copy |
 | `group` | optional `items` and `id` alias; groups selected artwork including its complete connected molecules |
 | `ungroup` | optional `items`; releases each selected outer group while leaving nested groups selectable |
+| `reaction` | ordered `steps`, optional `id` alias and existing `scheme` id to replace |
 | `reflect` | `axis:"x"` (horizontal flip) or `"y"` (vertical flip), optional `items`; complete structures required to preserve stereochemistry |
 | `align` | `mode:left|center|right|top|middle|bottom`, optional `items`; moves connected selected fragments and drawing objects rigidly |
 | `distribute` | `axis:x|y`, optional `items`; at least three fragments/objects, equal visible gaps with fixed outer items |
@@ -67,12 +68,20 @@ The arrow types are `normal`, `both`, `equilibrium`, `fishhook`, `wavy`, and `no
 {"op":"arrow","from":[50,50],"bend":[80,70],"to":[110,50],"arrow-type":"fishhook"}
 ```
 
+Use `reaction` to link existing artwork into an editable scheme. Each step takes `reactants` and `products` as arrays with one atom ID or alias per connected molecule. Supply `arrows` as arrow IDs or aliases. Optional `above` and `below` arrays contain `["objects", id]` captions or `["nodes", id]` molecules. Optional `pluses` contains plus caption IDs. The `atom-map`, `manual-map`, and `auto-map` fields take pairs of reactant and product atom IDs. An intermediate can be the product in one step and the reactant in the next.
+
+```json
+{"op":"reaction","id":"route","steps":[{"reactants":["start"],"products":["intermediate"],"arrows":["first"],"above":[["objects","conditions"]]},{"reactants":["intermediate"],"products":["finish"],"arrows":["second"]}]}
+```
+
+The snapshot exposes schemes and their step IDs. Use `scheme` with an existing ID to replace that scheme's steps. Molsketch, editable SVG, CDX and CDXML retain the links. The browser’s **Shift-R** shortcut links one selected step from the arrow and surrounding artwork.
+
 Reflection keeps text readable, swaps outward label alignment, and reverses wedge/hash depth so absolute stereochemistry is retained. Select complete connected structures for reflection. Alignment/distribution treat each connected selected fragment as a unit, and each caption/arrow as another unit; they do not flatten molecular bond geometry. Duplication uses the same source-preserving insertion path as normal copy/paste, retaining chemical subgraphs and format metadata.
 
 Style properties: `bond-length`, `line-width`, `bold-width`, `bond-spacing` (fraction of each bond's actual length), `bond-spacing-abs` (points, taking precedence over relative spacing), `margin`, `hash-spacing`, `font`, `font-size`, `color` (`#RRGGBB`). Dimensions must be positive except a zero margin is allowed. Null clears an absolute-spacing override. Selected-node/caption styling updates imported runs as well as their entity styles. Document styling changes defaults; imported per-object/per-run overrides still apply. Absolute-spacing fields survive native ChemDraw's saved data, but its tested CDXML import renders different gaps; the exporter warns. Prefer relative spacing for that workflow until resolved, and use SVG to retain exact artwork. Inspect the actual render when changing fonts or sizes.
 
 A template is placed at its drawing centre, adopts the current bond length and stroke widths, and selects the new molecule. Alias arrays follow the template’s atom and bond order. Browser-saved selections can also be exported as editable SVG and supplied to `insert`.
 
-Use `aromatic` with `mode` set to `"circle"` to show delocalised rings within the selected connected molecules. SVG and EMF retain the artwork. CDX and CDXML export the underlying bond lines and report the display difference. SMILES retains the molecular identity.
+Use `aromatic` with `mode` set to `"circle"` to show delocalised rings within the selected connected molecules. SVG and EMF retain the artwork. CDX and CDXML carry editable circles for supported six-membered rings. Other rings use editable bond lines, with a warning when the display changes. SMILES retains the molecular identity.
 
 Inspection includes full visible entities, bounds, styles, selection, source conversion warnings, and revision. It intentionally omits large opaque source trees; those remain in the editable document. The CLI result also includes `exports` with warnings for each output. Keep a native drawing or SVG alongside chemical-only exports when the drawing contains captions or arrows.

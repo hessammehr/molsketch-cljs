@@ -20,7 +20,8 @@
 
 (defn next-id [document]
   (inc (reduce max 0 (concat (keys (:nodes document)) (keys (:bonds document))
-                             (keys (:objects document)) (keys (:groups document)) [(:last-id document 0)]))))
+                             (keys (:objects document)) (keys (:groups document)) (keys (:schemes document))
+                             (map :id (mapcat val (:schemes document))) [(:last-id document 0)]))))
 
 (defn ends [bond]
   (or (:ends bond) (vec (sort (:nodes bond)))))
@@ -46,6 +47,63 @@
 
 (defn all-items [document]
   (into #{} (for [kind [:nodes :bonds :objects] id (keys (kind document))] [kind id])))
+
+(def reaction-molecule-roles [:reactants :products])
+(def reaction-object-roles [:arrows :pluses])
+(def reaction-condition-roles [:above :below])
+(def reaction-map-roles [:atom-map :manual-map :auto-map])
+
+(defn step-atoms [step]
+  (concat (mapcat identity (mapcat step reaction-molecule-roles))
+          (mapcat :atoms (mapcat step reaction-condition-roles))
+          (mapcat identity (mapcat step reaction-map-roles))))
+
+(defn step-objects [step]
+  (concat (mapcat step reaction-object-roles) (keep :object (mapcat step reaction-condition-roles))))
+
+(defn map-scheme-steps [document f]
+  (if-not (:schemes document) document
+    (let [schemes (into {} (keep (fn [[id steps]]
+                                  (when-let [steps (seq (keep f steps))] [id (vec steps)]))) (:schemes document))]
+      (if (seq schemes) (assoc document :schemes schemes) (dissoc document :schemes)))))
+
+(defn retain-schemes [document]
+  (map-scheme-steps document #(when (and (every? (:nodes document) (step-atoms %))
+                                        (every? (:objects document) (step-objects %))) %)))
+
+(defn reconcile-schemes [document]
+  (if-not (seq (:schemes document)) document
+    (let [membership (into {} (for [component (components document) id component] [id component]))
+          participants (fn [atoms] (vec (into (sorted-set) (mapcat membership) atoms)))
+          molecule-list (fn [molecules] (into [] (comp (map participants) (filter seq) (distinct)) molecules))
+          object-list (fn [ids] (filterv (:objects document) ids))
+          condition-list (fn [items]
+                           (into [] (keep (fn [{:keys [atoms object] :as item}]
+                                           (if atoms (when-let [atoms (seq (participants atoms))] {:atoms (vec atoms)})
+                                             (when (get-in document [:objects object]) item)))) items))
+          roles [[reaction-molecule-roles molecule-list] [reaction-object-roles object-list]
+                 [reaction-condition-roles condition-list]
+                 [reaction-map-roles (fn [pairs] (filterv #(every? (:nodes document) %) pairs))]]]
+      (map-scheme-steps
+       document
+       (fn [previous]
+         (let [step (reduce (fn [step [roles f]] (reduce #(update %1 %2 f) step roles)) previous roles)
+               left (set (mapcat identity (:reactants step)))
+               right (set (mapcat identity (:products step)))]
+           (when (and (seq (:arrows step))
+                      (every? #(or (empty? (get previous %)) (seq (get step %))) reaction-molecule-roles)
+                      (empty? (set/intersection left right)))
+             step)))))))
+
+(defn remap-step [step ids]
+  (let [node #(get ids [:nodes %])
+        object #(get ids [:objects %])
+        condition (fn [ref] (if (:atoms ref) (update ref :atoms #(mapv node %)) (update ref :object object)))]
+    (reduce (fn [step [roles remap]]
+              (reduce (fn [step role] (cond-> step (contains? step role) (update role #(mapv remap %)))) step roles))
+            (assoc step :id (get ids [:steps (:id step)]))
+            [[(concat reaction-molecule-roles reaction-map-roles) #(mapv node %)]
+             [reaction-object-roles object] [reaction-condition-roles condition]])))
 
 (defn aromatic-signature [document ids]
   (when (every? (:nodes document) ids)
@@ -150,7 +208,7 @@
           (dissoc :source :mol-source)
           (cond-> (or (:cdx-source document) (seq (:cdx-imports document)))
             (assoc-in [:cdx-source :partial?] true))
-          retain-groups retain-warnings retain-aromatic))))
+          retain-groups retain-warnings retain-aromatic retain-schemes))))
 
 (defn delete-selection [document selection]
   (let [ids (into #{} (keep (fn [[k id]] (when (= k :nodes) id))) selection)
@@ -161,7 +219,7 @@
                                           (or (some ids (:nodes b))
                                               (contains? selection [:bonds id]))) %)))
         (update :objects #(apply dissoc % (map second (:objects selected))))
-        retain-groups retain-warnings retain-aromatic)))
+        retain-groups retain-warnings retain-aromatic reconcile-schemes)))
 
 (defn translation? [f]
   (let [origin (f [0 0])]
@@ -300,7 +358,9 @@
   [document fragment offset]
   (let [start (next-id document)
         entities (for [kind [:nodes :bonds :objects :groups] [id value] (sort-by key (kind fragment))] [kind id value])
-        ids (into {} (map-indexed (fn [i [kind id _]] [[kind id] (+ start i)]) entities))
+        scheme-items (mapcat (fn [[id steps]] (cons [:schemes id] (map #(vector :steps (:id %)) steps)))
+                             (sort-by key (:schemes fragment)))
+        ids (into {} (map-indexed (fn [i [kind id]] [[kind id] (+ start i)]) (concat entities scheme-items)))
         node-id #(ids [:nodes %])
         result (reduce (fn [doc [kind id _]]
                          (assoc-in doc [kind (ids [kind id])] (copied-entity fragment kind id ids offset))) document entities)
@@ -312,12 +372,14 @@
                                                             (update :seams #(into #{} (map node-id) %))
                                                             (update :bonds #(into #{} (map (fn [id] (ids [:bonds id]))) %)))) systems)))))
                        (current-aromatic fragment))
+        schemes (into {} (map (fn [[id steps]] [(ids [:schemes id]) (mapv #(remap-step % ids) steps)])) (:schemes fragment))
         records (or (:records fragment) [{:name (:name fragment) :properties (:properties fragment)
                                            :mol-chiral (:mol-chiral fragment 0)
                                            :nodes (set (keys (:nodes fragment)))}])]
     [(-> result
          (cond-> (empty? (all-items document)) (assoc :style (:style fragment)))
          (cond-> (seq aromatic) (update :aromatic (fnil into []) aromatic))
+         (cond-> (seq schemes) (update :schemes merge schemes))
          (cond-> (or (:cdx-source fragment) (seq (:cdx-imports fragment)))
            (update :cdx-imports (fnil conj []) {:document fragment :ids ids :offset offset}))
          (cond-> (empty? (:nodes document)) (assoc :mol-chiral (:mol-chiral fragment 0)))
@@ -327,4 +389,4 @@
                         (cond-> warning (:items warning)
                           (update :items #(set (keep (fn [[kind id]] (when-let [new-id (ids [kind id])] [kind new-id])) %)))))
                       (:warnings fragment))))
-     (into #{} (keep (fn [[[kind _] id]] (when (not= kind :groups) [kind id]))) ids)]))
+     (into #{} (keep (fn [[[kind _] id]] (when (#{:nodes :bonds :objects} kind) [kind id]))) ids)]))

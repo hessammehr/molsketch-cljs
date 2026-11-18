@@ -6,6 +6,7 @@
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-aromatic :as circular]
             [molsketch-cljs.formats.cdx-groups :as layout]
+            [molsketch-cljs.formats.cdx-reactions :as reactions]
             [molsketch-cljs.formats.cdx-text :as text]
             [molsketch-cljs.formats.cdx-source :as source]
             [molsketch-cljs.drawing :as drawing]
@@ -277,7 +278,9 @@
       (let [document (assoc @result :last-id @source-id)
             groups (layout/read-groups tree document)
             document (cond-> document (seq groups) (assoc :groups groups))
-            {:keys [document graphics]} (circular/read-circles tree document colors)]
+            {:keys [document graphics]} (circular/read-circles tree document colors)
+            schemes (reactions/read-schemes tree document)
+            document (cond-> document (seq schemes) (assoc :schemes schemes))]
         (assoc document :cdx-source (cond-> {:tree tree :baseline document}
                                       (seq graphics) (assoc :aromatic-graphics graphics)))))))
 
@@ -599,7 +602,9 @@
                      tree (update-in (:tree resources) (conj page :children) into children)
                      additions (reduce-kv
                                 (fn [result [kind id] new-id]
-                                  (assoc-in result [kind new-id] (m/copied-entity fragment kind id ids offset))) additions ids)]
+                                  (if (#{:nodes :bonds :objects} kind)
+                                    (assoc-in result [kind new-id] (m/copied-entity fragment kind id ids offset))
+                                    result)) additions ids)]
                  [tree additions last-id])))
            [initial {} start] (:cdx-imports document))
           paths (read tree)
@@ -608,7 +613,9 @@
                                           (assoc-in baseline [kind id] (assoc entity :cdx-path (get-in paths [kind id :cdx-path]))))
                                         baseline (kind additions)))
                            (or (get-in document [:cdx-source :baseline]) m/blank) [:nodes :bonds :objects])
-          baseline (cond-> baseline (seq (:groups paths)) (assoc :groups (:groups paths)))]
+          baseline (cond-> baseline
+                     (seq (:groups paths)) (assoc :groups (:groups paths))
+                     (seq (:schemes paths)) (assoc :schemes (:schemes paths)))]
       (-> document (dissoc :cdx-imports)
           (assoc :cdx-source {:tree tree :baseline baseline :partial? (get-in document [:cdx-source :partial?])
                               :aromatic-graphics (get-in paths [:cdx-source :aromatic-graphics])})))))
@@ -669,8 +676,10 @@
                                tree (kind document))) tree [:nodes :bonds :objects])
         present (m/all-items document)
         tree (source/restrict-tree (write-abbreviations document resources tree) baseline present partial?)]
-    (circular/write-circles (layout/write-groups tree (:groups baseline) (:groups document) present)
-                            document #(color-id resources %) aromatic-graphics)))
+    (circular/write-circles
+     (reactions/write-schemes tree document (:schemes baseline)
+                              #(layout/write-groups % (:groups baseline) (:groups document) present))
+     document #(color-id resources %) aromatic-graphics)))
 
 (defn write [document]
   (let [{:keys [tree baseline]} (:cdx-source document)]

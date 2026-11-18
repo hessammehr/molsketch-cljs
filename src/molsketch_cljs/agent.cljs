@@ -10,6 +10,7 @@
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.transfer :as transfer]
             [molsketch-cljs.templates :as templates]
             [molsketch-cljs.chemistry :as chemistry]
@@ -43,6 +44,7 @@
                                      :id id :ends (m/ends bond))) (sort-by key (:bonds document)))
    :objects (mapv (fn [[id object]] (assoc (dissoc object :cdx-path) :id id)) (sort-by key (:objects document)))
    :groups (mapv (fn [[id members]] {:id id :members (vec (sort members))}) (sort-by key (:groups document)))
+   :schemes (mapv (fn [[id steps]] {:id id :steps steps}) (sort-by key (:schemes document)))
    :aromatic (mapv (fn [{:keys [boundary fused?]}] {:boundary boundary :fused? fused?})
                    (mapcat :systems (m/current-aromatic document)))
    :warnings (mapv :message (:warnings document))})
@@ -146,6 +148,34 @@
   (if supplied (point supplied)
     (let [[l t r b] (drawing/bounds (m/selected-document document selection))] [(/ (+ l r) 2) (/ (+ t b) 2)])))
 
+(defn reaction-step [context step]
+  (known-keys! step reactions/roles)
+  (doseq [[_ entries] step] (require! (vector? entries) "Reaction roles must be arrays"))
+  (let [document (:document context)
+        node #(reference context :nodes %)
+        object #(reference context :objects %)
+        molecule #(reactions/molecule document (node %))
+        condition (fn [item]
+                    (require! (and (vector? item) (= 2 (count item))) "A condition is [nodes, id] or [objects, id]")
+                    (case (choice (first item) #{:nodes :objects} "condition kind")
+                      :nodes {:atoms (molecule (second item))}
+                      :objects {:object (object (second item))}))
+        roles [[m/reaction-molecule-roles molecule] [m/reaction-object-roles object]
+               [m/reaction-condition-roles condition]
+               [m/reaction-map-roles (fn [pair]
+                                       (require! (and (vector? pair) (= 2 (count pair))) "An atom map needs two atom ids")
+                                       (mapv node pair))]]
+        step (into {} (for [[fields resolve] roles field fields] [field (mapv resolve (get step field))]))
+        left (set (mapcat identity (:reactants step)))
+        right (set (mapcat identity (:products step)))]
+    (require! (or (seq left) (seq right)) "A reaction step needs a reactant or product")
+    (require! (empty? (set/intersection left right)) "A molecule cannot be on both sides of one step")
+    (require! (and (seq (:arrows step)) (every? #(= :arrow (get-in document [:objects % :kind])) (:arrows step)))
+              "A reaction step needs at least one arrow")
+    (doseq [role m/reaction-map-roles [a b] (get step role)]
+      (require! (and (left a) (right b)) "Atom maps run from a reactant atom to a product atom"))
+    step))
+
 (def command-keys
   {"select" [:items] "add-atom" [:id :pos :properties] "add-bond" [:id :ends :properties]
    "chain" [:id :at :atom :bonds :angle :flip]
@@ -153,7 +183,7 @@
    "set-atom" [:id :properties] "set-bond" [:id :properties] "expand" [:items] "caption" [:id :pos :text :style :text-anchor]
    "arrow" [:id :from :to :control :control2 :bend :arrow-type :style]
    "translate" [:items :delta] "rotate" [:items :center :angle] "scale" [:items :center :factor]
-   "group" [:id :items] "ungroup" [:items]
+   "group" [:id :items] "ungroup" [:items] "reaction" [:id :scheme :steps]
    "aromatic" [:mode :items] "template" [:name :at :angle :atoms :bonds]
    "duplicate" [:items :offset] "reflect" [:items :axis] "align" [:items :mode] "distribute" [:items :axis]
    "style" [:items :scope :properties] "delete" [:items] "insert" [:text :filename :offset :atoms :bonds] "clean" [:items]})
@@ -254,6 +284,14 @@
                 (-> context (assoc :document document :selection selection) (bind-id id :groups group-id)))
       "ungroup" (let [[document selection] (m/ungroup-items document (targets context command))]
                   (assoc context :document document :selection selection))
+      "reaction" (let [steps (:steps command)
+                       _ (require! (and (vector? steps) (seq steps)) "A reaction scheme needs at least one step")
+                       steps (mapv #(reaction-step context %) steps)
+                       arrows (mapcat :arrows steps)
+                       _ (require! (= (count arrows) (count (distinct arrows))) "Each arrow can link one step in a scheme")
+                       scheme (when-let [key (:scheme command)] (reference context :schemes key))
+                       [document scheme-id] (reactions/save-scheme document scheme steps)]
+                   (-> context (assoc :document document) (bind-id id :schemes scheme-id)))
       "template" (let [template (templates/find-template (keyword (:name command)) (:style document))
                        _ (require! template (str "Unknown template: " (:name command)))
                        [document selection] (templates/place document (:fragment template) (point (:at command))
@@ -296,7 +334,7 @@
                                           (-> (js/Promise.resolve nil) (.then #(execute context command))
                                               (.then (fn [result]
                                                        (if (identical? (get-in context [:document :bonds]) (get-in result [:document :bonds])) result
-                                                         (let [document (m/synchronize-groups (:document result))]
+                                                         (let [document (-> (:document result) m/synchronize-groups m/reconcile-schemes)]
                                                            (assoc result :document document
                                                                          :selection (m/expand-selection document (:selection result)))))))
                                               (.catch #(throw (ex-info (str "Command " (inc index) ": " (.-message %)) {:index index} %)))))))

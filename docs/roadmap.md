@@ -37,7 +37,8 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [x] Concave freehand lasso and region previews, Shift selection toggling/extension, constrained moves, and source-retaining Alt-drag/Cmd-D duplication with cancellation and one undo boundary.
 - [x] Rigid fragment alignment, equal visible-gap distribution, geometry scaling, and complete-structure reflection with outward labels and wedge/hash compensation; focused stereochemical checks across both reflection axes.
 - [x] Persistent nested grouping, group selection and dragging, grouping-aware alignment and duplication, and undoable group/ungroup. The browser and headless commands share group membership. Native drawings, SVG, CDX and CDXML have automatic grouping round-trip checks.
-- [ ] Broader transform handles, native arrangement/gesture comparisons, and reassignment of native reaction references when ungrouping a referenced participant.
+- [ ] Broader transform handles and native arrangement and gesture comparisons.
+- [x] Reassign native reaction references when ungrouping a referenced participant. Verify fragment IDs, scheme contents and group removal in CDXML.
 - [x] Drop/paste chemical text and multiple files at the pointer, with SDF record metadata and undo.
 - [ ] Richer fragment drag/drop and style matching when inserting into an existing drawing.
 - [ ] Retain source-specific ChemDraw subtrees, schemes, queries and enhanced-stereo metadata through fragment copy/paste and insertion.
@@ -46,7 +47,9 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [ ] Complete opaque-reference and source document/table metadata handling when combining different documents.
 - [x] Circular mechanism arrows with endpoint/bend handles, plus fishhook, resonance, equilibrium, no-go, and wavy variants.
 - [x] Bézier control-handle editing, curve-aware picking, exact cubic extrema for bounds, and predictable undo/cancellation.
-- [ ] Full reaction schemes, curved/unequal equilibrium editing, and complete native Bézier-arrow fidelity.
+- [x] Link one selected reaction step with Shift-R. Author and edit ordered multistep schemes with shared intermediates, conditions, and atom maps through the agent. Preserve editable relationships through native drawing, SVG, CDX and CDXML reopens and across copies.
+- [ ] Verify authored schemes through a native ChemDraw re-save. Extend manual editing to multistep role and atom-map controls and support a wider range of native separators and annotations.
+- [ ] Curved and unequal equilibrium editing and complete native Bézier-arrow fidelity.
 
 ## Formats and fidelity
 

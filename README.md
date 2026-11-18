@@ -39,6 +39,7 @@ The production build is a static site in resources/public. No server, installed 
 - **+ / −** adjusts selected or hovered atom charges; **.** cycles radical types. Imported label styling is retained when editing these properties.
 - Hover a bond and press **1–3** for its order, **W** for a wedge, or **H** for a hashed wedge.
 - **A / Q / T**: reaction arrow, circular mechanism arrow, or caption. **Shift-A** chooses equilibrium, **Shift-Q** a fishhook, and **Alt-A** a headless wavy line. The arrow-style menu also offers resonance and no-reaction marks.
+- Select the molecules, conditions, and one arrow, then use **Shift-R** or **Link reaction**. Molecules beyond the tail and head become reactants and products. Selected artwork along the shaft becomes conditions. Linking is one undo step.
 - Select an arrow to drag its endpoints or middle bend handle. Each handle drag is one undo step. Imported Bézier curves expose their control handles.
 - **[ / ]**: rotate the selection by 15°. **F**: fit the drawing.
 - **⌘/Ctrl-K**: insert SMILES or chemical text. **L**: clean up molecular geometry.
@@ -59,9 +60,9 @@ In draw.io Desktop, use **Copy SVG**, then paste into the diagram. If draw.io di
 
 In WordCraft, choose **EMF** in the export menu, then **Save EMF** and **Insert → Pictures**. EMF stores vector strokes, fills and text. Keep the molsketch drawing or CDXML for chemical editing.
 
-Delocalised ring artwork is retained in molsketch, SVG and EMF. CDX and CDXML export the underlying bond lines and report the display difference. SMILES retains the molecular identity.
+Delocalised ring artwork is retained in molsketch, SVG and EMF. CDX and CDXML carry editable circles for supported six-membered rings. Other rings use editable bond lines, with a warning when the display changes. SMILES retains the molecular identity.
 
-Groups persist in molsketch and editable SVG. CDX and CDXML encode groups that fit on a single ChemDraw page and contain complete source fragments.
+Groups and linked reaction steps persist in molsketch and editable SVG. CDX and CDXML encode them with native references on a single ChemDraw page. The Commands panel can link several steps into one scheme and set atom maps.
 
 **Open** accepts CDX/CDXML, .molsketch, MOL/SDF, SMILES, and SVG saved by molsketch. Paste chemical text or CDXML, or drop files, to insert structures at the pointer; multiple files and SDF records are arranged side by side. Saved SVG includes editable chemical data. Generic SVG without that data remains artwork and cannot be converted back into chemistry.
 

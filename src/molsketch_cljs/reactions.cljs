@@ -1,0 +1,64 @@
+(ns molsketch-cljs.reactions
+  (:require [molsketch-cljs.model :as m]
+            [molsketch-cljs.util :as v]))
+
+(defn molecule [document id] (vec (sort (m/component document id))))
+
+(def roles
+  (concat m/reaction-molecule-roles m/reaction-object-roles
+          m/reaction-condition-roles m/reaction-map-roles))
+
+(defn normalize-step [step] (merge (zipmap roles (repeat [])) step))
+
+(defn save-scheme [document id steps]
+  (let [next-id (m/next-id document)
+        scheme-id (or id next-id)
+        previous (into {} (map (juxt :arrows :id)) (get-in document [:schemes id]))
+        fresh-id (atom (if id (dec next-id) next-id))]
+    [(assoc-in document [:schemes scheme-id]
+               (mapv #(assoc (normalize-step %) :id (or (previous (:arrows %)) (swap! fresh-id inc))) steps))
+     scheme-id]))
+
+(defn selection-step [document selection]
+  (let [selection (m/expand-selection document selection)
+        ids (m/selection-nodes document selection)
+        object-ids (sort (keep (fn [[kind id]] (when (= :objects kind) id)) selection))
+        arrows (filterv #(= :arrow (get-in document [:objects % :kind])) object-ids)
+        {:keys [from to arrow-type]} (get-in document [:objects (first arrows)])]
+    (when-not (and (= 1 (count arrows)) (#{:normal :equilibrium} (or arrow-type :normal))
+                   (> (v/distance from to) 1e-8))
+      (throw (ex-info "Select one reaction or equilibrium arrow with its participants" {})))
+    (let [axis (v/displacement from to) length2 (v/len-squared axis)
+          along #(/ (v/inner-product axis (v/displacement from %)) length2)
+          side (fn [point] (let [[dx dy] axis [x y] (v/displacement from point)]
+                             (if (neg? (- (* dx y) (* dy x))) :above :below)))
+          molecules (for [component (m/components document) :when (some ids component)
+                          :let [atoms (vec (sort component))
+                                center (v/scale (reduce v/translate [0 0] (map #(get-in document [:nodes % :pos]) atoms))
+                                                (/ 1 (count atoms)))]]
+                      [atoms center])
+          step (reduce (fn [step [atoms center]]
+                         (let [fraction (along center)]
+                           (cond
+                             (<= fraction 0) (update step :reactants conj atoms)
+                             (>= fraction 1) (update step :products conj atoms)
+                             :else (update step (side center) conj {:atoms atoms}))))
+                       {:reactants [] :products [] :arrows arrows :above [] :below [] :pluses []}
+                       (sort-by (comp along second) molecules))]
+      (when-not (and (seq (:reactants step)) (seq (:products step)))
+        (throw (ex-info "Select a molecule past each end of the reaction arrow" {})))
+      (reduce (fn [step id]
+                (let [{:keys [pos text]} (get-in document [:objects id])]
+                  (cond (= "+" text) (update step :pluses conj id)
+                        (and pos (<= 0 (along pos) 1)) (update step (side pos) conj {:object id})
+                        :else step)))
+              step (remove (set arrows) object-ids)))))
+
+(defn link-selection [document selection]
+  (let [{:keys [arrows] :as step} (selection-step document selection)
+        linked (first (for [[scheme-id steps] (sort-by key (:schemes document))
+                            [index previous] (map-indexed vector steps) :when (= arrows (:arrows previous))]
+                        [scheme-id index (:id previous)]))]
+    (if-let [[scheme-id index id] linked]
+      (assoc-in document [:schemes scheme-id index] (assoc (merge (get-in document [:schemes scheme-id index]) step) :id id))
+      (first (save-scheme document nil [step])))))

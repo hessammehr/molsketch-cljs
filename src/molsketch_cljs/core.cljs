@@ -245,6 +245,7 @@
             (= lower "f") (do (fit!) true)
             (= lower "l") (do (clean!) true)
             (= lower "m") (do (depict-aromatic! :toggle) true)
+            (and (= lower "r") (.-shiftKey event)) (do (swap! app-state editor/link-reaction) true)
             (= key "[") (do (rotate! 15) true)
             (= key "]") (do (rotate! -15) true)
             (= lower "x") (do (swap! app-state editor/arrange-selection :reflect :x) true)
@@ -455,6 +456,8 @@
        [:option {:value "bonds"} "Bond lines"]]
       [:button {:on-click #(swap! app-state assoc :structure-input {:value "" :position (insert-position)})
                 :title "Insert SMILES or chemical text (⌘/Ctrl-K)"} "Insert…"]
+      (when (some (fn [[kind id]] (and (= kind :objects) (= :arrow (get-in document [:objects id :kind])))) (:selection state))
+        [:button {:on-click #(swap! app-state editor/link-reaction) :title "Link selected reaction artwork (Shift-R)"} "Link reaction"])
       [:button {:on-click #(agent-panel/open! app-state) :title "Drawing commands (⌘/Ctrl-Shift-K)"} "Commands…"]
       [:span.zoom (str (js/Math.round (* zoom 100)) "%")]]
      [:div.canvas-wrap
@@ -523,7 +526,9 @@
       [:span (str (count (:nodes document)) (if (= 1 (count (:nodes document))) " atom · " " atoms · ")
                   (count (:bonds document)) (if (= 1 (count (:bonds document))) " bond" " bonds")
                   (when (seq (:objects document)) (str " · " (count (:objects document))
-                                                       (if (= 1 (count (:objects document))) " object" " objects"))))]]]))
+                                                       (if (= 1 (count (:objects document))) " object" " objects")))
+                  (when-let [steps (seq (mapcat val (:schemes document)))]
+                    (str " · " (count steps) (if (= 1 (count steps)) " reaction step" " reaction steps"))))]]]))
 
 (defn ^:dev/after-load render! []
   (when @root (dom/render @root [editor-view])))

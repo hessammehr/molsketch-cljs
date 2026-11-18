@@ -9,6 +9,7 @@
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.history :as h]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.selection :as selection]
             [molsketch-cljs.templates :as templates]
             [molsketch-cljs.util :as v]))
@@ -28,11 +29,17 @@
 
 (defn commit [state document]
   (let [document (if (identical? (:bonds document) (get-in state [:history :present :bonds])) document
-                    (m/synchronize-groups document))
+                    (-> document m/synchronize-groups m/reconcile-schemes))
         items (m/all-items document)]
     (-> state (update :history h/commit document) (dissoc :gesture :atom-edit)
         (update :selection #(m/expand-selection document (set/intersection % items)))
         (update :hover #(when (items %) %)))))
+
+(defn link-reaction [state]
+  (try
+    (-> state (commit (reactions/link-selection (document state) (:selection state)))
+        (assoc :message "Linked reaction step"))
+    (catch :default error (assoc state :message (.-message error)))))
 
 (defn cancel [state]
   (cond-> (dissoc state :gesture :atom-edit)
