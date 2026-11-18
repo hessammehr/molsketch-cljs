@@ -247,6 +247,7 @@
                            (merge common {:nodes #{a b} :ends [a b]
                                           :order (get bond-orders (number-prop object 0x600 1) 1)
                                           :display (get displays (number-prop object 0x601 0) :solid)}
+                                  (when (prop object 0xa) {:z-order (signed-prop object 0xa 0)})
                                   (when (prop object 0x602) {:display2 (if (= 1 (number-prop object 0x602 0)) :dash :solid)})
                                   (when (prop object 0x603)
                                     {:double-side (get {0 0 1 -1 2 1} (bit-and 255 (number-prop object 0x603 0)) 0)}))))
@@ -372,6 +373,7 @@
                                 {0x604 (cdx/bytes a 4) 0x605 (cdx/bytes b 4)
                   0x600 (cdx/bytes (get {1 1 2 2 3 4 1.5 128} (:order bond 1) 1) 2)
                                  0x601 (cdx/bytes (get display-codes (:display bond :solid) 0) 2)})
+                   (some? (:z-order bond)) (assoc 0xa (cdx/bytes (:z-order bond) 2))
                    (some? (:display2 bond)) (assoc 0x602 (cdx/bytes (get {:solid 0 :dash 1} (:display2 bond)) 2))
                    (some? (:double-side bond)) (assoc 0x603 (cdx/bytes (get {0 256 1 258 -1 257} (:double-side bond)) 2))
                    (get-in bond [:style :color]) (assoc 0x301 (cdx/bytes (color-id resources (get-in bond [:style :color])) 2)))}))
@@ -411,7 +413,7 @@
 (defn patch-bond [resources id original before after]
   (let [properties (:properties (bond-tree resources id after))
         managed {:ends [0x604 0x605] :nodes [0x604 0x605] :order [0x600] :display [0x601]
-                 :display2 [0x602] :double-side [0x603]}
+                 :display2 [0x602] :double-side [0x603] :z-order [0xa]}
         changed (mapcat (fn [[key tags]] (when (not= (get before key) (get after key)) tags)) managed)
         changed (cond-> (set changed) (not= (get-in before [:style :color]) (get-in after [:style :color])) (conj 0x301))]
     (-> (reduce (fn [object tag]

@@ -81,6 +81,7 @@
                     (plan ethanol #{} [{:op "caption" :text "Label" :pos [0 0] :text-anchor "left"}])
                     (plan ethanol #{} [{:op "set-bond" :id 4 :properties {:display2 "bold"}}])
                     (plan ethanol #{} [{:op "set-bond" :id 4 :properties {:display2 false}}])
+                    (plan ethanol #{} [{:op "set-bond" :id 4 :properties {:z-order 32768}}])
                     (plan ethanol #{} [{:op "arrow" :from [0 0] :bend [10 0] :to [20 0]}])
                     (plan ethanol #{} [{:op "arrow" :from [0 0] :bend [10 10] :to [20 0] :control [10 20]}])
                     (plan ethanol #{} [{:op "arrow" :from [0 0] :bend [10 10] :to [20 0] :arrow-type "equilibrium"}])

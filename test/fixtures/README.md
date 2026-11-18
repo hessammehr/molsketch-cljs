@@ -10,9 +10,13 @@ The drawing-colours sheet exercises the eight palette colours at reference-scale
 
 The natural-product panel captures 20-hydroxyecdysone and Kanamycin A at the reference scale. It checks stereochemical identity and composed label clearance, including the explicit placement of a hydroxyl next to a glycosidic oxygen. The structures use public connection tables. [20-Hydroxyecdysone](https://pubchem.ncbi.nlm.nih.gov/compound/5459840) · [Kanamycin A](https://pubchem.ncbi.nlm.nih.gov/compound/6032)
 
+The crossing control compares ten cut stroke and wedge outlines against the native ChemDraw SVG. It covers explicit drawing order, skewed intersections, a bold bond over a double bond, and a split stereowedge.
+
 ## Independent targets
 
 native/ contains independent ChemDraw 18 SVG exports of **synthetic test drawings**, created locally for this project, with their CDXML inputs. The label-direction and isotope/ammonium MOL sources are included. The lactic-acid case came from a generated MOL; the arrow cases were generated and manipulated in separate test documents. The typography input was exported by molsketch and translated inside the native page before capturing its native SVG. None contains artwork from the user's private Structures.cdx.
+
+The separately verified ChemDraw re-save of the structure specimen checks 11 molecular components, eight groups, and four arrows against the authored drawing. It uses publicly specified molecules.
 
 Native SVG files are independent visual targets. The expected/ files are snapshots of the editor's current behaviour. A snapshot match detects side effects; it does **not** establish equivalence to ChemDraw.
 
@@ -22,7 +26,7 @@ Known differences remain: bond joins, wedges/hashes, some angled clearances, enh
 
 The constructed-ring target checks seven inner double-bond strokes against native SVG rectangles. Their endpoint difference is below 0.0052pt, with a 0.01pt test limit. The bond-contour sheet adds eleven endpoint/width comparisons across explicit sides, stretched/bold rings, an offset carbonyl and triples. Local angles determine insets and actual bond lengths determine relative spacing; labelled endpoints receive only label clipping. These checks do not cover every outer join or exact labelled clearance. Optional private-reference checks cover 66 unlabelled offset doubles within 0.01pt and five approximate labelled examples within 0.1pt.
 
-The corpus currently has 56 cases and thirteen independent native targets. It includes page-edge isotope placement, charge and formula styling, inferred halide and carbon hydrogens, and explicit MOL radical valences. The isotope/ammonium case checks molecular identity. transfer/copied-typography.cdxml captures the browser SVG clipboard and combined CDXML export. The atom-property sheet uses an independent native render of the included synthetic MOL. Command-driven cases cover grouped reaction artwork, condensed and expanded abbreviations, stereochemical identity after transforms, and shared chain and ring operations, including 3–12 rings, fused aromatic systems and unsaturated spiro junctions. Preserving the native groups adds an SVG wrapper to the label-direction and atom-property snapshots. Their paint order and shape and text attributes agree with the earlier snapshots.
+The corpus currently has 57 cases and fourteen independent native targets. It includes page-edge isotope placement, charge and formula styling, inferred halide and carbon hydrogens, and explicit MOL radical valences. The isotope/ammonium case checks molecular identity. transfer/copied-typography.cdxml captures the browser SVG clipboard and combined CDXML export. The atom-property sheet uses an independent native render of the included synthetic MOL. Command-driven cases cover grouped reaction artwork, condensed and expanded abbreviations, stereochemical identity after transforms, and shared chain and ring operations, including 3–12 rings, fused aromatic systems and unsaturated spiro junctions. Preserving the native groups adds an SVG wrapper to the label-direction and atom-property snapshots. Their paint order and shape and text attributes agree with the earlier snapshots.
 
 transfer/grouped-reaction-native-ungrouped.cdxml is ChemDraw 18’s save after ungrouping the synthetic reaction. Explicit caption interpretation settings keep `MeOH` as text. The saved arrow, both molecular identities and all 13 atoms and 11 bonds match the source.
 

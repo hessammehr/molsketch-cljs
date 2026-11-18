@@ -76,7 +76,8 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [x] Native CDXML typography workflow, including charged/isotopic formula styling, caption alignment, and safe page placement for new/selected artwork.
 - [ ] Native full-reference CDXML edit round trips, fragment merges/deletion references, and broader cross-format property coverage.
 - [ ] Per-record enhanced-stereo semantics when combining absolute and relative stereochemical structures; full MOL query/Sgroup/alias support.
-- [ ] Exact bond-to-label clipping, crossing-bond gaps, wedges, hashes, and double-bond junctions, with native vector comparisons.
+- [ ] Exact bond-to-label clipping, wedges, hashes, and double-bond junctions, with native vector comparisons.
+- [x] Transparent crossing gaps in the renderer and vector exports. Retain native bond drawing order and compare ten outlines in independent native controls.
 - [x] Join the two axial bond outlines at unlabelled corners and extend centred carbonyl strokes into the adjacent bonds. Compare all three positions at the compact lactic-acid junction with the native SVG within 0.001pt.
 - [x] Solid wedge joins at both ends and tapered hash bars at the supplied reference scale. Compare 107 distinct reference polygons within 0.084pt, including 33 unlabelled polygons within 0.01pt. Retain independent synthetic controls for direction, junctions and label clipping.
 - [x] Replace fixed ring-inner-line shortening with local angle geometry; compare all seven pentagon/hexagon double-bond inner strokes against native SVG, with maximum endpoint difference below 0.0056pt and a 0.01pt regression limit.
@@ -121,9 +122,9 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 
 - [x] Measure the two principal accent colours from the native render of the reference. Show a proposal using actual molsketch strokes, wedges and labels on white.
 - [x] Apply the approved eight-colour palette to selected artwork in one undoable edit. Preserve the original Vermilion and Leaf accents and verify SVG, EMF, CDX and CDXML colour transfer.
-- [x] Compose an editable structure specimen and SVG at the reference scale. Verify all 11 molecular components, eight groups, native and SVG reopening, and single-step browser editing. The generated CDXML opened in ChemDraw. The repository builder reproduces the specimen.
+- [x] Compose an editable structure specimen and SVG at the reference scale. Verify all 11 molecular components, eight groups, native and SVG reopening, and single-step browser editing. A native ChemDraw CDXML re-save preserved its canonical SMILES, eight groups, four arrows, and all 22 drawing objects. The repository builder reproduces the specimen.
 - [x] Add circular delocalisation for isolated rings and rounded contours for fused systems, with reference-scale stroke widths and label clearance. Verify chemical identity, editable SVG, EMF and expected renders.
-- [ ] Characterise ChemDraw's native delocalised depiction in CDX/CDXML and verify editable transfer. Current exports retain the underlying chemical bond lines.
+- [ ] Characterise ChemDraw's native delocalised depiction in CDX/CDXML and verify editable transfer. The installed 18.0.0.231 build lacks the toggle documented for 18.1. Current exports retain the underlying chemical bond lines.
 
 ## Completion evidence still required
 

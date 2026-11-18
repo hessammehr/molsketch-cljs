@@ -1,5 +1,6 @@
 (ns molsketch-cljs.visual-test
-  (:require [cljs.test :refer-macros [deftest is async]]
+  (:require [clojure.string :as str]
+            [cljs.test :refer-macros [deftest is async]]
             [molsketch-cljs.visual-fixtures :as fixtures]
             [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
@@ -46,3 +47,16 @@
                   (js/Promise.resolve nil) cases)
           (.then (fn [_] (fixtures/gallery! cases) (done)))
           (.catch (fn [error] (fixtures/gallery! cases) (is false (str error)) (done)))))))
+
+(deftest specimen-re-saved-in-chemdraw
+  (async done
+    (let [document (cdxml/read (fs/readFileSync "test/fixtures/native/specimen-resaved.cdxml" "utf8"))
+          expected (str/trim (fs/readFileSync "test/fixtures/native/specimen-identity.smi" "utf8"))
+          objects (vals (:objects document))]
+      (is (= [121 121 8 22] (mapv #(count (get document %)) [:nodes :bonds :groups :objects])))
+      (is (= 4 (count (filter #(= :arrow (:kind %)) objects))))
+      (is (some #(= "Kanamycin A" (:text %)) objects))
+      (is (some #(= "MeOH, H⁺" (:text %)) objects))
+      (-> (chemistry/write-smiles document)
+          (.then (fn [smiles] (is (= expected smiles)) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))

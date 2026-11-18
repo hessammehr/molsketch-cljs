@@ -5,6 +5,8 @@
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
+            [molsketch-cljs.formats.emf :as emf]
+            [molsketch-cljs.emf-test :refer [records]]
             [molsketch-cljs.formats.xml :as xml]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.util :as v]
@@ -33,21 +35,26 @@
              [(midpoint p q) (midpoint r s)] [(midpoint q r) (midpoint s p)])
      :width (min (v/distance p q) (v/distance q r))}))
 
-(defn rendered-polygons [document id]
-  (for [node (tree-seq coll? seq (drawing/bond document id))
+(defn shape-polygons [shape]
+  (for [node (tree-seq coll? seq shape)
         :when (and (vector? node) (= :polygon (first node)))
         :let [[_ attrs] node]]
     (mapv #(mapv js/parseFloat (str/split % #",")) (str/split (:points attrs) #"\s+"))))
+
+(defn rendered-polygons [document id] (shape-polygons (drawing/bond document id)))
 
 (defn polygon-error [a b]
   (let [directed (fn [p q] (apply max (map (fn [point] (apply min (map #(v/distance-squared point %) q))) p)))]
     (max (directed a b) (directed b a))))
 
-(defn stereo-matches [document id native]
+(defn polygon-matches [shapes native]
   (mapv (fn [points]
           (let [[index error] (apply min-key second (map-indexed (fn [i polygon] [i (polygon-error points polygon)]) native))]
             {:path index :error (js/Math.sqrt error)}))
-        (rendered-polygons document id)))
+        shapes))
+
+(defn stereo-matches [document id native]
+  (polygon-matches (rendered-polygons document id) native))
 
 (deftest native-lactic-acid-stereobonds
   (doseq [[input target id polygons tolerance]
@@ -224,3 +231,36 @@
         (is (= 30 (count errors)))
         (println "Reference aldehyde strokes:" (count errors) "largest endpoint difference" largest "pt")
         (is (< largest 0.085) (str (filter #(>= (second %) 0.085) errors)))))))
+
+(deftest native-crossed-bonds-have-transparent-gaps
+  (let [input "test/fixtures/transfer/crossing-control.cdxml"
+        native (vec (native-polygons "test/fixtures/native/crossing-control.svg"))
+        document (cdxml/read (fs/readFileSync input "utf8"))
+        shapes (into {} (drawing/bond-artwork document))
+        crossed [[110 2] [121 2] [130 4] [140 2]]
+        straight [111 120 131 141]
+        separated (m/transform-selection document #{[:bonds 111]} #(v/translate % [50 0]))
+        packets (records (emf/write document))]
+    (doseq [[id expected] crossed]
+      (let [matches (polygon-matches (shape-polygons (shapes id)) native)]
+        (is (= expected (count matches) (count (distinct (map :path matches)))))
+        (is (every? #(< (:error %) 0.0005) matches) (str id ": " matches))))
+    (is (every? #(empty? (shape-polygons (shapes %))) straight))
+    (is (empty? (shape-polygons (get (into {} (drawing/bond-artwork separated)) 110))))
+    (is (= 21 (get-in document [:bonds 120 :z-order])))
+    (is (= 20 (get-in document [:bonds 121 :z-order])))
+    (is (= 20 (get-in (-> document chemdraw/write cdx/write cdx/read chemdraw/read) [:bonds 121 :z-order])))
+    (is (>= (count (filter #(= 62 (first %)) packets)) 10) "The clipped pieces remain filled vector paths.")))
+
+(deftest private-reference-crossed-bond-gap
+  (when-let [source (.-MOLSKETCH_REFERENCE_CDXML js/process.env)]
+    (when-let [target (.-MOLSKETCH_REFERENCE_SVG js/process.env)]
+      (let [document (cdxml/read (fs/readFileSync source "utf8"))
+            native (vec (native-polygons target))
+            shape (get (into {} (drawing/bond-artwork document)) 5310)
+            edges (fn [polygon] (filter (fn [[x y]] (and (< 430 x 434) (< 861 y 868))) polygon))
+            actual (vec (mapcat edges (shape-polygons shape)))
+            expected (vec (distinct (mapcat edges native)))
+            error (fn [point] (apply min (map #(v/distance % point) expected)))]
+        (is (= 4 (count actual) (count expected)))
+        (is (every? #(< (error %) 0.01) actual))))))

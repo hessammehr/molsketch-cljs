@@ -1,0 +1,50 @@
+<?xml version='1.0' encoding='utf-8'?>
+<CDXML BondLength="14.3984375" LineWidth="0.907073974609375" MarginWidth="1.6015625" BoldWidth="2" BondSpacing="18" HashSpacing="1.92755126953125" LabelFont="3" LabelSize="10" CaptionFont="3" CaptionSize="10">
+  <fonttable>
+    <font id="3" charset="iso-8859-1" name="Helvetica" />
+  </fonttable>
+  <colortable>
+    <color r="1.0" g="1.0" b="1.0" />
+    <color r="0.0" g="0.0" b="0.0" />
+    <color r="0.8980392156862745" g="0.26666666666666666" b="0.2196078431372549" />
+    <color r="0.12941176470588237" g="0.4666666666666667" b="0.24705882352941178" />
+  </colortable>
+  <page id="1" BoundingBox="36 36 570 756">
+    <fragment id="10">
+      <n id="11" p="70 58" />
+      <n id="12" p="70 94" />
+      <n id="13" p="53 76" />
+      <n id="14" p="87 76" />
+      <b id="110" B="11" E="12" Z="10" color="4" />
+      <b id="111" B="13" E="14" Z="11" color="5" />
+    </fragment>
+    <fragment id="20">
+      <n id="21" p="130 84" />
+      <n id="22" p="164 68" />
+      <n id="23" p="149 58" />
+      <n id="24" p="140 94" />
+      <b id="120" B="21" E="22" Z="21" color="5" />
+      <b id="121" B="23" E="24" Z="20" color="4" />
+    </fragment>
+    <fragment id="30">
+      <n id="31" p="55 133" />
+      <n id="32" p="85 155" />
+      <n id="33" p="54 152" />
+      <n id="34" p="86 136" />
+      <b id="130" B="31" E="32" Z="30" Order="2" DoublePosition="Center" color="4" />
+      <b id="131" B="33" E="34" Z="31" Display="Bold" color="5" />
+    </fragment>
+    <fragment id="40">
+      <n id="41" p="130 144" />
+      <n id="42" p="164 144" />
+      <n id="43" p="147 126" />
+      <n id="44" p="147 162" />
+      <n id="45" p="123 134" Element="9" />
+      <n id="46" p="123 154" Element="17" />
+      <b id="140" B="41" E="42" Z="40" Display="WedgeBegin" color="4" />
+      <b id="141" B="43" E="44" Z="43" color="5" />
+      <b id="142" B="41" E="45" Z="41" />
+      <b id="143" B="41" E="46" Z="42" />
+    </fragment>
+  </page>
+</CDXML>

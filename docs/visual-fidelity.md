@@ -58,6 +58,8 @@ Native testing exposed an isotope-wrap failure when a label crossed the physical
 
 ## Native vector benchmark
 
+Crossed bonds use the margin width plus the upper stroke’s rendered outline to cut a transparent gap from the lower stroke. ChemDraw drawing order determines the overlap, with a bond ID fallback for new artwork. Four independent native controls cover right angles, skewed cuts, bold-on-double crossings, and a split wedge. Their ten clipped outlines agree within 0.0004pt. The private reference contributes an additional labelled crossing.
+
 The compact lactic-acid carbonyl exposed a gap between separate butt-capped strokes. The renderer fills the outside corner where two unlabelled axial bonds meet. Where those bonds straddle a centred double, its strokes extend to their intersections on each side. All three tested junction positions agree with the independent native SVG within 0.001pt. The same geometry renders on the canvas and in SVG.
 
 Aldehydes with an implicit choice of double-bond placement join the chain through an axial stroke. Their second stroke sits on the inside of the bend and follows the adjacent bond angle. Across 30 aldehyde strokes in the private native SVG, endpoints agree within 0.080pt, with a 0.085pt test limit. An explicit double-bond placement still takes precedence.

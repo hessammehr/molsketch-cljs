@@ -38,7 +38,7 @@
                                                                       [:pos :label :style :label-visibility :label-alignment :hide-hydrogens?]))
                                               :id id)
                                       (:abbreviation node) (assoc :expandable? true))) (sort-by key (:nodes document)))
-   :bonds (mapv (fn [[id bond]] (assoc (select-keys bond [:order :display :display2 :double-side :style])
+   :bonds (mapv (fn [[id bond]] (assoc (select-keys bond [:order :display :display2 :double-side :z-order :style])
                                      :id id :ends (m/ends bond))) (sort-by key (:bonds document)))
    :objects (mapv (fn [[id object]] (assoc (dissoc object :cdx-path) :id id)) (sort-by key (:objects document)))
    :groups (mapv (fn [[id members]] {:id id :members (vec (sort members))}) (sort-by key (:groups document)))
@@ -95,9 +95,11 @@
     props))
 
 (defn bond-properties [value]
-  (known-keys! value [:order :display :display2 :double-side :style])
+  (known-keys! value [:order :display :display2 :double-side :z-order :style])
   (when (contains? value :order) (require! (#{1 1.5 2 3} (:order value)) "Bond order must be 1, 1.5, 2, or 3"))
   (when (contains? value :double-side) (require! (#{-1 0 1} (:double-side value)) "double-side must be -1, 0, or 1"))
+  (when-let [layer (:z-order value)]
+    (require! (and (js/Number.isInteger layer) (<= -32768 layer 32767)) "Bond drawing order must be a signed 16-bit integer"))
   (cond-> value
     (some? (:display value)) (update :display #(choice % #{:solid :wedge :wedge-end :hash :hash-end :bold :dash :wavy :hollow} "bond display"))
     (some? (:display2 value)) (update :display2 #(choice % #{:solid :dash} "secondary bond display"))

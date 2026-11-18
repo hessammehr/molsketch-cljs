@@ -3,6 +3,7 @@
             [molsketch-cljs.aromatic :as aromatic]
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.curves :as curves]
+            [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.groups :as groups]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.typography :as typography]
@@ -321,9 +322,11 @@
         [dx dy] direction normal [(- dy) dx]
         shift #(v/translate %1 (v/scale normal %2))
         attrs {:stroke color :stroke-width width :fill "none" :stroke-linecap "butt" :stroke-linejoin "miter"}
+        axis [p q]
         [narrow wide p q] (if (#{:wedge-end :hash-end} display) [z a q p] [a z p q])
         wedge-width (* 1.5 (:bold-width s))]
-    [:g {:data-bond id}
+    (with-meta
+      [:g {:data-bond id}
      (cond
        stereo?
        (map-indexed (fn [i outline]
@@ -363,7 +366,8 @@
               (with-meta (line from to (cond-> attrs
                              (= stroke :bold) (assoc :stroke-width (:bold-width s))
                              (or (= stroke :dash) (and (= order 1.5) (pos? i)))
-                             (assoc :stroke-dasharray (str width " " (* width 2))))) {:key i}))) offsets)))]))
+                             (assoc :stroke-dasharray (str width " " (* width 2))))) {:key i}))) offsets)))]
+      {::axis axis})))
 
 (defn object [document id]
   (let [{:keys [kind pos runs text] :as obj} (get-in document [:objects id])
@@ -411,6 +415,29 @@
       (when-let [{[x y] :center radius :radius} (aromatic/circle points (* 1.6 inset) gap boxes)]
         [:circle (assoc attrs :cx x :cy y :r radius)]))))
 
+(defn bond-primitives [[_ _ children]]
+  (if (keyword? (first children)) [children] children))
+
+(defn bond-artwork [document]
+  (let [ordered (sort (keys (:bonds document)))
+        shapes (into {} (map (fn [id] [id (bond document id)])) ordered)
+        axis #(-> (shapes %) meta ::axis)
+        gaps (crossings/intersections
+              (for [[id bond] (:bonds document)]
+                {:id id :axis (axis id) :nodes (:nodes bond) :depth [(or (:z-order bond) id) id]}))]
+    (for [id ordered
+          :let [shape (shapes id)
+                margin (:margin (style document (get-in document [:bonds id])))
+                bands (keep (fn [[over point]]
+                              (crossings/band (bond-primitives (shapes over)) (axis over) point margin))
+                            (gaps id))]]
+      [id (if (seq bands)
+            [:g {:data-bond id}
+             (map-indexed (fn [i [paint outline]]
+                            (with-meta [:polygon {:points (points outline) :fill paint}] {:key i}))
+                          (crossings/clipped-ink (bond-primitives shape) bands))]
+            shape)])))
+
 (defn structure [document]
   (let [aromatic (keep (fn [system]
                          (when-let [shape (delocalized-shape document system)] [(:bonds system) shape]))
@@ -419,7 +446,7 @@
         shapes (concat
                 (for [id (sort (keys (:nodes document))) :let [join (outside-bond-join document id)] :when join]
                   [[:nodes id] (with-meta join {:key (str "j" id)})])
-                (for [id (sort (keys (:bonds document)))] [[:bonds id] (with-meta (bond document id) {:key (str "b" id)})])
+                (for [[id shape] (bond-artwork document)] [[:bonds id] (with-meta shape {:key (str "b" id)})])
                 (for [[bonds shape] aromatic :let [id (apply min bonds)]]
                   [[:bonds id] (with-meta shape {:key (str "aromatic" id)})])
                 (for [id (sort (keys (:nodes document))) :let [label (atom-label document id)] :when label]
