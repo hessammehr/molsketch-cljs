@@ -153,6 +153,66 @@
     (is (= ethanol (editor/document unchanged)))
     (is (empty? (get-in unchanged [:history :past])))))
 
+(deftest alignment-snapping-honours-axes-and-a-screen-sized-distance
+  (let [geometry {:box [0 0 40 20] :fixed [[100 40 160 70]]}
+        both (arrange/alignment-snap geometry [108 43] [0 1] 3)
+        horizontal (arrange/alignment-snap geometry [108 43] [0] 3)]
+    (is (= [110 45] (:delta both)))
+    (is (= [{:axis 0 :ends [[130 40] [130 70]]}
+            {:axis 1 :ends [[100 55] [160 55]]}] (:guides both)))
+    (is (= [110 43] (:delta horizontal)))
+    (is (= [0] (mapv :axis (:guides horizontal))))
+    (is (= {:delta [108 43] :guides []}
+           (arrange/alignment-snap geometry [108 43] [0 1] 1)))))
+
+(deftest a-guided-caption-drag-previews-and-commits-once
+  (let [caption {:kind :text :text "Ethyl alcohol" :pos [50 110] :text-anchor "middle"}
+        document (assoc m/blank :objects {1 caption 2 (assoc caption :pos [130 50])})
+        initial (editor/create document)
+        held (editor/pointer-down initial [50 107] {})
+        aim [129 118]
+        free (editor/pointer-move held aim {})
+        snapped (editor/pointer-move free aim {:align true})
+        locked (editor/pointer-move snapped aim {:align true :shift true})
+        committed (editor/pointer-up snapped aim {:align true})
+        left #(get-in (editor/document %) [:objects 1 :pos])]
+    (is (= [129 121] (left free)))
+    (is (= [130 121] (left snapped) (left committed)))
+    (is (= [130 110] (left locked)))
+    (is (= [0] (mapv :axis (get-in snapped [:gesture :guides]))))
+    (is (nil? (get-in committed [:gesture :guides])))
+    (is (= document (get-in snapped [:history :present]) (editor/document (editor/cancel snapped))))
+    (is (= 1 (count (get-in committed [:history :past]))))
+    (is (= document (editor/document (editor/undo committed))))
+    (is (= (editor/document committed) (editor/document (editor/redo (editor/undo committed)))))))
+
+(deftest guided-duplicate-keeps-the-source-and-can-use-it-as-a-reference
+  (let [caption {:kind :text :text "One caption" :pos [50 50] :text-anchor "middle"}
+        document (assoc-in m/blank [:objects 1] caption)
+        held (editor/pointer-down (editor/create document) [50 47] {:alt true})
+        moved (editor/pointer-move held [51 107] {:alt true :align true})
+        result (editor/document (editor/pointer-up moved [51 107] {:alt true :align true}))]
+    (is (= [0] (mapv :axis (get-in moved [:gesture :guides]))))
+    (is (= caption (get-in result [:objects 1])))
+    (is (= [50 110] (get-in result [:objects 2 :pos])))
+    (is (= document (editor/document (editor/cancel moved))))))
+
+(deftest alignment-uses-complete-molecules-and-preserves-a-stationary-reference
+  (let [caption {:kind :text :text "Ethanol" :pos [64 54] :text-anchor "middle"}
+        document (assoc-in ethanol [:objects 9] caption)
+        reference #{[:nodes 2]}
+        selection #{[:objects 9]}
+        aligned (arrange/align document selection :center reference)
+        reference-bounds (arrange/bounds document (m/all-items ethanol))]
+    (is (nil? (arrange/alignment-geometry document #{[:nodes 1] [:nodes 2]})))
+    (is (= [reference-bounds] (:fixed (arrange/alignment-geometry document selection))))
+    (is (close? (first (arrange/center reference-bounds))
+                (first (arrange/center (arrange/bounds aligned selection)))))
+    (is (= (:nodes document) (:nodes aligned)))
+    (is (= (:bonds document) (:bonds aligned)))
+    (is (= 54 (get-in aligned [:objects 9 :pos 1])))
+    (is (thrown-with-msg? js/Error #"stationary" (arrange/align document selection :center selection)))))
+
 (deftest distribution-spaces-visible-ink-with-fixed-outer-items
   (let [document (assoc m/blank :objects {1 {:kind :text :text "I" :pos [0 20]}
                                          2 {:kind :text :text "Middle" :pos [40 30]}

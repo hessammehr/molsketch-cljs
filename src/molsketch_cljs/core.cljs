@@ -69,6 +69,7 @@
 
 (defn modifiers [event]
   {:shift (.-shiftKey event) :alt (.-altKey event) :client [(.-clientX event) (.-clientY event)]
+   :align (or (.-metaKey event) (.-ctrlKey event))
    :pan (or (= 1 (.-button event)) (:space @app-state))})
 
 (defn load-file! [file]
@@ -381,6 +382,11 @@
    (when frame [transform-overlay frame (get-in state [:view :zoom])])
    (when-let [[a b] (editor/bridge-guide state)]
      (drawing/line a b {:stroke-dasharray "2 2" :opacity 0.6 :data-bridge-guide true}))
+   (for [{:keys [axis ends]} (get-in state [:gesture :guides])
+         :let [[a b] ends zoom (get-in state [:view :zoom])]]
+     (with-meta (drawing/line a b {:stroke-width (/ 1 zoom) :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))
+                                   :opacity 0.8 :data-alignment-guide axis})
+                {:key (str "alignment" axis)}))
    (for [[kind id] (when-not frame selected) :when (= kind :objects)
          :let [object (get-in document [:objects id])] :when (= :arrow (:kind object))
          {:keys [key point]} (arrows/handles object)]

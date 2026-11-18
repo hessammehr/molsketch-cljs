@@ -180,7 +180,7 @@
    "translate" [:items :delta] "rotate" [:items :center :angle] "scale" [:items :center :factor]
    "group" [:id :items] "ungroup" [:items] "reaction" [:id :scheme :steps]
    "aromatic" [:mode :items] "template" [:name :at :atom :bond :anchor :edge :side :angle :atoms :bonds :attachment]
-   "duplicate" [:items :offset] "reflect" [:items :axis] "align" [:items :mode] "distribute" [:items :axis]
+   "duplicate" [:items :offset] "reflect" [:items :axis] "align" [:items :mode :to] "distribute" [:items :axis]
    "style" [:items :scope :properties] "delete" [:items] "insert" [:text :filename :offset :atoms :bonds :match-style] "clean" [:items]})
 
 (defn execute [context {:keys [op id properties] :as command}]
@@ -343,7 +343,9 @@
                                 (require! (or (pos? systems) (zero? unverified)) "No aromatic systems could be verified in the selected structures")
                                 (assoc context :document document)))))
       "reflect" (update context :document arrange/reflect (targets context command) (choice (:axis command) #{:x :y} "reflection axis"))
-      "align" (update context :document arrange/align (targets context command) (choice (:mode command) #{:left :center :right :top :middle :bottom} "alignment"))
+      "align" (update context :document arrange/align (targets context command)
+                      (choice (:mode command) #{:left :center :right :top :middle :bottom} "alignment")
+                      (when (contains? command :to) (items context [(:to command)])))
       "distribute" (update context :document arrange/distribute (targets context command) (choice (:axis command) #{:x :y} "distribution axis"))
       "style" (let [properties (style properties)]
                 (if (= "document" (:scope command)) (update-in context [:document :style] merge properties)

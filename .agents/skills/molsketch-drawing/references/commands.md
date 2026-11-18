@@ -47,7 +47,7 @@ New documents follow the supplied reference's style (14.3984pt bonds and 10pt He
 | `ungroup` | optional `items`; releases each selected outer group while leaving nested groups selectable |
 | `reaction` | ordered `steps`, optional `id` alias and existing `scheme` id to replace |
 | `reflect` | `axis:"x"` (horizontal flip) or `"y"` (vertical flip), optional `items`; complete structures required to preserve stereochemistry |
-| `align` | `mode:left|center|right|top|middle|bottom`, optional `items`; moves connected selected fragments and drawing objects rigidly |
+| `align` | `mode:left|center|right|top|middle|bottom`, optional `items` and stationary reference `to:[kind,idOrAlias]`; moves selected fragments and drawing objects rigidly |
 | `distribute` | `axis:x|y`, optional `items`; at least three fragments/objects, equal visible gaps with fixed outer items |
 | `style` | `properties`, optional `items`; `scope:"document"` changes document defaults instead |
 | `delete` | optional `items`; deleting atoms also removes incident bonds |
@@ -83,6 +83,8 @@ Use `reaction` to link existing artwork into an editable scheme. Each step takes
 The snapshot exposes schemes and their step IDs. Use `scheme` with an existing ID to replace that scheme's steps. Molsketch, editable SVG, CDX and CDXML retain the links. The browser’s **Shift-R** shortcut links one selected step from the arrow and surrounding artwork.
 
 Reflection keeps text readable, swaps outward label alignment, and reverses wedge/hash depth so absolute stereochemistry is retained. Select complete connected structures for reflection. Alignment/distribution treat each connected selected fragment as a unit, and each caption/arrow as another unit; they do not flatten molecular bond geometry. Duplication uses the same source-preserving insertion path as normal copy/paste, retaining chemical subgraphs and format metadata.
+
+An alignment reference can be an atom, bond, drawing object or group. The visible bounds of its complete molecule or outer group set the target. For example, `{"op":"align","mode":"center","items":[["objects","conditions"]],"to":["objects","arrow"]}` centres a caption above the arrow without moving the arrow or changing the caption's height.
 
 Style properties: `bond-length`, `line-width`, `bold-width`, `bond-spacing` (fraction of each bond's actual length), `bond-spacing-abs` (points, taking precedence over relative spacing), `margin`, `hash-spacing`, `font`, `font-size`, `color` (`#RRGGBB`). Dimensions must be positive except a zero margin is allowed. Null clears an absolute-spacing override. Selected-node/caption styling updates imported runs as well as their entity styles. Document styling changes defaults; imported per-object/per-run overrides still apply. Absolute-spacing fields survive native ChemDraw's saved data, but its tested CDXML import renders different gaps; the exporter warns. Prefer relative spacing for that workflow until resolved, and use SVG to retain exact artwork. Inspect the actual render when changing fonts or sizes.
 

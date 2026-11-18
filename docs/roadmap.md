@@ -43,6 +43,7 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [x] Rigid fragment alignment, equal visible-gap distribution, geometry scaling, and complete-structure reflection with outward labels and wedge/hash compensation; focused stereochemical checks across both reflection axes.
 - [x] Persistent nested grouping, group selection and dragging, grouping-aware alignment and duplication, and undoable group/ungroup. The browser and headless commands share group membership. Native drawings, SVG, CDX and CDXML have automatic grouping round-trip checks.
 - [x] Rotate and resize selected artwork with a live canvas frame, independent arrow controls, modifier snapping and one-step undo. Preserve caption and atom-label typography during the transform.
+- [x] Add edge and centre guides for dragging complete artwork. Verify free movement, snapping, constrained axes, duplication and undo in editor tests. Align captions to stationary molecules and arrows in the live Commands panel; verify unchanged molecular geometry and reaction links in the export.
 - [ ] Native arrangement comparisons and broader controls for exact alignment and placement.
 - [x] Reassign native reaction references when ungrouping a referenced participant. Verify fragment IDs, scheme contents and group removal in CDXML.
 - [x] Drop/paste chemical text and multiple files at the pointer, with SDF record metadata and undo.

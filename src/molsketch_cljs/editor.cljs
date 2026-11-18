@@ -321,6 +321,7 @@
                                          :selection selection :target-items target-items :before-selection (:selection state)
                                          :view (:view state) :modifiers modifiers :handle handle}
                                   (= mode :duplicate) (assoc :preview working)
+                                  (#{:move :duplicate} mode) (assoc :alignment (delay (arrange/alignment-geometry working selection)))
                                   (= mode :bridge) (assoc :bridge-start (or (get-in state [:bridge :start]) (bridge-atom target)))
                                   grip (assoc :frame frame :grip grip)))]
       (if (#{:ring :template :bridge} mode) (pointer-move (dissoc state :template-preview) point modifiers) state))))
@@ -333,6 +334,14 @@
 (defn movement [start end modifiers]
   (let [[dx dy :as delta] (v/displacement start end)]
     (if (:shift modifiers) (if (> (abs dx) (abs dy)) [dx 0] [0 dy]) delta)))
+
+(defn preview-translation [state {:keys [working selection alignment]} delta modifiers]
+  (let [axes (if (:shift modifiers) [(if (zero? (first delta)) 1 0)] [0 1])
+        snap (when (and (:align modifiers) (not= [0 0] delta))
+               (arrange/alignment-snap @alignment delta axes (/ 7 (get-in state [:view :zoom]))))
+        offset (:delta snap delta)]
+    (update state :gesture assoc :guides (:guides snap)
+            :preview (m/transform-selection working selection #(v/translate % offset)))))
 
 (defn snapped-end [document start point free?]
   (let [delta (v/displacement start point)
@@ -448,9 +457,8 @@
     (let [delta (movement start point modifiers)
           state (assoc-in state [:gesture :last] point)]
       (case mode
-        :move (assoc-in state [:gesture :preview] (m/transform-selection base selection #(v/translate % delta)))
+        (:move :duplicate) (preview-translation state gesture delta modifiers)
         :transform (preview-transform state gesture point modifiers)
-        :duplicate (assoc-in state [:gesture :preview] (m/transform-selection (:working gesture) selection #(v/translate % delta)))
         :lasso (let [points (:points gesture)
                      points (if (> (v/distance (peek points) point) (/ 2 (get-in state [:view :zoom]))) (conj points point) points)]
                  (-> state (assoc-in [:gesture :points] points)
@@ -501,7 +509,7 @@
         doc (document state)
         moved? (> (v/distance start point) (/ 3 (get-in state [:view :zoom])))]
     (case mode
-      :move (let [near (when (and moved? (= 1 (count selection)) (= :nodes (ffirst selection)))
+      :move (let [near (when (and moved? (not (:align modifiers)) (= 1 (count selection)) (= :nodes (ffirst selection)))
                         (hit (m/delete-selection base selection) (get-in doc (conj (first selection) :pos)) 3))
                   join? (= :nodes (first near))]
               (cond

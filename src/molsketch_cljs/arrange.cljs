@@ -28,6 +28,53 @@
           standalone (remove members (map #(vector :objects %) (sort (keys (:objects selected)))))]
       (concat grouped molecules (map hash-set standalone)))))
 
+(defn geometric-items [document selection]
+  (into selection (map #(vector :nodes %)) (m/selection-nodes document selection)))
+
+(defn anchor-coordinate [[l t r b] mode]
+  (case mode
+    :left l :right r :center (/ (+ l r) 2)
+    :top t :bottom b :middle (/ (+ t b) 2)))
+
+(defn alignment-geometry [document selection]
+  (let [ids (m/selection-nodes document selection)
+        moving (geometric-items document selection)]
+    (when (and (seq moving) (every? #(set/subset? (m/neighbours document %) ids) ids))
+      {:box (bounds document selection)
+       :fixed (into [] (comp (remove #(some moving %)) (map #(bounds document %)))
+                    (units document (m/all-items document)))})))
+
+(defn nearest-alignment [box candidates axis tolerance]
+  (let [modes (if (zero? axis) [:center :left :right] [:middle :top :bottom])
+        across (- 1 axis)]
+    (first (sort-by :rank
+                    (for [candidate candidates mode modes
+                          :let [target (anchor-coordinate candidate mode)
+                                shift (- target (anchor-coordinate box mode))
+                                gap (max 0
+                                         (- (nth box across) (nth candidate (+ across 2)))
+                                         (- (nth candidate across) (nth box (+ across 2))))]
+                          :when (<= (abs shift) tolerance)]
+                      {:axis axis :target target :shift shift :box candidate :rank [(abs shift) gap]})))))
+
+(defn translated-box [box [dx dy]]
+  (mapv + box [dx dy dx dy]))
+
+(defn alignment-snap [{:keys [box fixed]} delta axes tolerance]
+  (when (seq fixed)
+    (let [proposed (translated-box box delta)
+          matches (keep #(nearest-alignment proposed fixed % tolerance) axes)
+          delta (reduce (fn [delta {:keys [axis shift]}] (update delta axis + shift)) delta matches)
+          moved (translated-box box delta)]
+      {:delta delta
+       :guides (mapv (fn [{:keys [axis target box]}]
+                       (let [across (- 1 axis)
+                             start (min (nth moved across) (nth box across))
+                             end (max (nth moved (+ across 2)) (nth box (+ across 2)))]
+                         {:axis axis :ends (if (zero? axis) [[target start] [target end]]
+                                              [[start target] [end target]])}))
+                     matches)})))
+
 (defn duplicate [document selection offset]
   (when-not (seq selection) (throw (ex-info "Select something to duplicate" {})))
   (m/append-document document (m/selected-document document selection) offset))
@@ -116,17 +163,23 @@
             #(into {} (for [[id bond] %]
                         [id (if (set/subset? (set (:nodes bond)) ids) (m/reverse-wedge bond) bond)])))))
 
-(defn align [document selection mode]
+(defn align [document selection mode & [reference]]
   (let [parts (vec (units document selection))
-        _ (when (< (count parts) 2) (throw (ex-info "Select at least two fragments or drawing objects to align" {})))
+        anchor (when (seq reference)
+                 (let [items (geometric-items document reference)]
+                   (first (filter #(some items %) (units document (m/all-items document))))))
+        _ (if reference
+            (when (or (empty? parts) (empty? anchor) (some (geometric-items document selection) anchor))
+              (throw (ex-info "Choose a stationary fragment or object outside the moving selection" {})))
+            (when (< (count parts) 2) (throw (ex-info "Select at least two fragments or drawing objects to align" {}))))
         boxes (mapv #(bounds document %) parts)
         axis (if (#{:left :center :right} mode) 0 1)
-        lo (reduce min (map #(nth % axis) boxes)) hi (reduce max (map #(nth % (+ 2 axis)) boxes))
-        target (case mode (:left :top) lo (:right :bottom) hi (:center :middle) (/ (+ lo hi) 2))
-        anchor (fn [box] (case mode (:left :top) (nth box axis) (:right :bottom) (nth box (+ 2 axis))
-                                   (:center :middle) (/ (+ (nth box axis) (nth box (+ 2 axis))) 2)))]
+        frame (if anchor (bounds document anchor)
+                  (mapv (fn [i] (apply (if (< i 2) min max) (map #(nth % i) boxes))) (range 4)))
+        target (anchor-coordinate frame mode)]
     (reduce (fn [doc [part box]]
-              (let [delta (- target (anchor box)) offset (if (zero? axis) [delta 0] [0 delta])]
+              (let [delta (- target (anchor-coordinate box mode))
+                    offset (if (zero? axis) [delta 0] [0 delta])]
                 (m/transform-selection doc part #(v/translate % offset)))) document (map vector parts boxes))))
 
 (defn distribute [document selection axis]
