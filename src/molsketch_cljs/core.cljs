@@ -515,7 +515,7 @@
         position (or (get-in base [:nodes id :pos]) position)
         {:keys [x zoom]} (:view @app-state)
         atom-on-left? (< (first position) (+ x (/ (first (:size @app-state)) (* 2 zoom))))]
-    [:form.atom-editor {:role "dialog" :aria-label (if id "Edit atom" "Place atom")
+    [:form.atom-editor.atom-label-editor {:role "dialog" :aria-label (if id "Edit atom" "Place atom")
                         :style (when atom-on-left? {:left "auto" :right 16})
                         :on-submit #(do (.preventDefault %) (finish-atom-edit! true))
                         :on-key-down #(do (.stopPropagation %)
@@ -534,6 +534,12 @@
       [:input {:type "checkbox" :checked (:show-hydrogens fields)
                :on-change #(swap! app-state editor/change-atom-field :show-hydrogens (.-checked (.-target %)))}]
       "Show attached hydrogens"]
+     [:details.atom-typography
+      [:summary "Label typography"]
+      [:div.atom-properties
+       [atom-choices :label-font "Label font" [["" "Keep current"] ["Helvetica" "Helvetica"] ["Arial" "Arial"]]]
+       [atom-field :label-size "Label size (pt)" {:input-mode "decimal" :placeholder "Keep current"}]
+       [atom-choices :typeface "Typeface" [["" "Keep current"] ["0" "Regular"] ["1" "Bold"] ["2" "Italic"] ["3" "Bold italic"]]]]]
      (when error [:p.atom-error {:role "alert"} error])
      [:div.atom-actions [:button {:type "button" :on-click #(finish-atom-edit! false)} "Cancel"]
       [:button {:type "submit" :disabled (boolean error)} (if id "Apply" "Place")]]]))

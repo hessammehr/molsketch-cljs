@@ -42,6 +42,10 @@ kbd { margin-left: 9px; opacity: .55; font-size: 10px; font-family: inherit; }
 .atom-definition { margin-bottom: 12px; }
 .atom-properties { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .atom-hydrogens { display: flex; align-items: center; gap: 6px; margin: 14px 0; }
+.atom-label-editor { max-height: calc(100% - 32px); overflow-y: auto; }
+.atom-typography { margin: 0 0 12px; }
+.atom-typography summary { cursor: pointer; }
+.atom-typography .atom-properties { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
 .atom-actions { display: flex; justify-content: flex-end; gap: 6px; }
 .atom-error { color: #a53936; margin: 12px 0; line-height: 1.4; }
 .stereo-editor { position: relative; top: auto; left: auto; }

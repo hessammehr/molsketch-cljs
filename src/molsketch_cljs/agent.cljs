@@ -112,8 +112,10 @@
       edited)))
 
 (defn atom-properties [value]
-  (known-keys! value (concat atoms/chemical-keys [:label :style :label-visibility :label-alignment :hide-hydrogens?]))
+  (known-keys! value (concat atoms/chemical-keys [:label :style :label-face :label-visibility :label-alignment :hide-hydrogens?]))
   (when (contains? value :label) (require! (or (nil? (:label value)) (string? (:label value))) "Label must be text or null"))
+  (when (contains? value :label-face)
+    (require! (#{0 1 2 3} (:label-face value)) "Label face must be 0 (regular), 1 (bold), 2 (italic), or 3 (bold italic)"))
   (let [props (cond-> value
                 (contains? value :elem) (update :elem keyword)
                 (string? (:label value)) (as-> p (merge (zipmap (conj atoms/chemical-keys :label) (repeat nil))
@@ -260,7 +262,8 @@
                     {:keys [document selection atoms]} (construction/chain document options)]
                 (-> context (assoc :document document :selection selection) (bind-id id :nodes (peek atoms))))
       "add-atom" (let [[document atom-id] (m/add-atom document (point (:pos command))
-                                                    (atoms/update-node {} (atom-properties (or properties {}))))]
+                                                    (atoms/update-node {} (atom-properties (or properties {}))
+                                                                       (get-in document [:style :font])))]
                    (-> context (assoc :document document) (bind-id id :nodes atom-id)))
       "add-bond" (let [ends (:ends command)
                        _ (require! (and (vector? ends) (= 2 (count ends))) "A bond needs two atom ids")
@@ -272,8 +275,7 @@
                        (bind-id id :bonds bond-id)))
       "set-atom" (let [properties (atom-properties properties)
                        atom-id (reference context :nodes id)
-                       node (cond-> (atoms/update-node (get-in document [:nodes atom-id]) (dissoc properties :style))
-                              (:style properties) (m/restyle (:style properties)))
+                       node (atoms/update-node (get-in document [:nodes atom-id]) properties (get-in document [:style :font]))
                        edited (m/edit-atom document atom-id node)]
                    (assoc context :document (if (contains? properties :elem) (editor/space-around-atom edited atom-id) edited)))
       "set-bond" (assoc context :document (m/edit-bond document (reference context :bonds id) (bond-properties properties)))

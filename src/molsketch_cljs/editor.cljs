@@ -814,8 +814,9 @@
       (let [fields (if (= field :label) (atoms/label-fields fields value) fields)
             properties (atoms/properties fields)
             properties (if id (select-keys properties (mapcat atom-field-properties (filter #(not= (get fields %) (get initial %)) (keys fields)))) properties)
-            [preview id] (if id [(m/edit-atom base id (atoms/update-node (get-in base [:nodes id]) properties)) id]
-                                (m/add-atom base position (atoms/update-node {} properties)))
+            properties (merge properties (atoms/typography-properties fields))
+            node (atoms/update-node (get-in base [:nodes id] {}) properties (get-in base [:style :font]))
+            [preview id] (if id [(m/edit-atom base id node) id] (m/add-atom base position node))
             preview (if (contains? properties :elem) (space-around-atom preview id) preview)]
         (-> state (assoc-in [:atom-edit :fields] fields)
             (assoc-in [:atom-edit :preview] (m/retain-warnings preview)) (assoc-in [:atom-edit :result-id] id)

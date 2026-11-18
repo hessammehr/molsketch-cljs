@@ -69,6 +69,41 @@
     (is (= 12 (get-in node [:style :font-size])))
     (is (= 1 (get-in (-> edited cdxml/write cdxml/read) [:nodes 1 :charge])))))
 
+(deftest label-typography-preserves-imported-formulas
+  (let [source (str "<CDXML LabelFont='3'><fonttable><font id='3' name='Helvetica Bold'/></fonttable>"
+                    "<page id='10'><fragment id='11'><n id='1' p='20 20'/>"
+                    "<n id='2' p='35 20' Element='7' Charge='1' Isotope='15' NumHydrogens='3'>"
+                    "<t p='30 23' BoundingBox='30 17 50 25'><s font='3' face='64' size='10'>15</s>"
+                    "<s font='3' face='96' size='10'>NH3+</s></t></n><b id='3' B='1' E='2'/>"
+                    "</fragment></page></CDXML>")
+        original (cdxml/read source)
+        start (assoc (editor/create original) :selection #{[:nodes 2]})
+        edit (editor/begin-atom-edit start [0 0])
+        invalid (editor/change-atom-field edit :label-size "0")
+        regular (editor/change-atom-field edit :typeface "0")
+        draft (-> invalid
+                  (editor/change-atom-field :label-size "12.5")
+                  (editor/change-atom-field :label-font "Arial")
+                  (editor/change-atom-field :typeface "3"))
+        applied (editor/apply-atom-edit draft)
+        document (editor/document applied)]
+    (is (get-in invalid [:atom-edit :error]))
+    (is (= invalid (editor/apply-atom-edit invalid)))
+    (is (every? #(= "Helvetica" (:font %)) (drawing/atom-runs (editor/document regular) 2)))
+    (is (= "Helvetica" (get-in (atoms/update-node {:elem :O} {:label-face 0} "Helvetica Bold") [:style :font])))
+    (is (nil? (get-in (editor/document draft) [:nodes 2 :label-box])))
+    (is (= [35 20] (get-in document [:nodes 2 :pos])))
+    (is (= original (editor/document (editor/cancel draft)) (editor/document (editor/undo applied))))
+    (is (= document (editor/document (editor/redo (editor/undo applied)))))
+    (doseq [result [document (cdxml/read (cdxml/write document))
+                    (-> document chemdraw/write cdx/write cdx/read chemdraw/read)]]
+      (let [runs (drawing/atom-runs result 2)]
+        (is (= ["15" "NH" "3" "+"] (mapv :text runs)))
+        (is (= [67 3 35 67] (mapv :face runs)))
+        (is (every? #(= ["Arial" 12.5] [(:font %) (:size %)]) runs))
+        (is (= (select-keys (get-in original [:nodes 2]) atoms/chemical-keys)
+               (select-keys (get-in result [:nodes 2]) atoms/chemical-keys)))))))
+
 (deftest label-display-settings-and-chemical-roundtrips
   (let [state (-> (editor/create ethanol) (assoc :selection #{[:nodes 1]})
                   (editor/begin-atom-edit [0 0])

@@ -1,7 +1,9 @@
 (ns molsketch-cljs.atoms
   "Atom definitions and edits shared by the editor and interchange codecs."
   (:require [clojure.string :as str]
-            [molsketch-cljs.abbreviations :as abbreviations]))
+            [molsketch-cljs.abbreviations :as abbreviations]
+            [molsketch-cljs.model :as m]
+            [molsketch-cljs.typography :as typography]))
 
 (def elements
   [nil :H :He :Li :Be :B :C :N :O :F :Ne :Na :Mg :Al :Si :P :S :Cl :Ar :K :Ca
@@ -79,7 +81,8 @@
    :radical (str (:radical node 0)) :hydrogens (str (:hydrogen-count node ""))
    :visibility (name (or (:label-visibility node) :auto))
    :show-hydrogens (not (:hide-hydrogens? node))
-   :alignment (name (or (:label-alignment node) :auto))})
+   :alignment (name (or (:label-alignment node) :auto))
+   :label-font "" :label-size "" :typeface ""})
 
 (defn label-fields [fields text]
   (let [parsed (parse-label text)]
@@ -99,33 +102,57 @@
                    (contains? #{nil :left :right :above :below} (:label-alignment props)))
       (throw (ex-info "Unknown label placement" {}))) props))
 
+(defn typography-properties [{:keys [label-font label-size typeface]}]
+  (let [size (when-not (str/blank? label-size)
+               (let [value (js/Number label-size)]
+                 (when-not (and (js/Number.isFinite value) (<= 0.05 value 3276.75))
+                   (throw (ex-info "Enter a label size between 0.05 and 3276.75 pt" {})))
+                 (/ (js/Math.round (* 20 value)) 20)))
+        style (cond-> {} (not (str/blank? label-font)) (assoc :font label-font) size (assoc :font-size size))]
+    (cond-> {} (seq style) (assoc :style style)
+      (not (str/blank? typeface)) (assoc :label-face (integer typeface 0 3 "Typeface")))))
+
+(defn set-typeface [node face inherited-font]
+  (let [set-face #(bit-or (bit-and (or % 0) (bit-not 3)) face)
+        family #(-> (typography/font {:font %} {}) :family)
+        font (or (get-in node [:style :font]) inherited-font)
+        style-run (fn [{:keys [text] :as run}]
+                    (cond-> (update run :face set-face)
+                      (:font run) (update :font family)
+                      (#{"•" "·" ":"} text) (update :face bit-or 1)))]
+    (cond-> (-> node (update :label-face set-face) (dissoc :label-pos :label-box))
+      (and font (not= font (family font))) (assoc-in [:style :font] (family font))
+      (seq (:label-runs node)) (update :label-runs #(mapv style-run %)))))
+
 (defn update-node
   "Apply explicit property changes and invalidate only derived label data.
   Untouched imported labels retain their original runs and placement."
-  [node properties]
-  (let [properties (cond-> properties (contains? properties :elem) (update :elem #(or % :C)))
+  [node properties & [inherited-font]]
+  (let [{:keys [style label-face]} properties
+        properties (cond-> (dissoc properties :style :label-face) (contains? properties :elem) (update :elem #(or % :C)))
         changed (set (filter #(not= (get node %) (get properties %)) (keys properties)))
         chemical? (some changed chemical-keys)
-        label? (some changed (concat chemical-keys [:generic-nickname :label :label-face :label-visibility :hide-hydrogens?]))
+        label? (some changed (concat chemical-keys [:generic-nickname :label :label-visibility :hide-hydrogens?]))
         placement? (or label? (changed :label-alignment))
         abbreviation (when (changed :label) (abbreviations/standard (:label properties)))
         run (first (or (seq (remove #(pos? (bit-and 96 (:face % 0))) (:label-runs node))) (:label-runs node)))
-        style (when run (cond-> {} (:font run) (assoc :font (:font run))
-                                         (:size run) (assoc :font-size (:size run))
-                                         (:color run) (assoc :color (:color run))))
+        run-style (when run (cond-> {} (:font run) (assoc :font (:font run))
+                                             (:size run) (assoc :font-size (:size run))
+                                             (:color run) (assoc :color (:color run))))
         result (cond-> node
                  label? (-> (as-> n (apply dissoc n label-cache))
                             (assoc :label-face (bit-and 31 (:face run (:label-face node 0))))
-                            (update :style merge style))
+                            (update :style merge run-style))
                  (and label? (simple-label? node)) (dissoc :label)
                  (or (changed :elem) (changed :generic-nickname)
                      (and (changed :label) (not (simple-label? node)))) (assoc :replace-source-atom? true)
                  (or (changed :elem) (changed :label)) (dissoc :abbreviation :abbreviation-axis :generic-nickname)
                  abbreviation (assoc :abbreviation abbreviation :replace-source-atom? true)
                  placement? (dissoc :label-pos :label-box :label-anchor :label-reverse?)
-                 chemical? (dissoc :valence :mass-difference))]
-    (if (empty? changed) node
-      (reduce-kv (fn [node key value]
-                   (if (or (nil? value) (and (#{:charge :radical} key) (zero? value))
-                           (and (= key :label-visibility) (= value :auto)))
-                     (dissoc node key) (assoc node key value))) result properties))))
+                 chemical? (dissoc :valence :mass-difference))
+        result (if (empty? changed) node
+                 (reduce-kv (fn [node key value]
+                              (if (or (nil? value) (and (#{:charge :radical} key) (zero? value))
+                                      (and (= key :label-visibility) (= value :auto)))
+                                (dissoc node key) (assoc node key value))) result properties))]
+    (cond-> result (seq style) (m/restyle style) (some? label-face) (set-typeface label-face inherited-font))))
