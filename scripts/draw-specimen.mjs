@@ -47,6 +47,26 @@ const figure = (atoms, objects) => ({
   items: [...atoms.map(id => ['nodes', id]), ...objects.map(id => ['objects', id])],
 });
 
+function drawLactaldehyde(x, y) {
+  const halfBond = 7.19921875;
+  const dx = Math.sqrt(3) * halfBond;
+  const style = {color: vermilion};
+  const colouredBond = (a, b, properties = {}) => ({
+    op: 'add-bond', ends: [a, b], properties: {...properties, style},
+  });
+  return [
+    atom('lactaldehyde', x, y, {style}),
+    atom('lactaldehyde-methyl', x - dx, y - halfBond, {style}),
+    atom('lactaldehyde-hydroxyl', x, y + 2 * halfBond, {elem: 'O', style}),
+    atom('formyl', x + dx, y - halfBond, {style}),
+    atom('formyl-oxygen', x + 2 * dx, y, {elem: 'O', style}),
+    colouredBond('lactaldehyde-methyl', 'lactaldehyde'),
+    colouredBond('lactaldehyde', 'formyl'),
+    colouredBond('formyl', 'formyl-oxygen', {order: 2}),
+    colouredBond('lactaldehyde', 'lactaldehyde-hydroxyl', {display: 'wedge'}),
+  ];
+}
+
 function bocGlycine(x, y) {
   return [
     atom('boc', x - 34.4, y - 7.2, {label: 'Boc'}),
@@ -89,7 +109,7 @@ const commands = [
   figure(['kanamycin'], ['kanamycin-name']),
 
   section('Bonds, labels and delocalisation', 293),
-  structure(lactaldehyde, 48, 337, aliases(5, 'lactaldehyde')), rotate(-60, 48, 337), colour(vermilion),
+  ...drawLactaldehyde(41, 332),
   ...bocGlycine(176, 332),
   structure(benzene, 279, 337, aliases(6, 'benzene-bonds')), colour(carbon),
   structure(benzene, 341, 337, aliases(6, 'benzene-circle')), colour(teal), aromatic(),

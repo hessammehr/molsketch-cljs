@@ -66,7 +66,7 @@
           ;; Native circles carry their own radius. Reserve space around both
           ;; authored and imported strokes as ring coordinates are edited.
           ring-radius (if preferred-radius (min preferred-radius (- clearance label-gap))
-                          (min (- clearance inset) (* 0.55 clearance)))
+                          (min (- clearance inset) (* 0.48 clearance)))
           radius (reduce (fn [r box] (min r (- (box-distance center box) label-gap))) ring-radius boxes)]
       (when (> radius (* 0.45 clearance)) {:center center :radius radius}))))
 
@@ -87,11 +87,12 @@
         corner (vertices vertex)
         previous (vertices (mod (dec vertex) n))
         following (vertices (mod (inc vertex) n))
-        setback (min (* 1.9 inset)
-                     (* 0.5 (v/distance corner previous))
-                     (* 0.5 (v/distance corner following)))
-        a (v/translate corner (v/normalize (v/displacement corner previous) setback))
-        b (v/translate corner (v/normalize (v/displacement corner following) setback))]
+        ;; Trim each side independently so the longer side of an uneven
+        ;; corner blends into the next curve without a short straight shelf.
+        limit (* 2.4 inset)
+        setback (fn [adjacent] (min limit (* 0.5 (v/distance corner adjacent))))
+        a (v/translate corner (v/normalize (v/displacement corner previous) (setback previous)))
+        b (v/translate corner (v/normalize (v/displacement corner following) (setback following)))]
     [a (curves/interpolate a corner (/ 2 3)) (curves/interpolate b corner (/ 2 3)) b]))
 
 (defn rounded-outline [vertices inset]

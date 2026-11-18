@@ -408,7 +408,7 @@
             fusion-bonds (for [bond (vals (:bonds document)) :let [ends (:nodes bond)]
                                :when (and (every? seams ends) (not (outer-edges ends)))]
                            (mapv #(get-in document [:nodes % :pos]) (m/ends bond)))]
-        (when-let [paths (aromatic/contour points fusion-bonds (* 1.38 inset) (max (* 1.3 inset) (* 2 width)) gap boxes)]
+        (when-let [paths (aromatic/contour points fusion-bonds (* 1.38 inset) (* 2 width) gap boxes)]
           [:g (select-keys attrs [:data-delocalized])
            (map-indexed (fn [i path]
                           (with-meta [:path (assoc (dissoc attrs :data-delocalized) :d (curves/data path))] {:key i})) paths)]))
