@@ -187,6 +187,24 @@
                  (not-any? #(prop atom %) [0x403 0x404 0x42e 0x42f 0x432])
                  (some #(= id (wedged-atom (read-bond-data %))) (incident id)))))))
 
+(def stereo-tag-name (into [0 0] (text/utf8 "enhancedstereo")))
+
+(defn stereo-tag? [object]
+  (and (= 0x8011 (:tag object)) (= stereo-tag-name (prop object 0x8))))
+
+(defn stereo-label-data [object tree position fonts colors]
+  (let [tag (first (filter stereo-tag? (:children object)))
+        text (first (filter #(= 0x8006 (:tag %)) (:children tag)))
+        baseline (some-> (prop text 0x200) cdx/read-point)
+        run (first (text-runs text fonts colors))
+        hidden? (or (= 0 (number-prop object 0x445 (number-prop tree 0x445 1)))
+                    (= 0 (number-prop tag 0x11 1)) (= 0 (number-prop text 0x11 1)))]
+    (cond-> {}
+      (and position baseline) (assoc :stereo-label {:offset (v/displacement position baseline)
+                                                    :run (cond-> (select-keys run [:font :size :face :color])
+                                                           (not (pos? (:size run 0))) (dissoc :size))})
+      hidden? (assoc :stereo-label-hidden? true))))
+
 (defn id-list [object property]
   (mapv #(cdx/integer (vec %) false) (partition 4 (prop object property))))
 
@@ -338,7 +356,8 @@
                                          (get-in @result [:style :font-size])))]
                     (swap! result assoc-in [:nodes id]
                            (merge common {:pos p} (atom-chemistry object)
-                                  (when-let [group (stereo-groups (:id object))] {:stereo-group group})
+                                  (when-let [group (stereo-groups (:id object))]
+                                    (assoc (stereo-label-data object tree p fonts colors) :stereo-group group))
                                   (when-let [group (get-in groups [id :fragment])]
                                     {:abbreviation group
                                      :abbreviation-axis (v/translate p (v/normalize (:direction group) (:bond-length style)))})
@@ -397,12 +416,13 @@
                  :style :charge :isotope :radical :hydrogen-count])
 (def caption-keys [:text :runs :style :text-anchor])
 
-(defn export-resources [document tree]
+(defn export-resources [document tree annotations]
   (let [baseline (get-in document [:cdx-source :baseline])
         hidden (keep :abbreviation (vals (:nodes document)))
-        all-entities (concat (vals (:nodes document)) (vals (:bonds document)) (vals (:objects document))
+        all-entities (concat (vals annotations) (vals (:nodes document)) (vals (:bonds document)) (vals (:objects document))
                              (mapcat #(concat (vals (:nodes %)) (vals (:bonds %))) hidden))
-        entities (concat (for [[id node] (:nodes document)
+        entities (concat (vals annotations)
+                         (for [[id node] (:nodes document)
                                :when (or (nil? (get-in baseline [:nodes id]))
                                          (not= (select-keys node label-keys) (select-keys (get-in baseline [:nodes id]) label-keys)))] node)
                          (for [[id object] (:objects document) :when (= :text (:kind object))
@@ -434,6 +454,37 @@
              (assoc run :font-id (text/font-id (:fonts resources) (or (:font run) (:font style)))
                         :size (or (:size run) (:font-size style))
                         :color-id (color-id resources (or (:color run) (:color style))))) runs))))
+
+(defn patch-child [object matches? patch]
+  (update object :children
+          (fn [children]
+            (if-let [index (first (keep-indexed #(when (matches? %2) %1) children))]
+              (update children index patch)
+              (conj (vec children) (patch nil))))))
+
+(defn patch-stereo-tag [tag properties]
+  (patch-child (or tag {:tag 0x8011 :id 0 :properties {0x8 stereo-tag-name 0xd00 [0 0]}})
+               #(= 0x8006 (:tag %))
+               #(update (or % {:tag 0x8006 :id 0 :children []}) :properties merge properties)))
+
+(defn write-stereo-labels [tree document annotations resources]
+  (if-not (seq (m/stereo-groups document)) tree
+    (letfn [(visit [object]
+              (if (and (= 0x8004 (:tag object)) (get-in document [:nodes (:id object) :stereo-group]))
+                (let [{:keys [runs style pos]} (annotations (:id object))
+                      label (m/stereo-group-label (stereo/native-group object))
+                      shown? (boolean (and label pos))
+                      object (assoc-in object [:properties 0x445] [(if shown? 1 0)])]
+                  (if-not shown? object
+                    (let [runs (assoc-in runs [0 :text] label)
+                          box (typography/bounds style {} runs pos)
+                          properties {0x200 (cdx/point pos)
+                                      0x204 (vec (mapcat cdx/point box))
+                                      0x700 (styled-string document resources {:style style} runs)
+                                      0x707 [0 0]}]
+                      (patch-child object stereo-tag? #(patch-stereo-tag % properties)))))
+                (update object :children #(mapv visit %))))]
+      (visit tree))))
 
 (defn node-properties [resources node]
   (cond-> {0x200 (cdx/point (:pos node))
@@ -768,7 +819,9 @@
       (and changed-label? (nil? (:radical after))) (update :properties dissoc 0x422)
       (and changed-label? (not (contains? after :hydrogen-count))) (update :properties dissoc 0x42b)
       (and changed-label? (not= :show (:label-visibility after))) (update :properties dissoc 0x442 0x443)
-      (and (:stereo-group before) (nil? (:stereo-group after))) (update :properties dissoc 0x446 0x447)
+      (and (:stereo-group before) (nil? (:stereo-group after)))
+      (-> (update :properties dissoc 0x445 0x446 0x447)
+          (update :children #(filterv (complement stereo-tag?) %)))
       (and changed-label? (not (:hide-hydrogens? after))) (update :properties dissoc 0x444))))
 
 (defn page-path [tree]
@@ -949,7 +1002,8 @@
   [document]
   (let [document (imported-sources document)
         {:keys [tree baseline partial? aromatic-graphics]} (:cdx-source document)
-        resources (export-resources document (or tree (empty-tree document)))
+        annotations (drawing/stereo-label-layouts document)
+        resources (export-resources document (or tree (empty-tree document)) annotations)
         tree (:tree resources)
         baseline (or baseline m/blank)
         tree (patch-geometry-style tree (:style baseline) (:style document))
@@ -991,7 +1045,8 @@
     (-> (reactions/write-schemes tree document (:schemes baseline)
                                  #(layout/write-groups % (:groups baseline) (:groups document) present))
         (circular/write-circles document #(color-id resources %) aromatic-graphics)
-        (stereo/write-memberships document))))
+        (stereo/write-memberships document)
+        (write-stereo-labels document annotations resources))))
 
 (defn write [document]
   (let [{:keys [tree baseline]} (:cdx-source document)]

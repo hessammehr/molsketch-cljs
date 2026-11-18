@@ -5,6 +5,7 @@
             [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.groups :as groups]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.stereo-labels :as stereo-labels]
             [molsketch-cljs.typography :as typography]
             [molsketch-cljs.util :as v]))
 
@@ -489,8 +490,33 @@
                           (crossings/clipped-ink (bond-primitives shape) bands))]
             shape)])))
 
+(defn stereo-label-layouts [document]
+  (let [nodes (:nodes document)
+        visible (sort (keep (fn [[id node]]
+                              (when (and (not (:stereo-label-hidden? node))
+                                         (m/stereo-group-label (:stereo-group node))) id))
+                            nodes))]
+    (when (seq visible)
+      (let [boxes (vec (keep (fn [id] (let [{:keys [runs box]} (label-layout document id)] (when (seq runs) box)))
+                             (keys nodes)))
+            polygons (vec (for [id (keys (:bonds document))
+                                primitive (bond-primitives (bond document id))
+                                [_ points] (crossings/ink primitive false) :when (seq points)]
+                            {:points points :extent (stereo-labels/ink-box points)}))]
+        (second
+         (reduce (fn [[boxes labels] id]
+                   (let [node (nodes id)
+                         neighbours (map #(get-in nodes [% :pos]) (m/neighbours document id))
+                         s (update (style document node) :font-size * 0.75)
+                         cached (:stereo-label node)
+                         run (assoc (:run cached) :text (m/stereo-group-label (:stereo-group node)))
+                         label (stereo-labels/place (:pos node) neighbours (assoc cached :style s :run run) boxes polygons)]
+                     [(conj boxes (:box label)) (assoc labels id label)]))
+                 [boxes (sorted-map)] visible))))))
+
 (defn structure [document]
-  (let [aromatic (keep (fn [system]
+  (let [annotations (stereo-label-layouts document)
+        aromatic (keep (fn [system]
                          (when-let [shape (delocalized-shape document system)] [(:bonds system) shape]))
                        (mapcat :systems (m/current-aromatic document)))
         document (reduce #(assoc-in %1 [:bonds %2 ::draw-order] 1) document (mapcat first aromatic))
@@ -502,6 +528,9 @@
                   [[:bonds id] (with-meta shape {:key (str "aromatic" id)})])
                 (for [id (sort (keys (:nodes document))) :let [label (atom-label document id)] :when label]
                   [[:nodes id] (with-meta label {:key (str "n" id)})])
+                (for [[id {:keys [style runs pos]}] annotations]
+                  [[:nodes id] (with-meta (assoc-in (typography/text style {} runs pos) [1 :data-stereo-label] id)
+                                 {:key (str "stereo" id)})])
                 (for [id (sort (keys (:objects document))) :let [shape (object document id)] :when shape]
                   [[:objects id] (with-meta shape {:key (str "o" id)})]))]
     [:g {:shape-rendering "geometricPrecision"}
@@ -510,9 +539,11 @@
 (defn bounds
   ([document] (bounds document (keys (:nodes document)) (keys (:objects document))))
   ([document atom-ids object-ids]
-   (let [ps (concat (mapcat (fn [id] (if (seq (atom-runs document id))
+   (let [annotations (stereo-label-layouts document)
+         ps (concat (mapcat (fn [id] (if (seq (atom-runs document id))
                                       (:box (label-layout document id))
                                       [(get-in document [:nodes id :pos])])) atom-ids)
+                    (mapcat #(:box (annotations %)) (when annotations atom-ids))
                     (mapcat (fn [id]
                               (let [object (get-in document [:objects id])
                                     s (style document object)]

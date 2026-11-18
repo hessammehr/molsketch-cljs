@@ -3,18 +3,77 @@
             [clojure.string :as str]
             [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.chemistry :as chemistry]
+            [molsketch-cljs.crossings :as crossings]
+            [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-source :as source]
             [molsketch-cljs.formats.cdx-stereo :as stereo]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
+            [molsketch-cljs.formats.emf :as emf]
             [molsketch-cljs.formats.molfile :as molfile]
+            [molsketch-cljs.formats.svg :as svg]
+            [molsketch-cljs.formats.xml :as xml]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.stereo-labels :as labels]
             [molsketch-cljs.util :as v]
+            [molsketch-cljs.emf-test :refer [records record-text]]
             ["fs" :as fs]))
 
 (defn binary-reopen [document]
   (-> document chemdraw/write cdx/write cdx/read chemdraw/read))
+
+(deftest native-stereo-label-follows-its-atom-and-respects-visibility
+  (let [source (fs/readFileSync "test/fixtures/native/lactic-acid.cdxml" "utf8")
+        document (cdxml/read source)
+        label (get (drawing/stereo-label-layouts document) 3)
+        native-svg (xml/parse (fs/readFileSync "test/fixtures/native/lactic-acid.svg" "utf8"))
+        native-label (first (filter #(= "&1" (str/trim (.-textContent %))) (array-seq (.getElementsByTagName native-svg "text"))))
+        transform (fn [node] (mapv js/Number (re-seq #"-?\d+(?:\.\d+)?" (.getAttribute node "transform"))))
+        origin (subvec (transform (.item (.getElementsByTagName native-svg "path") 0)) 4)
+        native-pos (v/displacement origin (subvec (transform native-label) 4))
+        offset [12 8]
+        moved (m/transform-selection document #{} #(v/translate % offset))
+        rotated (m/transform-selection document #{} #(v/rotate-degrees % 90))
+        hidden (cdxml/read (str/replace source "ShowAtomEnhancedStereo=\"yes\"" "ShowAtomEnhancedStereo=\"no\""))
+        recoloured (m/style-items document #{[:nodes 3]} {:color "#21773F" :font-size 12})]
+    (is (< (v/distance [267.06 398.47] (:pos label)) 0.00001))
+    (is (< (v/distance native-pos (:pos label)) 0.001))
+    (is (= "&1" (get-in label [:runs 0 :text])))
+    (is (= 7.5 (get-in label [:runs 0 :size])))
+    (is (every? #(< % 0.015) (map v/distance (:box label) [[267.38 393.10] [274.72 398.59]])))
+    (is (= (m/stereo-groups document) (m/stereo-groups hidden)))
+    (is (empty? (drawing/stereo-label-layouts hidden)))
+    (is (nil? (get-in rotated [:nodes 3 :stereo-label :offset])))
+    (is (= "#21773F" (get-in (drawing/stereo-label-layouts recoloured) [3 :runs 0 :color])))
+    (is (= 9 (get-in (drawing/stereo-label-layouts recoloured) [3 :style :font-size])))
+    (doseq [restored [(binary-reopen moved) (cdxml/read (cdxml/write moved)) (svg/read (svg/write moved))]
+            :let [label-out (get (drawing/stereo-label-layouts restored) 3)]]
+      (is (< (v/distance (v/translate (:pos label) offset) (:pos label-out)) 0.0001))
+      (is (empty? (:objects restored)))
+      (is (= "&1" (get-in label-out [:runs 0 :text]))))))
+
+(deftest generated-stereo-labels-are-clear-and-export-as-vector-text
+  (let [test-records (molfile/sdf-records (fs/readFileSync "test/fixtures/transfer/enhanced-stereo.sdf" "utf8"))
+        document (chemistry/combine-records (mapv chemistry/display-mol test-records))
+        annotations (vals (drawing/stereo-label-layouts document))
+        boxes (vec (keep (fn [id] (let [{:keys [runs box]} (drawing/label-layout document id)] (when (seq runs) box)))
+                         (keys (:nodes document))))
+        polygons (for [[_ shape] (drawing/bond-artwork document)
+                       primitive (drawing/bond-primitives shape)
+                       [_ points] (crossings/ink primitive false)]
+                   {:points points :extent (labels/ink-box points)})
+        contents (fn [doc] (mapv #(get-in % [:runs 0 :text]) (vals (drawing/stereo-label-layouts doc))))
+        metafile (keep (fn [[tag record]] (when (= tag 84) (record-text record))) (records (emf/write document)))
+        expected {"abs" 1, "or1" 2, "&1" 2, "or2" 1}]
+    (is (= expected (frequencies (contents document))))
+    (is (every? (fn [annotation] (labels/clear? (:box annotation) 0.6
+                                               (concat boxes (map :box (remove #{annotation} annotations))) polygons))
+                annotations))
+    (is (= expected (select-keys (frequencies metafile) (keys expected))))
+    (doseq [restored [(binary-reopen document) (cdxml/read (cdxml/write document)) (svg/read (svg/write document))]]
+      (is (= expected (frequencies (contents restored))))
+      (is (= (m/stereo-groups document) (m/stereo-groups restored))))))
 
 (deftest mixed-v3000-groups-survive-both-chemdraw-codecs
   (async done
@@ -33,7 +92,7 @@
 
 (deftest native-lactic-acid-mixture-and-duplicate
   (async done
-    (let [text (fs/readFileSync "test/fixtures/native/enhanced-lactic-acid.cdxml" "utf8")
+    (let [text (fs/readFileSync "test/fixtures/native/lactic-acid.cdxml" "utf8")
           document (cdxml/read text)
           [twice _ ids] (m/append-document document document [120 0])
           edited (m/transform-selection twice #{[:nodes (ids [:nodes 3])]} #(v/translate % [2 1]))
@@ -47,7 +106,7 @@
           (.catch (fn [error] (is false (str error)) (done)))))))
 
 (deftest native-relative-group-numbers-are-scoped-to-the-connection-table
-  (let [text (fs/readFileSync "test/fixtures/native/enhanced-lactic-acid.cdxml" "utf8")
+  (let [text (fs/readFileSync "test/fixtures/native/lactic-acid.cdxml" "utf8")
         fragment (second (re-find #"(?s)(<fragment.*?</fragment>)" text))
         other (str/replace fragment #"(id|B|E)=\"(\d+)\"" (fn [[_ attr number]] (str attr "=\"" (+ 100 (js/Number number)) "\"")))
         merged (str/replace text "</page>" (str other "\n</page>"))
@@ -59,7 +118,7 @@
     (is (not-any? #(= :unsupported-chemistry (:kind %)) (:warnings restored)))))
 
 (deftest partially-understood-native-group-stays-opaque
-  (let [text (fs/readFileSync "test/fixtures/native/enhanced-lactic-acid.cdxml" "utf8")
+  (let [text (fs/readFileSync "test/fixtures/native/lactic-acid.cdxml" "utf8")
         conflicting (str/replace text "id=\"6\"" "id=\"6\" EnhancedStereoType=\"And\" EnhancedStereoGroupNum=\"1\"")
         document (cdxml/read conflicting)]
     (is (empty? (m/stereo-groups document)))

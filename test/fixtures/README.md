@@ -56,7 +56,7 @@ The enhanced-stereo sheet uses two RDKit-generated V3000 SDF records. The first 
 
 native/ contains independent ChemDraw 18 SVG exports of **synthetic test drawings**, created locally for this project, with their CDXML inputs. The label-direction and isotope/ammonium MOL sources are included. The lactic-acid case came from a generated MOL; the arrow cases were generated and manipulated in separate test documents. The typography input was exported by molsketch and translated inside the native page before capturing its native SVG. None contains artwork from the user's private Structures.cdx.
 
-The independent enhanced-stereo lactic-acid CDXML was saved in ChemDraw 18 from the previous MOL transfer control. Its atom-level mixture marker is checked against CXSMILES, copied with a separate group number, and preserved through an edit and both native codec reopens.
+ChemDraw 18 saved the native lactic-acid CDXML from the previous MOL transfer control. The mixture marker is compared with the corresponding native SVG and the saved text ink bounds. Tests check visibility, ownership, edits and CXSMILES, as well as copied and re-exported labels.
 
 The aromatic oval probe in transfer/ and its native re-save record ChemDraw 18.0’s bond-order rewrites. The re-save is preserved as evidence of the conversion behaviour.
 

@@ -99,6 +99,9 @@
                  groups))
              {} (:nodes document)))
 
+(defn stereo-group-label [[kind number]]
+  (case kind :absolute "abs" :or (str "or" number) :and (str "&" number) nil))
+
 (defn correlated-stereo-groups [document]
   (keep (fn [[[kind] ids]] (when (#{:and :or} kind) ids)) (stereo-groups document)))
 
@@ -212,7 +215,11 @@
 (defn restyle [entity properties]
   (let [run-properties (cond-> (select-keys properties [:font :color])
                          (:font-size properties) (assoc :size (:font-size properties)))
-        result (update entity :style merge properties)]
+        result (cond-> (update entity :style merge properties)
+                 (:stereo-label entity)
+                 (update-in [:stereo-label :run]
+                            (fn [run] (cond-> (merge run (select-keys properties [:font :color]))
+                                        (:font-size properties) (dissoc :size)))))]
     (reduce (fn [entity key]
               (if (seq (get entity key)) (update entity key #(mapv (fn [run] (merge run run-properties)) %)) entity))
             (if (some properties [:font :font-size]) (dissoc result :label-pos :label-box) result)
@@ -300,6 +307,7 @@
         (:label-box node) (update :label-box (fn [[a b]] [(f a) (f b)])))
       ;; Labels stay upright. Recompute their bounds after rotation or scaling.
       (cond-> (dissoc node :label-pos :label-box)
+        (:stereo-label node) (update :stereo-label dissoc :offset)
         (:abbreviation node) (assoc :replace-source-atom? true)))))
 
 (defn plus-mark [document position]
