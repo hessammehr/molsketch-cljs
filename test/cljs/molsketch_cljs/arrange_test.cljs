@@ -1,6 +1,7 @@
 (ns molsketch-cljs.arrange-test
   (:require [cljs.test :refer-macros [deftest is async]]
             [molsketch-cljs.arrows :as arrows]
+            [molsketch-cljs.curves :as curves]
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.selection :as selection]
             [molsketch-cljs.editor :as editor]
@@ -38,6 +39,15 @@
                  [121 -14] [121 10] [102 23] [81 32] [54 35] [28 33] [9 24] [-11 10]]]
     (is (= #{[:objects 2]} (selection/lasso document wrapped)))
     (is (= #{[:nodes 1]} (selection/lasso document [[-5 -4] [106 -4] [106 28] [-5 28]])))))
+
+(deftest lasso-detects-a-cut-between-sampled-arrow-points
+  (let [arrow {:kind :arrow :from [0 0] :to [96 0] :head :none}
+        document (assoc-in m/blank [:objects 1] arrow)
+        notch [[-5 -5] [100 -5] [100 5] [10.6 5] [10.6 -1] [10.4 -1] [10.4 5] [-5 5]]
+        paths (arrows/painted-paths arrow (drawing/style document arrow))]
+    (is (every? #(selection/inside-polygon? notch %) (mapcat curves/samples paths)))
+    (is (empty? (selection/lasso document notch)))
+    (is (= #{[:objects 1]} (selection/lasso document [[-5 -5] [100 -5] [100 5] [-5 5]])))))
 
 (deftest lasso-and-modifier-selections-have-no-document-history
   (let [initial (assoc (editor/create area-document) :tool :lasso :selection #{[:nodes 4]})

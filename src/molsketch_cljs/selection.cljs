@@ -11,13 +11,33 @@
 (defn- polygon-edges [polygon]
   (mapv vector polygon (concat (rest polygon) [(first polygon)])))
 
-(defn- inside-edges? [edges point]
+(defn- points-box [points]
+  (let [xs (map first points) ys (map second points)]
+    [(apply min xs) (apply min ys) (apply max xs) (apply max ys)]))
+
+(defn- segment-box [[[ax ay] [bx by]] padding]
+  [(- (min ax bx) padding) (- (min ay by) padding)
+   (+ (max ax bx) padding) (+ (max ay by) padding)])
+
+(defn- boxes-intersect? [[left top right bottom] [l t r b]]
+  (and (<= left r) (<= l right) (<= top b) (<= t bottom)))
+
+(def ^:private boundary-slop 1e-8)
+
+(defn- bound-segments [edges padding]
+  (mapv (fn [edge] [edge (segment-box edge padding)]) edges))
+
+(defn- inside-edges? [edges prepared point]
   (or (v/inside-polygon? edges point)
-      (some (fn [[a b]] (< (if (= a b) (v/distance a point) (v/distance-line-section a b point)) 1e-8)) edges)))
+      (some (fn [[[a b] box]]
+              (and (inside-box? box point)
+                   (< (if (= a b) (v/distance a point) (v/distance-line-section a b point)) boundary-slop)))
+            prepared)))
 
 (defn inside-polygon? [polygon point]
   (when (>= (count polygon) 3)
-    (inside-edges? (polygon-edges polygon) point)))
+    (let [edges (polygon-edges polygon)]
+      (inside-edges? edges (bound-segments edges boundary-slop) point))))
 
 (defonce ^:private bond-hit-cache (js/WeakMap.))
 
@@ -74,29 +94,42 @@
 
 (defonce ^:private arrow-path-cache (js/WeakMap.))
 
+(defn- sampled-path [path]
+  (let [points (curves/samples path)]
+    (when (seq points)
+      {:points points :box (points-box points)
+       :segments (bound-segments (partition 2 1 points) 0)})))
+
 (defn- arrow-paths [document]
   ;; One immutable drawing is reused throughout the freehand gesture.
   (or (.get arrow-path-cache document)
       (let [paths (into {} (for [[id object] (:objects document) :when (= :arrow (:kind object))]
-                             [id (mapv curves/samples (arrows/painted-paths object (drawing/style document object)))]))]
+                             [id (into [] (keep sampled-path) (arrows/painted-paths object (drawing/style document object)))]))]
         (.set arrow-path-cache document paths)
         paths)))
+
+(defn- path-inside? [inside? boundary {:keys [points box segments]}]
+  (and (inside? (first points))
+       (let [nearby (filterv #(boxes-intersect? box (second %)) boundary)]
+         ;; If no lasso edge intersects the box, every point in it is on the same side of the lasso.
+         (or (empty? nearby)
+             (and (every? inside? (rest points))
+                  ;; A concave cut can pass between sampled curve points.
+                  (not-any? (fn [[segment box]]
+                              (some (fn [[edge bounds]]
+                                      (and (boxes-intersect? box bounds)
+                                           (crossings/crossing-point [segment edge]))) nearby))
+                            segments))))))
 
 (defn lasso [document polygon]
   (if (< (count polygon) 3) #{}
     (let [edges (polygon-edges polygon)
-          xs (map first polygon) ys (map second polygon)
-          bounds [(apply min xs) (apply min ys) (apply max xs) (apply max ys)]
-          inside? #(and (inside-box? bounds %) (inside-edges? edges %))
-          paths (arrow-paths document)
-          path-inside? (fn [points]
-                         (and (every? inside? points)
-                              ;; A concave cut can pass between sampled curve points.
-                              (not-any? (fn [segment]
-                                          (some #(crossings/crossing-point [segment %]) edges))
-                                        (partition 2 1 points))))]
+          prepared (bound-segments edges boundary-slop)
+          bounds (points-box polygon)
+          inside? #(and (inside-box? bounds %) (inside-edges? edges prepared %))
+          paths (arrow-paths document)]
       (enclosed-items document inside?
                       (fn [id object]
                         (if (= :arrow (:kind object))
-                          (and (seq (paths id)) (every? path-inside? (paths id)))
+                          (and (seq (paths id)) (every? #(path-inside? inside? prepared %) (paths id)))
                           (every? inside? (box-corners (object-box document id)))))))))
