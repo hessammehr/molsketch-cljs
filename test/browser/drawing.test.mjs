@@ -1144,6 +1144,60 @@ test("draw a Boc-protected chiral bromopyrrolidine with a labelled nitrogen", as
   await canvas.locator("text").filter({ hasText: "15N" }).waitFor();
 });
 
+test("draw and edit a curved equilibrium arrow with two editable shafts", async t => {
+  const { page, canvas, tools, tool, click, drag } = await drawing(t);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const lengths = () => shafts.evaluateAll(paths => paths.map(path => path.getTotalLength()));
+  const inspector = page.getByRole("dialog", { name: "Edit arrow", exact: true });
+  await tool("Curved arrow");
+  await page.getByLabel("Arrow style", { exact: true }).selectOption("equilibrium");
+  await page.getByRole("slider", { name: "New arrow bend" }).fill("-28");
+  await drag([320, 275], [522, 275]);
+  await shafts.nth(1).waitFor();
+  await tool("Select");
+  const mid = await shafts.first().evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.click(...mid);
+  await canvas.press("Enter");
+  await inspector.waitFor();
+  const original = await lengths();
+  await inspector.getByLabel("Forward to reverse ratio").fill("0.5");
+  await inspector.getByLabel("Shaft gap (pt)").fill("3.6283");
+  await inspector.getByRole("button", { name: "Apply", exact: true }).click();
+  await inspector.waitFor({ state: "detached" });
+  const edited = await lengths();
+  near(edited[0] / edited[1], 0.5, 0.06);
+  await canvas.press("Control+z");
+  await page.waitForFunction(before => {
+    const p = document.querySelector('svg.canvas path[fill="none"][stroke-width]');
+    return Math.abs(p.getTotalLength() - before) < 1e-4;
+  }, original[0]);
+  await canvas.press("Control+Shift+z");
+  await click(746, 390);
+  await screenshot(page, "curved-equilibrium.png");
+
+  for (const format of ["cdxml", "cdx"]) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, `curved-equilibrium.${format}`));
+    const buffer = await readFile(await download.path());
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await shafts.first().waitFor({ state: "detached" });
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles({ name: `curved-equilibrium.${format}`, mimeType: "application/octet-stream", buffer });
+    await shafts.nth(1).waitFor();
+    (await lengths()).forEach((length, i) => near(length, edited[i], 0.35));
+  }
+});
+
 test("draw, link and reopen a two-step route with a fused ring and a mechanism arrow", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Benzene");

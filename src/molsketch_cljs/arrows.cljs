@@ -285,6 +285,30 @@
   (-> object (dissoc :arc :control :control2)
       (assoc :from (ffirst path) :to (peek (peek path)) :beziers path :head shape :tail :none)))
 
+(defn circular-equilibrium [{:keys [from to arc] :as object} style spacing ratio]
+  (when-let [{:keys [start sweep position]} (when arc (curves/ellipse-frame from arc))]
+    (let [{:keys [center major minor angle]} arc
+          u (v/displacement center major) w (v/displacement center minor)
+          radius (v/len u)]
+      (when (and (< spacing (* 2 radius)) (> (abs sweep) 1e-8)
+                 (< (abs (- radius (v/len w))) (* radius 1e-6))
+                 (< (abs (v/inner-product u w)) (* radius radius 1e-6)))
+        (let [half-gap (* (/ spacing 2) (- (js/Math.sign angle)))
+              middle (+ start (/ sweep 2))
+              arm (fn [offset fraction shape reverse?]
+                    (let [scale (+ 1 (/ offset radius))
+                          resize #(v/translate center (v/scale (v/displacement center %) scale))
+                          half-sweep (* (/ sweep 2) fraction)
+                          [a b] (if (= 1 fraction) [from to]
+                                    [(position (- middle half-sweep)) (position (+ middle half-sweep))])]
+                      (arc-layout (assoc object :from (resize (if reverse? b a)) :to (resize (if reverse? a b))
+                                         :arc (assoc arc :major (resize major) :minor (resize minor)
+                                                          :angle (* angle fraction (if reverse? -1 1)))
+                                         :head shape :tail :none) style)))]
+          ;; Shorten around the middle of the bend before fitting the heads.
+          [(arm half-gap (min 1 ratio) (head-shape object) false)
+           (arm (- half-gap) (min 1 (/ 1 ratio)) (tail-shape object) true)])))))
+
 (defn curved-equilibrium [object style spacing ratio]
   (let [centerline (path object)
         paths [(curves/offset-path centerline (/ spacing -2))
@@ -323,7 +347,8 @@
   (let [spacing (shaft-spacing object style)
         ratio (max 0.01 (:equilibrium-ratio object 1))
         [a b] (if (or (:arc object) (:control object) (seq (:beziers object)))
-                (curved-equilibrium object style spacing ratio)
+                (or (circular-equilibrium object style spacing ratio)
+                    (curved-equilibrium object style spacing ratio))
                 (straight-equilibrium object style spacing ratio))]
     {:shafts (into (:shafts a) (:shafts b)) :heads (into (:heads a) (:heads b))}))
 

@@ -48,9 +48,7 @@
   (let [from [0 0] to [100 0] bend [50 -27]
         arc (arrows/arc-through from bend to)
         object {:kind :arrow :arrow-type :equilibrium :from from :to to :arc arc :shaft-spacing 4}
-        centerline (arrows/path object)
-        outer (curves/offset-path centerline 2)
-        inner (curves/offset-path centerline -2)
+        radius (v/distance (:center arc) from)
         forward (arrows/layout (assoc object :equilibrium-ratio 3) m/default-style)
         reverse (arrows/layout (assoc object :equilibrium-ratio (/ 1 3)) m/default-style)
         lengths (fn [layout] (mapv #(curves/length (:path %)) (:shafts layout)))
@@ -58,11 +56,13 @@
         [c d] (lengths reverse)]
     (is (= 2 (count (:heads forward)) (count (:heads reverse))))
     (is (> (count (get-in forward [:shafts 0 :path])) 1))
-    (is (every? #(< (abs (- % 4)) 0.01)
-                (map #(v/distance (curves/point outer %) (curves/point inner %)) [0 0.12 0.37 0.5 0.75 1])))
+    (doseq [layout [forward reverse]
+            [shaft offset] (map vector (:shafts layout) [2 -2])
+            point (map first (:path shaft))]
+      (is (< (abs (- (+ radius offset) (v/distance (:center arc) point))) 0.001)))
     (is (< b (* 0.35 a)))
     (is (< c (* 0.35 d)))
-    (is (< (second (curves/point (get-in forward [:shafts 0 :path]) 0.5)) -20))))
+    (is (< (apply min (map second (curves/bounds-points (get-in forward [:shafts 0 :path])))) -28))))
 
 (deftest editing-an-equilibrium-pair-preserves-the-arc-and-undoes-once
   (let [object {:kind :arrow :arrow-type :equilibrium :from [10 80] :to [90 80]}
@@ -318,6 +318,36 @@
                 (mapv #(v/scale (vec %) 0.05)
                       (partition 2 (map js/Number (re-seq #"-?\d+(?:\.\d+)?" data)))))))
           (array-seq paths))))
+
+(deftest circular-equilibrium-shafts-and-heads-on-native-controls
+  (let [filename "test/fixtures/native/curved-equilibrium"
+        document (cdxml/read (fs/readFileSync (str filename ".cdxml") "utf8"))
+        native (partition 3 (native-cubic-paths (str filename ".svg")))
+        actual (for [[id object] (sort-by key (:objects document))
+                     :let [{:keys [shafts heads]} (arrows/layout object (drawing/style document object))
+                           ratio (:equilibrium-ratio object)]
+                     [index [shaft head]] (map-indexed vector (map vector shafts heads))]
+                 {:id id :shaft (:path shaft) :head (:contour head)
+                  :short? (< (if (zero? index) ratio (/ 1 ratio)) 1)})]
+    (is (= 24 (count native) (count actual)))
+    (doseq [[{:keys [id shaft head short?]} [native-shaft native-head]] (map vector actual native)]
+      (is (< (path-difference shaft native-shaft) (if short? 1.10 0.16)) (str "Native shaft " id))
+      (is (< (path-difference head native-head) (if short? 1.36 0.40)) (str "Native head " id)))))
+
+(deftest browser-drawn-equilibrium-arrow-survives-native-resave
+  (let [source (cdxml/read (fs/readFileSync "test/fixtures/transfer/drawn-curved-equilibrium.cdxml" "utf8"))
+        native (cdxml/read (fs/readFileSync "test/fixtures/native/drawn-curved-equilibrium.cdxml" "utf8"))
+        first-arrow #(first (vals (:objects %)))
+        before (first-arrow source)
+        after (first-arrow native)
+        format-fields [:arrow-type :head :tail :equilibrium-ratio]
+        points (fn [{:keys [from to] {:keys [center major minor]} :arc}] [from to center major minor])]
+    (is (= {:arrow-type :equilibrium :head :half-left :tail :half-left :equilibrium-ratio 0.5}
+           (select-keys before format-fields) (select-keys after format-fields)))
+    (is (= -117 (get-in before [:arc :angle]) (get-in after [:arc :angle])))
+    ;; ChemDraw retains the 400% setting and rounds the line width to 0.91 pt.
+    (is (< (abs (- (:shaft-spacing before) (:shaft-spacing after))) 0.012))
+    (is (every? #(< % 0.01) (map v/distance (points before) (points after))))))
 
 (deftest independently-rendered-native-bezier-heads
   (doseq [[fixture controls tolerance]

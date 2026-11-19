@@ -121,7 +121,8 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [x] Preserve the native outer Bézier handles and match the solid full and left-half head controls. Verify undoable handle edits and CDX/CDXML readback.
 - [x] Draw Bézier arrows directly with the curve tool and choose the same solid-head profile in command plans. Compare authored full and left-half styles with the independent native controls and retain both editable handles on reopen.
 - [x] Drag circular shafts directly with Curve and reverse a selected arrow along its existing path. Verify preserved curves, reversed atom pairs for single-arrow steps, one-step Undo, and the edited mechanism arrow on reopening a two-step standalone drawing.
-- [ ] Verify curved equilibrium shaft artwork and remaining Bézier head styles in ChemDraw.
+- [x] Draw and edit a circular equilibrium arrow from a blank standalone canvas. Change its shaft gap and ratio with the inspector, undo and redo, and reopen CDX and CDXML. ChemDraw re-saves the actual browser CDXML with its angle, gap, ratio and half-head settings. Compare both shaft directions with twelve independent native vector controls.
+- [ ] Resolve the remaining native radius and head differences on shortened circular equilibrium shafts. Verify elliptical and Bézier equilibrium arrows and the remaining Bézier head styles in ChemDraw.
 
 ## Formats and fidelity
 
