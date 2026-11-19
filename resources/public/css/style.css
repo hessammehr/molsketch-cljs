@@ -69,6 +69,7 @@
 :where(.molsketch-editor) .tool-controls .toolbox-choice { display: flex; align-items: center; gap: 5px; padding: 0; }
 :where(.molsketch-editor) .tool-controls .toolbox-choice select { width: auto; }
 :where(.molsketch-editor) .tool-controls button { padding: 4px 7px; font-size: 13px; }
+:where(.molsketch-editor) .tool-controls button kbd { margin-left: 5px; font-size: 10px; opacity: .72; }
 :where(.molsketch-editor) .tool-controls .fill-swatch { width: 26px; height: 26px; padding: 0; background: var(--swatch); }
 :where(.molsketch-editor) .fill-swatch[aria-pressed=true] { outline: 2px solid #345e5c; outline-offset: 1px; }
 :where(.molsketch-editor) .fill-swatch:focus-visible { outline: 2px solid #367d80; outline-offset: 3px; }

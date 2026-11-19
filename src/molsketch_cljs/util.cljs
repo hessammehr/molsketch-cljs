@@ -30,6 +30,24 @@
   (let [[x2 y2] (normalize [x2 y2] 1.0)]
     (scale [x2 y2] (inner-product [x1 y1] [x2 y2]))))
 
+(defn segment-box [[[ax ay] [bx by]] padding]
+  [(- (min ax bx) padding) (- (min ay by) padding)
+   (+ (max ax bx) padding) (+ (max ay by) padding)])
+
+(defn boxes-intersect? [[left top right bottom] [l t r b]]
+  (and (<= left r) (<= l right) (<= top b) (<= t bottom)))
+
+(defn segment-intersects-box? [[ax ay] [bx by] [left top right bottom]]
+  (let [interval (fn [start end lower upper]
+                   (if (= start end)
+                     (when (<= lower start upper) [0 1])
+                     (let [a (/ (- lower start) (- end start))
+                           b (/ (- upper start) (- end start))]
+                       [(min a b) (max a b)])))]
+    (when-let [[x0 x1] (interval ax bx left right)]
+      (when-let [[y0 y1] (interval ay by top bottom)]
+        (<= (max 0 x0 y0) (min 1 x1 y1))))))
+
 ;; Clip line section by radius clip1 on one side
 ;; and clip2 on the other.
 (defn clip-line [[x1 y1] [x2 y2] clip1 clip2]

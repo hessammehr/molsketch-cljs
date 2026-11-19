@@ -1823,6 +1823,121 @@ test("draw, link and reopen a two-step route with a fused ring and a mechanism a
   await products.waitFor();
 });
 
+test("start and branch a linked route without overlapping the existing product", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const extension = page.getByRole("region", { name: "Extend reaction" });
+  const newArt = canvas.locator("[data-reaction-placement]");
+  const previewGeometry = () => newArt.locator("[data-bond] line").evaluateAll(lines =>
+    lines.map(line => ["x1", "y1", "x2", "y2"].map(key => line[key].baseVal.value)));
+  const previewEnds = () => newArt.locator('path[fill="none"][stroke-width]').getAttribute("d");
+  const rightmost = lines => lines.flatMap(([x1, y1, x2, y2]) => [[x1, y1], [x2, y2]])
+    .reduce((right, p) => p[0] > right[0] ? p : right);
+  const screenPoint = p => canvas.locator("[data-canvas-layer]").evaluate((layer, [x, y]) => {
+    const point = new DOMPoint(x, y).matrixTransform(layer.getScreenCTM());
+    return [point.x, point.y];
+  }, p);
+  const pickRoot = async () => page.mouse.dblclick(...await point([274, 380]));
+  const beginWithPointer = async () => {
+    await page.getByRole("button", { name: "Extend reaction…", exact: true }).click();
+    await extension.waitFor();
+    await newArt.locator("[data-bond]").nth(5).waitFor();
+  };
+  const addSubstituent = async geometry => {
+    await tool("Bond");
+    await page.mouse.click(...await screenPoint(rightmost(geometry)));
+    await tool("Select");
+  };
+
+  await tool("Benzene");
+  await click(310, 380);
+  await countBonds(6);
+  const rootBonds = await lineGeometry(canvas);
+  await tool("Select");
+  await pickRoot();
+  await canvas.press("Alt+r");
+  await extension.waitFor();
+  await newArt.locator("[data-bond]").nth(5).waitFor();
+  const first = await previewGeometry();
+  const primaryEnd = rightmost(first);
+  assert.ok((await screenPoint(primaryEnd))[0] > (await point([310, 380]))[0] + 150);
+  await canvas.press("Enter");
+  await extension.waitFor({ state: "detached" });
+  await countBonds(12);
+  await addSubstituent(first);
+  await countBonds(13);
+  await page.mouse.move(...await screenPoint(rightmost(await lineGeometry(canvas))));
+  await canvas.press("o");
+  await canvas.locator("text").filter({ hasText: "O" }).waitFor();
+
+  await pickRoot();
+  await beginWithPointer();
+  const branch = await previewGeometry();
+  const shaft = await previewEnds();
+  const ys = lines => lines.flatMap(([, y1, , y2]) => [y1, y2]);
+  assert.ok(Math.max(...ys(branch)) + 4 < Math.min(...ys(first)));
+  await page.setViewportSize({ width: 1340, height: 850 });
+  await page.waitForFunction(() => document.querySelector("svg.canvas").getBoundingClientRect().width >= 1340);
+  assert.deepEqual(await previewGeometry(), branch);
+  assert.equal(await previewEnds(), shaft);
+  await screenshot(page, "branch-preview.png");
+  await canvas.press("Escape");
+  await extension.waitFor({ state: "detached" });
+  await countBonds(13);
+
+  await beginWithPointer();
+  assert.deepEqual(await previewGeometry(), branch);
+  await extension.getByRole("button", { name: "Place step", exact: true }).click();
+  await countBonds(19);
+  await canvas.press("Control+z");
+  await countBonds(13);
+  await canvas.press("Control+Shift+z");
+  await countBonds(19);
+  await addSubstituent(branch);
+  await countBonds(20);
+  assert.deepEqual((await lineGeometry(canvas)).slice(0, rootBonds.length), rootBonds);
+  await click(1000, 600);
+  await screenshot(page, "branched-extension.png");
+
+  const files = [];
+  for (const format of ["cdxml", "cdx"]) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const name = `branched-extension.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    files.push({ name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) });
+  }
+  const xml = new DOMParser().parseFromString(files[0].buffer.toString("utf8"), "application/xml");
+  const steps = Array.from(xml.getElementsByTagName("step"));
+  assert.equal(steps.length, 2);
+  assert.equal(steps[0].getAttribute("ReactionStepReactants"), steps[1].getAttribute("ReactionStepReactants"));
+  assert.notEqual(steps[0].getAttribute("ReactionStepProducts"), steps[1].getAttribute("ReactionStepProducts"));
+  for (const step of steps) assert.equal(step.getAttribute("ReactionStepAtomMap").trim().split(/\s+/).length, 12);
+
+  for (const file of files) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await countBonds(20);
+    const shaft = await canvas.locator('path[fill="none"][stroke-width]').first().evaluate(path => {
+      const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+      return [p.x, p.y];
+    });
+    await page.mouse.click(...shaft);
+    await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+    const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+    await scheme.waitFor();
+    assert.equal(await scheme.getByLabel("Reaction step", { exact: true }).locator("option").count(), 2);
+    await scheme.getByRole("button", { name: "Cancel", exact: true }).click();
+  }
+});
+
 test("draw and export a reductive amination with a co-reactant", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Benzene");

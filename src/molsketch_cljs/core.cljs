@@ -10,6 +10,7 @@
             [molsketch-cljs.item-menu :as item-menu]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reaction-edit :as reaction-edit]
+            [molsketch-cljs.reaction-extension :as extension]
             [molsketch-cljs.reaction-panel :as reaction-panel]
             [molsketch-cljs.reaction-smiles :as reaction-smiles]
             [molsketch-cljs.editor :as editor]
@@ -1361,12 +1362,19 @@
       [:div.tool-controls
        [toolbar-button session "Choose join site…" nil false #(assoc-in % [:template :site-picker?] true)]])
     (:select :lasso)
-    (when (and (not-any? state [:gesture :arrow-edit :atom-edit :bond-edit :text-edit])
-               (seq (reaction-edit/selected-arrows (editor/document state) (:selection state))))
-      [:div.tool-controls
-       (when (editor/reversible-arrow state)
-         [toolbar-button session "Reverse arrow" nil false editor/reverse-arrow])
-       [:button {:type "button" :title "R" :on-click #(begin-reaction! session true)} "Reaction steps…"]])
+    (when-not (some state [:gesture :arrow-edit :atom-edit :bond-edit :text-edit])
+      (let [document (editor/document state)
+            selection (:selection state)
+            arrow? (seq (reaction-edit/selected-arrows document selection))
+            extend? (extension/linked-selection? document selection)]
+        (when (or arrow? extend?)
+          [:div.tool-controls
+           (when (and arrow? (editor/reversible-arrow state))
+             [toolbar-button session "Reverse arrow" nil false editor/reverse-arrow])
+           (when arrow?
+             [:button {:type "button" :title "R" :on-click #(begin-reaction! session true)} "Reaction steps…"])
+           (when extend?
+             [toolbar-button session "Extend reaction…" "Alt+R" false editor/begin-extension])])))
     :ring
     [:div.tool-controls {:role "group" :aria-label "Ring drawing options"}
      [menu-choice "On an atom" (name (:ring-atom-mode state :auto))
@@ -1517,7 +1525,8 @@
        [:section.reaction-panel {:aria-label "Extend reaction"}
         [:div.reaction-actions
          [:button {:type "button" :on-click #(finish-extension! session false)} "Cancel"]
-         [:button {:type "button" :on-click #(finish-extension! session true) :title "Enter"} "Place step"]]]
+         [:button {:type "button" :on-click #(finish-extension! session true) :title "Enter"
+                   :disabled (nil? (get-in state [:reaction-extension :preview]))} "Place step"]]]
        :else [toolbox session state document (or inspector? alignment)])
      [:div.canvas-wrap
       [:svg.canvas {:ref attach-canvas :role "application" :aria-label (or label "Chemical structure editor")
@@ -1560,8 +1569,9 @@
             alignment (when aligned [alignment-overlay aligned zoom])
             (:reaction-edit state) [reaction-panel/overlay document (:reaction-edit state) zoom]
             (:reaction-extension state)
-            [:g {:opacity 0.55 :pointer-events "none" :data-reaction-placement true}
-             (drawing/structure (get-in state [:reaction-extension :preview :artwork]))]
+            (when-let [artwork (get-in state [:reaction-extension :preview :artwork])]
+              [:g {:opacity 0.55 :pointer-events "none" :data-reaction-placement true}
+               (drawing/structure artwork)])
             (:bond-edit state) [bond-end-labels document (get-in state [:bond-edit :id]) zoom]
             :else [overlay document (cond-> state (:target preview) (assoc :hover (:target preview)))])])]
       (when (:atom-edit state) [atom-editor session])
@@ -1603,6 +1613,8 @@
          (or (:error alignment)
              (when alignment (if aligned "Click or press Enter to align · Esc cancels"
                                  "Point at stationary artwork to preview alignment"))
+             (when (and (:reaction-extension state) (nil? (get-in state [:reaction-extension :preview])))
+               "Move the pointer to choose a position for the product · Esc cancels")
              (editor/join-status state) (editor/transform-status state)
              (get-in state [:gesture :drag-hint])
              (when (get-in state [:gesture :connect-to]) "Release to connect to this atom")

@@ -15,17 +15,10 @@
   (let [xs (map first points) ys (map second points)]
     [(apply min xs) (apply min ys) (apply max xs) (apply max ys)]))
 
-(defn- segment-box [[[ax ay] [bx by]] padding]
-  [(- (min ax bx) padding) (- (min ay by) padding)
-   (+ (max ax bx) padding) (+ (max ay by) padding)])
-
-(defn- boxes-intersect? [[left top right bottom] [l t r b]]
-  (and (<= left r) (<= l right) (<= top b) (<= t bottom)))
-
 (def ^:private boundary-slop 1e-8)
 
 (defn- bound-segments [edges padding]
-  (mapv (fn [edge] [edge (segment-box edge padding)]) edges))
+  (mapv (fn [edge] [edge (v/segment-box edge padding)]) edges))
 
 (defn- inside-edges? [edges prepared point]
   (or (v/inside-polygon? edges point)
@@ -110,14 +103,14 @@
 
 (defn- path-inside? [inside? boundary {:keys [points box segments]}]
   (and (inside? (first points))
-       (let [nearby (filterv #(boxes-intersect? box (second %)) boundary)]
+       (let [nearby (filterv #(v/boxes-intersect? box (second %)) boundary)]
          ;; If no lasso edge intersects the box, every point in it is on the same side of the lasso.
          (or (empty? nearby)
              (and (every? inside? (rest points))
                   ;; A concave cut can pass between sampled curve points.
                   (not-any? (fn [[segment box]]
                               (some (fn [[edge bounds]]
-                                      (and (boxes-intersect? box bounds)
+                                      (and (v/boxes-intersect? box bounds)
                                            (crossings/crossing-point [segment edge]))) nearby))
                             segments))))))
 

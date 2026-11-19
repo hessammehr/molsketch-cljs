@@ -165,15 +165,18 @@
         (-> state (dissoc :reaction-edit :template :template-point)
             (assoc :reaction-extension plan :tool :select :hover nil
                    :message "Click or press Enter to place the product · Shift snaps the arrow · Esc cancels")
-            (preview-extension (:center plan) {})))
+            (preview-extension nil {})))
       (catch :default error (assoc state :message (.-message error))))))
 
 (defn place-extension [state]
   (let [{:keys [base preview] :as plan} (:reaction-extension state)]
-    (if (and preview (= base (get-in state [:history :present])))
+    (cond
+      (not= base (get-in state [:history :present]))
+      (assoc (cancel state) :message "The drawing changed. Start the reaction step again.")
+      preview
       (let [{:keys [document selection]} (extension/place plan preview)]
         (-> state (commit document) (assoc :selection selection :hover nil :message "Reaction step placed")))
-      (assoc (cancel state) :message "The drawing changed. Start the reaction step again."))))
+      :else state)))
 
 (defn finish-reaction [state apply?]
   (let [{:keys [base scheme steps layout-preview layout-error return-tool] :as draft} (:reaction-edit state)]
@@ -1114,9 +1117,11 @@
       (not (import-placement? state)) (dissoc :template-point :template-preview))))
 
 (defn repoint [state]
-  (if-let [point (pointer-position state)]
-    (pointer-move state point (:pointer-modifiers state))
-    (-> state pointer-leave (dissoc :cursor :last-insert))))
+  (if (and (:reaction-extension state) (nil? (get-in state [:reaction-extension :point])))
+    state
+    (if-let [point (pointer-position state)]
+      (pointer-move state point (:pointer-modifiers state))
+      (-> state pointer-leave (dissoc :cursor :last-insert)))))
 
 (defn change-view [state view size]
   (let [state (assoc state :view view :size size)]

@@ -11,38 +11,60 @@
    :above 0xc05 :below 0xc06 :atom-map 0xc00 :manual-map 0xc07 :auto-map 0xc08})
 
 (def separator-tag-prefix "/molsketch/reaction-separator/")
-(def separator-tag-bytes (text/utf8 separator-tag-prefix))
+(def step-order-tag-prefix "/molsketch/reaction-step-order/")
+(def tag-prefix-bytes (into {} (map #(vector % (text/utf8 %))) [separator-tag-prefix step-order-tag-prefix]))
 
-(defn separator-tag-name? [name]
-  (str/starts-with? name separator-tag-prefix))
+(defn tag-name? [name]
+  (some #(str/starts-with? name %) (keys tag-prefix-bytes)))
 
-(defn separator-tag-bytes? [data]
-  (= separator-tag-bytes (vec (take (count separator-tag-bytes) data))))
+(defn- prefix-matches? [data prefix]
+  (= prefix (vec (take (count prefix) data))))
+
+(defn tag-bytes? [data]
+  (some #(prefix-matches? data %) (vals tag-prefix-bytes)))
+
+(defn- tag-suffix [object prefix]
+  (when (= 0x8011 (:tag object))
+    (let [data (get-in object [:properties 0x8])
+          prefix (tag-prefix-bytes prefix)]
+      (when (prefix-matches? data prefix)
+        (apply str (map char (drop (count prefix) data)))))))
 
 (defn- separator-tag [object]
-  (when (= 0x8011 (:tag object))
-    (let [data (get-in object [:properties 0x8])]
-      (when (separator-tag-bytes? data)
-        (when-let [[_ step position] (re-matches #"([1-9][0-9]{0,9})(?:/([0-9]{1,10}))?"
-                                                (apply str (map char (drop (count separator-tag-bytes) data))))]
-          {:step step :position (when position (js/Number position))})))))
+  (when-let [suffix (tag-suffix object separator-tag-prefix)]
+    (when-let [[_ step position] (re-matches #"([1-9][0-9]{0,9})(?:/([0-9]{1,10}))?" suffix)]
+      {:step step :position (when position (js/Number position))})))
 
-(defn- separator-tag-tree [suffix]
+(defn- step-order-tag [object]
+  (when-let [suffix (tag-suffix object step-order-tag-prefix)]
+    (when-let [[_ scheme rank] (re-matches #"([1-9][0-9]{0,9})/([0-9]{1,10})" suffix)]
+      [scheme (js/Number rank)])))
+
+(defn- reaction-tag? [object]
+  (and (= 0x8011 (:tag object)) (tag-bytes? (get-in object [:properties 0x8]))))
+
+(defn- tag-tree [name]
   {:tag 0x8011 :id 0 :children []
-   :properties {0x8 (text/utf8 (str separator-tag-prefix suffix)) 0xd00 [3 0] 0xd04 [1]}})
+   :properties {0x8 (text/utf8 name) 0xd00 [3 0] 0xd04 [1]}})
 
-(defn- write-separator-tags [tree schemes]
-  (let [tags (reduce (fn [tags {:keys [id arrows pluses]}]
-                       (if (seq pluses)
-                         (reduce (fn [tags [target suffix]] (update tags target (fnil conj []) suffix))
-                                 tags (concat (map #(vector % (str id)) arrows)
-                                              (map-indexed #(vector %2 (str id "/" %1)) pluses)))
-                         tags)) {} (mapcat val (sort-by key schemes)))]
+(defn- tags-for-step [scheme rank ordered? {:keys [id arrows pluses]}]
+  (let [separator (str separator-tag-prefix id)]
+    (concat (when ordered? (map #(vector % (str step-order-tag-prefix scheme "/" rank)) arrows))
+            (when (seq pluses)
+              (concat (map #(vector % separator) arrows)
+                      (map-indexed #(vector %2 (str separator "/" %1)) pluses))))))
+
+(defn- write-tags [tree schemes ordered]
+  (let [entries (for [[scheme steps] (sort-by key schemes)
+                      [rank step] (map-indexed vector steps)
+                      entry (tags-for-step scheme rank (ordered scheme) step)]
+                  entry)
+        tags (reduce (fn [index [id name]] (update index id (fnil conj []) name)) {} entries)]
     (letfn [(visit [{:keys [id tag] :as object}]
               (update object :children (fn [children]
-                                         (cond-> (into [] (comp (remove separator-tag) (map visit)) children)
+                                         (cond-> (into [] (comp (remove reaction-tag?) (map visit)) children)
                                            (#{0x8006 0x8007 0x8008 0x8021 0x8027} tag)
-                                           (into (map separator-tag-tree) (distinct (tags id)))))))]
+                                           (into (map tag-tree) (distinct (tags id)))))))]
       (visit tree))))
 
 (defn project [tree document]
@@ -104,13 +126,33 @@
                                     (apply distinct? (map second matches)))
                                (assoc :pluses (mapv second (sort-by first matches))))))))))
 
+(defn- order-tags-by-arrow [tree index]
+  (let [marks (for [{:keys [id children]} (source/objects tree)
+                    :let [arrow (get-in index [:objects id])] :when arrow
+                    child children :let [rank (step-order-tag child)] :when rank]
+                [arrow rank])]
+    (reduce (fn [result [arrow rank]] (update result arrow (fnil conj #{}) rank)) {} marks)))
+
+(defn- restore-step-order [tree index schemes]
+  (let [by-arrow (order-tags-by-arrow tree index)]
+    (update-vals schemes
+                 (fn [steps]
+                   (let [ranks (mapv #(into #{} (mapcat by-arrow) (:arrows %)) steps)
+                         tags (mapv first ranks)]
+                     ;; A complete, unambiguous sequence can survive native renumbering and reordering.
+                     (if (and (every? #(= 1 (count %)) ranks)
+                              (= 1 (count (distinct (map first tags))))
+                              (= (set (map second tags)) (set (range (count steps)))))
+                       (mapv second (sort-by (comp second first) (map vector tags steps)))
+                       steps))))))
+
 (defn read-schemes [tree document]
   (when-let [schemes (seq (filter #(= 0x800d (:tag %)) (source/objects tree)))]
-    (let [index (project tree document)]
-      (restore-separators tree document index
-                          (into {} (keep (fn [{:keys [id children]}]
-                                           (let [steps (mapv #(when (= 0x800e (:tag %)) (read-step index %)) children)]
-                                             (when (and (seq steps) (every? some? steps)) [id steps])))) schemes)))))
+    (let [index (project tree document)
+          models (into {} (keep (fn [{:keys [id children]}]
+                                  (let [steps (mapv #(when (= 0x800e (:tag %)) (read-step index %)) children)]
+                                    (when (and (seq steps) (every? some? steps)) [id steps])))) schemes)]
+      (->> models (restore-step-order tree index) (restore-separators tree document index)))))
 
 (defn participant-ids [index atoms]
   (let [molecules (:molecules index)
@@ -147,6 +189,13 @@
                                                                             (map without-schemes)) %)))
             arranged (arrange (without-schemes tree))
             index (project arranged document)
+            previous-order (order-tags-by-arrow arranged index)
+            ;; An unrelated edit to imported native artwork need not add any order tags.
+            ordered (into #{} (keep (fn [[id steps]]
+                                      (when (and (> (count steps) 1)
+                                                 (or (not= (mapv :id steps) (mapv :id (get old-schemes id)))
+                                                     (some previous-order (mapcat :arrows steps))))
+                                        id))) schemes)
             output (for [[id steps] (sort-by key schemes)
                          :let [original (originals id)
                                slots (vec (sort (keep :xml-index (:children original))))
@@ -166,4 +215,4 @@
                   (if (= 0x8001 (:tag object))
                     (update object :children into (map second (by-page (:id object))))
                     (update object :children #(mapv visit %))))]
-          (write-separator-tags (visit arranged) schemes))))))
+          (write-tags (visit arranged) schemes ordered))))))

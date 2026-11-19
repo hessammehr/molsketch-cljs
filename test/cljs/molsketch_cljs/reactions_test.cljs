@@ -5,6 +5,7 @@
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-source :as source]
+            [molsketch-cljs.formats.cdx-text :as text]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.svg :as svg]
@@ -407,8 +408,50 @@
     (is (= other (:scheme (extension/prepare multiple #{[:nodes 1] [:objects 7]}))))
     (is (thrown-with-msg? js/Error #"Choose one molecule" (extension/prepare base #{[:nodes 1] [:nodes 2]})))))
 
+(deftest extension-finds-a-clear-arrow-and-keeps-its-automatic-preview-through-resize
+  (let [source (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [14 0]}}
+                      :bonds {3 {:nodes #{1 2} :ends [1 2]}})
+        selection #{[:nodes 1] [:nodes 2]}
+        straight (extension/preview (extension/prepare source selection) nil false)
+        blocked (assoc-in source [:objects 4] {:kind :text :text "Keep clear" :pos [36 0]})
+        armed (-> (assoc (editor/create blocked) :selection selection)
+                  (editor/track-pointer [0 0] {}) editor/begin-extension)
+        placement (get-in armed [:reaction-extension :preview])
+        resized (editor/change-view armed (:view armed) [800 500])
+        crowded (assoc-in source [:objects 4] (assoc (m/plus-mark source [0 0]) :span [1000 1000]))]
+    (is (zero? (second (:offset straight))))
+    (is (not (zero? (second (:offset placement)))))
+    (is (= placement (get-in resized [:reaction-extension :preview])))
+    (is (nil? (get-in resized [:reaction-extension :point])))
+    (is (= blocked (editor/document resized)))
+    (is (nil? (extension/preview (extension/prepare crowded selection) nil false)))
+    (is (some? (extension/preview (extension/prepare crowded selection) [700 0] false)))))
+
 (defn native-steps [tree]
   (filter #(= 0x800e (:tag %)) (source/objects tree)))
+
+(deftest native-branch-resaves-keep-the-authored-step-order
+  (let [path "test/fixtures/native/branched-extension-resaved"
+        xml (cdxml/read (fs/readFileSync (str path ".cdxml") "utf8"))
+        binary (chemdraw/read (cdx/read (fs/readFileSync (str path ".cdx"))))
+        first-tag (text/utf8 "/molsketch/reaction-step-order/26/0")
+        remove-first-tag (fn strip [object]
+                           (update object :children
+                                   #(into [] (comp (remove (fn [child] (= first-tag (get-in child [:properties 0x8]))))
+                                                   (map strip)) %)))
+        steps #(first (vals (:schemes %)))
+        oxygen-product? (fn [document step]
+                          (boolean (some #(= :O (get-in document [:nodes % :elem])) (mapcat identity (:products step)))))]
+    (doseq [document [xml binary]]
+      (let [route (steps document)
+            edited (cdxml/read (cdxml/write (assoc-in document [:style :line-width] 1.25)))]
+        (is (= [true false] (mapv #(oxygen-product? document %) route)))
+        (is (apply = (map :reactants route)))
+        (is (= [6 6] (mapv (comp count :atom-map) route)))
+        (is (= (mapv :atom-map route) (mapv :auto-map route)))
+        (is (= [true false] (mapv #(oxygen-product? edited %) (steps edited))))))
+    (let [incomplete (chemdraw/read (remove-first-tag (get-in xml [:cdx-source :tree])))]
+      (is (= [false true] (mapv #(oxygen-product? incomplete %) (steps incomplete)))))))
 
 (deftest native-resaves-restore-only-unambiguous-reaction-separators
   (let [xml (cdxml/read (fs/readFileSync "test/fixtures/native/reaction-route.cdxml" "utf8"))
