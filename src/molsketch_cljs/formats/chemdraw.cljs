@@ -927,7 +927,7 @@
 
 (defn reaction-warnings [document]
   (when (some (comp seq :pluses) (mapcat val (:schemes document)))
-    ["ChemDraw 18 drops the links between plus signs and reaction steps when it saves the drawing. Molsketch and editable SVG retain the links."]))
+    ["ChemDraw displays plus signs as captions. New and edited native exports retain their reaction-step links for reopening in Molsketch."]))
 
 (declare write)
 
@@ -959,6 +959,12 @@
     (some #(= 2 (:radical %)) (abbreviations/chemical-nodes document))
     (conj "ChemDraw 18 can reinterpret generated doublet labels during binary CDX import. CDXML and MOL retain the doublet chemistry in the tested workflow; keep SVG or the drawing for its artwork.")))
 
+(def mac-roman-characters (delay (set (text/decode (vec (range 256)) 10000))))
+
+(defn cdx-caption-warnings [document]
+  (when (some #(and (= :text (:kind %)) (not-every? @mac-roman-characters (:text %))) (vals (:objects document)))
+    ["ChemDraw 18 on macOS can truncate Unicode captions when re-saving CDX. CDXML preserves the tested captions."]))
+
 (defn stereo-warnings [tree]
   (when (:split-stereo-groups tree)
     ["An enhanced stereo group spans separate ChemDraw fragments or abbreviations. Use V3000 MOL/SDF or CXSMILES to retain the relationship."]))
@@ -983,7 +989,8 @@
   (let [tree (when (or (:cdx-source document) (seq (:cdx-imports document))
                       (seq (m/current-aromatic document)) (seq (m/stereo-group-keys document))
                       (some #(= :bracketed-group (:feature %)) (:warnings document))) (write document))]
-    (cond-> (vec (concat (arrow-warnings document) (reaction-warnings document) (cdx-radical-warnings document) (bond-warnings document tree)
+    (cond-> (vec (concat (arrow-warnings document) (reaction-warnings document) (cdx-radical-warnings document)
+                         (cdx-caption-warnings document) (bond-warnings document tree)
                          (stereo-warnings tree) (bracket-warnings document tree) (ring-fill-warnings document)))
       (some #(seq (get-in % [:cdx-source :tree :xml-losses]))
             (tree-seq #(seq (:cdx-imports %)) #(map :document (:cdx-imports %)) document))

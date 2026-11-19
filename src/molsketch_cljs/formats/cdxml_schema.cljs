@@ -89,7 +89,7 @@
    [0xc01 "ReactionStepReactants" :ids] [0xc02 "ReactionStepProducts" :ids] [0xc03 "ReactionStepPlusses" :ids]
    [0xc04 "ReactionStepArrows" :ids] [0xc05 "ReactionStepObjectsAboveArrow" :ids] [0xc06 "ReactionStepObjectsBelowArrow" :ids]
    [0xc07 "ReactionStepAtomMapManual" :ids] [0xc08 "ReactionStepAtomMapAuto" :ids]
-   [0xd00 "TagType" :enum {0 "Unknown" 1 "Double" 2 "Long" 3 "String"}]
+   [0xd00 "TagType" :enum {0 "Unknown" 1 "Double" 2 "Long" 3 "String"}] [0xd04 "Persistent" :bool]
    [0x1100 "Integral" :bool]])
 
 (def by-tag (into {} (map (juxt first identity) properties)))

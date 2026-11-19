@@ -83,6 +83,7 @@
   {"id":"atom-properties","drawing":"atom-properties.molsketch","covers":["isotopic ammonium in both directions","radical electron counts","carbon label visibility","hidden attached hydrogens","deuterium","halide, metal and main-group ions"]},
   {"id":"ethanol","smiles":"CCO","covers":["single bonds","terminal hydroxyl"]},
   {"id":"native-custom-linkers","cdxml":"transfer/custom-linkers.cdxml","native":"native/custom-linkers.svg","identity":"COC.FCO[C@H](Br)NCCl","covers":["pointer-drawn terminal abbreviation and chiral two-ended linker","visible attachment strokes and centred label","native hidden graph with distinct O and N connections"]},
+  {"id":"native-reaction-separator","cdxml":"transfer/native-reaction-route.cdxml","native":"native/reaction-route.svg","identity":"CN.O=Cc1ccccc1.C/N=C/c1ccccc1.CNCc1ccccc1","covers":["pointer-authored two-step scheme","visible nonchemical separator and reaction conditions","neutral chemistry and shared E-imine intermediate","independent ChemDraw vector rendering"]},
   {"id":"lactic-acid-absolute","smiles":"C[C@H](O)C(=O)O","covers":["absolute stereo","stereo export","diagonal labels"]},
   {"id":"lactic-acid-opposite","smiles":"C[C@@H](O)C(=O)O","covers":["opposite stereoisomer"]},
   {"id":"alkyl-chain-double","cdxml":"transfer/alkyl-chain-double.cdxml","native":"native/alkyl-chain-double.svg","identity":"C/C=C/CC","covers":["centred strokes at a zigzag double bond","connection to the adjacent single bond at each end","independent ChemDraw default placement for comparison"]},

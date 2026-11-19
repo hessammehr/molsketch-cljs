@@ -410,6 +410,34 @@
 (defn native-steps [tree]
   (filter #(= 0x800e (:tag %)) (source/objects tree)))
 
+(deftest native-resaves-restore-only-unambiguous-reaction-separators
+  (let [xml (cdxml/read (fs/readFileSync "test/fixtures/native/reaction-route.cdxml" "utf8"))
+        binary (chemdraw/read (cdx/read (fs/readFileSync "test/fixtures/native/reaction-route.cdx")))
+        tree (get-in xml [:cdx-source :tree])
+        separator (first (filter #(= 56 (:id %)) (source/objects tree)))
+        duplicated (chemdraw/read (update-in tree [:children 0 :children] conj (assoc separator :id 999)))
+        unlinked (-> xml (m/map-scheme-steps #(assoc % :pluses [])) cdxml/write cdxml/read)
+        [copy] (m/append-document xml xml [0 180])
+        copied (chemdraw/write copy)
+        without-standard-link (fn omit [object]
+                                (-> object (update :children #(mapv omit %))
+                                    (update :properties dissoc 0xc03)))
+        reopened (chemdraw/read (without-standard-link copied))]
+    (doseq [document [xml binary]]
+      (let [[first-step second-step] (first (vals (:schemes document)))]
+        (is (every? #(not (contains? (:properties %) 0xc03)) (native-steps (get-in document [:cdx-source :tree]))))
+        (is (= [56] (:pluses first-step)))
+        (is (empty? (:pluses second-step)))
+        (is (= (:products first-step) (:reactants second-step)))
+        (is (= "+" (get-in document [:objects 56 :text])))
+        (is (= [59 60] (mapv #(get-in % [:above 0 :object]) [first-step second-step])))))
+    (is (= ["−H₂O" "H₂ / Pd"] (mapv #(get-in xml [:objects % :text]) [59 60])))
+    (is (some #(re-find #"truncate Unicode captions" %) (chemdraw/export-warnings xml)))
+    (is (empty? (get-in (first (vals (:schemes duplicated))) [0 :pluses])))
+    (is (every? (comp empty? :pluses) (mapcat val (:schemes unlinked))))
+    (is (not (re-find #"/molsketch/reaction-separator/" (cdxml/write unlinked))))
+    (is (= (:schemes copy) (:schemes reopened)))))
+
 (deftest linked-reaction-round-trips-and-follows-the-artwork
   (async done
     (-> (fixtures/load-document (first (filter #(= "linked-reaction-scheme" (:id %)) (fixtures/cases))))

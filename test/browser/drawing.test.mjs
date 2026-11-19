@@ -1354,7 +1354,7 @@ test("draw and export a reductive amination with a co-reactant", async t => {
     return readFile(await download.path());
   }
   const file = await exportDrawing("cdxml");
-  await page.getByRole("status").getByText("ChemDraw 18 drops the links between plus signs", { exact: false }).waitFor();
+  await page.getByRole("status").getByText("retain their reaction-step links for reopening in Molsketch", { exact: false }).waitFor();
   const xml = new DOMParser().parseFromString(file.toString(), "application/xml");
   const [first, second, ...extra] = Array.from(xml.getElementsByTagName("step"));
   assert.equal(extra.length, 0);
@@ -1368,6 +1368,7 @@ test("draw and export a reductive amination with a co-reactant", async t => {
   const expected = ["CN.O=Cc1ccccc1>>C/N=C/c1ccccc1", "C/N=C/c1ccccc1>>CNCc1ccccc1"];
   assert.deepEqual((await exportDrawing("smiles")).toString().trim().split(/\r?\n/), expected);
   const binary = await exportDrawing("cdx");
+  await page.getByRole("status").getByText("can truncate Unicode captions when re-saving CDX", { exact: false }).waitFor();
   for (const [format, buffer] of [["cdxml", file], ["cdx", binary]]) {
     await tools.getByText("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
@@ -1376,5 +1377,46 @@ test("draw and export a reductive amination with a co-reactant", async t => {
     await tools.locator("input[type=file]").setInputFiles({ name: `reductive-amination.${format}`, mimeType: "application/octet-stream", buffer });
     await countBonds(27);
     assert.deepEqual((await exportDrawing("smiles")).toString().trim().split(/\r?\n/), expected);
+  }
+});
+
+test("edit restored plus-sign roles after ChemDraw re-saves either format", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t);
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  const plus = canvas.getByText("+", { exact: true });
+  const role = canvas.locator('[data-reaction-role="pluses"]');
+  for (const format of ["cdxml", "cdx"]) {
+    const buffer = await readFile(new URL(`../fixtures/native/reaction-route.${format}`, import.meta.url));
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles({ name: `reaction-route.${format}`,
+      mimeType: "application/octet-stream", buffer });
+    await countBonds(27);
+    await plus.waitFor();
+    const shaft = await canvas.locator('path[fill="none"][stroke-width]').first().evaluate(path => {
+      const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+      return [p.x, p.y];
+    });
+    await page.mouse.click(...shaft);
+    await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+    const step = scheme.getByLabel("Reaction step", { exact: true });
+    await role.waitFor();
+    assert.equal(await step.locator("option").count(), 2);
+    await step.selectOption("1");
+    await role.waitFor({ state: "detached" });
+    await step.selectOption("0");
+    await role.waitFor();
+    await scheme.getByLabel("Pick reaction role", { exact: true }).selectOption("pluses");
+    await plus.click();
+    await role.waitFor({ state: "detached" });
+    await scheme.getByRole("button", { name: "Apply scheme" }).click();
+    await page.getByText("Reaction scheme saved", { exact: true }).waitFor();
+    await canvas.press("Control+z");
+    await page.mouse.click(...shaft);
+    await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+    await role.waitFor();
+    await scheme.getByRole("button", { name: "Cancel", exact: true }).click();
   }
 });
