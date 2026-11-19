@@ -356,6 +356,7 @@
             (= key "Escape")
             (do (swap! app-state (cond
                                    (:nudge state) editor/cancel
+                                   (#{:bond :chain} (get-in state [:gesture :mode])) editor/cancel
                                    (= :transform (get-in state [:gesture :mode])) #(assoc (editor/cancel %) :message "Transform cancelled")
                                    (= :template (:tool state)) editor/disarm-template
                                    (= :bridge (:tool state)) editor/cancel-bridge
@@ -519,6 +520,16 @@
    (when frame [transform-overlay frame (get-in state [:view :zoom])])
    (when-let [[a b] (editor/bridge-guide state)]
      (drawing/line a b {:stroke-dasharray "2 2" :opacity 0.6 :data-bridge-guide true}))
+   (when-let [id (get-in state [:gesture :connect-to])]
+     (let [zoom (get-in state [:view :zoom])
+           {:keys [runs] [[left top] [right bottom]] :box} (drawing/label-layout document id)
+           marker {:data-connect-to id :stroke-width (/ 2 zoom)}]
+       (if (seq runs)
+         (let [padding (/ 3 zoom)]
+           [:rect (assoc marker :x (- left padding) :y (- top padding) :rx padding
+                         :width (+ (- right left) (* 2 padding)) :height (+ (- bottom top) (* 2 padding)))])
+         (let [[x y] (get-in document [:nodes id :pos])]
+           [:circle (assoc marker :cx x :cy y :r (/ 7 zoom))]))))
    (when-let [{:keys [target error]} (get-in state [:gesture :join-preview])]
      (let [[x y] (get-in document [:nodes target :pos])]
        [:circle {:cx x :cy y :r (/ 8 (get-in state [:view :zoom]))
@@ -1276,6 +1287,7 @@
           [:button {:type "submit" :disabled (str/blank? value)} "Insert"]]]])
      [:footer {:role "status"}
       (or (editor/join-status state) (editor/transform-status state)
+          (when (get-in state [:gesture :connect-to]) "Release to connect to this atom")
           (when (= :template (:tool state)) (get-in state [:template-preview :error]))
           (when (= :bridge (:tool state))
             (or (get-in state [:gesture :bridge-result :error]) (get-in state [:bridge :result :error])))

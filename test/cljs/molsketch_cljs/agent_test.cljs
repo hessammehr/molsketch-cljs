@@ -306,6 +306,23 @@
           (.then (fn [smiles] (is (= "NCCCCCCO" smiles)) (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest chain-command-can-connect-two-existing-atoms
+  (async done
+    (let [commands [{:op "add-atom" :id "oxygen" :pos [20 20] :properties {:elem "O" :hydrogen-count 2}}
+                    {:op "add-atom" :id "nitrogen" :pos [66 37] :properties {:elem "N" :hydrogen-count 3}}
+                    {:op "chain" :atom "oxygen" :join "nitrogen" :bonds 4 :id "end"}]]
+      (-> (agent/apply-plan m/blank #{} (plan m/blank #{} commands))
+          (.then (fn [{:keys [document ids]}]
+                   (is (= 5 (count (:nodes document))))
+                   (is (= 4 (count (:bonds document))))
+                   (is (= (ids "nitrogen") (ids "end")))
+                   (is (= [66 37] (get-in document (conj (ids "nitrogen") :pos))))
+                   (is (= 1 (m/hydrogens document (second (ids "oxygen")))))
+                   (is (= 2 (m/hydrogens document (second (ids "nitrogen")))))
+                   (chemistry/write-smiles document)))
+          (.then (fn [smiles] (is (= "NCCCO" smiles)) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
 (deftest ring-commands-bind-shared-atoms-and-bonds
   (async done
     (let [commands [{:op "ring" :at [80 50] :atoms ["a" nil nil nil nil nil]}

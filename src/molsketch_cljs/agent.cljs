@@ -211,7 +211,7 @@
 (def command-keys
   {"select" [:items] "add-atom" [:id :pos :properties] "add-bond" [:id :ends :properties]
    "join" [:from :to :id]
-   "chain" [:id :at :atom :bonds :angle :flip]
+   "chain" [:id :at :atom :bonds :angle :flip :join]
    "bridge" [:ends :length :elements :side :atoms :bonds]
    "ring" [:at :atom :bond :size :angle :side :alternating :atoms :bonds]
    "fill-ring" [:at :color]
@@ -273,8 +273,9 @@
                     _ (when (contains? command :flip) (require! (boolean? (:flip command)) "flip must be true or false"))
                     options (cond-> {:bonds (:bonds command) :angle (finite-number (:angle command 0) "Angle") :flip? (:flip command)}
                               (contains? command :at) (assoc :at (point (:at command)))
-                              (contains? command :atom) (assoc :atom (reference context :nodes (:atom command))))
-                    {:keys [document selection atoms]} (construction/chain document options)]
+                              (contains? command :atom) (assoc :atom (reference context :nodes (:atom command)))
+                              (contains? command :join) (assoc :join (reference context :nodes (:join command))))
+                    {:keys [document selection atoms]} (editor/build-chain document options)]
                 (-> context (assoc :document document :selection selection) (bind-id id :nodes (peek atoms))))
       "add-atom" (let [[document atom-id] (m/add-atom document (point (:pos command))
                                                     (atoms/update-node {} (atom-properties (or properties {}))

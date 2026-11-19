@@ -56,7 +56,7 @@
     (:import-request state) (assoc :message "Import cancelled")
     (:nudge state) (assoc :message "Move cancelled")
     (:reaction-extension state) (assoc :message "Step placement cancelled")
-    (#{:duplicate :chain :ring :template} (get-in state [:gesture :mode])) (assoc :selection (get-in state [:gesture :before-selection]))))
+    (#{:duplicate :bond :chain :ring :template} (get-in state [:gesture :mode])) (assoc :selection (get-in state [:gesture :before-selection]))))
 
 (defn nudge-ready? [state]
   (and (seq (:selection state)) (#{:select :lasso} (:tool state))
@@ -279,16 +279,21 @@
       preview (assoc (commit state preview) :message "Arrow updated")
       :else (cancel state))))
 
+(defn atom-at [document point radius]
+  (let [nodes (:nodes document)
+        closest (fn [candidates] (second (first (sort candidates))))]
+    (or (closest (for [[id node] nodes :let [distance (v/distance point (:pos node))]
+                        :when (< distance radius)]
+                    [distance id]))
+        (closest (for [[id {:keys [elem label label-runs label-visibility charge isotope radical pos]}] nodes
+                        :when (or (and elem (not= :C elem)) label (seq label-runs)
+                                  (= :show label-visibility) charge isotope radical)
+                        :let [[a b] (:box (drawing/label-layout document id))]
+                        :when (selection/inside-box? (into a b) point)]
+                    [(v/distance point pos) id])))))
+
 (defn hit [document point radius]
-  (or (first (sort-by #(v/distance point (get-in document (conj % :pos)))
-                     (for [[id node] (:nodes document) :when (< (v/distance point (:pos node)) radius)] [:nodes id])))
-      (first (sort-by #(v/distance point (get-in document (conj % :pos)))
-                      (for [[id {:keys [elem label label-runs label-visibility charge isotope radical]}] (:nodes document)
-                            :when (or (and elem (not= :C elem)) label (seq label-runs)
-                                      (= :show label-visibility) charge isotope radical)
-                            :let [[a b] (:box (drawing/label-layout document id))]
-                            :when (selection/inside-box? (into a b) point)]
-                        [:nodes id])))
+  (or (when-let [id (atom-at document point radius)] [:nodes id])
       (first (for [[id object] (:objects document)
                    :when (case (:kind object)
                            (:text :plus :bracket)
@@ -299,7 +304,9 @@
                            false)] [:objects id]))
       (when-let [id (selection/bond-at document point radius)] [:bonds id])))
 
-(defn target [state point] (hit (document state) point (/ 10 (get-in state [:view :zoom]))))
+(defn pointer-radius [view] (/ 10 (:zoom view)))
+
+(defn target [state point] (hit (document state) point (pointer-radius (:view state))))
 
 (defn template-target [template hit modifiers]
   (when (and (#{:nodes :bonds} (first hit)) (not (:alt modifiers))
@@ -559,29 +566,39 @@
         [kind id] target
         click? (<= (* (v/distance start point) (:zoom view)) 3)]
     (if (= kind :bonds)
-      (if click? (construction/change-bond base id bond-properties) base)
+      {:document (if click? (construction/change-bond base id bond-properties) base)}
       (let [[doc a] (if (= kind :nodes) [base id] (m/add-atom base start))
             origin (get-in doc [:nodes a :pos])
-            [end-kind b] (when-not click? (hit base point 3))
+            b (when-not click? (atom-at base point (pointer-radius view)))
             automatic? (or click? (< (v/distance origin point) 1e-8))
             end (if automatic? (m/sprout-position doc a (:order bond-properties))
                                 (snapped-end doc origin point (:alt modifiers)))]
-        (if (and (= :nodes end-kind) (not= a b))
-          (add-bond-to doc a b bond-properties)
-          (extend-bond doc a end bond-properties (or automatic? (not (:alt modifiers)))))))))
+        (if (and b (not= a b))
+          (let [connected (add-bond-to doc a b bond-properties)]
+            (cond-> {:document connected} (not= doc connected) (assoc :connect-to b)))
+          {:document (extend-bond doc a end bond-properties (or automatic? (not (:alt modifiers))))})))))
+
+(defn build-chain [document options]
+  (update (construction/chain document options) :document
+          #(drawing/reflow-imported-labels document % (keep options [:atom :join]))))
 
 (defn chain-preview [gesture point modifiers]
-  (let [{:keys [base target start]} gesture
+  (let [{:keys [base target start view]} gesture
         atom (when (= :nodes (first target)) (second target))
         start (if atom (get-in base [:nodes atom :pos]) start)
         length (get-in base [:style :bond-length])
-        parameters (construction/drag-parameters start point length (:alt modifiers) (:shift modifiers))
+        radius (pointer-radius view)
+        pointed (atom-at base point radius)
+        pointed (when-not (= atom pointed) pointed)
+        toward (get-in base [:nodes pointed :pos] point)
+        parameters (construction/drag-parameters start toward length (:alt modifiers) (:shift modifiers))
         parameters (assoc parameters :flip? (not= (construction/preferred-flip? base atom (:angle parameters))
                                                   (boolean (:shift modifiers))))
         endpoint (peek (construction/chain-points start (:bonds parameters) length (:angle parameters) (:flip? parameters)))
-        [kind id] (hit base endpoint 3)]
-    (construction/chain base (cond-> (assoc parameters :at start :atom atom)
-                              (and (= kind :nodes) (not= id atom)) (assoc :join id)))))
+        near (or pointed (atom-at base endpoint radius))
+        join (when-not (= near atom) near)
+        result (build-chain base (assoc parameters :at start :atom atom :join join))]
+    (cond-> result (and join (not= base (:document result))) (assoc :connect-to join))))
 
 (defn ring-options [state gesture point modifiers]
   (let [{:keys [base target start]} gesture [kind id] target
@@ -610,13 +627,14 @@
 
 (defn preview-construction [state build]
   (try
-    (let [{:keys [document selection attachment fusion]} (build)]
-      (cond-> (-> state (assoc-in [:gesture :preview] document) (update :gesture dissoc :error :attachment :fusion))
+    (let [{:keys [document selection attachment fusion connect-to]} (build)]
+      (cond-> (-> state (assoc-in [:gesture :preview] document) (update :gesture dissoc :error :attachment :fusion :connect-to))
         selection (assoc-in [:gesture :selection] selection)
         attachment (assoc-in [:gesture :attachment] attachment)
+        connect-to (assoc-in [:gesture :connect-to] connect-to)
         fusion (assoc-in [:gesture :fusion] fusion)))
     (catch :default error
-      (-> state (update :gesture dissoc :preview :attachment :fusion)
+      (-> state (update :gesture dissoc :preview :attachment :fusion :connect-to)
           (assoc-in [:gesture :error] (.-message error))
           (assoc :message (.-message error))))))
 
@@ -672,7 +690,7 @@
         :arrow-handle (let [[id key grip] (:handle gesture)]
                         (assoc-in state [:gesture :preview]
                                   (reaction-geometry/set-arrow-handle base id key (v/translate grip delta) (not (:alt modifiers)))))
-        :bond (preview-construction state #(hash-map :document (bond-preview gesture point modifiers)))
+        :bond (preview-construction state #(bond-preview gesture point modifiers))
         :chain (preview-construction state #(chain-preview gesture point modifiers))
         :ring (preview-construction state #(construction/ring base (ring-options state gesture point modifiers)))
         :bridge (drag-bridge state gesture point modifiers)

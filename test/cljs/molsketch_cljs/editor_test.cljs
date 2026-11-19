@@ -172,6 +172,50 @@
                     [a b] (drawing/visible-bond-axis (e/document dragged) 2 4)]]
         (is (and a b (>= (v/distance a b) (- (* 0.55 length) 1e-6))))))))
 
+(deftest drawing-bonds-snaps-at-the-same-screen-distance-at-different-zooms
+  (let [base (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [48 0]}})]
+    (doseq [zoom [0.5 2.5 10]]
+      (let [initial (-> (e/create base) (assoc :tool :bond :selection #{[:nodes 2]}) (assoc-in [:view :zoom] zoom))
+            start (e/pointer-down initial [0 0] {})
+            near [48 (/ 8 zoom)]
+            outside [48 (/ 12 zoom)]
+            free (e/pointer-move start outside {})
+            attached (e/pointer-move free near {})
+            committed (e/pointer-up attached near {})]
+        (is (= 3 (count (:nodes (e/document free)))))
+        (is (nil? (get-in free [:gesture :connect-to])))
+        (is (= 2 (get-in attached [:gesture :connect-to])))
+        (is (= (:nodes base) (:nodes (e/document attached))))
+        (is (= #{1 2} (get-in (e/document attached) [:bonds 3 :nodes])))
+        (is (= (e/document attached) (e/document committed)))
+        (is (= (:selection initial) (:selection (e/cancel attached))))
+        (is (= base (e/document (e/cancel attached)) (e/document (e/undo committed))))))))
+
+(deftest a-chain-drag-onto-an-atom-uses-both-fixed-endpoints
+  (let [position [46 17]
+        base (-> (assoc m/blank :nodes {1 {:pos [0 0] :elem :O :label "OH" :hydrogen-count 1}
+                                       2 {:pos position :elem :N :label "NH2" :hydrogen-count 2}
+                                       3 {:pos [-14 0]} 4 {:pos [60 17]}})
+                 (m/connect 3 1) (m/connect 2 4))
+        state (assoc (e/create base) :tool :chain)
+        start (e/pointer-down state [0 0] {})
+        preview (e/pointer-move start position {})
+        flipped (e/refresh-modifiers preview {:shift true})
+        committed (e/pointer-up preview position {})
+        drawing (e/document committed)
+        lengths (for [[id bond] (:bonds drawing) :when (not (get-in base [:bonds id]))]
+                  (apply v/distance (map #(get-in drawing [:nodes % :pos]) (m/ends bond))))]
+    (is (= 2 (get-in preview [:gesture :connect-to]) (get-in flipped [:gesture :connect-to])))
+    (is (= 7 (count (:nodes drawing))))
+    (is (= 6 (count (:bonds drawing))))
+    (is (= position (get-in drawing [:nodes 2 :pos])))
+    (is (= 0 (m/hydrogens drawing 1)))
+    (is (= 1 (m/hydrogens drawing 2)))
+    (is (= 7 (count (m/component drawing 1))))
+    (is (every? #(< (abs (- % (first lengths))) 1e-8) lengths))
+    (is (not= (get-in drawing [:nodes 7 :pos]) (get-in (e/document flipped) [:nodes 7 :pos])))
+    (is (= base (e/document (e/cancel preview)) (e/document (e/undo committed))))))
+
 (deftest number-keys-arm-the-tool-and-change-an-existing-bond
   (let [state (e/create ethanol)
         properties {:order 2 :display :solid}

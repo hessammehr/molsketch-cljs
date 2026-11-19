@@ -229,8 +229,15 @@
       ;; Prefer the 120° continuation over a straight extra segment.
       (< (penalty true) (- (penalty false) 1e-9)))))
 
+(defn- fit-chain [points end]
+  (let [start (first points)
+        span (v/displacement start end)]
+    (when (< (v/len span) 1e-8) (throw (ex-info "The chain's endpoints overlap" {})))
+    (let [fit (v/xform-from-to (v/displacement start (peek points)) span)]
+      (conj (mapv #(v/transform-with-origin fit % start) (pop points)) end))))
+
 (defn chain
-  "Build a regular zigzag from a point or existing atom. Optional join reuses its endpoint."
+  "Build a regular zigzag from a point or existing atom, fitting it to the optional endpoint atom."
   [document {:keys [at atom bonds angle flip? join] :or {angle 0}}]
   (when-not (and (js/Number.isInteger bonds) (<= 1 bonds max-chain-bonds))
     (throw (ex-info "A chain needs between 1 and 128 bonds" {})))
@@ -241,11 +248,12 @@
   (let [start (if atom (get-in document [:nodes atom :pos]) at)
         flip? (if (some? flip?) flip? (preferred-flip? document atom angle))
         points (chain-points start bonds (get-in document [:style :bond-length]) angle flip?)
+        points (if join (fit-chain points (get-in document [:nodes join :pos])) points)
         before (m/all-items document)
         [document first-id] (if atom [document atom] (m/add-atom document start))
         [document ids] (reduce (fn [[doc ids] [i point]]
                                  (let [[doc id] (if (and join (= i (dec bonds))) [doc join] (m/add-atom doc point))]
-                                   [(m/connect doc (peek ids) id) (conj ids id)]))
+                                   [(draw-bond doc (peek ids) id {}) (conj ids id)]))
                                [document [first-id]] (map-indexed vector (rest points)))]
     {:document document :atoms ids
      :selection (into (set/difference (m/all-items document) before) (map #(vector :nodes %) ids))}))
