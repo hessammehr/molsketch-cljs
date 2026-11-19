@@ -210,7 +210,7 @@
                                          (cond
                                            (reference-property? tag) (map-references tag data #(get ids % %))
                                            (#{0x301 0x302} tag) (cdx/bytes (get colors (cdx/integer data false) 0) 2)
-                                           (= tag 0x700) (remap-text data fonts colors)
+                                           (#{0x700 0xa2a} tag) (remap-text data fonts colors)
                                            (= tag 0x447) (cdx/bytes (get stereo-groups [(cdx/integer (get-in object [:properties 0x446] [0]) false)
                                                                                        (cdx/integer data false)] (cdx/integer data false)) 2)
                                            :else (translate tag data offset))))

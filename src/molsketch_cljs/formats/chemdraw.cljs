@@ -321,7 +321,9 @@
            :lip (v/scale (arrows/normal axis) (if (= kind :square) (/ 1 12) (/ 1 6)))})))))
 
 (defn repeat-label [group fonts]
-  (or (when-let [data (prop group 0xa2a)]
+  (or (when (= (prop group 0xa2a) (get-in group [:xml :properties 0xa2a]))
+        (not-empty (get-in group [:xml :attrs "SRULabel"])))
+      (when-let [data (prop group 0xa2a)]
         (not-empty (apply str (map :text (text/read-runs data fonts [] (first (sort (keys fonts))))))))
       (when-let [data (prop group 0xa28)]
         (when (= 8 (count data))
@@ -520,8 +522,11 @@
                          (for [[id node] (:nodes document)
                                :when (or (nil? (get-in baseline [:nodes id]))
                                          (not= (select-keys node label-keys) (select-keys (get-in baseline [:nodes id]) label-keys)))] node)
-                         (for [[id object] (:objects document) :when (= :text (:kind object))
-                               :when (not= (select-keys object caption-keys) (select-keys (get-in baseline [:objects id]) caption-keys))] object))
+                         (for [[id object] (:objects document)
+                               :when (or (:bracket-crossing object)
+                                         (and (= :text (:kind object))
+                                              (not= (select-keys object caption-keys)
+                                                    (select-keys (get-in baseline [:objects id]) caption-keys))))] object))
         runs (mapcat #(concat (:label-runs %) (:runs %)) entities)
         names (remove nil? (concat (when (seq entities) [(get-in document [:style :font] "Helvetica")])
                                   (map #(get-in % [:style :font]) entities) (map :font runs)))
@@ -786,9 +791,10 @@
                           0x301 (cdx/bytes (color-id resources color) 2)}})
     :bracket (let [{:keys [line-width color]} (drawing/style document object)]
                {:tag 0x8007 :id id :children []
-                :properties {0xa00 [6 0] 0xa06 [(case (:bracket-type object) :square 3 :curly 4 :round 5) 0]
-                             0x204 (bracket-box object) 0x807 (cdx/coordinate line-width)
-                             0x301 (cdx/bytes (color-id resources color) 2)}})
+                :properties (cond-> {0xa00 [6 0] 0xa06 [(case (:bracket-type object) :square 3 :curly 4 :round 5) 0]
+                                     0x204 (bracket-box object) 0x807 (cdx/coordinate line-width)
+                                     0x301 (cdx/bytes (color-id resources color) 2)}
+                              (:bracket-crossing object) (assoc 0xa24 [3] 0xa25 [0]))})
     :arrow (let [curved? (or (:control object) (:beziers object))
                  controls (:outer-controls object)
                  points (when curved? (vec (concat [(:from controls (:from object))]
@@ -875,7 +881,8 @@
 
 (defn export-warnings [document]
   (let [tree (when (or (:cdx-source document) (seq (:cdx-imports document))
-                      (seq (m/current-aromatic document)) (seq (m/stereo-group-keys document))) (write document))]
+                      (seq (m/current-aromatic document)) (seq (m/stereo-group-keys document))
+                      (some #(= :bracketed-group (:feature %)) (:warnings document))) (write document))]
     (cond-> (vec (concat (arrow-warnings document) (cdx-radical-warnings document) (bond-warnings document tree)
                          (stereo-warnings tree) (bracket-warnings document tree)))
       (some #(seq (get-in % [:cdx-source :tree :xml-losses]))
@@ -1159,6 +1166,28 @@
                   [tree (into parents (map #(vector % path)) ids)])))
             [tree {}] components)))
 
+(defn write-repeat-units [tree document resources]
+  (let [objects (:objects document)
+        linked (source/bracket-graphics tree)
+        last-id (volatile! (source/maximum-id tree))
+        allocate #(vswap! last-id inc)
+        groups (for [[id {:keys [bracket-peers bracket-crossing bracket-members repeat-label]}] (sort-by key objects)
+                     :when (and bracket-crossing (= id (apply min bracket-peers)) (not-any? linked bracket-peers))
+                     :let [peers (sort bracket-peers)
+                           crossings (map #(:bracket-crossing (objects %)) peers)
+                           crossing-items (set (map first crossings))
+                           members (sort (map second (remove crossing-items bracket-members)))
+                           font (text/font-id (:fonts resources) (:font (drawing/style document {})))]]
+                 {:tag 0x8017 :id (allocate)
+                  :properties {0xa24 [3] 0xa25 [0] 0xa27 (into [] (mapcat #(cdx/bytes % 4)) members)
+                               0xa2a (text/write-runs [{:text repeat-label :font-id font}])}
+                  :children (mapv (fn [graphic [[_ bond] [_ atom]]]
+                                    {:tag 0x8018 :id (allocate) :properties {0xa2b (cdx/bytes graphic 4)}
+                                     :children [{:tag 0x8019 :id (allocate) :children []
+                                                 :properties {0xa2c (cdx/bytes bond 4) 0xa2d (cdx/bytes atom 4)}}]})
+                                  peers crossings)})]
+    (update-in tree (conj (page-path tree) :children) into groups)))
+
 (defn write-edited
   "Patch source objects in place; retain unrelated properties and document objects."
   [document]
@@ -1212,7 +1241,8 @@
                                  #(layout/write-groups % (:groups baseline) (:groups document) present))
         (circular/write-circles document #(color-id resources %) aromatic-graphics)
         (stereo/write-memberships document)
-        (write-stereo-labels document annotations resources))))
+        (write-stereo-labels document annotations resources)
+        (write-repeat-units document resources))))
 
 (defn write [document]
   (let [{:keys [tree baseline]} (:cdx-source document)]

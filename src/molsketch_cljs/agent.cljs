@@ -13,6 +13,7 @@
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reactions :as reactions]
+            [molsketch-cljs.repeat-units :as repeat-units]
             [molsketch-cljs.transfer :as transfer]
             [molsketch-cljs.templates :as templates]
             [molsketch-cljs.chemistry :as chemistry]
@@ -216,6 +217,7 @@
    "set-equilibrium" [:id :equilibrium-ratio :shaft-spacing]
    "translate" [:items :delta] "rotate" [:items :center :angle] "scale" [:items :center :factor]
    "group" [:id :items] "ungroup" [:items] "reaction" [:id :scheme :steps]
+   "repeat-unit" [:items :shape :label]
    "aromatic" [:mode :items] "template" [:name :at :atom :bond :anchor :edge :side :angle :atoms :bonds :attachment]
    "duplicate" [:items :offset] "reflect" [:items :axis] "align" [:items :mode :to] "distribute" [:items :axis]
    "style" [:items :scope :properties] "delete" [:items] "insert" [:text :filename :offset :atoms :bonds :match-style] "clean" [:items]})
@@ -418,6 +420,8 @@
                                  (dissoc :bond-spacing-abs))))
                   (do (require! (or (nil? (:scope command)) (= "selection" (:scope command))) "Style scope must be document or selection")
                       (update context :document m/style-items (targets context command) properties))))
+      "repeat-unit" (update context :document repeat-units/create (targets context command)
+                            (choice (:shape command "square") repeat-units/shapes "bracket shape") (:label command "n"))
       "delete" (let [document (m/delete-selection document (targets context command))]
                  (assoc context :document document :selection (set/intersection (:selection context) (m/all-items document))))
       "insert" (let [text (:text command)]
@@ -454,7 +458,7 @@
       (.then #(update % :document m/retain-warnings))))
 
 (defn apply-result [state base result]
-  (require! (not-any? state [:gesture :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit]) "Finish or cancel the current edit before applying commands")
+  (require! (not-any? state [:gesture :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit]) "Finish or cancel the current edit before applying commands")
   (require! (= base (revision (editor/document state) (:selection state)))
             "The drawing or selection changed after preview. Read a fresh snapshot and revise the plan.")
   (-> state (editor/commit (:document result)) (assoc :selection (:selection result) :hover nil)))

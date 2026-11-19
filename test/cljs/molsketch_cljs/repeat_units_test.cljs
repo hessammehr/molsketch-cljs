@@ -1,0 +1,61 @@
+(ns molsketch-cljs.repeat-units-test
+  (:require [cljs.test :refer-macros [deftest is]]
+            [molsketch-cljs.chemistry :as chemistry]
+            [molsketch-cljs.editor :as editor]
+            [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.cdx-source :as source]
+            [molsketch-cljs.formats.cdxml :as cdxml]
+            [molsketch-cljs.formats.chemdraw :as chemdraw]
+            [molsketch-cljs.formats.svg :as svg]
+            [molsketch-cljs.model :as m]
+            [molsketch-cljs.repeat-units :as repeat-units]))
+
+(def chain
+  (assoc m/blank :nodes {1 {:pos [48 72]} 2 {:pos [60.47 64.8]} 3 {:pos [72.94 72]} 4 {:pos [85.41 64.8]}}
+                 :bonds {5 {:nodes #{1 2} :ends [1 2]} 6 {:nodes #{2 3} :ends [2 3]} 7 {:nodes #{3 4} :ends [3 4]}}))
+
+(def unit #{[:nodes 2] [:nodes 3]})
+
+(deftest repeat-preview-uses-the-selected-chain-and-a-single-history-entry
+  (let [state (assoc (editor/create chain) :selection unit)
+        draft (-> state editor/begin-repeat (editor/preview-repeat {:shape :curly :label "n₁"}))
+        invalid (editor/preview-repeat draft {:label " "})
+        preview (editor/document draft)
+        applied (editor/apply-repeat draft)]
+    (is (= chain (get-in draft [:history :present]) (editor/document (editor/cancel draft))))
+    (is (= chain (editor/document invalid)))
+    (is (= invalid (editor/apply-repeat invalid)))
+    (is (= [:curly :curly] (mapv :bracket-type (vals (:objects preview)))))
+    (is (= [5 7] (mapv #(get-in preview [:objects % :bracket-crossing 0 1]) [8 9])))
+    (is (= chain (editor/document (editor/undo applied))))
+    (is (= preview (editor/document (editor/redo (editor/undo applied)))))
+    (is (thrown-with-msg? js/Error #"one bond leaving" (repeat-units/create chain #{[:nodes 1]} :square "n")))))
+
+(deftest new-repeat-units-reopen-with-their-external-bond-links
+  (let [document (repeat-units/create chain unit :square "n₁")
+        [copied _ ids] (m/append-document document document [0 60])
+        native-tree (chemdraw/write copied)
+        members [[2 3 6] (mapv ids [[:nodes 2] [:nodes 3] [:bonds 6]])]
+        crossings [[[5 2] [7 3]] (mapv #(mapv ids %) [[[:bonds 5] [:nodes 2]] [[:bonds 7] [:nodes 3]]])]
+        groups #(filter (fn [object] (= 0x8017 (:tag object))) (source/objects %))]
+    (is (= document (-> document svg/write svg/read)))
+    (is (empty? (cdxml/export-warnings document)))
+    (is (empty? (chemdraw/export-warnings document)))
+    (is (thrown-with-msg? js/Error #"bracketed chemistry" (chemistry/require-chemical-graph document)))
+    (doseq [restored [(cdxml/read (cdxml/write copied)) (-> native-tree cdx/write cdx/read chemdraw/read)]
+            :let [tree (chemdraw/write restored) units (groups tree)]]
+      (is (= 4 (count (:objects restored))))
+      (is (every? #(= "n₁" (:repeat-label %)) (vals (:objects restored))))
+      (is (= members (mapv source/bracket-members units)))
+      (is (= crossings (mapv #(mapv (fn [attachment] (vec (source/references (first (:children attachment))))) (:children %)) units)))
+      (is (= 4 (count (source/bracket-graphics tree)))))
+    (let [cut (m/selected-document document unit)]
+      (is (empty? (:objects cut)))
+      (is (empty? (groups (chemdraw/write cut))))
+      (is (seq (cdxml/export-warnings cut)))
+      (is (thrown-with-msg? js/Error #"bracketed chemistry" (chemistry/require-chemical-graph cut))))
+    (let [[extra id] (m/add-atom document [60 46])
+          branched (-> extra (m/connect 2 id) m/retain-brackets)]
+      (is (empty? (:objects branched)))
+      (is (empty? (groups (chemdraw/write branched))))
+      (is (seq (cdxml/export-warnings branched))))))

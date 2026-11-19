@@ -302,7 +302,8 @@
 (defn key-down! [event]
   (update-gesture-modifiers! event)
   (when-not (or (editing-text? event) (:template-panel @app-state) (:condense-edit @app-state)
-                (:bond-edit @app-state) (:style-edit @app-state) (:arrow-edit @app-state) (:stereo-edit @app-state) (:text-edit @app-state))
+                (:bond-edit @app-state) (:style-edit @app-state) (:arrow-edit @app-state) (:stereo-edit @app-state)
+                (:text-edit @app-state) (:repeat-edit @app-state))
     (let [key (.-key event) lower (str/lower-case key) command (or (.-metaKey event) (.-ctrlKey event))
           direction (nudge-directions key)
           nudge? (and direction (not command) (not (.-altKey event)) (canvas-key? event)
@@ -352,6 +353,7 @@
             (= key "Enter") (do (edit-atom!) true)
             (and (= lower "s") (.-shiftKey event)) (do (swap! app-state editor/begin-stereo-edit) true)
             (and (= lower "e") (.-shiftKey event)) (do (swap! app-state editor/begin-condensation) true)
+            (and (= lower "p") (.-shiftKey event)) (do (swap! app-state editor/begin-repeat) true)
             (= lower "e") (do (swap! app-state editor/expand-abbreviations) true)
             (#{"+" "="} key) (do (swap! app-state editor/adjust-charge 1) true)
             (= key "-") (do (swap! app-state editor/adjust-charge -1) true)
@@ -655,6 +657,31 @@
   (if apply? (swap! app-state editor/apply-style-edit) (swap! app-state dissoc :style-edit))
   (when-not (:style-edit @app-state) (some-> @svg-element .focus)))
 
+(defn finish-repeat! [apply?]
+  (if apply? (swap! app-state editor/apply-repeat) (swap! app-state editor/cancel))
+  (when-not (:repeat-edit @app-state) (some-> @svg-element .focus)))
+
+(defn repeat-editor [{:keys [shape label error preview]}]
+  [:form.atom-editor.repeat-unit-editor
+   {:role "dialog" :aria-label "Repeat unit"
+    :on-submit #(do (.preventDefault %) (finish-repeat! true))
+    :on-key-down #(when (= "Escape" (.-key %)) (.preventDefault %) (.stopPropagation %) (finish-repeat! false))}
+   [:div.atom-editor-heading [:strong "Repeat unit"] [:span "Enter to apply · Esc to cancel"]]
+   [:div.atom-properties
+    [:label [:span "Repeat label"]
+     [:input {:auto-focus true :value label
+              :on-change #(swap! app-state editor/preview-repeat {:label (.-value (.-target %))})}]]
+    [:label [:span "Bracket shape"]
+     [:select {:value (name shape)
+               :on-change #(swap! app-state editor/preview-repeat {:shape (keyword (.-value (.-target %)))})}
+      [:option {:value "square"} "Square"]
+      [:option {:value "round"} "Round"]
+      [:option {:value "curly"} "Curly"]]]]
+   (when error [:p.atom-error {:role "alert"} error])
+   [:div.atom-actions
+    [:button {:type "button" :on-click #(finish-repeat! false)} "Cancel"]
+    [:button {:type "submit" :disabled (nil? preview)} "Apply"]]])
+
 (defn drawing-style-editor [{:keys [fields error error-field]}]
   [:form.atom-editor.drawing-style-editor
    {:role "dialog" :aria-label "Drawing style"
@@ -794,11 +821,12 @@
 
 (defn editor-view []
   (let [state @app-state document (editor/document state)
+        inspector? (or (:style-edit state) (:repeat-edit state))
         export-format (:export-format state :svg)
         {:keys [x y zoom]} (:view state) [width height] (:size state)]
     [:main {:on-pointer-down-capture #(when (:nudge @app-state) (swap! app-state editor/finish-nudge))}
      [:header [:div.brand "molsketch" [:span "a chemical drawing workspace"]]
-      [:nav {:aria-label "Drawing files" :inert (when (:style-edit state) "")}
+      [:nav {:aria-label "Drawing files" :inert (when inspector? "")}
        [:button {:on-click new-drawing!} "New"]
        [:label.button "Open" [:input {:type "file" :accept ".cdx,.cdxml,.molsketch,.edn,.svg,.mol,.sdf,.smi,.smiles" :style {:display "none"}
                                       :on-change #(let [input (.-target %)]
@@ -817,7 +845,7 @@
        [:button {:on-click #(template-panel/open! app-state) :title "Drawing templates (Shift-T)"} "Templates…"]]]
      (if-let [draft (:reaction-edit state)]
        [reaction-panel/panel draft (fn [f & args] (apply swap! app-state update :reaction-edit f args)) finish-reaction! fit!]
-       [:div.toolbar {:role "toolbar" :aria-label "Drawing tools" :inert (when (:style-edit state) "")}
+       [:div.toolbar {:role "toolbar" :aria-label "Drawing tools" :inert (when inspector? "")}
       [tool-button :select "Select" "V"] [tool-button :lasso "Lasso" "U"] [tool-button :bond "Bond" "B"]
       [tool-button :chain "Chain" "J"]
       [tool-button :ring "Ring" "6"] [tool-button :bridge "Bridge" "Shift-B"] [tool-button :arrow "Arrow" "A"]
@@ -853,7 +881,9 @@
                   :title "Edit the selected arrow (Enter)"}
          (if (= :equilibrium (get-in document [:objects id :arrow-type])) "Equilibrium…" "Arrow…")])
       (when (and (not (:atom-edit state)) (seq (m/selection-nodes document (:selection state))))
-        [:button {:on-click #(swap! app-state editor/begin-condensation) :title "Condense selected fragment (Shift-E)"} "Condense…"])
+        [:<>
+         [:button {:on-click #(swap! app-state editor/begin-condensation) :title "Condense selected fragment (Shift-E)"} "Condense…"]
+         [:button {:on-click #(swap! app-state editor/begin-repeat) :title "Bracket selected repeat unit (Shift-P)"} "Repeat unit…"]])
       (when (and (not (:atom-edit state)) (seq (abbreviations/expandable-ids document (:selection state))))
         [:button {:on-click #(swap! app-state editor/expand-abbreviations) :title "Expand selected abbreviations (E)"} "Expand"])
       [:select {:aria-label "Arrange selection" :value "" :disabled (empty? (:selection state))
@@ -904,7 +934,7 @@
                     :class (cond (= :transform (get-in state [:gesture :mode])) "transforming"
                                  (:reaction-edit state) "reaction-pick"
                                  (= :lasso (:tool state)) "lasso")
-                    :style (when (or (:atom-edit state) (:bond-edit state) (:style-edit state) (:arrow-edit state) (:text-edit state))
+                    :style (when (or inspector? (:atom-edit state) (:bond-edit state) (:arrow-edit state) (:text-edit state))
                              {:pointer-events "none"})
                     :tab-index 0 :viewBox (str x " " y " " (/ width zoom) " " (/ height zoom))
                     :on-context-menu #(.preventDefault %)
@@ -958,6 +988,7 @@
       (when (:atom-edit state) [atom-editor])
       (when-let [edit (:bond-edit state)] [bond-editor edit])
       (when-let [edit (:style-edit state)] [drawing-style-editor edit])
+      (when-let [edit (:repeat-edit state)] [repeat-editor edit])
       (when-let [edit (:arrow-edit state)] [arrow-editor edit])
       (when (:agent-edit state) [agent-panel/panel app-state])
       (when-let [edit (:text-edit state)] [caption-editor edit])

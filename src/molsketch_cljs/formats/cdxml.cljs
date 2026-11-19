@@ -166,7 +166,10 @@
         charset (:charset (get (chemdraw/font-table tree) (first (sort (keys (chemdraw/font-table tree))))))
         attrs (reduce (fn [attrs tag]
                         (if-let [[_ name :as entry] (get schema/by-tag tag)]
-                          (if-let [data (get properties tag)] (assoc attrs name (schema/decode entry data charset)) (dissoc attrs name)) attrs))
+                          (if-let [data (get properties tag)]
+                            (assoc attrs name (if (= 0xa2a tag) (chemdraw/repeat-label object (chemdraw/font-table tree))
+                                                  (schema/decode entry data charset)))
+                            (dissoc attrs name)) attrs))
                       (or (:attrs source) (when (pos? (:id object)) {"id" (str (:id object))})) changed)
         attrs (cond-> attrs (pos? (:id object)) (assoc "id" (str (:id object))))
         attrs (reduce (fn [attrs [tag prefix]]

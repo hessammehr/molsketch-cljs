@@ -14,6 +14,7 @@
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reaction-edit :as reaction-edit]
             [molsketch-cljs.reactions :as reactions]
+            [molsketch-cljs.repeat-units :as repeat-units]
             [molsketch-cljs.selection :as selection]
             [molsketch-cljs.templates :as templates]
             [molsketch-cljs.util :as v]))
@@ -30,7 +31,7 @@
 
 (defn document [state]
   (or (get-in state [:atom-edit :preview]) (get-in state [:arrow-edit :preview]) (get-in state [:bond-edit :preview])
-      (get-in state [:style-edit :preview]) (get-in state [:text-edit :preview])
+      (get-in state [:style-edit :preview]) (get-in state [:text-edit :preview]) (get-in state [:repeat-edit :preview])
       (get-in state [:gesture :preview]) (get-in state [:nudge :preview]) (get-in state [:history :present])))
 
 (defn commit [state document]
@@ -38,7 +39,7 @@
                     (-> document m/retain-brackets m/synchronize-groups m/reconcile-schemes))
         items (m/all-items document)]
     (-> state (update :history h/commit document)
-        (dissoc :gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :reaction-edit :import-request :bridge)
+        (dissoc :gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit :reaction-edit :import-request :bridge)
         (update :selection #(m/expand-selection document (set/intersection % items)))
         (update :hover #(when (items %) %)))))
 
@@ -49,7 +50,7 @@
     (catch :default error (assoc state :message (.-message error)))))
 
 (defn cancel [state]
-  (cond-> (dissoc state :gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :template-preview :import-request :bridge)
+  (cond-> (dissoc state :gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit :template-preview :import-request :bridge)
     (:import-request state) (assoc :message "Import cancelled")
     (:nudge state) (assoc :message "Move cancelled")
     (#{:duplicate :chain :ring :template} (get-in state [:gesture :mode])) (assoc :selection (get-in state [:gesture :before-selection]))))
@@ -57,7 +58,26 @@
 (defn nudge-ready? [state]
   (and (seq (:selection state)) (#{:select :lasso} (:tool state))
        (not-any? state [:gesture :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :reaction-edit :template-panel
-                        :condense-edit :text-edit :structure-input :import-request])))
+                        :condense-edit :text-edit :repeat-edit :structure-input :import-request])))
+
+(defn preview-repeat [state settings]
+  (let [{:keys [base selection shape label] :as draft} (merge (dissoc (:repeat-edit state) :preview :error) settings)]
+    (try
+      (assoc state :repeat-edit (assoc draft :preview (repeat-units/create base selection shape label)))
+      (catch :default error (assoc state :repeat-edit (assoc draft :error (.-message error)))))))
+
+(defn begin-repeat [state]
+  (let [state (cancel state)]
+    (-> state
+        (assoc :repeat-edit {:base (document state) :selection (:selection state) :shape :square :label "n"} :hover nil)
+        (preview-repeat {}))))
+
+(defn apply-repeat [state]
+  (let [{:keys [base preview]} (:repeat-edit state)]
+    (cond
+      (not= base (get-in state [:history :present])) (assoc (cancel state) :message "The drawing changed. Open Repeat unit again.")
+      preview (assoc (commit state preview) :message "Repeat unit added")
+      :else state)))
 
 (defn finish-nudge [state]
   (if-let [preview (get-in state [:nudge :preview])]

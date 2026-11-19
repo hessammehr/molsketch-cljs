@@ -298,12 +298,30 @@
     [(retain-groups (update document :groups #(apply dissoc % (map second outer))))
      (expand-selection document selection)]))
 
+(defn crossing-bonds [document atoms]
+  (into (sorted-map)
+        (keep (fn [[id bond]]
+                (let [[inner :as inside] (filter atoms (ends bond))]
+                  (when (= 1 (count inside)) [id inner]))))
+        (:bonds document)))
+
+(defn repeat-members-current? [document objects {:keys [bracket-members bracket-crossing bracket-peers]}]
+  (or (nil? bracket-crossing)
+      (let [atoms (into #{} (keep (fn [[kind id]] (when (= kind :nodes) id))) bracket-members)
+            crossings (crossing-bonds document atoms)
+            claimed (into {} (keep (fn [id]
+                                     (when-let [[[_ bond] [_ inner]] (:bracket-crossing (objects id))]
+                                       [bond inner]))) bracket-peers)]
+        (and (= crossings claimed)
+             (= bracket-members (into (molecular-items document atoms) (map (fn [id] [:bonds id])) (keys crossings)))))))
+
 (defn retain-brackets [document]
   (update document :objects
           (fn [objects]
-            (into {} (filter (fn [[_ {:keys [bracket-members bracket-peers]}]]
-                               (and (every? #(get-in document %) bracket-members)
-                                    (every? objects bracket-peers)))) objects))))
+            (let [retained (into {} (filter (fn [[_ {:keys [bracket-members] :as object}]]
+                                              (and (every? #(get-in document %) bracket-members)
+                                                   (repeat-members-current? document objects object)))) objects)]
+              (into {} (filter (fn [[_ {:keys [bracket-peers]}]] (every? retained bracket-peers))) retained)))))
 
 (defn selected-document [document selection]
   (if (empty? selection)
@@ -538,6 +556,7 @@
         :objects (cond-> (transform-object entity translate)
                    (:bracket-members entity) (update :bracket-members #(into #{} (keep (fn [[kind :as item]]
                                                                                        (when-let [id (ids item)] [kind id]))) %))
+                   (:bracket-crossing entity) (update :bracket-crossing #(mapv (fn [[kind :as item]] [kind (ids item)]) %))
                    (:bracket-peers entity) (update :bracket-peers #(into #{} (keep (fn [id] (ids [:objects id]))) %)))
         :bonds (assoc entity :nodes (set (map #(ids [:nodes %]) (:nodes entity)))
                             :ends (mapv #(ids [:nodes %]) (ends entity)))))))
