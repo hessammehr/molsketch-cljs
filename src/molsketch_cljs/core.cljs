@@ -11,6 +11,7 @@
             [molsketch-cljs.reaction-edit :as reaction-edit]
             [molsketch-cljs.reaction-panel :as reaction-panel]
             [molsketch-cljs.editor :as editor]
+            [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.events :as events]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.util :as v]
@@ -304,6 +305,8 @@
                                    (= :transform (get-in state [:gesture :mode])) #(assoc (editor/cancel %) :message "Transform cancelled")
                                    (= :template (:tool state)) editor/disarm-template
                                    (= :bridge (:tool state)) editor/cancel-bridge
+                                   (= :ring-fill (:tool state)) #(-> % editor/cancel (dissoc :ring-fill-colour)
+                                                                 (assoc :tool :select :message "Ring fill tool closed"))
                                    :else #(-> % editor/cancel (assoc :selection #{} :hover nil :tool :select)))) true)
             (= key " ") (do (swap! app-state assoc :space true) true)
             (and command (= lower "z")) (do (swap! app-state (if (.-shiftKey event) editor/redo editor/undo)) true)
@@ -814,7 +817,7 @@
   (set! (.-open menu) false)
   (some-> (.querySelector menu "summary") .focus))
 
-(defn colour-picker [session selection]
+(defn colour-menu [title swatches disabled? choose!]
   [:details.drawing-colours
    {:on-key-down (fn [event]
                    (case (.-key event)
@@ -827,15 +830,15 @@
                (let [menu (.-currentTarget event)]
                  (when-not (.contains menu (.-relatedTarget event))
                    (set! (.-open menu) false))))}
-   [:summary "Colour…"]
+   [:summary title]
    [:div.colour-options
-    (when (empty? selection) [:p "Select artwork to apply a colour."])
-    (for [[label colour] m/drawing-colours]
-      ^{:key colour}
-      [:button {:type "button" :disabled (empty? selection) :title colour
+    (when disabled? [:p "Select artwork to apply a colour."])
+    (for [[label colour] swatches]
+      ^{:key label}
+      [:button {:type "button" :disabled disabled? :title colour
                 :on-click (fn [event]
-                            (apply-colour! session label colour)
-                            (close-colours! (.closest (.-currentTarget event) "details")))}
+                            (close-colours! (.closest (.-currentTarget event) "details"))
+                            (choose! label colour))}
        [:span.colour-swatch {:style {:background-color colour} :aria-hidden true}] label])]])
 
 (defn editor-view [{:keys [app-state svg-element attach-canvas id-prefix] :as session} label]
@@ -936,7 +939,11 @@
       [:button {:on-click #(fit! session)} "Fit"]
       [:button {:on-click #(swap! app-state editor/begin-style-edit)
                 :disabled (boolean (:style-edit state)) :title "Drawing style (Shift-M)"} "Drawing style…"]
-      [colour-picker session (:selection state)]
+      [colour-menu "Colour…" m/drawing-colours (empty? (:selection state)) #(apply-colour! session %1 %2)]
+      [colour-menu "Ring fill…" (conj ring-fills/palette ["Clear fill" nil]) false
+       (fn [_ colour]
+         (swap! app-state editor/arm-ring-fill colour)
+         (some-> @svg-element .focus))]
       [:button {:on-click #(clean! session) :title "Clean up geometry (L)"} "Clean"]
       [:select {:aria-label "Aromatic depiction" :value ""
                 :on-change #(depict-aromatic! session (keyword (.-value (.-target %))))}
@@ -960,7 +967,8 @@
       [:svg.canvas {:ref attach-canvas :role "application" :aria-label (or label "Chemical structure editor")
                     :class (cond (= :transform (get-in state [:gesture :mode])) "transforming"
                                  (:reaction-edit state) "reaction-pick"
-                                 (= :lasso (:tool state)) "lasso")
+                                 (= :lasso (:tool state)) "lasso"
+                                 (= :ring-fill (:tool state)) "ring-fill")
                     :style (when (or inspector? (:atom-edit state) (:bond-edit state) (:arrow-edit state) (:text-edit state))
                              {:pointer-events "none"})
                     :tab-index 0 :viewBox (str x " " y " " (/ width zoom) " " (/ height zoom))

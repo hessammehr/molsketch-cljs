@@ -14,6 +14,7 @@
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.repeat-units :as repeat-units]
+            [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.transfer :as transfer]
             [molsketch-cljs.templates :as templates]
             [molsketch-cljs.chemistry :as chemistry]
@@ -52,6 +53,7 @@
    :schemes (mapv (fn [[id steps]] {:id id :steps steps}) (sort-by key (:schemes document)))
    :aromatic (mapv (fn [{:keys [boundary fused?]}] {:boundary boundary :fused? fused?})
                    (mapcat :systems (m/current-aromatic document)))
+   :ring-fills (mapv #(select-keys % [:face :colour]) (ring-fills/layers document))
    :warnings (mapv :message (:warnings document))})
 
 (defn require! [condition message]
@@ -207,6 +209,7 @@
    "chain" [:id :at :atom :bonds :angle :flip]
    "bridge" [:ends :length :elements :side :atoms :bonds]
    "ring" [:at :atom :bond :size :angle :side :alternating :atoms :bonds]
+   "fill-ring" [:at :color]
    "set-atom" [:id :properties] "set-bond" [:id :properties]
    "stereo-group" [:items :group :show-label]
    "condense" [:id :items :label :atom] "expand" [:items]
@@ -408,6 +411,12 @@
                             (-> (placed context document selection command) (bind-id (:attachment command) :bonds attachment)))
                      :else (let [[document selection] (templates/place document fragment (point at) (or angle 0))]
                              (placed context document selection command))))
+      "fill-ring" (let [colour (:color command)
+                        _ (require! (and (contains? command :color) (or (nil? colour) (ring-fills/colour? colour)))
+                                    "Supply a ring colour as #RRGGBB or null to clear the fill")
+                        face (ring-fills/at document (point (:at command)))]
+                    (require! face "The point must be inside a bounded ring")
+                    (update context :document ring-fills/set-fill face colour))
       "aromatic" (let [mode (choice (:mode command) #{:circle :bonds} "aromatic depiction")]
                    (-> (chemistry/aromatic-depiction document (items context (:items command)) mode)
                        (.then (fn [{:keys [document systems unverified]}]
@@ -456,7 +465,7 @@
                                           (-> (js/Promise.resolve nil) (.then #(execute context command))
                                               (.then (fn [result]
                                                        (if (identical? (get-in context [:document :bonds]) (get-in result [:document :bonds])) result
-                                                         (let [document (-> (:document result) m/retain-brackets m/synchronize-groups m/reconcile-schemes)]
+                                                         (let [document (-> (:document result) m/retain-brackets m/synchronize-groups m/reconcile-schemes ring-fills/retain)]
                                                            (assoc result :document document
                                                                          :selection (m/expand-selection document (:selection result)))))))
                                               (.catch #(throw (ex-info (str "Command " (inc index) ": " (.-message %)) {:index index} %)))))))

@@ -26,7 +26,7 @@
 :where(.molsketch-editor) .zoom { margin-left: auto; font-size: 11px; color: #6b7c7c; }
 :where(.molsketch-editor) .canvas-wrap { position: relative; flex: 1; margin: 0 18px; min-height: 0; background: white; box-shadow: 0 1px 8px #26383b09; border: 1px solid #e4e7e1; }
 :where(.molsketch-editor) .canvas { display: block; height: 100%; width: 100%; touch-action: none; user-select: none; outline: none; }
-:where(.molsketch-editor) .canvas.lasso { cursor: crosshair; }
+:where(.molsketch-editor) .canvas.lasso, :where(.molsketch-editor) .canvas.ring-fill { cursor: crosshair; }
 :where(.molsketch-editor) .empty-hint { position: absolute; pointer-events: none; top: 45%; width: 100%; text-align: center; color: #86918b; font-size: 13px; }
 :where(.molsketch-editor) .caption-editor textarea { display: block; width: 100%; min-height: 72px; padding: 8px; resize: vertical; font: inherit; border: 1px solid #d5ded9; border-radius: 4px; }
 :where(.molsketch-editor) .caption-controls { display: flex; gap: 4px; margin: 8px 0 12px; align-items: center; }

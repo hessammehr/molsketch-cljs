@@ -15,6 +15,7 @@
             [molsketch-cljs.reaction-edit :as reaction-edit]
             [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.repeat-units :as repeat-units]
+            [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.selection :as selection]
             [molsketch-cljs.templates :as templates]
             [molsketch-cljs.util :as v]))
@@ -37,7 +38,7 @@
 
 (defn commit [state document]
   (let [document (if (identical? (:bonds document) (get-in state [:history :present :bonds])) document
-                    (-> document m/retain-brackets m/synchronize-groups m/reconcile-schemes))
+                    (-> document m/retain-brackets m/synchronize-groups m/reconcile-schemes ring-fills/retain))
         items (m/all-items document)]
     (-> state (update :history h/commit document)
         (dissoc :gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
@@ -395,10 +396,24 @@
                                   grip (assoc :frame frame :grip grip)))]
       (if (#{:ring :template :bridge} mode) (pointer-move (dissoc state :template-preview) point modifiers) state))))
 
+(defn arm-ring-fill [state colour]
+  (assoc (cancel state) :tool :ring-fill :ring-fill-colour colour :hover nil
+         :message (if colour "Click a ring interior to colour it · Esc to finish"
+                      "Click a ring interior to clear its fill · Esc to finish")))
+
+(defn paint-ring-at [state point]
+  (let [doc (document state) colour (:ring-fill-colour state)]
+    (if-let [face (ring-fills/at doc point)]
+      (-> state (commit (ring-fills/set-fill doc face colour))
+          (assoc :message (if colour "Ring coloured" "Ring fill cleared")))
+      (assoc state :message "Click inside a bounded ring"))))
+
 (defn pointer-down [state point modifiers]
-  (if (and (:reaction-edit state) (not (:pan modifiers)))
-    (update state :reaction-edit reaction-edit/pick (target state point))
-    (begin-gesture state point modifiers)))
+  (cond
+    (:pan modifiers) (begin-gesture state point modifiers)
+    (:reaction-edit state) (update state :reaction-edit reaction-edit/pick (target state point))
+    (= :ring-fill (:tool state)) (paint-ring-at state point)
+    :else (begin-gesture state point modifiers)))
 
 (defn movement [start end modifiers]
   (let [[dx dy :as delta] (v/displacement start end)]
@@ -593,6 +608,7 @@
     (case (:tool state)
       :template (hover-template state point modifiers)
       :bridge (preview-bridge state point modifiers)
+      :ring-fill (assoc state :cursor point :hover nil)
       (assoc state :hover (target state point) :cursor point))))
 
 (defn refresh-modifiers [state modifiers]

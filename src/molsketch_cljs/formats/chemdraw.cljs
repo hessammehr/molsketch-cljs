@@ -883,12 +883,16 @@
       (when (some (fn [[items n]] (> n (get retained items 0))) (frequencies (map :items expected)))
         ["This export omits a bracketed group whose members or crossing bonds are missing."]))))
 
+(defn ring-fill-warnings [document]
+  (when (seq (:ring-fills document))
+    ["ChemDraw export omits ring fills. Save molsketch or SVG to retain them."]))
+
 (defn export-warnings [document]
   (let [tree (when (or (:cdx-source document) (seq (:cdx-imports document))
                       (seq (m/current-aromatic document)) (seq (m/stereo-group-keys document))
                       (some #(= :bracketed-group (:feature %)) (:warnings document))) (write document))]
     (cond-> (vec (concat (arrow-warnings document) (cdx-radical-warnings document) (bond-warnings document tree)
-                         (stereo-warnings tree) (bracket-warnings document tree)))
+                         (stereo-warnings tree) (bracket-warnings document tree) (ring-fill-warnings document)))
       (some #(seq (get-in % [:cdx-source :tree :xml-losses]))
             (tree-seq #(seq (:cdx-imports %)) #(map :document (:cdx-imports %)) document))
       (conj "CDX conversion omits some CDXML-only properties or objects. Save CDXML or the drawing to retain them."))))

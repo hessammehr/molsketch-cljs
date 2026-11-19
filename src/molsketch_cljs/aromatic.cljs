@@ -4,7 +4,7 @@
 
 (defn edges [ring] (mapv set (partition 2 1 (conj ring (first ring)))))
 
-(defn fused-faces [faces]
+(defn joined-by-vertex [faces]
   (loop [remaining (vec faces) systems []]
     (if-let [face (first remaining)]
       (let [[system remainder]
@@ -15,6 +15,11 @@
                   (recur (into system joined) (into occupied cat joined) (filterv (complement adjacent?) remaining))
                   [system remaining])))]
         (recur remainder (conj systems system))) systems)))
+
+(defn adjacency [edges]
+  (reduce (fn [result edge]
+            (let [[a b] (seq edge)]
+              (-> result (update a (fnil conj #{}) b) (update b (fnil conj #{}) a)))) {} edges))
 
 (defn simple-cycle [border]
   (let [neighbours (reduce (fn [result edge]
@@ -38,7 +43,7 @@
                   (when boundary
                     {:boundary boundary :seams seams :fused? (> (count faces) 1)
                      :bonds (into #{} (comp (map bond-ids) (filter aromatic-bonds)) (keys counts))}))))
-        (fused-faces (for [ring rings :when (every? aromatic-atoms ring)
+        (joined-by-vertex (for [ring rings :when (every? aromatic-atoms ring)
                            :let [face (edges ring)] :when (every? bond-ids face)] face))))
 
 (defn paired [points] (map vector points (concat (rest points) [(first points)])))
@@ -53,10 +58,7 @@
   (reduce + (for [[[x y] [z w]] (paired points)] (- (* x w) (* y z)))))
 
 (defn enclosed-faces [edges position]
-  (let [neighbours (reduce (fn [result edge]
-                             (let [[a b] (sort edge)]
-                               (-> result (update a (fnil conj []) b) (update b (fnil conj []) a))))
-                           {} edges)
+  (let [neighbours (adjacency edges)
         ;; Following the next spoke in angular order walks one side of every
         ;; edge. The outside walk winds in the opposite direction to the faces.
         turns (into {} (for [[id neighbours] neighbours

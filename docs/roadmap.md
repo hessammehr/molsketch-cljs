@@ -182,7 +182,8 @@ Recreate representative reference structures using the editor, including complex
 
 ## Ring interior colours
 
-- [ ] Fill individual bounded ring faces with colour beneath the existing bonds and labels. Support isolated, fused, and macrocyclic examples, follow the ring through geometry edits, and preserve editable vector artwork.
+- [x] Colour individual isolated, fused, spiro and macrocyclic ring interiors beneath bonds, labels and delocalisation circles. Fills follow coordinate edits and retain their colours in editable SVG and EMF. Verified independent fused-face colouring, Undo, motion, and editable SVG paste in the browser, plus EMF import in Inkscape.
+- [ ] Preserve ring fills in CDX and CDXML and verify a native ChemDraw round trip. The current exports report omitted fills.
 - [x] The user approved the specimen swatches: Mist blue `#E1ECF3`, Soft sage `#E7EEE1`, Pale straw `#F5EDD6`, Shell pink `#F4E4E8`, Lilac grey `#EAE5F2`, and Warm clay `#F5E7DE`.
 
 ## React embedding

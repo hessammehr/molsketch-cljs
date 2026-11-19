@@ -7,6 +7,7 @@
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.groups :as groups]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.stereo-labels :as stereo-labels]
             [molsketch-cljs.typography :as typography]
             [molsketch-cljs.util :as v]))
@@ -618,6 +619,8 @@
                 (for [id (sort (keys (:objects document))) :let [shape (object document id)] :when shape]
                   [[:objects id] (with-meta shape {:key (str "o" id)})]))]
     [:g {:shape-rendering "geometricPrecision"}
+     (for [{:keys [face colour] polygon :points} (ring-fills/layers document)]
+       ^{:key (str "fill" face)} [:polygon {:points (points polygon) :fill colour :data-ring-fill true}])
      (if-let [groups (not-empty (:groups document))] (grouped-shapes groups shapes) (map second shapes))]))
 
 (defn bounds

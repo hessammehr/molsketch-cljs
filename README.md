@@ -28,6 +28,8 @@ Build the full editor as a local React package with `npm run build:react`. The [
 
 ## Drawing
 
+Use **Ring fill…**, pick a pastel, and click a ring interior. Fused rings can be filled individually. Pick **Clear fill** to remove a colour or press **Esc** to return to selection. Each click is an undoable edit. Fills move with their rings and are retained in molsketch, editable SVG, EMF, and vector PDF. ChemDraw export omits ring fills and reports this in its warnings.
+
 - **B**: draw a bond by clicking or dragging. Endpoints snap to atoms and 30° angles; hold **Alt** for a free endpoint.
 - **J**: drag a regular zigzag chain from empty space or an atom. Length grows and shrinks with the drag; **Shift** flips the zigzag and **Alt** frees its direction. Its endpoint can snap to an existing atom. Release for one undo step, or **Escape** to cancel.
 - **4–8**: choose a ring size, then click or drag to place it. Drag from an atom for a shared-atom/spiro attachment, or from a bond to fuse a ring on the chosen side. **Alt** frees the drag angle. Hover an atom/bond and press the number to graft immediately; **Alt-number** reverses the automatic direction/side. **Shift** adds alternating double bonds. The Ring controls offer sizes 3–12 and an Alternating checkbox. Previews cancel with Escape; each placement is one undo step.

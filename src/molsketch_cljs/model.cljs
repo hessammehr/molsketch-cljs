@@ -1,6 +1,7 @@
 (ns molsketch-cljs.model
   (:require [clojure.set :as set]
             [molsketch-cljs.groups :as groups]
+            [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.util :as v]))
 
 ;; Coordinates and drawing dimensions are points, as in the reference CDX.
@@ -339,7 +340,7 @@
           (dissoc :source :mol-source)
           (cond-> (or (:cdx-source document) (seq (:cdx-imports document)))
             (assoc-in [:cdx-source :partial?] true))
-          retain-brackets retain-groups retain-warnings retain-aromatic retain-schemes))))
+          retain-brackets retain-groups retain-warnings retain-aromatic ring-fills/retain retain-schemes))))
 
 (defn delete-selection [document selection]
   (let [ids (into #{} (keep (fn [[k id]] (when (= k :nodes) id))) selection)
@@ -352,7 +353,7 @@
         (update :objects #(apply dissoc % (map second (:objects selected))))
         (cond-> (and (seq ids) (drawing-records document))
           (assoc :records (records-for-nodes document (into #{} (remove ids) (keys (:nodes document))))))
-        retain-brackets retain-groups retain-warnings retain-aromatic reconcile-schemes)))
+        retain-brackets retain-groups retain-warnings retain-aromatic ring-fills/retain reconcile-schemes)))
 
 (defn translation? [f]
   (let [origin (f [0 0])]
@@ -490,7 +491,7 @@
             (assoc :records (mapv (fn [record] (update record :nodes #(into #{} (map replace) %)))
                                   (drawing-records document))))
           (map-scheme-steps #(remap-step-items % replace identity))
-          retain-brackets synchronize-groups retain-warnings retain-aromatic reconcile-schemes))))
+          retain-brackets synchronize-groups retain-warnings retain-aromatic ring-fills/retain reconcile-schemes))))
 
 (defn bond-order [document id]
   (reduce + 0 (for [[_ bond] (:bonds document) :when (contains? (set (:nodes bond)) id)]
@@ -613,12 +614,14 @@
                                                             (update :seams #(into #{} (map node-id) %))
                                                             (update :bonds #(into #{} (map (fn [id] (ids [:bonds id]))) %)))) systems)))))
                        (current-aromatic fragment))
+        fills (ring-fills/remap (:ring-fills fragment) node-id)
         schemes (into {} (map (fn [[id steps]] [(ids [:schemes id]) (mapv #(remap-step % ids) steps)])) (:schemes fragment))
         records (or (drawing-records fragment) [(drawing-record fragment)])]
     [(-> result
          (cond-> (and (not keep-drawing-style?) (not (import-style-mode fragment)) (empty? (all-items document)))
            (assoc :style (:style fragment)))
          (cond-> (seq aromatic) (update :aromatic (fnil into []) aromatic))
+         (cond-> (seq fills) (update :ring-fills merge fills))
          (cond-> (seq schemes) (update :schemes merge schemes))
          (cond-> (or (:cdx-source fragment) (seq (:cdx-imports fragment)))
            (update :cdx-imports (fnil conj []) (cond-> {:document fragment :ids ids :offset offset}
