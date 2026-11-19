@@ -69,6 +69,45 @@
     (is (= 12 (get-in node [:style :font-size])))
     (is (= 1 (get-in (-> edited cdxml/write cdxml/read) [:nodes 1 :charge])))))
 
+(deftest element-choice-replaces-chemical-fields-and-keeps-the-drawing
+  (let [original (cdxml/read
+                  (str "<CDXML><page id='10'><fragment id='11'><n id='1' p='20 20'/>"
+                       "<n id='2' p='34.4 20' Element='8' Isotope='18' Charge='-1' NumHydrogens='0'>"
+                       "<t id='4' p='34.4 24'><s face='64' size='12'>18</s><s face='97' size='12'>O</s>"
+                       "<s face='64' size='12'>-</s></t></n><b id='3' B='1' E='2'/></fragment></page></CDXML>"))
+        start (assoc (editor/create original) :selection #{[:nodes 2]})
+        unchanged (editor/set-element start :O)
+        applied (editor/set-element start :Cl)
+        drawing (editor/document applied)
+        edited (get-in drawing [:nodes 2])
+        from-label (-> start (editor/begin-atom-edit [0 0]) (editor/change-atom-field :label "Cl")
+                       editor/apply-atom-edit editor/document (get-in [:nodes 2]))]
+    (is (= original (editor/document unchanged)))
+    (is (empty? (get-in unchanged [:history :past])))
+    (is (= {:elem :Cl} (select-keys edited atoms/chemical-keys) (select-keys from-label atoms/chemical-keys)))
+    (is (= (get-in original [:nodes 2 :pos]) (:pos edited)))
+    (is (= (:bonds original) (:bonds drawing)))
+    (is (= 12 (get-in edited [:style :font-size])))
+    (is (= 1 (:label-face edited)))
+    (is (= original (editor/document (editor/undo applied))))
+    (is (= 1 (count (get-in applied [:history :past]))))
+    (doseq [restored [(-> drawing cdxml/write cdxml/read) (-> drawing chemdraw/write cdx/write cdx/read chemdraw/read)]]
+      (is (= "Cl" (text-of restored 2)))
+      (is (= 12 (-> (typography/layout (drawing/style restored (get-in restored [:nodes 2]))
+                                       (drawing/atom-runs restored 2)) :runs first :size)))
+      (is (= {:elem :Cl} (select-keys (get-in restored [:nodes 2]) atoms/chemical-keys))))))
+
+(deftest explicit-properties-override-the-new-element-defaults
+  (let [original {:elem :C :pos [20 20] :charge -1 :radical 2 :isotope 13 :hydrogen-count 3
+                  :valence 4 :mass-difference 1 :label "13CH3−•"}
+        replaced (atoms/update-node original {:elem :N})
+        explicit (atoms/update-node original {:elem :N :isotope 15 :hydrogen-count 4 :charge 1})
+        charged (atoms/update-node original {:charge 1})]
+    (is (= {:elem :N} (select-keys replaced atoms/chemical-keys)))
+    (is (not-any? replaced [:label :valence :mass-difference]))
+    (is (= {:elem :N :isotope 15 :hydrogen-count 4 :charge 1} (select-keys explicit atoms/chemical-keys)))
+    (is (= {:elem :C :isotope 13 :hydrogen-count 3 :charge 1 :radical 2} (select-keys charged atoms/chemical-keys)))))
+
 (deftest label-typography-preserves-imported-formulas
   (let [source (str "<CDXML LabelFont='3'><fonttable><font id='3' name='Helvetica Bold'/></fonttable>"
                     "<page id='10'><fragment id='11'><n id='1' p='20 20'/>"

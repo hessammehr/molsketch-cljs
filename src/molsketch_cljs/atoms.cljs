@@ -124,12 +124,20 @@
       (and font (not= font (family font))) (assoc-in [:style :font] (family font))
       (seq (:label-runs node)) (update :label-runs #(mapv style-run %)))))
 
+(defn- replacement-properties [node properties]
+  (if (and (contains? properties :elem)
+           (or (not= (:elem node :C) (:elem properties))
+               (and (contains? properties :label) (nil? (:label properties)) (not (simple-label? node)))))
+    (merge {:label nil :charge nil :isotope nil :radical nil :hydrogen-count nil} properties)
+    properties))
+
 (defn update-node
   "Apply explicit property changes and invalidate only derived label data.
   Untouched imported labels retain their original runs and placement."
   [node properties & [inherited-font]]
   (let [{:keys [style label-face]} properties
         properties (cond-> (dissoc properties :style :label-face) (contains? properties :elem) (update :elem #(or % :C)))
+        properties (replacement-properties node properties)
         changed (set (filter #(not= (get node %) (get properties %)) (keys properties)))
         chemical? (some changed chemical-keys)
         label? (some changed (concat chemical-keys [:generic-nickname :label :label-visibility :hide-hydrogens?]))
@@ -156,3 +164,8 @@
                                       (and (= key :label-visibility) (= value :auto)))
                                 (dissoc node key) (assoc node key value))) result properties))]
     (cond-> result (seq style) (m/restyle style) (some? label-face) (set-typeface label-face inherited-font))))
+
+(defn choose-element [node element]
+  (if (and (= element (:elem node :C)) (not (:abbreviation node)) (simple-label? node))
+    node
+    (update-node node {:elem element :label nil :generic-nickname nil})))

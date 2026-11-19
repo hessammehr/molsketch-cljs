@@ -992,7 +992,7 @@
   (if (and position (empty? (m/selection-nodes (document state) (active-selection state))))
     (let [[document id] (m/add-atom (document state) position {:elem element})]
       (-> state (commit document) (assoc :selection #{[:nodes id]} :hover nil)))
-    (change-atoms state #(atoms/update-node % {:elem element :label nil :hydrogen-count nil}))))
+    (change-atoms state #(atoms/choose-element % element))))
 
 (defn adjust-charge [state delta]
   (change-atoms state #(atoms/update-node % {:charge (max -128 (min 127 (+ (:charge % 0) delta)))})))
