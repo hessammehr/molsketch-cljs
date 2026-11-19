@@ -5,7 +5,7 @@
 (defonce root (atom nil))
 
 (defn ^:dev/after-load render! []
-  (when @root (dom/render @root [:> component/editor-component #js {:standalone true}])))
+  (when @root (dom/render @root [:r> component/editor-component #js {:standalone true}])))
 
 (defn ^:export init []
   (when-not @root (reset! root (dom/create-root (.getElementById js/document "app"))))

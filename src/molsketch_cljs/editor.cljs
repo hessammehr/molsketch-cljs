@@ -426,7 +426,8 @@
   (when (and from to (not= from to))
     (let [length (:bridge-length state 1)
           options {:ends [from to] :length length
-                   :elements (vec (repeat length (:bridge-element state :C))) :flip? (:shift modifiers)}]
+                   :elements (vec (repeat length (:bridge-element state :C)))
+                   :flip? (not= (boolean (:bridge-flip? state)) (boolean (:shift modifiers)))}]
       (if (and (identical? base (:base previous)) (= options (:options previous))) previous
         (assoc (try (bridges/bridge base options)
                     (catch :default error {:error (.-message error)}))
@@ -445,9 +446,7 @@
   (let [state (cancel state)
         atoms (sort (keep bridge-atom (:selection state)))
         [start end] (when (and (= 2 (count atoms)) (= 2 (count (:selection state)))) atoms)]
-    (-> state (assoc :tool :bridge :bridge {:start start :end end} :hover nil
-                     :message (if end "Enter places the bridge · Shift flips the preview"
-                                "Drag between bridgeheads or click two atoms · Shift flips the bridge"))
+    (-> state (assoc :tool :bridge :bridge {:start start :end end} :hover nil :message nil :bridge-flip? false)
         (preview-bridge (:cursor state) {}))))
 
 (defn refresh-bridge [state modifiers]
@@ -455,6 +454,9 @@
 
 (defn bridge-option [state key value]
   (refresh-bridge (assoc state key value) (get-in state [:bridge :modifiers])))
+
+(defn bridge-preview [state]
+  (or (get-in state [:gesture :bridge-result]) (get-in state [:bridge :result])))
 
 (defn commit-bridge [state {:keys [document atoms]}]
   (let [state (commit state document)
@@ -511,6 +513,18 @@
       (and (= kind :bonds)
            (every? #(contains? selection [:nodes %]) (get-in document [:bonds id :nodes])))))
 
+(defn- atom-drag [document selection [kind id :as target]]
+  (when (and (= kind :nodes) (= selection #{target}))
+    (let [neighbours (m/neighbours document id)
+          position (get-in document [:nodes id :pos])]
+      (case (count neighbours)
+        0 nil
+        1 (let [pivot (get-in document [:nodes (first neighbours) :pos])
+                length (v/distance position pivot)]
+            (when (> length 1e-8) {:pivot pivot :position position :length length}))
+        (let [molecule (m/molecular-items document (m/component document id))]
+          {:molecule molecule :alignment (delay (arrange/alignment-geometry document molecule))})))))
+
 (defn begin-gesture [state point modifiers]
   (let [doc (document state)
         frame (when-not (:pan modifiers) (selection-frame state))
@@ -544,7 +558,8 @@
                                          :view (:view state) :modifiers modifiers :handle handle}
                                   (= mode :duplicate) (assoc :preview working)
                                   (#{:move :duplicate} mode) (assoc :alignment (delay (arrange/alignment-geometry working moving)))
-                                  (= mode :move) (assoc :join-anchor (movable-join-anchor doc selection target))
+                                  (= mode :move) (assoc :join-anchor (movable-join-anchor doc selection target)
+                                                        :atom-drag (atom-drag doc moving target))
                                   (= mode :bridge) (assoc :bridge-start (or (get-in state [:bridge :start]) (bridge-atom target)))
                                   (= mode :bond) (assoc :bond-properties (:bond-properties state {:order 1 :display :solid}))
                                   grip (assoc :frame frame :grip grip)))]
@@ -586,7 +601,7 @@
   (let [[dx dy :as delta] (v/displacement start end)]
     (if (:shift modifiers) (if (> (abs dx) (abs dy)) [dx 0] [0 dy]) delta)))
 
-(defn preview-join [document selection anchor delta zoom fixed-axis previous]
+(defn preview-join [document selection anchor delta zoom fixed-axis previous terminal]
   (when (and anchor (> (* zoom (v/len delta)) 3))
     (let [moving (m/selection-nodes document selection)
           proposed (v/translate (get-in document [:nodes anchor :pos]) delta)
@@ -594,8 +609,10 @@
                       (keep (fn [[id {:keys [pos]}]]
                               (let [distance (v/distance proposed pos)
                                     on-axis? (or (nil? fixed-axis)
-                                                 (<= (abs (- (nth proposed fixed-axis) (nth pos fixed-axis))) 1e-8))]
-                                (when (and (not (moving id)) on-axis? (<= (* distance zoom) 8)) [distance id]))))
+                                                 (<= (abs (- (nth proposed fixed-axis) (nth pos fixed-axis))) 1e-8))
+                                    reachable? (or (nil? terminal)
+                                                   (<= (abs (- (v/distance (:pivot terminal) pos) (:length terminal))) 1e-6))]
+                                (when (and (not (moving id)) on-axis? reachable? (<= (* distance zoom) 8)) [distance id]))))
                       sort first second)]
       (when target
         (if (= target (:target previous)) previous
@@ -604,17 +621,31 @@
               {:target target :document joined :selection (m/molecular-items joined (m/component joined target))})
             (catch :default error {:target target :error (.-message error)})))))))
 
-(defn preview-translation [state {:keys [working selection alignment join-anchor join-preview]} delta modifiers]
-  (let [fixed-axis (when (:shift modifiers) (if (zero? (first delta)) 0 1))
+(defn- pivot-offset [{:keys [pivot length position]} delta]
+  (let [direction (v/displacement pivot (v/translate position delta))]
+    (if (< (v/len-squared direction) 1e-16) [0 0]
+      (let [end (v/translate pivot (v/normalize direction length))]
+        (if (< (v/distance-squared position end) 1e-16) [0 0]
+          (v/displacement position end))))))
+
+(defn preview-translation [state {:keys [working selection alignment join-anchor join-preview atom-drag]} delta modifiers]
+  (let [free? (:alt modifiers)
+        whole (when-not free? (:molecule atom-drag))
+        terminal (when (and (:pivot atom-drag) (not (or free? (:align modifiers)))) atom-drag)
+        moving (or whole selection)
+        alignment (if whole (:alignment atom-drag) alignment)
+        fixed-axis (when (:shift modifiers) (if (zero? (first delta)) 0 1))
         axes (if (some? fixed-axis) [(- 1 fixed-axis)] [0 1])
         zoom (get-in state [:view :zoom])
         snap (when (and (:align modifiers) (not= [0 0] delta))
                (arrange/alignment-snap @alignment delta axes (/ 7 zoom)))
-        offset (:delta snap delta)
+        offset (if terminal (pivot-offset terminal delta) (:delta snap delta))
         join (when-not (or (:align modifiers) (:alt modifiers))
-               (preview-join working selection join-anchor delta zoom fixed-axis join-preview))]
-    (update state :gesture assoc :guides (:guides snap) :join-preview join :selection-preview (:selection join)
-            :preview (or (:document join) (m/transform-selection working selection #(v/translate % offset))))))
+               (preview-join working moving join-anchor delta zoom fixed-axis join-preview terminal))]
+    (update state :gesture assoc :guides (:guides snap) :join-preview join :selection-preview (or (:selection join) whole)
+            :atom-move-hint (cond terminal "Bond length locked · Hold Alt while dragging to resize"
+                                  whole "Moving the molecule · Hold Alt while dragging to reshape one atom")
+            :preview (or (:document join) (m/transform-selection working moving #(v/translate % offset))))))
 
 (defn join-status [state]
   (when-let [{:keys [error]} (get-in state [:gesture :join-preview])]
@@ -833,6 +864,8 @@
 (defn pointer-leave [state]
   (if (:gesture state) state
     (cond-> (dissoc state :hover :pointer-offset :pointer-modifiers)
+      (and (= :bridge (:tool state)) (not (get-in state [:bridge :end])))
+      (update :bridge dissoc :point :result)
       (not (import-placement? state)) (dissoc :template-point :template-preview))))
 
 (defn repoint [state]
@@ -857,13 +890,17 @@
       (= :bridge (:tool state)) (refresh-bridge state modifiers)
       :else state)))
 
-(defn finish-bridge-drag [state point modifiers]
-  (let [{:keys [bridge-start bridge-result]} (:gesture state)]
+(defn finish-bridge-drag [state point modifiers moved?]
+  (let [{:keys [bridge-start bridge-result]} (:gesture state)
+        [start end] (get-in bridge-result [:options :ends])]
     (cond
-      (:document bridge-result) (commit-bridge state bridge-result)
+      (and moved? (:document bridge-result)) (commit-bridge state bridge-result)
+      (:document bridge-result)
+      (assoc (cancel state) :bridge {:start start :end end :point point :modifiers modifiers :result bridge-result}
+             :message nil :hover nil)
       bridge-start (-> state cancel (assoc :bridge {:start bridge-start})
                        (preview-bridge point modifiers)
-                       (assoc :message (or (:error bridge-result) "Choose the second bridgehead · Shift flips the bridge")))
+                       (assoc :message (:error bridge-result)))
       :else (assoc (cancel state) :message "Start on a bridgehead atom"))))
 
 (defn pointer-up [state point modifiers]
@@ -878,7 +915,8 @@
                 (and moved? error) (assoc (cancel state) :message error)
                 (and moved? target) (-> state (commit doc)
                                         (assoc :selection (m/expand-selection doc selection) :hover nil :message "Atoms joined"))
-                moved? (commit state doc)
+                moved? (cond-> (commit state doc)
+                         (get-in state [:gesture :selection-preview]) (assoc :selection (get-in state [:gesture :selection-preview])))
                 :else (cond-> (cancel state)
                         (and (get-in gesture [:modifiers :shift]) (contains? (:before-selection gesture) (:target gesture)))
                         (update :selection set/difference (:target-items gesture)))))
@@ -895,7 +933,7 @@
       :transform (if (and moved? (not= base doc))
                    (assoc (commit state doc) :message (transform-status state))
                    (cancel state))
-      :bridge (finish-bridge-drag state point modifiers)
+      :bridge (finish-bridge-drag state point modifiers moved?)
       :ring (if (get-in state [:gesture :error]) (cancel state)
               (assoc (commit state doc) :selection (get-in state [:gesture :selection])))
       :template (if (get-in state [:gesture :error])

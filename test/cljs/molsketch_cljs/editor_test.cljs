@@ -75,11 +75,55 @@
                   (e/pointer-move [1 1] {})
                   (e/pointer-move [2 2] {}))]
     (is (empty? (get-in state [:history :past])))
-    (is (= [2 2] (get-in (e/document state) [:nodes 1 :pos])))
+    (let [fixed (get-in ethanol [:nodes 2 :pos])
+          before (get-in ethanol [:nodes 1 :pos])
+          after (get-in (e/document state) [:nodes 1 :pos])]
+      (is (not= before after))
+      (is (< (abs (- (v/distance before fixed) (v/distance after fixed))) 1e-8)))
     (is (= ethanol (e/document (e/cancel state))))
     (let [committed (e/pointer-up state [5 5] {})]
       (is (= 1 (count (get-in committed [:history :past]))))
       (is (= ethanol (e/document (e/undo committed)))))))
+
+(deftest dragging-a-terminal-atom-preserves-the-existing-length
+  (let [base (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [16 0]}
+                                       3 {:pos [16 16]} 4 {:pos [16 36]}})
+                 (m/connect 1 2))
+        initial (e/create base)
+        drag (e/pointer-down initial [0 0] {})
+        aim [16 36]
+        swung (e/pointer-move drag aim {})
+        free (e/refresh-modifiers swung {:alt true})
+        fixed-click (e/pointer-up drag [-30 0] {})
+        joined (e/pointer-up drag [16 16] {})]
+    (is (= [16 16] (get-in (e/document swung) [:nodes 1 :pos])))
+    (is (= [16 0] (get-in (e/document swung) [:nodes 2 :pos])))
+    (is (nil? (get-in swung [:gesture :join-preview])))
+    (is (= aim (get-in (e/document free) [:nodes 1 :pos])))
+    (is (= (e/document swung) (e/document (e/refresh-modifiers free {}))))
+    (is (= base (e/document fixed-click)))
+    (is (empty? (get-in fixed-click [:history :past])))
+    (is (= [16 16] (get-in (e/document joined) [:nodes 3 :pos])))
+    (is (= #{2 3 4} (set (keys (:nodes (e/document joined))))))))
+
+(deftest dragging-an-internal-atom-moves-the-whole-molecule
+  (let [base (assoc-in ethanol [:nodes 9] {:pos [90 85]})
+        start (get-in base [:nodes 2 :pos])
+        delta [14 27]
+        end (v/translate start delta)
+        held (e/pointer-down (e/create base) start {})
+        preview (e/pointer-move held end {})
+        placed (e/pointer-up preview end {})
+        free (e/refresh-modifiers preview {:alt true})]
+    (is (= #{[:nodes 2]} (:selection held)))
+    (is (= (m/molecular-items base #{1 2 3}) (:selection placed)))
+    (is (= (e/document preview) (e/document placed)))
+    (doseq [id [1 2 3]]
+      (is (= (v/translate (get-in base [:nodes id :pos]) delta)
+             (get-in (e/document placed) [:nodes id :pos]))))
+    (is (= (get-in base [:nodes 9]) (get-in (e/document placed) [:nodes 9])))
+    (is (= (assoc-in base [:nodes 2 :pos] end) (e/document free)))
+    (is (= base (e/document (e/undo placed))))))
 
 (deftest moving-an-atom-selection-can-start-on-an-internal-bond
   (let [base (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [16 0]} 3 {:pos [24 14]}
@@ -732,12 +776,17 @@
         flipped (e/pointer-move preview to {:shift true})
         finished (e/pointer-up preview to {})
         picked (-> initial (e/pointer-down from {}) (e/pointer-up from {}) (e/pointer-move to {}))
+        reviewed (-> picked (e/pointer-down to {}) (e/pointer-up to {}) e/pointer-leave)
+        mirrored (e/bridge-option reviewed :bridge-flip? true)
         pinned (e/arm-bridge (assoc (e/create document) :selection #{[:nodes a] [:nodes b]}))
         switched (e/bridge-option pinned :bridge-element :O)
         oxygen (e/document (e/place-bridge switched))]
-    (is (= document (e/document drag) (e/document (e/cancel-bridge preview)) (e/document pinned)))
+    (is (= document (e/document drag) (e/document (e/cancel-bridge preview)) (e/document pinned) (e/document reviewed)))
     (is (not= (e/document preview) (e/document flipped)))
-    (is (= (e/document finished) (e/document (e/place-bridge picked)) (e/document (e/place-bridge pinned))))
+    (is (= [a b] (mapv (:bridge reviewed) [:start :end])))
+    (is (= (e/document flipped) (e/document (e/place-bridge mirrored))))
+    (is (= (e/document finished) (e/document (e/place-bridge picked)) (e/document (e/place-bridge reviewed))
+           (e/document (e/place-bridge pinned))))
     (is (= (e/document finished) (e/document preview)))
     (is (empty? (get-in preview [:history :past])))
     (is (= 1 (count (get-in finished [:history :past]))))

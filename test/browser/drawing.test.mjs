@@ -1,0 +1,307 @@
+import assert from "node:assert/strict";
+import { createReadStream } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { extname, resolve, sep } from "node:path";
+import { after, before, test } from "node:test";
+import { DOMParser } from "@xmldom/xmldom";
+import { chromium } from "playwright";
+
+const publicRoot = resolve(import.meta.dirname, "../../resources/public");
+const mime = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm" };
+let server, browser, url;
+
+before(async () => {
+  url = process.env.MOLSKETCH_BROWSER_URL;
+  if (!url) {
+    server = createServer((request, response) => {
+      const { pathname } = new URL(request.url, "http://localhost");
+      const file = resolve(publicRoot, pathname === "/" ? "index.html" : "." + pathname);
+      if (!file.startsWith(publicRoot + sep)) {
+        response.writeHead(404).end();
+        return;
+      }
+      const stream = createReadStream(file);
+      stream.once("error", () => response.writeHead(404).end());
+      stream.once("open", () => {
+        response.setHeader("Content-Type", mime[extname(file)] ?? "application/octet-stream");
+        stream.pipe(response);
+      });
+    });
+    await new Promise(resolveListen => server.listen(0, "127.0.0.1", resolveListen));
+    url = `http://127.0.0.1:${server.address().port}/`;
+  }
+  browser = await chromium.launch();
+});
+
+after(async () => {
+  await browser?.close();
+  server?.close();
+});
+
+async function drawing(t) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 850 }, acceptDownloads: true });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  page.setDefaultTimeout(2500);
+  await page.goto(url);
+  const canvas = page.getByRole("application", { name: "Chemical structure editor" });
+  const tools = page.getByRole("navigation", { name: "Drawing tools" });
+  await canvas.waitFor();
+  async function point([x, y]) {
+    const box = await canvas.boundingBox();
+    return [box.x + x, box.y + y];
+  }
+  return {
+    page, canvas, tools, point,
+    tool: name => tools.getByRole("button", { name, exact: true }).click(),
+    click: (x, y) => canvas.click({ position: { x, y } }),
+    async drag(from, to) {
+      await page.mouse.move(...await point(from));
+      await page.mouse.down();
+      await page.mouse.move(...await point(to), { steps: 4 });
+      await page.mouse.up();
+    },
+    countBonds: count => page.waitForFunction(n => document.querySelectorAll("svg.canvas [data-bond]").length === n, count),
+  };
+}
+
+async function screenshot(page, name) {
+  const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+  if (folder) await page.screenshot({ path: resolve(folder, name) });
+}
+
+async function lineGeometry(canvas) {
+  return canvas.locator("[data-bond] line").evaluateAll(lines => lines.map(line =>
+    ["x1", "y1", "x2", "y2"].map(key => line[key].baseVal.value)));
+}
+
+async function lineEnd(canvas, index, end) {
+  return canvas.locator("[data-bond] line").nth(index).evaluate((line, end) => {
+    const p = new DOMPoint(line[`x${end}`].baseVal.value, line[`y${end}`].baseVal.value)
+      .matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  }, end);
+}
+
+const bondLength = ([x1, y1, x2, y2]) => Math.hypot(x2 - x1, y2 - y1);
+const near = (actual, expected, tolerance = 1e-5) =>
+  assert.ok(Math.abs(actual - expected) <= tolerance, `expected ${actual} within ${tolerance} of ${expected}`);
+
+test("a terminal atom pivots and an internal atom moves the molecule", async t => {
+  const { page, canvas, tools, tool, point, countBonds } = await drawing(t);
+  await tool("Bond");
+  await page.mouse.move(...await point([235, 200]));
+  await page.mouse.down();
+  await page.mouse.move(...await point([271, 200]), { steps: 4 });
+  await page.mouse.up();
+  await countBonds(1);
+  const [first] = await lineGeometry(canvas);
+  await tool("Select");
+  const [x, y] = await lineEnd(canvas, 0, 2);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 68, y + 54, { steps: 5 });
+  await page.getByText("Bond length locked", { exact: false }).waitFor();
+  const [pivoted] = await lineGeometry(canvas);
+  near(bondLength(pivoted), bondLength(first));
+  assert.deepEqual(pivoted.slice(0, 2), first.slice(0, 2));
+  assert.ok(pivoted[3] > first[3]);
+  await page.keyboard.down("Alt");
+  await page.waitForFunction(length => {
+    const line = document.querySelector("svg.canvas [data-bond] line");
+    return Math.hypot(line.x2.baseVal.value - line.x1.baseVal.value,
+                      line.y2.baseVal.value - line.y1.baseVal.value) > 2 * length;
+  }, bondLength(first));
+  await page.keyboard.up("Alt");
+  await page.getByText("Bond length locked", { exact: false }).waitFor();
+  await screenshot(page, "bond-length-locked.png");
+  await page.mouse.up();
+  await tools.getByText("Edit", { exact: true }).click();
+  await tools.getByRole("button", { name: "Undo", exact: true }).click();
+  await page.waitForFunction(y => document.querySelector("svg.canvas [data-bond] line").y2.baseVal.value === y, first[3]);
+  assert.deepEqual(await lineGeometry(canvas), [first]);
+
+  await tool("Bond");
+  const [mx, my] = await lineEnd(canvas, 0, 2);
+  await page.mouse.move(mx, my);
+  await page.mouse.down();
+  await page.mouse.move(mx + 18, my - 31, { steps: 4 });
+  await page.mouse.up();
+  await countBonds(2);
+  const before = await lineGeometry(canvas);
+  await tool("Select");
+  await page.mouse.move(mx, my);
+  await page.mouse.down();
+  await page.mouse.move(mx + 50, my + 40, { steps: 5 });
+  await page.getByText("Moving the molecule", { exact: false }).waitFor();
+  const moved = await lineGeometry(canvas);
+  const [dx, dy] = [moved[0][0] - before[0][0], moved[0][1] - before[0][1]];
+  assert.ok(dx > 0 && dy > 0);
+  moved.forEach((line, i) => {
+    near(bondLength(line), bondLength(before[i]));
+    line.forEach((value, axis) => near(value - before[i][axis], axis % 2 ? dy : dx));
+  });
+  await page.mouse.up();
+  await canvas.locator("[data-transform-frame]").waitFor();
+});
+
+test("build, adjust, export and reopen a bridged alcohol with the pointer", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  assert.ok((await tools.boundingBox()).height <= 46);
+  await tool("Ring");
+  await click(365, 250);
+  await countBonds(6);
+  await page.getByRole("button", { name: "Build bridge", exact: true }).click();
+  const bridge = page.getByRole("group", { name: "Bridge options" });
+  const place = bridge.getByRole("button", { name: "Place bridge" });
+  assert.ok(await place.isDisabled());
+  await click(329, 250);
+  await canvas.locator('[data-bridgehead="start"]').waitFor();
+  await page.mouse.move(...await point([401, 250]));
+  const ghost = canvas.locator("[data-bridge-preview]");
+  await ghost.waitFor();
+  await countBonds(8);
+  await click(401, 250);
+  await canvas.locator('[data-bridgehead="end"]').waitFor();
+  assert.ok(await place.isEnabled());
+  const original = await ghost.getAttribute("points");
+  await bridge.getByRole("button", { name: "Flip bridge" }).click();
+  await page.waitForFunction(points => document.querySelector("[data-bridge-preview]").getAttribute("points") !== points,
+    original);
+  await bridge.getByLabel("New atoms").selectOption("2");
+  await countBonds(9);
+  await bridge.getByLabel("New atoms").selectOption("1");
+  await countBonds(8);
+  await bridge.getByLabel("Bridge element").selectOption("O");
+  const oxygens = canvas.locator("text").filter({ hasText: "O" });
+  await oxygens.first().waitFor();
+  await screenshot(page, "bridged-alcohol-preview.png");
+  await place.click();
+  await ghost.waitFor({ state: "detached" });
+  await countBonds(8);
+  for (const [action, count] of [["Undo", 6], ["Redo", 8]]) {
+    await tools.getByText("Edit", { exact: true }).click();
+    await tools.getByRole("button", { name: action, exact: true }).click();
+    await countBonds(count);
+  }
+
+  await tool("Wedge bond");
+  await drag([383, 219], [401, 188]);
+  await countBonds(9);
+  await tool("Oxygen (O)");
+  await click(401, 188);
+  await oxygens.nth(1).waitFor();
+  await tool("Select");
+  await click(600, 250);
+  await screenshot(page, "bridged-alcohol.png");
+
+  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("Export format").selectOption("cdxml");
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    tools.getByRole("button", { name: "Save CDXML" }).click(),
+  ]);
+  const file = await readFile(await download.path());
+  const xml = new DOMParser().parseFromString(file.toString(), "application/xml");
+  const fragments = xml.getElementsByTagName("fragment");
+  assert.equal(fragments.length, 1);
+  const fragment = fragments.item(0);
+  const atoms = Array.from(fragment.getElementsByTagName("n"));
+  const bonds = Array.from(fragment.getElementsByTagName("b"));
+  assert.equal(atoms.length, 8);
+  assert.equal(bonds.length, 9);
+  const oxygenIds = atoms.filter(atom => atom.getAttribute("Element") === "8").map(atom => atom.getAttribute("id"));
+  assert.equal(oxygenIds.length, 2);
+  const degree = id => bonds.filter(bond => ["B", "E"].some(end => bond.getAttribute(end) === id)).length;
+  assert.deepEqual(oxygenIds.map(degree).sort(), [1, 2]);
+  const wedges = bonds.filter(bond => /^Wedge/.test(bond.getAttribute("Display")));
+  assert.equal(wedges.length, 1);
+  assert.ok(oxygenIds.some(id => wedges[0].getAttribute("E") === id && degree(id) === 1));
+
+  await tools.getByText("File", { exact: true }).click();
+  await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+  await countBonds(0);
+  await tools.getByText("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles({ name: "bridged-alcohol.cdxml", mimeType: "application/xml", buffer: file });
+  await countBonds(9);
+  await oxygens.nth(1).waitFor();
+});
+
+test("draw, link and reopen a two-step route with a fused ring and a mechanism arrow", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  await tool("Benzene");
+  for (const x of [135, 490, 845]) await click(x, 255);
+  await countBonds(18);
+  await tool("5-ring");
+  await drag([481, 224], [481, 189]);
+  await countBonds(22);
+
+  await tool("Ring fill");
+  await page.getByRole("button", { name: "Soft sage" }).click();
+  await page.mouse.move(...await point([490, 255]));
+  await canvas.locator("[data-ring-fill-target]").waitFor();
+  await click(490, 255);
+  const fill = canvas.locator("[data-ring-fill]");
+  await fill.waitFor();
+  assert.equal(await fill.getAttribute("fill"), "#E7EEE1");
+
+  await tool("Arrow");
+  await drag([230, 255], [383, 255]);
+  await drag([580, 255], [728, 255]);
+  await tool("Text");
+  const caption = page.getByRole("dialog", { name: "Place caption" });
+  for (const [x, label] of [[270, "Step A"], [616, "Step B"]]) {
+    await click(x, 209);
+    await caption.getByRole("textbox", { name: "Caption" }).fill(label);
+    await caption.getByRole("button", { name: "Place", exact: true }).click();
+  }
+
+  await tool("Lasso");
+  await page.mouse.move(...await point([80, 160]));
+  await page.mouse.down();
+  for (const corner of [[905, 160], [905, 310], [80, 310], [80, 160]]) {
+    await page.mouse.move(...await point(corner));
+  }
+  await page.mouse.up();
+  await canvas.locator("[data-transform-frame]").waitFor();
+  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByRole("button", { name: "Reaction steps…" }).click();
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  await scheme.getByText("Review suggested roles", { exact: false }).waitFor();
+  await scheme.getByLabel("Reaction step", { exact: true }).selectOption("1");
+  const products = canvas.locator('[data-reaction-role="products"]');
+  await products.waitFor();
+  await scheme.getByRole("button", { name: "Apply scheme" }).click();
+  await page.getByText("Reaction scheme saved", { exact: true }).waitFor();
+
+  await tool("Curved arrow");
+  await page.getByRole("button", { name: "Flip bend", exact: true }).click();
+  await drag([457, 351], [526, 351]);
+  const bend = canvas.locator('[data-arrow-handle=":bend"]');
+  await bend.hover();
+  const handle = await bend.boundingBox();
+  const arrowId = await bend.getAttribute("data-arrow-id");
+  const box = await canvas.boundingBox();
+  const start = [handle.x + handle.width / 2 - box.x, handle.y + handle.height / 2 - box.y];
+  assert.ok(start[1] < 351);
+  await drag(start, [491.5, 378]);
+  await page.waitForFunction(y => {
+    const handle = document.querySelector('[data-arrow-handle=":bend"]');
+    return handle.getBoundingClientRect().top > y;
+  }, box.y + 351);
+  assert.equal(await bend.getAttribute("data-arrow-id"), arrowId);
+  await tool("Select");
+  await click(950, 405);
+  await screenshot(page, "standalone-two-step-route.png");
+
+  await page.reload();
+  await countBonds(22);
+  await fill.waitFor();
+  await canvas.getByText("Step B", { exact: true }).waitFor();
+  await click(320, 255);
+  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByRole("button", { name: "Reaction steps…" }).click();
+  await scheme.getByLabel("Reaction step", { exact: true }).selectOption("1");
+  await products.waitFor();
+});

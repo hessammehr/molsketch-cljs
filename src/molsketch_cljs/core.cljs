@@ -524,11 +524,28 @@
          (with-meta [tag (-> attributes (update :stroke highlight) (update :fill highlight))]
            (meta primitive)))])))
 
+(defn bridge-overlay [document state zoom]
+  (let [{:keys [start end]} (:bridge state)
+        start (or (get-in state [:gesture :bridge-start]) start)
+        {preview :document {:keys [ends]} :options :keys [atoms]} (editor/bridge-preview state)]
+    [:g {:aria-hidden true}
+     (when preview
+       [:polyline {:points (drawing/points (map #(get-in preview [:nodes % :pos])
+                                                (into [(first ends)] (conj atoms (second ends)))))
+                   :stroke-width (/ 6 zoom) :stroke-opacity 0.24 :stroke-linecap "round"
+                   :stroke-linejoin "round" :data-bridge-preview true}])
+     (for [[label id] [["start" start] ["end" (or end (second ends))]]
+           :let [[x y] (get-in document [:nodes id :pos])] :when x]
+       ^{:key label}
+       [:circle {:cx x :cy y :r (/ 6 zoom) :data-bridgehead label}])]))
+
 (defn overlay [document state]
-  (let [selected (or (get-in state [:gesture :selection-preview]) (:selection state))
+  (let [bridge? (= :bridge (:tool state))
+        selected (when-not bridge? (or (get-in state [:gesture :selection-preview]) (:selection state)))
         frame (editor/selection-frame state)
         zoom (get-in state [:view :zoom])
-        roots (when-not frame (groups/roots (:groups document) selected))]
+        roots (when-not frame (groups/roots (:groups document) selected))
+        hover (when-not bridge? (:hover state))]
    [:g {:pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.5 zoom) :fill "none"}
    (when-let [points (get-in state [:ring-preview :points])]
      [:polygon {:points (drawing/points points) :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))
@@ -544,7 +561,7 @@
                [l t r b] (arrange/bounds document members) padding 3]]
      ^{:key (str "group" id)} [:rect {:x (- l padding) :y (- t padding) :width (+ (- r l) (* 2 padding))
                                        :height (+ (- b t) (* 2 padding)) :stroke-dasharray "2 2" :data-selected-group id}])
-   (for [[kind id] (conj roots (:hover state)) :when kind
+   (for [[kind id] (conj roots hover) :when kind
          :let [shape
                (case kind
                  :nodes (let [[x y] (get-in document [:nodes id :pos])]
@@ -556,6 +573,7 @@
          :when shape]
      (with-meta shape {:key (str (name kind) id)}))
    (when frame [transform-overlay frame (get-in state [:view :zoom])])
+   (when bridge? [bridge-overlay document state zoom])
    (when-let [[a b] (editor/bridge-guide state)]
      (drawing/line a b {:stroke-dasharray "2 2" :opacity 0.6 :data-bridge-guide true}))
    (when-let [id (get-in state [:gesture :connect-to])]
@@ -1133,13 +1151,6 @@
 
 (defn tool-options [{:keys [app-state] :as session} state]
   (case (:tool state)
-    :bridge [:<>
-             [menu-choice "Bridge length" (:bridge-length state 1) (map #(vector % %) (range 1 (inc bridges/max-atoms)))
-              #(swap! app-state editor/bridge-option :bridge-length (js/parseInt %))]
-             [menu-choice "Bridge element" (name (:bridge-element state :C)) (map #(vector % %) ["C" "N" "O" "S"])
-              #(swap! app-state editor/bridge-option :bridge-element (keyword %))]
-             [menu-action session "Place bridge" #(swap! app-state editor/place-bridge)
-              {:disabled (or (:gesture state) (not (get-in state [:bridge :result :document])))}]]
     :template (when (editor/import-placement? state)
                 [menu-action session "Match drawing style" #(swap! app-state editor/toggle-import-style) {:title "Shift-M"}])
     nil))
@@ -1183,6 +1194,7 @@
   [["Draw"
     [["Bond, double, triple" "B / 2 / 3"] ["Wedge / hashed wedge" "W / H"] ["Chain" "J"]
      ["Rings of 4–8 atoms" "4–8"] ["Alternating ring" "Shift + 6"] ["Template library" "Shift + T"]
+     ["Build a bridge between atoms" "Shift + B"]
      ["Arrow / equilibrium arrow" "A / Shift + A"] ["Curve / fishhook" "Q / Shift + Q"] ["Text" "T"]
      ["Insert SMILES or MOL" "⌘/Ctrl + K"]]]
    ["Edit and navigate"
@@ -1234,6 +1246,25 @@
 
 (defn active-tool-controls [{:keys [app-state svg-element] :as session} state]
   (case (:tool state)
+    :ring
+    [:div.tool-controls {:role "group" :aria-label "Ring drawing options"}
+     [toolbar-button session "Build bridge" nil false editor/arm-bridge]
+     [:button {:type "button" :title "Shift+T" :on-click #(template-panel/open! app-state)} "Templates…"]]
+    :bridge
+    [:div.tool-controls {:role "group" :aria-label "Bridge options"}
+     [menu-choice "New atoms" (:bridge-length state 1) (map #(vector % %) (range 1 (inc bridges/max-atoms)))
+      #(swap! app-state editor/bridge-option :bridge-length (js/parseInt %))]
+     [menu-choice "Bridge element" (name (:bridge-element state :C))
+      [["C" "C"] ["N" "N"] ["O" "O"] ["S" "S"]]
+      #(swap! app-state editor/bridge-option :bridge-element (keyword %))]
+     [toolbar-button session "Flip bridge" nil (:bridge-flip? state)
+      #(editor/bridge-option % :bridge-flip? (not (:bridge-flip? %)))]
+     (when (get-in state [:bridge :start])
+       [toolbar-button session "Reset ends" nil false #(assoc % :bridge {} :hover nil :message nil)])
+     [:button {:type "button" :title "Enter"
+               :disabled (or (:gesture state) (nil? (get-in state [:bridge :result :document])))
+               :on-click #(do (swap! app-state editor/place-bridge) (some-> @svg-element .focus))}
+      "Place bridge"]]
     :ring-fill
     [:div.tool-controls {:role "group" :aria-label "Ring fill colours"}
      (for [[label colour] ring-fills/palette]
@@ -1278,6 +1309,10 @@
                 :nodes "Click to share this atom · Drag to set the angle"
                 (str (:ring-size state 6) "-membered ring"
                      (when (:alternating state) " with alternating bonds") " · Click to place at the pointer")))
+    :bridge (cond
+              (get-in state [:bridge :end]) "Review the bridge, then place it"
+              (get-in state [:bridge :start]) "Click the second atom to review the bridge"
+              :else "Click two atoms, or drag between them")
     :arrow "Drag an arrow from tail to head"
     :text "Click to place or edit text"
     :chain "Drag to draw a chain"
@@ -1391,7 +1426,7 @@
       (when-let [menu (:item-menu state)]
         ^{:key (:target menu)} [item-menu/panel session menu brush-options brush-previews #(edit-item! session)])
       (when (and (empty? (:nodes document)) (empty? (:objects document)) (not (editor/import-placement? state)))
-        [:div.empty-hint "B — draw a bond. 6 — place a ring. Paste SMILES or drop a drawing."])]
+        [:div.empty-hint "Choose Bond or Ring to start drawing. You can also paste SMILES or drop a file."])]
      (when (:template-panel state) [template-panel/panel session])
      (when-let [edit (:stereo-edit state)] [stereo-editor session edit])
      (when-let [edit (:condense-edit state)] [condensation-dialog session edit])
@@ -1414,9 +1449,9 @@
         [active-tool-controls session state])
       [:span {:role "status"}
        (or (editor/join-status state) (editor/transform-status state)
+           (get-in state [:gesture :atom-move-hint])
            (when (get-in state [:gesture :connect-to]) "Release to connect to this atom")
            (when (= :template (:tool state)) (get-in state [:template-preview :error]))
-           (when (= :bridge (:tool state))
-             (or (get-in state [:gesture :bridge-result :error]) (get-in state [:bridge :result :error])))
+           (when (= :bridge (:tool state)) (:error (editor/bridge-preview state)))
            (editor/import-status state)
            (:message state) (tool-hint state))]]]))

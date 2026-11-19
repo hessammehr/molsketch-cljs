@@ -6,6 +6,7 @@
     "predev": "node scripts/prepare-assets.mjs",
     "dev": "shadow-cljs watch app",
     "test": "shadow-cljs compile test && node target/tests.js",
+    "test:browser": "node --test test/browser/*.test.mjs",
     "agent": "shadow-cljs compile agent && node target/agent.js",
     "visual:render": "shadow-cljs compile visual && node target/visual-fixtures.js",
     "prebuild": "node scripts/prepare-assets.mjs",
@@ -19,6 +20,7 @@
     "react-dom": "18.3.1"
   },
   "devDependencies": {
+    "playwright": "1.64.1",
     "shadow-cljs": "^3.1.4"
   }
 }
