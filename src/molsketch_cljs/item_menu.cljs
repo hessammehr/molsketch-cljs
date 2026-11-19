@@ -43,8 +43,8 @@
   (swap! app-state dissoc :item-menu)
   (some-> @svg-element .focus))
 
-(defn- choose! [{:keys [app-state svg-element] :as session} target change! dialog?]
-  (swap! app-state #(-> % (dissoc :item-menu) (assoc :selection #{target} :hover nil)))
+(defn- choose! [{:keys [app-state svg-element]} selection change! dialog?]
+  (swap! app-state #(-> % (dissoc :item-menu) (assoc :selection selection :hover nil)))
   (change!)
   (when-not dialog? (some-> @svg-element .focus)))
 
@@ -62,16 +62,23 @@
         (some-> (get buttons to) .focus)))))
 
 (defn panel [{:keys [app-state] :as session} {:keys [target style]} options previews edit!]
-  (let [atom? (= :nodes (first target))
-        entity (get-in (editor/document @app-state) target)
-        choose #(choose! session target %1 %2)]
+  (let [state @app-state
+        document (editor/document state)
+        atom? (= :nodes (first target))
+        entity (get-in document target)
+        abbreviation (when atom? (:abbreviation entity))
+        selection (:selection state)
+        condense? (and (selection target) (< 1 (count (m/selection-nodes document selection))))
+        choose #(choose! session #{target} %1 %2)]
     [:div.item-menu {:role "menu" :aria-label (if atom? "Atom options" "Bond options")
                      :style style
                      :on-key-down #(key-down! session %)
                      :on-blur #(when-not (and (some-> (.-relatedTarget %) .-nodeType)
                                               (.contains (.-currentTarget %) (.-relatedTarget %)))
                                  (swap! app-state dissoc :item-menu))}
-     (if atom?
+     (cond
+       (:ports abbreviation) nil
+       atom?
        [:div.item-elements {:role "none"}
         (for [[i [element label]] (map-indexed vector elements)]
           ^{:key element}
@@ -80,12 +87,24 @@
                     :auto-focus (zero? i)
                     :on-click #(choose (fn [] (swap! app-state editor/set-element element)) false)}
            (name element)])]
-       (for [[i [label properties _]] (map-indexed vector options)]
+       :else (for [[i [label properties _]] (map-indexed vector options)]
          ^{:key label}
          [:button {:type "button" :role "menuitem" :auto-focus (zero? i)
                    :aria-current (when (= properties {:order (:order entity 1) :display (:display entity :solid)}) true)
                    :on-click #(choose (fn [] (swap! app-state editor/set-bond properties)) false)}
           [:span.brush-type (previews label) label]]))
+     (when condense?
+       [:button {:type "button" :role "menuitem" :title "Shift+E"
+                 :on-click #(choose! session selection (fn [] (swap! app-state editor/begin-condensation)) true)}
+        "Condense selection…"])
+     (when abbreviation
+       [:<>
+        [:button {:type "button" :role "menuitem" :title "E" :auto-focus (boolean (:ports abbreviation))
+                  :on-click #(choose (fn [] (swap! app-state editor/expand-abbreviations)) false)}
+         "Expand abbreviation"]
+        [:button {:type "button" :role "menuitem" :title "Shift+E"
+                  :on-click #(choose (fn [] (swap! app-state editor/begin-condensation)) true)}
+         "Rename abbreviation…"]])
      [:button {:type "button" :role "menuitem" :class "item-inspector"
                :title "Shift+V" :on-click #(choose (fn [] (swap! app-state editor/select-molecule target false)) false)}
       "Select molecule"]

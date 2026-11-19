@@ -944,6 +944,11 @@
              (> (count (get-in node [:abbreviation :ports]))
                 (count (abbreviations/external-bonds document id)))) (:nodes document))
      (conj "CDX/CDXML omit unused attachment positions on a partially connected abbreviation. Molsketch and editable SVG retain them.")
+     (some (fn [[id node]]
+             (and (seq (get-in node [:abbreviation :ports])) (> (count (:label node)) 1)
+                  (< 1 (count (m/neighbours document id)))
+                  (= "middle" (:anchor (drawing/label-layout document id))))) (:nodes document))
+     (conj "ChemDraw 18 can shift centred abbreviations with multiple attachments. SVG preserves their placement.")
      (some #(and (= 2 (:order %)) (= :dash (:display2 %))) (abbreviations/chemical-bonds document))
      (conj "ChemDraw 18 saves a double bond with a dashed secondary stroke as bond order 1.5 in the tested import. Verify the intended bond type after transfer.")
      (some #(some? (get-in % [:style :bond-spacing-abs])) (cons document (abbreviations/chemical-bonds document)))

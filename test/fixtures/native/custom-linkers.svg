@@ -1,0 +1,17 @@
+<?xml version="1.0" standalone="no" ?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg width="87px" height="87px" viewBox="0 0 87 87" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" >
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 2.51221 9.58643)" style="font:normal normal normal 200px 'Helvetica'" >
+F</text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 40.106 9.58643)" style="font:normal normal normal 200px 'Helvetica'" >
+Link</text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 76.6353 9.58643)" style="font:normal normal normal 200px 'Helvetica'" >
+Cl</text>
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -95 -82)" d="M 2250.58,1894.2 L 2248.2,1913.77 L 2059.67,1804.93 L 2068.75,1789.22 L 2250.58,1894.2 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -95 -82)" d="M 2662.21,1775.37 L 2667.25,1792.8 L 2248.2,1913.77 L 2250.58,1894.2 L 2662.21,1775.37 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -95 -82)" d="M 3245.75,1894.2 L 3248.13,1913.77 L 3082.14,1865.85 L 3087.17,1848.42 L 3245.75,1894.2 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -95 -82)" d="M 3403.38,1803.19 L 3412.45,1818.9 L 3248.13,1913.77 L 3245.75,1894.2 L 3403.38,1803.19 Z " />
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 10.904 84.7856)" style="font:normal normal normal 200px 'Helvetica'" >
+Tail</text>
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -95 -82)" d="M 2654.24,3112.14 L 2663.31,3127.86 L 2471.5,3238.6 L 2462.43,3222.89 L 2654.24,3112.14 Z " />
+</svg>

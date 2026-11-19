@@ -973,6 +973,106 @@ test("link aromatic rings or share a spiro atom from the same tool", async t => 
   await countBonds(24);
 });
 
+test("draw, condense and reopen a chiral linker and a terminal abbreviation", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const edit = tools.getByText("Edit", { exact: true });
+  const condensed = page.getByRole("dialog", { name: "Condense fragment" });
+  const atomMenu = page.getByRole("menu", { name: "Atom options", exact: true });
+  const label = value => canvas.getByText(value, { exact: true });
+  async function assign(point, key) {
+    await page.mouse.move(...point);
+    await canvas.press(key);
+  }
+  async function nameAbbreviation(name, count) {
+    await condensed.getByRole("textbox", { name: "Abbreviation" }).fill(name);
+    await condensed.getByRole("button", { name: "Condense", exact: true }).click();
+    await condensed.waitFor({ state: "detached" });
+    await label(name).waitFor();
+    await countBonds(count);
+    await click(850, 440);
+  }
+  async function download(format) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [saved] = await Promise.all([
+      page.waitForEvent("download", { timeout: 10000 }),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    return saved;
+  }
+  const smiles = async () => (await readFile(await (await download("smiles")).path(), "utf8")).trim();
+
+  await tool("Chain");
+  await drag([300, 270], [490, 270]);
+  await countBonds(6);
+  const positions = [await lineEnd(canvas, 0, 1)];
+  for (let i = 0; i < 6; i++) positions.push(await lineEnd(canvas, i, 2));
+  await tool("Wedge bond");
+  await drag([394, 288], [394, 324]);
+  await countBonds(7);
+  await tool("Chain");
+  await drag([320, 440], [382, 440]);
+  await countBonds(9);
+  const tail = await lineEnd(canvas, 7, 1);
+  await tool("Select");
+  for (const [position, key] of [[positions[0], "f"], [positions[2], "o"], [positions[4], "n"],
+    [positions[6], "Shift+c"], [tail, "o"]]) await assign(position, key);
+  await click(604, 324);
+  await assign([positions[3][0], positions[3][1] + 36], "b");
+  await label("Br").waitFor();
+  const full = "COC.FCO[C@H](Br)NCCl";
+  assert.equal(await smiles(), full);
+
+  await drag([345, 241], [439, 342]);
+  await page.mouse.click(...positions[3], { button: "right" });
+  await atomMenu.getByRole("menuitem", { name: "Condense selection…", exact: true }).click();
+  await nameAbbreviation("Lk", 6);
+  await label("Lk").click({ button: "right" });
+  await atomMenu.getByRole("menuitem", { name: "Rename abbreviation…", exact: true }).click();
+  assert.equal(await condensed.getByRole("textbox", { name: "Abbreviation" }).inputValue(), "Lk");
+  await nameAbbreviation("Link", 6);
+  await drag([301, 420], [363, 476]);
+  await edit.click();
+  await tools.getByRole("button", { name: "Condense fragment…", exact: true }).click();
+  await nameAbbreviation("Tail", 5);
+  assert.equal(await smiles(), full);
+  await screenshot(page, "custom-abbreviations.png");
+
+  const exports = new Map();
+  const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+  for (const format of ["cdxml", "cdx", "svg"]) {
+    const saved = await download(format);
+    if (format !== "svg") await page.getByText("ChemDraw 18 can shift centred abbreviations", { exact: false }).waitFor();
+    exports.set(format, await readFile(await saved.path()));
+    if (folder) await saved.saveAs(resolve(folder, `custom-abbreviations.${format}`));
+  }
+
+  for (const [format, buffer] of exports) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles({ name: `custom-abbreviations.${format}`,
+      mimeType: "application/octet-stream", buffer });
+    await countBonds(5);
+    await label("Link").waitFor();
+    await label("Tail").waitFor();
+    assert.equal(await smiles(), full);
+    if (format === "cdxml") {
+      await label("Link").click({ button: "right" });
+      await atomMenu.getByRole("menuitem", { name: "Expand abbreviation", exact: true }).click();
+    } else {
+      await label("Link").click();
+      await canvas.press("e");
+    }
+    await countBonds(8);
+    await label("Br").waitFor();
+    await canvas.press("Control+z");
+    await countBonds(5);
+    await label("Link").waitFor();
+  }
+});
+
 test("draw a Boc-protected chiral bromopyrrolidine with a labelled nitrogen", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   await page.setViewportSize({ width: 1204, height: 850 });

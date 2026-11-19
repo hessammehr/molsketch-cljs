@@ -303,6 +303,34 @@
                  (done)))
         (.catch (fn [error] (is false (str error)) (done))))))
 
+(deftest custom-labels-and-attachments-survive-chemdraw-resaves
+  (async done
+    (let [fixture #(fs/readFileSync (str "test/fixtures/" %) "utf8")
+          browser (cdxml/read (fixture "transfer/custom-linkers.cdxml"))
+          native-xml (cdxml/read (fixture "native/custom-linkers.cdxml"))
+          native-binary (chemdraw/read (cdx/read (fs/readFileSync "test/fixtures/native/custom-linkers.cdx")))
+          native-expanded (cdxml/read (fixture "native/custom-linkers-expanded.cdxml"))
+          expanded (abbreviations/expand-all browser)]
+      (doseq [document [browser native-xml native-binary]]
+        (let [{:keys [nodes ports]} (get-in document [:nodes 4 :abbreviation])
+              reopened (abbreviations/expand-all document)]
+          (is (= "Link" (get-in document [:nodes 4 :label])))
+          (is (= "Tail" (get-in document [:nodes 17 :label])))
+          (is (= 2 (count (get-in document [:nodes 17 :abbreviation :nodes]))))
+          (is (= [:O :N] (mapv #(get-in nodes [(:atom %) :elem]) ports)))
+          (is (= [0 1] (mapv #(m/bond-port (get-in document [:bonds %]) 4) [5 11])))
+          (is (= 11 (count (:nodes reopened))))
+          (is (= 9 (count (:bonds reopened))))
+          (doseq [[_ {:keys [elem pos]}] (:nodes expanded)]
+            (is (some (fn [[_ candidate]]
+                        (and (= elem (:elem candidate)) (< (v/distance pos (:pos candidate)) 0.01)))
+                      (:nodes reopened))))))
+      (is (nil? (some :abbreviation (vals (:nodes native-expanded)))))
+      (is (some #(str/includes? % "can shift centred abbreviations") (cdxml/export-warnings browser)))
+      (-> (js/Promise.all (into-array (map chemistry/write-smiles [browser native-xml native-binary native-expanded])))
+          (.then (fn [results] (is (= ["COC.FCO[C@H](Br)NCCl"] (distinct (array-seq results)))) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
 (deftest cleanup-preserves-ordered-linker-attachments
   (async done
     (-> (chemistry/read-smiles "COC(=O)[C@H](O)NCC")
