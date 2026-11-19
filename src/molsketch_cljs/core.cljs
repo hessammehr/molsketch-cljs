@@ -628,8 +628,24 @@
   (if apply? (swap! app-state editor/apply-bond-edit) (swap! app-state dissoc :bond-edit))
   (when-not (:bond-edit @app-state) (some-> @svg-element .focus)))
 
-(defn bond-editor [{:keys [id base fields error]}]
-  (let [{:keys [order display display2 double-side]} fields
+(defn bond-dimension-controls [base dimensions error-field]
+  (let [defaults (editor/bond-dimension-fields (drawing/style base {}))]
+    [:details.bond-dimensions
+     [:summary "Dimensions"]
+     [:p#bond-dimensions-help "Blank fields inherit their values."]
+     [:div.atom-properties
+      (for [[field label] editor/bond-dimensions]
+        ^{:key field}
+        [:label [:span label]
+         [:input {:type "text" :auto-complete "off" :spell-check false
+                  :input-mode (when-not (= field :spacing) "decimal")
+                  :value (get dimensions field)
+                  :placeholder (if (= field :margin) "Inherited" (defaults field))
+                  :aria-describedby "bond-dimensions-help" :aria-invalid (= field error-field)
+                  :on-change #(swap! app-state editor/preview-bond-dimension field (.-value (.-target %)))}]])]]))
+
+(defn bond-editor [{:keys [id base fields error error-field]}]
+  (let [{:keys [order display display2 double-side dimensions]} fields
         {:keys [x zoom]} (:view @app-state)
         [a b] (map #(get-in base [:nodes % :pos]) (m/ends (get-in base [:bonds id])))
         left? (< (/ (+ (first a) (first b)) 2) (+ x (/ (first (:size @app-state)) (* 2 zoom))))
@@ -655,6 +671,7 @@
          [[nil "Automatic"] [-1 "Left of 1 → 2"] [0 "Centred"] [1 "Right of 1 → 2"]]])
       (when (and (= 2 order) (not crossed?))
         [bond-choice :display2 "Second stroke" display2 [[nil "Inherit"] [:solid "Solid"] [:dash "Dashed"]]])]
+     [bond-dimension-controls base dimensions error-field]
      (when error [:p.atom-error {:role "alert"} error])
      [:div.atom-actions
       [:button {:type "button" :on-click #(finish-bond! false)} "Cancel"]

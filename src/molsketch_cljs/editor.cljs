@@ -857,11 +857,49 @@
 (defn multiple-bond-displays [order]
   (cond-> #{:solid :dash :bold} (= 2 order) (conj :wavy)))
 
+(def bond-dimensions
+  [[:line-width "Line width (pt)"] [:bold-width "Bold width (pt)"]
+   [:margin "Label margin (pt)"] [:spacing "Stroke spacing (pt or %)"]])
+
+(defn bond-dimension-fields [style]
+  (assoc (into {} (map (fn [[key _]] [key (str (get style key))]) bond-dimensions))
+         :spacing (cond
+                    (:bond-spacing-abs style) (str (:bond-spacing-abs style) " pt")
+                    (m/relative-spacing? (:bond-spacing style)) (str (* 100 (:bond-spacing style)) "%")
+                    :else "")))
+
+(defn read-bond-dimension [key input]
+  (let [[_ number unit] (re-matches #"([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*(pt|%)?"
+                                     (str/trim (str/lower-case input)))
+        value (when number (js/Number number))
+        relative? (and (= key :spacing) (= unit "%"))
+        size (if relative? (/ value 100) value)
+        field (case key :spacing (if relative? :bond-spacing :bond-spacing-abs) key)]
+    (when-not (and (some? value) (js/Number.isFinite value)
+                   (or (= key :spacing) (not= unit "%"))
+                   (if relative? (<= 0.001 size 32.767)
+                     (<= (if (= key :margin) 0 (/ 1 65536)) size (/ 2147483647 65536))))
+      (throw (ex-info (if relative?
+                        "Enter a stroke spacing between 0.1% and 3276.7%."
+                        (str "Enter a valid value for " (str/lower-case (get (into {} bond-dimensions) key)) "."))
+                      {:field key})))
+    [field size]))
+
+(defn patch-bond-dimensions [style initial draft]
+  (reduce-kv (fn [style key input]
+               (if (= input (initial key)) style
+                 (let [style (if (= key :spacing) (dissoc style :bond-spacing :bond-spacing-abs)
+                               (dissoc style key))]
+                   (if (str/blank? input) style
+                     (let [[field size] (read-bond-dimension key input)] (assoc style field size))))))
+             style draft))
+
 (defn begin-bond-edit [state id]
   (let [state (cancel state)
         base (document state)
         bond (get-in base [:bonds id])
-        fields (merge {:order 1 :display :solid :display2 nil :double-side nil}
+        fields (merge {:order 1 :display :solid :display2 nil :double-side nil
+                       :dimensions (bond-dimension-fields (:style bond))}
                       (select-keys bond [:order :display :display2 :double-side]))]
     (assoc state :bond-edit {:id id :base base :initial fields :fields fields})))
 
@@ -870,12 +908,18 @@
         fields (cond-> (assoc fields field value)
                  (and (= field :order) (not= value 1) (not ((multiple-bond-displays value) (:display fields))))
                  (assoc :display :solid))
-        properties (into {} (remove (fn [[key value]] (= value (initial key)))) fields)]
+        properties (into {} (remove (fn [[key value]] (= value (initial key)))) (dissoc fields :dimensions))
+        edit {:id id :base base :initial initial :fields fields}]
     (try
-      (assoc state :bond-edit {:id id :base base :initial initial :fields fields
-                               :preview (m/edit-bond base id properties)})
+      (let [before (get-in base [:bonds id :style])
+            style (patch-bond-dimensions before (:dimensions initial) (:dimensions fields))
+            properties (cond-> properties (not= before style) (assoc :style style))]
+        (assoc state :bond-edit (assoc edit :preview (m/edit-bond base id properties))))
       (catch :default error
-        (assoc state :bond-edit {:id id :base base :initial initial :fields fields :error (.-message error)})))))
+        (assoc state :bond-edit (assoc edit :error (.-message error) :error-field (:field (ex-data error))))))))
+
+(defn preview-bond-dimension [state key value]
+  (preview-bond state :dimensions (assoc (get-in state [:bond-edit :fields :dimensions]) key value)))
 
 (defn apply-bond-edit [state]
   (let [{:keys [id base preview error]} (:bond-edit state)]

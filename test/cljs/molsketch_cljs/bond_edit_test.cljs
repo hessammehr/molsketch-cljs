@@ -39,6 +39,56 @@
       (is (= 2 (:order bond)))
       (is (not-any? bond [:double-side :display2])))))
 
+(deftest editing-bond-dimensions-previews-and-round-trips-as-one-operation
+  (let [document (cdxml/read
+                  (str "<CDXML LineWidth='0.75' BoldWidth='2' MarginWidth='1.25' BondSpacingAbs='3.5'>"
+                       "<page id='10'><fragment id='11'><n id='1' p='42 48'/><n id='2' p='58 48' Element='8'/>"
+                       "<b id='4' B='1' E='2' Order='2' LineWidth='1' MarginWidth='0.5' HashSpacing='3'"
+                       " BondSpacing='6553.5' BondSpacingAbs='2.25' Extra='preserve'/></fragment></page></CDXML>"))
+        opened (editor/begin-bond-edit (editor/create document) 4)
+        invalid (editor/preview-bond-dimension opened :spacing "0.001%")
+        preview (-> invalid
+                    (editor/preview-bond-dimension :spacing "25 %")
+                    (editor/preview-bond-dimension :line-width "1.5")
+                    (editor/preview-bond-dimension :bold-width "3.25 pt")
+                    (editor/preview-bond-dimension :margin "0"))
+        style #(get-in % [:bonds 4 :style])
+        separation #(drawing/bond-separation % (get-in % [:bonds 4]))
+        line #(second (first (nth (drawing/bond % 4) 2)))
+        applied (editor/apply-bond-edit preview)
+        edited (editor/document applied)
+        xml (cdxml/write edited)]
+    (is (= "2.25 pt" (get-in opened [:bond-edit :fields :dimensions :spacing])))
+    (is (= :spacing (get-in invalid [:bond-edit :error-field])))
+    (is (= invalid (editor/apply-bond-edit invalid)))
+    (is (= document (editor/document invalid)))
+    (is (= document (editor/document (editor/cancel preview))))
+    (is (= [2.25 4] (mapv separation [document (editor/document preview)])))
+    (is (= 1.5 (:stroke-width (line edited))))
+    (is (> (:x2 (line edited)) (:x2 (line document))))
+    (is (= (:nodes document) (:nodes edited)))
+    (is (= 1 (count (get-in applied [:history :past]))))
+    (is (= document (editor/document (editor/undo applied))))
+    (is (= edited (editor/document (editor/redo (editor/undo applied)))))
+    (is (str/includes? xml "Extra=\"preserve\""))
+    (doseq [reopened [edited (cdxml/read xml) (-> edited chemdraw/write cdx/write cdx/read chemdraw/read)]]
+      (is (= {:line-width 1.5 :bold-width 3.25 :margin 0 :hash-spacing 3 :bond-spacing 0.25} (style reopened)))
+      (is (= 4 (separation reopened))))
+    (let [points (-> (editor/begin-bond-edit applied 4)
+                     (editor/preview-bond-dimension :spacing "2.75 pt")
+                     editor/apply-bond-edit editor/document)
+          cleared (-> (editor/begin-bond-edit applied 4)
+                      (editor/preview-bond-dimension :spacing "")
+                      (editor/preview-bond-dimension :line-width "")
+                      (editor/preview-bond-dimension :bold-width "")
+                      (editor/preview-bond-dimension :margin "")
+                      editor/apply-bond-edit editor/document)]
+      (is (= 2.75 (separation (cdxml/read (cdxml/write points)))))
+      (is (nil? (:bond-spacing (style points))))
+      (is (= {:hash-spacing 3} (style (cdxml/read (cdxml/write cleared)))))
+      (is (= 3.5 (separation cleared)))
+      (is (= 0.75 (:stroke-width (line cleared)))))))
+
 (deftest clearing-an-imported-wedge-removes-its-mol-stereo-code
   (async done
     (-> (chemistry/read-smiles "C[C@H](O)C(=O)O")
