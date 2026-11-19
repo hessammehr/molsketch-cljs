@@ -407,15 +407,37 @@
                                (every? atom-ids (selection-nodes document bracket-members))) [:objects id])))
         (:objects document)))
 
-(defn transform-selection [document selection f]
-  (let [selection (if (seq selection) selection (all-items document))
-        ids (selection-nodes document selection)
-        attached (attached-bracket-items document ids)]
-    (-> document
-        (update :nodes #(reduce (fn [nodes id] (update nodes id transform-node f)) % ids))
-        (update :objects #(reduce (fn [objects [kind id]]
-                                    (if (= kind :objects) (update objects id transform-object f) objects))
-                                  % (into selection attached))))))
+(defn- preserve-multiple-bond-spacing [before after ids]
+  (let [defaults (inherit-style reference-style (:style before))
+        length (fn [doc bond] (apply v/distance (map #(get-in doc [:nodes % :pos]) (ends bond))))]
+    (reduce-kv (fn [doc id bond]
+                 (let [style (inherit-style defaults (:style bond))]
+                   (if (and (> (:order bond 1) 1) (some ids (:nodes bond)) (nil? (:bond-spacing-abs style)))
+                     (let [previous (length before bond)
+                           current (length after bond)]
+                       (if (< (abs (- previous current)) 1e-8) doc
+                         (let [gap (* previous (:bond-spacing style))
+                               relative (when (> current 1e-8) (/ gap current))]
+                           ;; Keep the existing gap in points. A bond-level percentage
+                           ;; also gives ChemDraw the same gap at the new bond length.
+                           (if (relative-spacing? relative)
+                             (assoc-in doc [:bonds id :style :bond-spacing] relative)
+                             (assoc-in doc [:bonds id :style :bond-spacing-abs] gap)))))
+                     doc))) after (:bonds before))))
+
+(defn transform-selection
+  ([document selection f] (transform-selection document selection f true))
+  ([document selection f preserve-spacing?]
+   (let [selection (if (seq selection) selection (all-items document))
+         ids (selection-nodes document selection)
+         attached (attached-bracket-items document ids)
+         transformed (-> document
+                         (update :nodes #(reduce (fn [nodes id] (update nodes id transform-node f)) % ids))
+                         (update :objects #(reduce (fn [objects [kind id]]
+                                                     (if (= kind :objects) (update objects id transform-object f) objects))
+                                                   % (into selection attached))))]
+     (if (and preserve-spacing? (seq ids)) (preserve-multiple-bond-spacing document transformed ids)
+       transformed))))
 
 (defn median-bond-length [document]
   (let [lengths (sort (keep (fn [[_ b]]
@@ -430,7 +452,7 @@
 (defn normalize-bonds [document length]
   (if-let [actual (median-bond-length document)]
     (let [factor (/ length actual)]
-      (-> (transform-selection document #{} #(v/scale % factor))
+      (-> (transform-selection document #{} #(v/scale % factor) false)
           (assoc-in [:style :bond-length] length))) document))
 
 (defn add-atom [document pos & [properties]]

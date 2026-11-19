@@ -91,7 +91,7 @@
 (defn listen-for-window-blur! [{:keys [app-state standalone?] :as session}]
   (let [blur (fn [_]
                (if standalone?
-                 (swap! app-state #(-> % editor/cancel (assoc :space false)))
+                 (swap! app-state #(-> % editor/cancel (dissoc :space :space-panned?)))
                  (core/leave-editor! app-state)))
         keyboard #(when (identical? (.-target %) (.-body js/document))
                     (case (.-type %)

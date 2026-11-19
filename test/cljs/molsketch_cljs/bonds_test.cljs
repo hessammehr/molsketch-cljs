@@ -230,6 +230,19 @@
     (is (= 2 (get-in document [:bonds 125 :order])))
     (is (some #(.includes % "order 1.5") (cdxml/export-warnings document)))))
 
+(deftest stretched-multiple-bond-spacing-survives-chemical-export
+  (let [document (-> m/blank (m/add-atom [20 20]) first (m/add-atom [40 20]) first
+                     (m/add-atom [20 50]) first (m/add-atom [40 50]) first
+                     (m/connect 1 2 {:order 2}) (m/connect 3 4 {:order 3}))
+        stretched (m/transform-selection document #{[:nodes 2] [:nodes 4]} #(v/translate % [30 0]))
+        reopened (cdxml/read (cdxml/write stretched))]
+    (doseq [id [5 6]
+            :let [gap (drawing/bond-separation document (get-in document [:bonds id]))]]
+      (is (= 50 (apply v/distance (map #(get-in reopened [:nodes % :pos])
+                                     (m/ends (get-in reopened [:bonds id]))))))
+      (is (< (abs (- gap (drawing/bond-separation stretched (get-in stretched [:bonds id])))) 1e-8))
+      (is (< (abs (- gap (drawing/bond-separation reopened (get-in reopened [:bonds id])))) 0.025)))))
+
 (deftest native-point-spacing-contours-document-the-transfer-discrepancy
   (let [input (cdxml/read (fs/readFileSync "test/fixtures/transfer/bond-style-edits-input.cdxml" "utf8"))
         native (native-bond-strokes "test/fixtures/native/absolute-spacing.svg")

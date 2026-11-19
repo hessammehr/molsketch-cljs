@@ -146,6 +146,119 @@ test("a terminal atom pivots and an internal atom moves the molecule", async t =
   await canvas.locator("[data-transform-frame]").waitFor();
 });
 
+test("text opens at the drawing and selection follows the connected molecule", async t => {
+  const { page, canvas, tool, click, point, drag, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(380, 260);
+  await click(680, 260);
+  await countBonds(12);
+
+  const [x, y] = await point([344, 260]);
+  await page.mouse.move(x, y);
+  await canvas.press("t");
+  const atom = page.getByRole("textbox", { name: "Atom or label" });
+  await atom.waitFor();
+  assert.ok(await atom.evaluate(input => input === document.activeElement));
+  const atomBox = await atom.boundingBox();
+  near(atomBox.x, x, 8);
+  assert.ok(atomBox.y < y && y < atomBox.y + atomBox.height);
+  await atom.fill("O");
+  await screenshot(page, "inline-atom.png");
+  await atom.press("Enter");
+  await canvas.getByText("O", { exact: true }).waitFor();
+
+  await click(365, 365);
+  const caption = page.getByRole("textbox", { name: "Caption" });
+  await caption.fill("Reaction conditions\nRoom temperature");
+  await page.getByRole("dialog", { name: "Place caption" }).getByRole("button", { name: "Place" }).click();
+  await caption.waitFor({ state: "detached" });
+  const captionInk = canvas.getByText("Reaction conditions", { exact: true });
+  await canvas.press("Escape");
+  const ink = await captionInk.boundingBox();
+  await page.mouse.move(ink.x + ink.width - 5, ink.y + ink.height / 2);
+  const outline = canvas.locator("[data-text-highlight]");
+  await outline.waitFor();
+  const border = await outline.boundingBox();
+  assert.ok(border.x < ink.x && border.x + border.width > ink.x + ink.width);
+  assert.ok(border.height > ink.height * 1.4);
+  await screenshot(page, "caption-hover.png");
+  await canvas.press("t");
+  await caption.waitFor();
+  near((await caption.boundingBox()).x, ink.x, 8);
+  await caption.fill("Draft");
+  await caption.press("Escape");
+  await caption.waitFor({ state: "detached" });
+  await captionInk.waitFor();
+
+  await tool("Bond");
+  await page.mouse.move(...await point([380, 229]));
+  await canvas.press("Space");
+  const frame = canvas.locator("[data-transform-frame] polygon");
+  await frame.waitFor();
+  const split = (await point([515, 260]))[0];
+  assert.ok((await frame.boundingBox()).x < x && (await frame.boundingBox()).x + (await frame.boundingBox()).width < split);
+  await canvas.dblclick({ position: { x: 680, y: 229 } });
+  await page.waitForFunction(x => document.querySelector("[data-transform-frame] polygon")?.getBoundingClientRect().x > x, split);
+  const view = await canvas.getAttribute("viewBox");
+  const geometry = await lineGeometry(canvas);
+  await page.keyboard.down("Space");
+  await drag([644, 260], [675, 310]);
+  await page.keyboard.up("Space");
+  await page.waitForFunction(view => document.querySelector("svg.canvas").getAttribute("viewBox") !== view, view);
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+});
+
+test("all element keys from ChemDraw act at the atom hotspot", async t => {
+  const { page, canvas, tool, point, drag } = await drawing(t);
+  await tool("Bond");
+  await drag([380, 250], [416, 250]);
+  await tool("Select");
+  await page.mouse.move(...await point([380, 250]));
+  for (const [key, element] of [
+    ["c", "C"], ["b", "Br"], ["Shift+b", "B"], ["Shift+c", "Cl"], ["f", "F"],
+    ["h", "H"], ["i", "I"], ["k", "K"], ["l", "Cl"], ["n", "N"], ["w", "N"],
+    ["Shift+n", "Na"], ["o", "O"], ["q", "O"], ["p", "P"], ["s", "S"], ["Shift+s", "Si"], ["d", "D"],
+  ]) {
+    await canvas.press(key);
+    const label = new RegExp(`^(?:H\\d*|\\d+H)?${element}(?:H\\d*|\\d+H)?$`);
+    await canvas.locator("text").filter({ hasText: label }).waitFor();
+  }
+  await canvas.press("h");
+  await canvas.getByText("H", { exact: true }).waitFor();
+  const before = await canvas.getAttribute("viewBox");
+  await page.mouse.move(...await point([760, 530]));
+  await canvas.press("f");
+  await page.waitForFunction(view => document.querySelector("svg.canvas").getAttribute("viewBox") !== view, before);
+});
+
+test("stretching double and triple bonds keeps the stroke spacing fixed", async t => {
+  const { page, canvas, tool, drag, point, countBonds } = await drawing(t);
+  for (const [key, y, count] of [["2", 220, 2], ["3", 390, 3]]) {
+    await canvas.press("Escape");
+    await tool("Bond");
+    await page.mouse.move(...await point([310, y]));
+    await canvas.press(key);
+    await drag([310, y], [346, y]);
+    const bond = canvas.locator("[data-bond]").last();
+    const strokes = () => bond.locator("line").evaluateAll(lines => lines.map(line =>
+      [line.x1.baseVal.value, line.x2.baseVal.value, line.y1.baseVal.value]));
+    const before = await strokes();
+    assert.equal(before.length, count);
+    await page.mouse.move(...await point([346, y]));
+    await canvas.press("v");
+    await page.mouse.down();
+    await page.keyboard.down("Alt");
+    await page.mouse.move(...await point([432, y]), { steps: 4 });
+    await page.mouse.up();
+    await page.keyboard.up("Alt");
+    const after = await strokes();
+    assert.equal(after.length, count);
+    assert.ok(after[0][1] - after[0][0] > 2 * (before[0][1] - before[0][0]));
+    after.forEach((line, i) => near(line[2], before[i][2]));
+  }
+  await countBonds(2);
+});
+
 test("build, adjust, export and reopen a bridged alcohol with the pointer", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   assert.ok((await tools.boundingBox()).height <= 46);

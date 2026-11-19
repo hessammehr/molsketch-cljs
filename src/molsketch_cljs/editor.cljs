@@ -553,7 +553,7 @@
                    target :move (= :lasso (:tool state)) :lasso :else :box)
         [working selection] (if (= mode :duplicate) (arrange/duplicate doc selection [0 0]) [doc selection])
         moving (if (= mode :move) (reaction-geometry/with-conditions working selection) selection)]
-    (let [state (assoc state :selection selection
+    (let [state (cond-> (assoc state :selection selection
                        :gesture (cond-> {:mode mode :start point :last point :base doc :working working :target target :points [point]
                                          :selection moving :target-items target-items :before-selection (:selection state)
                                          :view (:view state) :modifiers modifiers :handle handle}
@@ -563,7 +563,8 @@
                                                         :atom-drag (atom-drag doc moving target))
                                   (= mode :bridge) (assoc :bridge-start (or (get-in state [:bridge :start]) (bridge-atom target)))
                                   (= mode :bond) (assoc :bond-properties (:bond-properties state {:order 1 :display :solid}))
-                                  grip (assoc :frame frame :grip grip)))]
+                                  grip (assoc :frame frame :grip grip)))
+                  (and (= mode :pan) (:space state)) (assoc :space-panned? true))]
       (if (#{:ring :template :bridge} mode) (pointer-move (dissoc state :template-preview) point modifiers) state))))
 
 (defn ring-fill-colour [state]
@@ -1029,6 +1030,24 @@
                      :tool (if (= :lasso (:tool state)) :lasso :select) :hover nil :message nil))
       (assoc state :message "Point at an atom or bond to select its molecule"))))
 
+(defn release-space [state]
+  (let [select? (and (:space state) (not-any? state [:space-panned? :gesture :reaction-edit :reaction-extension]))
+        state (dissoc state :space :space-panned?)]
+    (if select?
+      (let [pointed (when-let [point (pointer-position state)] (target state point))
+            [single & more] (:selection state)
+            item (or pointed (when-not (seq more) single))]
+        (if (#{:nodes :bonds} (first item)) (select-molecule state item false)
+          (assoc state :tool :select :message nil)))
+      state)))
+
+(defn select-reaction-step [state id extend?]
+  (let [doc (document state)]
+    (when-let [step (some-> (reaction-edit/linked-step doc id) reaction-edit/current-step)]
+      (let [picked (m/expand-selection doc (reaction-edit/step-items step))]
+        (assoc state :selection (if extend? (into (:selection state) picked) picked)
+                     :hover nil :message nil)))))
+
 (defn delete-items
   ([state] (delete-items state (if (seq (:selection state)) (:selection state) (active-selection state))))
   ([state items]
@@ -1224,6 +1243,13 @@
       (-> state (commit document) (assoc :selection #{[:nodes id]} :hover nil)))
     (change-atoms state #(atoms/choose-element % element))))
 
+(defn set-atom-key-element [state item element]
+  (let [state (assoc state :hover item)]
+    (case element
+      :C (change-atoms state #(atoms/update-node % {:elem :C :label nil :label-visibility :show}))
+      (:H :D) (change-atoms state #(atoms/update-node % {:elem :H :label nil :isotope (when (= element :D) 2)}))
+      (set-element state element))))
+
 (defn adjust-charge [state delta]
   (change-atoms state #(atoms/update-node % {:charge (max -128 (min 127 (+ (:charge % 0) delta)))})))
 
@@ -1244,6 +1270,15 @@
     (if (and (= kind :nodes) (not (:alt modifiers)))
       (begin-atom-edit (assoc state :hover item) point)
       (begin-caption state point (caption-id (document state) item)))))
+
+(defn text-shortcut [state]
+  (let [point (pointer-position state)
+        item (when point (target state point))
+        armed (assoc state :tool :text :message nil)]
+    (cond
+      (= :nodes (first item)) (begin-atom-edit (assoc armed :hover item) point)
+      (caption-id (document state) item) (begin-caption armed point (second item))
+      :else armed)))
 
 (def atom-field-properties
   {:label [:elem :label :charge :isotope :hydrogen-count :radical]

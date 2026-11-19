@@ -14,6 +14,7 @@
             [molsketch-cljs.reaction-smiles :as reaction-smiles]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.ring-fills :as ring-fills]
+            [molsketch-cljs.selection :as picking]
             [molsketch-cljs.events :as events]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.util :as v]
@@ -290,6 +291,10 @@
 
 (def nudge-directions {"ArrowLeft" [-1 0] "ArrowRight" [1 0] "ArrowUp" [0 -1] "ArrowDown" [0 1]})
 
+(def atom-keys
+  {"b" :Br "B" :B "c" :C "C" :Cl "d" :D "f" :F "h" :H "i" :I "k" :K "l" :Cl
+   "n" :N "w" :N "N" :Na "o" :O "q" :O "p" :P "s" :S "S" :Si})
+
 (defn canvas-key? [{:keys [svg-element standalone?]} event]
   (let [target (.-target event)]
     (or (= @svg-element target)
@@ -347,7 +352,7 @@
   (when-not (or (.-defaultPrevented event) (editing-text? event)
                 (and (#{"Enter" " "} (.-key event)) (#{"BUTTON" "SUMMARY"} (.-tagName (.-target event))))
                 (:template-panel @app-state) (:condense-edit @app-state)
-                (:bond-edit @app-state) (:style-edit @app-state) (:arrow-edit @app-state) (:stereo-edit @app-state)
+                (:atom-edit @app-state) (:bond-edit @app-state) (:style-edit @app-state) (:arrow-edit @app-state) (:stereo-edit @app-state)
                 (:text-edit @app-state) (:repeat-edit @app-state) (:transform-edit @app-state))
     (let [key (.-key event) lower (str/lower-case key) command (or (.-metaKey event) (.-ctrlKey event))
           ring-key (or (when (#{"4" "5" "6" "7" "8"} key) key)
@@ -359,6 +364,11 @@
           _ (when (and (:nudge @app-state) (not (or nudge? (modifier-keys key) (= key "Escape"))))
               (swap! app-state editor/finish-nudge))
           state @app-state selection (editor/active-selection state)
+          atom-element (when-not (or command (.-altKey event) (:gesture state))
+                         (get atom-keys (if (.-shiftKey event) (str/upper-case lower) lower)))
+          pointed (when atom-element (some->> (editor/pointer-position state) (editor/target state)))
+          atom-item (if pointed (when (= :nodes (first pointed)) pointed)
+                      (when (and (= 1 (count selection)) (= :nodes (ffirst selection))) (first selection)))
           double-side (when-not (or command (.-altKey event) (.-shiftKey event) (:gesture state))
                         ({"l" -1 "r" 1 "c" 0} lower))
           handled?
@@ -377,6 +387,7 @@
             (do (swap! app-state editor/nudge key (v/scale direction (if (.-shiftKey event) 10 1)) (.-repeat event)) true)
             (= key "Escape")
             (do (swap! app-state (cond
+                                   (:space state) #(-> % editor/cancel (dissoc :space :space-panned?))
                                    (:nudge state) editor/cancel
                                    (#{:bond :chain} (get-in state [:gesture :mode])) editor/cancel
                                    (= :transform (get-in state [:gesture :mode])) #(assoc (editor/cancel %) :message "Transform cancelled")
@@ -405,6 +416,9 @@
             command false
             (and (some? double-side) (editor/positionable-double-bond state))
             (do (when-not (.-repeat event) (swap! app-state editor/set-bond {:double-side double-side})) true)
+            (and atom-element atom-item)
+            (do (when-not (.-repeat event)
+                  (swap! app-state editor/set-atom-key-element atom-item atom-element)) true)
             (and (= lower "m") (.-shiftKey event))
             (do (swap! app-state (if (editor/import-placement? state) editor/toggle-import-style editor/begin-style-edit)) true)
             (and (= key "Enter") (= :bridge (:tool state)))
@@ -434,7 +448,8 @@
                                      :message nil) true)
             (and (= lower "t") (.-shiftKey event))
             (do (template-panel/open! app-state) true)
-            (= lower "t") (do (swap! app-state assoc :tool :text) true)
+            (= lower "t") (do (when-not (or (.-repeat event) (:gesture state))
+                                (swap! app-state editor/text-shortcut)) true)
             (= lower "f") (do (fit! session (.-shiftKey event)) true)
             (= lower "l") (do (clean! session) true)
             (= lower "m") (do (depict-aromatic! session :toggle) true)
@@ -468,8 +483,9 @@
                     (if (#{:nodes :bonds} (first (:hover state)))
                       (swap! app-state editor/graft-ring size (.-shiftKey event) (.-altKey event))
                       (swap! app-state assoc :tool :ring :ring-size size :alternating (.-shiftKey event) :message nil)))) true)
-            (#{"c" "n" "o" "s" "p"} lower)
-            (do (swap! app-state editor/set-element (keyword (str/upper-case lower)) (insert-position session)) true)
+            (#{"c" "n" "o" "s" "p" "i"} lower)
+            (let [element (if (and (= lower "c") (.-shiftKey event)) :Cl (keyword (str/upper-case lower)))]
+              (swap! app-state editor/set-element element (insert-position session)) true)
             :else false)]
       (when handled?
         (.preventDefault event)
@@ -479,14 +495,14 @@
   (update-gesture-modifiers! session event)
   (when (= (.-key event) (get-in @app-state [:nudge :key]))
     (swap! app-state editor/finish-nudge))
-  (when (= " " (.-key event)) (swap! app-state assoc :space false)))
+  (when (= " " (.-key event)) (swap! app-state editor/release-space)))
 
 (defn leave-editor! [app-state]
   (swap! app-state (fn [state]
                      (cond-> (dissoc state :item-menu)
                        (:nudge state) editor/finish-nudge
                        (:gesture state) editor/cancel
-                       (:space state) (assoc :space false)))))
+                       (:space state) (dissoc :space :space-panned?)))))
 
 (defn transform-overlay [{:keys [corners top handles]} zoom]
   (let [[x y] (:point (peek handles))
@@ -539,6 +555,12 @@
        ^{:key label}
        [:circle {:cx x :cy y :r (/ 6 zoom) :data-bridgehead label}])]))
 
+(defn text-highlight [[left top right bottom] zoom id]
+  (let [padding (/ 3 zoom)]
+    [:rect {:x (- left padding) :y (- top padding) :rx (/ 2 zoom)
+            :width (+ (- right left) (* 2 padding)) :height (+ (- bottom top) (* 2 padding))
+            :fill "#367d80" :fill-opacity 0.08 :stroke-opacity 0.7 :data-text-highlight id}]))
+
 (defn overlay [document state]
   (let [bridge? (= :bridge (:tool state))
         selected (when-not (or bridge? (= :ring (:tool state)))
@@ -546,7 +568,8 @@
         frame (editor/selection-frame state)
         zoom (get-in state [:view :zoom])
         roots (when-not frame (groups/roots (:groups document) selected))
-        hover (when-not bridge? (:hover state))]
+        editing? (or (:atom-edit state) (:text-edit state))
+        hover (when-not (or bridge? editing?) (:hover state))]
    [:g {:pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.5 zoom) :fill "none"}
    (when-let [points (get-in state [:ring-preview :points])]
      [:polygon {:points (drawing/points points) :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))
@@ -564,15 +587,16 @@
                [l t r b] (arrange/bounds document members) padding 3]]
      ^{:key (str "group" id)} [:rect {:x (- l padding) :y (- t padding) :width (+ (- r l) (* 2 padding))
                                        :height (+ (- b t) (* 2 padding)) :stroke-dasharray "2 2" :data-selected-group id}])
-   (for [[kind id] (conj roots hover) :when kind
+   (for [[kind id] (when-not editing? (conj roots hover)) :when kind
          :let [shape
                (case kind
-                 :nodes (let [[x y] (get-in document [:nodes id :pos])]
-                          (when x [:circle {:cx x :cy y :r 4.5 :opacity 0.65}]))
+                 :nodes (let [[x y] (get-in document [:nodes id :pos])
+                              {:keys [runs box]} (when x (drawing/label-layout document id))]
+                          (cond (seq runs) (text-highlight (into (first box) (second box)) zoom id)
+                                x [:circle {:cx x :cy y :r 4.5 :opacity 0.65}]))
                  :bonds (bond-highlight document id)
-                 :objects (let [object (get-in document [:objects id])]
-                            (when (#{:text :plus} (:kind object))
-                              [:circle {:cx (first (:pos object)) :cy (second (:pos object)) :r 5}])) nil)]
+                 :objects (when (#{:text :plus} (get-in document [:objects id :kind]))
+                            (text-highlight (picking/object-box document id) zoom id)) nil)]
          :when shape]
      (with-meta shape {:key (str (name kind) id)}))
    (when frame [transform-overlay frame (get-in state [:view :zoom])])
@@ -679,40 +703,67 @@
     [:div [:button {:type "button" :on-click #(do (swap! app-state dissoc :condense-edit) (some-> @svg-element .focus))} "Cancel"]
      [:button {:type "submit" :disabled (or (nil? preview) (str/blank? label))} "Condense"]]]])
 
+(defn inline-text-layout [{:keys [view size]} [anchor-x top] style value alignment min-width]
+  (let [[canvas-width canvas-height] size
+        zoom (:zoom view)
+        font-size (max 16 (min 42 (* zoom (:font-size style))))
+        lines (str/split (or value "") #"\n" -1)
+        line-height (* 1.18 font-size)
+        width (min (max 26 (- canvas-width 12))
+                   (max min-width (+ 18 (* 0.66 font-size (apply max (map count lines))))))
+        height (min (max 26 (- canvas-height 12)) (+ 8 (* line-height (count lines))))
+        [screen-x screen-y] (v/scale (v/displacement [(:x view) (:y view)] [anchor-x top]) zoom)
+        align-offset (case alignment :center (/ width 2) :right (- width 5) 5)
+        left (max 6 (min (- screen-x align-offset) (- canvas-width width 6)))
+        top (max 6 (min (- screen-y 4) (- canvas-height height 6)))
+        below (- canvas-height top height 14)
+        above (- top 14)
+        below? (or (>= below 165) (>= below above))]
+    {:entry {:left left :top top :width width :height height :line-height (str line-height "px")
+             :font-size font-size :font-family (str (:font style) ", Arial, sans-serif") :text-align (name alignment)}
+     :controls {:left (max 6 (min left (- canvas-width 336)))
+                :top (if below? (+ top height 6) "auto")
+                :bottom (when-not below? (+ (- canvas-height top) 6))
+                :max-height (max 46 (if below? below above))}}))
+
 (defn atom-editor [{:keys [app-state] :as session}]
-  (let [{:keys [error fields id position base]} (:atom-edit @app-state)
-        position (or (get-in base [:nodes id :pos]) position)
-        {:keys [x zoom]} (:view @app-state)
-        atom-on-left? (< (first position) (+ x (/ (first (:size @app-state)) (* 2 zoom))))]
-    [:form.atom-editor.atom-label-editor {:role "dialog" :aria-label (if id "Edit atom" "Place atom")
-                        :style (when atom-on-left? {:left "auto" :right 16})
+  (let [state @app-state
+        {:keys [error fields id position base]} (:atom-edit state)
+        layout (when id (drawing/label-layout base id))
+        [x y] (or (get-in base [:nodes id :pos]) position)
+        style (or (:style layout) (drawing/style base {}))
+        anchor (if (seq (:runs layout)) (first (:box layout)) [x (- y (/ (:font-size style) 2))])
+        {:keys [entry controls]} (inline-text-layout state anchor style (:label fields) :left 65)]
+    [:form.inline-text-editor {:role "dialog" :aria-label (if id "Edit atom" "Place atom")
                         :on-submit #(do (.preventDefault %) (finish-atom-edit! session true))
                         :on-key-down #(do (.stopPropagation %)
                                           (when (= "Escape" (.-key %)) (.preventDefault %) (finish-atom-edit! session false)))}
-     [:div.atom-editor-heading [:strong (if id "Edit atom" "Place atom")] [:span "Enter to apply · Esc to cancel"]]
-     [:div.atom-definition
-      [atom-field session :label "Atom or label" {:auto-focus true :on-focus #(.select (.-target %)) :placeholder "Cl, NH2, Boc, Ph"}]]
-     [:details.atom-typography
-      [:summary "Atom properties"]
-      [:div.atom-properties
-       [atom-field session :charge "Charge" {:input-mode "numeric"}]
-       [atom-field session :isotope "Isotope mass" {:input-mode "numeric" :placeholder "Natural"}]
-       [atom-choices session :radical "Radical" [["0" "None"] ["2" "Doublet (1 electron)"] ["1" "Singlet (2 electrons)"] ["3" "Triplet (2 electrons)"]]]
-       [atom-field session :hydrogens "Hydrogen count" {:input-mode "numeric" :placeholder "Auto"}]
-       [atom-choices session :visibility "Carbon label" [["auto" "Automatic"] ["show" "Show carbon and H"]]]
-       [atom-choices session :alignment "Label position" [["auto" "Automatic"] ["left" "Left aligned"] ["right" "Right aligned"] ["above" "Above atom"] ["below" "Below atom"]]]]
-      [:button.atom-hydrogens {:type "button" :role "switch" :aria-checked (:show-hydrogens fields)
-                               :on-click #(swap! app-state editor/change-atom-field :show-hydrogens (not (:show-hydrogens fields)))}
-       "Show attached hydrogens"]]
-     [:details.atom-typography
-      [:summary "Label typography"]
-      [:div.atom-properties
-       [atom-choices session :label-font "Label font" [["" "Keep current"] ["Helvetica" "Helvetica"] ["Arial" "Arial"]]]
-       [atom-field session :label-size "Label size (pt)" {:input-mode "decimal" :placeholder "Keep current"}]
-       [atom-choices session :typeface "Typeface" [["" "Keep current"] ["0" "Regular"] ["1" "Bold"] ["2" "Italic"] ["3" "Bold italic"]]]]]
-     (when error [:p.atom-error {:role "alert"} error])
-     [:div.atom-actions [:button {:type "button" :on-click #(finish-atom-edit! session false)} "Cancel"]
-      [:button {:type "submit" :disabled (boolean error)} (if id "Apply" "Place")]]]))
+     [:input.inline-entry {:type "text" :aria-label "Atom or label" :style entry
+                           :value (:label fields) :auto-focus true :on-focus #(.select (.-target %))
+                           :placeholder "Atom label"
+                           :on-change #(swap! app-state editor/change-atom-field :label (.-value (.-target %)))}]
+     [:div.atom-editor.inline-controls {:style controls}
+      [:details.atom-typography
+       [:summary "Atom properties"]
+       [:div.atom-properties
+        [atom-field session :charge "Charge" {:input-mode "numeric"}]
+        [atom-field session :isotope "Isotope mass" {:input-mode "numeric" :placeholder "Natural"}]
+        [atom-choices session :radical "Radical" [["0" "None"] ["2" "Doublet (1 electron)"] ["1" "Singlet (2 electrons)"] ["3" "Triplet (2 electrons)"]]]
+        [atom-field session :hydrogens "Hydrogen count" {:input-mode "numeric" :placeholder "Auto"}]
+        [atom-choices session :visibility "Carbon label" [["auto" "Automatic"] ["show" "Show carbon and H"]]]
+        [atom-choices session :alignment "Label position" [["auto" "Automatic"] ["left" "Left aligned"] ["right" "Right aligned"] ["above" "Above atom"] ["below" "Below atom"]]]]
+       [:button.atom-hydrogens {:type "button" :role "switch" :aria-checked (:show-hydrogens fields)
+                                :on-click #(swap! app-state editor/change-atom-field :show-hydrogens (not (:show-hydrogens fields)))}
+        "Show attached hydrogens"]]
+      [:details.atom-typography
+       [:summary "Label typography"]
+       [:div.atom-properties
+        [atom-choices session :label-font "Label font" [["" "Keep current"] ["Helvetica" "Helvetica"] ["Arial" "Arial"]]]
+        [atom-field session :label-size "Label size (pt)" {:input-mode "decimal" :placeholder "Keep current"}]
+        [atom-choices session :typeface "Typeface" [["" "Keep current"] ["0" "Regular"] ["1" "Bold"] ["2" "Italic"] ["3" "Bold italic"]]]]]
+      (when error [:p.atom-error {:role "alert"} error])
+      [:div.atom-actions [:button {:type "button" :on-click #(finish-atom-edit! session false)} "Cancel"]
+       [:button {:type "submit" :disabled (boolean error)} (if id "Apply" "Place")]]]]))
 
 (defn stereo-editor [{:keys [app-state] :as session} {:keys [ids kind number visibility pending error]}]
   [:div.dialog-shade
@@ -746,41 +797,42 @@
      [:button {:type "button" :on-click #(close-stereo! session)} "Cancel"]
      [:button {:type "submit" :disabled (boolean pending)} (if pending "Checking…" "Apply")]]]])
 
-(defn caption-editor [{:keys [app-state caption-element] :as session} {:keys [runs anchor existing? caption size-input error]}]
+(defn caption-editor [{:keys [app-state caption-element] :as session} {:keys [runs anchor existing? caption size-input error base id]}]
   (let [value (captions/text runs)
-        {:keys [x zoom]} (:view @app-state)
-        left? (< (first (:pos caption)) (+ x (/ (first (:size @app-state)) (* 2 zoom))))]
-    [:form.atom-editor.caption-editor
+        style (drawing/style base caption)
+        [x y] (:pos caption)
+        top (if existing? (second (picking/object-box base id)) (- y (:font-size style)))
+        alignment ({"start" :left "middle" :center "end" :right} anchor :left)
+        {:keys [entry controls]} (inline-text-layout @app-state [x top] style value alignment 120)]
+    [:form.inline-text-editor.caption-editor
      {:role "dialog" :aria-label (if existing? "Edit caption" "Place caption")
-      :style (when left? {:left "auto" :right 16})
       :on-submit #(do (.preventDefault %) (finish-caption! session true))
       :on-key-down #(cond
                       (= "Escape" (.-key %)) (do (.preventDefault %) (.stopPropagation %) (finish-caption! session false))
                       (and (= "Enter" (.-key %)) (or (.-metaKey %) (.-ctrlKey %)))
                       (do (.preventDefault %) (.stopPropagation %) (finish-caption! session true)))}
-     [:div.atom-editor-heading [:strong (if existing? "Edit caption" "Place caption")]
-      [:span "⌘/Ctrl-Enter to apply · Esc to cancel"]]
-     [:textarea {:ref #(reset! caption-element %) :auto-focus true :aria-label "Caption"
-                 :placeholder "Caption or reaction conditions" :value value
+     [:textarea.inline-entry {:ref #(reset! caption-element %) :auto-focus true :aria-label "Caption"
+                 :placeholder "Caption" :value value :style entry
                  :on-change #(swap! app-state editor/change-caption-text (.-value (.-target %)))}]
-     [:div.caption-controls
-      (for [[face label example] [[1 "Bold" [:strong "B"]] [2 "Italic" [:em "I"]]
-                                 [32 "Subscript" [:<> "x" [:sub "2"]]] [64 "Superscript" [:<> "x" [:sup "2"]]]]]
-        ^{:key face}
-        [:button {:type "button" :aria-label label :title label
-                  :on-mouse-down #(.preventDefault %) :on-click #(format-caption! session face)} example])
-      [:select {:aria-label "Caption alignment" :value anchor
-                :on-change #(swap! app-state editor/change-caption-anchor (.-value (.-target %)))}
-       [:option {:value "start"} "Left"]
-       [:option {:value "middle"} "Centre"]
-       [:option {:value "end"} "Right"]]
-      [:label.caption-size "Size"
-       [:input {:type "number" :min "1" :step "any" :aria-label "Caption size in points" :value size-input
-                :on-change #(swap! app-state editor/change-caption-size (.-value (.-target %)))}]]]
-     (when error [:p.atom-error {:role "alert"} error])
-     [:div.atom-actions
-      [:button {:type "button" :on-click #(finish-caption! session false)} "Cancel"]
-      [:button {:type "submit" :disabled (or (str/blank? value) (boolean error))} (if existing? "Apply" "Place")]]]))
+     [:div.atom-editor.inline-controls {:style controls}
+      [:div.caption-controls
+       (for [[face label example] [[1 "Bold" [:strong "B"]] [2 "Italic" [:em "I"]]
+                                  [32 "Subscript" [:<> "x" [:sub "2"]]] [64 "Superscript" [:<> "x" [:sup "2"]]]]]
+         ^{:key face}
+         [:button {:type "button" :aria-label label :title label
+                   :on-mouse-down #(.preventDefault %) :on-click #(format-caption! session face)} example])
+       [:select {:aria-label "Caption alignment" :value anchor
+                 :on-change #(swap! app-state editor/change-caption-anchor (.-value (.-target %)))}
+        [:option {:value "start"} "Left"]
+        [:option {:value "middle"} "Centre"]
+        [:option {:value "end"} "Right"]]
+       [:label.caption-size "Size"
+        [:input {:type "number" :min "1" :step "any" :aria-label "Caption size in points" :value size-input
+                 :on-change #(swap! app-state editor/change-caption-size (.-value (.-target %)))}]]]
+      (when error [:p.atom-error {:role "alert"} error])
+      [:div.atom-actions
+       [:button {:type "button" :on-click #(finish-caption! session false)} "Cancel"]
+       [:button {:type "submit" :disabled (or (str/blank? value) (boolean error))} (if existing? "Apply" "Place")]]]]))
 
 (def bond-display-options
   [[:solid "Solid"] [:bold "Bold"] [:dash "Dashed"]
@@ -1217,13 +1269,18 @@
      ["Rings of 4–8 atoms" "4–8"] ["Alternating ring" "Shift + 6"] ["Template library" "Shift + T"]
      ["Build a bridge between atoms" "Shift + B"]
      ["Arrow / equilibrium arrow" "A / Shift + A"] ["Curve / fishhook" "Q / Shift + Q"]
-     ["Atom label or caption" "T"] ["Place a caption at an atom with Text" "Alt + click"]
+     ["Edit text at the pointer" "T"] ["Place a caption at an atom with Text" "Alt + click"]
      ["Insert SMILES or MOL" "⌘/Ctrl + K"]]]
    ["Edit and navigate"
-    [["Select / lasso" "V / U"] ["Edit item under pointer" "Enter"] ["Change atom element" "C N O S P"]
+    [["Select / lasso" "V / U"] ["Select molecule" "Double-click / Space"] ["Edit item under pointer" "Enter"]
+     ["Carbon, nitrogen, oxygen, phosphorus, sulfur" "C N O P S"]
+     ["Bromine, fluorine, iodine, chlorine" "B F I Shift + C"]
+     ["Hydrogen, deuterium, potassium" "H D K"]
+     ["Boron, sodium, silicon" "Shift + B N S"]
+     ["Chlorine, nitrogen, oxygen aliases" "L W Q"]
      ["Add a bond to an atom" "0 / 1"] ["Double bond left / right / centre" "L / R / C"]
      ["Undo / redo" "⌘/Ctrl + Z / Shift + Z"] ["Copy as SMILES" "⌘/Ctrl + Shift + C"]
-     ["Pan canvas" "Space + drag"] ["Fit all / fit selection" "F / Shift + F"]
+     ["Pan canvas" "Space + drag"] ["Fit drawing away from an atom / fit selection" "F / Shift + F"]
      ["Cancel or return to Select" "Esc"]]]])
 
 (defn shortcuts-menu []
@@ -1332,7 +1389,7 @@
 
 (defn tool-hint [state]
   (case (:tool state)
-    :select "Double-click to edit · Right-click for atom or bond options"
+    :select "Double-click an atom or bond to select its molecule · Enter to edit"
     :lasso "Drag around artwork to select"
     :bond (let [[label] (first (filter #(= (:bond-properties state) (second %)) brush-options))]
             (str (or label "Single") " bond · Click an atom or drag"))
@@ -1371,6 +1428,21 @@
   (.preventDefault event)
   (item-menu/open! app-state (.-currentTarget event) (editor/target @app-state (point session event))
                    [(.-clientX event) (.-clientY event)]))
+
+(defn canvas-double-click! [{:keys [app-state] :as session} event]
+  (let [state @app-state]
+    (when (and (#{:select :lasso} (:tool state))
+               (not-any? state [:reaction-edit :reaction-extension]))
+      (when-let [[kind id :as item] (editor/target state (point session event))]
+        (let [object-kind (when (= kind :objects) (get-in (editor/document state) [:objects id :kind]))
+              extend? (.-shiftKey event)
+              step (when (= :arrow object-kind) (editor/select-reaction-step state id extend?))]
+          (cond
+            (#{:nodes :bonds} kind) (swap! app-state editor/select-molecule item extend?)
+            step (reset! app-state step)
+            (#{:text :arrow} object-kind)
+            (do (swap! app-state assoc :selection #{item} :hover item)
+                (edit-item! session))))))))
 
 (defn editor-view [{:keys [app-state svg-element attach-canvas id-prefix] :as session} label]
   (let [state (assoc @app-state :ring-preview (editor/ring-preview @app-state))
@@ -1415,15 +1487,7 @@
                     :on-pointer-leave #(swap! app-state editor/pointer-leave)
                     :on-pointer-up #(when (:gesture @app-state) (swap! app-state editor/pointer-up (point session %) (modifiers session %)))
                     :on-pointer-cancel #(swap! app-state editor/cancel)
-                    :on-double-click #(when (and (#{:select :lasso} (:tool @app-state))
-                                                 (not-any? @app-state [:reaction-edit :reaction-extension]))
-                                        (when-let [target (editor/target @app-state (point session %))]
-                                          (if (and (#{:nodes :bonds} (first target)) (or (.-altKey %) (.-shiftKey %)))
-                                            (swap! app-state editor/select-molecule target (.-shiftKey %))
-                                            (when (or (#{:nodes :bonds} (first target))
-                                                      (#{:text :arrow} (get-in (current session) (conj target :kind))))
-                                              (swap! app-state assoc :selection #{target} :hover target)
-                                              (edit-item! session)))))
+                    :on-double-click #(canvas-double-click! session %)
                     :on-wheel #(do (.preventDefault %)
                                    (zoom-at! session (point session %) (js/Math.exp (* -0.001 (.-deltaY %)))
                                              (modifiers session %)))
