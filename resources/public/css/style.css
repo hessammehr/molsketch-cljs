@@ -6,9 +6,13 @@
 :where(.molsketch-editor) button.active { color: #fff; background: #345e5c; border-color: #345e5c; }
 :where(.molsketch-editor) button:disabled { opacity: .45; cursor: default; }
 :where(.molsketch-editor) .toolbox { position: relative; z-index: 4; display: flex; flex: 0 0 auto; flex-wrap: wrap; align-items: center; gap: 3px; min-height: 43px; padding: 4px 8px; border-bottom: 1px solid #dce2de; }
-:where(.molsketch-editor) .toolbox > button, :where(.molsketch-editor) .toolbox-menu > summary { min-height: 32px; border-color: transparent; border-radius: 4px; background: transparent; padding: 5px 9px; font-size: 14px; font-weight: 550; }
-:where(.molsketch-editor) .toolbox > button:hover, :where(.molsketch-editor) .toolbox-menu summary:hover, :where(.molsketch-editor) .toolbox-menu[open] > summary { background: #e6ede8; }
-:where(.molsketch-editor) .toolbox > button.active { background: #345e5c; color: #fff; }
+:where(.molsketch-editor) :is(.toolbox > button, .toolbox-split > button, .toolbox-menu > summary) { min-height: 32px; border-color: transparent; border-radius: 4px; background: transparent; padding: 5px 9px; font-size: 14px; font-weight: 550; }
+:where(.molsketch-editor) :is(.toolbox > button, .toolbox-split > button):hover, :where(.molsketch-editor) .toolbox-menu summary:hover, :where(.molsketch-editor) .toolbox-menu[open] > summary { background: #e6ede8; }
+:where(.molsketch-editor) :is(.toolbox > button, .toolbox-split > button).active { background: #345e5c; color: #fff; }
+:where(.molsketch-editor) .toolbox-split { position: relative; display: flex; align-items: center; border-radius: 4px; background: #eaf0ec; }
+:where(.molsketch-editor) .toolbox-split > button { border-radius: 4px 0 0 4px; }
+:where(.molsketch-editor) .toolbox-split > .toolbox-menu { position: static; }
+:where(.molsketch-editor) .tool-variants > summary { justify-content: center; min-width: 24px; padding-inline: 5px; border-radius: 0 4px 4px 0; }
 :where(.molsketch-editor) .toolbox-menu { position: relative; }
 :where(.molsketch-editor) .toolbox-menu > summary { display: flex; align-items: center; gap: 5px; cursor: pointer; list-style: none; }
 :where(.molsketch-editor) .toolbox-menu > summary::-webkit-details-marker { display: none; }
@@ -23,6 +27,15 @@
 :where(.molsketch-editor) .toolbox-popover h3 { margin: 4px 6px; font-size: 13px; color: #52605c; font-weight: 650; }
 :where(.molsketch-editor) .toolbox-popover button { display: block; min-width: 0; border-color: transparent; background: transparent; text-align: left; white-space: normal; }
 :where(.molsketch-editor) .toolbox-popover button:hover { background: #edf3ef; }
+:where(.molsketch-editor) .bond-picker { width: 249px; }
+:where(.molsketch-editor) .bond-picker button { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+:where(.molsketch-editor) .brush-type { display: flex; align-items: center; gap: 8px; }
+:where(.molsketch-editor) .brush-preview { width: 24px; height: 14px; flex: 0 0 auto; }
+:where(.molsketch-editor) .toolbox-shortcut { color: #527069; font: inherit; font-size: 12px; white-space: nowrap; }
+:where(.molsketch-editor) .ring-picker { width: 232px; }
+:where(.molsketch-editor) .ring-sizes { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px; }
+:where(.molsketch-editor) .ring-sizes button { min-height: 34px; padding: 4px; text-align: center; font-variant-numeric: tabular-nums; }
+:where(.molsketch-editor) .tool-variants button[aria-pressed="true"] { color: #23544e; background: #e1ece6; }
 :where(.molsketch-editor) .toolbox-rule { height: 1px; margin: 4px 3px; background: #dce2de; }
 :where(.molsketch-editor) .toolbox-choice { display: grid; grid-template-columns: 1fr; gap: 4px; padding: 5px 8px; font-size: 13px; }
 :where(.molsketch-editor) .toolbox-check { padding: 4px 7px; }
@@ -34,8 +47,8 @@
 :where(.molsketch-editor) .swatch { display: inline-block; width: 11px; height: 11px; margin-right: 4px; border: 1px solid #26383b33; border-radius: 2px; }
 @container (max-width: 575px) {
   :where(.molsketch-editor) .toolbox { gap: 1px; padding-inline: 4px; }
-  :where(.molsketch-editor) .toolbox > button, :where(.molsketch-editor) .toolbox-menu > summary { padding-inline: 6px; }
-  :where(.molsketch-editor) .toolbox-menu { position: static; }
+  :where(.molsketch-editor) :is(.toolbox > button, .toolbox-split > button, .toolbox-menu > summary) { padding-inline: 6px; }
+  :where(.molsketch-editor) :is(.toolbox-menu, .toolbox-split) { position: static; }
   :where(.molsketch-editor) :is(.toolbox-menu, .tools-menu, .edit-menu) .toolbox-popover { left: 4px; right: 4px; width: auto; }
 }
 :where(.molsketch-editor) .canvas-wrap { position: relative; flex: 1; min-height: 0; background: white; }

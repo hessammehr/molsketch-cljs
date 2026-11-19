@@ -546,12 +546,19 @@
   (if (= tool :bridge)
     (editor/arm-bridge state)
     (cond-> (assoc state :tool tool :message nil)
-      (= tool :bond) (assoc :bond-properties {:order 1 :display :solid})
       (#{:arrow :curve} tool) (assoc :arrow-style :normal))))
 
-(defn tool-button [{:keys [app-state svg-element]} tool label shortcut]
+(defn tool-button [{:keys [app-state svg-element]} tool label shortcut & [options?]]
   [:button {:type "button" :class (when (= tool (:tool @app-state)) "active")
             :title (str label " (" shortcut ")") :aria-pressed (= tool (:tool @app-state))
+            :on-key-down (when options?
+                           (fn [event]
+                             (when (= "ArrowDown" (.-key event))
+                               (.preventDefault event)
+                               (.stopPropagation event)
+                               (let [menu (.-nextElementSibling (.-currentTarget event))]
+                                 (set! (.-open menu) true)
+                                 (some-> (.querySelector menu "button") .focus)))))
             :on-click #(do (swap! app-state select-tool tool) (some-> @svg-element .focus))}
    label])
 
@@ -896,26 +903,27 @@
   (set! (.-open menu) false)
   (some-> (.querySelector menu "summary") .focus))
 
-(defn toolbox-menu [label class content]
+(defn toolbox-menu [label class content & [summary-attrs]]
   [:details.toolbox-menu {:class class
                           :on-key-down (fn [event]
                                          (when (= "Escape" (.-key event))
                                            (.preventDefault event)
                                            (.stopPropagation event)
                                            (close-menu! (.-currentTarget event))))}
-   [:summary label] content])
+   [:summary summary-attrs label] content])
 
 (defn dismiss-menus! [editor target]
   (doseq [menu (array-seq (.querySelectorAll editor "details.toolbox-menu[open]"))]
     (when-not (and target (.contains menu target))
       (set! (.-open menu) false))))
 
-(defn menu-action [{:keys [svg-element]} label run & [{:keys [disabled title dialog?]}]]
-  [:button {:type "button" :disabled disabled :title title
+(defn menu-action [{:keys [svg-element]} label run & [{:keys [disabled title dialog? pressed aria-label shortcut]}]]
+  [:button {:type "button" :disabled disabled :title title :aria-label aria-label :aria-pressed pressed
             :on-click (fn [event]
                         (close-menu! (.closest (.-currentTarget event) "details.toolbox-menu"))
                         (run)
-                        (when-not dialog? (some-> @svg-element .focus)))} label])
+                        (when-not dialog? (some-> @svg-element .focus)))}
+   label (when shortcut [:kbd.toolbox-shortcut {:aria-hidden true} shortcut])])
 
 (defn menu-choice [label value choices change!]
   [:label.toolbox-choice [:span label]
@@ -1001,13 +1009,50 @@
            [menu-action session "Expand abbreviations" #(swap! app-state editor/expand-abbreviations) {:title "E"}])])]]))
 
 (def brush-options
-  [["single" "Single" {:order 1 :display :solid}]
-   ["double" "Double" {:order 2 :display :solid}]
-   ["triple" "Triple" {:order 3 :display :solid}]
-   ["wedge" "Wedge" {:order 1 :display :wedge}]
-   ["hash" "Hashed wedge" {:order 1 :display :hash}]
-   ["wedge-end" "Reverse wedge" {:order 1 :display :wedge-end}]
-   ["hash-end" "Reverse hashed wedge" {:order 1 :display :hash-end}]])
+  [["Single" {:order 1 :display :solid} "1"]
+   ["Double" {:order 2 :display :solid} "2"]
+   ["Triple" {:order 3 :display :solid} "3"]
+   ["Wedge" {:order 1 :display :wedge} "W"]
+   ["Hashed wedge" {:order 1 :display :hash} "H"]
+   ["Reverse wedge" {:order 1 :display :wedge-end} "Shift+W"]
+   ["Reverse hashed wedge" {:order 1 :display :hash-end} "Shift+H"]])
+
+(def brush-previews
+  (into {}
+        (for [[label properties] brush-options
+              :let [drawing (assoc m/blank :nodes {1 {:pos [2 6]} 2 {:pos [20 6]}}
+                                   :bonds {3 (assoc properties :nodes #{1 2} :ends [1 2])})]]
+          [label [:svg.brush-preview {:viewBox "0 0 22 12" :aria-hidden true}
+                  (drawing/bond drawing 3)]])))
+
+(defn drawing-tool [session state tool label shortcut]
+  (let [{:keys [app-state]} session
+        title (str label " options")]
+    [:div.toolbox-split {:role "group" :aria-label (str label " tool")}
+     [tool-button session tool label shortcut true]
+     [toolbox-menu nil "tool-variants"
+      (case tool
+        :bond
+        [:div.toolbox-popover.bond-picker
+         (for [[label properties shortcut] brush-options]
+           ^{:key label}
+           [menu-action session [:span.brush-type (brush-previews label) label]
+            #(swap! app-state assoc :tool :bond :bond-properties properties :message nil)
+            {:shortcut shortcut :pressed (= properties (:bond-properties state {:order 1 :display :solid}))}])]
+        :ring
+        [:div.toolbox-popover.ring-picker
+         [:div.ring-sizes
+          (for [size (range 3 13)
+                :let [name (str size "-membered ring")]]
+            ^{:key size}
+            [menu-action session size #(swap! app-state assoc :tool :ring :ring-size size :message nil)
+             {:aria-label name :title name :pressed (= size (:ring-size state 6))}])]
+         [:button.toolbox-check {:type "button" :role "switch" :aria-checked (boolean (:alternating state))
+                                 :on-click #(swap! app-state (fn [state]
+                                                               (-> state (assoc :tool :ring :message nil)
+                                                                   (update :alternating not))))}
+          "Alternating double bonds"]])
+      {:aria-label title :title title}]]))
 
 (def arrow-options
   [["normal" "Reaction"] ["both" "Resonance"] ["equilibrium" "Equilibrium"]
@@ -1015,16 +1060,6 @@
 
 (defn tool-options [{:keys [app-state] :as session} state]
   (case (:tool state)
-    :bond (let [[active] (first (filter #(= (:bond-properties state) (nth % 2)) brush-options))]
-            [menu-choice "Bond type" (or active "single") (map #(take 2 %) brush-options)
-             #(when-let [[_ _ properties] (first (filter (fn [[id]] (= id %)) brush-options))]
-                (swap! app-state assoc :bond-properties properties))])
-    :ring [:<>
-           [menu-choice "Ring size" (:ring-size state 6) (map #(vector % (str % " atoms")) (range 3 13))
-            #(swap! app-state assoc :ring-size (js/parseInt %))]
-           [:button.toolbox-check {:type "button" :role "switch" :aria-checked (boolean (:alternating state))
-                                   :on-click #(swap! app-state update :alternating not)}
-            "Alternating double bonds"]]
     :bridge [:<>
              [menu-choice "Bridge length" (:bridge-length state 1) (map #(vector % %) (range 1 (inc bridges/max-atoms)))
               #(swap! app-state editor/bridge-option :bridge-length (js/parseInt %))]
@@ -1085,8 +1120,8 @@
   [:nav.toolbox {:aria-label "Drawing tools" :inert (when inert? "")}
    [file-menu session]
    [tool-button session :select "Select" "V"]
-   [tool-button session :bond "Bond" "B"]
-   [tool-button session :ring "Ring" "6"]
+   [drawing-tool session state :bond "Bond" "B"]
+   [drawing-tool session state :ring "Ring" "6"]
    [tool-button session :arrow "Arrow" "A"]
    [tool-button session :text "Text" "T"]
    [edit-menu session state document]
@@ -1096,9 +1131,10 @@
   (case (:tool state)
     :select "Double-click to edit an item"
     :lasso "Drag around artwork to select"
-    :bond (let [[_ label] (first (filter #(= (:bond-properties state) (nth % 2)) brush-options))]
+    :bond (let [[label] (first (filter #(= (:bond-properties state) (second %)) brush-options))]
             (str (or label "Single") " bond · Click an atom or drag"))
-    :ring (str (:ring-size state 6) "-membered ring · Click to place or drag to attach")
+    :ring (str (:ring-size state 6) "-membered ring"
+               (when (:alternating state) " with alternating bonds") " · Click to place or drag to attach")
     :arrow "Drag an arrow from tail to head"
     :text "Click to place or edit text"
     :chain "Drag to draw a chain"
