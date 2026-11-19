@@ -3,7 +3,9 @@
             [clojure.string :as str]
             [molsketch-cljs.bridges :as bridges]
             [molsketch-cljs.chemistry :as chemistry]
+            [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdxml :as cdxml]
+            [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.molfile :as molfile]
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.formats.native :as native]
@@ -380,6 +382,36 @@
                                     (.then #(is (= identity %))))))))))
         (.then (fn [_] (done)))
         (.catch (fn [error] (is false (str error)) (done))))))
+
+(deftest cleanup-transports-a-mechanism-arrow-through-both-attachments
+  (async done
+    (let [before (cdxml/read (fs/readFileSync "test/fixtures/transfer/distorted-ketone.cdxml" "utf8"))
+          exported (cdxml/read (fs/readFileSync "test/fixtures/transfer/cleanup-mechanism.cdxml" "utf8"))
+          resaved (-> (fs/readFileSync "test/fixtures/native/cleanup-mechanism.cdx") cdx/read chemdraw/read)
+          arrow (fn [doc] (first (filter #(= :arrow (:kind %)) (vals (:objects doc)))))
+          original (arrow before)
+          oxygen (get-in original [:anchors :to :item])
+          tip-offset (fn [doc] (v/displacement (:pos (get-in doc oxygen)) (:to (arrow doc))))]
+      (-> (chemistry/clean-up before #{oxygen})
+          (.then (fn [cleaned]
+                   (let [fitted (arrow cleaned)
+                         native (arrow resaved)]
+                     (is (= (:anchors original) (:anchors fitted)))
+                     (is (approx? 0 (v/distance (tip-offset before) (tip-offset cleaned))))
+                     (is (< 3 (v/distance (:from original) (:from fitted))))
+                     (is (= (select-keys (:nodes before) [8 9]) (select-keys (:nodes cleaned) [8 9])))
+                     (is (approx? (get-in original [:arc :angle]) (get-in fitted [:arc :angle])))
+                     (is (= 2 (:order (get-in resaved (get-in native [:anchors :from :item])))))
+                     (is (= :O (:elem (get-in resaved (get-in native [:anchors :to :item])))))
+                     (is (approx? 0.5 (get-in native [:anchors :from :fraction])))
+                     (doseq [end [:from :to]]
+                       (is (< (v/distance (end fitted) (end (arrow exported))) 0.01))
+                       (is (< (v/distance (end native) (end (arrow exported))) 0.01)))
+                     (js/Promise.all (into-array (map chemistry/write-smiles [before cleaned resaved]))))))
+          (.then (fn [smiles]
+                   (is (= ["CC.CC(C)=O" "CC.CC(C)=O" "CC.CC(C)=O"] (vec smiles)))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
 
 (deftest cleanup-reports-unverified-molecules
   (async done

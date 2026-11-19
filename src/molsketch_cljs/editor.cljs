@@ -55,7 +55,8 @@
     (view-point view pointer-offset)))
 
 (defn document [state]
-  (or (get-in state [:atom-edit :preview]) (get-in state [:arrow-edit :preview]) (get-in state [:bond-edit :preview])
+  (or (when-not (get-in state [:cleanup-edit :before?]) (get-in state [:cleanup-edit :preview]))
+      (get-in state [:atom-edit :preview]) (get-in state [:arrow-edit :preview]) (get-in state [:bond-edit :preview])
       (get-in state [:style-edit :preview]) (get-in state [:text-edit :preview]) (get-in state [:repeat-edit :preview])
       (get-in state [:transform-edit :preview]) (get-in state [:reaction-edit :layout-preview])
       (get-in state [:gesture :preview]) (get-in state [:nudge :preview]) (get-in state [:history :present])))
@@ -73,15 +74,16 @@
         items (m/all-items document)]
     (-> state (update :history h/commit document)
         (assoc :reaction-spacing-message (or (reaction-spacing-message reflow)
-                                             (:reaction-spacing-message (or (:gesture state) (:atom-edit state)))))
+                                             (:reaction-spacing-message (or (:gesture state) (:atom-edit state)
+                                                                           (:cleanup-edit state)))))
         (dissoc :gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
-                :transform-edit :alignment :reaction-edit :reaction-extension :bridge)
+                :transform-edit :alignment :reaction-edit :reaction-extension :bridge :cleanup-edit)
         (update :selection #(m/expand-selection document (set/intersection % items)))
         (update :hover #(when (items %) %)))))
 
 (defn cancel [state]
   (cond-> (dissoc state :gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
-                  :transform-edit :alignment :template-preview :reaction-extension :bridge)
+                  :transform-edit :alignment :template-preview :reaction-extension :bridge :cleanup-edit)
     (:nudge state) (assoc :message "Move cancelled")
     (:alignment state) (assoc :message "Alignment cancelled")
     (:reaction-extension state) (assoc :message "Step placement cancelled")
@@ -91,12 +93,27 @@
 (defn nudge-ready? [state]
   (and (seq (:selection state)) (#{:select :lasso} (:tool state))
        (not-any? state [:gesture :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :reaction-edit :reaction-extension :template-panel
-                        :condense-edit :text-edit :repeat-edit :transform-edit :alignment :structure-input])))
+                        :condense-edit :text-edit :repeat-edit :transform-edit :alignment :structure-input :cleanup-edit])))
 
 (defn editing? [state]
   (some state [:gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit
                :text-edit :repeat-edit :transform-edit :alignment :reaction-extension :reaction-edit
-               :template-panel :template-preview :bridge :condense-edit :structure-input]))
+               :template-panel :template-preview :bridge :condense-edit :structure-input :cleanup-edit]))
+
+(defn preview-cleanup [state document summary]
+  (let [{:keys [base]} (:cleanup-edit state)
+        {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base document)]
+    (update state :cleanup-edit assoc :preview document :summary summary
+            :reaction-spacing-message (reaction-spacing-message reflow))))
+
+(defn finish-cleanup [state apply?]
+  (let [{:keys [base selection preview summary]} (:cleanup-edit state)]
+    (cond
+      (not apply?) (dissoc state :cleanup-edit)
+      (not= [base selection] [(get-in state [:history :present]) (:selection state)])
+      (assoc (dissoc state :cleanup-edit) :message "The drawing or selection changed. Preview cleanup again.")
+      preview (assoc (commit state preview) :message summary)
+      :else state)))
 
 (defn preview-repeat [state settings]
   (let [{:keys [base selection] :as draft} (merge (dissoc (:repeat-edit state) :preview :error) settings)]
@@ -1327,7 +1344,8 @@
         doc (document state)
         moved? (> (v/distance start point) (/ 3 (get-in state [:view :zoom])))]
     (case mode
-      :pan (repoint (if (or (:reaction-extension state) (:alignment state)) (dissoc state :gesture) (cancel state)))
+      :pan (repoint (if (or (:reaction-extension state) (:alignment state) (:cleanup-edit state))
+                      (dissoc state :gesture) (cancel state)))
       :move (let [{:keys [target error selection]} (get-in state [:gesture :join-preview])]
               (cond
                 (and moved? error) (assoc (cancel state) :message error)

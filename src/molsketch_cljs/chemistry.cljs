@@ -388,7 +388,8 @@
                                       (update :document (fn [doc] (-> doc (update :nodes merge (:nodes part))
                                                                         (update :bonds merge (:bonds part))))))
                              :else result))
-                         {:document document :cleaned 0 :skipped []} (array-seq results)))))))
+                         {:document document :cleaned 0 :skipped []} (array-seq results))))
+        (.then #(update % :document (partial m/reposition-anchored-arrows document))))))
 
 (defn clean-up
   "Apply cleanup atomically. Use cleanup-result to report separately on unchecked components."

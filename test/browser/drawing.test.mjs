@@ -2259,6 +2259,117 @@ test("reshape a short carbonyl arrow through overlapping grips and across the bo
   near(await shaft.evaluate(path => path.getTotalLength()), length, 0.2);
 });
 
+test("preview geometry cleanup from a bond and keep its mechanism arrow attached", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const carbon = [570, 285], oxygen = [570, 215], piStroke = [576, 250];
+  await tool("Double bond");
+  await page.keyboard.down("Alt");
+  await drag(carbon, oxygen);
+  await page.keyboard.up("Alt");
+  await countBonds(1);
+  await tool("Bond");
+  await drag(carbon, [539, 303]);
+  await drag(carbon, [601, 303]);
+  await page.keyboard.down("Alt");
+  await drag([863, 325], [929, 341]);
+  await page.keyboard.up("Alt");
+  await countBonds(4);
+  await tool("Select");
+  await page.mouse.move(...await point(oxygen));
+  await canvas.press("o");
+  const label = canvas.getByText("O", { exact: true });
+  await label.waitFor();
+
+  await tool("Curved arrow");
+  await page.getByRole("slider", { name: "New arrow bend" }).fill("45");
+  await page.mouse.move(...await point(piStroke));
+  await page.mouse.down();
+  await page.mouse.move(...await point(oxygen), { steps: 5 });
+  await canvas.locator("[data-curve-contact]").nth(1).waitFor();
+  await page.mouse.up();
+  await canvas.locator("[data-curve-contact]").first().waitFor({ state: "detached" });
+  await tool("Select");
+  await click(1090, 450);
+
+  const shaft = canvas.locator('path[fill="none"][stroke-width]').first();
+  const measure = async () => ({
+    path: await shaft.getAttribute("d"),
+    bonds: await lineGeometry(canvas),
+    y: await label.evaluate(node => node.getBoundingClientRect().top
+      - node.closest("svg").getBoundingClientRect().top),
+    head: await shaft.evaluate(path => {
+      const head = path.nextElementSibling;
+      return head.getPointAtLength(0).matrixTransform(head.getScreenCTM()).y
+        - path.closest("svg").getBoundingClientRect().top;
+    }),
+  });
+  const original = await measure();
+  const check = async expected => {
+    await page.waitForFunction(d => document.querySelector('svg.canvas path[fill="none"][stroke-width]')
+      ?.getAttribute("d") === d, expected.path);
+    const actual = await measure();
+    assert.deepEqual(actual.bonds, expected.bonds);
+    near(actual.y, expected.y, 0.05);
+    near(actual.head, expected.head, 0.05);
+  };
+  const panel = page.getByRole("region", { name: "Geometry cleanup preview" });
+  const open = async () => {
+    await page.mouse.click(...await point([552, 295]), { button: "right" });
+    await page.getByRole("menuitem", { name: "Clean up molecule…", exact: true }).click();
+    await panel.getByRole("button", { name: "After", exact: true }).waitFor();
+  };
+  async function save(name) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption("cdxml");
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: "Save CDXML", exact: true }).click(),
+    ]);
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    return readFile(await download.path());
+  }
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await save("distorted-ketone.cdxml");
+
+  await open();
+  const cleaned = await measure();
+  assert.notEqual(cleaned.path, original.path);
+  assert.ok(cleaned.y - original.y > 15);
+  near(cleaned.head - original.head, cleaned.y - original.y, 0.1);
+  assert.deepEqual(cleaned.bonds.at(-1), original.bonds.at(-1));
+  await panel.getByRole("button", { name: "Before", exact: true }).click();
+  await check(original);
+  await panel.getByRole("button", { name: "After", exact: true }).click();
+  await check(cleaned);
+  await click(1090, 450);
+  await panel.waitFor({ state: "detached" });
+  await check(original);
+
+  await open();
+  await panel.getByRole("button", { name: "Apply cleanup", exact: true }).click();
+  await panel.waitFor({ state: "detached" });
+  await check(cleaned);
+  await canvas.press("Control+z");
+  await check(original);
+  await canvas.press("Control+Shift+z");
+  await check(cleaned);
+  await click(1090, 450);
+  await screenshot(page, "cleanup-mechanism.png");
+
+  const name = "cleanup-mechanism.cdxml";
+  const buffer = await save(name);
+  const length = await shaft.evaluate(path => path.getTotalLength());
+  await tools.getByText("File", { exact: true }).click();
+  await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+  await countBonds(0);
+  await tools.getByText("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/xml", buffer });
+  await countBonds(4);
+  await label.waitFor();
+  await shaft.waitFor();
+  near(await shaft.evaluate(path => path.getTotalLength()), length, 0.25);
+});
+
 test("draw, link and reopen a two-step route with a fused ring and a mechanism arrow", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Benzene");

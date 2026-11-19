@@ -33,7 +33,7 @@
   (when (and canvas (not (#{:bridge :template} (:tool @state)))
              (not-any? @state [:gesture :alignment :reaction-edit :reaction-extension :atom-edit :bond-edit :arrow-edit
                                :style-edit :text-edit :stereo-edit :repeat-edit :transform-edit :condense-edit
-                               :template-panel :structure-input :import-request]))
+                               :template-panel :structure-input :import-request :cleanup-edit]))
     (when-let [[x y] (target-position (editor/document @state) target)]
       (let [p (.matrixTransform (js/DOMPoint. x y) (.getScreenCTM (events/canvas-layer canvas)))]
         (swap! state assoc :item-menu
@@ -62,7 +62,7 @@
         (.preventDefault event)
         (some-> (get buttons to) .focus)))))
 
-(defn panel [{:keys [app-state] :as session} {:keys [target style]} options previews edit!]
+(defn panel [{:keys [app-state] :as session} {:keys [target style]} options previews edit! clean!]
   (let [state @app-state
         document (editor/document state)
         atom? (= :nodes (first target))
@@ -109,6 +109,9 @@
      [:button {:type "button" :role "menuitem" :class "item-inspector"
                :title "Shift+V" :on-click #(choose (fn [] (swap! app-state editor/select-molecule target false)) false)}
       "Select molecule"]
+     (when (or (not atom?) (seq (m/incident-bonds document (second target))))
+       [:button {:type "button" :role "menuitem" :on-click #(choose clean! false)}
+        "Clean up molecule…"])
      [:button {:type "button" :role "menuitem"
                :on-click #(choose edit! true)}
       (if atom? "Edit atom…" "Edit bond…")]]))

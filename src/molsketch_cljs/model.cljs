@@ -472,6 +472,30 @@
         (assoc (transform-object arrow #(v/translate start (fit (v/displacement from %)))) :from start :to end))
       :else (assoc (dissoc arrow :arc :beziers :control :control2 :outer-controls) :from start :to end))))
 
+(defn- moved-anchor-endpoint [before after [a b] fraction point]
+  (if b
+    (moved-bond-endpoint before after [a b] fraction point)
+    (v/translate point (v/displacement (get-in before [:nodes a :pos]) (get-in after [:nodes a :pos])))))
+
+(defn reposition-anchored-arrows
+  "Refit attached arrows after a geometry edit that retains atom and bond IDs."
+  [before after]
+  (reduce-kv
+   (fn [drawing id {:keys [anchors] :as arrow}]
+     (let [item [:objects id]]
+       (if (and (seq anchors) (= arrow (get-in after item)))
+         (let [ends (mapv (fn [end]
+                            (let [anchor (get anchors end)
+                                  atoms (anchor-atoms before anchor)
+                                  point (arrow end)]
+                              (if (some #(not= (get-in before [:nodes % :pos]) (get-in after [:nodes % :pos])) atoms)
+                                (moved-anchor-endpoint before after atoms (:fraction anchor) point)
+                                point)))
+                          [:from :to])]
+           (assoc-in drawing item (fit-arrow-ends arrow ends)))
+         drawing)))
+   after (:objects before)))
+
 (defn- follow-arrow-anchors [before after moved-atoms selection f]
   (reduce-kv
    (fn [document id {:keys [anchors] :as arrow}]
@@ -491,7 +515,7 @@
                        (mapv (fn [end]
                                (let [atoms (attached end) point (arrow end)]
                                  (cond (carried end) (f point)
-                                       (some moved-atoms atoms) (moved-bond-endpoint before after atoms (get-in anchors [end :fraction]) point)
+                                       (some moved-atoms atoms) (moved-anchor-endpoint before after atoms (get-in anchors [end :fraction]) point)
                                        :else point))) [:from :to])))
            :else document))
        document)) after (:objects before)))
