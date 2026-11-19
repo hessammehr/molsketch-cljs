@@ -487,6 +487,14 @@
         [:text {:x x :y (+ y (/ 3.4 zoom)) :font-size (/ 10 zoom) :text-anchor "middle"
                 :fill "#345e5c" :stroke "none"} (inc i)]])]))
 
+(defn bond-highlight [document id]
+  (when-let [shape (get (drawing/bond-artwork document) id)]
+    (let [highlight (fn [paint] (if (and paint (not= paint "none")) "#367d80" "none"))]
+      [:g {:data-bond-highlight id :opacity 0.85}
+       (for [[tag attributes :as primitive] (drawing/bond-primitives shape)]
+         (with-meta [tag (-> attributes (update :stroke highlight) (update :fill highlight))]
+           (meta primitive)))])))
+
 (defn overlay [document state]
   (let [selected (or (get-in state [:gesture :selection-preview]) (:selection state))
         frame (editor/selection-frame state)
@@ -502,9 +510,7 @@
                (case kind
                  :nodes (let [[x y] (get-in document [:nodes id :pos])]
                           (when x [:circle {:cx x :cy y :r 4.5 :opacity 0.65}]))
-                 :bonds (let [[a b] (m/ends (get-in document [:bonds id]))]
-                          (when (and a b) (drawing/line (get-in document [:nodes a :pos]) (get-in document [:nodes b :pos])
-                                                      {:stroke-width 3 :opacity 0.3})))
+                 :bonds (bond-highlight document id)
                  :objects (let [object (get-in document [:objects id])]
                             (when (#{:text :plus} (:kind object))
                               [:circle {:cx (first (:pos object)) :cy (second (:pos object)) :r 5}])) nil)]

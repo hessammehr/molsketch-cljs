@@ -586,13 +586,16 @@
 (defn bond-primitives [[_ _ children]]
   (if (keyword? (first children)) [children] children))
 
-(defn bond-artwork [document]
+(defn bond-depth [id bond]
+  [(or (:z-order bond) id) id])
+
+(defn- paint-bonds [document]
   (let [ordered (sort (keys (:bonds document)))
         shapes (into {} (map (fn [id] [id (bond document id)])) ordered)
         axis #(-> (shapes %) meta ::axis)
         gaps (crossings/intersections
               (for [[id bond] (:bonds document)]
-                {:id id :axis (axis id) :nodes (:nodes bond) :depth [(or (:z-order bond) id) id]}))]
+                {:id id :axis (axis id) :nodes (:nodes bond) :depth (bond-depth id bond)}))]
     (for [id ordered
           :let [shape (shapes id)
                 margin (:margin (style document (get-in document [:bonds id])))
@@ -605,6 +608,21 @@
                             (with-meta [:polygon {:points (points outline) :fill paint}] {:key i}))
                           (crossings/clipped-ink (bond-primitives shape) bands))]
             shape)])))
+
+(defonce ^:private bond-layouts (js/WeakMap.))
+
+(defn- bond-layout [document]
+  (or (.get bond-layouts document)
+      (let [aromatic (keep (fn [system]
+                             (when-let [shape (delocalized-shape document system)] [(:bonds system) shape]))
+                           (mapcat :systems (m/current-aromatic document)))
+            drawn (reduce #(assoc-in %1 [:bonds %2 ::draw-order] 1) document (mapcat first aromatic))
+            layout {:aromatic aromatic :drawn drawn :bonds (into (sorted-map) (paint-bonds drawn))}]
+        (.set bond-layouts document layout)
+        layout)))
+
+(defn bond-artwork [document]
+  (:bonds (bond-layout document)))
 
 (defn stereo-label-layouts [document]
   (let [nodes (:nodes document)
@@ -632,14 +650,12 @@
 
 (defn structure [document]
   (let [annotations (stereo-label-layouts document)
-        aromatic (keep (fn [system]
-                         (when-let [shape (delocalized-shape document system)] [(:bonds system) shape]))
-                       (mapcat :systems (m/current-aromatic document)))
-        document (reduce #(assoc-in %1 [:bonds %2 ::draw-order] 1) document (mapcat first aromatic))
+        {:keys [aromatic drawn bonds]} (bond-layout document)
+        document drawn
         shapes (concat
                 (for [id (sort (keys (:nodes document))) :let [join (outside-bond-join document id)] :when join]
                   [[:nodes id] (with-meta join {:key (str "j" id)})])
-                (for [[id shape] (bond-artwork document)] [[:bonds id] (with-meta shape {:key (str "b" id)})])
+                (for [[id shape] bonds] [[:bonds id] (with-meta shape {:key (str "b" id)})])
                 (for [[bonds shape] aromatic :let [id (apply min bonds)]]
                   [[:bonds id] (with-meta shape {:key (str "aromatic" id)})])
                 (for [id (sort (keys (:nodes document))) :let [label (atom-label document id)] :when label]

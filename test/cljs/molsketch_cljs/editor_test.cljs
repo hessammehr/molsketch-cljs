@@ -11,6 +11,30 @@
             [molsketch-cljs.util :as v]
             [molsketch-cljs.model-test :refer [ethanol]]))
 
+(deftest pointer-targets-drawn-bond-strokes
+  (let [base (assoc m/blank :nodes {1 {:pos [0 -18]} 2 {:pos [0 18]}
+                                   3 {:pos [-18 0]} 4 {:pos [18 0]}})
+        crossed (-> base (m/connect 1 2 {:z-order 20 :display :bold}) (m/connect 3 4 {:z-order 10}))
+        reversed (-> crossed (assoc-in [:bonds 5 :z-order] 10) (assoc-in [:bonds 6 :z-order] 20))]
+    (is (= [:bonds 5] (e/hit crossed [0 0] 4)))
+    (is (= [:bonds 6] (e/hit reversed [0 0] 4)))
+    (is (= [:bonds 5] (e/hit crossed [0.7 0] 4)))
+    (is (= [:bonds 6] (e/hit crossed [6 0] 4)))
+    (is (= [:bonds 6] (e/hit crossed [-6 0] 4)))
+    (is (= [:nodes 2] (e/hit crossed [0 18] 4))))
+  (let [base (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [32 0]}
+                                   3 {:pos [0 4]} 4 {:pos [32 4]}})
+        parallel (-> base
+                     (m/connect 1 2 {:order 2 :double-side 1 :style {:bond-spacing-abs 5}})
+                     (m/connect 3 4))]
+    (is (= [:bonds 5] (e/hit parallel [16 5] 1.5)))
+    (is (= [:bonds 6] (e/hit parallel [16 4] 1.5))))
+  (let [base (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [32 0]}})
+        wedge (m/connect base 1 2 {:display :wedge :style {:bold-width 8}})
+        dashed (m/connect base 1 2 {:display :dash})]
+    (is (= [:bonds 3] (e/hit wedge [24 4] 1)))
+    (is (= [:bonds 3] (e/hit dashed [7 0] 1)))))
+
 (deftest drawing-dimensions-preview-and-commit-with-local-overrides
   (let [base (-> ethanol
                  (assoc-in [:style :bond-spacing-abs] 5.5)

@@ -297,8 +297,7 @@
                                (selection/inside-box? [(- l radius) (- t radius) (+ r radius) (+ b radius)] point)))
                            :arrow (< (arrows/distance object (merge (:style document) (:style object)) point) radius)
                            false)] [:objects id]))
-      (first (sort-by #(v/distance-bond document (second %) point)
-                     (for [[id _] (:bonds document) :when (< (v/distance-bond document id point) radius)] [:bonds id])))))
+      (when-let [id (selection/bond-at document point radius)] [:bonds id])))
 
 (defn target [state point] (hit (document state) point (/ 10 (get-in state [:view :zoom]))))
 
