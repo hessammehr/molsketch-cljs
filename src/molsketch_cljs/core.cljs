@@ -1331,6 +1331,10 @@
 
 (defn active-tool-controls [{:keys [app-state svg-element] :as session} state]
   (case (:tool state)
+    :template
+    (when (and (editor/import-placement? state) (get-in state [:template :snap?]))
+      [:div.tool-controls
+       [toolbar-button session "Choose join site…" nil false #(assoc-in % [:template :site-picker?] true)]])
     (:select :lasso)
     (when (and (not-any? state [:gesture :arrow-edit :atom-edit :bond-edit :text-edit])
                (seq (reaction-edit/selected-arrows (editor/document state) (:selection state))))
@@ -1538,6 +1542,8 @@
       (when (and (empty? (:nodes document)) (empty? (:objects document)) (not (editor/import-placement? state)))
         [:div.empty-hint "Choose Bond or Ring to start drawing. You can also paste SMILES or drop a file."])]
      (when (:template-panel state) [template-panel/panel session])
+     (when (and (editor/import-placement? state) (get-in state [:template :site-picker?]))
+       [template-panel/import-site-picker session (:template state)])
      (when-let [edit (:stereo-edit state)] [stereo-editor session edit])
      (when-let [edit (:condense-edit state)] [condensation-dialog session edit])
      (when-let [{:keys [value position]} (:structure-input state)]

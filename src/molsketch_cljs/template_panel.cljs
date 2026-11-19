@@ -44,10 +44,58 @@
       :else (let [fragment (m/selected-document (editor/document snapshot) selection)]
               (persist! session (assoc @library name fragment) (str "Saved " name))))))
 
-(defn thumbnail [fragment]
+(defn thumbnail [fragment & [attrs targets]]
   (let [{:keys [left top width height]} (drawing/export-frame fragment)]
-    [:svg {:viewBox (str left " " top " " width " " height) :aria-hidden true}
-     (drawing/structure fragment)]))
+    [:svg (merge {:viewBox (str left " " top " " width " " height) :aria-hidden true} attrs)
+     [drawing/structure fragment] targets]))
+
+(defn import-sites [{:keys [fragment anchor edge]} choose!]
+  (let [ids (sort (keys (:nodes fragment)))
+        index (zipmap ids (iterate inc 1))
+        radius (* 0.23 (:bond-length (drawing/style fragment {})))
+        site (fn [[kind id :as item] label shape]
+               (with-meta
+                 [:g.import-site {:role "button" :tab-index 0 :aria-label label
+                                  :aria-pressed (if (= kind :nodes) (= id anchor) (= id edge))
+                                  :on-click #(choose! item)
+                                  :on-key-down (fn [event]
+                                                 (when (#{"Enter" " "} (.-key event))
+                                                   (.preventDefault event)
+                                                   (.stopPropagation event)
+                                                   (choose! item)))}
+                  [:title label] shape]
+                 {:key (str (name kind) id)}))]
+    (concat
+     (for [[id bond] (sort-by key (:bonds fragment))
+           :when (templates/fusion-site? fragment id)
+           :let [[a b] (m/ends bond)]]
+       (site [:bonds id] (str "Ring bond " (index a) "–" (index b))
+             (drawing/line (get-in fragment [:nodes a :pos]) (get-in fragment [:nodes b :pos])
+                           {:stroke-width radius :stroke-linecap "round"})))
+     (for [id ids :when (templates/attachment-site? fragment id true)
+           :let [{[x y] :pos :keys [elem]} (get-in fragment [:nodes id])]]
+       (site [:nodes id] (str (name (or elem :C)) " atom " (index id))
+             [:circle {:cx x :cy y :r radius :stroke-width (/ radius 4)}])))))
+
+(defn import-site-picker [{:keys [app-state svg-element]} {:keys [fragment] :as template}]
+  (let [finish! (fn [f & args]
+                  (apply swap! app-state f args)
+                  (some-> @svg-element .focus))
+        close! #(finish! update :template dissoc :site-picker?)
+        choose! #(finish! editor/choose-import-site %)]
+    [:div.dialog-shade
+     [:section.template-dialog.import-site-dialog
+      {:role "dialog" :aria-modal true :aria-label "Imported join site"
+       :on-key-down (fn [event]
+                      (.stopPropagation event)
+                      (when (= "Escape" (.-key event))
+                        (.preventDefault event)
+                        (close!)))}
+      [:div.template-heading [:strong "Join site"]
+       [:button {:type "button" :auto-focus true :on-click close!} "Cancel"]]
+      [:p "Pick an atom to attach, or a ring bond to fuse."]
+      [thumbnail fragment {:aria-hidden nil :role "group" :aria-label "Imported molecule"} (import-sites template choose!)]
+      [:button {:type "button" :on-click #(choose! nil)} "Automatic site"]]]))
 
 (defn clicked-site [fragment event]
   (when-let [svg (.closest (.-target event) "svg")]

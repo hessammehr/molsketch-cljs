@@ -161,15 +161,18 @@
           (cond-> (seq (:aromatic scaled))
             (update :aromatic #(mapv (fn [entry] (update entry :systems (fn [systems] (mapv circle-style systems)))) %)))))))
 
-(defn attachment-site? [document id]
+(defn attachment-site? [document id & [substitute-hydrogen?]]
   (when-let [node (get-in document [:nodes id])]
     (if-let [group (:abbreviation node)]
       (< (count (m/neighbours document id)) (if-let [ports (:ports group)] (count ports) 1))
-      (and (atoms/simple-label? node) (pos? (construction/available-hydrogens document id))))))
+      (and (atoms/simple-label? node)
+           (pos? (if substitute-hydrogen?
+                   (m/hydrogens (update-in document [:nodes id] dissoc :hydrogen-count) id)
+                   (construction/available-hydrogens document id)))))))
 
-(defn attachment-anchor [fragment]
+(defn attachment-anchor [fragment & [substitute-hydrogen?]]
   (first (sort-by (fn [id] [(get-in fragment [:nodes id :pos]) id])
-                  (filter #(attachment-site? fragment %) (keys (:nodes fragment))))))
+                  (filter #(attachment-site? fragment % substitute-hydrogen?) (keys (:nodes fragment))))))
 
 (defn attachment-directions [document id]
   (let [[other & others] (m/neighbours document id)]
@@ -198,18 +201,22 @@
 
 (defn attach
   "Join a rigid copy to an existing atom with a single bond."
-  [document fragment target {:keys [anchor angle turn] :or {turn 0}}]
-  (let [anchor (or anchor (attachment-anchor fragment))]
-    (when-not (attachment-site? fragment anchor)
+  [document fragment target {:keys [anchor angle turn substitute-hydrogen?] :or {turn 0}}]
+  (let [anchor (or anchor (attachment-anchor fragment substitute-hydrogen?))]
+    (when-not (attachment-site? fragment anchor substitute-hydrogen?)
       (throw (ex-info "The template needs an attachment atom with room for a single bond" {:atom anchor})))
-    (when-not (attachment-site? document target)
+    (when-not (attachment-site? document target substitute-hydrogen?)
       (throw (ex-info "This atom has no room for a template bond" {:atom target})))
     (let [f (attachment-transform document fragment target anchor angle turn)
           [added selection ids] (m/append-document document (m/transform-selection fragment #{} f) [0 0])
           id (m/next-id added)
           new-anchor (ids [:nodes anchor])
           imports (count (:cdx-imports added))
-          joined (cond-> (m/connect added target new-anchor)
+          connected (if substitute-hydrogen?
+                      (drawing/reflow-imported-labels added (construction/draw-bond added target new-anchor {})
+                                                       [target new-anchor])
+                      (m/connect added target new-anchor))
+          joined (cond-> connected
                    (> imports (count (:cdx-imports document)))
                    (assoc-in [:cdx-imports (dec imports) :attachment] [id target new-anchor]))
           [from to] (::drawing/axis (meta (drawing/bond joined id)))]
@@ -238,6 +245,12 @@
           ring (when (= order target-order) (drawing/ring-path fragment a b))]
       (when (and ring (> (v/len axis) 1e-8))
         {:edge edge :ends from :origin origin :axis axis}))))
+
+(defn fusion-site? [fragment id]
+  (let [bond (get-in fragment [:bonds id])
+        order (fusion-bond-order bond)]
+    (and order (<= order 2) (fusion-edge fragment order id)
+         (every? #(fusion-atom fragment %) (m/ends bond)))))
 
 (defn fusion-pose [document fragment target [a b] {:keys [edge ends origin axis]}]
   (let [at (get-in document [:nodes a :pos])

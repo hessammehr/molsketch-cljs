@@ -658,6 +658,98 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
   }
 });
 
+test("choose an imported atom and ring bond to attach and fuse native drawings", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  await tool("Benzene");
+  await click(250, 280);
+  await click(640, 280);
+  await countBonds(12);
+
+  const choose = page.getByRole("button", { name: "Choose join site…", exact: true });
+  const picker = page.getByRole("dialog", { name: "Imported join site" });
+  async function preview(filename, source) {
+    const [clientX, clientY] = await point([940, 260]);
+    await canvas.evaluate((element, { filename, source, clientX, clientY }) => {
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File([source], filename, { type: "application/xml" }));
+      element.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true,
+        dataTransfer, clientX, clientY, shiftKey: true }));
+    }, { filename, source, clientX, clientY });
+    await choose.click();
+    await picker.waitFor();
+  }
+  async function save(format) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    return download;
+  }
+  const cdxml = body => `<CDXML BondLength="14.3984375" LineWidth="0.907073974609375" LabelFont="3" LabelSize="10">
+    <page id="20"><fragment id="21">${body}</fragment></page></CDXML>`;
+  await preview("methanol.cdxml", cdxml(`
+    <n id="1" p="40 65" Element="6"/>
+    <n id="2" p="54.3984375 65" Element="8" NumHydrogens="1">
+      <t p="51 68" BoundingBox="51 59 66 69"><s font="3" face="96">OH</s></t>
+    </n><b id="3" B="1" E="2" Order="1"/>`));
+  await screenshot(page, "import-join-site.png");
+  await picker.getByRole("button", { name: "O atom 2", exact: true }).press("Enter");
+  await picker.waitFor({ state: "detached" });
+  await click(940, 260);
+  await choose.waitFor();
+  const host = await lineEnd(canvas, 0, 1);
+  await page.mouse.move(...host);
+  await countBonds(14);
+  await page.mouse.click(...host);
+  await choose.waitFor({ state: "detached" });
+  await canvas.getByText("O", { exact: true }).waitFor();
+  assert.equal((await readFile(await (await save("smiles")).path(), "utf8")).trim(), "COc1ccccc1");
+
+  await canvas.press("Control+z");
+  await countBonds(12);
+  await canvas.press("Control+Shift+z");
+  await countBonds(14);
+  await preview("pyridine.cdxml", cdxml(`
+    <n id="1" p="78 61" Element="7"/><n id="2" p="90.469406 68.199219"/>
+    <n id="3" p="90.469406 82.597656"/><n id="4" p="78 89.796875"/>
+    <n id="5" p="65.530594 82.597656"/><n id="6" p="65.530594 68.199219"/>
+    <b id="7" B="1" E="2" Order="2"/><b id="8" B="2" E="3"/>
+    <b id="9" B="3" E="4" Order="2"/><b id="10" B="4" E="5"/>
+    <b id="11" B="5" E="6" Order="2"/><b id="12" B="6" E="1"/>`));
+  await picker.getByRole("button", { name: "Ring bond 3–4", exact: true }).click();
+  await picker.waitFor({ state: "detached" });
+  const hostEdge = await canvas.locator("[data-bond]").evaluateAll(groups => {
+    const target = groups.slice(6, 12).find(group => group.querySelectorAll("line").length === 2).querySelector("line");
+    const p = new DOMPoint((target.x1.baseVal.value + target.x2.baseVal.value) / 2,
+      (target.y1.baseVal.value + target.y2.baseVal.value) / 2).matrixTransform(target.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.move(...hostEdge);
+  await countBonds(19);
+  await page.mouse.click(...hostEdge);
+  await choose.waitFor({ state: "detached" });
+  await canvas.getByText("N", { exact: true }).waitFor();
+  assert.equal((await readFile(await (await save("smiles")).path(), "utf8")).trim(), "c1ccc2cnccc2c1");
+
+  await canvas.press("Escape");
+  await canvas.locator("[data-transform-frame]").waitFor({ state: "detached" });
+  await screenshot(page, "import-joined-molecules.png");
+  for (const format of ["cdxml", "cdx"]) {
+    const download = await save(format);
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, `import-joined-molecules.${format}`));
+    if (format === "cdxml") {
+      const xml = new DOMParser().parseFromString(await readFile(await download.path(), "utf8"), "application/xml");
+      const fragments = Array.from(xml.getElementsByTagName("fragment"));
+      assert.deepEqual(fragments.map(fragment => fragment.getElementsByTagName("b").length).sort((a, b) => a - b), [8, 11]);
+      const oxygen = Array.from(xml.getElementsByTagName("n")).find(atom => atom.getAttribute("Element") === "8");
+      assert.equal(oxygen.getAttribute("NumHydrogens"), "0");
+    }
+  }
+});
+
 test("build, adjust, export and reopen a bridged alcohol with the pointer", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   assert.ok((await tools.boundingBox()).height <= 46);

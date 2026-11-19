@@ -220,6 +220,15 @@
 (defn import-placement? [state]
   (and (= :template (:tool state)) (some? (get-in state [:template :import-source]))))
 
+(defn import-join-kind [{:keys [import-source anchor edge]}]
+  (when import-source
+    (cond anchor :nodes edge :bonds)))
+
+(defn import-join-hint [kind]
+  (case kind
+    :nodes "Click a destination atom · Alt places freely"
+    :bonds "Click a destination bond · [ / ] switch side · Alt places freely"))
+
 (defn disarm-template [state]
   (-> state cancel (dissoc :template :template-point :template-modifiers)
       (assoc :tool :select :hover nil :message "Placement cancelled")))
@@ -234,16 +243,23 @@
         (assoc :selection selection :hover nil :tool :select :last-insert {:pos position :cursor (:cursor state)}
                :message (import-message (if (seq (:schemes fragment)) "Reaction inserted" "Structure inserted") fragment)))))
 
-(defn template-placement [document {:keys [fragment anchor angle edge side import-source]} position [kind id] direction]
+(defn template-placement [document {:keys [fragment anchor angle edge side import-source] :as template}
+                          position [kind id] direction & [free?]]
   (case kind
-    :nodes (templates/attach document fragment id {:anchor anchor :angle direction :turn (if (some? direction) 0 angle)})
+    :nodes (templates/attach document fragment id {:anchor anchor :angle direction :turn (if (some? direction) 0 angle)
+                                                  :substitute-hydrogen? (some? import-source)})
     :bonds (templates/fuse document fragment id {:edge edge :side (or direction side)})
     (let [place (if import-source templates/place-import templates/place)
+          _ (when-let [join (and (not free?) (import-join-kind template))]
+              (throw (ex-info (import-join-hint join) {})))
           [document selection] (place document fragment position (or direction angle))]
       {:document document :selection selection :position position})))
 
 (defn commit-template [state {:keys [document selection attachment fusion position]}]
-  (let [{:keys [name import-source]} (:template state)]
+  (let [{:keys [name import-source]} (:template state)
+        selection (if-let [bond (and import-source (get-in document [:bonds (or attachment fusion)]))]
+                    (m/expand-selection document (m/molecular-items document (m/component document (first (m/ends bond)))))
+                    selection)]
     (cond-> (-> state (commit document) (dissoc :template :template-point :template-preview :template-modifiers)
                 (assoc :selection selection :hover nil :tool :select
                        :message (import-message (str (cond fusion "Fused " attachment "Attached " :else "Placed ") name)
@@ -255,7 +271,8 @@
       (try
         (let [position (or (:template-point state) position)]
           (commit-template state (template-placement (document state) (:template state) position
-                                                     (get-in state [:template-preview :target]) nil)))
+                                                     (get-in state [:template-preview :target]) nil
+                                                     (get-in state [:template-modifiers :alt]))))
         (catch :default error (assoc state :message (.-message error))))))
 
 (defn selected-arrow [state]
@@ -361,9 +378,12 @@
         (when-let [id (selection/bond-at doc point radius)] [:bonds id]))))
 
 (defn template-target [template hit modifiers]
-  (when (and (#{:nodes :bonds} (first hit)) (not (:alt modifiers))
-             (or (not (:import-source template)) (and (:snap? template) (:shift modifiers))))
-    hit))
+  (let [kind (first hit)]
+    (when (and (#{:nodes :bonds} kind) (not (:alt modifiers))
+               (or (not (:import-source template))
+                   (and (:snap? template)
+                        (if-let [join (import-join-kind template)] (= kind join) (:shift modifiers)))))
+      hit)))
 
 (defn hover-template [state point modifiers]
   (let [drawing (document state)
@@ -380,14 +400,28 @@
                         (catch :default error {:error (.-message error)}))]
         (assoc state :template-preview (assoc result :target target :base drawing :template template))))))
 
+(defn import-placement-hint [snap?]
+  (str "Click or press Enter to place · [ / ] rotate · Esc cancels"
+       (when snap? " · Shift snaps to atoms or bonds")))
+
+(defn choose-import-site [state [kind id]]
+  (let [state (update state :template #(cond-> (dissoc % :anchor :edge :side :site-picker?)
+                                        (= :nodes kind) (assoc :anchor id)
+                                        (= :bonds kind) (assoc :edge id)))
+        state (assoc state :message (if kind (import-join-hint kind) (import-placement-hint true)))]
+    (if-let [point (:template-point state)]
+      (hover-template state point (:template-modifiers state))
+      state)))
+
 (defn arm-import [state fragment position]
   (let [snap? (and (seq (:nodes fragment)) (empty? (:objects fragment)) (empty? (:schemes fragment))
-                   (= 1 (count (m/components fragment))))]
+                   (= 1 (count (m/components fragment)))
+                   (or (some #(templates/attachment-site? fragment % true) (keys (:nodes fragment)))
+                       (some #(templates/fusion-site? fragment %) (keys (:bonds fragment)))))]
     (-> state
         (arm-template {:name "imported drawing" :fragment fragment :import-source fragment :snap? snap?})
         (hover-template position {})
-        (assoc :message (str "Click or press Enter to place · [ / ] rotate · Esc cancels"
-                             (when snap? " · Shift snaps to atoms or bonds"))))))
+        (assoc :message (import-placement-hint snap?)))))
 
 (defn enqueue-import [state request]
   (-> state (update :pending-imports (fnil conj []) request) (assoc :message "Reading drawing…")))
@@ -834,7 +868,7 @@
 (defn template-drag [state gesture point modifiers]
   (let [{:keys [base start target]} gesture
         template (:template state)
-        start-target (template-target template target (:modifiers gesture))
+        start-target (template-target template target modifiers)
         moved? (> (v/distance start point) (/ 3 (get-in state [:view :zoom])))
         end-target (when (and moved? (not start-target))
                      (template-target template (hit base point (/ 10 (get-in state [:view :zoom]))) modifiers))
@@ -847,7 +881,7 @@
                       :else (let [origin (if (= kind :nodes) (get-in base [:nodes id :pos]) start)
                                   angle (v/angle (v/displacement origin point))]
                               (if (:alt modifiers) angle (* 15 (js/Math.round (/ angle 15)))))))]
-    (template-placement base template start snap direction)))
+    (template-placement base template start snap direction (:alt modifiers))))
 
 (defn preview-transform [state gesture point modifiers]
   (let [{:keys [base selection frame grip start]} gesture]

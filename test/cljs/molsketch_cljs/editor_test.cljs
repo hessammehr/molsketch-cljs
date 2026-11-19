@@ -769,6 +769,27 @@
     (is (= 2 (count (m/components (e/document (e/place-template bypass target))))))
     (is (= ethanol (e/document (e/undo attached))))))
 
+(deftest an-import-join-site-substitutes-hydrogen-and-respects-live-alt
+  (let [source (assoc-in ethanol [:nodes 3 :hydrogen-count] 1)
+        host (get-in ethanol [:nodes 1 :pos])
+        away [85 65]
+        initial (e/create ethanol)
+        armed (e/choose-import-site (e/arm-import initial source away) [:nodes 3])
+        miss (-> armed (e/pointer-down away {}) (e/pointer-up away {}))
+        joined (-> armed (e/pointer-down host {}) (e/pointer-up host {}))
+        drawing (e/document joined)
+        oxygen (first (keep (fn [[id node]] (when (= 0 (:hydrogen-count node)) id)) (:nodes drawing)))
+        place-freely (fn [start-modifiers]
+                       (-> armed (e/pointer-down host start-modifiers)
+                           (e/pointer-move away {:alt true}) (e/pointer-up away {:alt true}) e/document))]
+    (is (= ethanol (e/document armed) (e/document miss)))
+    (is (e/import-placement? miss))
+    (is (= 2 (count (m/neighbours drawing oxygen))))
+    (is (= (:selection joined) (m/all-items drawing)))
+    (is (= ethanol (e/document (e/undo joined))))
+    (is (= (place-freely {}) (place-freely {:alt true})))
+    (is (= 2 (count (m/components (place-freely {})))))))
+
 (deftest template-snap-previews-the-connection-and-commits-once
   (let [base (-> m/blank
                  (assoc :nodes {1 {:pos [25 65] :elem :C} 2 {:pos [40 65] :elem :O}})
