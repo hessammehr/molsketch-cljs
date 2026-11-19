@@ -14,6 +14,7 @@
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reaction-edit :as reaction-edit]
+            [molsketch-cljs.reaction-extension :as reaction-extension]
             [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.reaction-layout :as reaction-layout]
             [molsketch-cljs.repeat-units :as repeat-units]
@@ -225,6 +226,7 @@
    "transform" [:items :at :angle :factor]
    "group" [:id :items] "ungroup" [:items] "reaction" [:id :scheme :steps]
    "infer-reaction" [:id :items] "layout-reaction" [:scheme] "map-reaction" [:scheme :step]
+   "extend-reaction" [:id :items :at :arrow :atoms]
    "repeat-unit" [:items :shape :label :connectivity]
    "aromatic" [:mode :items] "template" [:name :at :atom :bond :anchor :edge :side :angle :atoms :bonds :attachment]
    "duplicate" [:items :offset] "reflect" [:items :axis] "align" [:items :mode :to] "distribute" [:items :axis]
@@ -404,6 +406,13 @@
                          (-> context (assoc :document document) (bind-id id :schemes scheme-id)))
       "layout-reaction" (let [id (reference context :schemes (:scheme command))]
                           (assoc context :document (reaction-layout/arrange-horizontal document (get-in document [:schemes id]))))
+      "extend-reaction" (let [plan (reaction-extension/prepare document (targets context command))
+                              {:keys [document selection scheme arrow product]}
+                              (reaction-extension/place plan (reaction-extension/preview plan (point (:at command)) false))]
+                          (-> context (assoc :document document :selection selection)
+                              (bind-id id :schemes scheme)
+                              (bind-id (:arrow command) :objects arrow)
+                              (bind-ids (:atoms command) :nodes product)))
       "map-reaction" (let [id (reference context :schemes (:scheme command))
                            steps (get-in document [:schemes id])
                            step (:step command)]
@@ -489,17 +498,20 @@
                          (.then pending (fn [context]
                                           (-> (js/Promise.resolve nil) (.then #(execute context command))
                                               (.then (fn [result]
-                                                       (if (identical? (get-in context [:document :bonds]) (get-in result [:document :bonds])) result
-                                                         (let [document (-> (:document result) m/retain-brackets m/synchronize-groups m/reconcile-schemes ring-fills/retain)]
-                                                           (assoc result :document document
-                                                                         :selection (m/expand-selection document (:selection result)))))))
+                                                       (let [previous (:document context)
+                                                             document (reactions/retain-compatible-auto-maps (:document result) previous)]
+                                                         (if (identical? (:bonds previous) (:bonds document))
+                                                           (assoc result :document document)
+                                                           (let [document (-> document m/retain-brackets m/synchronize-groups m/reconcile-schemes ring-fills/retain)]
+                                                             (assoc result :document document
+                                                                           :selection (m/expand-selection document (:selection result))))))))
                                               (.catch #(throw (ex-info (str "Command " (inc index) ": " (.-message %)) {:index index} %)))))))
                        (js/Promise.resolve {:document document :selection selection :ids {}})
                        (map-indexed vector (:commands plan)))))
       (.then #(update % :document m/retain-warnings))))
 
 (defn apply-result [state base result]
-  (require! (not-any? state [:gesture :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit :transform-edit])
+  (require! (not-any? state [:gesture :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit :transform-edit :reaction-extension])
             "Finish or cancel the current edit before applying commands")
   (require! (= base (revision (editor/document state) (:selection state)))
             "The drawing or selection changed after preview. Read a fresh snapshot and revise the plan.")

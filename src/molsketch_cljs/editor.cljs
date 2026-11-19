@@ -13,6 +13,7 @@
             [molsketch-cljs.history :as h]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reaction-edit :as reaction-edit]
+            [molsketch-cljs.reaction-extension :as extension]
             [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.repeat-units :as repeat-units]
             [molsketch-cljs.ring-fills :as ring-fills]
@@ -37,12 +38,14 @@
       (get-in state [:gesture :preview]) (get-in state [:nudge :preview]) (get-in state [:history :present])))
 
 (defn commit [state document]
-  (let [document (if (identical? (:bonds document) (get-in state [:history :present :bonds])) document
+  (let [previous (get-in state [:history :present])
+        document (reactions/retain-compatible-auto-maps document previous)
+        document (if (identical? (:bonds document) (:bonds previous)) document
                     (-> document m/retain-brackets m/synchronize-groups m/reconcile-schemes ring-fills/retain))
         items (m/all-items document)]
     (-> state (update :history h/commit document)
         (dissoc :gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
-                :transform-edit :reaction-edit :import-request :bridge)
+                :transform-edit :reaction-edit :reaction-extension :import-request :bridge)
         (update :selection #(m/expand-selection document (set/intersection % items)))
         (update :hover #(when (items %) %)))))
 
@@ -54,14 +57,15 @@
 
 (defn cancel [state]
   (cond-> (dissoc state :gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
-                  :transform-edit :template-preview :import-request :bridge)
+                  :transform-edit :template-preview :reaction-extension :import-request :bridge)
     (:import-request state) (assoc :message "Import cancelled")
     (:nudge state) (assoc :message "Move cancelled")
+    (:reaction-extension state) (assoc :message "Step placement cancelled")
     (#{:duplicate :chain :ring :template} (get-in state [:gesture :mode])) (assoc :selection (get-in state [:gesture :before-selection]))))
 
 (defn nudge-ready? [state]
   (and (seq (:selection state)) (#{:select :lasso} (:tool state))
-       (not-any? state [:gesture :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :reaction-edit :template-panel
+       (not-any? state [:gesture :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :reaction-edit :reaction-extension :template-panel
                         :condense-edit :text-edit :repeat-edit :transform-edit :structure-input :import-request])))
 
 (defn preview-repeat [state settings]
@@ -111,6 +115,29 @@
   (let [state (cancel state)]
     (assoc state :reaction-edit (reaction-edit/start (document state) (:selection state))
            :tool :select :hover nil :message nil)))
+
+(defn preview-extension [state point modifiers]
+  (let [plan (:reaction-extension state)]
+    (-> state (assoc :cursor point)
+        (update :reaction-extension assoc :point point :preview (extension/preview plan point (:shift modifiers))))))
+
+(defn begin-extension [state]
+  (let [state (cancel state)
+        selection (or (seq (:selection state)) (when-let [item (:hover state)] [item]))]
+    (try
+      (let [plan (extension/prepare (document state) (set selection))]
+        (-> state (dissoc :reaction-edit :template :template-point)
+            (assoc :reaction-extension plan :tool :select :hover nil
+                   :message "Click or press Enter to place the product · Shift snaps the arrow · Esc cancels")
+            (preview-extension (:center plan) {})))
+      (catch :default error (assoc state :message (.-message error))))))
+
+(defn place-extension [state]
+  (let [{:keys [base preview] :as plan} (:reaction-extension state)]
+    (if (and preview (= base (get-in state [:history :present])))
+      (let [{:keys [document selection]} (extension/place plan preview)]
+        (-> state (commit document) (assoc :selection selection :hover nil :message "Reaction step placed")))
+      (assoc (cancel state) :message "The drawing changed. Start the reaction step again."))))
 
 (defn finish-reaction [state apply?]
   (let [{:keys [base scheme steps layout-preview layout-error] :as draft} (:reaction-edit state)]
@@ -427,6 +454,7 @@
 (defn pointer-down [state point modifiers]
   (cond
     (:pan modifiers) (begin-gesture state point modifiers)
+    (:reaction-extension state) (place-extension (preview-extension state point modifiers))
     (:reaction-edit state) (update state :reaction-edit reaction-edit/change reaction-edit/pick (target state point))
     (= :ring-fill (:tool state)) (paint-ring-at state point)
     :else (begin-gesture state point modifiers)))
@@ -636,11 +664,13 @@
                            (v/scale (v/displacement start (:client modifiers)) (/ 1 (:zoom view))) delta)]
                (assoc state :view (-> view (update :x - (first delta)) (update :y - (second delta)))))
         state))
-    (case (:tool state)
-      :template (hover-template state point modifiers)
-      :bridge (preview-bridge state point modifiers)
-      :ring-fill (assoc state :cursor point :hover nil)
-      (assoc state :hover (target state point) :cursor point))))
+    (if (:reaction-extension state)
+      (preview-extension state point modifiers)
+      (case (:tool state)
+        :template (hover-template state point modifiers)
+        :bridge (preview-bridge state point modifiers)
+        :ring-fill (assoc state :cursor point :hover nil)
+        (assoc state :hover (target state point) :cursor point)))))
 
 (defn refresh-modifiers [state modifiers]
   (let [{:keys [mode start last]} (:gesture state)]
@@ -649,6 +679,7 @@
            (or (not= start last) (#{:ring :template :bridge} mode)))
       (pointer-move state last modifiers)
       mode state
+      (:reaction-extension state) (preview-extension state (get-in state [:reaction-extension :point]) modifiers)
       (and (= :template (:tool state)) (:template-point state))
       (hover-template state (:template-point state) modifiers)
       (= :bridge (:tool state)) (refresh-bridge state modifiers)
@@ -669,6 +700,7 @@
         doc (document state)
         moved? (> (v/distance start point) (/ 3 (get-in state [:view :zoom])))]
     (case mode
+      :pan (if (:reaction-extension state) (dissoc state :gesture) (cancel state))
       :move (let [{:keys [target error selection]} (get-in state [:gesture :join-preview])]
               (cond
                 (and moved? error) (assoc (cancel state) :message error)

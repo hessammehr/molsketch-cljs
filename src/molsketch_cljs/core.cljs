@@ -288,6 +288,20 @@
   (swap! app-state editor/finish-reaction apply?)
   (when-not (:reaction-edit @app-state) (some-> @svg-element .focus)))
 
+(defn finish-extension! [{:keys [app-state svg-element]} apply?]
+  (swap! app-state (if apply? editor/place-extension editor/cancel))
+  (some-> @svg-element .focus))
+
+(defn extension-key [{:keys [app-state] :as session} event key lower command]
+  (cond
+    (= key "Escape") (do (finish-extension! session false) true)
+    (and command (= "z" lower)) (do (swap! app-state (if (.-shiftKey event) editor/redo editor/undo)) true)
+    command false
+    (= key "Enter") (do (finish-extension! session true) true)
+    (= key " ") (do (swap! app-state assoc :space true) true)
+    (= lower "f") (do (fit! session) true)
+    :else false))
+
 (defn reaction-key [{:keys [app-state] :as session} event state key lower command]
   (let [draft (:reaction-edit state)
         target (.-target event)
@@ -332,6 +346,7 @@
           handled?
           (cond
             (:reaction-edit state) (reaction-key session event state key lower command)
+            (:reaction-extension state) (extension-key session event key lower command)
             nudge?
             (do (swap! app-state editor/nudge key (v/scale direction (if (.-shiftKey event) 10 1)) (.-repeat event)) true)
             (= key "Escape")
@@ -390,6 +405,8 @@
             (= lower "f") (do (fit! session) true)
             (= lower "l") (do (clean! session) true)
             (= lower "m") (do (depict-aromatic! session :toggle) true)
+            (and (.-altKey event) (or (= lower "r") (= "KeyR" (.-code event))))
+            (do (swap! app-state editor/begin-extension) true)
             (and (= lower "r") (.-shiftKey event)) (do (swap! app-state editor/link-reaction) true)
             (= lower "r") (do (begin-reaction! session) true)
             (= key "[") (do (rotate! session 15) true)
@@ -1043,6 +1060,7 @@
        [:div.toolbox-rule]
        [:h3 "Reactions"]
        [menu-action session "Reaction steps…" #(begin-reaction! session) {:title "R"}]
+       [menu-action session "Extend reaction…" #(swap! app-state editor/begin-extension) {:title "Alt-R"}]
        (when arrow-selected?
          [menu-action session "Link selected reaction" #(swap! app-state editor/link-reaction) {:title "Shift-R"}])]
       [:div.toolbox-section
@@ -1099,15 +1117,21 @@
                                        (leave-editor! app-state))
                            :on-pointer-down-capture #(do (dismiss-menus! (.-currentTarget %) (.-target %))
                                                         (when (:nudge @app-state) (swap! app-state editor/finish-nudge)))}
-     (if-let [draft (:reaction-edit state)]
-       [reaction-panel/panel draft
+     (cond
+       (:reaction-edit state)
+       [reaction-panel/panel (:reaction-edit state)
         (fn [f & args] (apply swap! app-state update :reaction-edit reaction-edit/change f args))
         #(finish-reaction! session %) #(fit! session)]
-       [toolbox session state document inspector?])
+       (:reaction-extension state)
+       [:section.reaction-panel {:aria-label "Extend reaction"}
+        [:div.reaction-actions
+         [:button {:type "button" :on-click #(finish-extension! session false)} "Cancel"]
+         [:button {:type "button" :on-click #(finish-extension! session true) :title "Enter"} "Place step"]]]
+       :else [toolbox session state document inspector?])
      [:div.canvas-wrap
       [:svg.canvas {:ref attach-canvas :role "application" :aria-label (or label "Chemical structure editor")
                     :class (cond (= :transform (get-in state [:gesture :mode])) "transforming"
-                                 (:reaction-edit state) "reaction-pick"
+                                 (or (:reaction-edit state) (:reaction-extension state)) "reaction-pick"
                                  (= :lasso (:tool state)) "lasso"
                                  (= :ring-fill (:tool state)) "ring-fill")
                     :style (when (or inspector? (:atom-edit state) (:bond-edit state) (:arrow-edit state) (:text-edit state))
@@ -1129,7 +1153,8 @@
                                                               (dissoc :template-point :template-preview)))))
                     :on-pointer-up #(when (:gesture @app-state) (swap! app-state editor/pointer-up (point session %) (modifiers session %)))
                     :on-pointer-cancel #(swap! app-state editor/cancel)
-                    :on-double-click #(when (and (#{:select :lasso} (:tool @app-state)) (nil? (:reaction-edit @app-state)))
+                    :on-double-click #(when (and (#{:select :lasso} (:tool @app-state))
+                                                 (not-any? @app-state [:reaction-edit :reaction-extension]))
                                         (when-let [target (editor/target @app-state (point session %))]
                                           (if (and (= :nodes (first target)) (or (.-altKey %) (.-shiftKey %)))
                                             (swap! app-state select-molecule target (.-shiftKey %))
@@ -1154,6 +1179,9 @@
                (drawing/structure (positioned fragment (:template-point state) angle))]))
           (cond
             (:reaction-edit state) [reaction-panel/overlay document (:reaction-edit state) zoom]
+            (:reaction-extension state)
+            [:g {:opacity 0.55 :pointer-events "none" :data-reaction-placement true}
+             (drawing/structure (get-in state [:reaction-extension :preview :artwork]))]
             (:bond-edit state) [bond-end-labels document (get-in state [:bond-edit :id]) zoom]
             :else [overlay document (cond-> state (:target preview) (assoc :hover (:target preview)))])])]
       (when (:atom-edit state) [atom-editor session])

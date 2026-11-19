@@ -9,6 +9,7 @@
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.reaction-edit :as edit]
+            [molsketch-cljs.reaction-extension :as extension]
             [molsketch-cljs.reaction-layout :as layout]
             [molsketch-cljs.reaction-suggestions :as suggestions]
             [molsketch-cljs.reactions :as reactions]
@@ -253,6 +254,46 @@
     (is (not= (get-in once [:objects 10 :from]) (get-in once [:objects 19 :from])))
     (is (= (:nodes once) (:nodes twice)))
     (is (= (:objects once) (:objects twice)))))
+
+(deftest extends-a-linked-product-with-one-undoable-placement
+  (let [document layout-document
+        original (assoc (editor/create document) :selection #{[:objects 10]})
+        armed (editor/begin-extension original)
+        pointer [215 135]
+        preview (editor/pointer-move armed pointer {:shift true})
+        placed (editor/pointer-down preview pointer {:shift true})
+        drawing (editor/document placed)
+        previous (mapv reactions/normalize-step (get-in document [:schemes 16]))
+        steps (get-in drawing [:schemes 16])
+        {:keys [arrows reactants products auto-map]} (peek steps)
+        [a b] (first products)
+        updated (editor/commit placed (assoc-in drawing [:nodes a :elem] :Se))
+        edited (editor/document updated)]
+    (is (= [[4 5]] reactants))
+    (is (= [[4 a] [5 b]] auto-map))
+    (is (= previous (pop steps)))
+    (is (= previous (pop (get-in edited [:schemes 16]))))
+    (is (= [[5 b]] (get-in edited [:schemes 16 2 :auto-map]) (get-in edited [:schemes 16 2 :atom-map])))
+    (is (= drawing (editor/document (editor/undo updated))))
+    (is (= document (editor/document armed) (editor/document (editor/cancel preview)) (editor/document (editor/undo placed))))
+    (is (= (:selection original) (:selection (editor/cancel preview))))
+    (is (= (:arrow (get-in preview [:reaction-extension :preview])) (get-in drawing [:objects (first arrows)])))
+    (is (not= (get-in armed [:reaction-extension :preview :offset]) (get-in preview [:reaction-extension :preview :offset])))
+    (is (= 1 (count (get-in placed [:history :past]))))
+    (is (= steps (get-in (cdxml/read (cdxml/write drawing)) [:schemes 16])))))
+
+(deftest extends-a-reactant-into-another-branch-of-the-same-scheme
+  (let [document suggestion-document
+        step (reactions/normalize-step {:reactants [[1]] :products [[3]] :arrows [8]})
+        [base id] (reactions/save-scheme document nil [step])
+        plan (extension/prepare base #{[:nodes 1]})
+        {:keys [document scheme]} (extension/place plan (extension/preview plan [50 190] false))
+        [multiple other] (reactions/save-scheme base nil [{:reactants [[1]] :products [[2]] :arrows [7]}])]
+    (is (= id scheme))
+    (is (= [[1]] (get-in document [:schemes id 1 :reactants])))
+    (is (thrown-with-msg? js/Error #"several schemes" (extension/prepare multiple #{[:nodes 1]})))
+    (is (= other (:scheme (extension/prepare multiple #{[:nodes 1] [:objects 7]}))))
+    (is (thrown-with-msg? js/Error #"Choose one molecule" (extension/prepare base #{[:nodes 1] [:nodes 2]})))))
 
 (defn native-steps [tree]
   (filter #(= 0x800e (:tag %)) (source/objects tree)))

@@ -50,6 +50,8 @@ The mapped oxidation sheet retains a ¹³C label as an alcohol becomes a ketone.
 
 The reaction SMILES esterification sheet imports two reactants, a proton as the agent, and two products, with editable plus signs and a linked arrow. Reaction transfer tests cover wide map numbers, one-sided maps, equivalence classes, isotope and stereochemistry, and independent records for multistep schemes.
 
+The extended reaction sheet starts with one phenol. Extending from the molecule and then from the first linked arrow makes two editable copies. The plan modifies each copy into the next product and keeps the intermediate shared. Focused tests cover preview cancellation, branch placement, undo, and removal of obsolete automatic pairs after a product atom changes.
+
 The cleanup sheet shows the same esterification before and after cleaning one atom in each participant. It checks the positions of both molecules, the retained linked arrows and conditions, and the identity of both stereocentres.
 
 The stereo and generic attachment control uses a reversed internal bond order to check that a condensed NHCH3 and its host agree about the hashed wedge. It also checks that OR keeps a generic R when expanded and round-tripped in CDX and CDXML.

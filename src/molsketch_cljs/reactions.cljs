@@ -44,6 +44,24 @@
 (defn update-maps [step f]
   (reduce #(update %1 %2 f) step m/reaction-map-roles))
 
+(defn atom-identity [node]
+  (when node [(:elem node :C) (:isotope node 0)]))
+
+(defn retain-compatible-auto-maps [document previous]
+  (if (identical? (:nodes document) (:nodes previous))
+    document
+    (let [old #(atom-identity (get-in previous [:nodes %]))
+          current #(atom-identity (get-in document [:nodes %]))]
+      (m/map-scheme-steps
+       document
+       (fn [step]
+         (let [stale (into #{} (filter (fn [[a b]] (and (some? (old a)) (= (old a) (old b))
+                                                        (not= (current a) (current b))))) (:auto-map step))]
+           (if (seq stale)
+             (-> step (update :auto-map #(filterv (complement stale) %))
+                 (update :atom-map #(filterv (complement (reduce disj stale (:manual-map step))) %)))
+             step)))))))
+
 (defn manual-pair [step [a b :as pair]]
   (let [present? (some #{pair} (mapped-pairs step))
         clear #(filterv (fn [[from to]] (if present? (not= [from to] pair) (and (not= a from) (not= b to)))) %)
