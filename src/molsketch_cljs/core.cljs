@@ -7,6 +7,7 @@
             [molsketch-cljs.captions :as captions]
             [molsketch-cljs.agent-panel :as agent-panel]
             [molsketch-cljs.groups :as groups]
+            [molsketch-cljs.item-menu :as item-menu]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reaction-edit :as reaction-edit]
             [molsketch-cljs.reaction-panel :as reaction-panel]
@@ -348,6 +349,8 @@
           (cond
             (:reaction-edit state) (reaction-key session event state key lower command)
             (:reaction-extension state) (extension-key session event key lower command)
+            (and (canvas-key? session event) (or (= key "ContextMenu") (and (= key "F10") (.-shiftKey event))))
+            (item-menu/open! app-state @(:svg-element session) (item-menu/keyboard-target state) nil)
             nudge?
             (do (swap! app-state editor/nudge key (v/scale direction (if (.-shiftKey event) 10 1)) (.-repeat event)) true)
             (= key "Escape")
@@ -451,7 +454,7 @@
 
 (defn leave-editor! [app-state]
   (swap! app-state (fn [state]
-                     (cond-> state
+                     (cond-> (dissoc state :item-menu)
                        (:nudge state) editor/finish-nudge
                        (:gesture state) editor/cancel
                        (:space state) (assoc :space false)))))
@@ -1129,7 +1132,7 @@
 
 (defn tool-hint [state]
   (case (:tool state)
-    :select "Double-click to edit an item"
+    :select "Double-click to edit · Right-click for atom or bond options"
     :lasso "Drag around artwork to select"
     :bond (let [[label] (first (filter #(= (:bond-properties state) (second %)) brush-options))]
             (str (or label "Single") " bond · Click an atom or drag"))
@@ -1140,6 +1143,25 @@
     :chain "Drag to draw a chain"
     :curve "Drag to draw a curved arrow"
     nil))
+
+(defn canvas-pointer-down! [{:keys [app-state] :as session} event]
+  (when (#{0 1} (.-button event))
+    (.preventDefault event)
+    (let [canvas (.-currentTarget event)
+          point (point session event)
+          modifiers (modifiers session event)
+          state @app-state]
+      (.focus canvas)
+      (.setPointerCapture canvas (.-pointerId event))
+      (if (and (not (:pan modifiers)) (= :text (:tool state)) (nil? (:reaction-edit state)))
+        (swap! app-state editor/begin-caption point
+               (editor/caption-id (editor/document state) (editor/target state point)))
+        (swap! app-state editor/pointer-down point modifiers)))))
+
+(defn canvas-context-menu! [{:keys [app-state] :as session} event]
+  (.preventDefault event)
+  (item-menu/open! app-state (.-currentTarget event) (editor/target @app-state (point session event))
+                   [(.-clientX event) (.-clientY event)]))
 
 (defn editor-view [{:keys [app-state svg-element attach-canvas id-prefix] :as session} label]
   (let [state @app-state document (editor/document state)
@@ -1153,6 +1175,8 @@
                                        (when (.-relatedTarget %) (dismiss-menus! (.-currentTarget %) nil))
                                        (leave-editor! app-state))
                            :on-pointer-down-capture #(do (dismiss-menus! (.-currentTarget %) (.-target %))
+                                                        (when (and (:item-menu @app-state) (not (.closest (.-target %) ".item-menu")))
+                                                          (swap! app-state dissoc :item-menu))
                                                         (when (:nudge @app-state) (swap! app-state editor/finish-nudge)))}
      (cond
        (:reaction-edit state)
@@ -1174,14 +1198,8 @@
                     :style (when (or inspector? (:atom-edit state) (:bond-edit state) (:arrow-edit state) (:text-edit state))
                              {:pointer-events "none"})
                     :tab-index 0 :viewBox (str x " " y " " (/ width zoom) " " (/ height zoom))
-                    :on-context-menu #(.preventDefault %)
-                    :on-pointer-down #(do (.preventDefault %) (.focus (.-currentTarget %))
-                                          (.setPointerCapture (.-currentTarget %) (.-pointerId %))
-                                          (if (and (= :text (:tool @app-state)) (nil? (:reaction-edit @app-state)))
-                                            (let [p (point session %) state @app-state]
-                                              (swap! app-state editor/begin-caption p
-                                                     (editor/caption-id (editor/document state) (editor/target state p))))
-                                            (swap! app-state editor/pointer-down (point session %) (modifiers session %))))
+                    :on-context-menu #(canvas-context-menu! session %)
+                    :on-pointer-down #(canvas-pointer-down! session %)
                     :on-pointer-move #(swap! app-state editor/pointer-move (point session %) (modifiers session %))
                     :on-pointer-leave #(when-not (:gesture @app-state)
                                          (swap! app-state (fn [state]
@@ -1229,6 +1247,8 @@
       (when-let [edit (:arrow-edit state)] [arrow-editor session edit])
       (when (:agent-edit state) [agent-panel/panel app-state #(some-> @svg-element .focus)])
       (when-let [edit (:text-edit state)] [caption-editor session edit])
+      (when-let [menu (:item-menu state)]
+        ^{:key (:target menu)} [item-menu/panel session menu brush-options brush-previews #(edit-item! session)])
       (when (and (empty? (:nodes document)) (empty? (:objects document)) (not (editor/import-placement? state)))
         [:div.empty-hint "B — draw a bond. 6 — place a ring. Paste SMILES or drop a drawing."])]
      (when (:template-panel state) [template-panel/panel session])

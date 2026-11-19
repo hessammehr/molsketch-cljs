@@ -52,6 +52,12 @@
   :where(.molsketch-editor) :is(.toolbox-menu, .tools-menu, .edit-menu) .toolbox-popover { left: 4px; right: 4px; width: auto; }
 }
 :where(.molsketch-editor) .canvas-wrap { position: relative; flex: 1; min-height: 0; background: white; }
+:where(.molsketch-editor) .item-menu { position: absolute; z-index: 3; display: grid; gap: 3px; width: min(238px, calc(100% - 12px)); padding: 6px; overflow-y: auto; background: #fff; border: 1px solid #cdd6d2; border-radius: 6px; box-shadow: 0 7px 23px #26383b23; }
+:where(.molsketch-editor) .item-menu button { border-color: transparent; text-align: left; }
+:where(.molsketch-editor) .item-menu button[aria-current=true] { color: #23544e; background: #e1ece6; }
+:where(.molsketch-editor) .item-menu .item-inspector { border-top: 1px solid #e1e7e2; }
+:where(.molsketch-editor) .item-elements { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px; }
+:where(.molsketch-editor) .item-elements button { min-height: 33px; padding: 4px; text-align: center; font-weight: 600; }
 :where(.molsketch-editor) .canvas { display: block; height: 100%; width: 100%; touch-action: none; user-select: none; outline: none; }
 :where(.molsketch-editor) .canvas.lasso, :where(.molsketch-editor) .canvas.ring-fill { cursor: crosshair; }
 :where(.molsketch-editor) .empty-hint { position: absolute; pointer-events: none; top: 45%; width: 100%; text-align: center; color: #86918b; font-size: 13px; }

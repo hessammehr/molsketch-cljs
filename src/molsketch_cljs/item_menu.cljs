@@ -1,0 +1,91 @@
+(ns molsketch-cljs.item-menu
+  (:require [molsketch-cljs.editor :as editor]
+            [molsketch-cljs.model :as m]
+            [molsketch-cljs.util :as v]))
+
+(def elements
+  [[:C "Carbon"] [:N "Nitrogen"] [:O "Oxygen"] [:S "Sulfur"] [:P "Phosphorus"]
+   [:F "Fluorine"] [:Cl "Chlorine"] [:Br "Bromine"] [:I "Iodine"]])
+
+(defn keyboard-target [state]
+  (let [items (editor/active-selection state)]
+    (when (= 1 (count items)) (first items))))
+
+(defn- target-position [document [kind id]]
+  (case kind
+    :nodes (get-in document [:nodes id :pos])
+    :bonds (when-let [bond (get-in document [:bonds id])]
+             (let [[a b] (map #(get-in document [:nodes % :pos]) (m/ends bond))]
+               (when (and a b) (v/scale (v/translate a b) 0.5))))
+    nil))
+
+(defn- position-style [canvas [client-x client-y]]
+  (let [box (.getBoundingClientRect canvas)
+        width (.-width box) height (.-height box)
+        x (- client-x (.-left box)) y (min height (max 0 (- client-y (.-top box))))
+        above? (> y (/ height 2))]
+    {(if above? :bottom :top) (+ 5 (if above? (- height y) y))
+     :left (max 6 (min (+ x 5) (- width 250)))
+     :max-height (max 48 (- (if above? y (- height y)) 11))}))
+
+(defn open! [state canvas target client-point]
+  (when (and canvas (not (#{:bridge :template} (:tool @state)))
+             (not-any? @state [:gesture :reaction-edit :reaction-extension :atom-edit :bond-edit :arrow-edit
+                               :style-edit :text-edit :stereo-edit :repeat-edit :transform-edit :condense-edit
+                               :template-panel :structure-input :import-request]))
+    (when-let [[x y] (target-position (editor/document @state) target)]
+      (let [p (.matrixTransform (js/DOMPoint. x y) (.getScreenCTM canvas))]
+        (swap! state assoc :item-menu
+               {:target target :style (position-style canvas (or client-point [(.-x p) (.-y p)]))})
+        true))))
+
+(defn- close! [{:keys [app-state svg-element]}]
+  (swap! app-state dissoc :item-menu)
+  (some-> @svg-element .focus))
+
+(defn- choose! [{:keys [app-state svg-element] :as session} target change! dialog?]
+  (swap! app-state #(-> % (dissoc :item-menu) (assoc :selection #{target} :hover nil)))
+  (change!)
+  (when-not dialog? (some-> @svg-element .focus)))
+
+(defn- key-down! [session event]
+  (.stopPropagation event)
+  (let [key (.-key event)
+        delta ({"ArrowDown" 1 "ArrowUp" -1 "ArrowRight" 1 "ArrowLeft" -1} key)]
+    (cond
+      (= "Escape" key) (do (.preventDefault event) (close! session))
+      (or delta (#{"Home" "End"} key))
+      (let [buttons (vec (array-seq (.querySelectorAll (.-currentTarget event) "button")))
+            index (or (first (keep-indexed #(when (identical? %2 (.-target event)) %1) buttons)) 0)
+            to (case key "Home" 0 "End" (dec (count buttons)) (mod (+ index delta) (count buttons)))]
+        (.preventDefault event)
+        (some-> (get buttons to) .focus)))))
+
+(defn panel [{:keys [app-state] :as session} {:keys [target style]} options previews edit!]
+  (let [atom? (= :nodes (first target))
+        entity (get-in (editor/document @app-state) target)
+        choose #(choose! session target %1 %2)]
+    [:div.item-menu {:role "menu" :aria-label (if atom? "Atom options" "Bond options")
+                     :style style
+                     :on-key-down #(key-down! session %)
+                     :on-blur #(when-not (and (some-> (.-relatedTarget %) .-nodeType)
+                                              (.contains (.-currentTarget %) (.-relatedTarget %)))
+                                 (swap! app-state dissoc :item-menu))}
+     (if atom?
+       [:div.item-elements {:role "none"}
+        (for [[i [element label]] (map-indexed vector elements)]
+          ^{:key element}
+          [:button {:type "button" :role "menuitem" :aria-label label :title label
+                    :aria-current (when (= element (:elem entity :C)) true)
+                    :auto-focus (zero? i)
+                    :on-click #(choose (fn [] (swap! app-state editor/set-element element)) false)}
+           (name element)])]
+       (for [[i [label properties _]] (map-indexed vector options)]
+         ^{:key label}
+         [:button {:type "button" :role "menuitem" :auto-focus (zero? i)
+                   :aria-current (when (= properties {:order (:order entity 1) :display (:display entity :solid)}) true)
+                   :on-click #(choose (fn [] (swap! app-state editor/set-bond properties)) false)}
+          [:span.brush-type (previews label) label]]))
+     [:button {:type "button" :role "menuitem" :class "item-inspector"
+               :on-click #(choose edit! true)}
+      (if atom? "Edit atom…" "Edit bond…")]]))
