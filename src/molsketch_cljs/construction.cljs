@@ -154,18 +154,32 @@
           (throw (ex-info "The join would exceed the target atom’s valence" {:atom to})))
         joined))))
 
+(defn- inferred-hydrogens [document id]
+  (m/hydrogens (update-in document [:nodes id] dissoc :hydrogen-count) id))
+
 (defn available-hydrogens [document id]
   (let [fixed (get-in document [:nodes id :hydrogen-count])]
     (if (some? fixed)
-      (max 0 (- (m/hydrogens (update-in document [:nodes id] dissoc :hydrogen-count) id) fixed))
+      (max 0 (- (inferred-hydrogens document id) fixed))
       (m/hydrogens document id))))
 
 (defn ring-bond-room? [document id bonds]
-  (let [{:keys [elem abbreviation] :or {elem :C}} (get-in document [:nodes id])]
+  (let [{:keys [abbreviation hydrogen-count] :as node} (get-in document [:nodes id])]
     (if abbreviation
       (<= (+ (count (m/neighbours document id)) bonds) (count (:ports abbreviation [nil])))
-      (or (not (contains? m/valences elem))
-          (>= (available-hydrogens document id) bonds)))))
+      (or (nil? (m/allowed-valences node))
+          (>= (if (and (some? hydrogen-count) (atoms/simple-label? node))
+                (inferred-hydrogens document id)
+                (available-hydrogens document id))
+              bonds)))))
+
+(defn- ring-hydrogen-replacements [document attachments]
+  (into {} (keep (fn [[id added]]
+                   (let [{:keys [hydrogen-count abbreviation] :as node} (get-in document [:nodes id])]
+                     (when (and (pos? (or hydrogen-count 0)) (nil? abbreviation) (atoms/simple-label? node))
+                       (let [replaced (- added (available-hydrogens document id))]
+                         (when (pos? replaced) [id (min hydrogen-count (js/Math.ceil replaced))]))))))
+        attachments))
 
 (defn alternate-ring [document bonds existing]
   (let [size (count bonds)
@@ -191,22 +205,25 @@
   (when (and attach-to (not (get-in document [:nodes attach-to]))) (throw (ex-info "The ring's attachment atom is missing" {})))
   (when (and bond (not (get-in document [:bonds bond]))) (throw (ex-info "The ring's shared bond is missing" {})))
   (when (and side (not (#{:left :right} side))) (throw (ex-info "Ring side must be left or right" {})))
-  (when-let [id (first (remove #(ring-bond-room? document % (if atom 2 1))
-                               (cond atom [atom] attach-to [attach-to] bond (m/ends (get-in document [:bonds bond])))))]
-    (throw (ex-info "This atom has no room for the additional ring bonds; check its charge and explicit hydrogens" {:atom id})))
-  (if bond
-    {:points (fused-points document bond size (or side (preferred-side document bond size)))}
-    (let [length (get-in document [:style :bond-length])
-          direction (or angle (when attach-to (ring-link-angle document attach-to)) (when atom (open-direction document atom)) 0)
-          origin (get-in document [:nodes (or atom attach-to) :pos] at)
-          anchor (if attach-to (v/translate origin (v/rotate-degrees [length 0] direction)) origin)]
-      (cond-> {:points (ring-points anchor size length direction)}
-        attach-to (assoc :link [origin anchor])))))
+  (let [attachments (cond atom {atom 2} attach-to {attach-to 1}
+                          bond (zipmap (m/ends (get-in document [:bonds bond])) [1 1]))]
+    (when-let [id (some (fn [[id added]] (when-not (ring-bond-room? document id added) id)) attachments)]
+      (throw (ex-info "This atom has no room for the additional ring bonds; check its charge and explicit hydrogens" {:atom id})))
+    (let [replaced (ring-hydrogen-replacements document attachments)
+          layout (if bond
+                   {:points (fused-points document bond size (or side (preferred-side document bond size)))}
+                   (let [length (get-in document [:style :bond-length])
+                         direction (or angle (when attach-to (ring-link-angle document attach-to)) (when atom (open-direction document atom)) 0)
+                         origin (get-in document [:nodes (or atom attach-to) :pos] at)
+                         anchor (if attach-to (v/translate origin (v/rotate-degrees [length 0] direction)) origin)]
+                     (cond-> {:points (ring-points anchor size length direction)}
+                       attach-to (assoc :link [origin anchor]))))]
+      (cond-> layout (seq replaced) (assoc :replaced-hydrogens replaced)))))
 
 (defn ring
   "Place a regular ring, optionally sharing an atom or bond, or adding one attachment bond."
   [document {:keys [atom bond attach-to alternating?] :as options}]
-  (let [{:keys [points] :as layout} (ring-layout document options)
+  (let [{:keys [points replaced-hydrogens] :as layout} (ring-layout document options)
         existing-bonds (:bonds document)
         shared (cond bond (m/ends (get-in document [:bonds bond])) atom [atom] :else [])
         [document ids] (reduce (fn [[doc ids] [i p]]
@@ -218,8 +235,8 @@
                                    (let [id (or (edge-id doc a b) (m/next-id doc))]
                                      [(m/connect doc a b) (conj bonds id)])) [document []] pairs)
         attachment (when attach-to (m/next-id document))
-        document (cond-> document
-                   attach-to (draw-bond attach-to (first ids) {:order 1})
+        document (cond-> (reduce-kv consume-hydrogens document replaced-hydrogens)
+                   attach-to (m/connect attach-to (first ids))
                    alternating? (alternate-ring bonds existing-bonds))]
     (cond-> (assoc layout :document document :atoms ids :bonds bonds
                           :selection (into (set (map #(vector :nodes %) ids))

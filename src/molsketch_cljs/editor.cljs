@@ -1043,15 +1043,25 @@
             options (ring-options state {:base base :target (ring-target state point) :start point}
                                   point (:pointer-modifiers state))]
         (try
-          (if (:alternating? options)
-            (let [{:keys [document bonds] :as built} (construction/ring base options)
-                  strokes (for [id bonds
-                                :when (and (not (get-in base [:bonds id])) (= 2 (get-in document [:bonds id :order])))
-                                :let [stroke (second (drawing/bond-primitives (drawing/bond document id)))]
-                                :when stroke]
-                            stroke)]
-              (assoc (select-keys built [:points :link]) :double-strokes (vec strokes)))
-            (construction/ring-layout base options))
+          (let [result (if (:alternating? options) (construction/ring base options)
+                           (construction/ring-layout base options))
+                layout (select-keys result [:points :link :replaced-hydrogens])]
+            (cond
+              (and (:hover state) (seq (:replaced-hydrogens result)))
+              (let [{:keys [document bonds attachment]}
+                    (if (:document result) result (construction/ring base options))]
+                (assoc layout :document document :attachment attachment
+                       :preview-bonds (remove (:bonds base) (cond-> bonds attachment (conj attachment)))))
+
+              (:alternating? options)
+              (let [{:keys [document bonds]} result
+                    strokes (for [id bonds
+                                  :when (and (not (get-in base [:bonds id])) (= 2 (get-in document [:bonds id :order])))
+                                  :let [stroke (second (drawing/bond-primitives (drawing/bond document id)))]
+                                  :when stroke] stroke)]
+                (assoc layout :double-strokes (vec strokes)))
+
+              :else layout))
           (catch :default error {:error (.-message error)}))))))
 
 (def default-curve-bend 20)

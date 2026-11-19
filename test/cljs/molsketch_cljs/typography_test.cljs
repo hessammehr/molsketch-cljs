@@ -187,18 +187,35 @@
     (is (< 5.4 (v/distance bottom [0 0]) 5.8))
     (is (= [-30 0] (drawing/clip-label document 2 [0 0])))))
 
+(defn- native-bond-polygons [svg]
+  (for [{:keys [name attrs]} (:children (xml/element-tree (.-documentElement svg))) :when (= "path" name)]
+    (mapv (fn [[x y]] [(* 0.05 (js/parseFloat x)) (* 0.05 (js/parseFloat y))])
+          (partition 2 (re-seq #"-?[0-9]+(?:\.[0-9]+)?" (attrs "d"))))))
+
+(deftest a-ring-nitrogen-clears-three-bonds-like-the-native-render
+  (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/ring-on-explicit-amine.cdxml" "utf8"))
+        native (xml/parse (fs/readFileSync "test/fixtures/native/ring-on-explicit-amine.svg" "utf8"))
+        polygons (native-bond-polygons native)
+        bonds (sort-by key (:bonds document))
+        nitrogen (first (keep (fn [[id node]] (when (= :N (:elem node)) id)) (:nodes document)))
+        position (get-in document [:nodes nitrogen :pos])
+        errors (for [[[id bond] polygon] (map vector bonds polygons)
+                     :when (contains? (:nodes bond) nitrogen)
+                     :let [distance #(v/distance position %)
+                           corners (take 2 (sort-by distance (distinct polygon)))
+                           expected (v/scale (apply v/translate corners) 0.5)
+                           actual (first (sort-by distance (::drawing/axis (meta (drawing/bond document id)))))]]
+                 (v/distance expected actual))]
+    (is (= 12 (count bonds) (count polygons)))
+    (is (= 3 (count errors)))
+    (is (every? #(< % 0.06) errors) (str errors))))
+
 (deftest native-label-clearance
   (let [path (or (.-MOLSKETCH_LABELS_CDXML js/process.env) "test/fixtures/native/label-directions.cdxml")]
     (let [document (cdxml/read (fs/readFileSync path "utf8"))
           native (xml/parse (fs/readFileSync (or (.-MOLSKETCH_LABELS_SVG js/process.env)
                                                 "test/fixtures/native/label-directions.svg") "utf8"))
-          paths (.-childNodes (.-documentElement native))
-          polygons (keep (fn [i]
-                           (let [node (.item paths i)]
-                             (when (= "path" (.-nodeName node))
-                               (mapv (fn [[x y]] [(* 0.05 (js/parseFloat x)) (* 0.05 (js/parseFloat y))])
-                                     (partition 2 (re-seq #"-?[0-9]+(?:\.[0-9]+)?" (.getAttribute node "d")))))))
-                         (range (.-length paths)))
+          polygons (native-bond-polygons native)
           errors (for [[[id b] polygon] (map vector (sort-by key (:bonds document)) polygons)
                        :let [[_ n] (m/ends b) p (get-in document [:nodes n :pos])
                              centers (map #(v/scale (reduce v/translate [0 0] %) 0.5) (take 2 (partition 2 polygon)))

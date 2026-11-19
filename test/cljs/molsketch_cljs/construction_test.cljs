@@ -55,6 +55,41 @@
     (is (= 1 (get-in document [:nodes 1 :hydrogen-count])))
     (is (= 2 (count (filter #(= 2 (:order %)) (vals (:bonds document))))))))
 
+(deftest ring-attachments-replace-only-the-explicit-hydrogens-needed
+  (let [position [14.3984375 0]
+        before (-> (assoc m/blank :nodes {1 {:pos [0 0]}
+                                        2 {:pos position :elem :N :isotope 15 :hydrogen-count 2}})
+                   (m/connect 1 2))
+        shared (construction/ring before {:atom 2 :size 5})]
+    (is (= {2 2} (:replaced-hydrogens shared)))
+    (is (= [3 0 15 position]
+           (let [document (:document shared)
+                 node (get-in document [:nodes 2])]
+             [(m/bond-order document 2) (:hydrogen-count node) (:isotope node) (:pos node)])))
+    (let [alcohol (assoc-in before [:nodes 2] {:pos position :elem :O :hydrogen-count 1})
+          hovered (-> (editor/create alcohol)
+                      (editor/arm-ring 5 false)
+                      (editor/pointer-move position {}))
+          preview (editor/ring-preview hovered)
+          placed (-> hovered (editor/pointer-down position {}) (editor/pointer-up position {}))
+          shortcut (editor/graft-ring hovered 5 false false)
+          document (editor/document placed)]
+      (is (some? (:link preview)))
+      (is (= {2 1} (:replaced-hydrogens preview)))
+      (is (= 2 (m/bond-order document 2)))
+      (is (= 0 (get-in document [:nodes 2 :hydrogen-count])))
+      (is (= document (editor/document shortcut)))
+      (is (= alcohol (editor/document (editor/undo placed))))))
+  (let [{before :document [seam] :bonds} (construction/ring m/blank {:at [0 0]})
+        ends (m/ends (get-in before [:bonds seam]))
+        labelled (reduce #(assoc-in %1 [:nodes %2 :hydrogen-count] 2) before ends)
+        {fused :document :keys [replaced-hydrogens]} (construction/ring labelled {:bond seam :size 5})]
+    (is (= (zipmap ends [1 1]) replaced-hydrogens))
+    (is (= (get-in labelled [:bonds seam]) (get-in fused [:bonds seam])))
+    (doseq [id ends]
+      (is (= 3 (m/bond-order fused id)))
+      (is (= 1 (get-in fused [:nodes id :hydrogen-count]))))))
+
 (deftest a-linked-ring-preserves-both-rings-and-adds-one-single-bond
   (let [{base :document [host] :atoms} (construction/ring m/blank {:at [30 55] :alternating? true})
         options {:attach-to host :alternating? true :angle -150}

@@ -238,6 +238,82 @@ test("rotate an ethyl branch without moving the ring or stretching a bond", asyn
   }
 });
 
+test("a ring placed over a drawn NH2 label replaces its hydrogens", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(300, 230);
+  await countBonds(6);
+  await tool("Bond");
+  await drag([336, 230], [372, 230]);
+  await countBonds(7);
+  const geometry = await lineGeometry(canvas);
+  await page.mouse.move(...await point([372, 230]));
+  await canvas.press("t");
+  const formula = page.getByRole("textbox", { name: "Atom or label" });
+  await formula.fill("NH₂");
+  await formula.press("Enter");
+  await formula.waitFor({ state: "detached" });
+  const amine = canvas.locator("text").filter({ hasText: /^NH2$/ });
+  await amine.waitFor();
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) {
+    await tool("Select");
+    await click(660, 350);
+    await save("cdxml", "amine-start");
+  }
+
+  await tool("5-ring");
+  const glyph = await amine.getByText("2", { exact: true }).boundingBox();
+  const target = [glyph.x + glyph.width / 2, glyph.y + glyph.height / 2];
+  await page.mouse.move(...target);
+  await page.getByRole("status").getByText("Replaces 2 hydrogens", { exact: false }).waitFor();
+  const ring = canvas.locator("[data-ring-preview]");
+  const previewBonds = ring.locator("[data-bond-highlight]");
+  await ring.waitFor();
+  await previewBonds.nth(4).waitFor();
+  assert.equal(await canvas.locator("[data-ring-link-preview]").count(), 0);
+  const nitrogen = canvas.locator("text").filter({ hasText: /^N$/ });
+  await nitrogen.waitFor();
+  await screenshot(page, "ring-on-explicit-amine-preview.png");
+  await page.mouse.click(...target);
+  await previewBonds.first().waitFor({ state: "detached" });
+  await countBonds(12);
+  await nitrogen.waitFor();
+  assert.deepEqual((await lineGeometry(canvas)).slice(0, 6), geometry.slice(0, 6));
+  await canvas.press("Control+z");
+  await countBonds(7);
+  await amine.waitFor();
+  await canvas.press("Control+Shift+z");
+  await countBonds(12);
+  await tool("Select");
+  await click(660, 350);
+  await screenshot(page, "ring-on-explicit-amine.png");
+
+  async function save(format, stem = "ring-on-explicit-amine") {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const name = `${stem}.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    return { name, buffer: await readFile(await download.path()) };
+  }
+  assert.equal((await save("smiles")).buffer.toString().trim(), "C1CCC(N2CCCC2)CC1");
+  for (const format of ["cdxml", "cdx"]) {
+    const { name, buffer } = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
+    await countBonds(12);
+    await nitrogen.waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(), "C1CCC(N2CCCC2)CC1");
+  }
+});
+
 test("text opens at the drawing and selection follows the connected molecule", async t => {
   const { page, canvas, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Ring");

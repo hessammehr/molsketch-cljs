@@ -631,14 +631,22 @@
         editing? (or (:atom-edit state) (:text-edit state))
         hover (when-not (or bridge? editing?) (:hover state))]
    [:g {:pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.5 zoom) :fill "none"}
-   (when-let [points (get-in state [:ring-preview :points])]
-     [:polygon {:points (drawing/points points) :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))
-                :fill "#367d80" :fill-opacity 0.07 :data-ring-preview true}])
-   (for [[i [_ attrs]] (map-indexed vector (get-in state [:ring-preview :double-strokes]))]
-     ^{:key (str "ring-double-" i)}
-     [:line (assoc (dissoc attrs :stroke :stroke-width) :data-ring-double-preview true)])
-   (when-let [[from to] (get-in state [:ring-preview :link])]
-     (drawing/line from to {:stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom)) :data-ring-link-preview true}))
+   (when-let [{:keys [points link double-strokes preview-bonds attachment]} (:ring-preview state)]
+     (if (seq preview-bonds)
+       [:g {:data-ring-preview true}
+        (for [id preview-bonds]
+          ^{:key id}
+          [:g {:data-ring-link-preview (when (= id attachment) true)}
+           (bond-highlight document id "#367d80")])]
+       [:<>
+        (when points
+          [:polygon {:points (drawing/points points) :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))
+                     :fill "#367d80" :fill-opacity 0.07 :data-ring-preview true}])
+        (for [[i [_ attrs]] (map-indexed vector double-strokes)]
+          ^{:key (str "ring-double-" i)}
+          [:line (assoc (dissoc attrs :stroke :stroke-width) :data-ring-double-preview true)])
+        (when-let [[from to] link]
+          (drawing/line from to {:stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom)) :data-ring-link-preview true}))]))
    (when (and (= :plus (:tool state)) (nil? (:gesture state)))
      (when-let [point (editor/pointer-position state)]
        [:g {:opacity 0.65 :data-plus-preview true}
@@ -1588,14 +1596,17 @@
               (= :bonds (first (:hover state))) (str "Click to apply " (str/lower-case (or label "single")))
               :else (str (or label "Single") " bond · Click an atom or drag")))
     :element (str (name (:element-tool state)) " · Click an atom to replace it, or click blank space to add one")
-    :ring (or (get-in state [:ring-preview :error])
-              (case (first (:hover state))
-                :bonds "Click to fuse along this bond · Drag across it to choose the side"
-                :nodes (if (get-in state [:ring-preview :link])
-                         "Click to attach by a single bond · Drag to set direction"
-                         "Click to share this atom · Drag to set the angle")
-                (str (:ring-size state 6) "-membered ring"
-                     (when (:alternating state) " with alternating bonds") " · Click to place at the pointer")))
+    :ring (let [{:keys [error link replaced-hydrogens]} (:ring-preview state)
+                replaced (reduce + (vals replaced-hydrogens))]
+            (or error
+                (str (case (first (:hover state))
+                       :bonds "Click to fuse along this bond · Drag across it to choose the side"
+                       :nodes (if link "Click to attach by a single bond · Drag to set direction"
+                                "Click to share this atom · Drag to set the angle")
+                       (str (:ring-size state 6) "-membered ring"
+                            (when (:alternating state) " with alternating bonds") " · Click to place at the pointer"))
+                     (when (pos? replaced)
+                       (str " · Replaces " replaced (if (= 1 replaced) " hydrogen" " hydrogens"))))))
     :bridge (cond
               (get-in state [:bridge :end]) "Review the bridge, then place it"
               (get-in state [:bridge :start]) "Click the second atom to review the bridge"
@@ -1670,6 +1681,7 @@
 (defn editor-view [{:keys [app-state svg-element attach-canvas id-prefix] :as session} label]
   (let [state (assoc @app-state :ring-preview (editor/ring-preview @app-state))
         document (editor/document state)
+        ring-document (get-in state [:ring-preview :document])
         alignment (:alignment state)
         aligned (:preview alignment)
         branch (:branch-edit state)
@@ -1730,8 +1742,9 @@
                        nil)]
          [:g {:data-canvas-layer true
               :transform (str "scale(" zoom ") translate(" (- x) " " (- y) ")")}
-          [drawing/structure (or (:document aligned) (:document preview) document)
-           (or (:base alignment) (:base branch) (get-in state [:gesture :base]))]
+          [drawing/structure (or (:document aligned) (:document preview) ring-document document)
+           (or (:base alignment) (:base branch) (get-in state [:gesture :base])
+               (when ring-document document))]
           (when (and (= :template (:tool state)) (:template-point state) (nil? (:gesture state)) (nil? preview))
             (let [{:keys [fragment angle import-source]} (:template state)
                   positioned (if import-source templates/positioned-import templates/positioned)]
@@ -1746,8 +1759,9 @@
               [:g {:opacity 0.55 :pointer-events "none" :data-reaction-placement true}
                (drawing/structure artwork)])
             (:bond-edit state) [bond-end-labels document (get-in state [:bond-edit :id]) zoom]
-            :else [overlay document (cond-> state (:target preview) (assoc :hover (:target preview))
-                                            (:cleanup-edit state) (assoc :hover nil))])])]
+            :else [overlay (or ring-document document)
+                   (cond-> state (:target preview) (assoc :hover (:target preview))
+                           (:cleanup-edit state) (assoc :hover nil))])])]
       (when (:atom-edit state) [atom-editor session])
       (when-let [edit (:bond-edit state)] [bond-editor session edit])
       (when-let [edit (:style-edit state)] [drawing-style-editor session edit])
