@@ -20,13 +20,22 @@
   (doseq [[text expected] [["Cl" {:elem :Cl}] ["Br" {:elem :Br}] ["Og" {:elem :Og}]
                            ["NH2" {:elem :N :hydrogen-count 2}]
                            ["[15NH3+]" {:elem :N :isotope 15 :hydrogen-count 3 :charge 1}]
+                           ["¹⁵NH₃⁺" {:elem :N :isotope 15 :hydrogen-count 3 :charge 1}]
+                           ["NH₃²⁺" {:elem :N :hydrogen-count 3 :charge 2}]
+                           ["NH3+2" {:elem :N :hydrogen-count 3 :charge 2}]
+                           ["[NH₄⁺]" {:elem :N :hydrogen-count 4 :charge 1}]
+                           ["¹⁸O⁻" {:elem :O :isotope 18 :charge -1}]
+                           ["Fe³⁺" {:elem :Fe :charge 3}] ["Fe⁺³" {:elem :Fe :charge 3}]
                            ["Fe+3" {:elem :Fe :charge 3}] ["Fe3+" {:elem :Fe :charge 3}]
-                           ["O−" {:elem :O :charge -1}] ["D" {:elem :H :isotope 2}]
+                           ["O−" {:elem :O :charge -1}] ["D" {:elem :H :isotope 2}] ["²H" {:elem :H :isotope 2}]
                            ["CH3•" {:elem :C :hydrogen-count 3 :radical 2}]
+                           ["¹³CH₃•" {:elem :C :isotope 13 :hydrogen-count 3 :radical 2}]
                            ["CH2:" {:elem :C :hydrogen-count 2 :radical 1}]
-                           ["Boc" {:elem :C :label "Boc"}] ["R1" {:elem :C :label "R1"}]]]
+                           ["CO₂H" {:elem :C :label "CO2H"}] ["OCH₃" {:elem :C :label "OCH3"}]
+                           ["Boc" {:elem :C :label "Boc"}] ["R1" {:elem :C :label "R1"}]
+                           ["R₁" {:elem :C :label "R₁"}] ["SO₄²⁻" {:elem :C :label "SO₄²⁻"}]]]
     (is (= expected (atoms/parse-label text))))
-  (doseq [text ["" "\n" "0C" "C2+3" "NH99"]]
+  (doseq [text ["" "\n" "0C" "C2+3" "Fe²⁺³" "NH99" "NH₉₉"]]
     (is (thrown? js/Error (atoms/parse-label text))))
   (is (= 118 (count atoms/element-set)))
   (is (= 118 (atoms/atomic-numbers :Og))))
@@ -107,6 +116,18 @@
     (is (not-any? replaced [:label :valence :mass-difference]))
     (is (= {:elem :N :isotope 15 :hydrogen-count 4 :charge 1} (select-keys explicit atoms/chemical-keys)))
     (is (= {:elem :C :isotope 13 :hydrogen-count 3 :charge 1 :radical 2} (select-keys charged atoms/chemical-keys)))))
+
+(deftest terminal-formula-leaves-a-visible-bond
+  (let [base (assoc m/blank :nodes {1 {:pos [24 65]} 2 {:pos [38.4 65]}}
+                   :bonds {3 {:nodes #{1 2} :ends [1 2]}})
+        start (assoc (editor/create base) :selection #{[:nodes 2]})
+        preview (-> start (editor/begin-atom-edit [0 0]) (editor/change-atom-field :label "¹⁵NH₃⁺"))
+        edited (editor/document preview)
+        [a b] (drawing/visible-bond-axis edited 1 2)]
+    (is (= [24 65] (get-in edited [:nodes 1 :pos])))
+    (is (= 65 (get-in edited [:nodes 2 :pos 1])))
+    (is (>= (- (first b) (first a)) (- (* 0.55 (get-in base [:style :bond-length])) 1e-8)))
+    (is (= base (editor/document (editor/cancel preview))))))
 
 (deftest label-typography-preserves-imported-formulas
   (let [source (str "<CDXML LabelFont='3'><fonttable><font id='3' name='Helvetica Bold'/></fonttable>"

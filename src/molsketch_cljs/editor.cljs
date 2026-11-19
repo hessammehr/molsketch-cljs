@@ -539,6 +539,11 @@
 (defn space-around-atom [document id]
   (reduce drawing/space-abbreviation document (cons id (sort (m/neighbours document id)))))
 
+(defn reflow-atom-label [document id properties]
+  (if (some #(contains? properties %) (conj atoms/chemical-keys :label))
+    (-> document (space-around-atom id) (drawing/space-terminal-label id))
+    document))
+
 (defn extend-bond [document a endpoint properties space?]
   (let [[extended b] (m/add-atom document endpoint)
         connected (construction/draw-bond extended a b properties)
@@ -1025,7 +1030,7 @@
             properties (merge properties (atoms/typography-properties fields))
             node (atoms/update-node (get-in base [:nodes id] {}) properties (get-in base [:style :font]))
             [preview id] (if id [(m/edit-atom base id node) id] (m/add-atom base position node))
-            preview (if (contains? properties :elem) (space-around-atom preview id) preview)]
+            preview (reflow-atom-label preview id properties)]
         (-> state (assoc-in [:atom-edit :fields] fields)
             (assoc-in [:atom-edit :preview] (m/retain-warnings preview)) (assoc-in [:atom-edit :result-id] id)
             (update :atom-edit dissoc :error)))

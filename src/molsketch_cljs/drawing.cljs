@@ -150,17 +150,35 @@
      (when (pos? (v/inner-product (v/displacement from to) (v/displacement p q)))
        [p q]))))
 
-(defn space-new-bond [document anchor terminal]
-  (let [from (get-in document [:nodes anchor :pos])
-        to (get-in document [:nodes terminal :pos])
-        axis (v/displacement from to)
-        length (v/len axis)
-        style (style document {})
-        clearance (+ (v/distance from (clip-label document anchor to))
-                     (v/distance to (clip-label document terminal from)))
-        required (+ clearance (* 0.55 (:bond-length style)))]
-    (if (and (> length 1e-8) (> required (+ length 1e-8)))
-      (assoc-in document [:nodes terminal :pos] (v/translate from (v/normalize axis required)))
+(defn space-new-bond
+  ([document anchor terminal]
+   (space-new-bond document anchor terminal (:line-width (style document {})) nil))
+  ([document anchor terminal width margin]
+   (let [from (get-in document [:nodes anchor :pos])
+         to (get-in document [:nodes terminal :pos])
+         axis (v/displacement from to)
+         length (v/len axis)
+         clearance (+ (v/distance from (clip-label document anchor to width margin))
+                      (v/distance to (clip-label document terminal from width margin)))
+         required (+ clearance (* 0.55 (:bond-length (style document {}))))]
+     (if (and (> length 1e-8) (> required (+ length 1e-8)))
+       (assoc-in document [:nodes terminal :pos] (v/translate from (v/normalize axis required)))
+       document))))
+
+(defn space-terminal-label [document id]
+  (let [[neighbour & rest] (m/neighbours document id)
+        bond (when (and neighbour (empty? rest))
+               (first (filter #(= #{id neighbour} (:nodes %)) (vals (:bonds document)))))]
+    (if (and bond (m/plain-single-bond? bond) (seq (atom-runs document id))
+             (nil? (get-in document [:nodes id :label-pos])))
+      (let [width (:line-width (style document bond))
+            margin (get-in bond [:style :margin])
+            axis (visible-bond-axis document neighbour id width margin)
+            length (if axis (apply v/distance axis) 0)
+            minimum (* 0.38 (:bond-length (style document {})))]
+        (if (< length (- minimum 1e-8))
+          (space-new-bond document neighbour id width margin)
+          document))
       document)))
 
 (defn space-abbreviation [document id]

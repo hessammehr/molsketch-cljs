@@ -18,8 +18,20 @@
 (def chemical-keys [:elem :charge :isotope :radical :hydrogen-count])
 (def label-cache [:label-runs :label-pos :label-box :label-anchor :label-reverse? :label-alignment])
 
+(def ^:private subscript-digits "₀₁₂₃₄₅₆₇₈₉")
+(def ^:private superscript-digits "⁰¹²³⁴⁵⁶⁷⁸⁹")
+(def ^:private plain-subscripts (zipmap subscript-digits "0123456789"))
+(def ^:private plain-numbers
+  (merge plain-subscripts (zipmap superscript-digits "0123456789") {"⁺" "+" "⁻" "-" "−" "-"}))
+
+(def ^:private atom-formula
+  (let [mass-or-charge (str "[0-9" superscript-digits "]")
+        hydrogen-count (str "[0-9" subscript-digits "]")]
+    (re-pattern (str "(" mass-or-charge "+)?([A-Z][a-z]?)(H(" hydrogen-count "*))?"
+                     "(?:(" mass-or-charge "*)([+−⁺⁻-])(" mass-or-charge "*))?"))))
+
 (defn integer [text low high description]
-  (let [text (str/replace (str/trim (str text)) "−" "-") value (js/Number text)]
+  (let [text (str/escape (str/trim (str text)) plain-numbers) value (js/Number text)]
     (when-not (and (re-matches #"[+-]?[0-9]+" text) (js/Number.isInteger value) (<= low value high))
       (throw (ex-info (str description " must be an integer from " low " to " high) {}))) value))
 
@@ -32,28 +44,29 @@
       (throw (ex-info "Enter abs, or followed by a group number, & followed by a group number, or none" {})))))
 
 (defn parse-body
-  "Parse one atom (Cl, NH2, 13CH3−, [NH4+], D/T), or retain a display label.
+  "Parse one atom (Cl, NH₂, ¹³CH₃⁻, [NH4+], D/T), or retain a display label.
   Recognised groups receive their graph when the label is applied."
   [text]
   (let [text (str/trim text)
-        text (if (and (str/starts-with? text "[") (str/ends-with? text "]")) (subs text 1 (dec (count text))) text)]
+        text (if (and (str/starts-with? text "[") (str/ends-with? text "]")) (subs text 1 (dec (count text))) text)
+        alias (str/escape text plain-subscripts)
+        display {:elem :C :label (if (abbreviations/standard alias) alias text)}]
     (when (or (str/blank? text) (> (count text) 80) (re-find #"[\r\n]" text))
       (throw (ex-info "Enter one atom or a label of up to 80 characters" {})))
     (cond
       (#{"D" "T"} text) {:elem :H :isotope (if (= text "D") 2 3)}
       (= text "R") (assoc abbreviations/r-group :elem :C)
       :else
-      (if-let [[_ mass element h count magnitude sign signed-count]
-               (re-matches #"([0-9]+)?([A-Z][a-z]?)(H([0-9]*))?(?:([0-9]*)([+−-])([0-9]*))?" text)]
-        (if-not (element-set (keyword element)) {:elem :C :label text}
-          (let [magnitude (or (not-empty magnitude) (not-empty signed-count) "1")]
-            (when (and (not-empty signed-count) (re-find #"[0-9]+[+−-][0-9]+$" text))
+      (if-let [[_ mass element h count before sign after] (re-matches atom-formula text)]
+        (if-not (element-set (keyword element)) display
+          (let [magnitude (or (not-empty before) (not-empty after) "1")]
+            (when (and (seq before) (seq after))
               (throw (ex-info "Write the charge as 2+ or +2" {})))
             (cond-> {:elem (keyword element)}
               mass (assoc :isotope (integer mass 1 65535 "Isotope mass"))
               h (assoc :hydrogen-count (integer (or (not-empty count) "1") 0 14 "Hydrogen count"))
-              sign (assoc :charge (* (if (= sign "+") 1 -1) (integer magnitude 1 127 "Charge magnitude"))))))
-        {:elem :C :label text}))))
+              sign (assoc :charge (* (if (#{"+" "⁺"} sign) 1 -1) (integer magnitude 1 127 "Charge magnitude"))))))
+        display))))
 
 (defn parse-label [text]
   (let [text (str/trim text)

@@ -292,7 +292,7 @@
                        atom-id (reference context :nodes id)
                        node (atoms/update-node (get-in document [:nodes atom-id]) properties (get-in document [:style :font]))
                        edited (m/edit-atom document atom-id node)]
-                   (assoc context :document (if (contains? properties :elem) (editor/space-around-atom edited atom-id) edited)))
+                   (assoc context :document (editor/reflow-atom-label edited atom-id properties)))
       "set-bond" (assoc context :document (construction/change-bond document (reference context :bonds id) (bond-properties properties)))
       "stereo-group" (let [changes (select-keys command [:group :show-label])
                            ids (m/stereo-targets document (targets context command))]

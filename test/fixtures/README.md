@@ -28,6 +28,8 @@ The rich reaction caption sheet checks centred multiline conditions with formula
 
 The tilted arrow sheet checks upright conditions above and below a reshaped shaft, with clearance that accounts for the horizontal text widths.
 
+The formatted atom label sheet lays out pasted isotopes, hydrogen counts, charges and a condensed acid with the same scripts as typed formulas. Its SMILES check covers the two charged atoms and the expanded acid.
+
 The joined spiro sheet checks a whole-ring translation and shared-carbon join. The two rings retain their authored geometry and the resulting connection table matches [PubChem CID 135982](https://pubchem.ncbi.nlm.nih.gov/compound/135982).
 
 The natural-product panel captures 20-hydroxyecdysone and Kanamycin A at the reference scale. It checks stereochemical identity and composed label clearance, including the explicit placement of a hydroxyl next to a glycosidic oxygen. The structures use public connection tables. [20-Hydroxyecdysone](https://pubchem.ncbi.nlm.nih.gov/compound/5459840) · [Kanamycin A](https://pubchem.ncbi.nlm.nih.gov/compound/6032)
