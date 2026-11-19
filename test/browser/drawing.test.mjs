@@ -2154,6 +2154,111 @@ test("draw and edit a curved equilibrium arrow with two editable shafts", async 
   }
 });
 
+test("reshape a short carbonyl arrow through overlapping grips and across the bond", async t => {
+  const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
+  const carbon = [570, 285], oxygen = [570, 249];
+  await tool("Double bond");
+  await drag(carbon, oxygen);
+  await countBonds(1);
+  await tool("Bond");
+  await drag(carbon, [539, 303]);
+  await drag(carbon, [601, 303]);
+  await countBonds(3);
+  await tool("Select");
+  await page.mouse.move(...await point(oxygen));
+  await canvas.press("o");
+  await canvas.getByText("O", { exact: true }).waitFor();
+
+  await tool("Curved arrow");
+  await page.getByRole("slider", { name: "New arrow bend" }).fill("45");
+  await page.mouse.move(...await point([570, 267]));
+  await page.mouse.down();
+  await page.mouse.move(...await point(oxygen), { steps: 5 });
+  await canvas.locator("[data-curve-contact]").nth(1).waitFor();
+  await page.mouse.up();
+  await canvas.locator("[data-curve-contact]").first().waitFor({ state: "detached" });
+
+  const shaft = canvas.locator('path[fill="none"][stroke-width]').first();
+  const grip = name => canvas.locator(`[data-arrow-handle=":${name}"]`);
+  const gripPoint = name => grip(name).evaluate(handle => {
+    const p = new DOMPoint(handle.cx.baseVal.value, handle.cy.baseVal.value).matrixTransform(handle.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const pathData = () => shaft.getAttribute("d");
+  const original = await pathData();
+  const [x, y] = await gripPoint("bend");
+  await page.mouse.move(x, y);
+  await page.mouse.wheel(0, 950);
+  await page.waitForFunction(() => document.querySelector("[data-canvas-layer]")?.getScreenCTM().a < 1.05);
+  const tail = await gripPoint("from");
+  const [gx, gy] = await gripPoint("bend");
+  assert.ok(Math.hypot(tail[0] - gx, tail[1] - gy) < 7);
+  await page.mouse.move(gx, gy);
+  await grip("bend").and(canvas.locator("[data-active-arrow-handle]")).waitFor();
+  await page.mouse.down();
+  await page.mouse.move(gx + 15, gy + 4, { steps: 5 });
+  await page.mouse.up();
+  assert.notEqual(await pathData(), original);
+  assert.deepEqual(await gripPoint("from"), tail);
+  await canvas.press("Control+z");
+  await grip("bend").waitFor({ state: "detached" });
+  assert.equal(await pathData(), original);
+
+  // Zoom back around the same artwork and reshape the arrow from its shaft.
+  await page.mouse.wheel(0, -950);
+  await page.waitForFunction(() => document.querySelector("[data-canvas-layer]")?.getScreenCTM().a > 2.4);
+  const onShaft = await shaft.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.move(...onShaft);
+  await page.mouse.down();
+  await page.mouse.move(onShaft[0] - 25, onShaft[1], { steps: 10 });
+  await page.mouse.up();
+
+  const label = await canvas.getByText("O", { exact: true }).boundingBox();
+  assert.ok((await gripPoint("from"))[0] < label.x + label.width / 2 - 5);
+  assert.ok((await gripPoint("to"))[0] < label.x - 1);
+  const reshaped = await pathData();
+  assert.notEqual(reshaped, original);
+  const length = await shaft.evaluate((path, box) => {
+    const length = path.getTotalLength();
+    if (!(length > 0 && length < 35)) throw new Error(`Unexpected shaft length ${length}`);
+    for (let i = 0; i <= 100; i++) {
+      const p = path.getPointAtLength(length * i / 100).matrixTransform(path.getScreenCTM());
+      if (p.x > box.x && p.x < box.x + box.width && p.y > box.y && p.y < box.y + box.height) {
+        throw new Error("Arrow crossed its oxygen label");
+      }
+    }
+    return length;
+  }, label);
+  await screenshot(page, "standalone-carbonyl-reshaped.png");
+  await canvas.press("Control+z");
+  await grip("bend").waitFor({ state: "detached" });
+  assert.equal(await pathData(), original);
+  await canvas.press("Control+Shift+z");
+  await page.waitForFunction(d => document.querySelector('svg.canvas path[fill="none"][stroke-width]')?.getAttribute("d") === d, reshaped);
+
+  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("Export format").selectOption("cdxml");
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    tools.getByRole("button", { name: "Save CDXML", exact: true }).click(),
+  ]);
+  const name = "short-carbonyl-arc.cdxml";
+  const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+  if (folder) await download.saveAs(resolve(folder, name));
+  const buffer = await readFile(await download.path());
+  await tools.getByText("File", { exact: true }).click();
+  await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+  await shaft.waitFor({ state: "detached" });
+  await tools.getByText("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/xml", buffer });
+  await countBonds(3);
+  await shaft.waitFor();
+  near(await shaft.evaluate(path => path.getTotalLength()), length, 0.2);
+});
+
 test("draw, link and reopen a two-step route with a fused ring and a mechanism arrow", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Benzene");

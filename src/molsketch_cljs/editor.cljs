@@ -634,11 +634,21 @@
   (first (filter #(<= (v/distance point (:point %)) (/ 7 (:zoom frame))) (:handles frame))))
 
 (defn handle-at [state point]
-  (when (#{:select :lasso :curve} (:tool state))
-    (first (for [[kind id] (:selection state) :when (= kind :objects)
-                 :let [object (get-in (document state) [:objects id])] :when (= :arrow (:kind object))
-                 {:keys [key] p :point} (arrows/handles object)
-                 :when (< (v/distance p point) (/ 7 (get-in state [:view :zoom])))] [id key p]))))
+  (when (and point (#{:select :lasso :curve} (:tool state)))
+    (let [radius (/ 7 (get-in state [:view :zoom]))
+          objects (:objects (document state))]
+      (second (first (sort-by first
+                              (for [[kind id] (:selection state) :when (= kind :objects)
+                                    :let [object (objects id)] :when (= :arrow (:kind object))
+                                    {:keys [key] p :point} (arrows/handles object)
+                                    :let [distance (v/distance p point)]
+                                    :when (< distance radius)]
+                                [distance [id key p]])))))))
+
+(defn active-arrow-handle [state]
+  (if-let [{:keys [mode handle]} (:gesture state)]
+    (when (= :arrow-handle mode) handle)
+    (handle-at state (pointer-position state))))
 
 (defn arc-under-curve-tool [state [kind id]]
   (when (and (= :curve (:tool state)) (= :objects kind))
@@ -957,22 +967,42 @@
 (defn curve-bend [state]
   (:curve-bend state default-curve-bend))
 
+(defn- bond-contact [document item ends fraction point]
+  (let [[_ id] item
+        [a b] ends
+        contact (curves/interpolate a b fraction)
+        shape (get (drawing/bond-artwork document) id)]
+    (when-let [ink (crossings/band (drawing/bond-primitives shape) ends contact 0)]
+      {:point contact :ink ink :approach (v/displacement contact point)
+       :anchor {:item item :fraction fraction}})))
+
+(defn- atom-contact [document [_ id :as item]]
+  (when-let [point (get-in document [:nodes id :pos])]
+    {:atom id :point point :anchor {:item item}}))
+
+(defn- bond-ends [document id]
+  (mapv #(get-in document [:nodes % :pos]) (m/ends (get-in document [:bonds id]))))
+
 (defn- curve-contact [document point zoom]
-  (let [[kind id] (curve-target document point zoom)]
+  (let [[kind id :as item] (curve-target document point zoom)]
     (case kind
-      :nodes {:atom id :point (get-in document [:nodes id :pos]) :anchor {:item [:nodes id]}}
-      :bonds
-      (let [[a b] (mapv #(get-in document [:nodes % :pos]) (m/ends (get-in document [:bonds id])))
-            axis (v/displacement a b)
-            length (v/len-squared axis)]
-        (when (> length 1e-8)
-          (let [fraction (/ (v/inner-product axis (v/displacement a point)) length)]
-            (when (< 0 fraction 1)
-              (let [contact (curves/interpolate a b fraction)
-                    shape (get (drawing/bond-artwork document) id)]
-                (when-let [ink (crossings/band (drawing/bond-primitives shape) [a b] contact 0)]
-                  {:point contact :ink ink :approach (v/displacement contact point)
-                   :anchor {:item [:bonds id] :fraction fraction}}))))))
+      :nodes (atom-contact document item)
+      :bonds (let [[a b :as ends] (bond-ends document id)
+                   axis (v/displacement a b)
+                   length (v/len-squared axis)]
+               (when (> length 1e-8)
+                 (let [fraction (/ (v/inner-product axis (v/displacement a point)) length)]
+                   (when (< 0 fraction 1)
+                     (bond-contact document item ends fraction point)))))
+      nil)))
+
+(defn- attached-contact [document point {:keys [item fraction]}]
+  (let [[kind id] item]
+    (case kind
+      :nodes (atom-contact document item)
+      :bonds (let [[a b :as ends] (bond-ends document id)]
+               (when (and a b (not= a b) (number? fraction))
+                 (bond-contact document item ends fraction point)))
       nil)))
 
 (defn- clear-curve-end [document {:keys [atom point ink approach]} tangent {:keys [margin line-width]}]
@@ -1009,20 +1039,53 @@
   (if (= end :from) (curves/direction (first path) 0)
     (v/invert (curves/direction (peek path) 1))))
 
+(defn- curve-span? [from to start end width]
+  (let [chord (v/displacement from to)]
+    (> (v/inner-product chord (v/displacement start end)) (* width (v/len chord)))))
+
 (defn- snap-curve [document {:keys [from to] :as arrow} zoom bend bezier?]
   (let [tail (curve-contact document from zoom)
         head (curve-contact document to zoom)
-        chord (v/displacement (:point tail from) (:point head to))]
+        from (:point tail from)
+        to (:point head to)
+        chord (v/displacement from to)]
     (when (and (or tail head) (> (v/len-squared chord) 1e-8))
-      (let [anchored (assoc arrow :from (:point tail from) :to (:point head to))
+      (let [anchored (assoc arrow :from from :to to)
             path (arrows/path (shape-curve anchored bend bezier?))
             style (drawing/style document arrow)
             start (if tail (clear-curve-end document tail (inward-tangent path :from) style) from)
             end (if head (clear-curve-end document head (inward-tangent path :to) style) to)]
-        (when (> (v/inner-product chord (v/displacement start end)) (* (:line-width style) (v/len chord)))
+        (when (curve-span? from to start end (:line-width style))
           {:arrow (m/with-arrow-anchors (assoc arrow :from start :to end)
                     (cond-> {} tail (assoc :from (:anchor tail)) head (assoc :to (:anchor head))))
            :contacts (into [] (keep :point) [tail head])})))))
+
+(defn- bend-attached-arc [document {:keys [from to anchors] :as arrow} grip delta style]
+  (let [tail (attached-contact document from (:from anchors))
+        head (attached-contact document to (:to anchors))
+        source (:point tail from)
+        target (:point head to)
+        axis (v/normalize (v/displacement source target) 1)
+        across (arrows/normal axis)
+        normal (v/normalize (arrows/normal (v/displacement from to)) 1)
+        midpoint (curves/interpolate from to 0.5)
+        rise (v/inner-product (v/displacement midpoint grip) normal)
+        requested (+ rise (v/inner-product delta normal))
+        side (if (< (abs rise) 1e-8) (v/inner-product (v/displacement source midpoint) across) rise)
+        crossed? (neg? (* side requested))
+        opposite (fn [contact endpoint]
+                   (if (and contact crossed?)
+                     (let [offset (v/displacement (:point contact) endpoint)
+                           reflected (v/displacement (v/scale across (* 2 (v/inner-product offset across))) offset)]
+                       (clear-curve-end document contact reflected style))
+                     endpoint))
+        start (opposite tail from)
+        end (opposite head to)]
+    (when (and (or tail head) (curve-span? source target start end (:line-width style)))
+      ;; Keeping the bend on the perpendicular bisector avoids a long arc when the pointer passes an end.
+      (let [normal (v/normalize (arrows/normal (v/displacement start end)) requested)
+            bend (v/translate (curves/interpolate start end 0.5) normal)]
+        (arrows/set-handle (assoc arrow :from start :to end) :bend bend)))))
 
 (defn- reaction-link-preview [document {:keys [boxes reading]} id arrow source product]
   (let [link (reaction-geometry/arrow-between document boxes source product arrow)
@@ -1074,8 +1137,15 @@
                 (let [path (arrows/path (arrows/set-handle arrow end (:point contact)))
                       endpoint (clear-curve-end base contact (inward-tangent path end) style)]
                   (when (> (v/distance opposite endpoint) (:line-width style)) endpoint)))
-        preview (reaction-geometry/set-arrow-handle base id end (or clear point) (not (:alt modifiers)))
-        preview (cond-> preview clear (assoc-in [:objects id :anchors end] (:anchor contact)))]
+        updated (cond
+                  (and (= end :bend) (seq (:anchors arrow)))
+                  (or (bend-attached-arc base arrow grip delta style) arrow)
+
+                  clear (-> (arrows/set-handle arrow end clear)
+                            (assoc-in [:anchors end] (:anchor contact)))
+
+                  :else (arrows/set-handle arrow end point))
+        preview (reaction-geometry/update-arrow base id updated (not (:alt modifiers)))]
     (update state :gesture assoc :preview preview :curve-contacts (when clear [(:point contact)]))))
 
 (defn graft-ring [state size alternating? flip?]

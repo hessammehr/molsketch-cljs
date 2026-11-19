@@ -107,6 +107,17 @@
     (is (< (apply min (map second points)) -3))
     (is (> (apply max (map second points)) 3))))
 
+(deftest tight-arcs-reserve-room-for-the-shaft
+  (doseq [y [-7 7]
+          head-type [:normal :both]]
+    (let [from [0 0] to [6 0] bend [3 y]
+          arrow {:kind :arrow :arrow-type head-type :from from :to to :arc (arrows/arc-through from bend to)}
+          {:keys [heads shafts]} (arrows/layout arrow m/default-style)
+          length (curves/length (:path (first shafts)))]
+      (is (= (if (= head-type :both) 2 1) (count heads)))
+      (is (> length (:line-width m/default-style)))
+      (is (< length (curves/length (arrows/path arrow)))))))
+
 (deftest curved-equilibrium-shafts-follow-the-bend-with-even-spacing
   (let [from [0 0] to [100 0] bend [50 -27]
         arc (arrows/arc-through from bend to)
@@ -513,6 +524,11 @@
         comparisons (arc-comparisons document native specs)]
     (is (= 18 (count (filter :arc (vals (:objects document)))) (count comparisons)))
     (verify-arc-comparisons comparisons 0.003 0.04)))
+
+(deftest reshaped-short-carbonyl-arc-matches-native-shaft-and-head
+  (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/short-carbonyl-arc.cdxml" "utf8"))
+        native (native-cubic-paths "test/fixtures/native/short-carbonyl-arc.svg")]
+    (verify-arc-comparisons (arc-comparisons document native [[8 4 5]]) 0.01 0.15)))
 
 (deftest native-reference-arc-shafts-and-heads
   (when-let [source (.-MOLSKETCH_REFERENCE_CDX js/process.env)]

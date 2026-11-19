@@ -582,6 +582,7 @@
         selected (when-not (or bridge? (#{:ring :ring-fill} (:tool state)))
                    (or (get-in state [:gesture :selection-preview]) (:selection state)))
         frame (editor/selection-frame state)
+        [active-arrow active-grip] (when-not frame (editor/active-arrow-handle state))
         zoom (get-in state [:view :zoom])
         roots (when-not frame (groups/roots (:groups document) selected))
         editing? (or (:atom-edit state) (:text-edit state))
@@ -661,12 +662,18 @@
          :when (= kind :objects)
          :let [object (get-in document [:objects id])] :when (= :arrow (:kind object))
          {:keys [key point]} (arrows/handles object)
-         :let [bend? (not (#{:from :to} key))]]
+         :let [bend? (not (#{:from :to} key))
+               active? (and (= id active-arrow) (= key active-grip))]]
      ^{:key (str "handle" id key)}
      [:circle {:cx (first point) :cy (second point) :r (/ (if bend? 5 4) zoom)
-               :fill (if bend? "#367d80" "white") :stroke (when bend? "white") :class "arrow-handle"
+               :fill (cond active? "#255d5f" bend? "#367d80" :else "white")
+               :stroke (when (or bend? active?) "white") :class "arrow-handle"
+               :data-active-arrow-handle (when active? true)
                :data-arrow-id id :data-arrow-handle (pr-str key)}
-      [:title (if bend? "Drag to change the bend" "Drag to move this end")]])
+      [:title (case key
+                :from "Drag to move the tail"
+                :to "Drag to move the head"
+                "Drag to change the bend")]])
    (when (= :box (get-in state [:gesture :mode]))
      (let [[x1 y1] (get-in state [:gesture :start]) [x2 y2] (get-in state [:gesture :last])]
        [:rect {:x (min x1 x2) :y (min y1 y2) :width (abs (- x2 x1)) :height (abs (- y2 y1))

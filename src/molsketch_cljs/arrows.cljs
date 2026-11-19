@@ -211,10 +211,14 @@
       (let [head (head-shape object) tail (tail-shape object)
             style (fit-heads style (curves/length (path object)) head tail)
             rounded? (neg? (:angle arc))
+            head-span (/ 0.9 (max 1 (count (remove #{:none} [head tail]))))
             end (fn [tip theta travel angle shape]
                   (if (= shape :none) {:angle theta :point tip}
                     (let [backward (fn [t] (v/normalize (tangent t) (- (js/Math.sign travel))))
                           inset (arc-inset position theta travel tip (backward theta) (:head-center style) rounded?)
+                          ;; A tight native arc uses a shorter head when the requested inset cannot fit.
+                          inset (if (<= inset head-span) inset
+                                  (min head-span (/ (v/degree-to-radian 61) (abs travel))))
                           trim (- theta (* travel inset)) rear (position trim)
                           scale (/ (v/distance tip rear) (max 1e-10 (:head-center style)))
                           dimensions (reduce #(update %1 %2 * scale) style [:head-length :head-center :head-width])]

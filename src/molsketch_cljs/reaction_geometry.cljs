@@ -178,9 +178,12 @@
 (defn follow-participants [before document selection]
   (:document (reflow-participants before document selection)))
 
-(defn set-arrow-handle [document id handle point follow?]
+(defn update-arrow [document id updated follow?]
   (let [arrow (get-in document [:objects id])
-        updated (arrows/set-handle arrow handle point)
         selection #{[:objects id]}
         rows (when (and follow? (not= arrow updated)) (condition-rows document #{id} #{}))]
     (follow-participants document (move-arrow document document id updated rows) selection)))
+
+(defn set-arrow-handle [document id handle point follow?]
+  (let [arrow (get-in document [:objects id])]
+    (update-arrow document id (arrows/set-handle arrow handle point) follow?)))
