@@ -30,7 +30,7 @@
 
 (defn document [state]
   (or (get-in state [:atom-edit :preview]) (get-in state [:arrow-edit :preview]) (get-in state [:bond-edit :preview])
-      (get-in state [:text-edit :preview])
+      (get-in state [:style-edit :preview]) (get-in state [:text-edit :preview])
       (get-in state [:gesture :preview]) (get-in state [:nudge :preview]) (get-in state [:history :present])))
 
 (defn commit [state document]
@@ -38,7 +38,7 @@
                     (-> document m/retain-brackets m/synchronize-groups m/reconcile-schemes))
         items (m/all-items document)]
     (-> state (update :history h/commit document)
-        (dissoc :gesture :nudge :atom-edit :bond-edit :arrow-edit :stereo-edit :text-edit :reaction-edit :import-request :bridge)
+        (dissoc :gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :reaction-edit :import-request :bridge)
         (update :selection #(m/expand-selection document (set/intersection % items)))
         (update :hover #(when (items %) %)))))
 
@@ -49,14 +49,14 @@
     (catch :default error (assoc state :message (.-message error)))))
 
 (defn cancel [state]
-  (cond-> (dissoc state :gesture :nudge :atom-edit :bond-edit :arrow-edit :stereo-edit :text-edit :template-preview :import-request :bridge)
+  (cond-> (dissoc state :gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :template-preview :import-request :bridge)
     (:import-request state) (assoc :message "Import cancelled")
     (:nudge state) (assoc :message "Move cancelled")
     (#{:duplicate :chain :ring :template} (get-in state [:gesture :mode])) (assoc :selection (get-in state [:gesture :before-selection]))))
 
 (defn nudge-ready? [state]
   (and (seq (:selection state)) (#{:select :lasso} (:tool state))
-       (not-any? state [:gesture :atom-edit :bond-edit :arrow-edit :stereo-edit :reaction-edit :template-panel
+       (not-any? state [:gesture :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :reaction-edit :template-panel
                         :condense-edit :text-edit :structure-input :import-request])))
 
 (defn finish-nudge [state]
@@ -861,14 +861,20 @@
   [[:line-width "Line width (pt)"] [:bold-width "Bold width (pt)"]
    [:margin "Label margin (pt)"] [:spacing "Stroke spacing (pt or %)"]])
 
-(defn bond-dimension-fields [style]
-  (assoc (into {} (map (fn [[key _]] [key (str (get style key))]) bond-dimensions))
+(def drawing-dimensions
+  (into [[:bond-length "New bond length (pt)"] [:hash-spacing "Hash spacing (pt)"]] bond-dimensions))
+
+(def drawing-dimension-defaults
+  (select-keys m/reference-style (conj (mapv first drawing-dimensions) :bond-spacing)))
+
+(defn dimension-fields [dimensions style]
+  (assoc (into {} (map (fn [[key _]] [key (str (get style key))]) dimensions))
          :spacing (cond
                     (:bond-spacing-abs style) (str (:bond-spacing-abs style) " pt")
                     (m/relative-spacing? (:bond-spacing style)) (str (* 100 (:bond-spacing style)) "%")
                     :else "")))
 
-(defn read-bond-dimension [key input]
+(defn read-dimension [key input]
   (let [[_ number unit] (re-matches #"([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*(pt|%)?"
                                      (str/trim (str/lower-case input)))
         value (when number (js/Number number))
@@ -881,25 +887,50 @@
                      (<= (if (= key :margin) 0 (/ 1 65536)) size (/ 2147483647 65536))))
       (throw (ex-info (if relative?
                         "Enter a stroke spacing between 0.1% and 3276.7%."
-                        (str "Enter a valid value for " (str/lower-case (get (into {} bond-dimensions) key)) "."))
+                        (str "Enter a valid value for " (str/lower-case (get (into {} drawing-dimensions) key)) "."))
                       {:field key})))
     [field size]))
 
-(defn patch-bond-dimensions [style initial draft]
+(defn patch-dimensions [style initial draft]
   (reduce-kv (fn [style key input]
                (if (= input (initial key)) style
                  (let [style (if (= key :spacing) (dissoc style :bond-spacing :bond-spacing-abs)
                                (dissoc style key))]
                    (if (str/blank? input) style
-                     (let [[field size] (read-bond-dimension key input)] (assoc style field size))))))
+                     (let [[field size] (read-dimension key input)] (assoc style field size))))))
              style draft))
+
+(defn begin-style-edit [state]
+  (let [state (cancel state)
+        base (document state)
+        fields (dimension-fields drawing-dimensions (:style base))]
+    (assoc state :style-edit {:base base :initial fields :fields fields} :hover nil)))
+
+(defn preview-style-dimension [state field value]
+  (let [{:keys [base initial fields] :as edit} (:style-edit state)
+        fields (assoc fields field value)
+        edit (-> edit (assoc :fields fields) (dissoc :preview :error :error-field))]
+    (try
+      (let [dimensions (patch-dimensions (:style base) initial fields)
+            style (merge drawing-dimension-defaults dimensions)]
+        (assoc state :style-edit (assoc edit :preview (assoc base :style style))))
+      (catch :default error
+        (assoc state :style-edit (assoc edit :error (.-message error) :error-field (:field (ex-data error))))))))
+
+(defn apply-style-edit [state]
+  (let [{:keys [base preview error]} (:style-edit state)]
+    (cond
+      (not= base (get-in state [:history :present])) (assoc (cancel state) :message "The drawing changed. Open Drawing style again.")
+      error state
+      (nil? preview) (cancel state)
+      :else (assoc (commit state preview) :message "Drawing style updated"))))
 
 (defn begin-bond-edit [state id]
   (let [state (cancel state)
         base (document state)
         bond (get-in base [:bonds id])
         fields (merge {:order 1 :display :solid :display2 nil :double-side nil
-                       :dimensions (bond-dimension-fields (:style bond))}
+                       :dimensions (dimension-fields bond-dimensions (:style bond))}
                       (select-keys bond [:order :display :display2 :double-side]))]
     (assoc state :bond-edit {:id id :base base :initial fields :fields fields})))
 
@@ -912,7 +943,7 @@
         edit {:id id :base base :initial initial :fields fields}]
     (try
       (let [before (get-in base [:bonds id :style])
-            style (patch-bond-dimensions before (:dimensions initial) (:dimensions fields))
+            style (patch-dimensions before (:dimensions initial) (:dimensions fields))
             properties (cond-> properties (not= before style) (assoc :style style))]
         (assoc state :bond-edit (assoc edit :preview (m/edit-bond base id properties))))
       (catch :default error

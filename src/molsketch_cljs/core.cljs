@@ -301,7 +301,7 @@
 (defn key-down! [event]
   (update-gesture-modifiers! event)
   (when-not (or (editing-text? event) (:template-panel @app-state) (:condense-edit @app-state)
-                (:bond-edit @app-state) (:arrow-edit @app-state) (:stereo-edit @app-state) (:text-edit @app-state))
+                (:bond-edit @app-state) (:style-edit @app-state) (:arrow-edit @app-state) (:stereo-edit @app-state) (:text-edit @app-state))
     (let [key (.-key event) lower (str/lower-case key) command (or (.-metaKey event) (.-ctrlKey event))
           direction (nudge-directions key)
           nudge? (and direction (not command) (not (.-altKey event)) (canvas-key? event)
@@ -338,8 +338,8 @@
             (do (swap! app-state #(-> % (editor/commit (m/delete-selection (current) (m/expand-selection (current) selection)))
                                      (assoc :selection #{} :hover nil))) true)
             command false
-            (and (= lower "m") (.-shiftKey event) (editor/import-placement? state))
-            (do (swap! app-state editor/toggle-import-style) true)
+            (and (= lower "m") (.-shiftKey event))
+            (do (swap! app-state (if (editor/import-placement? state) editor/toggle-import-style editor/begin-style-edit)) true)
             (and (= key "Enter") (= :bridge (:tool state)))
             (do (swap! app-state editor/place-bridge) true)
             (and (= key "Enter") (= :template (:tool state)))
@@ -628,21 +628,47 @@
   (if apply? (swap! app-state editor/apply-bond-edit) (swap! app-state dissoc :bond-edit))
   (when-not (:bond-edit @app-state) (some-> @svg-element .focus)))
 
-(defn bond-dimension-controls [base dimensions error-field]
-  (let [defaults (editor/bond-dimension-fields (drawing/style base {}))]
+(defn dimension-inputs [dimensions fields {:keys [defaults error-field help-id focus change!]}]
+  [:div.atom-properties
+   (for [[field label] dimensions]
+     ^{:key field}
+     [:label [:span label]
+      [:input {:type "text" :auto-complete "off" :spell-check false
+               :auto-focus (= field focus)
+               :input-mode (when-not (= field :spacing) "decimal")
+               :value (fields field) :placeholder (defaults field)
+               :aria-describedby help-id :aria-invalid (= field error-field)
+               :on-change #(change! field (.-value (.-target %)))}]])])
+
+(defn bond-dimension-controls [base fields error-field]
+  (let [defaults (editor/dimension-fields editor/bond-dimensions (drawing/style base {}))]
     [:details.bond-dimensions
      [:summary "Dimensions"]
      [:p#bond-dimensions-help "Blank fields inherit their values."]
-     [:div.atom-properties
-      (for [[field label] editor/bond-dimensions]
-        ^{:key field}
-        [:label [:span label]
-         [:input {:type "text" :auto-complete "off" :spell-check false
-                  :input-mode (when-not (= field :spacing) "decimal")
-                  :value (get dimensions field)
-                  :placeholder (if (= field :margin) "Inherited" (defaults field))
-                  :aria-describedby "bond-dimensions-help" :aria-invalid (= field error-field)
-                  :on-change #(swap! app-state editor/preview-bond-dimension field (.-value (.-target %)))}]])]]))
+     [dimension-inputs editor/bond-dimensions fields
+      {:defaults (assoc defaults :margin "Inherited") :error-field error-field :help-id "bond-dimensions-help"
+       :change! #(swap! app-state editor/preview-bond-dimension %1 %2)}]]))
+
+(defn finish-style! [apply?]
+  (if apply? (swap! app-state editor/apply-style-edit) (swap! app-state dissoc :style-edit))
+  (when-not (:style-edit @app-state) (some-> @svg-element .focus)))
+
+(defn drawing-style-editor [{:keys [fields error error-field]}]
+  [:form.atom-editor.drawing-style-editor
+   {:role "dialog" :aria-label "Drawing style"
+    :on-submit #(do (.preventDefault %) (finish-style! true))
+    :on-key-down #(when (= "Escape" (.-key %))
+                    (.preventDefault %) (.stopPropagation %) (finish-style! false))}
+   [:div.atom-editor-heading [:strong "Drawing style"] [:span "Enter to apply · Esc to cancel"]]
+   [dimension-inputs editor/drawing-dimensions fields
+    {:defaults (editor/dimension-fields editor/drawing-dimensions m/reference-style)
+     :error-field error-field :help-id "drawing-dimensions-help" :focus :bond-length
+     :change! #(swap! app-state editor/preview-style-dimension %1 %2)}]
+   [:p#drawing-dimensions-help "Clear a field to restore its reference value."]
+   (when error [:p.atom-error {:role "alert"} error])
+   [:div.atom-actions
+    [:button {:type "button" :on-click #(finish-style! false)} "Cancel"]
+    [:button {:type "submit" :disabled (boolean error)} "Apply"]]])
 
 (defn bond-editor [{:keys [id base fields error error-field]}]
   (let [{:keys [order display display2 double-side dimensions]} fields
@@ -770,7 +796,7 @@
         {:keys [x y zoom]} (:view state) [width height] (:size state)]
     [:main {:on-pointer-down-capture #(when (:nudge @app-state) (swap! app-state editor/finish-nudge))}
      [:header [:div.brand "molsketch" [:span "a chemical drawing workspace"]]
-      [:nav {:aria-label "Drawing files"}
+      [:nav {:aria-label "Drawing files" :inert (when (:style-edit state) "")}
        [:button {:on-click new-drawing!} "New"]
        [:label.button "Open" [:input {:type "file" :accept ".cdx,.cdxml,.molsketch,.edn,.svg,.mol,.sdf,.smi,.smiles" :style {:display "none"}
                                       :on-change #(let [input (.-target %)]
@@ -789,7 +815,7 @@
        [:button {:on-click #(template-panel/open! app-state) :title "Drawing templates (Shift-T)"} "Templates…"]]]
      (if-let [draft (:reaction-edit state)]
        [reaction-panel/panel draft (fn [f & args] (apply swap! app-state update :reaction-edit f args)) finish-reaction! fit!]
-       [:div.toolbar {:role "toolbar" :aria-label "Drawing tools"}
+       [:div.toolbar {:role "toolbar" :aria-label "Drawing tools" :inert (when (:style-edit state) "")}
       [tool-button :select "Select" "V"] [tool-button :lasso "Lasso" "U"] [tool-button :bond "Bond" "B"]
       [tool-button :chain "Chain" "J"]
       [tool-button :ring "Ring" "6"] [tool-button :bridge "Bridge" "Shift-B"] [tool-button :arrow "Arrow" "A"]
@@ -844,6 +870,8 @@
       [:button {:on-click #(swap! app-state editor/undo) :disabled (empty? (get-in state [:history :past]))} "Undo"]
       [:button {:on-click #(swap! app-state editor/redo) :disabled (empty? (get-in state [:history :future]))} "Redo"]
       [:button {:on-click fit!} "Fit"]
+      [:button {:on-click #(swap! app-state editor/begin-style-edit)
+                :disabled (boolean (:style-edit state)) :title "Drawing style (Shift-M)"} "Drawing style…"]
       [colour-picker (:selection state)]
       [:button {:on-click clean! :title "Clean up geometry (L)"} "Clean"]
       [:select {:aria-label "Aromatic depiction" :value ""
@@ -869,7 +897,7 @@
                     :class (cond (= :transform (get-in state [:gesture :mode])) "transforming"
                                  (:reaction-edit state) "reaction-pick"
                                  (= :lasso (:tool state)) "lasso")
-                    :style (when (or (:atom-edit state) (:bond-edit state) (:arrow-edit state) (:text-edit state))
+                    :style (when (or (:atom-edit state) (:bond-edit state) (:style-edit state) (:arrow-edit state) (:text-edit state))
                              {:pointer-events "none"})
                     :tab-index 0 :viewBox (str x " " y " " (/ width zoom) " " (/ height zoom))
                     :on-context-menu #(.preventDefault %)
@@ -922,6 +950,7 @@
             :else [overlay document (cond-> state (:target preview) (assoc :hover (:target preview)))])])]
       (when (:atom-edit state) [atom-editor])
       (when-let [edit (:bond-edit state)] [bond-editor edit])
+      (when-let [edit (:style-edit state)] [drawing-style-editor edit])
       (when-let [edit (:arrow-edit state)] [arrow-editor edit])
       (when (:agent-edit state) [agent-panel/panel app-state])
       (when-let [edit (:text-edit state)] [caption-editor edit])

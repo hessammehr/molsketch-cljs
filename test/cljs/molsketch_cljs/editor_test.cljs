@@ -10,6 +10,39 @@
             [molsketch-cljs.util :as v]
             [molsketch-cljs.model-test :refer [ethanol]]))
 
+(deftest drawing-dimensions-preview-and-commit-with-local-overrides
+  (let [base (-> ethanol
+                 (assoc-in [:style :bond-spacing-abs] 5.5)
+                 (assoc-in [:bonds 5 :style] {:bond-spacing-abs 2.25 :line-width 0.75}))
+        selection #{[:bonds 4]}
+        state (assoc (e/create base) :selection selection)
+        draft (-> state e/begin-style-edit
+                  (e/preview-style-dimension :bond-length "20 pt")
+                  (e/preview-style-dimension :line-width "1.25")
+                  (e/preview-style-dimension :spacing "12.5 %"))
+        invalid (e/preview-style-dimension draft :spacing "12px")
+        preview (e/document draft)
+        applied (e/apply-style-edit draft)
+        reset (-> applied e/begin-style-edit (e/preview-style-dimension :line-width "") e/apply-style-edit e/document)
+        reopened (cdxml/read (cdxml/write (e/document applied)))]
+    (is (= base (get-in draft [:history :present]) (e/document (e/cancel draft))))
+    (is (= base (e/document invalid)))
+    (is (= :spacing (get-in invalid [:style-edit :error-field])))
+    (is (= invalid (e/apply-style-edit invalid)))
+    (is (= (:nodes base) (:nodes preview)))
+    (is (= (:bonds base) (:bonds preview)))
+    (is (= (select-keys (:style preview) [:bond-length :line-width :bond-spacing :bond-spacing-abs])
+           {:bond-length 20 :line-width 1.25 :bond-spacing 0.125}))
+    (is (= 1.25 (:line-width (drawing/style preview (get-in preview [:bonds 4])))))
+    (is (= 0.75 (:line-width (drawing/style preview (get-in preview [:bonds 5])))))
+    (is (= 2.25 (drawing/bond-separation preview (get-in preview [:bonds 5]))))
+    (is (= selection (:selection applied)))
+    (is (= [base] (get-in applied [:history :past])))
+    (is (= base (e/document (e/undo applied))))
+    (is (= preview (e/document (e/redo (e/undo applied)))))
+    (is (= (:style preview) (:style reopened)))
+    (is (= (:line-width m/reference-style) (get-in reset [:style :line-width])))))
+
 (deftest drag-is-one-transaction
   (let [state (-> (e/create ethanol)
                   (e/pointer-down [0 0] {})

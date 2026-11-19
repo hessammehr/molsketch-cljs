@@ -19,6 +19,18 @@
 (defn plan [document selection commands]
   {:version 1 :base (agent/revision document selection) :commands commands})
 
+(deftest document-style-can-switch-from-point-to-percentage-spacing
+  (let [base (assoc-in ethanol [:style :bond-spacing-abs] 5.5)
+        style-with (fn [properties]
+                     (get-in (agent/execute {:document base :selection #{}}
+                                           {:op "style" :scope "document" :properties properties}) [:document :style]))]
+    (is (= (assoc (:style base) :line-width 1.25) (style-with {:line-width 1.25})))
+    (is (= (assoc (dissoc (:style base) :bond-spacing-abs) :bond-spacing 0.13)
+           (style-with {:bond-spacing 0.13})))
+    (is (= (dissoc (:style base) :bond-spacing-abs) (style-with {:bond-spacing-abs nil})))
+    (is (= (assoc (:style base) :bond-spacing 0.13 :bond-spacing-abs 3)
+           (style-with {:bond-spacing 0.13 :bond-spacing-abs 3})))))
+
 (def ammonium
   [{:op "add-atom" :id "nitrogen" :pos [60 60] :properties {:label "15NH3+"}}
    {:op "add-atom" :id "carbon" :pos [86 75]}

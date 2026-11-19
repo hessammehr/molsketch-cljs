@@ -404,7 +404,12 @@
                       (when (contains? command :to) (items context [(:to command)])))
       "distribute" (update context :document arrange/distribute (targets context command) (choice (:axis command) #{:x :y} "distribution axis"))
       "style" (let [properties (style properties)]
-                (if (= "document" (:scope command)) (update-in context [:document :style] merge properties)
+                (if (= "document" (:scope command))
+                  (update-in context [:document :style]
+                             (fn [style]
+                               (cond-> (m/inherit-style style properties)
+                                 (and (contains? properties :bond-spacing-abs) (nil? (:bond-spacing-abs properties)))
+                                 (dissoc :bond-spacing-abs))))
                   (do (require! (or (nil? (:scope command)) (= "selection" (:scope command))) "Style scope must be document or selection")
                       (update context :document m/style-items (targets context command) properties))))
       "delete" (let [document (m/delete-selection document (targets context command))]
@@ -443,7 +448,7 @@
       (.then #(update % :document m/retain-warnings))))
 
 (defn apply-result [state base result]
-  (require! (not-any? state [:gesture :atom-edit :bond-edit :arrow-edit :stereo-edit :text-edit]) "Finish or cancel the current edit before applying commands")
+  (require! (not-any? state [:gesture :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit]) "Finish or cancel the current edit before applying commands")
   (require! (= base (revision (editor/document state) (:selection state)))
             "The drawing or selection changed after preview. Read a fresh snapshot and revise the plan.")
   (-> state (editor/commit (:document result)) (assoc :selection (:selection result) :hover nil)))

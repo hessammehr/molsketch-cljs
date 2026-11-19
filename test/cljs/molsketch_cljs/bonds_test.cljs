@@ -230,6 +230,23 @@
     (is (= 2 (get-in document [:bonds 125 :order])))
     (is (some #(.includes % "order 1.5") (cdxml/export-warnings document)))))
 
+(deftest native-point-spacing-contours-document-the-transfer-discrepancy
+  (let [input (cdxml/read (fs/readFileSync "test/fixtures/transfer/bond-style-edits-input.cdxml" "utf8"))
+        native (native-bond-strokes "test/fixtures/native/absolute-spacing.svg")
+        offsets (fn [strokes]
+                  (map (fn [[a b]] (abs (- a b)))
+                       (partition 2 1 (sort (map #(second (apply midpoint (:ends %))) strokes)))))]
+    (doseq [[id authored width gaps] [[101 2.25 0.75 [1.875]] [103 5.5 1.25 [3.125]]
+                                      [124 5.5 1.25 [7.2 7.2]] [125 5.5 1.25 [3.125]]]
+            :let [strokes (rendered-strokes input id)
+                  matches (map #(closest-stroke native (:ends %)) strokes)
+                  measured (offsets matches)]]
+      (is (= (count gaps) (count measured)))
+      (is (= (count strokes) (count (distinct matches))))
+      (is (every? #(< (abs (- width (:width %))) 0.001) matches))
+      (is (every? #(< (abs (- authored %)) 0.005) (offsets strokes)))
+      (is (every? #(< % 0.005) (map #(abs (- %1 %2)) gaps measured))))))
+
 (deftest private-reference-offset-bonds
   (when-let [source (.-MOLSKETCH_REFERENCE_CDXML js/process.env)]
     (when-let [svg (.-MOLSKETCH_REFERENCE_SVG js/process.env)]
