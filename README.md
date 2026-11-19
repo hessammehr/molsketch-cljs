@@ -58,6 +58,7 @@ Use **Tools → Ring fill**, pick a pastel, and click a ring interior. Fused rin
 - **+ / −** adjusts selected or hovered atom charges; **.** cycles radical types. Imported label styling is retained when editing these properties.
 - Hover a bond and press **1–3** for its order, **W** for a wedge, or **H** for a hashed wedge. Add **Shift** to start the wedge at the other end.
 - Hover a bond and press **Enter**, or double-click it with Select, for a live preview of bond order, stroke, and double-bond placement. The numbered ends show where each wedge starts and the direction used for left and right. **Enter** applies the edit and **Escape** cancels.
+- Point at a double bond or select it and press **L**, **R**, or **C** to place its second stroke on the left or right of the bond direction, or centre both strokes.
 - Increasing bond order uses up explicit hydrogens on the bonded atoms. A carbon that becomes planar loses its tetrahedral stereo marks, while wedges assigned to neighbouring centres stay in place.
 - Open **Dimensions** in the bond inspector to set local line width, bold width, label margin, and stroke spacing. Enter spacing as points or as a percentage of the bond length, such as `2.5 pt` or `18%`. Clear a field to inherit its value.
 - The bond inspector supports hollow wedges in either direction and crossed double bonds for unknown E/Z geometry. MOL and SDF retain the configuration of a hollow wedge as a solid wedge.

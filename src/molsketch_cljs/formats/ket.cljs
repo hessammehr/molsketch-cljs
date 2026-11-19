@@ -58,7 +58,7 @@
                 (assoc-in document [:bonds (m/next-id document)] (molfile/bond a b type stereo))))
             document bonds)))
 
-(def text-faces {"BOLD" 1 "ITALIC" 2 "UNDERLINE" 4 "SUPERSCRIPT" 32 "SUBSCRIPT" 64})
+(def text-faces {"BOLD" 1 "ITALIC" 2 "UNDERLINE" 4 "SUPERSCRIPT" 64 "SUBSCRIPT" 32})
 
 (defn text-appearance [scale style]
   (if-let [face (text-faces style)]

@@ -285,6 +285,24 @@
       (is (< (v/distance-line-section p q c) 1e-8))
       (is (< (v/distance-line-section r s b) 1e-8)))))
 
+(deftest labelled-acyclic-double-keeps-its-single-unlabelled-junction-connected
+  (let [document (-> (assoc m/blank :nodes {1 {:pos [-7 -12]} 2 {:pos [0 0]}
+                                           3 {:pos [14 0] :elem :N} 4 {:pos [21 12]}})
+                     (m/connect 1 2) (m/connect 2 3 {:order 2}) (m/connect 3 4))
+        bond-id 6
+        side #(drawing/double-side % (get-in % [:bonds bond-id]))
+        without-label (assoc-in document [:nodes 3 :elem] :C)]
+    (is (= 0 (side without-label)))
+    (is (= -1 (side document)))
+    (is (= 1 (side (m/edit-bond document bond-id {:double-side 1}))))
+    (let [[[start] [inset]] (rendered-lines document bond-id)]
+      (is (= [0 0] start))
+      (is (pos? (first inset)))
+      (is (neg? (second inset))))
+    (let [[upper lower] (rendered-lines (m/edit-bond document bond-id {:double-side 0}) bond-id)]
+      (is (< (second (second upper)) 0 (second (second lower))))
+      (is (< (abs (+ (second (second upper)) (second (second lower)))) 1e-8)))))
+
 (deftest private-reference-centred-carbonyls
   (when-let [source (.-MOLSKETCH_REFERENCE_CDXML js/process.env)]
     (when-let [svg (.-MOLSKETCH_REFERENCE_SVG js/process.env)]

@@ -1,0 +1,16 @@
+<CDXML BondLength="14.3984375" LabelFont="3" LabelSize="10">
+  <page id="1">
+    <fragment id="2">
+      <n id="3" p="26 45" />
+      <n id="4" p="38.47 37.8" />
+      <n id="5" p="50.94 45" Element="7" />
+      <n id="6" p="63.41 37.8" />
+      <b id="7" B="3" E="4" />
+      <b id="8" B="4" E="5" Order="2" />
+      <b id="9" B="5" E="6" />
+    </fragment>
+    <t id="10" p="44.7 62" Justification="Center">
+      <s font="3" size="9" face="0">− H</s><s font="3" size="9" face="32">2</s><s font="3" size="9" face="0">O</s>
+    </t>
+  </page>
+</CDXML>

@@ -239,11 +239,17 @@
                                  (when (> (abs side) 1e-8) (compare side 0))))
                              (disj (m/neighbours document end) opposite)))
         begin (branch-sides a b)
-        end (branch-sides b a)]
-    ;; Use the axial stroke along the chain and put its shorter partner on
-    ;; the more populated side when both ends have off-axis neighbours.
-    (when (and (seq begin) (seq end))
-      (compare (reduce + (concat begin end)) 0))))
+        end (branch-sides b a)
+        start-label? (seq (atom-runs document a))
+        end-label? (seq (atom-runs document b))
+        side (compare (reduce + (concat begin end)) 0)]
+    (cond
+      ;; At a single unlabelled junction, keep the main stroke connected
+      ;; and inset the other stroke on the inside of the angle.
+      (and end-label? (not start-label?) (= 2 (count (m/neighbours document a)))) (first begin)
+      (and start-label? (not end-label?) (= 2 (count (m/neighbours document b)))) (first end)
+      ;; An offset stroke in an unlabelled chain needs support at both ends.
+      (and (not start-label?) (not end-label?) (some #{side} begin) (some #{side} end)) side)))
 
 (defn double-side [document bond]
   (or (:double-side bond)

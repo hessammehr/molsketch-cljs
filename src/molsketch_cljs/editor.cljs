@@ -1189,6 +1189,12 @@
   (let [ids (keep (fn [[kind id]] (when (= :bonds kind) id)) (active-selection state))]
     (when (= 1 (count ids)) (first ids))))
 
+(defn positionable-double-bond [state]
+  (when-let [id (selected-bond state)]
+    (let [bond (get-in (document state) [:bonds id])]
+      (when (and (= 2 (:order bond)) (not (m/crossed-double? bond)))
+        id))))
+
 (defn multiple-bond-displays [order]
   (cond-> #{:solid :dash :bold} (= 2 order) (conj :wavy)))
 

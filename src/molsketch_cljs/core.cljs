@@ -359,6 +359,8 @@
           _ (when (and (:nudge @app-state) (not (or nudge? (modifier-keys key) (= key "Escape"))))
               (swap! app-state editor/finish-nudge))
           state @app-state selection (editor/active-selection state)
+          double-side (when-not (or command (.-altKey event) (.-shiftKey event) (:gesture state))
+                        ({"l" -1 "r" 1 "c" 0} lower))
           handled?
           (cond
             (:reaction-edit state) (reaction-key session event state key lower command)
@@ -395,6 +397,8 @@
             (#{"Backspace" "Delete"} key)
             (do (when-not (.-repeat event) (swap! app-state editor/delete-items)) true)
             command false
+            (and (some? double-side) (editor/positionable-double-bond state))
+            (do (when-not (.-repeat event) (swap! app-state editor/set-bond {:double-side double-side})) true)
             (and (= lower "m") (.-shiftKey event))
             (do (swap! app-state (if (editor/import-placement? state) editor/toggle-import-style editor/begin-style-edit)) true)
             (and (= key "Enter") (= :bridge (:tool state)))
