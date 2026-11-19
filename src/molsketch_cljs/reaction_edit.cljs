@@ -2,6 +2,7 @@
   "Draft operations for editing a reaction scheme by picking existing artwork."
   (:require [molsketch-cljs.model :as m]
             [molsketch-cljs.reaction-layout :as layout]
+            [molsketch-cljs.reaction-suggestions :as suggestions]
             [molsketch-cljs.reactions :as reactions]))
 
 (defn current-step [{:keys [steps active]}] (get steps active))
@@ -20,7 +21,7 @@
               (m/expand-selection document selection))))
 
 (defn choose-role [draft role]
-  (-> draft (assoc :role role) (dissoc :map-start :error)))
+  (-> draft (assoc :role role) (dissoc :map-start :error :suggestion)))
 
 (defn choose-step [draft index]
   (if (get-in draft [:steps index])
@@ -28,6 +29,28 @@
     draft))
 
 (defn blank-step [arrow] (reactions/normalize-step {:arrows [arrow]}))
+
+(defn unassigned? [step]
+  (and (nil? (:id step)) (not-any? (comp seq step) (remove #{:arrows} reactions/roles))))
+
+(defn suggest-roles [{:keys [base steps scope active] :as draft}]
+  (let [unassigned (filter unassigned? steps)]
+    (if (empty? unassigned)
+      draft
+      (let [proposals (suggestions/propose base (or scope (m/all-items base)) steps)
+            accepted (mapv (fn [step proposal] (when (unassigned? step) proposal)) steps proposals)
+            n (count (filter some? accepted))
+            updated (mapv merge steps accepted)
+            complete? (= n (count unassigned))
+            order? (and complete? (= n (count steps)))
+            ordered (if order? (suggestions/sequence-order updated) updated)]
+        (-> draft
+            (assoc :steps ordered :active (if order? 0 active) :suggestion
+                   (cond
+                     (zero? n) "No clear assignments. Pick molecules or select a smaller part of the drawing."
+                     complete? "Review suggested roles. Enter applies the scheme."
+                     :else (str n " of " (count unassigned) " new steps filled. Pick roles for the remaining steps.")))
+            (dissoc :error :map-start))))))
 
 (defn add-step [{:keys [base steps] :as draft} arrow]
   (if-let [index (get (indexes-by-arrow steps) arrow)]
@@ -39,14 +62,19 @@
             (choose-step (count steps)))))))
 
 (defn start [document selection]
-  (let [arrows (selected-arrows document selection)
+  (let [selection (m/expand-selection document selection)
+        arrows (selected-arrows document selection)
         linked (some #(linked-step document %) arrows)
-        seed (when (and (= 1 (count arrows)) (nil? linked))
-               (try (reactions/normalize-step (reactions/selection-step document selection))
-                    (catch :default _ (blank-step (first arrows)))))
-        draft (merge {:base document :steps (if seed [seed] []) :active 0 :role :reactants} linked)
+        scope (when (and (seq arrows)
+                         (or (seq (m/selection-nodes document selection))
+                             (some (fn [[kind id]] (and (= kind :objects)
+                                                        (#{:text :plus} (get-in document [:objects id :kind])))) selection)))
+                selection)
+        draft (merge {:base document :scope scope :steps [] :active 0 :role :reactants} linked)
         draft (reduce add-step draft (remove (indexes-by-arrow (:steps draft)) arrows))]
-    (cond-> draft (empty? (:steps draft)) (choose-role :new-step))))
+    (cond-> draft
+      (empty? (:steps draft)) (choose-role :new-step)
+      (and scope (seq arrows)) suggest-roles)))
 
 (defn move-step [{:keys [steps active] :as draft} delta]
   (let [to (+ active delta)]
@@ -96,7 +124,7 @@
   (let [object (when (= kind :objects) (get-in base [:objects id]))
         atom (case kind :nodes id :bonds (first (m/ends (get-in base [:bonds id]))) nil)
         arrow? (= :arrow (:kind object))
-        draft (dissoc draft :error)]
+        draft (dissoc draft :error :suggestion)]
     (case role
       :new-step
       (if arrow? (add-step draft id) (assoc draft :error "Click an arrow to add a step"))

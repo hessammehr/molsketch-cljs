@@ -42,6 +42,8 @@ The CTfile abbreviation sheet uses an SDF with an N-Boc-L-alanine V2000 record a
 
 The linked-reaction sheet captures a two-step oxidation with a shared intermediate, linked captions and atom maps. The neutralisation sheet adds two plus signs, four participants and manual atom maps. Format tests check the scheme links, copy/removal behaviour, native group references after ungrouping, and all six schemes and nine steps in a local reference copy.
 
+The suggested sequence sheet links a methylation and bromination from their geometry, with the second arrow drawn first. It checks that the shared intermediate, methyl iodide co-reactant, separator, and captions reach the arrangement step with their roles intact. Focused tests cover vertical arrows, nearby competing participants, and existing atom maps.
+
 The cleanup sheet shows the same esterification before and after cleaning one atom in each participant. It checks the positions of both molecules, the retained linked arrows and conditions, and the identity of both stereocentres.
 
 The stereo and generic attachment control uses a reversed internal bond order to check that a condensed NHCH3 and its host agree about the hashed wedge. It also checks that OR keeps a generic R when expanded and round-tripped in CDX and CDXML.

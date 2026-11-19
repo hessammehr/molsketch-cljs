@@ -12,6 +12,7 @@
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.reaction-edit :as reaction-edit]
             [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.reaction-layout :as reaction-layout]
             [molsketch-cljs.repeat-units :as repeat-units]
@@ -222,7 +223,7 @@
    "translate" [:items :delta] "rotate" [:items :center :angle] "scale" [:items :center :factor]
    "transform" [:items :at :angle :factor]
    "group" [:id :items] "ungroup" [:items] "reaction" [:id :scheme :steps]
-   "layout-reaction" [:scheme]
+   "infer-reaction" [:id :items] "layout-reaction" [:scheme]
    "repeat-unit" [:items :shape :label :connectivity]
    "aromatic" [:mode :items] "template" [:name :at :atom :bond :anchor :edge :side :angle :atoms :bonds :attachment]
    "duplicate" [:items :offset] "reflect" [:items :axis] "align" [:items :mode :to] "distribute" [:items :axis]
@@ -392,6 +393,14 @@
                        scheme (when-let [key (:scheme command)] (reference context :schemes key))
                        [document scheme-id] (reactions/save-scheme document scheme steps)]
                    (-> context (assoc :document document) (bind-id id :schemes scheme-id)))
+      "infer-reaction" (let [draft (reaction-edit/start document (targets context command))
+                             _ (require! (and (seq (:steps draft)) (nil? (:scheme draft)))
+                                         "Select arrows that are not already linked")
+                             {:keys [steps]} (reaction-edit/suggest-roles draft)
+                             _ (require! (every? #(and (seq (:reactants %)) (seq (:products %))) steps)
+                                         "Unclear reaction roles. Select the participants or use explicit steps.")
+                             [document scheme-id] (reactions/save-scheme document nil steps)]
+                         (-> context (assoc :document document) (bind-id id :schemes scheme-id)))
       "layout-reaction" (let [id (reference context :schemes (:scheme command))]
                           (assoc context :document (reaction-layout/arrange-horizontal document (get-in document [:schemes id]))))
       "template" (let [{:keys [at atom bond anchor edge side angle]} command

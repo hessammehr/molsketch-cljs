@@ -17,16 +17,18 @@
 
 (defn pressed [value] {:aria-pressed value :class (when value "active")})
 
-(defn panel [{:keys [steps active role error map-start scheme layout? layout-error] :as draft} change! finish! fit!]
+(defn panel [{:keys [steps active role error map-start scheme layout? layout-error suggestion] :as draft} change! finish! fit!]
   (let [step (edit/current-step draft)
         prompt (cond
                  (or error layout-error) (or error layout-error)
+                 suggestion suggestion
                  (= role :new-step) "Click an arrow to add a step"
                  map-start "Click the corresponding product atom"
                  :else (nth (first (filter #(= role (first %)) role-controls)) 3 nil))]
     [:section.reaction-panel {:aria-label "Reaction scheme editor"}
      [:div.reaction-row
       [:select {:aria-label "Reaction step" :value (if step (str active) "") :disabled (empty? steps)
+                :title "Use Left and Right on the canvas to switch steps"
                 :on-change #(change! edit/choose-step (js/parseInt (.-value (.-target %))))}
        (when-not step [:option {:value ""} "No step"])
        (for [i (range (count steps))]
@@ -46,12 +48,14 @@
                                  "earlier" (change! edit/move-step -1)
                                  "later" (change! edit/move-step 1)
                                  "remove" (change! edit/remove-step)
+                                 "suggest" (change! edit/suggest-roles)
                                  "fit" (fit!)
                                  nil)}
           [:option {:value ""} "Step actions…"]
           [:option {:value "earlier" :disabled (zero? active)} "Move earlier"]
           [:option {:value "later" :disabled (= active (dec (count steps)))} "Move later"]
           [:option {:value "remove"} "Remove step"]
+          [:option {:value "suggest" :disabled (not-any? edit/unassigned? steps)} "Suggest roles (G)"]
           [:option {:value "fit"} "Fit drawing"]]])
       [:div.reaction-actions
        (when (seq steps)

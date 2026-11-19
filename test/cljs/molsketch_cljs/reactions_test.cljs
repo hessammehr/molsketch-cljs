@@ -9,10 +9,77 @@
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.reaction-edit :as edit]
             [molsketch-cljs.reaction-layout :as layout]
+            [molsketch-cljs.reaction-suggestions :as suggestions]
             [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.visual-fixtures :as fixtures]
             ["fs" :as fs]))
+
+(def suggestion-document
+  (assoc m/blank
+         :nodes {1 {:pos [21 90] :elem :O} 2 {:pos [64 90] :elem :N}
+                 3 {:pos [189 90] :elem :S} 4 {:pos [308 91] :elem :Cl}
+                 5 {:pos [36 130] :elem :P} 6 {:pos [128 123] :elem :Br}}
+         :objects {7 {:kind :arrow :from [215 90] :to [279 90] :arrow-type :equilibrium}
+                   8 {:kind :arrow :from [90 90] :to [157 90]}
+                   9 (m/plus-mark m/blank [43 90])
+                   10 {:kind :text :pos [124 66] :text "Heat" :text-anchor "middle"}
+                   11 {:kind :text :pos [244 64] :text "Filter" :text-anchor "middle"}
+                   12 {:kind :text :pos [246 169] :text "Workup note" :text-anchor "middle"}}))
+
+(deftest suggests-a-sequence-in-chemical-order-with-a-shared-intermediate
+  (let [document suggestion-document
+        initial (assoc (editor/create document) :selection (m/all-items document))
+        draft (editor/begin-reaction initial)
+        [first second] (get-in draft [:reaction-edit :steps])
+        applied (editor/finish-reaction draft true)
+        saved (editor/document applied)
+        binary (chemdraw/read (cdx/read (cdx/write (chemdraw/write saved))))]
+    (is (= [[8] [7]] (mapv :arrows [first second])))
+    (is (= [[1] [2]] (:reactants first)))
+    (is (= [[3]] (:products first) (:reactants second)))
+    (is (= [[4]] (:products second)))
+    (is (= [9] (:pluses first)))
+    (is (= [{:object 10}] (:above first)))
+    (is (= [{:atoms [6]}] (:below first)))
+    (is (= [{:object 11}] (:above second)))
+    (is (empty? (:below second)))
+    (is (= document (editor/document draft) (editor/document (editor/finish-reaction draft false))
+           (editor/document (editor/undo applied)) (dissoc saved :schemes)))
+    (is (= (:schemes saved) (:schemes binary) (:schemes (cdxml/read (cdxml/write saved)))))))
+
+(deftest uses-arrow-direction-and-selection-without-replacing-existing-roles
+  (let [document (m/transform-selection suggestion-document (m/all-items suggestion-document) (fn [[x y]] [(- y) x]))
+        arrow #{[:objects 8]}
+        scope (into arrow #{[:nodes 2] [:nodes 3]})
+        scoped (edit/start document scope)
+        global (edit/suggest-roles (edit/start document arrow))
+        picked (-> (edit/start document #{[:objects 10]}) (edit/pick [:objects 8]) edit/suggest-roles)
+        [linked _] (reactions/save-scheme document nil [(assoc (edit/current-step scoped) :reactants [[1]] :manual-map [[1 3]])])
+        reopened (edit/start linked (m/all-items linked))]
+    (is (= [[2]] (:reactants (edit/current-step scoped))))
+    (is (= [[1] [2]] (:reactants (edit/current-step global)) (:reactants (edit/current-step picked))))
+    (is (= [[3]] (:products (edit/current-step scoped)) (:products (edit/current-step global))))
+    (is (= [[1 3]] (get-in reopened [:steps 0 :manual-map])))
+    (is (= [[1]] (get-in reopened [:steps 0 :reactants])))
+    (is (= [[3]] (get-in reopened [:steps 1 :reactants])))))
+
+(deftest leaves-ambiguous-and-unrelated-artwork-unassigned
+  (let [ambiguous (-> suggestion-document
+                      (assoc-in [:nodes 13] {:pos [64 96] :elem :F})
+                      (assoc-in [:objects 14] {:kind :arrow :from [90 97] :to [157 97]}))
+        scope (m/all-items ambiguous)
+        many (edit/start ambiguous scope)
+        second-only (edit/start ambiguous (disj scope [:objects 8] [:objects 14]))
+        distant (update ambiguous :nodes dissoc 4)
+        unrelated (assoc-in distant [:nodes 15] {:pos [457 87] :elem :Cl})
+        offset-competitor (assoc-in suggestion-document [:nodes 13] {:pos [72 105] :elem :C})
+        manual (edit/pick (edit/start ambiguous #{[:objects 8]}) [:nodes 2])]
+    (is (every? #(empty? (:reactants %)) (filter #(not= [7] (:arrows %)) (:steps many))))
+    (is (= [[4]] (:products (edit/current-step second-only))))
+    (is (= [nil] (suggestions/propose unrelated (m/all-items unrelated) [{:arrows [7]}])))
+    (is (= [nil] (suggestions/propose offset-competitor (m/all-items offset-competitor) [{:arrows [8]}])))
+    (is (= manual (edit/suggest-roles manual)))))
 
 (def layout-document
   (assoc m/blank

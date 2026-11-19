@@ -1,0 +1,134 @@
+(ns molsketch-cljs.reaction-suggestions
+  "Read provisional reaction roles from arrow-relative drawing geometry."
+  (:require [clojure.set :as set]
+            [molsketch-cljs.arrange :as arrange]
+            [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.model :as m]
+            [molsketch-cljs.reactions :as reactions]
+            [molsketch-cljs.util :as v]))
+
+(defn shaft [{:keys [kind from to control arc beziers arrow-type line-type head no-go]}]
+  (when (and (= kind :arrow) from to (not (or control arc (seq beziers)))
+             (#{:normal :equilibrium} (or arrow-type :normal))
+             (not= :wavy line-type) (not= :none head)
+             (not= :cross no-go) (> (v/distance from to) 1e-8))
+    [from to]))
+
+(defn position [document items entry]
+  (let [[left top right bottom :as box] (arrange/bounds document items)]
+    (assoc entry :point (arrange/center box) :outline [[left top] [right top] [left bottom] [right bottom]])))
+
+(defn artwork [document scope]
+  (let [nodes (m/selection-nodes document scope)]
+    (concat
+     (for [component (m/components document) :when (some nodes component)
+           :let [atoms (vec (sort component))]]
+       (position document (into #{} (map #(vector :nodes %)) atoms) {:kind :molecule :atoms atoms}))
+     (for [[kind id :as item] (sort scope) :when (= kind :objects)
+           :let [{:keys [kind] :as object} (get-in document [:objects id])]
+           :when (or (= kind :text) (= kind :plus))]
+       (position document #{item} {:kind (if (reactions/plus-sign? object) :plus :caption) :object id})))))
+
+(defn coordinates [[from to]]
+  (let [[x y :as axis] (v/normalize (v/displacement from to) 1)
+        project (fn [basis point] (v/inner-product basis (v/displacement from point)))]
+    [(partial project axis) (partial project [(- y) x]) (v/distance from to)]))
+
+(defn projected [entry along across]
+  (let [edges (map along (:outline entry))]
+    (assoc entry :along (along (:point entry)) :across (across (:point entry))
+           :low (apply min edges) :high (apply max edges))))
+
+(defn side-entries [entries end direction unit]
+  (->> entries
+       (keep (fn [{:keys [kind along across low high] :as entry}]
+               (let [center (* direction (- along end))
+                     near (max 0 (* direction (- (if (pos? direction) low high) end)))
+                     far (* direction (- (if (pos? direction) high low) end))]
+                 (when (and (#{:molecule :plus :arrow} kind) (pos? center)
+                            (<= (abs across) (* 1.15 unit)))
+                   (assoc entry :center center :near near :far far
+                          :cost (+ near (* 1.5 (abs across))))))))
+       (sort-by (juxt :center :kind #(or (:atoms %) [(:object %)])))))
+
+(defn read-side [entries unit]
+  (let [[first-entry & more] entries
+        close? (fn [a b] (<= (- (:near b) (:far a)) (* 3 unit)))
+        competing? (fn [a entries]
+                     (some #(<= (- (:cost %) (:cost a)) (* 0.55 unit))
+                           (take-while #(= :molecule (:kind %)) entries)))]
+    (when (and (= :molecule (:kind first-entry)) (<= (:near first-entry) (* 6 unit))
+               (not (competing? first-entry more)))
+      (loop [molecules [first-entry] pluses [] [plus next & remaining] more]
+        (if (and (= :plus (:kind plus)) (= :molecule (:kind next))
+                 (close? (peek molecules) plus) (close? plus next)
+                 (not (competing? next remaining)))
+          (recur (conj molecules next) (conj pluses (:object plus)) remaining)
+          {:molecules molecules :pluses pluses})))))
+
+(defn read-arrow [step shafts entries unit]
+  (when-let [endpoints (some shafts (:arrows step))]
+    (let [[along across length] (coordinates endpoints)
+          barriers (for [[id [from to]] (sort-by key shafts)
+                         :when (and (not (some #{id} (:arrows step)))
+                                    (every? #(<= (abs (across %)) (* 1.3 unit)) [from to]))]
+                     {:kind :arrow :object id :point (v/scale (v/translate from to) 0.5) :outline [from to]})
+          entries (mapv #(projected % along across) (concat entries barriers))]
+      {:reactants (read-side (side-entries entries 0 -1 unit) unit)
+       :products (read-side (side-entries entries length 1 unit) unit)
+       :conditions (filter (fn [{:keys [kind along across]}]
+                             (and (#{:caption :molecule} kind) (< 0 along length)
+                                  (<= (* 0.45 unit) (abs across) (* 4.5 unit)))) entries)})))
+
+(defn closest [distance unit matches]
+  (let [[a b] (sort-by distance matches)]
+    (when (and a (or (nil? b) (> (- (distance b) (distance a)) (* 0.55 unit)))) a)))
+
+(defn participant-owners [readings unit]
+  (into {}
+        (for [[key claims] (group-by (juxt :role :atoms)
+                                      (for [[index reading] (map-indexed vector readings)
+                                            role m/reaction-molecule-roles
+                                            entry (get-in reading [role :molecules])]
+                                        (assoc entry :index index :role role)))]
+          [key (:index (closest :cost unit claims))])))
+
+(defn condition-owners [readings unit participants]
+  (->> (for [[index reading] (map-indexed vector readings)
+             {:keys [atoms object across] :as entry} (:conditions reading)
+             :when (not (participants atoms))]
+         (assoc entry :index index :role (if (neg? across) :above :below)
+                :value (if atoms {:atoms atoms} {:object object})))
+       (group-by :value) vals (keep (partial closest #(abs (:across %)) unit)) (group-by :index)))
+
+(defn propose [document scope steps]
+  (let [scope (m/expand-selection document scope)
+        unit (:bond-length (drawing/style document {}))
+        shafts (into {} (keep (fn [[id object]] (when-let [endpoints (shaft object)] [id endpoints]))) (:objects document))
+        entries (artwork document scope)
+        readings (mapv #(read-arrow % shafts entries unit) steps)
+        owners (participant-owners readings unit)
+        conditions (condition-owners readings unit (into #{} (map second) (keys owners)))]
+    (mapv (fn [index reading]
+            (let [sides (for [role m/reaction-molecule-roles
+                              :let [{:keys [molecules pluses]} (get reading role)
+                                    atoms (mapv :atoms molecules)]
+                              :when (and (seq atoms) (every? #(= index (owners [role %])) atoms))]
+                          [role (if (= role :reactants) (vec (reverse atoms)) atoms) pluses])]
+              (when (= 2 (count sides))
+                (reduce (fn [result {:keys [role value]}] (update result role conj value))
+                        (reduce (fn [result [role atoms pluses]]
+                                  (-> result (assoc role atoms) (update :pluses into pluses)))
+                                {:pluses [] :above [] :below []} sides)
+                        (sort-by (juxt :along #(or (:atoms %) [(:object %)])) (conditions index))))))
+          (range) readings)))
+
+(defn sequence-order [steps]
+  (let [needs (mapv #(set (:reactants %)) steps)
+        makes (mapv #(set (:products %)) steps)
+        dependencies (fn [index remaining]
+                       (some #(seq (set/intersection (needs index) (makes %))) (disj remaining index)))]
+    (loop [remaining (set (range (count steps))) ordered []]
+      (if-let [ready (first (remove #(dependencies % remaining) (sort remaining)))]
+        (recur (disj remaining ready) (conj ordered (steps ready)))
+        (if (empty? remaining) ordered steps)))))

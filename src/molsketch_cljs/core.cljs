@@ -287,7 +287,8 @@
 
 (defn reaction-key [{:keys [app-state] :as session} event state key lower command]
   (let [draft (:reaction-edit state)
-        button? (= "BUTTON" (.-tagName (.-target event)))
+        target (.-target event)
+        button? (= "BUTTON" (.-tagName target))
         role (reaction-panel/shortcuts key)]
     (cond
       (= key "Escape") (do (finish-reaction! session false) true)
@@ -296,7 +297,12 @@
       (and (= key "Enter") (not button?)) (do (finish-reaction! session true) true)
       (and (= key " ") (not button?)) (do (swap! app-state assoc :space true) true)
       (= lower "f") (do (fit! session) true)
+      (= lower "g") (do (when-not (.-repeat event)
+                         (swap! app-state update :reaction-edit reaction-edit/change reaction-edit/suggest-roles)) true)
       (= lower "l") (do (swap! app-state update :reaction-edit reaction-edit/change reaction-edit/toggle-layout) true)
+      (and (#{"ArrowLeft" "ArrowRight"} key) (canvas-key? session event))
+      (do (swap! app-state update :reaction-edit reaction-edit/choose-step
+                 (+ (:active draft) (if (= key "ArrowLeft") -1 1))) true)
       (and role (reaction-edit/current-step draft))
       (do (swap! app-state update :reaction-edit reaction-edit/choose-role role) true)
       :else false)))
