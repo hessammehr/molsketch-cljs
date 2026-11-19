@@ -174,6 +174,62 @@
     (is (= (:steps malformed) (:steps rejected)))
     (is (re-find #"Step 2 · .*conflicting atom pairs" (:error rejected)))))
 
+(deftest attaches-new-arrows-to-one-existing-scheme
+  (let [document (-> suggestion-document
+                     (assoc-in [:nodes 3 :elem] :N)
+                     (assoc-in [:nodes 4 :elem] :N))
+        first-step (-> (edit/suggest-roles (edit/start document #{[:objects 8]})) edit/current-step
+                       (reactions/manual-pair [2 3]))
+        [base id] (reactions/save-scheme document nil [first-step])
+        original (first (get-in base [:schemes id]))
+        focused (assoc (editor/create base) :hover [:objects 7])
+        review (editor/begin-reaction focused)
+        applied (editor/link-reaction focused)
+        final (editor/document applied)
+        [old new] (get-in final [:schemes id])
+        restored (cdxml/read (cdxml/write final))]
+    (is (= base (editor/document review) (editor/document (editor/undo applied))))
+    (is (= id (get-in review [:reaction-edit :scheme])))
+    (is (= [7] (:arrows (edit/current-step (:reaction-edit review)))))
+    (is (= original old))
+    (is (= (:products old) (:reactants new)))
+    (is (= [[3 4]] (:auto-map new)))
+    (is (= (:schemes final) (:schemes restored)))
+    (is (= [id] (keys (:schemes final))))))
+
+(deftest attaches-preceding-steps-without-reordering-authored-steps
+  (let [old [{:id 30 :arrows [12] :reactants [[3 2]] :products [[4]]}
+             {:id 31 :arrows [13] :reactants [[8]] :products [[9]]}
+             {:id 32 :arrows [14] :reactants [[4]] :products [[5]]}]
+        before {:arrows [11] :reactants [[1]] :products [[2 3]]}
+        after {:arrows [15] :reactants [[5]] :products [[6]]}
+        base {:schemes {29 old}}
+        result (edit/attach-inferred {:base base :steps [after before] :active 0})]
+    (is (= 29 (:scheme result)))
+    (is (= [before (old 0) (old 1) (old 2) after] (:steps result)))
+    (is (= after (edit/current-step result)))))
+
+(deftest requires-review-before-attaching-ambiguous-or-disconnected-steps
+  (let [document (assoc-in suggestion-document [:objects 14] {:kind :arrow :from [300 160] :to [370 180]})
+        [base a] (reactions/save-scheme document nil [{:arrows [8] :reactants [[2]] :products [[3]]}])
+        [base b] (reactions/save-scheme base nil [{:arrows [14] :reactants [[3]] :products [[5]]}])
+        review (editor/link-reaction (assoc (editor/create base) :hover [:objects 7]))
+        chosen (editor/link-reaction (assoc (editor/create base) :selection #{[:objects 7] [:objects 8]}))
+        independent (editor/document (editor/finish-reaction review true))
+        disconnected (edit/attach-inferred {:base (update base :schemes dissoc b)
+                                            :steps [{:arrows [7] :reactants [[3]] :products [[4]]}
+                                                    {:arrows [14] :reactants [[5]] :products [[6]]}]
+                                            :active 0})]
+    (is (= base (editor/document review)))
+    (is (= "Several schemes share a participant. Enter saves a separate scheme."
+           (get-in review [:reaction-edit :attachment-warning])))
+    (is (= 3 (count (:schemes independent))))
+    (is (= (:schemes base) (select-keys (:schemes independent) [a b])))
+    (is (= [[8] [7]] (mapv :arrows (get-in (editor/document chosen) [:schemes a]))))
+    (is (= (get-in base [:schemes b]) (get-in (editor/document chosen) [:schemes b])))
+    (is (nil? (:scheme disconnected)))
+    (is (some? (:attachment-warning disconnected)))))
+
 (def layout-document
   (assoc m/blank
          :nodes {1 {:pos [20 25] :elem :O} 2 {:pos [34 18]} 3 {:pos [66 33] :elem :N}

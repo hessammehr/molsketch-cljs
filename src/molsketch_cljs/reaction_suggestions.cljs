@@ -125,10 +125,17 @@
           (range) readings)))
 
 (defn sequence-order [steps]
-  (let [needs (mapv #(set (:reactants %)) steps)
-        makes (mapv #(set (:products %)) steps)
+  (let [needs (mapv #(reactions/molecule-sets % :reactants) steps)
+        makes (mapv #(reactions/molecule-sets % :products) steps)
+        existing (keep-indexed #(when (:id %2) %1) steps)
+        old (set existing)
+        previous (zipmap (rest existing) existing)
+        ;; Keep the order of authored steps even when it differs from chemical order.
         dependencies (fn [index remaining]
-                       (some #(seq (set/intersection (needs index) (makes %))) (disj remaining index)))]
+                       (or (remaining (previous index))
+                           (some #(and (not= index %) (not (and (old index) (old %)))
+                                       (seq (set/intersection (needs index) (makes %))))
+                                 remaining)))]
     (loop [remaining (set (range (count steps))) ordered []]
       (if-let [ready (first (remove #(dependencies % remaining) (sort remaining)))]
         (recur (disj remaining ready) (conj ordered (steps ready)))

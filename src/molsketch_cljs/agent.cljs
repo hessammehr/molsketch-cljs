@@ -399,10 +399,13 @@
       "infer-reaction" (let [draft (reaction-edit/start document (targets context command))
                              _ (require! (and (seq (:steps draft)) (nil? (:scheme draft)))
                                          "Select arrows that are not already linked")
-                             {:keys [steps]} (reaction-edit/suggest-roles draft)
-                             _ (require! (every? #(and (seq (:reactants %)) (seq (:products %))) steps)
+                             {:keys [steps scheme attachment-warning]}
+                             (-> draft reaction-edit/suggest-roles reaction-edit/attach-inferred)
+                             _ (require! (nil? attachment-warning)
+                                         "New steps touch an existing scheme ambiguously. Specify the intended scheme with explicit steps.")
+                             _ (require! (every? reaction-edit/mappable? steps)
                                          "Unclear reaction roles. Select the participants or use explicit steps.")
-                             [document scheme-id] (reactions/save-scheme document nil steps)]
+                             [document scheme-id] (reactions/save-scheme document scheme steps)]
                          (-> context (assoc :document document) (bind-id id :schemes scheme-id)))
       "layout-reaction" (let [id (reference context :schemes (:scheme command))]
                           (assoc context :document (reaction-layout/arrange-horizontal document (get-in document [:schemes id]))))

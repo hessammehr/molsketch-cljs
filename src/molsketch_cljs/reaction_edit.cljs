@@ -1,6 +1,7 @@
 (ns molsketch-cljs.reaction-edit
   "Draft operations for editing a reaction scheme by picking existing artwork."
-  (:require [molsketch-cljs.atom-mapping :as mapping]
+  (:require [clojure.set :as set]
+            [molsketch-cljs.atom-mapping :as mapping]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reaction-layout :as layout]
             [molsketch-cljs.reaction-suggestions :as suggestions]
@@ -22,7 +23,7 @@
               (m/expand-selection document selection))))
 
 (defn choose-role [draft role]
-  (-> draft (assoc :role role) (dissoc :map-start :error :suggestion)))
+  (-> draft (assoc :role role) (dissoc :map-start :error :suggestion :attachment-warning)))
 
 (defn choose-step [draft index]
   (if (get-in draft [:steps index])
@@ -115,6 +116,39 @@
 (defn mappable? [step]
   (and (seq (:reactants step)) (seq (:products step))))
 
+(defn- participants [step]
+  (into (reactions/molecule-sets step :reactants) (reactions/molecule-sets step :products)))
+
+(defn- connected-to? [molecules steps]
+  (loop [reached molecules pending (mapv participants steps)]
+    (let [{near true distant false} (group-by #(boolean (some reached %)) pending)]
+      (cond
+        (empty? distant) true
+        (empty? near) false
+        :else (recur (into reached cat near) distant)))))
+
+(defn attach-inferred [{:keys [base scheme steps] :as draft}]
+  (if (and (nil? scheme) (seq steps) (every? mappable? steps))
+    (let [combined (into #{} (mapcat participants) steps)
+          routes (for [[id existing] (:schemes base)
+                       :let [molecules (into #{} (mapcat participants) existing)]
+                       :when (some combined molecules)]
+                   [id existing molecules])
+          [id existing molecules] (first routes)]
+      (cond
+        (empty? routes) draft
+        (next routes)
+        (assoc draft :attachment-warning "Several schemes share a participant. Enter saves a separate scheme.")
+        (not (connected-to? molecules steps))
+        (assoc draft :attachment-warning "Some new steps are disconnected. Enter saves a separate scheme.")
+        :else
+        (let [chosen (:arrows (current-step draft))
+              ordered (suggestions/sequence-order (into existing steps))
+              index (get (indexes-by-arrow ordered) (first chosen) 0)]
+          (assoc draft :scheme id :steps ordered :active index
+                 :suggestion "New steps join the existing scheme. Enter applies the scheme."))))
+    draft))
+
 (defn map-steps [{:keys [base steps] :as draft} eligible?]
   (assoc draft :steps
          (mapv (fn [index step]
@@ -169,7 +203,7 @@
   (let [object (when (= kind :objects) (get-in base [:objects id]))
         atom (case kind :nodes id :bonds (first (m/ends (get-in base [:bonds id]))) nil)
         arrow? (= :arrow (:kind object))
-        draft (dissoc draft :error :suggestion)]
+        draft (dissoc draft :error :suggestion :attachment-warning)]
     (case role
       :new-step
       (if arrow? (add-step draft id) (assoc draft :error "Click an arrow to add a step"))

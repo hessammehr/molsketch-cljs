@@ -26,6 +26,9 @@
 (defn atom-roles [step]
   (mapv #(set (mapcat identity (get step %))) m/reaction-molecule-roles))
 
+(defn molecule-sets [step role]
+  (into #{} (map set) (get step role)))
+
 (defn valid-pair? [[left right] [a b]] (and (left a) (right b)))
 
 (defn step-error [document step]

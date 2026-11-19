@@ -117,8 +117,9 @@
         document (document state)
         selection (reaction-selection document (:selection state) (:hover state))
         draft (reaction-edit/start document selection)
-        nearby? (and (nil? (:scope draft)) (or infer? (not= selection (:selection state))))]
-    (assoc state :reaction-edit (if nearby? (reaction-edit/suggest-roles draft) draft)
+        nearby? (and (nil? (:scope draft)) (or infer? (not= selection (:selection state))))
+        proposed (if nearby? (reaction-edit/suggest-roles draft) draft)]
+    (assoc state :reaction-edit (reaction-edit/attach-inferred proposed)
            :tool :select :hover nil :message nil)))
 
 (defn begin-reaction [state] (open-reaction state false))
@@ -173,9 +174,10 @@
         (-> state (commit (reactions/link-selection base selection)) (assoc :message "Linked reaction step"))
         :else
         (let [review (open-reaction state true)
-              {:keys [steps] :as draft} (:reaction-edit review)]
+              {:keys [steps attachment-warning] :as draft} (:reaction-edit review)]
           (cond
             (every? :id steps) (assoc state :message "The selected arrows are already linked · R opens the scheme")
+            attachment-warning review
             (some reaction-edit/unassigned? steps)
             (assoc-in review [:reaction-edit :suggestion] "Review unresolved roles before applying the scheme.")
             :else
