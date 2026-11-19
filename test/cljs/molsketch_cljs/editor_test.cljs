@@ -495,6 +495,34 @@
     (is (= (:selection picked) (:selection finished)))
     (is (= (:history picked) (:history finished)))))
 
+(deftest asynchronous-imports-wait-for-edits-and-keep-submission-order
+  (let [first-token (js-obj)
+        second-token (js-obj)
+        position [180 60]
+        fragment (assoc-in ethanol [:nodes 3 :elem] :N)
+        base (assoc (e/create ethanol) :tool :bond)
+        queued (-> base
+                   (e/enqueue-import {:token first-token :pos position :cursor [180 60] :preview? true})
+                   (e/enqueue-import {:token second-token :pos [240 60] :cursor [240 60]})
+                   (e/receive-import second-token {:fragment fragment}))
+        drawing (-> queued (e/pointer-down [80 70] {}) (e/pointer-move [96 70] {}))
+        reading (e/receive-import drawing first-token {:fragment ethanol})
+        completed (e/pointer-up reading [96 70] {})
+        preview (e/place-ready-import completed)
+        placed (e/place-template preview position)
+        appended (e/place-ready-import placed)
+        cancelled (e/cancel-imports queued)]
+    (is (= queued (e/place-ready-import queued)))
+    (is (= reading (e/place-ready-import reading)))
+    (is (= 3 (count (:bonds (e/document completed)))))
+    (is (e/import-placement? preview))
+    (is (= preview (e/place-ready-import preview)))
+    (is (= 5 (count (:bonds (e/document placed)))))
+    (is (= 7 (count (:bonds (e/document appended)))))
+    (is (empty? (:pending-imports appended)))
+    (is (= (e/document placed) (e/document (e/undo appended))))
+    (is (= cancelled (e/receive-import cancelled first-token {:fragment ethanol})))))
+
 (deftest reusable-template-placement
   (let [style (assoc m/reference-style :bond-length 20 :color "#21773F")
         template (templates/find-template :oxane-chair style)

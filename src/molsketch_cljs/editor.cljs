@@ -66,14 +66,13 @@
         items (m/all-items document)]
     (-> state (update :history h/commit document)
         (dissoc :gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
-                :transform-edit :reaction-edit :reaction-extension :import-request :bridge)
+                :transform-edit :reaction-edit :reaction-extension :bridge)
         (update :selection #(m/expand-selection document (set/intersection % items)))
         (update :hover #(when (items %) %)))))
 
 (defn cancel [state]
   (cond-> (dissoc state :gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
-                  :transform-edit :template-preview :reaction-extension :import-request :bridge)
-    (:import-request state) (assoc :message "Import cancelled")
+                  :transform-edit :template-preview :reaction-extension :bridge)
     (:nudge state) (assoc :message "Move cancelled")
     (:reaction-extension state) (assoc :message "Step placement cancelled")
     (#{:duplicate :bond :chain :ring :template} (get-in state [:gesture :mode])) (assoc :selection (get-in state [:gesture :before-selection]))))
@@ -81,12 +80,12 @@
 (defn nudge-ready? [state]
   (and (seq (:selection state)) (#{:select :lasso} (:tool state))
        (not-any? state [:gesture :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :reaction-edit :reaction-extension :template-panel
-                        :condense-edit :text-edit :repeat-edit :transform-edit :structure-input :import-request])))
+                        :condense-edit :text-edit :repeat-edit :transform-edit :structure-input])))
 
 (defn editing? [state]
   (some state [:gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit
                :text-edit :repeat-edit :transform-edit :reaction-extension :reaction-edit
-               :template-panel :template-preview :bridge :condense-edit :structure-input :import-request]))
+               :template-panel :template-preview :bridge :condense-edit :structure-input]))
 
 (defn preview-repeat [state settings]
   (let [{:keys [base selection] :as draft} (merge (dissoc (:repeat-edit state) :preview :error) settings)]
@@ -361,6 +360,41 @@
         (hover-template position {})
         (assoc :message (str "Click or press Enter to place · [ / ] rotate · Esc cancels"
                              (when snap? " · Shift snaps to atoms or bonds"))))))
+
+(defn enqueue-import [state request]
+  (-> state (update :pending-imports (fnil conj []) request) (assoc :message "Reading drawing…")))
+
+(defn receive-import [state token result]
+  (if (some #(identical? token (:token %)) (:pending-imports state))
+    (update state :pending-imports
+            #(mapv (fn [request]
+                     (if (identical? token (:token request)) (merge request result) request)) %))
+    state))
+
+(defn cancel-imports [state]
+  (-> state (dissoc :pending-imports) (assoc :message "Import cancelled")))
+
+(defn import-ready? [state]
+  (let [{:keys [fragment error]} (first (:pending-imports state))]
+    (and (or fragment error) (not (editing? state)) (not (import-placement? state))
+         (not-any? state [:agent-edit :cut-request]))))
+
+(defn import-status [state]
+  (when (and (:fragment (first (:pending-imports state))) (not (import-placement? state))
+             (not (import-ready? state)))
+    "Import ready · finish the current edit to place it"))
+
+(defn place-ready-import [state]
+  (if (import-ready? state)
+    (let [[{:keys [fragment error pos cursor preview?]} & remaining] (:pending-imports state)
+          state (if (seq remaining) (assoc state :pending-imports (vec remaining)) (dissoc state :pending-imports))]
+      (try
+        (cond
+          error (assoc state :message error)
+          preview? (arm-import state fragment pos)
+          :else (assoc-in (insert-document state fragment pos) [:last-insert :cursor] cursor))
+        (catch :default error (assoc state :message (str "Could not place drawing. " (.-message error))))))
+    state))
 
 (defn toggle-import-style [state]
   (let [{:keys [import-source matched?]} (:template state)]

@@ -36,7 +36,7 @@
   (reaction-smiles/selection-document (current session) (:selection @app-state)))
 
 (defn new-drawing! [{:keys [app-state] :as session}]
-  (swap! app-state #(-> % (editor/commit m/blank) (dissoc :cursor :last-insert :template :template-point) (assoc :selection #{} :hover nil :tool :select
+  (swap! app-state #(-> % (editor/commit m/blank) (dissoc :cursor :last-insert :template :template-point :pending-imports) (assoc :selection #{} :hover nil :tool :select
                                                        :view {:x -20 :y -20 :zoom 2.5})))
   (message! session "New drawing"))
 
@@ -76,7 +76,7 @@
   (when file
     (-> (transfer/read-file file)
         (.then (fn [document]
-                 (swap! app-state #(-> % (editor/commit document) (dissoc :cursor :last-insert :template :template-point)
+                 (swap! app-state #(-> % (editor/commit document) (dissoc :cursor :last-insert :template :template-point :pending-imports)
                                        (cond-> (= :template (:tool %)) (assoc :tool :select))
                                        (assoc :selection #{} :hover nil)))
                  (message! session (str "Opened " (.-name file)
@@ -112,29 +112,21 @@
       (.then transfer/copy-smiles) (.then #(message! session %))
       (.catch #(message! session (str "Could not copy SMILES: " (.-message %))))))
 
-(defn insert-position [{:keys [app-state] :as session}]
-  (let [state @app-state previous (:last-insert state)]
+(defn insert-position [{:keys [app-state] :as session} & [queued?]]
+  (let [state @app-state previous (or (when queued? (peek (:pending-imports state))) (:last-insert state))]
     (if (and previous (= (:cursor previous) (:cursor state)))
       (v/translate (:pos previous) (repeat 2 (get-in (current session) [:style :bond-length])))
       (or (:cursor state)
           (editor/view-center state)))))
 
-(defn receive-import! [{:keys [app-state]} source position preview? failure]
-  (let [request (when preview? (js-obj))]
-    (when request
-      (swap! app-state #(-> % editor/cancel (assoc :import-request request :message "Reading drawing…"))))
+(defn receive-import! [{:keys [app-state svg-element]} source position preview? failure]
+  (let [token (js-obj)
+        request {:token token :pos position :preview? preview? :cursor (:cursor @app-state)}
+        finish! #(when @svg-element (swap! app-state editor/receive-import token %))]
+    (swap! app-state editor/enqueue-import request)
     (-> source
-        (.then (fn [fragment]
-                 (swap! app-state (fn [state]
-                                    (cond
-                                      (not request) (editor/insert-document state fragment position)
-                                      (identical? request (:import-request state)) (editor/arm-import state fragment position)
-                                      :else state)))))
-        (.catch (fn [error]
-                  (swap! app-state (fn [state]
-                                     (if (or (not request) (identical? request (:import-request state)))
-                                       (-> state (dissoc :import-request) (assoc :message (str failure (.-message error))))
-                                       state))))))))
+        (.then #(finish! {:fragment %}))
+        (.catch #(finish! {:error (str failure (.-message %))})))))
 
 (defn editing-text? [event]
   (or (#{"INPUT" "TEXTAREA" "SELECT"} (.-tagName (.-target event))) (.-isContentEditable (.-target event))))
@@ -153,7 +145,7 @@
     (when-let [source (read-transfer session (.-clipboardData event))]
       (.preventDefault event)
       (.stopPropagation event)
-      (receive-import! session source (insert-position session) false "Could not paste structure: "))))
+      (receive-import! session source (insert-position session true) false "Could not paste structure: "))))
 
 (defn drop! [{:keys [svg-element] :as session} event]
   (.preventDefault event)
@@ -384,6 +376,7 @@
                                    (= :bridge (:tool state)) editor/cancel-bridge
                                    (= :ring-fill (:tool state)) #(-> % editor/cancel (dissoc :ring-fill-colour)
                                                                  (assoc :tool :select :message "Ring fill tool closed"))
+                                   (and (seq (:pending-imports state)) (nil? (:gesture state))) editor/cancel-imports
                                    :else #(-> % editor/cancel (assoc :selection #{} :hover nil :tool :select)))) true)
             (= key " ") (do (swap! app-state assoc :space true) true)
             (and command (= lower "z")) (do (swap! app-state (if (.-shiftKey event) editor/redo editor/undo)) true)
@@ -1306,4 +1299,5 @@
           (when (= :template (:tool state)) (get-in state [:template-preview :error]))
           (when (= :bridge (:tool state))
             (or (get-in state [:gesture :bridge-result :error]) (get-in state [:bridge :result :error])))
+          (editor/import-status state)
           (:message state) (tool-hint state))]]))

@@ -109,6 +109,19 @@
         (doseq [event ["keydown" "keyup" "paste"]]
           (.removeEventListener js/window event keyboard))))))
 
+(defn watch-imports! [{:keys [app-state svg-element]}]
+  (let [scheduled? (volatile! false)]
+    (add-watch app-state :place-imports
+               (fn [_ _ _ state]
+                 (when (and (not @scheduled?) (editor/import-ready? state))
+                   (vreset! scheduled? true)
+                   ;; Wait for the current state update and its document watchers to finish.
+                   (.then (js/Promise.resolve)
+                          (fn []
+                            (vreset! scheduled? false)
+                            (when @svg-element (swap! app-state editor/place-ready-import)))))))
+    #(remove-watch app-state :place-imports)))
+
 (defn editor-component [^js props]
   (let [id-prefix (react/useId)
         [session] (react/useState #(create-session props id-prefix))
@@ -123,4 +136,5 @@
        (watch-drawing! session on-change)
        #(remove-watch (:app-state session) :document-change))
      #js [session on-change])
+    (react/useEffect #(watch-imports! session) #js [session])
     (r/as-element [core/editor-view session (.-ariaLabel props)])))
