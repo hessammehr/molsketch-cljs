@@ -9,6 +9,34 @@
             [molsketch-cljs.util :as v]))
 
 (def shapes #{:square :round :curly})
+(def connectivities #{:head-to-tail :head-to-head :either})
+
+(def defaults {:shape :square :label "n" :connectivity :head-to-tail})
+
+(defn inside-atoms [mark]
+  (into #{} (keep (fn [[kind id]] (when (= kind :nodes) id))) (:bracket-members mark)))
+
+(defn selected-marks [document selection]
+  (let [selection (m/expand-selection document selection)
+        atoms (m/selection-nodes document selection)]
+    (filter (fn [[id mark]]
+              (and (= :bracket (:kind mark)) (seq (:bracket-peers mark))
+                   (or (selection [:objects id]) (= atoms (inside-atoms mark)))))
+            (:objects document))))
+
+(defn selected-unit [document selection]
+  (let [marks (selected-marks document selection)
+        groups (set (map (comp :bracket-peers second) marks))]
+    (when (> (count groups) 1)
+      (throw (ex-info "Select a single repeat unit" {})))
+    (some->> (first groups) seq (sort) (mapv (:objects document)))))
+
+(defn settings [marks]
+  (if-let [{:keys [bracket-type repeat-label repeat-connectivity]} (first marks)]
+    {:shape (if (every? #(= bracket-type (:bracket-type %)) marks) bracket-type :mixed)
+     :label (or repeat-label (:label defaults))
+     :connectivity (or repeat-connectivity (:connectivity defaults))}
+    defaults))
 
 (defn crossing-geometry [document atoms]
   (for [[id inner] (m/crossing-bonds document atoms)
@@ -132,14 +160,61 @@
 (defn layout-brackets [document atoms crossings shape]
   ((if (= 2 (count crossings)) linear-brackets branched-brackets) document atoms crossings shape))
 
-(defn create [document selection shape label]
-  (when-not (shapes shape) (throw (ex-info "Choose square, round or curly brackets" {})))
+(defn validate-settings [{:keys [shape label connectivity]} allowed-shapes]
+  (when-not (allowed-shapes shape) (throw (ex-info "Choose square, round or curly brackets" {})))
   (when-not (and (string? label) (not (str/blank? label)))
     (throw (ex-info "Enter a repeat label" {})))
+  (when-not (connectivities connectivity)
+    (throw (ex-info "Choose a repeat connectivity" {}))))
+
+(defn create [document selection shape label & [connectivity]]
+  (validate-settings {:shape shape :label label :connectivity (or connectivity (:connectivity defaults))} shapes)
   (let [atoms (m/selection-nodes document (m/expand-selection document selection))
         items (m/molecular-items document atoms)
         bonds (into {} (for [[kind id] items :when (= kind :bonds)] [id (get-in document [kind id])]))
         crossings (vec (crossing-geometry document atoms))]
     (when-not (and (seq atoms) (<= 2 (count crossings)) (= atoms (m/component {:bonds bonds} (first atoms))))
       (throw (ex-info "Select a connected repeat unit with at least two bonds leaving it" {})))
-    (install document items (layout-brackets document atoms crossings shape) {:shape shape :label (str/trim label)})))
+    (install document items (layout-brackets document atoms crossings shape)
+             {:shape shape :label (str/trim label) :connectivity connectivity})))
+
+(defn change-shape [mark shape exits]
+  (if (= shape (:bracket-type mark))
+    mark
+    (let [width (fn [type] (if (= :square type) 1 2))
+          mark (-> mark
+                   (update :lip v/scale (/ (width shape) (width (:bracket-type mark))))
+                   (assoc :bracket-type shape))
+          outline (bracket-outline shape mark)
+          crossing-bonds (into #{} (keep #(when (mark-crosses-bond? outline (:axis %)) (:bond %))) exits)]
+      (when-not (= crossing-bonds (set (map (comp second first) (m/bracket-crossings mark))))
+        (throw (ex-info "This shape would change which bonds cross the bracket" {})))
+      mark)))
+
+(defn revise [document marks {:keys [shape label connectivity]}]
+  (let [mark (first marks)
+        ids (sort (:bracket-peers mark))
+        members (:bracket-members mark)]
+    (when-not (and (= 2 (count marks)) (every? #(seq (m/bracket-crossings %)) marks)
+                   (every? #(and (= members (:bracket-members %))
+                                 (= (:bracket-peers mark) (:bracket-peers %))) marks)
+                   (m/repeat-links-current? document members (mapcat m/bracket-crossings marks)))
+      (throw (ex-info "This repeat has unsupported native annotations or incomplete attachments" {})))
+    (let [exits (vec (crossing-geometry document (inside-atoms mark)))]
+      (update document :objects into
+              (map (fn [id mark]
+                     [id (cond-> (assoc (change-shape mark (if (= :mixed shape) (:bracket-type mark) shape) exits)
+                                        :repeat-label (str/trim label))
+                           (not= connectivity (:connectivity (settings [mark])))
+                           (assoc :repeat-connectivity connectivity))])
+                   ids marks)))))
+
+(defn save [document selection changes]
+  (let [marks (selected-unit document selection)
+        original (settings marks)
+        options (merge original changes)]
+    (if (seq marks)
+      (do (validate-settings options (cond-> shapes (= :mixed (:shape original)) (conj :mixed)))
+          (revise document marks options))
+      (let [{:keys [shape label connectivity]} options]
+        (create document selection shape label (when (contains? changes :connectivity) connectivity))))))

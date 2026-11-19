@@ -221,7 +221,7 @@
    "translate" [:items :delta] "rotate" [:items :center :angle] "scale" [:items :center :factor]
    "transform" [:items :at :angle :factor]
    "group" [:id :items] "ungroup" [:items] "reaction" [:id :scheme :steps]
-   "repeat-unit" [:items :shape :label]
+   "repeat-unit" [:items :shape :label :connectivity]
    "aromatic" [:mode :items] "template" [:name :at :atom :bond :anchor :edge :side :angle :atoms :bonds :attachment]
    "duplicate" [:items :offset] "reflect" [:items :axis] "align" [:items :mode :to] "distribute" [:items :axis]
    "style" [:items :scope :properties] "delete" [:items] "insert" [:text :filename :offset :atoms :bonds :match-style] "clean" [:items]})
@@ -436,8 +436,12 @@
                                  (dissoc :bond-spacing-abs))))
                   (do (require! (or (nil? (:scope command)) (= "selection" (:scope command))) "Style scope must be document or selection")
                       (update context :document m/style-items (targets context command) properties))))
-      "repeat-unit" (update context :document repeat-units/create (targets context command)
-                            (choice (:shape command "square") repeat-units/shapes "bracket shape") (:label command "n"))
+      "repeat-unit" (update context :document repeat-units/save (targets context command)
+                            (cond-> (select-keys command [:label])
+                              (contains? command :shape)
+                              (assoc :shape (choice (:shape command) repeat-units/shapes "bracket shape"))
+                              (contains? command :connectivity)
+                              (assoc :connectivity (choice (:connectivity command) repeat-units/connectivities "repeat connectivity"))))
       "delete" (let [document (m/delete-selection document (targets context command))]
                  (assoc context :document document :selection (set/intersection (:selection context) (m/all-items document))))
       "insert" (let [text (:text command)]

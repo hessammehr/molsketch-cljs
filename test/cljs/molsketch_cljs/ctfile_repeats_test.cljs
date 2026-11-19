@@ -65,6 +65,22 @@
     (is (thrown-with-msg? js/Error #"bracketed chemistry" (chemistry/write-mol partial)))
     (is (thrown-with-msg? js/Error #"bracketed chemistry" (chemistry/write-mol detached)))))
 
+(deftest editing-ctfile-repeat-settings-retains-explicit-correspondence
+  (let [[_ raw] (molfile/sdf-records (fs/readFileSync fixture "utf8"))
+        document (chemistry/display-mol raw)
+        [mark-id mark] (first (sort-by key (:objects document)))
+        revised (units/save document #{[:objects mark-id]} {:label "ladder" :connectivity :head-to-head})
+        reopened (chemistry/read-mol (chemistry/write-mol revised))
+        links (fn [doc mark]
+                (let [atom-index (zipmap (sort (keys (:nodes doc))) (range))
+                      bond #(set (map atom-index (get-in doc [:bonds % :nodes])))]
+                  [(mapv bond (:repeat-head-bonds mark))
+                   (mapv #(mapv bond %) (:repeat-bond-pairs mark))]))]
+    (is (= [["ladder" :head-to-head] ["ladder" :head-to-head]]
+           (mapv (juxt :repeat-label :repeat-connectivity) (marks reopened))))
+    (is (= (links document mark) (links revised (get-in revised [:objects mark-id]))
+           (links reopened (first (marks reopened)))))))
+
 (deftest independent-rdkit-reader-recognizes-the-exported-repeat-records
   (async done
     (let [raw (molfile/sdf-records (fs/readFileSync fixture "utf8"))

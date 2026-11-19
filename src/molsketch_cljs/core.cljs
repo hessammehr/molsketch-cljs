@@ -683,12 +683,12 @@
     [:button {:type "button" :on-click #(finish-transform! session false)} "Cancel"]
     [:button {:type "submit" :disabled (nil? preview)} "Apply"]]])
 
-(defn repeat-editor [{:keys [app-state] :as session} {:keys [shape label error preview]}]
+(defn repeat-editor [{:keys [app-state] :as session} {:keys [shape label connectivity editing? error preview]}]
   [:form.atom-editor.repeat-unit-editor
    {:role "dialog" :aria-label "Repeat unit"
     :on-submit #(do (.preventDefault %) (finish-repeat! session true))
     :on-key-down #(when (= "Escape" (.-key %)) (.preventDefault %) (.stopPropagation %) (finish-repeat! session false))}
-   [:div.atom-editor-heading [:strong "Repeat unit"] [:span "Enter to apply · Esc to cancel"]]
+   [:div.atom-editor-heading [:strong (if editing? "Edit repeat unit" "Repeat unit")] [:span "Enter to apply · Esc to cancel"]]
    [:div.atom-properties
     [:label [:span "Repeat label"]
      [:input {:auto-focus true :value label
@@ -696,9 +696,16 @@
     [:label [:span "Bracket shape"]
      [:select {:value (name shape)
                :on-change #(swap! app-state editor/preview-repeat {:shape (keyword (.-value (.-target %)))})}
+      (when (= :mixed shape) [:option {:value "mixed"} "Mixed"])
       [:option {:value "square"} "Square"]
       [:option {:value "round"} "Round"]
-      [:option {:value "curly"} "Curly"]]]]
+      [:option {:value "curly"} "Curly"]]]
+    [:label [:span "Connectivity"]
+     [:select {:value (name connectivity)
+               :on-change #(swap! app-state editor/preview-repeat {:connectivity (keyword (.-value (.-target %)))})}
+      [:option {:value "head-to-tail"} "Head-to-tail"]
+      [:option {:value "head-to-head"} "Head-to-head"]
+      [:option {:value "either"} "Either or unknown"]]]]
    (when error [:p.atom-error {:role "alert"} error])
    [:div.atom-actions
     [:button {:type "button" :on-click #(finish-repeat! session false)} "Cancel"]
@@ -913,7 +920,7 @@
       (when (and (not (:atom-edit state)) (seq (m/selection-nodes document (:selection state))))
         [:<>
          [:button {:on-click #(swap! app-state editor/begin-condensation) :title "Condense selected fragment (Shift-E)"} "Condense…"]
-         [:button {:on-click #(swap! app-state editor/begin-repeat) :title "Bracket selected repeat unit (Shift-P)"} "Repeat unit…"]])
+         [:button {:on-click #(swap! app-state editor/begin-repeat) :title "Create or edit selected repeat unit (Shift-P)"} "Repeat unit…"]])
       (when (and (not (:atom-edit state)) (seq (abbreviations/expandable-ids document (:selection state))))
         [:button {:on-click #(swap! app-state editor/expand-abbreviations) :title "Expand selected abbreviations (E)"} "Expand"])
       [:select {:aria-label "Arrange selection" :value "" :disabled (empty? (:selection state))

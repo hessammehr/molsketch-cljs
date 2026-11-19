@@ -65,22 +65,29 @@
                         :condense-edit :text-edit :repeat-edit :transform-edit :structure-input :import-request])))
 
 (defn preview-repeat [state settings]
-  (let [{:keys [base selection shape label] :as draft} (merge (dissoc (:repeat-edit state) :preview :error) settings)]
+  (let [{:keys [base selection] :as draft} (merge (dissoc (:repeat-edit state) :preview :error) settings)]
     (try
-      (assoc state :repeat-edit (assoc draft :preview (repeat-units/create base selection shape label)))
+      (assoc state :repeat-edit (assoc draft :preview (repeat-units/save base selection (select-keys draft [:shape :label :connectivity]))))
       (catch :default error (assoc state :repeat-edit (assoc draft :error (.-message error)))))))
 
 (defn begin-repeat [state]
-  (let [state (cancel state)]
-    (-> state
-        (assoc :repeat-edit {:base (document state) :selection (:selection state) :shape :square :label "n"} :hover nil)
-        (preview-repeat {}))))
+  (let [state (cancel state)
+        base (document state)
+        selection (:selection state)]
+    (try
+      (let [marks (repeat-units/selected-unit base selection)]
+        (-> state
+            (assoc :repeat-edit (assoc (repeat-units/settings marks)
+                                       :base base :selection selection :editing? (boolean (seq marks)))
+                   :hover nil)
+            (preview-repeat {})))
+      (catch :default error (assoc state :message (.-message error))))))
 
 (defn apply-repeat [state]
-  (let [{:keys [base preview]} (:repeat-edit state)]
+  (let [{:keys [base preview editing?]} (:repeat-edit state)]
     (cond
       (not= base (get-in state [:history :present])) (assoc (cancel state) :message "The drawing changed. Open Repeat unit again.")
-      preview (assoc (commit state preview) :message "Repeat unit added")
+      preview (assoc (commit state preview) :message (if editing? "Repeat unit updated" "Repeat unit added"))
       :else state)))
 
 (defn finish-nudge [state]

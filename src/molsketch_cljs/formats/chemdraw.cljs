@@ -311,6 +311,7 @@
           [group items])))))
 
 (def bracket-types {3 :square 4 :curly 5 :round})
+(def bracket-codes (into {} (map (fn [[code shape]] [shape code])) bracket-types))
 
 (defn read-bracket [object]
   (let [box (prop object 0x204)
@@ -830,7 +831,7 @@
                           0x301 (cdx/bytes (color-id resources color) 2)}})
     :bracket (let [{:keys [line-width color]} (drawing/style document object)]
                {:tag 0x8007 :id id :children []
-                :properties (cond-> {0xa00 [6 0] 0xa06 [(case (:bracket-type object) :square 3 :curly 4 :round 5) 0]
+                :properties (cond-> {0xa00 [6 0] 0xa06 [(bracket-codes (:bracket-type object)) 0]
                                      0x204 (bracket-box object) 0x807 (cdx/coordinate line-width)
                                      0x301 (cdx/bytes (color-id resources color) 2)}
                               (seq (m/bracket-crossings object)) (assoc 0xa24 [3] 0xa25 [(get repeat-pattern-codes (:repeat-connectivity object) 0)]))})
@@ -850,6 +851,10 @@
     (cond-> (patch-geometry-style object (:style before) (:style after))
       (not= (select-keys before geometry) (select-keys after geometry))
       (assoc-in [:properties 0x204] (bracket-box after))
+      (not= (:bracket-type before) (:bracket-type after))
+      (assoc-in [:properties 0xa06] [(bracket-codes (:bracket-type after)) 0])
+      (not= (:repeat-connectivity before) (:repeat-connectivity after))
+      (assoc-in [:properties 0xa25] [(get repeat-pattern-codes (:repeat-connectivity after) 0)])
       (not= (get-in before [:style :color]) color)
       (update :properties #(if color (assoc % 0x301 (cdx/bytes (color-id resources color) 2)) (dissoc % 0x301))))))
 
@@ -1216,6 +1221,34 @@
                   [tree (into parents (map #(vector % path)) ids)])))
             [tree {}] components)))
 
+(defn repeat-label-data [document resources label]
+  (let [font (text/font-id (:fonts resources) (:font (drawing/style document {})))]
+    (text/write-runs [{:text label :font-id font}])))
+
+(defn patch-repeat-units [tree document baseline resources]
+  (let [fields [:repeat-label :repeat-connectivity]
+        edited (into {}
+                     (keep (fn [[id object]]
+                             (let [before (get-in baseline [:objects id])]
+                               (when (and (seq (m/bracket-crossings before))
+                                          (not= (select-keys before fields) (select-keys object fields))
+                                          (= (:bracket-peers before) (:bracket-peers object)))
+                                 [id [before object]]))))
+                     (:objects document))]
+    (if (empty? edited)
+      tree
+      (letfn [(patch [object]
+                (let [group? (and (= 0x8017 (:tag object)) (= 3 (number-prop object 0xa24 0)))
+                      peers (when group? (source/bracket-graphics object))
+                      [before after] (some edited (sort peers))
+                      matching? (and after (= peers (:bracket-peers after)))]
+                  (cond-> (update object :children #(mapv patch %))
+                    (and matching? (not= (:repeat-label before) (:repeat-label after)))
+                    (assoc-in [:properties 0xa2a] (repeat-label-data document resources (:repeat-label after)))
+                    (and matching? (not= (:repeat-connectivity before) (:repeat-connectivity after)))
+                    (assoc-in [:properties 0xa25] [(repeat-pattern-codes (:repeat-connectivity after))]))))]
+        (patch tree)))))
+
 (defn write-repeat-units [tree document resources]
   (let [objects (:objects document)
         linked (source/bracket-graphics tree)
@@ -1226,11 +1259,10 @@
                      :let [peers (sort bracket-peers)
                            crossings (map (comp m/bracket-crossings objects) peers)
                            crossing-items (into #{} (map first) (mapcat identity crossings))
-                           members (sort (map second (remove crossing-items bracket-members)))
-                           font (text/font-id (:fonts resources) (:font (drawing/style document {})))]]
+                           members (sort (map second (remove crossing-items bracket-members)))]]
                  {:tag 0x8017 :id (allocate)
                   :properties {0xa24 [3] 0xa25 [(get repeat-pattern-codes repeat-connectivity 0)] 0xa27 (into [] (mapcat #(cdx/bytes % 4)) members)
-                               0xa2a (text/write-runs [{:text repeat-label :font-id font}])}
+                               0xa2a (repeat-label-data document resources repeat-label)}
                   :children (mapv (fn [graphic links]
                                     {:tag 0x8018 :id (allocate) :properties {0xa2b (cdx/bytes graphic 4)}
                                      :children (mapv (fn [[[_ bond] [_ atom]]]
@@ -1294,6 +1326,7 @@
         (circular/write-circles document #(color-id resources %) aromatic-graphics)
         (stereo/write-memberships document)
         (write-stereo-labels document annotations resources)
+        (patch-repeat-units document baseline resources)
         (write-repeat-units document resources)
         (fills/write-fills document baseline #(color-id resources (str/lower-case %)) ring-fill-graphics))))
 

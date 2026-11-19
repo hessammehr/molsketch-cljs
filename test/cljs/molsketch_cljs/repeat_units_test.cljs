@@ -1,5 +1,7 @@
 (ns molsketch-cljs.repeat-units-test
   (:require [cljs.test :refer-macros [deftest is]]
+            [clojure.string :as str]
+            [molsketch-cljs.agent :as agent]
             [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.formats.cdx :as cdx]
@@ -131,3 +133,53 @@
     (is (= [1 1] (crossing-counts (cdxml/read (cdxml/write legacy)))))
     (is (= [1 1 1 1] (crossing-counts (cdxml/read (cdxml/write copied)))))
     (is (= legacy (-> legacy svg/write svg/read)))))
+
+(deftest revising-a-native-repeat-retains-its-members-and-attachments
+  (let [authored (repeat-units/create branched branch-unit :square "n")
+        xml (str/replace-first (cdxml/write authored) "<bracketedgroup "
+                               "<bracketedgroup fixtureAnnotation=\"retained\" ")
+        opened (cdxml/read xml)
+        group (fn [document]
+                (first (filter #(= 0x8017 (:tag %)) (source/objects (chemdraw/write document)))))
+        state (assoc (editor/create opened) :selection branch-unit)
+        draft (editor/begin-repeat state)
+        editing (editor/preview-repeat draft {:shape :round :label "m₂" :connectivity :head-to-head})
+        applied (editor/apply-repeat editing)
+        changed (editor/document applied)
+        re-xml (cdxml/write changed)]
+    (is (get-in draft [:repeat-edit :editing?]))
+    (is (= opened (editor/document draft) (editor/document (editor/cancel editing))))
+    (is (= (:history state) (:history (editor/apply-repeat draft))))
+    (is (= "Repeat unit updated" (:message applied)))
+    (is (= opened (editor/document (editor/undo applied))))
+    (is (= changed (editor/document (editor/redo (editor/undo applied)))))
+    (is (= (:nodes opened) (:nodes changed)))
+    (is (= (:bonds opened) (:bonds changed)))
+    (is (= (select-keys (group opened) [:id :children]) (select-keys (group changed) [:id :children])))
+    (is (= (source/bracket-members (group opened)) (source/bracket-members (group changed))))
+    (is (str/includes? re-xml "fixtureAnnotation=\"retained\""))
+    (doseq [restored [(cdxml/read re-xml) (-> changed chemdraw/write cdx/write cdx/read chemdraw/read)
+                      (-> changed svg/write svg/read)]]
+      (is (= [1 2] (crossing-counts restored)))
+      (is (every? #(= [:round "m₂" :head-to-head]
+                      ((juxt :bracket-type :repeat-label :repeat-connectivity) %)) (vals (:objects restored)))))))
+
+(deftest repeat-command-edits-a-bracket-without-resetting-omitted-options
+  (let [created (:document (agent/execute {:document chain :selection unit}
+                                         {:op "repeat-unit" :shape "round" :connectivity "either"}))
+        mark-id (apply min (keys (:objects created)))
+        edited (:document (agent/execute {:document created :selection #{}}
+                                         {:op "repeat-unit" :items [["objects" mark-id]] :label "k"}))
+        opaque (update created :objects update-vals #(dissoc % :bracket-crossings))]
+    (is (= (keys (:objects created)) (keys (:objects edited))))
+    (is (every? #(= [:round "k" :either] ((juxt :bracket-type :repeat-label :repeat-connectivity) %))
+                (vals (:objects edited))))
+    (is (thrown-with-msg? js/Error #"unsupported native annotations"
+                          (repeat-units/save opaque unit {:label "k"})))))
+
+(deftest a-label-only-edit-keeps-mixed-bracket-shapes
+  (let [square (repeat-units/create chain unit :square "n")
+        round (repeat-units/create chain unit :round "n")
+        mixed (assoc-in square [:objects 9] (get-in round [:objects 9]))
+        revised (repeat-units/save mixed unit {:label "m"})]
+    (is (= (update mixed :objects update-vals #(assoc % :repeat-label "m")) revised))))
