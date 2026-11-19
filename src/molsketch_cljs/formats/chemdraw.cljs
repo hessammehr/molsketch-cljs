@@ -7,11 +7,13 @@
             [molsketch-cljs.formats.cdx-aromatic :as circular]
             [molsketch-cljs.formats.cdx-groups :as layout]
             [molsketch-cljs.formats.cdx-reactions :as reactions]
+            [molsketch-cljs.formats.cdx-ring-fills :as fills]
             [molsketch-cljs.formats.cdx-text :as text]
             [molsketch-cljs.formats.cdx-source :as source]
             [molsketch-cljs.formats.cdx-stereo :as stereo]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.groups :as groups]
+            [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.typography :as typography]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.util :as v]))
@@ -499,7 +501,8 @@
                           :when (not (and (= (:tag child) 0x8007) (prop child 0x13)))]
                     (visit child (conj path :children i))))))]
       (visit tree [])
-      (let [document (assoc @result :last-id @source-id)
+      (let [{document :document fill-graphics :graphics} (fills/read-fills tree @result colors)
+            document (assoc document :last-id @source-id)
             groups (layout/read-groups tree document)
             document (cond-> document (seq groups) (assoc :groups groups))
             {:keys [document graphics]} (circular/read-circles tree document colors)
@@ -507,7 +510,8 @@
             schemes (reactions/read-schemes tree document)
             document (cond-> document (seq schemes) (assoc :schemes schemes))]
         (assoc document :cdx-source (cond-> {:tree tree :baseline document}
-                                      (seq graphics) (assoc :aromatic-graphics graphics)))))))
+                                      (seq graphics) (assoc :aromatic-graphics graphics)
+                                      (seq fill-graphics) (assoc :ring-fill-graphics fill-graphics)))))))
 
 (def label-keys [:elem :label :generic-nickname :label-runs :label-face :label-visibility :label-alignment :hide-hydrogens?
                  :style :charge :isotope :radical :hydrogen-count])
@@ -540,7 +544,8 @@
                              (if (re-matches #"#[0-9a-fA-F]{6}" color) (conj colors color)
                                  (throw (ex-info "CDX colors must use six-digit hexadecimal values" {:color color})))))
                        (color-table tree) (concat [(get-in document [:style :color])]
-                                                  (map #(get-in % [:style :color]) all-entities) (map :color runs)))
+                                                  (map #(get-in % [:style :color]) all-entities) (map :color runs)
+                                                  (map str/lower-case (vals (:ring-fills document)))))
         palette (vec (concat (cdx/bytes (- (count colors) 2) 2)
                               (mapcat (fn [color] (mapcat #(cdx/bytes (* 257 (js/parseInt % 16)) 2)
                                                          (re-seq #".." (subs color 1)))) (drop 2 colors))))]
@@ -885,7 +890,10 @@
 
 (defn ring-fill-warnings [document]
   (when (seq (:ring-fills document))
-    ["ChemDraw export omits ring fills. Save molsketch or SVG to retain them."]))
+    (let [shapes (count (ring-fills/layers document))]
+      (cond-> []
+        (pos? shapes) (conj "Ring fills are separate filled curves in ChemDraw. Verify their placement after opening.")
+        (< shapes (count (:ring-fills document))) (conj "Ring fills with invalid geometry were omitted.")))))
 
 (defn export-warnings [document]
   (let [tree (when (or (:cdx-source document) (seq (:cdx-imports document))
@@ -1149,10 +1157,12 @@
                            (or (get-in document [:cdx-source :baseline]) m/blank) [:nodes :bonds :objects])
           baseline (cond-> baseline
                      (seq (:groups paths)) (assoc :groups (:groups paths))
-                     (seq (:schemes paths)) (assoc :schemes (:schemes paths)))]
+                     (seq (:schemes paths)) (assoc :schemes (:schemes paths))
+                     (seq (:ring-fills paths)) (assoc :ring-fills (:ring-fills paths)))]
       (-> document (dissoc :cdx-imports)
           (assoc :cdx-source {:tree tree :baseline baseline :partial? (get-in document [:cdx-source :partial?])
-                              :aromatic-graphics (get-in paths [:cdx-source :aromatic-graphics])})))))
+                              :aromatic-graphics (get-in paths [:cdx-source :aromatic-graphics])
+                              :ring-fill-graphics (get-in paths [:cdx-source :ring-fill-graphics])})))))
 
 (defn allocate-fragments [tree page document baseline]
   (let [parents (groups/parent-index (:groups document))
@@ -1199,7 +1209,7 @@
   "Patch source objects in place; retain unrelated properties and document objects."
   [document]
   (let [document (imported-sources document)
-        {:keys [tree baseline partial? aromatic-graphics]} (:cdx-source document)
+        {:keys [tree baseline partial? aromatic-graphics ring-fill-graphics]} (:cdx-source document)
         annotations (drawing/stereo-label-layouts document)
         resources (export-resources document (or tree (empty-tree document)) annotations)
         tree (:tree resources)
@@ -1249,7 +1259,8 @@
         (circular/write-circles document #(color-id resources %) aromatic-graphics)
         (stereo/write-memberships document)
         (write-stereo-labels document annotations resources)
-        (write-repeat-units document resources))))
+        (write-repeat-units document resources)
+        (fills/write-fills document baseline #(color-id resources (str/lower-case %)) ring-fill-graphics))))
 
 (defn write [document]
   (let [{:keys [tree baseline]} (:cdx-source document)]
@@ -1269,7 +1280,9 @@
                            (dissoc document :cdx-source :cdx-imports) [:nodes :bonds :objects])]
       (assoc document :cdx-source (cond-> {:tree tree :baseline document}
                                     (get-in paths [:cdx-source :aromatic-graphics])
-                                    (assoc :aromatic-graphics (get-in paths [:cdx-source :aromatic-graphics])))))))
+                                    (assoc :aromatic-graphics (get-in paths [:cdx-source :aromatic-graphics]))
+                                    (get-in paths [:cdx-source :ring-fill-graphics])
+                                    (assoc :ring-fill-graphics (get-in paths [:cdx-source :ring-fill-graphics])))))))
 
 (defn restore-legacy-brackets [document]
   (let [{:keys [tree baseline]} (:cdx-source document)]

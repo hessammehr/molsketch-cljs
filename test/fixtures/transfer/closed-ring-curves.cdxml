@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE CDXML SYSTEM "http://www.cambridgesoft.com/xml/cdxml.dtd">
+<CDXML LabelFont="3" LabelSize="10" BondLength="14.3984375" LineWidth="0.907073974609375">
+  <fonttable><font id="3" charset="utf-8" name="Helvetica"/></fonttable>
+  <colortable><color r="0.8823529411764706" g="0.9254901960784314" b="0.9529411764705882"/></colortable>
+  <page id="1">
+    <curve id="2" Z="-10" FillType="Solid" Closed="yes" color="2"
+      CurvePoints="36 36 40.8 36 45.6 36 50.4 36 50.4 40.8 50.4 45.6 50.4 50.4 45.6 50.4 40.8 50.4 36 50.4"/>
+    <fragment id="3">
+      <n id="4" p="36 36"/><n id="5" p="50.4 36"/><n id="6" p="50.4 50.4"/><n id="7" p="36 50.4"/>
+      <b id="8" B="4" E="5"/><b id="9" B="5" E="6"/><b id="10" B="6" E="7"/><b id="11" B="7" E="4"/>
+    </fragment>
+  </page>
+  <page id="13">
+    <fragment id="14">
+      <n id="15" p="36 36"/><n id="16" p="50.4 36"/><n id="17" p="50.4 50.4"/><n id="18" p="36 50.4"/>
+      <b id="19" B="15" E="16"/><b id="20" B="16" E="17"/><b id="21" B="17" E="18"/><b id="22" B="18" E="15"/>
+    </fragment>
+  </page>
+</CDXML>

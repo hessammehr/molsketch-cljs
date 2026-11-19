@@ -183,7 +183,8 @@ Recreate representative reference structures using the editor, including complex
 ## Ring interior colours
 
 - [x] Colour individual isolated, fused, spiro and macrocyclic ring interiors beneath bonds, labels and delocalisation circles. Fills follow coordinate edits and retain their colours in editable SVG and EMF. Verified independent fused-face colouring, Undo, motion, and editable SVG paste in the browser, plus EMF import in Inkscape.
-- [ ] Preserve ring fills in CDX and CDXML and verify a native ChemDraw round trip. The current exports report omitted fills.
+- [x] Encode ring fills as closed Bézier curves in CDX and CDXML and reattach matching imports to their ring atoms. The production browser downloaded and reopened all 11 specimen fills in both formats, with identical canonical SMILES. An edit on a copy of the reference retained 512 atom positions, 519 bonds, 17 objects and six schemes through both codecs. Tests cover page ownership, unpadded curves, colour changes, geometry edits, copies, and deletion. [ChemDraw Curve object](https://iupac.github.io/IUPAC-FAIRSpec/cdx_sdk/Curve.htm)
+- [ ] Verify the closed curves’ appearance, stacking, and re-save in the installed ChemDraw.
 - [x] The user approved the specimen swatches: Mist blue `#E1ECF3`, Soft sage `#E7EEE1`, Pale straw `#F5EDD6`, Shell pink `#F4E4E8`, Lilac grey `#EAE5F2`, and Warm clay `#F5E7DE`.
 
 ## React embedding

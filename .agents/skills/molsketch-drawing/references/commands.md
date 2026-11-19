@@ -109,7 +109,7 @@ Standalone placement uses the template’s visible centre. Catalog templates inh
 
 Glucose local IDs 2–6 are carbons C1–C5, and IDs 7–10 are the hydroxyl oxygens on C1–C4. To join two β-D-glucose units into β-cellobiose, place the acceptor and give C4 and its hydroxyl oxygen aliases. Delete that hydroxyl oxygen, attach a second `beta-d-glucose` at C4, and set the new connecting bond to `hash` from the acceptor C4 toward the donor oxygen. Verify the stereochemical SMILES after joining.
 
-Use `{"op":"fill-ring","at":[52,41],"color":"#E1ECF3"}` to fill the smallest bounded ring containing that point. The snapshot lists each coloured face as its atom IDs and colour. SVG and molsketch retain the editable fill. EMF and PDF include the vector artwork. ChemDraw exports report the omitted fills.
+Use `{"op":"fill-ring","at":[52,41],"color":"#E1ECF3"}` to fill the smallest bounded ring containing that point. The snapshot lists each coloured face as its atom IDs and colour. SVG and molsketch retain the editable fill. EMF and PDF include the vector artwork. CDX and CDXML encode closed curves. Molsketch restores the ring attachment when the vertices still match the atom positions.
 
 Use `aromatic` with `mode` set to `"circle"` to show delocalised rings within the selected connected molecules. SVG and EMF retain the artwork. CDX and CDXML carry editable circles for supported six-membered rings. Other rings use editable bond lines, with a warning when the display changes. SMILES retains the molecular identity.
 

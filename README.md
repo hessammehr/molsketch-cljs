@@ -28,7 +28,7 @@ Build the full editor as a local React package with `npm run build:react`. The [
 
 ## Drawing
 
-Use **Ring fill…**, pick a pastel, and click a ring interior. Fused rings can be filled individually. Pick **Clear fill** to remove a colour or press **Esc** to return to selection. Each click is an undoable edit. Fills move with their rings and are retained in molsketch, editable SVG, EMF, and vector PDF. ChemDraw export omits ring fills and reports this in its warnings.
+Use **Ring fill…**, pick a pastel, and click a ring interior. Fused rings can be filled individually. Pick **Clear fill** to remove a colour or press **Esc** to return to selection. Each click is an undoable edit. Fills move with their rings and are retained in molsketch, editable SVG, EMF, and vector PDF. CDX and CDXML carry fills as separate closed curves, and molsketch restores the editable fill when the curve still matches its ring. Native ChemDraw rendering and re-save are pending verification.
 
 - **B**: draw a bond by clicking or dragging. Endpoints snap to atoms and 30° angles; hold **Alt** for a free endpoint.
 - **J**: drag a regular zigzag chain from empty space or an atom. Length grows and shrinks with the drag; **Shift** flips the zigzag and **Alt** frees its direction. Its endpoint can snap to an existing atom. Release for one undo step, or **Escape** to cancel.
