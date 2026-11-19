@@ -2449,6 +2449,21 @@ test("draw and edit a curved equilibrium arrow with two editable shafts", async 
   const shafts = canvas.locator('path[fill="none"][stroke-width]');
   const lengths = () => shafts.evaluateAll(paths => paths.map(path => path.getTotalLength()));
   const inspector = page.getByRole("dialog", { name: "Edit arrow", exact: true });
+  const waitForJoins = () => page.waitForFunction(() => {
+    const canvas = document.querySelector("svg.canvas");
+    const shafts = [...canvas.querySelectorAll('path[fill="none"][stroke-width]')];
+    const heads = [...canvas.querySelectorAll('path[fill]:not([fill="none"])')];
+    return shafts.length === 2 && heads.length === 2 && shafts.every((shaft, i) => {
+      const width = Number(shaft.getAttribute("stroke-width"));
+      const length = shaft.getTotalLength();
+      const tip = shaft.getPointAtLength(length - 0.01 * width);
+      const approach = shaft.getPointAtLength(length - 0.1 * width);
+      const dx = tip.x - approach.x, dy = tip.y - approach.y;
+      const scale = width / (2 * Math.hypot(dx, dy));
+      return [-0.9, -0.5, 0, 0.5, 0.9].some(side =>
+        heads[i].isPointInFill(new DOMPoint(tip.x - side * dy * scale, tip.y + side * dx * scale)));
+    });
+  });
   await arrowStyle(tools, "Equilibrium arrows");
   await drag([320, 275], [522, 275]);
   await click(420, 275);
@@ -2457,11 +2472,25 @@ test("draw and edit a curved equilibrium arrow with two editable shafts", async 
   await drag([421, 275], [421, 219]);
   await shafts.nth(1).waitFor();
   await tool("Select");
-  const mid = await shafts.first().evaluate(path => {
+  const selectShaft = async () => page.mouse.click(...await shafts.first().evaluate(path => {
     const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
     return [p.x, p.y];
+  }));
+  await selectShaft();
+  const balance = page.getByRole("combobox", { name: "Balance", exact: true });
+  await balance.waitFor();
+  const balanced = await lengths();
+  assert.equal(await balance.inputValue(), "1");
+  await balance.selectOption({ label: "Reverse longer" });
+  await page.waitForFunction(() => {
+    const [a, b] = document.querySelectorAll('svg.canvas path[fill="none"][stroke-width]');
+    return a.getTotalLength() < 0.4 * b.getTotalLength();
   });
-  await page.mouse.click(...mid);
+  await screenshot(page, "curved-equilibrium-balance.png");
+  await canvas.press("Control+z");
+  await balance.waitFor({ state: "detached" });
+  assert.deepEqual(await lengths(), balanced);
+  await selectShaft();
   await canvas.press("Enter");
   await inspector.waitFor();
   const original = await lengths();
@@ -2471,6 +2500,7 @@ test("draw and edit a curved equilibrium arrow with two editable shafts", async 
   await inspector.waitFor({ state: "detached" });
   const edited = await lengths();
   near(edited[0] / edited[1], 0.5, 0.06);
+  await waitForJoins();
   await canvas.press("Control+z");
   await page.waitForFunction(before => {
     const p = document.querySelector('svg.canvas path[fill="none"][stroke-width]');
@@ -2496,6 +2526,7 @@ test("draw and edit a curved equilibrium arrow with two editable shafts", async 
     await tools.getByText("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({ name: `curved-equilibrium.${format}`, mimeType: "application/octet-stream", buffer });
     await shafts.nth(1).waitFor();
+    await waitForJoins();
     (await lengths()).forEach((length, i) => near(length, edited[i], 0.35));
   }
 });

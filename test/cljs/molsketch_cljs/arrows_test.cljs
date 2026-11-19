@@ -394,19 +394,28 @@
           (array-seq paths))))
 
 (deftest circular-equilibrium-shafts-and-heads-on-native-controls
-  (let [filename "test/fixtures/native/curved-equilibrium"
-        document (cdxml/read (fs/readFileSync (str filename ".cdxml") "utf8"))
-        native (partition 3 (native-cubic-paths (str filename ".svg")))
-        actual (for [[id object] (sort-by key (:objects document))
-                     :let [{:keys [shafts heads]} (arrows/layout object (drawing/style document object))
-                           ratio (:equilibrium-ratio object)]
-                     [index [shaft head]] (map-indexed vector (map vector shafts heads))]
-                 {:id id :shaft (:path shaft) :head (:contour head)
-                  :short? (< (if (zero? index) ratio (/ 1 ratio)) 1)})]
-    (is (= 24 (count native) (count actual)))
-    (doseq [[{:keys [id shaft head short?]} [native-shaft native-head]] (map vector actual native)]
-      (is (< (path-difference shaft native-shaft) (if short? 1.10 0.16)) (str "Native shaft " id))
-      (is (< (path-difference head native-head) (if short? 1.36 0.40)) (str "Native head " id)))))
+  (doseq [[name arms full-shaft-limit full-head-limit]
+          [["curved-equilibrium" 24 0.001 0.022] ["rotated-equilibrium" 8 0.022 0.06]]]
+    (let [filename (str "test/fixtures/native/" name)
+          document (cdxml/read (fs/readFileSync (str filename ".cdxml") "utf8"))
+          native (partition 3 (native-cubic-paths (str filename ".svg")))
+          actual (for [[id object] (sort-by key (:objects document))
+                       :let [{:keys [shafts heads]} (arrows/layout object (drawing/style document object))
+                             ratio (:equilibrium-ratio object)]
+                       [index [shaft head]] (map-indexed vector (map vector shafts heads))]
+                   {:id id :shaft (:path shaft) :head (:contour head)
+                    :short? (< (if (zero? index) ratio (/ 1 ratio)) 1)})]
+      (is (= arms (count native) (count actual)))
+      (doseq [[{:keys [id shaft head short?]} [native-shaft native-head]] (map vector actual native)
+              :let [shaft-error (path-difference shaft native-shaft)
+                    head-error (path-difference head native-head)
+                    tail-error (min (v/distance (ffirst shaft) (ffirst native-shaft))
+                                    (v/distance (ffirst shaft) (peek (peek native-shaft))))]]
+        (when-not short?
+          (is (< tail-error full-shaft-limit) (str "Native shaft tail " id " difference " tail-error " pt")))
+        ;; Leave up to half a point where the shaft has been extended to join its head.
+        (is (< shaft-error (if short? 1.16 (+ 0.50 full-shaft-limit))) (str "Native shaft " id " difference " shaft-error " pt"))
+        (is (< head-error (if short? 1.25 full-head-limit)) (str "Native head " id " difference " head-error " pt"))))))
 
 (deftest browser-drawn-equilibrium-arrow-survives-native-resave
   (let [source (cdxml/read (fs/readFileSync "test/fixtures/transfer/drawn-curved-equilibrium.cdxml" "utf8"))

@@ -1498,6 +1498,17 @@
      [:circle {:data-branch-pivot fixed :cx x :cy y :r (/ 7 zoom)}]
      [:circle {:data-branch-moving moving :cx end-x :cy end-y :r (/ 5 zoom) :opacity 0.65}]]))
 
+(defn equilibrium-balance [{:keys [app-state svg-element]} state]
+  (when-let [id (editor/selected-equilibrium state)]
+    (let [ratio (get-in (editor/document state) [:objects id :equilibrium-ratio] 1)
+          options [["1" "Balanced"] ["3" "Forward longer"] ["0.33" "Reverse longer"]]
+          value (str ratio)
+          choices (cond-> options (not (some #(= value (first %)) options))
+                    (conj [value "Custom ratio"]))]
+      [menu-choice "Balance" value choices
+       #(do (swap! app-state editor/set-equilibrium-balance (js/Number %))
+            (some-> @svg-element .focus))])))
+
 (defn active-tool-controls [{:keys [app-state svg-element] :as session} state]
   (case (:tool state)
     :template
@@ -1515,6 +1526,7 @@
           [:div.tool-controls.reaction-controls
            (when (and arrow? (editor/reversible-arrow state))
              [toolbar-button session "Reverse arrow" nil false editor/reverse-arrow {:compact "Reverse"}])
+           [equilibrium-balance session state]
            (when-let [{:keys [following?]} (editor/selected-following-step state)]
              [toolbar-button session "Follow molecules" nil following? editor/toggle-following-step {:compact "Follow"}])
            (when condition?
@@ -1569,6 +1581,7 @@
          "Reaction steps…"]])
      (when (editor/reversible-arrow state)
        [toolbar-button session "Reverse arrow" nil false editor/reverse-arrow])
+     [equilibrium-balance session state]
      (when (editor/curved-arrow-tool? state)
        (let [bend (editor/curve-bend state)]
          [:label.curve-bend

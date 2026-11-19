@@ -315,6 +315,23 @@
                (= :arrow (get-in (document state) [:objects id :kind])))
       id)))
 
+(defn selected-equilibrium [state]
+  (when (and (seq (:selection state)) (not (editing? state)))
+    (let [id (selected-arrow state)]
+      (when (= :equilibrium (get-in (document state) [:objects id :arrow-type]))
+        id))))
+
+(defn set-equilibrium-balance [state ratio]
+  (if-let [id (selected-equilibrium state)]
+    (let [base (document state)
+          arrow (get-in base [:objects id])]
+      (if (= ratio (:equilibrium-ratio arrow 1))
+        state
+        (commit state (assoc-in base [:objects id]
+                               (arrows/equilibrium-settings arrow (drawing/style base arrow)
+                                                            {:equilibrium-ratio ratio})))))
+    state))
+
 (defn arm-arrow [state type shape]
   (assoc state :tool :arrow :arrow-style type :curve-shape shape :message nil))
 

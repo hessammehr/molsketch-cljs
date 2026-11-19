@@ -198,40 +198,69 @@
         (min 1 (/ inset degrees)))
       (- 1 parameter))))
 
-(defn arc-head [tip rear backward angle shape style]
+(defn arc-head [tip rear backward angle shape style & [reverse-offset control-scale]]
   ;; Native arc heads have a slightly smaller outline allowance than straight heads.
   (let [[_ left right :as full] (head-contour tip rear :full (update style :head-width - 0.009))]
     (case shape
       (:half-left :half-right)
       (let [right? (= shape :half-right)
             inward? (= right? (neg? angle))
-            shift (v/scale backward (* (if inward? 1 -1) (+ (/ (:line-width style) 2) 0.006)))
-            tip (v/translate tip shift) rear (v/translate rear shift)
+            shift (or reverse-offset
+                      (v/scale backward (* (if inward? 1 -1) (+ (/ (:line-width style) 2) 0.006))))
             wing (if right? (first left) (peek right))
-            control (if right? (v/translate (nth left 2) shift) (second right))]
+            control (if right? (nth left 2) (second right))
+            control (cond
+                      reverse-offset (v/translate rear (v/translate (v/scale shift 2)
+                                                        (v/scale (v/displacement rear control) control-scale)))
+                      right? (v/translate control shift)
+                      :else control)
+            tip (v/translate tip shift) rear (v/translate rear shift)]
         [(curves/line tip wing) [wing wing control rear] (curves/line rear tip)])
       full)))
 
-(defn arc-layout [{:keys [from to arc line-type head-type] :as object} style]
+(defn- join-arc-half-head [position tangent trim end travel contour width]
+  (let [rear (position trim)
+        direction (v/normalize (tangent trim) (js/Math.sign travel))
+        advance (v/inner-product direction (v/displacement rear (peek (second contour))))]
+    (if (pos? advance)
+      (let [across (v/scale (normal direction) (/ width 2))
+            edges (partition 2 1 (curves/samples contour))
+            covered? (some #(v/inside-polygon? edges (v/translate rear (v/scale across %)))
+                           [-0.98 -0.5 0 0.5 0.98])]
+        (if covered? trim
+          ;; Extend the butt cap just into the filled head, leaving its contour in place.
+          (+ trim (* (js/Math.sign travel)
+                     (min (abs (- end trim)) (/ (+ advance (* 0.04 width)) (v/len (tangent trim))))))))
+      trim)))
+
+(defn arc-layout [{:keys [from to arc line-type head-type] :as object} style
+                  & [{:keys [rounded-cutoff? reverse-head-offset join-half-heads?]}]]
   (when-let [{:keys [start sweep position tangent] :as frame} (curves/ellipse-frame from arc)]
     (when (> (abs sweep) 1e-8)
       (let [head (head-shape object) tail (tail-shape object)
             style (fit-heads style (curves/length (path object)) head tail)
             rounded? (neg? (:angle arc))
+            rounded-cutoff? (if (some? rounded-cutoff?) rounded-cutoff? rounded?)
             head-span (/ 0.9 (max 1 (count (remove #{:none} [head tail]))))
             end (fn [tip theta travel angle shape]
                   (if (= shape :none) {:angle theta :point tip}
                     (let [backward (fn [t] (v/normalize (tangent t) (- (js/Math.sign travel))))
-                          inset (arc-inset position theta travel tip (backward theta) (:head-center style) rounded?)
+                          inset (arc-inset position theta travel tip (backward theta) (:head-center style) rounded-cutoff?)
                           ;; A tight native arc uses a shorter head when the requested inset cannot fit.
                           inset (if (<= inset head-span) inset
                                   (min head-span (/ (v/degree-to-radian 61) (abs travel))))
                           trim (- theta (* travel inset)) rear (position trim)
                           scale (/ (v/distance tip rear) (max 1e-10 (:head-center style)))
-                          dimensions (reduce #(update %1 %2 * scale) style [:head-length :head-center :head-width])]
-                      {:angle trim :point rear
-                       :head {:type (or head-type :solid)
-                              :contour (arc-head tip rear (backward theta) angle shape dimensions)}})))
+                          dimensions (reduce #(update %1 %2 * scale) style [:head-length :head-center :head-width])
+                          type (or head-type :solid)
+                          contour (arc-head tip rear (backward theta) angle shape dimensions reverse-head-offset scale)
+                          cutoff (if (and join-half-heads? (= type :solid) (#{:solid :bold} (or line-type :solid))
+                                          (#{:half-left :half-right} shape))
+                                   (join-arc-half-head position tangent trim theta travel contour
+                                                       (if (= :bold line-type) (:bold-width style) (:line-width style)))
+                                   trim)]
+                      {:angle cutoff :point (position cutoff)
+                       :head {:type type :contour contour}})))
             a (end from start (- sweep) (- (:angle arc)) tail)
             b (end to (+ start sweep) sweep (:angle arc) head)
             shaft (when (pos? (* sweep (- (:angle b) (:angle a))))
@@ -312,6 +341,7 @@
                  (< (abs (v/inner-product u w)) (* radius radius 1e-6)))
         (let [half-gap (* (/ spacing 2) (- (js/Math.sign angle)))
               middle (+ start (/ sweep 2))
+              chord-normal (normal (v/normalize (v/displacement from to) 1))
               arm (fn [offset fraction shape reverse?]
                     (let [scale (+ 1 (/ offset radius))
                           resize #(v/translate center (v/scale (v/displacement center %) scale))
@@ -321,7 +351,16 @@
                       (arc-layout (assoc object :from (resize (if reverse? b a)) :to (resize (if reverse? a b))
                                          :arc (assoc arc :major (resize major) :minor (resize minor)
                                                           :angle (* angle fraction (if reverse? -1 1)))
-                                         :head shape :tail :none) style)))]
+                                         :head shape :tail :none)
+                                  style
+                                  {:rounded-cutoff? (and (neg? angle) (or (not reverse?) (= 1 fraction)))
+                                   :join-half-heads? true
+                                   ;; The reverse half-head follows the chord normal while its wing
+                                   ;; remains attached to the tangent-based contour.
+                                   :reverse-head-offset
+                                   (when reverse?
+                                     (v/scale chord-normal (* (if (= shape :half-right) 0.5 -0.5)
+                                                               (:line-width style))))})))]
           ;; Shorten around the middle of the bend before fitting the heads.
           [(arm half-gap (min 1 ratio) (head-shape object) false)
            (arm (- half-gap) (min 1 (/ 1 ratio)) (tail-shape object) true)])))))
