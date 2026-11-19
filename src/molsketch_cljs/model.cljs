@@ -520,12 +520,18 @@
                                     (dissoc bond :nodes :ends :source))) document (:bonds fragment))]
     [document (into #{} (map (fn [id] [:nodes id]) (vals mapping)))]))
 
+(defn import-style-mode [fragment] (::import-style-mode (meta fragment)))
+
+(defn with-import-style-mode [fragment mode]
+  ;; Import policy belongs to the transient fragment, not its saved drawing data.
+  (vary-meta fragment assoc ::import-style-mode mode))
+
 (defn copied-entity [fragment kind id ids offset]
   (if (= kind :groups)
     (into #{} (map (fn [[kind _ :as item]] [kind (ids item)])) (get-in fragment [kind id]))
-    (let [defaults (inherit-style reference-style (:style fragment))
-          entity (-> (get-in fragment [kind id]) (dissoc :cdx-path)
-                     (update :style #(inherit-style defaults %)))
+    (let [entity (cond-> (dissoc (get-in fragment [kind id]) :cdx-path)
+                   (not (import-style-mode fragment))
+                   (update :style #(inherit-style (inherit-style reference-style (:style fragment)) %)))
           translate #(v/translate % offset)]
       (case kind
         :nodes (transform-node entity translate)
@@ -563,7 +569,7 @@
 (defn append-document
   "Copy a drawing at an offset, reusing any explicitly matched nodes and bonds.
   Return the drawing, new selection and item ID map."
-  [document fragment offset & [shared]]
+  [document fragment offset & [shared {:keys [keep-drawing-style?]}]]
   (let [fragment (separate-stereo-groups document fragment)
         start (next-id document)
         entities (for [kind [:nodes :bonds :objects :groups] id (sort (keys (kind fragment)))
@@ -588,11 +594,13 @@
         schemes (into {} (map (fn [[id steps]] [(ids [:schemes id]) (mapv #(remap-step % ids) steps)])) (:schemes fragment))
         records (or (drawing-records fragment) [(drawing-record fragment)])]
     [(-> result
-         (cond-> (empty? (all-items document)) (assoc :style (:style fragment)))
+         (cond-> (and (not keep-drawing-style?) (not (import-style-mode fragment)) (empty? (all-items document)))
+           (assoc :style (:style fragment)))
          (cond-> (seq aromatic) (update :aromatic (fnil into []) aromatic))
          (cond-> (seq schemes) (update :schemes merge schemes))
          (cond-> (or (:cdx-source fragment) (seq (:cdx-imports fragment)))
            (update :cdx-imports (fnil conj []) (cond-> {:document fragment :ids ids :offset offset}
+                                                (import-style-mode fragment) (assoc :inherit-drawing-style? true)
                                                 (seq shared) (assoc :shared shared))))
          (cond-> (empty? (:nodes document)) (assoc :mol-chiral (:mol-chiral fragment 0)))
          (assoc :records (into (vec (drawing-records document))

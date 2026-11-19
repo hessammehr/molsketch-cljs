@@ -1079,11 +1079,14 @@
           start (max (source/maximum-id initial) (m/next-id document) reserved-id)
           [tree additions _]
           (reduce
-           (fn [[tree additions last-id] {:keys [ids offset shared attachment] fragment :document}]
+           (fn [[tree additions last-id] {:keys [ids offset shared attachment inherit-drawing-style?] fragment :document}]
              (if-not (some (fn [[[kind _ :as item] new-id]]
                              (and (not (contains? shared item)) (get-in document [kind new-id]))) ids)
                [tree additions last-id]
-               (let [original (write-edited fragment)
+               (let [fragment (cond-> fragment
+                                inherit-drawing-style? (assoc :style (:style document))
+                                inherit-drawing-style? (m/with-import-style-mode :combined))
+                     original (write-edited fragment)
                      visible-ids (into {} (map (fn [[[kind id] new-id]] [id new-id]) ids))
                      [mapping last-id] (reduce (fn [[mapping last-id] object]
                                                 (let [id (:id object)]
@@ -1093,7 +1096,8 @@
                      resources (source/merge-resources tree original)
                      imported (source/remap-tree original mapping (:fonts resources) (:colors resources) offset
                                                  (source/stereo-group-map tree original)
-                                                 (inherited-copy-properties document fragment original))
+                                                 (when-not inherit-drawing-style?
+                                                   (inherited-copy-properties document fragment original)))
                      [merged imported] (cond
                                          (seq shared) (merge-fused-source (:tree resources) imported shared)
                                          attachment (merge-attached-source (:tree resources) imported document attachment)

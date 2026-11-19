@@ -424,7 +424,7 @@
                  (require! (and (string? text) (not (str/blank? text))) "Insert needs chemical text")
                  (when (contains? command :match-style)
                    (require! (boolean? (:match-style command)) "match-style must be true or false"))
-                 (-> (transfer/read-text text (:filename command))
+                 (-> (transfer/read-text text (:filename command) (:style document))
                      (.then (fn [fragment]
                               (let [fragment (if (:match-style command) (templates/match-import-style document fragment) fragment)
                                     [document selection] (m/append-document document fragment (point (:offset command [0 0])))]

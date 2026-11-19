@@ -351,10 +351,11 @@
 
 (deftest inserted-aliases-target-the-new-molecule
   (async done
-    (let [commands [{:op "insert" :text "CCO" :offset [90 80]
+    (let [commands [{:op "insert" :text "CCO" :offset [90 80] :match-style true
                      :atoms [nil nil "oxygen"] :bonds [nil "attachment"]}
                     {:op "set-atom" :id "oxygen" :properties {:label-alignment "left"}}
-                    {:op "style" :items [["bonds" "attachment"]] :properties {:color "#21773F"}}]]
+                    {:op "style" :items [["bonds" "attachment"]] :properties {:color "#21773F"}}
+                    {:op "style" :scope "document" :properties {:line-width 1.25}}]]
       (-> (agent/apply-plan ethanol #{} (plan ethanol #{} commands))
           (.then (fn [{:keys [document ids]}]
                    (let [oxygen (second (ids "oxygen"))
@@ -362,6 +363,7 @@
                      (is (= :O (get-in document [:nodes oxygen :elem])))
                      (is (= :left (get-in document [:nodes oxygen :label-alignment])))
                      (is (= "#21773F" (get-in document [:bonds attachment :style :color])))
+                     (is (= 1.25 (:line-width (drawing/style document (get-in document [:bonds attachment])))))
                      (is (contains? (get-in document [:bonds attachment :nodes]) oxygen))
                      (is (nil? (get-in document [:nodes 3 :label-alignment])))
                      (done))))

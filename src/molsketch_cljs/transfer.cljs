@@ -7,6 +7,7 @@
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.native :as native]
             [molsketch-cljs.formats.molfile :as molfile]
+            [molsketch-cljs.model :as m]
             [molsketch-cljs.chemistry :as chemistry]))
 
 (defn download [content mime filename]
@@ -18,7 +19,14 @@
     (.click a)
     (js/setTimeout #(.revokeObjectURL js/URL url) 10000)))
 
-(defn read-text [text & [filename]]
+(defn read-smiles-input [lines style]
+  (let [read-line #(-> (chemistry/read-smiles % style) (.then (fn [fragment] (m/with-import-style-mode fragment :generated))))]
+    (-> (js/Promise.all (into-array (map read-line lines)))
+        (.then (fn [fragments]
+                 (cond-> (chemistry/combine-records (vec fragments))
+                   (nil? style) (m/with-import-style-mode nil)))))))
+
+(defn read-text [text & [filename style]]
   (let [source text text (str/trimr text) name (str/lower-case (or filename ""))]
     (try
       (cond
@@ -31,15 +39,14 @@
         (re-find #"V(?:2000|3000)" text) (js/Promise.resolve (chemistry/read-mol source))
         (or (str/ends-with? name ".smi") (str/ends-with? name ".smiles")
             (> (count (remove str/blank? (str/split-lines text))) 1))
-        (-> (js/Promise.all (clj->js (map chemistry/read-smiles (remove str/blank? (str/split-lines text)))))
-            (.then #(chemistry/combine-records (vec %))))
-        :else (chemistry/read-smiles text))
+        (read-smiles-input (remove str/blank? (str/split-lines text)) style)
+        :else (read-smiles-input [text] style))
       (catch :default error (js/Promise.reject error)))))
 
-(defn read-file [file]
+(defn read-file [file & [style]]
   (if (str/ends-with? (str/lower-case (.-name file)) ".cdx")
     (.then (.arrayBuffer file) #(chemdraw/read (cdx/read %)))
-    (.then (.text file) #(read-text % (.-name file)))))
+    (.then (.text file) #(read-text % (.-name file) style))))
 
 (defn copy-smiles [document]
   (-> (chemistry/export-smiles document)

@@ -126,11 +126,12 @@
 
 (defn read-transfer [data]
   (let [files (vec (array-seq (.-files data)))
-        text (.getData data "text/plain")]
+        text (.getData data "text/plain")
+        style (:style (current))]
     (cond
-      (seq files) (-> (js/Promise.all (into-array (map transfer/read-file files)))
+      (seq files) (-> (js/Promise.all (into-array (map #(transfer/read-file % style) files)))
                       (.then #(chemistry/combine-records (vec %))))
-      (not (str/blank? text)) (transfer/read-text text))))
+      (not (str/blank? text)) (transfer/read-text text nil style))))
 
 (defn paste! [event]
   (when-not (editing-text? event)
@@ -147,7 +148,7 @@
 (defn submit-structure! [value position preview?]
   (swap! app-state dissoc :structure-input)
   (some-> @svg-element .focus)
-  (receive-import! (transfer/read-text value) position preview? "Could not insert structure: "))
+  (receive-import! (transfer/read-text value nil (:style (current))) position preview? "Could not insert structure: "))
 
 (defn clean! []
   (let [base (current) selection (:selection @app-state)]

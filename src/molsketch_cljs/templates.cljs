@@ -151,13 +151,15 @@
                        (cond-> system (:circle-style system)
                          (assoc-in [:circle-style :line-width] (:line-width target))))
         scaled (if (= 1 factor) fragment (m/transform-selection fragment #{} #(v/scale % factor)))]
-    (-> scaled
-        (update :style text-style)
-        (update :nodes #(update-vals % (fn [node] (text-entity (dissoc node :label-pos :label-box) :label-runs))))
-        (update :bonds #(update-vals % (fn [bond] (update bond :style geometry-style))))
-        (update :objects #(update-vals % (fn [object] (text-entity object :runs))))
-        (cond-> (seq (:aromatic scaled))
-          (update :aromatic #(mapv (fn [entry] (update entry :systems (fn [systems] (mapv circle-style systems)))) %))))))
+    (if (= :generated (m/import-style-mode fragment))
+      (assoc scaled :style target)
+      (-> scaled
+          (update :style text-style)
+          (update :nodes #(update-vals % (fn [node] (text-entity (dissoc node :label-pos :label-box) :label-runs))))
+          (update :bonds #(update-vals % (fn [bond] (update bond :style geometry-style))))
+          (update :objects #(update-vals % (fn [object] (text-entity object :runs))))
+          (cond-> (seq (:aromatic scaled))
+            (update :aromatic #(mapv (fn [entry] (update entry :systems (fn [systems] (mapv circle-style systems)))) %)))))))
 
 (defn attachment-site? [document id]
   (when-let [node (get-in document [:nodes id])]

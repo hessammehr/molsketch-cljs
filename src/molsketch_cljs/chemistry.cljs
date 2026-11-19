@@ -109,12 +109,13 @@
             (orient-generated-rings document (map #(mapv inc %) rings))
             (m/components document))))
 
-(defn read-smiles [text]
-  (with-molecule (str/trim text)
-    (fn [^js molecule]
-      (let [document (generated-document molecule (:bond-length m/default-style))]
-        (cond-> document
-          (and (str/includes? text "@") (empty? (m/stereo-groups document))) (assoc :mol-chiral 1))))))
+(defn read-smiles [text & [style]]
+  (let [style (m/inherit-style m/default-style style)]
+    (with-molecule (str/trim text)
+      (fn [^js molecule]
+        (let [document (assoc (generated-document molecule (:bond-length style)) :style style)]
+          (cond-> document
+            (and (str/includes? text "@") (empty? (m/stereo-groups document))) (assoc :mol-chiral 1)))))))
 
 (defn geometry-r-group? [document id node]
   (and (abbreviations/r-group? node)
@@ -383,15 +384,21 @@
 (defn combine-records [documents]
   (if (= 1 (count documents))
     (first documents)
-    (first
-     (reduce (fn [[canvas x] document]
-               (let [positions (map :pos (vals (:nodes document)))
-                     left (reduce min 0 (map first positions))
-                     right (reduce max 0 (map first positions))
-                     top (reduce min 0 (map second positions))
-                     [canvas _] (m/append-document canvas document [(- x left) (- top)])]
-                 [canvas (+ x (- right left) (* 2 (get-in canvas [:style :bond-length])))]))
-             [m/blank 0] documents))))
+    ;; A batch containing generated structures uses their receiving drawing's
+    ;; style. Copies of styled sources keep their own artwork through both placements.
+    (let [style (some #(when (m/import-style-mode %) (:style %)) documents)
+          canvas (cond-> m/blank style (assoc :style style))
+          [combined] (reduce (fn [[canvas x] document]
+                               (let [positions (map :pos (vals (:nodes document)))
+                                     left (reduce min 0 (map first positions))
+                                     right (reduce max 0 (map first positions))
+                                     top (reduce min 0 (map second positions))
+                                     [canvas _] (m/append-document canvas document [(- x left) (- top)]
+                                                                   nil {:keep-drawing-style? (some? style)})]
+                                 [canvas (+ x (- right left) (* 2 (get-in canvas [:style :bond-length])))]))
+                             [canvas 0] documents)]
+      (cond-> combined style
+        (m/with-import-style-mode (if (every? #(= :generated (m/import-style-mode %)) documents) :generated :combined))))))
 
 (defn sdf-record-parts [document]
   (let [records (filterv #(map? (:properties %)) (m/drawing-records document))
