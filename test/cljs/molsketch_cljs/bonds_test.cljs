@@ -289,6 +289,17 @@
       (is (every? #(< (abs (- authored %)) 0.005) (offsets strokes)))
       (is (every? #(< % 0.005) (map #(abs (- %1 %2)) gaps measured))))))
 
+(deftest browser-point-gap-export-matches-the-native-stroke-contours
+  (let [input (cdxml/read (fs/readFileSync "test/fixtures/transfer/point-spacing-export.cdxml" "utf8"))
+        native (native-bond-strokes "test/fixtures/native/point-spacing-export.svg")]
+    (doseq [[id count-strokes width] [[3 2 0.75] [6 2 0.75] [9 2 1.25] [12 3 1.25]]
+            :let [strokes (rendered-strokes input id)
+                  paired (map #(vector % (closest-stroke native (:ends %))) strokes)]]
+      (is (= count-strokes (count strokes) (count (distinct (map second paired)))))
+      (doseq [[expected actual] paired]
+        (is (< (endpoint-error (:ends expected) (:ends actual)) 0.007))
+        (is (< (abs (- (:width actual) width)) 0.001))))))
+
 (deftest private-reference-offset-bonds
   (when-let [source (.-MOLSKETCH_REFERENCE_CDXML js/process.env)]
     (when-let [svg (.-MOLSKETCH_REFERENCE_SVG js/process.env)]

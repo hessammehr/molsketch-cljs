@@ -426,6 +426,84 @@ test("resizing the drawing area keeps the artwork and pointer at the same scale"
     matrix.before[0]);
 });
 
+test("set point gaps in the inspectors and retain them in both ChemDraw downloads", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const rows = [[180, 450], [240, 525], [300, 450], [360, 525]];
+  await tool("Double bond");
+  await page.keyboard.down("Alt");
+  for (const [row, end] of rows.slice(0, 3)) await drag([400, row], [end, row]);
+  await page.keyboard.up("Alt");
+  await page.mouse.move(...await point([400, 360]));
+  await canvas.press("3");
+  await page.keyboard.down("Alt");
+  await drag([400, 360], [525, 360]);
+  await page.keyboard.up("Alt");
+  await countBonds(4);
+  await tool("Select");
+  const lastBond = canvas.locator("[data-bond]").last();
+  await lastBond.locator("line").nth(2).waitFor({ state: "attached" });
+  const setGaps = async (dialog, lineWidth, spacing) => {
+    await dialog.getByLabel("Line width (pt)", { exact: true }).fill(lineWidth);
+    await dialog.getByLabel("Stroke spacing (pt or %)", { exact: true }).fill(spacing);
+    await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+    await dialog.waitFor({ state: "detached" });
+  };
+  await canvas.press("Shift+m");
+  await setGaps(page.getByRole("dialog", { name: "Drawing style" }), "1.25", "5.5 pt");
+  for (const [row] of rows.slice(0, 2)) {
+    await page.mouse.move(...await point([425, row]));
+    await canvas.press("Enter");
+    const edit = page.getByRole("dialog", { name: "Edit bond" });
+    await edit.getByText("Dimensions", { exact: true }).click();
+    await setGaps(edit, "0.75", "2.25 pt");
+  }
+  const geometries = () => canvas.locator("[data-bond]").evaluateAll(bonds => bonds.map(bond => {
+    const lines = [...bond.querySelectorAll("line")];
+    const levels = lines.map(line => line.y1.baseVal.value).sort((a, b) => a - b);
+    const length = Math.abs(lines[0].x1.baseVal.value - lines[0].x2.baseVal.value);
+    return { gaps: levels.slice(1).map((y, i) => y - levels[i]), length };
+  }));
+  const check = async () => {
+    const geometry = await geometries();
+    assert.deepEqual(geometry.map(bond => bond.gaps.length), [1, 1, 1, 2]);
+    geometry.forEach(({ gaps, length }, i) => {
+      near(length, i % 2 === 0 ? 20 : 50, 0.002);
+      gaps.forEach(gap => near(gap, i < 2 ? 2.25 : 5.5, 0.001));
+    });
+  };
+  await check();
+  await click(800, 450);
+  await screenshot(page, "point-spacing-export.png");
+  const files = [];
+  const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+  for (const format of ["cdxml", "cdx"]) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const name = `point-spacing-export.${format}`;
+    if (folder) await download.saveAs(resolve(folder, name));
+    files.push({ name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) });
+  }
+  const xml = new DOMParser().parseFromString(files[0].buffer.toString(), "application/xml");
+  assert.equal(xml.documentElement.getAttribute("BondSpacingAbs"), "5.5");
+  const bonds = Array.from(xml.getElementsByTagName("b"));
+  assert.deepEqual(bonds.map(bond => Number(bond.getAttribute("BondSpacing"))), [11.3, 4.5, 27.5, 11]);
+  assert.ok(bonds.every(bond => !bond.hasAttribute("BondSpacingAbs")));
+  assert.equal(xml.getElementsByTagName("objecttag").length, 4);
+  for (const file of files) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await countBonds(4);
+    await check();
+  }
+});
+
 test("compact toolbar draws and reopens a filled fused ring reaction", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const checkToolbar = async (width, height) => {

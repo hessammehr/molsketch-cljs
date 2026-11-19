@@ -5,6 +5,7 @@
             [molsketch-cljs.formats.cdx-anchors :as anchors]
             [molsketch-cljs.formats.cdx-aromatic :as aromatic]
             [molsketch-cljs.formats.cdx-reactions :as reactions]
+            [molsketch-cljs.formats.cdx-spacing :as spacing]
             [molsketch-cljs.formats.cdx-text :as text]
             [molsketch-cljs.formats.cdxml-schema :as schema]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
@@ -83,6 +84,7 @@
                                                                   (or (chemdraw/native-repeat-tag-names value)
                                                                       (anchors/tag-name? value)
                                                                       (aromatic/tag-name? value)
+                                                                      (spacing/tag-name? value)
                                                                       (reactions/tag-name? value)))
                                                            (text/utf8 value)
                                                            (schema/encode entry value))]
@@ -184,6 +186,7 @@
                                                      (or (= data chemdraw/bracket-tag-name) (= data chemdraw/repeat-pattern-tag-name)
                                                          (anchors/tag-bytes? data)
                                                          (aromatic/tag-bytes? data)
+                                                         (spacing/tag-bytes? data)
                                                          (reactions/tag-bytes? data)))
                                                 (text/decode data charset)
                                                 :else (schema/decode entry data charset)))

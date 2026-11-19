@@ -9,6 +9,7 @@
             [molsketch-cljs.formats.cdx-groups :as layout]
             [molsketch-cljs.formats.cdx-reactions :as reactions]
             [molsketch-cljs.formats.cdx-ring-fills :as fills]
+            [molsketch-cljs.formats.cdx-spacing :as spacing]
             [molsketch-cljs.formats.cdx-text :as text]
             [molsketch-cljs.formats.cdx-source :as source]
             [molsketch-cljs.formats.cdx-stereo :as stereo]
@@ -171,9 +172,10 @@
 
 (defn object-style [object colors]
   (not-empty
-   (merge (into {} (for [[key tag] coordinate-styles :when (prop object tag)] [key (coord-prop object tag 0)]))
-          (relative-bond-spacing object)
-          (when (prop object 0x301) {:color (get colors (number-prop object 0x301 0) "#000000")}))))
+   (spacing/restore object
+     (merge (into {} (for [[key tag] coordinate-styles :when (prop object tag)] [key (coord-prop object tag 0)]))
+            (relative-bond-spacing object)
+            (when (prop object 0x301) {:color (get colors (number-prop object 0x301 0) "#000000")})))))
 
 (defn bond-end-ids [object]
   [(number-prop object 0x604 0) (number-prop object 0x605 0)])
@@ -934,9 +936,9 @@
 
 (defn bond-warnings
   ([document] (bond-warnings document (when (or (:cdx-source document) (seq (:cdx-imports document))
-                                               (seq (m/current-aromatic document))) (write document))))
+                                               (seq (m/current-aromatic document)) (seq (spacing/point-bonds document))) (write document))))
   ([document tree]
-   (cond-> []
+   (cond-> (spacing/warnings document tree)
      (:aromatic-omissions tree)
      (conj "Some rings use bond lines in ChemDraw. Molsketch restores their circles on reopen. Use SVG or EMF to retain the circular artwork.")
      (:cross-fragment-edits tree)
@@ -951,9 +953,7 @@
                   (= "middle" (:anchor (drawing/label-layout document id))))) (:nodes document))
      (conj "ChemDraw 18 can shift centred abbreviations with multiple attachments. SVG preserves their placement.")
      (some #(and (= 2 (:order %)) (= :dash (:display2 %))) (abbreviations/chemical-bonds document))
-     (conj "ChemDraw 18 saves a double bond with a dashed secondary stroke as bond order 1.5 in the tested import. Verify the intended bond type after transfer.")
-     (some #(some? (get-in % [:style :bond-spacing-abs])) (cons document (abbreviations/chemical-bonds document)))
-     (conj "Absolute bond spacing is retained as format data, but differs visually in the tested ChemDraw 18 CDXML import. Use SVG for exact artwork and verify spacing in ChemDraw."))))
+     (conj "ChemDraw 18 saves a double bond with a dashed secondary stroke as bond order 1.5 in the tested import. Verify the intended bond type after transfer."))))
 
 (defn cdx-radical-warnings [document]
   (cond-> (vec (radical-warnings document))
@@ -1001,6 +1001,7 @@
 (defn export-warnings [document]
   (let [tree (when (or (:cdx-source document) (seq (:cdx-imports document))
                       (seq (m/current-aromatic document)) (seq (m/stereo-group-keys document))
+                      (seq (spacing/point-bonds document))
                       (some #(= :bracketed-group (:feature %)) (:warnings document))) (write document))]
     (cond-> (vec (concat (arrow-warnings document) (reaction-warnings document) (cdx-radical-warnings document)
                          (cdx-caption-warnings document) (bond-warnings document tree)
@@ -1414,6 +1415,7 @@
         (patch-repeat-units document baseline resources)
         (write-repeat-units document resources)
         (write-automatic-double-centres document)
+        (spacing/write-bonds document)
         (anchors/write-tags document baseline)
         (fills/write-fills document baseline #(color-id resources (str/lower-case %)) ring-fill-graphics))))
 

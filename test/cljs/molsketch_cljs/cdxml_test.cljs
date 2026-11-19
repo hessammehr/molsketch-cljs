@@ -197,6 +197,32 @@
     (is (= 1.5 (get-in native [:bonds 102 :order])))
     (is (not-any? #(str/includes? % "Absolute bond spacing") (cdxml/export-warnings m/blank)))))
 
+(deftest browser-point-gap-exports-recover-both-style-scopes-after-native-save
+  (let [file "point-spacing-export"
+        input (fs/readFileSync (str "test/fixtures/transfer/" file ".cdxml") "utf8")
+        original (cdxml/read input)
+        binary (-> (fs/readFileSync (str "test/fixtures/native/" file ".cdx")) cdx/read chemdraw/read)
+        xml (cdxml/read (fs/readFileSync (str "test/fixtures/native/" file ".cdxml") "utf8"))
+        explicit-native-edit (cdxml/read (str/replace-first input "BondSpacing=\"11.3\"" "BondSpacing=\"32\""))
+        effective (fn [doc]
+                    (let [row #(get-in doc [:nodes (first (m/ends %)) :pos 1])]
+                      (mapv #(drawing/bond-separation doc %) (sort-by row (vals (:bonds doc))))))]
+    (doseq [document [original binary xml]]
+      (is (= 5.5 (get-in document [:style :bond-spacing-abs])))
+      (is (= [2.25 2.25 5.5 5.5] (effective document)))
+      (is (= 8 (count (:nodes document))))
+      (is (= [2 2 2 3] (sort (map :order (vals (:bonds document)))))))
+    (is (= 0.32 (get-in explicit-native-edit [:bonds 3 :style :bond-spacing])))
+    (is (nil? (get-in explicit-native-edit [:bonds 3 :style :bond-spacing-abs])))
+    (let [single (-> original (assoc-in [:bonds 3 :order] 1) cdxml/write cdxml/read)
+          cleared (-> original (update :style dissoc :bond-spacing-abs) cdxml/write cdxml/read)]
+      (is (= 2.25 (get-in single [:bonds 3 :style :bond-spacing-abs])))
+      (is (nil? (get-in cleared [:bonds 9 :style :bond-spacing])))
+      (is (nil? (get-in cleared [:style :bond-spacing-abs]))))
+    (let [narrow (assoc-in original [:bonds 3 :style :bond-spacing-abs] 0.5)]
+      (doseq [warnings [(cdxml/export-warnings narrow) (chemdraw/export-warnings narrow)]]
+        (is (some #(str/includes? % "outside ChemDraw's supported range") warnings))))))
+
 (deftest text-resources-precede-drawing-objects
   (doseq [document [(assoc m/blank :nodes {1 {:elem :C :pos [50 50] :radical 2 :hydrogen-count 3}})
                     (-> (cdxml/read source)
