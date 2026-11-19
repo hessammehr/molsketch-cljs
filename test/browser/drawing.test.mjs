@@ -228,6 +228,87 @@ test("text opens at the drawing and selection follows the connected molecule", a
   assert.deepEqual(await lineGeometry(canvas), geometry);
 });
 
+test("draw and edit hydrogen-first formulas as atoms", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const water = canvas.locator("text").filter({ hasText: /^H2O$/ });
+  const isotope = canvas.locator("text").filter({ hasText: /^18OH2$/ });
+  const formula = page.getByRole("textbox", { name: "Atom or label" });
+  const typeAt = async (x, text) => {
+    await page.mouse.move(...await point([x, 270]));
+    await canvas.press("t");
+    await formula.fill(text);
+    await formula.press("Enter");
+    await formula.waitFor({ state: "detached" });
+  };
+  const inspectRuns = label => label.locator("tspan").evaluateAll(runs => runs.map(run =>
+    [run.textContent, Number(run.getAttribute("y")), Number(run.getAttribute("font-size"))]));
+
+  await tool("Oxygen (O)");
+  await click(310, 270);
+  await water.waitFor();
+  await tool("Nitrogen (N)");
+  for (const x of [590, 800]) await click(x, 270);
+  await typeAt(590, "H₂O");
+  await typeAt(800, "H₂¹⁸O");
+  await water.nth(1).waitFor();
+  await isotope.waitFor();
+  const runs = await inspectRuns(water.first());
+  assert.deepEqual(runs.map(([text]) => text), ["H", "2", "O"]);
+  assert.equal(runs[0][1], runs[2][1]);
+  assert.ok(runs[1][1] > runs[0][1] && runs[1][2] < runs[0][2]);
+  const marked = await inspectRuns(isotope);
+  assert.equal(marked[0][0], "18");
+  assert.ok(marked[0][1] < marked[1][1] && marked[0][2] < marked[1][2]);
+
+  await tool("Bond");
+  await drag([590, 270], [554, 270]);
+  await countBonds(1);
+  await canvas.locator("text").filter({ hasText: /^OH$/ }).waitFor();
+  assert.equal(await water.count(), 1);
+  await canvas.press("Control+z");
+  await countBonds(0);
+  await water.nth(1).waitFor();
+  await tool("Select");
+  await click(1030, 460);
+  await screenshot(page, "water-formulas.png");
+
+  async function save(format) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, `water-formulas.${format}`));
+    return readFile(await download.path());
+  }
+  const xml = await save("cdxml");
+  const binary = await save("cdx");
+  const doc = new DOMParser().parseFromString(xml.toString(), "application/xml");
+  const nodes = Array.from(doc.getElementsByTagName("n"));
+  assert.deepEqual(nodes.map(node => node.getElementsByTagName("t")[0].getAttribute("LabelAlignment")),
+    ["Right", "Right", "Left"]);
+  assert.equal(nodes[1].getAttribute("NumHydrogens"), "2");
+  assert.equal(nodes[2].getAttribute("Isotope"), "18");
+  const checkSmiles = async () => {
+    assert.deepEqual((await save("smiles")).toString().trim().split(".").sort(), ["O", "O", "[18OH2]"].sort());
+  };
+  await checkSmiles();
+  await save("svg");
+  for (const [format, buffer] of [["cdxml", xml], ["cdx", binary]]) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await water.first().waitFor({ state: "detached" });
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles({ name: `water-formulas.${format}`,
+      mimeType: "application/octet-stream", buffer });
+    await water.nth(1).waitFor();
+    await isotope.waitFor();
+    await checkSmiles();
+  }
+});
+
 test("all element keys from ChemDraw act at the atom hotspot", async t => {
   const { page, canvas, tool, point, drag } = await drawing(t);
   await tool("Bond");

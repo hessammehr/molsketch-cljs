@@ -7,6 +7,7 @@
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
+            [molsketch-cljs.formats.native :as native]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.util :as v]
             ["fs" :as fs]))
@@ -15,12 +16,28 @@
 
 (deftest measured-helvetica-label-bounds
   ;; Native ChemDraw reference: atom 24, OH, 10pt Helvetica, baseline below.
-  (let [document (assoc m/blank :nodes {24 {:pos [75 111.70310974121094] :elem :O :hydrogen-count 1}})
+  (let [document (assoc m/blank :nodes {24 {:pos [75 111.70310974121094] :elem :O :hydrogen-count 1 :label-alignment :left}})
         layout (drawing/label-layout document 24)
         [x y] (:pos layout) [[left top] [right bottom]] (:box layout)]
     (is (near? 71.11083984375 x))
     (is (near? 115.38719177246094 y))
     (is (every? true? (map near? [71.50 108.02 85.37 115.60] [left top right bottom])))))
+
+(deftest generated-isolated-formulas-match-native-order-and-neutral-bounds
+  (let [draft (native/read (fs/readFileSync "test/fixtures/transfer/isolated-formulas.molsketch" "utf8"))
+        saved (cdxml/read (fs/readFileSync "test/fixtures/native/isolated-formulas.cdxml" "utf8"))
+        pairs (for [id (sort (keys (:nodes draft)))]
+                [(drawing/label-layout draft id) (drawing/label-layout saved id)])
+        label-text #(str/replace (apply str (map :text (:runs %))) "−" "-")
+        neutral (filter #(= :right (:alignment (second %))) pairs)]
+    (is (= 24 (count (:nodes saved)) (count pairs)))
+    (is (= 9 (count neutral)))
+    (doseq [[actual recorded] pairs]
+      (is (= (label-text recorded) (label-text actual)))
+      (is (= (:alignment recorded) (:alignment actual))))
+    (doseq [[actual recorded] neutral]
+      (is (every? #(< (abs %) 0.005) (map - (:pos actual) (:pos recorded))))
+      (is (every? #(< (abs %) 0.005) (map - (flatten (:box actual)) (flatten (:box recorded))))))))
 
 (deftest measured-kerning-and-subscript-position
   (let [font m/default-style

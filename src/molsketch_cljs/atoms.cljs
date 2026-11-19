@@ -30,6 +30,15 @@
     (re-pattern (str "(" mass-or-charge "+)?([A-Z][a-z]?)(H(" hydrogen-count "*))?"
                      "(?:(" mass-or-charge "*)([+−⁺⁻-])(" mass-or-charge "*))?"))))
 
+(def ^:private leading-hydrogen-formula
+  (re-pattern (str "H([0-9" subscript-digits "]*)([" superscript-digits "]*)([A-Z][a-z]?)([0-9"
+                   superscript-digits "+−⁺⁻-]*)")))
+
+(defn- atom-formula-parts [text]
+  (or (re-matches atom-formula text)
+      (when-let [[_ count mass element charge] (re-matches leading-hydrogen-formula text)]
+        (re-matches atom-formula (str mass element "H" count charge)))))
+
 (defn integer [text low high description]
   (let [text (str/escape (str/trim (str text)) plain-numbers) value (js/Number text)]
     (when-not (and (re-matches #"[+-]?[0-9]+" text) (js/Number.isInteger value) (<= low value high))
@@ -43,10 +52,10 @@
       [(if (= prefix "or") :or :and) (integer number 1 65535 "Group number")]
       (throw (ex-info "Enter abs, or followed by a group number, & followed by a group number, or none" {})))))
 
-(defn parse-body
-  "Parse one atom (Cl, NH₂, ¹³CH₃⁻, [NH4+], D/T), or retain a display label.
+(defn- parse-body
+  "Parse one atom or retain a display label.
   Recognised groups receive their graph when the label is applied."
-  [text]
+  [text formula-parts]
   (let [text (str/trim text)
         text (if (and (str/starts-with? text "[") (str/ends-with? text "]")) (subs text 1 (dec (count text))) text)
         alias (str/escape text plain-subscripts)
@@ -57,7 +66,7 @@
       (#{"D" "T"} text) {:elem :H :isotope (if (= text "D") 2 3)}
       (= text "R") (assoc abbreviations/r-group :elem :C)
       :else
-      (if-let [[_ mass element h count before sign after] (re-matches atom-formula text)]
+      (if-let [[_ mass element h count before sign after] (formula-parts text)]
         (if-not (element-set (keyword element)) display
           (let [magnitude (or (not-empty before) (not-empty after) "1")]
             (when (and (seq before) (seq after))
@@ -68,14 +77,17 @@
               sign (assoc :charge (* (if (#{"+" "⁺"} sign) 1 -1) (integer magnitude 1 127 "Charge magnitude"))))))
         display))))
 
-(defn parse-label [text]
+(defn- parse-text-label [text formula-parts]
   (let [text (str/trim text)
         radical (case (last text) ":" 1 "•" 2 "·" 2 nil)
         body (if radical (subs text 0 (dec (count text))) text)]
-    (cond-> (parse-body body) radical (assoc :radical radical))))
+    (cond-> (parse-body body formula-parts) radical (assoc :radical radical))))
 
-(defn hydrogen-first-formula? [{:keys [label elem hydrogen-count label-runs] :or {elem :C}}]
-  ;; Some native labels store the outward group in reading order, e.g. HO.
+(defn parse-label [text]
+  (parse-text-label text atom-formula-parts))
+
+(defn- hydrogen-first-formula? [{:keys [label elem hydrogen-count label-runs] :or {elem :C}}]
+  ;; A native label stored in reading order must agree with the atom's own hydrogen count.
   (when (and (seq label-runs) (every? :formula? label-runs))
     (when-let [[_ count element] (re-matches #"H([0-9]*)([A-Z][a-z]?)" (str/trim label))]
       (and (= elem (keyword element))
@@ -85,7 +97,8 @@
   (and (not (:generic-nickname node))
        (or (str/blank? label)
            (hydrogen-first-formula? node)
-           (try (let [parsed (parse-label label)] (and (nil? (:label parsed)) (= elem (:elem parsed))))
+           (try (let [parsed (parse-text-label label (partial re-matches atom-formula))]
+                  (and (nil? (:label parsed)) (= elem (:elem parsed))))
                 (catch :default _ false)))))
 
 (defn fields [node]

@@ -98,6 +98,8 @@ The moved reaction route records two arrows and an upright condition following a
 
 The esterification walkthrough draws all four molecules on the canvas and links them through two plus signs in one Arrow drag. The native re-saves preserve the four chemical identities and the ordered pair of separator links.
 
+The isolated-formula sheet pairs 24 generated labels with a ChemDraw save. The test compares label order across the sheet and typography for the nine hydrogen-first examples. The water walkthrough records a brush-placed molecule and two typed formulas. Both native re-saves retain their chemical identities.
+
 The separately verified ChemDraw re-save of the structure specimen checks 11 molecular components, eight groups, and four arrows against the authored drawing. It uses publicly specified molecules.
 
 Native SVG files are independent visual targets. The expected/ files are snapshots of the editor's current behaviour. A snapshot match detects side effects; it does **not** establish equivalence to ChemDraw.

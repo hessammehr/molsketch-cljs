@@ -25,6 +25,12 @@
                            ["NH3+2" {:elem :N :hydrogen-count 3 :charge 2}]
                            ["[NH₄⁺]" {:elem :N :hydrogen-count 4 :charge 1}]
                            ["¹⁸O⁻" {:elem :O :isotope 18 :charge -1}]
+                           ["H₂O" {:elem :O :hydrogen-count 2}] ["H2O" {:elem :O :hydrogen-count 2}]
+                           ["[H₂¹⁸O]" {:elem :O :isotope 18 :hydrogen-count 2}]
+                           ["H₃O⁺" {:elem :O :hydrogen-count 3 :charge 1}]
+                           ["HO⁻" {:elem :O :hydrogen-count 1 :charge -1}]
+                           ["HF" {:elem :F :hydrogen-count 1}]
+                           ["H₂O₂" {:elem :C :label "H₂O₂"}]
                            ["Fe³⁺" {:elem :Fe :charge 3}] ["Fe⁺³" {:elem :Fe :charge 3}]
                            ["Fe+3" {:elem :Fe :charge 3}] ["Fe3+" {:elem :Fe :charge 3}]
                            ["O−" {:elem :O :charge -1}] ["D" {:elem :H :isotope 2}] ["²H" {:elem :H :isotope 2}]
@@ -39,6 +45,48 @@
     (is (thrown? js/Error (atoms/parse-label text))))
   (is (= 118 (count atoms/element-set)))
   (is (= 118 (atoms/atomic-numbers :Og))))
+
+(deftest isolated-formulas-use-native-order-and-keep-scripts
+  (doseq [[properties expected right?]
+          [[{:elem :O} ["H" "2" "O"] true]
+           [{:elem :F} ["HF"] true] [{:elem :Cl} ["HCl"] true]
+           [{:elem :S} ["H" "2" "S"] true] [{:elem :Te :hydrogen-count 2} ["H" "2" "Te"] true]
+           [{:elem :N} ["N" "H" "3"] false] [{:elem :P} ["P" "H" "3"] false]
+           [{:elem :O :isotope 18} ["18" "O" "H" "2"] false]
+           [{:elem :O :charge 1} ["O" "H" "3" "+"] false]
+           [{:elem :O :charge -1} ["O" "H" "−"] false]
+           [{:elem :O :radical 2} ["O" "H" "•"] false]
+           [{:elem :O :hide-hydrogens? true} ["O"] false]
+           [{:elem :O :label-alignment :left} ["O" "H" "2"] false]]]
+    (let [document (assoc-in m/blank [:nodes 1] (assoc properties :pos [50 60]))
+          label (drawing/label-layout document 1)]
+      (is (= expected (mapv :text (:runs label))))
+      (is (= (if right? "end" "start") (:anchor label)))))
+  (let [water (assoc-in m/blank [:nodes 1] {:elem :O :pos [50 60]})
+        bonded (m/connect (assoc-in water [:nodes 2] {:elem :C :pos [35 60]}) 1 2)
+        label #(drawing/label-layout % 1)
+        reopens [(-> water cdxml/write cdxml/read)
+                 (-> water chemdraw/write cdx/write cdx/read chemdraw/read)]]
+    (is (= "OH" (apply str (map :text (:runs (label bonded))))))
+    (doseq [document (cons water reopens)]
+      (is (= ["H" "2" "O"] (mapv :text (:runs (label document)))))
+      (is (= 32 (bit-and 96 (:face (second (:runs (label document))))))))))
+
+(deftest native-water-resaves-retain-the-typed-formula-chemistry
+  (async done
+    (let [file "test/fixtures/native/water-formulas"
+          xml (cdxml/read (fs/readFileSync (str file ".cdxml") "utf8"))
+          binary (chemdraw/read (cdx/read (fs/readFileSync (str file ".cdx"))))]
+      (doseq [document [xml binary]
+              :let [ids (sort (keys (:nodes document)))
+                    labels (mapv #(drawing/label-layout document %) ids)]]
+        (is (= ["H2O" "H2O" "18OH2"] (mapv #(apply str (map :text (:runs %))) labels)))
+        (is (= ["end" "end" "start"] (mapv :anchor labels)))
+        (is (= [2 2 2] (mapv #(m/hydrogens document %) ids)))
+        (is (= [nil nil 18] (mapv #(get-in document [:nodes % :isotope]) ids))))
+      (-> (js/Promise.all #js [(chemistry/write-smiles xml) (chemistry/write-smiles binary)])
+          (.then (fn [smiles] (is (= "O.O.[18OH2]" (aget smiles 0) (aget smiles 1))) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
 
 (deftest property-preview-history-and-cancellation
   (let [start (assoc (editor/create ethanol) :selection #{[:nodes 3]})

@@ -68,11 +68,15 @@
       (join-runs (mapcat identity (interpose [{:text "\n"}] groups)))) runs))
 
 (defn automatic-label-alignment [document id]
-  (let [node (get-in document [:nodes id])
-        vectors (map #(v/displacement (:pos node) (get-in document [:nodes % :pos])) (m/neighbours document id))
+  (let [{:keys [pos elem label isotope charge radical hide-hydrogens?]} (get-in document [:nodes id])
+        vectors (map #(v/displacement pos (get-in document [:nodes % :pos])) (m/neighbours document id))
         [x y] (reduce v/translate [0 0] (map #(v/normalize % 1) vectors))]
     (cond
-      (and (= :N (:elem node)) (>= (count vectors) 2) (pos? (m/hydrogens document id))
+      ;; Neutral, unmarked chalcogen and halogen hydrides read hydrogen first in isolation.
+      (and (empty? vectors) (#{:O :S :Se :Te :F :Cl :Br :I :At} elem)
+           (nil? label) (nil? isotope) (zero? (or charge 0)) (zero? (or radical 0))
+           (not hide-hydrogens?) (pos? (m/hydrogens document id))) :right
+      (and (= :N elem) (>= (count vectors) 2) (pos? (m/hydrogens document id))
            (> (abs y) (max 0.1 (abs x)))) (if (pos? y) :above :below)
       (> x (* 0.1 (count vectors))) :right
       :else :left)))
