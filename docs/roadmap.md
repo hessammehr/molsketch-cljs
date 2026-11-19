@@ -37,6 +37,7 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [x] Regular rings, alternating bonds, and bond fusion.
 - [x] Element changes, multiple bonds, wedge/hash rendering, inferred hydrogens, charges/isotopes in the model.
 - [x] Basic captions, straight/curved arrows, rotation, zoom/pan, native drawing files, and browser autosave.
+- [x] Fit the selection or full drawing and zoom at the pointer. Retarget hover shortcuts after a viewport change. Verify a focused bond edit on an ecdysteroid in Labo, return to the full view, and undo the bond edit in that view.
 - [x] Edit multiline captions and reaction conditions in place with a live preview, range formatting, alignment, and one-step Undo. Preserve styled text and reaction links through browser SVG copy and molsketch readback of CDX and CDXML.
 - [ ] Rich atom-label editing, charge/isotope/radical controls, abbreviations with chemically valid expansion.
 - [x] Atom/label inspector with preview, cancellation and one-step undo; compact formula input, charge/radical shortcuts, isotope and explicit-H settings, carbon labels and label placement.

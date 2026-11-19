@@ -32,6 +32,26 @@
     {:zoom zoom :x (- (/ (+ left right) 2) (/ width (* 2 zoom)))
      :y (- (/ (+ top bottom) 2) (/ height (* 2 zoom)))}))
 
+(defn view-point [{:keys [x y zoom]} offset]
+  (v/translate [x y] (v/scale offset (/ 1 zoom))))
+
+(defn view-center [{:keys [view size]}]
+  (view-point view (v/scale size 0.5)))
+
+(defn zoomed-view [{:keys [x y zoom]} [px py] factor]
+  (let [next-zoom (max 0.2 (min 20 (* zoom factor)))
+        ratio (/ zoom next-zoom)]
+    {:zoom next-zoom :x (+ px (* (- x px) ratio)) :y (+ py (* (- y py) ratio))}))
+
+(defn track-pointer [{:keys [view] :as state} point modifiers]
+  (let [{:keys [x y zoom]} view]
+    (assoc state :pointer-offset (v/scale (v/displacement [x y] point) zoom)
+                 :pointer-modifiers modifiers)))
+
+(defn pointer-position [{:keys [view size pointer-offset]}]
+  (when (and pointer-offset (selection/inside-box? (into [0 0] size) pointer-offset))
+    (view-point view pointer-offset)))
+
 (defn document [state]
   (or (get-in state [:atom-edit :preview]) (get-in state [:arrow-edit :preview]) (get-in state [:bond-edit :preview])
       (get-in state [:style-edit :preview]) (get-in state [:text-edit :preview]) (get-in state [:repeat-edit :preview])
@@ -688,7 +708,7 @@
 (defn pointer-move [state point modifiers]
   (if-let [{:keys [mode start base selection view] :as gesture} (:gesture state)]
     (let [delta (movement start point modifiers)
-          state (assoc-in state [:gesture :last] point)]
+          state (assoc-in (track-pointer state point modifiers) [:gesture :last] point)]
       (case mode
         (:move :duplicate) (preview-translation state gesture delta modifiers)
         :transform (preview-transform state gesture point modifiers)
@@ -728,13 +748,28 @@
                            (v/scale (v/displacement start (:client modifiers)) (/ 1 (:zoom view))) delta)]
                (assoc state :view (-> view (update :x - (first delta)) (update :y - (second delta)))))
         state))
-    (if (:reaction-extension state)
-      (preview-extension state point modifiers)
-      (case (:tool state)
-        :template (hover-template state point modifiers)
-        :bridge (preview-bridge state point modifiers)
-        :ring-fill (assoc state :cursor point :hover nil)
-        (assoc state :hover (target state point) :cursor point)))))
+    (let [state (track-pointer state point modifiers)]
+      (if (:reaction-extension state)
+        (preview-extension state point modifiers)
+        (case (:tool state)
+          :template (hover-template state point modifiers)
+          :bridge (preview-bridge state point modifiers)
+          :ring-fill (assoc state :cursor point :hover nil)
+          (assoc state :hover (target state point) :cursor point))))))
+
+(defn pointer-leave [state]
+  (if (:gesture state) state
+    (cond-> (dissoc state :hover :pointer-offset :pointer-modifiers)
+      (not (import-placement? state)) (dissoc :template-point :template-preview))))
+
+(defn repoint [state]
+  (if-let [point (pointer-position state)]
+    (pointer-move state point (:pointer-modifiers state))
+    (-> state pointer-leave (dissoc :cursor :last-insert))))
+
+(defn change-view [state view size]
+  (let [state (assoc state :view view :size size)]
+    (if (:gesture state) state (repoint state))))
 
 (defn refresh-modifiers [state modifiers]
   (let [{:keys [mode start last]} (:gesture state)]
@@ -764,7 +799,7 @@
         doc (document state)
         moved? (> (v/distance start point) (/ 3 (get-in state [:view :zoom])))]
     (case mode
-      :pan (if (:reaction-extension state) (dissoc state :gesture) (cancel state))
+      :pan (repoint (if (:reaction-extension state) (dissoc state :gesture) (cancel state)))
       :move (let [{:keys [target error selection]} (get-in state [:gesture :join-preview])]
               (cond
                 (and moved? error) (assoc (cancel state) :message error)

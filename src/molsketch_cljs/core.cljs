@@ -40,25 +40,30 @@
                                                        :view {:x -20 :y -20 :zoom 2.5})))
   (message! session "New drawing"))
 
-(defn fit! [{:keys [app-state svg-element] :as session}]
-  (let [parent (some-> @svg-element .-parentElement)
-        size (if parent [(.-clientWidth parent) (.-clientHeight parent)] (:size @app-state))]
-    (swap! app-state assoc :size size :view (editor/fitted-view (drawing/bounds (current session)) size))))
+(defn update-viewport [state svg view size]
+  (let [client (get-in state [:pointer-modifiers :client])
+        offset (when (and svg client) (events/canvas-offset svg size client))]
+    (editor/change-view (assoc state :pointer-offset offset) view size)))
+
+(defn fit! [{:keys [app-state svg-element] :as session} & [selection?]]
+  (let [state @app-state
+        document (editor/document state)
+        selection (when selection? (m/expand-selection document (:selection state)))
+        parent (some-> @svg-element .-parentElement)
+        size (if parent [(.-clientWidth parent) (.-clientHeight parent)] (:size state))]
+    (if (and selection? (empty? selection))
+      (message! session "Select artwork to fit")
+      (swap! app-state update-viewport @svg-element (editor/fitted-view (arrange/bounds document selection) size) size))))
 
 (defn point [{:keys [svg-element]} event]
   (events/svg-point @svg-element event))
 
-(defn zoom-at! [{:keys [app-state]} position factor]
+(defn zoom-at! [{:keys [app-state]} position factor & [modifiers]]
   (swap! app-state
          (fn [{:keys [view size] :as state}]
-           (let [{:keys [x y zoom]} view
-                 [width height] size
-                 [px py] (or position [(+ x (/ width (* 2 zoom))) (+ y (/ height (* 2 zoom)))])
-                 next-zoom (max 0.2 (min 20 (* zoom factor)))
-                 ratio (/ zoom next-zoom)]
-             (assoc state :view {:zoom next-zoom
-                                 :x (+ px (* (- x px) ratio))
-                                 :y (+ py (* (- y py) ratio))})))))
+           (let [state (if position (editor/track-pointer state position modifiers) state)
+                 anchor (or position (editor/pointer-position state) (editor/view-center state))]
+             (editor/change-view state (editor/zoomed-view view anchor factor) size)))))
 
 (defn drawing-modifiers [event]
   {:shift (.-shiftKey event) :alt (.-altKey event) :align (or (.-metaKey event) (.-ctrlKey event))})
@@ -112,8 +117,7 @@
     (if (and previous (= (:cursor previous) (:cursor state)))
       (v/translate (:pos previous) (repeat 2 (get-in (current session) [:style :bond-length])))
       (or (:cursor state)
-          (let [{:keys [x y zoom]} (:view state) [width height] (:size state)]
-            [(+ x (/ width zoom 2)) (+ y (/ height zoom 2))])))))
+          (editor/view-center state)))))
 
 (defn receive-import! [{:keys [app-state]} source position preview? failure]
   (let [request (when preview? (js-obj))]
@@ -428,7 +432,7 @@
             (and (= lower "t") (.-shiftKey event))
             (do (template-panel/open! app-state) true)
             (= lower "t") (do (swap! app-state assoc :tool :text) true)
-            (= lower "f") (do (fit! session) true)
+            (= lower "f") (do (fit! session (.-shiftKey event)) true)
             (= lower "l") (do (clean! session) true)
             (= lower "m") (do (depict-aromatic! session :toggle) true)
             (and (.-altKey event) (or (= lower "r") (= "KeyR" (.-code event))))
@@ -1133,6 +1137,8 @@
       [:div.toolbox-section
        [:h3 "Appearance"]
        [menu-action session "Fit drawing" #(fit! session) {:title "F"}]
+       [menu-action session "Fit selection" #(fit! session true)
+        {:title "Shift+F" :disabled (empty? (:selection state))}]
        [:div.toolbox-pair
         [menu-action session "Zoom in" #(zoom-at! session nil 1.25) {:title "⌘/Ctrl-+"}]
         [menu-action session "Zoom out" #(zoom-at! session nil (/ 1 1.25)) {:title "⌘/Ctrl--"}]]
@@ -1225,15 +1231,12 @@
                                  (= :ring-fill (:tool state)) "ring-fill")
                     :style (when (or inspector? (:atom-edit state) (:bond-edit state) (:arrow-edit state) (:text-edit state))
                              {:pointer-events "none"})
-                    :tab-index 0 :viewBox (str x " " y " " (/ width zoom) " " (/ height zoom))
+                    :tab-index 0 :preserveAspectRatio "xMinYMin meet"
+                    :viewBox (str x " " y " " (/ width zoom) " " (/ height zoom))
                     :on-context-menu #(canvas-context-menu! session %)
                     :on-pointer-down #(canvas-pointer-down! session %)
                     :on-pointer-move #(swap! app-state editor/pointer-move (point session %) (modifiers session %))
-                    :on-pointer-leave #(when-not (:gesture @app-state)
-                                         (swap! app-state (fn [state]
-                                                            (cond-> (assoc state :hover nil)
-                                                              (not (editor/import-placement? state))
-                                                              (dissoc :template-point :template-preview)))))
+                    :on-pointer-leave #(swap! app-state editor/pointer-leave)
                     :on-pointer-up #(when (:gesture @app-state) (swap! app-state editor/pointer-up (point session %) (modifiers session %)))
                     :on-pointer-cancel #(swap! app-state editor/cancel)
                     :on-double-click #(when (and (#{:select :lasso} (:tool @app-state))
@@ -1246,7 +1249,8 @@
                                               (swap! app-state assoc :selection #{target} :hover target)
                                               (edit-item! session)))))
                     :on-wheel #(do (.preventDefault %)
-                                   (zoom-at! session (point session %) (js/Math.exp (* -0.001 (.-deltaY %)))))
+                                   (zoom-at! session (point session %) (js/Math.exp (* -0.001 (.-deltaY %)))
+                                             (modifiers session %)))
                     :on-drag-over #(.preventDefault %)
                     :on-drop #(drop! session %)}
        (let [preview (case (:tool state)

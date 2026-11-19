@@ -20,3 +20,10 @@
     (set! (.-y p) (.-clientY event))
     (let [p (.matrixTransform p (.inverse (.getScreenCTM svg)))] [(.-x p) (.-y p)])))
 
+(defn canvas-offset [svg [width height] [x y]]
+  (let [rect (.getBoundingClientRect svg)
+        screen-width (.-width rect)
+        screen-height (.-height rect)]
+    (when (and (pos? screen-width) (pos? screen-height))
+      [(* width (/ (- x (.-left rect)) screen-width))
+       (* height (/ (- y (.-top rect)) screen-height))])))

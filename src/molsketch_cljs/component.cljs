@@ -33,14 +33,15 @@
         (let [measure! (fn []
                          (let [width (.-clientWidth parent) height (.-clientHeight parent)]
                            (when (and (pos? width) (pos? height))
-                             (let [size [width height]]
-                               (if @fit?
-                                 (do
-                                   (reset! fit? false)
-                                   (swap! app-state (fn [state]
-                                                      (assoc state :size size
-                                                             :view (editor/fitted-view (drawing/bounds (editor/document state)) size)))))
-                                 (swap! app-state assoc :size size))))))]
+                             (let [size [width height]
+                                   fit-initial? @fit?]
+                               (reset! fit? false)
+                               (swap! app-state
+                                      (fn [state]
+                                        (cond
+                                          fit-initial? (core/update-viewport state element (editor/fitted-view (drawing/bounds (editor/document state)) size) size)
+                                          (not= size (:size state)) (core/update-viewport state element (:view state) size)
+                                          :else state)))))))]
           (measure!)
           (when (exists? js/ResizeObserver)
             (let [resize (js/ResizeObserver. measure!)]

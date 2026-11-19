@@ -465,6 +465,36 @@
     (is (< (abs (- 520 (+ y (/ 740 (* 2 zoom))))) 1e-8)))
   (is (pos? (:zoom (e/fitted-view [0 0 0 0] [30 30])))))
 
+(deftest changing-the-view-targets-the-artwork-now-under-the-pointer
+  (let [doc (-> (assoc m/blank :nodes {1 {:pos [0 10]} 2 {:pos [20 10]}
+                                      3 {:pos [60 10]} 4 {:pos [80 10]}})
+                (m/connect 1 2) (m/connect 3 4))
+        initial (assoc (e/create doc) :view {:x 0 :y 0 :zoom 2.5} :size [400 300])
+        hovering (e/pointer-move initial [10 10] {})
+        changed (e/change-view hovering {:x 60 :y 0 :zoom 2.5} (:size initial))
+        anchor (e/pointer-position changed)
+        zoomed (e/change-view changed (e/zoomed-view (:view changed) anchor 2) (:size changed))
+        away (-> zoomed e/pointer-leave (e/change-view (:view initial) (:size initial)))]
+    (is (= [:bonds 5] (:hover hovering)))
+    (is (= [:bonds 6] (:hover changed) (:hover zoomed)))
+    (is (= [70 10] anchor (:cursor zoomed)))
+    (is (= (:pointer-offset hovering) (:pointer-offset changed) (:pointer-offset zoomed)))
+    (is (= [80 60] (e/view-center away)))
+    (is (every? nil? ((juxt :pointer-offset :cursor :hover) away)))
+    (is (= (:history initial) (:history changed) (:history zoomed) (:history away)))))
+
+(deftest releasing-a-pan-retargets-the-pointer-in-the-final-view
+  (let [picked (-> (e/create ethanol)
+                   (assoc :view {:x 0 :y 0 :zoom 2.5} :selection #{[:nodes 3]})
+                   (e/pointer-move [6 0] {}))
+        pan (e/pointer-down picked [6 0] {:pan true :client [100 100]})
+        moved (e/pointer-move pan [14 8] {:client [120 120]})
+        finished (e/pointer-up moved [6 0] {:client [120 120]})]
+    (is (= [6 0] (:cursor finished)))
+    (is (= [:bonds 4] (:hover picked) (:hover finished)))
+    (is (= (:selection picked) (:selection finished)))
+    (is (= (:history picked) (:history finished)))))
+
 (deftest reusable-template-placement
   (let [style (assoc m/reference-style :bond-length 20 :color "#21773F")
         template (templates/find-template :oxane-chair style)
