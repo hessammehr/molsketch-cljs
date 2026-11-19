@@ -377,8 +377,7 @@
             (and command (#{"+" "=" "-"} key))
             (do (zoom-at! session nil (if (= "-" key) (/ 1 1.25) 1.25)) true)
             (#{"Backspace" "Delete"} key)
-            (do (swap! app-state #(-> % (editor/commit (m/delete-selection (current session) (m/expand-selection (current session) selection)))
-                                     (assoc :selection #{} :hover nil))) true)
+            (do (when-not (.-repeat event) (swap! app-state editor/delete-items)) true)
             command false
             (and (= lower "m") (.-shiftKey event))
             (do (swap! app-state (if (editor/import-placement? state) editor/toggle-import-style editor/begin-style-edit)) true)
@@ -395,6 +394,9 @@
             (#{"+" "="} key) (do (swap! app-state editor/adjust-charge 1) true)
             (= key "-") (do (swap! app-state editor/adjust-charge -1) true)
             (= key ".") (do (swap! app-state editor/cycle-radical) true)
+            (and (= lower "v") (.-shiftKey event))
+            (do (when-not (.-repeat event)
+                  (swap! app-state editor/select-molecule (item-menu/keyboard-target state) false)) true)
             (= lower "v") (do (swap! app-state assoc :tool :select) true)
             (= lower "u") (do (swap! app-state assoc :tool :lasso) true)
             (and (= lower "b") (.-shiftKey event)) (do (swap! app-state editor/arm-bridge) true)
@@ -985,17 +987,6 @@
       [menu-action session (if (= format :pdf) "Print / PDF" (str "Save " (str/upper-case (name format))))
        #(if (= format :pdf) (print! session) (save! session format))]]]))
 
-(defn select-molecule [state target extend?]
-  (let [document (editor/document state)
-        atoms (m/component document (second target))
-        selected (m/expand-selection document (into #{} (map #(vector :nodes %)) atoms))]
-    (assoc state :selection (if extend? (into (:selection state) selected) selected))))
-
-(defn delete-items [state items]
-  (let [document (editor/document state)]
-    (-> state (editor/commit (m/delete-selection document (m/expand-selection document items)))
-        (assoc :selection #{} :hover nil))))
-
 (defn edit-menu [{:keys [app-state svg-element] :as session} state document]
   (let [selected? (seq (:selection state))
         atoms? (seq (m/selection-nodes document (:selection state)))
@@ -1006,7 +997,7 @@
       [menu-action session "Redo" #(swap! app-state editor/redo) {:disabled (empty? (get-in state [:history :future])) :title "⌘/Ctrl-Shift-Z"}]
       [menu-action session (if selected? "Edit item…" "Place atom…") #(edit-item! session) {:dialog? true :title "Enter"}]
       [menu-action session "Select all" #(swap! app-state assoc :selection (m/all-items document)) {:title "⌘/Ctrl-A"}]
-      [menu-action session "Delete selection" #(swap! app-state delete-items (:selection state)) {:disabled (not selected?) :title "Delete"}]
+      [menu-action session "Delete selection" #(swap! app-state editor/delete-items (:selection state)) {:disabled (not selected?) :title "Delete"}]
       [:div.toolbox-rule]
       [:label.toolbox-choice [:span "Arrange selection"]
        [:select {:value "" :disabled (not selected?)
@@ -1228,8 +1219,8 @@
                     :on-double-click #(when (and (#{:select :lasso} (:tool @app-state))
                                                  (not-any? @app-state [:reaction-edit :reaction-extension]))
                                         (when-let [target (editor/target @app-state (point session %))]
-                                          (if (and (= :nodes (first target)) (or (.-altKey %) (.-shiftKey %)))
-                                            (swap! app-state select-molecule target (.-shiftKey %))
+                                          (if (and (#{:nodes :bonds} (first target)) (or (.-altKey %) (.-shiftKey %)))
+                                            (swap! app-state editor/select-molecule target (.-shiftKey %))
                                             (when (or (#{:nodes :bonds} (first target))
                                                       (#{:text :arrow} (get-in (current session) (conj target :kind))))
                                               (swap! app-state assoc :selection #{target} :hover target)

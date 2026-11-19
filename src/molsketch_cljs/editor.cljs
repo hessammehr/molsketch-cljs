@@ -440,6 +440,11 @@
                       (= (m/component document id) (m/selection-nodes document selection)))))
     id))
 
+(defn- in-selection? [document selection [kind id :as item]]
+  (or (contains? selection item)
+      (and (= kind :bonds)
+           (every? #(contains? selection [:nodes %]) (get-in document [:bonds id :nodes])))))
+
 (defn begin-gesture [state point modifiers]
   (let [doc (document state)
         frame (when-not (:pan modifiers) (selection-frame state))
@@ -449,7 +454,7 @@
         target-items (if target (m/expand-selection doc #{target}) #{})
         selection (cond (or (:pan modifiers) grip (= :bridge (:tool state))) (:selection state)
                         (:shift modifiers) (into (:selection state) target-items)
-                        (contains? (:selection state) target) (:selection state)
+                        (in-selection? doc (:selection state) target) (:selection state)
                         :else target-items)
         mode (cond (:pan modifiers) :pan
                    grip :transform
@@ -848,6 +853,24 @@
 
 (defn active-selection [state]
   (if-let [hover (:hover state)] #{hover} (:selection state)))
+
+(defn select-molecule [state target extend?]
+  (let [doc (document state)]
+    (if-let [atom (first (m/selection-nodes doc #{target}))]
+      (let [atoms (m/component doc atom)
+            picked (m/expand-selection doc (into #{} (map #(vector :nodes %)) atoms))]
+        (assoc state :selection (if extend? (into (:selection state) picked) picked)
+                     :tool (if (= :lasso (:tool state)) :lasso :select) :hover nil :message nil))
+      (assoc state :message "Point at an atom or bond to select its molecule"))))
+
+(defn delete-items
+  ([state] (delete-items state (if (seq (:selection state)) (:selection state) (active-selection state))))
+  ([state items]
+   (if (and (seq items) (nil? (:gesture state)))
+     (let [doc (document state)]
+       (-> state (commit (m/delete-selection doc (m/expand-selection doc items)))
+           (assoc :selection #{} :hover nil)))
+     state)))
 
 (defn caption-id [document [kind id]]
   (when (and (= kind :objects) (= :text (get-in document [:objects id :kind]))) id))

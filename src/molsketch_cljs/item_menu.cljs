@@ -87,5 +87,8 @@
                    :on-click #(choose (fn [] (swap! app-state editor/set-bond properties)) false)}
           [:span.brush-type (previews label) label]]))
      [:button {:type "button" :role "menuitem" :class "item-inspector"
+               :title "Shift+V" :on-click #(choose (fn [] (swap! app-state editor/select-molecule target false)) false)}
+      "Select molecule"]
+     [:button {:type "button" :role "menuitem"
                :on-click #(choose edit! true)}
       (if atom? "Edit atom…" "Edit bond…")]]))

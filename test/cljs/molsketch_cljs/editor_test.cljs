@@ -80,6 +80,42 @@
       (is (= 1 (count (get-in committed [:history :past]))))
       (is (= ethanol (e/document (e/undo committed)))))))
 
+(deftest moving-an-atom-selection-can-start-on-an-internal-bond
+  (let [base (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [16 0]} 3 {:pos [24 14]}
+                                       4 {:pos [75 0]} 5 {:pos [91 0]}})
+                 (m/connect 1 2) (m/connect 2 3) (m/connect 4 5))
+        picked (-> (e/create base) (e/pointer-down [-7 -7] {}) (e/pointer-up [31 22] {}))
+        start (e/pointer-down picked [8 0] {})
+        preview (e/pointer-move start [8 22] {})
+        placed (e/pointer-up preview [8 22] {})]
+    (is (= #{[:nodes 1] [:nodes 2] [:nodes 3]} (:selection picked) (:selection placed)))
+    (is (= [[0 22] [16 22] [24 36] [75 0] [91 0]]
+           (mapv #(get-in (e/document placed) [:nodes % :pos]) (range 1 6))))
+    (is (= base (e/document (e/cancel preview)) (e/document (e/undo placed))))
+    (is (= 1 (count (get-in placed [:history :past]))))))
+
+(deftest selecting-and-deleting-molecules-preserves-the-neighbouring-artwork
+  (let [base (-> ethanol (assoc-in [:nodes 6] {:pos [70 0]})
+                 (assoc-in [:nodes 7] {:pos [84 0] :elem :O}) (m/connect 6 7))
+        initial (assoc (e/create base) :tool :bond)
+        molecule (e/select-molecule initial [:bonds 4] false)
+        combined (e/select-molecule molecule [:bonds 8] true)
+        pointed (assoc molecule :hover [:bonds 8])
+        deleted (e/delete-items pointed)
+        hover-only (e/delete-items (assoc initial :hover [:bonds 8]))
+        held (e/pointer-down molecule [0 0] {})]
+    (is (= :select (:tool molecule)))
+    (is (= #{[:nodes 1] [:nodes 2] [:nodes 3]} (:selection molecule)))
+    (is (= #{1 2 3 6 7} (m/selection-nodes base (:selection combined))))
+    (is (= base (e/document combined)))
+    (is (empty? (get-in combined [:history :past])))
+    (is (= #{6 7} (set (keys (:nodes (e/document deleted))))))
+    (is (= #{8} (set (keys (:bonds (e/document deleted))))))
+    (is (= base (e/document (e/undo deleted))))
+    (is (= (:nodes base) (:nodes (e/document hover-only))))
+    (is (nil? (get-in (e/document hover-only) [:bonds 8])))
+    (is (= held (e/delete-items held)))))
+
 (deftest keyboard-nudges-use-drawing-points-and-one-undo-step
   (let [unrelated {:kind :text :text "Reference" :pos [95 80]}
         drawing (-> ethanol
