@@ -55,6 +55,22 @@
     (is (= 1 (get-in document [:nodes 1 :hydrogen-count])))
     (is (= 2 (count (filter #(= 2 (:order %)) (vals (:bonds document))))))))
 
+(deftest a-linked-ring-preserves-both-rings-and-adds-one-single-bond
+  (let [{base :document [host] :atoms} (construction/ring m/blank {:at [30 55] :alternating? true})
+        options {:attach-to host :alternating? true :angle -150}
+        {:keys [points link]} (construction/ring-layout base options)
+        {:keys [document atoms bonds selection attachment]} (construction/ring base options)]
+    (is (= (:nodes base) (select-keys (:nodes document) (keys (:nodes base)))))
+    (is (= (:bonds base) (select-keys (:bonds document) (keys (:bonds base)))))
+    (is (= [host (first atoms)] (m/ends (get-in document [:bonds attachment]))))
+    (is (= 1 (get-in document [:bonds attachment :order])))
+    (is (contains? selection [:bonds attachment]))
+    (is (= 6 (count bonds) (count atoms)))
+    (is (= 3 (count (filter #(= 2 (get-in document [:bonds % :order])) bonds))))
+    (is (= [(get-in base [:nodes host :pos]) (first points)] link))
+    (is (< (abs (- (get-in base [:style :bond-length]) (apply v/distance link))) 1e-8))
+    (is (thrown-with-msg? js/Error #"no room" (construction/ring document options)))))
+
 (deftest ring-drags-preview-the-final-transaction
   (let [state (assoc (editor/create m/blank) :tool :ring :ring-size 5)
         down (editor/pointer-down state [40 50] {})
@@ -80,13 +96,28 @@
 
 (deftest invalid-ring-preview-preserves-the-document-and-selection
   (let [before (:document (construction/ring m/blank {:at [0 0] :alternating? true}))
-        state (assoc (editor/create before) :tool :ring :selection #{[:nodes 1]})
+        state (assoc (editor/create before) :tool :ring :ring-atom-mode :share :selection #{[:nodes 1]})
         invalid (editor/pointer-down state [0 0] {})
         released (editor/pointer-up invalid [0 0] {})]
     (is (re-find #"no room" (:message invalid)))
     (is (= before (editor/document released)))
     (is (= (:selection state) (:selection released)))
     (is (empty? (get-in released [:history :past])))))
+
+(deftest automatic-ring-placement-switches-between-a-shared-atom-and-a-single-bond
+  (doseq [alternating? [false true]]
+    (let [before (:document (construction/ring m/blank {:at [45 45] :alternating? alternating?}))
+          point [45 45]
+          hovered (-> (editor/create before)
+                      (assoc :tool :ring :alternating alternating?)
+                      (editor/pointer-move point {}))
+          layout (editor/ring-preview hovered)
+          placed (-> hovered (editor/pointer-down point {}) (editor/pointer-up point {}))
+          shortcut (editor/graft-ring hovered 6 alternating? false)]
+      (is (= alternating? (some? (:link layout))))
+      (is (= (if alternating? 12 11) (count (:nodes (editor/document placed)))))
+      (is (= (editor/document placed) (editor/document shortcut)))
+      (is (= before (editor/document (editor/undo placed)))))))
 
 (deftest constructed-rings-have-the-expected-chemical-identities
   (async done

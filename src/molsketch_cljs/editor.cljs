@@ -716,6 +716,12 @@
         result (build-chain base (assoc parameters :at start :atom atom :join join))]
     (cond-> result (and join (not= base (:document result))) (assoc :connect-to join))))
 
+(defn- ring-atom-option [state document atom]
+  (case (:ring-atom-mode state :auto)
+    :share :atom
+    :link :attach-to
+    (if (construction/ring-bond-room? document atom 2) :atom :attach-to)))
+
 (defn ring-options [state {:keys [base target start]} point modifiers]
   (let [[kind id] target
         size (:ring-size state 6)
@@ -726,7 +732,7 @@
         angle (when angle (if (:alt modifiers) angle (* 30 (js/Math.round (/ angle 30)))))]
     (case kind
       :bonds (assoc options :bond id :side (when moved? (construction/side-toward base id point)))
-      :nodes (assoc options :atom id :angle angle)
+      :nodes (assoc options (ring-atom-option state base id) id :angle angle)
       (let [radius (construction/ring-radius size (get-in base [:style :bond-length]))]
         (assoc options :at (v/translate start (v/rotate-degrees [(- radius) 0] (or angle 0))) :angle angle)))))
 
@@ -737,7 +743,7 @@
             options (ring-options state {:base base :target (ring-target state point) :start point}
                                   point (:pointer-modifiers state))]
         (try
-          {:points (construction/ring-geometry base options)}
+          (construction/ring-layout base options)
           (catch :default error {:error (.-message error)}))))))
 
 (def default-curve-bend 20)
@@ -749,11 +755,14 @@
   (let [base (document state) [kind id] (:hover state)]
     (try
       (let [options (merge {:size size :alternating? alternating?}
-                           (case kind :nodes {:atom id} :bonds {:bond id}))
+                           (case kind :nodes {(ring-atom-option state base id) id} :bonds {:bond id}))
             options (cond-> options
                       (and flip? (= kind :bonds))
                       (assoc :side (if (= :left (construction/preferred-side base id size)) :right :left))
-                      (and flip? (= kind :nodes)) (assoc :angle (+ 180 (construction/open-direction base id))))
+                      (and flip? (= kind :nodes))
+                      (assoc :angle (+ 180 (if (:attach-to options)
+                                            (construction/ring-link-angle base id)
+                                            (construction/open-direction base id)))))
             {:keys [document selection]} (construction/ring base options)]
         (-> state (commit document) (assoc :selection selection :hover nil :message "Ring added")))
       (catch :default error (assoc state :message (.-message error))))))

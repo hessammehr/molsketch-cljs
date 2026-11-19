@@ -228,6 +228,73 @@ test("build, adjust, export and reopen a bridged alcohol with the pointer", asyn
   await oxygens.nth(1).waitFor();
 });
 
+test("link aromatic rings or share a spiro atom from the same tool", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const ghost = canvas.locator("[data-ring-preview]");
+  const link = canvas.locator("[data-ring-link-preview]");
+  const mode = page.getByLabel("On an atom", { exact: true });
+
+  await tool("Benzene");
+  await click(300, 230);
+  await countBonds(6);
+  await page.mouse.move(...await point([336, 230]));
+  await ghost.waitFor();
+  await link.waitFor({ state: "attached" });
+  near(await link.evaluate(line => line.x2.baseVal.value - line.x1.baseVal.value), 14.3984375);
+  await page.getByText("Click to attach by a single bond", { exact: false }).waitFor();
+  await screenshot(page, "ring-link-preview.png");
+  await click(336, 230);
+  await countBonds(13);
+
+  await tool("Ring");
+  await click(300, 355);
+  await countBonds(19);
+  await tool("5-ring");
+  await mode.selectOption("link");
+  await page.mouse.move(...await point([336, 355]));
+  await link.waitFor({ state: "attached" });
+  await mode.selectOption("share");
+  await page.mouse.move(...await point([336, 355]));
+  await ghost.waitFor();
+  await link.waitFor({ state: "detached" });
+  await page.getByText("Click to share this atom", { exact: false }).waitFor();
+  await click(336, 355);
+  await countBonds(24);
+
+  await tool("Select");
+  await click(700, 320);
+  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("Export format").selectOption("smiles");
+  const [download] = await Promise.all([
+    page.waitForEvent("download", { timeout: 10000 }),
+    tools.getByRole("button", { name: "Save SMILES" }).click(),
+  ]);
+  const smiles = (await readFile(await download.path(), "utf8")).trim();
+  assert.deepEqual(smiles.split(".").sort(), ["C1CCC2(CC1)CCCC2", "c1ccc(-c2ccccc2)cc1"]);
+  await page.reload();
+  await countBonds(24);
+  await screenshot(page, "linked-and-spiro-rings.png");
+
+  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByRole("button", { name: "Commands…" }).click();
+  const panel = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await panel.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  await panel.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1,
+    base: snapshot.revision,
+    commands: [{ op: "ring", "attach-to": snapshot.nodes[0].id, alternating: true }],
+  }));
+  await panel.getByRole("button", { name: "Preview commands" }).click();
+  await panel.getByRole("img", { name: "After commands" }).waitFor();
+  await countBonds(24);
+  await panel.getByRole("button", { name: "Apply commands" }).click();
+  await countBonds(31);
+  await panel.getByRole("button", { name: "Close drawing commands" }).click();
+  await tools.getByText("Edit", { exact: true }).click();
+  await tools.getByRole("button", { name: "Undo", exact: true }).click();
+  await countBonds(24);
+});
+
 test("draw, link and reopen a two-step route with a fused ring and a mechanism arrow", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Benzene");

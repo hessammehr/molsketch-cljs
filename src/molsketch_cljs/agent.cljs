@@ -213,7 +213,7 @@
    "join" [:from :to :id]
    "chain" [:id :at :atom :bonds :angle :flip :join]
    "bridge" [:ends :length :elements :side :atoms :bonds]
-   "ring" [:at :atom :bond :size :angle :side :alternating :atoms :bonds]
+   "ring" [:at :atom :bond :attach-to :size :angle :side :alternating :atoms :bonds :attachment]
    "fill-ring" [:at :color]
    "set-atom" [:id :properties] "set-bond" [:id :properties]
    "stereo-group" [:items :group :show-label]
@@ -245,19 +245,24 @@
                    joined (construction/join-atoms document from to)
                    selection (m/molecular-items joined (m/component joined to))]
                (-> context (assoc :document joined :selection selection) (bind-id id :nodes to)))
-      "ring" (let [_ (require! (= 1 (count (filter #(contains? command %) [:at :atom :bond]))) "Supply a ring position, atom, or bond, exclusively")
+      "ring" (let [_ (require! (= 1 (count (filter #(contains? command %) [:at :atom :bond :attach-to])))
+                              "Supply one ring position, shared atom, shared bond, or attachment atom")
                    _ (require! (not (and (contains? command :angle) (contains? command :bond))) "A fused ring uses side, not angle")
                    _ (require! (or (not (contains? command :side)) (contains? command :bond)) "Ring side needs a shared bond")
+                   _ (require! (or (not (contains? command :attachment)) (contains? command :attach-to))
+                               "An attachment alias needs an attachment atom")
                    _ (when (contains? command :alternating) (require! (boolean? (:alternating command)) "alternating must be true or false"))
                    options (cond-> {:size (:size command 6) :alternating? (:alternating command false)}
                              (contains? command :at) (assoc :at (point (:at command)))
                              (contains? command :atom) (assoc :atom (reference context :nodes (:atom command)))
                              (contains? command :bond) (assoc :bond (reference context :bonds (:bond command)))
+                             (contains? command :attach-to) (assoc :attach-to (reference context :nodes (:attach-to command)))
                              (contains? command :angle) (assoc :angle (finite-number (:angle command) "Angle"))
                              (contains? command :side) (assoc :side (choice (:side command) #{:left :right} "ring side")))
-                   {result :document selection :selection atoms :atoms bonds :bonds} (construction/ring document options)]
+                   {result :document :keys [selection atoms bonds attachment]} (construction/ring document options)]
                (-> context (assoc :document result :selection selection)
-                   (bind-ids (:atoms command) :nodes atoms) (bind-ids (:bonds command) :bonds bonds)))
+                   (bind-ids (:atoms command) :nodes atoms) (bind-ids (:bonds command) :bonds bonds)
+                   (bind-id (:attachment command) :bonds attachment)))
       "bridge" (let [{:keys [ends elements side]} command
                      _ (require! (and (vector? ends) (= 2 (count ends))) "Choose two bridgehead atom IDs")
                      _ (when (contains? command :elements)

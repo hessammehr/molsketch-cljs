@@ -541,7 +541,8 @@
 
 (defn overlay [document state]
   (let [bridge? (= :bridge (:tool state))
-        selected (when-not bridge? (or (get-in state [:gesture :selection-preview]) (:selection state)))
+        selected (when-not (or bridge? (= :ring (:tool state)))
+                   (or (get-in state [:gesture :selection-preview]) (:selection state)))
         frame (editor/selection-frame state)
         zoom (get-in state [:view :zoom])
         roots (when-not frame (groups/roots (:groups document) selected))
@@ -550,6 +551,8 @@
    (when-let [points (get-in state [:ring-preview :points])]
      [:polygon {:points (drawing/points points) :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))
                 :fill "#367d80" :fill-opacity 0.07 :data-ring-preview true}])
+   (when-let [[from to] (get-in state [:ring-preview :link])]
+     (drawing/line from to {:stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom)) :data-ring-link-preview true}))
    (when (and (= :ring-fill (:tool state)) (nil? (:gesture state)))
      (when-let [point (editor/pointer-position state)]
        (when-let [points (:points (ring-fills/shape-at document point))]
@@ -1011,7 +1014,7 @@
 
 (defn menu-choice [label value choices change!]
   [:label.toolbox-choice [:span label]
-   [:select {:value (str value) :on-change #(change! (.-value (.-target %)))}
+   [:select {:aria-label label :value (str value) :on-change #(change! (.-value (.-target %)))}
     (for [[id label] choices]
       ^{:key (str id)} [:option {:value (str id)} label])]])
 
@@ -1248,6 +1251,9 @@
   (case (:tool state)
     :ring
     [:div.tool-controls {:role "group" :aria-label "Ring drawing options"}
+     [menu-choice "On an atom" (name (:ring-atom-mode state :auto))
+      [["auto" "Automatic"] ["share" "Share atom"] ["link" "Attach by bond"]]
+      #(swap! app-state assoc :ring-atom-mode (keyword %) :message nil)]
      [toolbar-button session "Build bridge" nil false editor/arm-bridge]
      [:button {:type "button" :title "Shift+T" :on-click #(template-panel/open! app-state)} "Templates…"]]
     :bridge
@@ -1306,7 +1312,9 @@
     :ring (or (get-in state [:ring-preview :error])
               (case (first (:hover state))
                 :bonds "Click to fuse along this bond · Drag across it to choose the side"
-                :nodes "Click to share this atom · Drag to set the angle"
+                :nodes (if (get-in state [:ring-preview :link])
+                         "Click to attach by a single bond · Drag to set direction"
+                         "Click to share this atom · Drag to set the angle")
                 (str (:ring-size state 6) "-membered ring"
                      (when (:alternating state) " with alternating bonds") " · Click to place at the pointer")))
     :bridge (cond

@@ -108,6 +108,8 @@
                     (plan ethanol #{} [{:op "ring" :at [0 0] :size 13}])
                     (plan ethanol #{} [{:op "ring" :at [0 0] :size 4.5}])
                     (plan ethanol #{} [{:op "ring" :at [0 0] :atom 1}])
+                    (plan ethanol #{} [{:op "ring" :at [0 0] :attach-to 1}])
+                    (plan ethanol #{} [{:op "ring" :atom 1 :attachment "link"}])
                     (plan ethanol #{} [{:op "ring" :bond 4 :angle 30}])
                     (plan ethanol #{} [{:op "ring" :at [0 0] :side "left"}])
                     (plan ethanol #{} [{:op "ring" :at [0 0] :alternating "yes"}])
@@ -341,6 +343,23 @@
                    (js/Promise.all #js [(chemistry/write-smiles document)
                                         (chemistry/canonical-smiles "C1CCC2(CC1)CCCC2.c1ccc2ccccc2c1")])))
           (.then (fn [values] (is (= (aget values 0) (aget values 1))) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest linked-ring-commands-bind-the-attachment-separately
+  (async done
+    (let [commands [{:op "ring" :at [30 55] :alternating true :atoms [nil nil nil "aryl" nil nil]}
+                    {:op "ring" :attach-to "aryl" :alternating true
+                     :atoms ["new-aryl" nil nil nil nil nil]
+                     :bonds ["first-edge" nil nil nil nil nil] :attachment "link"}]]
+      (-> (agent/apply-plan m/blank #{} (plan m/blank #{} commands))
+          (.then (fn [{:keys [document selection ids]}]
+                   (is (= 12 (count (:nodes document))))
+                   (is (= 13 (count (:bonds document))))
+                   (is (not= (ids "first-edge") (ids "link")))
+                   (is (contains? selection (ids "link")))
+                   (is (= (mapv (comp second ids) ["aryl" "new-aryl"]) (m/ends (get-in document (ids "link")))))
+                   (chemistry/write-smiles document)))
+          (.then (fn [smiles] (is (= "c1ccc(-c2ccccc2)cc1" smiles)) (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
 (deftest styling-updates-imported-runs-and-invalidates-their-measurements
