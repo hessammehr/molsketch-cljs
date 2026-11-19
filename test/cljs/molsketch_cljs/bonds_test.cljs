@@ -3,6 +3,7 @@
             [cljs.test :refer-macros [async deftest is]]
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.chemistry :as chemistry]
+            [molsketch-cljs.construction :as construction]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.formats.cdxml :as cdxml]
@@ -285,14 +286,14 @@
         reflected (m/transform-selection document #{} (fn [[x y]] [x (- 136 y)]))
         explicit (assoc-in document [:bonds 11 :double-side] 0)
         [main short] (rendered-lines document 11)]
-    (is (= [1 0 1 1] (mapv #(side document %) [11 111 211 311])))
+    (is (= [1 0 0 1] (mapv #(side document %) [11 111 211 311])))
     (is (= -1 (side reversed 11) (side reflected 11)))
     (is (zero? (side explicit 11)))
     (is (= (mapv #(get-in document [:nodes % :pos]) [1 2]) main))
     (is (every? #(> (second %) (second (first main))) short))
     (is (< (first (first main)) (first (first short)) (first (second short)) (first (second main))))
     (is (< (endpoint-error short (second (rendered-lines reversed 11))) 1e-8))
-    (let [[[a b] [c d]] (rendered-lines (m/edit-bond document 211 {:double-side 0}) 211)
+    (let [[[_ b] [c _]] (rendered-lines document 211)
           [[p q]] (rendered-lines document 212)
           [[r s]] (rendered-lines document 213)]
       (is (< (v/distance-line-section p q c) 1e-8))
@@ -305,7 +306,7 @@
         bond-id 6
         side #(drawing/double-side % (get-in % [:bonds bond-id]))
         without-label (assoc-in document [:nodes 3 :elem] :C)]
-    (is (= -1 (side without-label)))
+    (is (= 0 (side without-label)))
     (is (= -1 (side document)))
     (is (= 1 (side (m/edit-bond document bond-id {:double-side 1}))))
     (let [[[start] [inset]] (rendered-lines document bond-id)]
@@ -316,15 +317,33 @@
       (is (< (second (second upper)) 0 (second (second lower))))
       (is (< (abs (+ (second (second upper)) (second (second lower)))) 1e-8)))))
 
-(deftest native-unbranched-alkene-keeps-the-backbone-continuous
-  (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/alkyl-chain-double.cdxml" "utf8"))
+(deftest zigzag-double-joins-both-continuations
+  (let [source (cdxml/read (fs/readFileSync "test/fixtures/transfer/alkyl-chain-double.cdxml" "utf8"))
+        document (-> source (construction/change-bond 5 {:order 1}) (construction/change-bond 5 {:order 2}))
         native (native-bond-strokes "test/fixtures/native/alkyl-chain-double.svg")
         reversed (update-in document [:bonds 5 :ends] #(vec (reverse %)))
-        [main secondary] (rendered-lines document 5)]
-    (is (= main (mapv #(get-in document [:nodes % :pos]) [2 4])))
-    (is (= (reverse main) (first (rendered-lines reversed 5))))
-    (is (< (endpoint-error secondary (second (rendered-lines reversed 5))) 1e-8))
-    (is (< (endpoint-error secondary (:ends (closest-stroke native secondary))) 0.01))))
+        [[upper-start _ :as upper] [_ lower-end :as lower]] (rendered-lines document 5)
+        [[p q]] (rendered-lines document 3)
+        [[r s]] (rendered-lines document 7)
+        [other-lower other-upper] (rendered-lines reversed 5)
+        native-side (m/edit-bond document 5 {:double-side -1})
+        secondary (second (rendered-lines native-side 5))
+        ;; Exercise the export path of both a new bond and a bond with source metadata.
+        ends (get-in document [:bonds 5 :ends])
+        fresh (apply m/connect (update document :bonds dissoc 5) (concat ends [{:order 2}]))
+        fresh-id (dec (m/next-id fresh))
+        edited (construction/change-bond document 5 {:display2 :solid})]
+    (is (< (v/distance-line-section p q upper-start) 1e-8))
+    (is (< (v/distance-line-section r s lower-end) 1e-8))
+    (is (< (endpoint-error upper other-upper) 1e-8))
+    (is (< (endpoint-error lower other-lower) 1e-8))
+    (is (< (endpoint-error secondary (:ends (closest-stroke native secondary))) 0.01))
+    (doseq [[doc id] [[fresh fresh-id] [edited 5]]
+            reopened [(-> doc cdxml/write cdxml/read)
+                      (-> doc chemdraw/write cdx/write cdx/read chemdraw/read)]]
+      (is (= 0 (get-in reopened [:bonds id :double-side])))
+      (doseq [[expected actual] (map vector (rendered-lines doc id) (rendered-lines reopened id))]
+        (is (< (endpoint-error expected actual) 0.001))))))
 
 (deftest private-reference-centred-carbonyls
   (when-let [source (.-MOLSKETCH_REFERENCE_CDXML js/process.env)]

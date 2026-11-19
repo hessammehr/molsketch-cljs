@@ -363,30 +363,74 @@ test("Option duplicates a filled fused molecule before or during the drag", asyn
   assert.deepEqual(await colours(), ["#E1ECF3", "#E1ECF3", "#F4E4E8", "#F4E4E8"]);
 });
 
-test("a double bond placed in a zigzag keeps its backbone continuous", async t => {
-  const { page, canvas, tool, drag, countBonds } = await drawing(t);
+test("a zigzag double bond centres by default and joins both continuations", async t => {
+  const { page, canvas, tools, tool, drag, countBonds } = await drawing(t);
   await tool("Chain");
   await drag([290, 267], [400, 267]);
   await countBonds(4);
   const lines = await lineGeometry(canvas);
   const bond = canvas.locator("[data-bond]").nth(1);
-  const [x, y] = await bond.locator("line").evaluate(line => {
+  const midpoint = () => bond.locator("line").first().evaluate(line => {
     const centre = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
       (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
     return [centre.x, centre.y];
   });
   await tool("Double bond");
-  await page.mouse.click(x, y);
+  await page.mouse.click(...await midpoint());
   await bond.locator("line").nth(1).waitFor();
-  const changed = await lineGeometry(canvas);
-  assert.deepEqual(changed.filter((_, index) => index !== 2), lines);
+  const centred = await lineGeometry(canvas);
+  assert.deepEqual([centred[0], ...centred.slice(3)], [lines[0], ...lines.slice(2)]);
+  const signedDistance = ([x1, y1, x2, y2], [x, y]) =>
+    ((x2 - x1) * (y - y1) - (y2 - y1) * (x - x1)) / Math.hypot(x2 - x1, y2 - y1);
+  const shifted = (geometry) => geometry.slice(1, 3).map(stroke => signedDistance(lines[1], stroke));
+  const [top, bottom] = shifted(centred);
+  assert.ok(top < -0.1 && bottom > 0.1);
+  near(top + bottom, 0, 1e-4);
+  near(signedDistance(lines[0], centred[1]), 0, 1e-4);
+  near(signedDistance(lines[2], centred[2].slice(2)), 0, 1e-4);
+
   await tool("Select");
-  await page.mouse.move(x, y);
-  await canvas.press("c");
-  await page.waitForFunction(original => {
-    const line = document.querySelectorAll("svg.canvas [data-bond]")[1].querySelector("line");
-    return Math.abs(line.x1.baseVal.value - original[0]) > 0.1;
-  }, lines[1]);
+  await canvas.press("Escape");
+  await canvas.locator("[data-transform-frame]").waitFor({ state: "detached" });
+  await screenshot(page, "centred-alkyl-chain.png");
+  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("Export format").selectOption("cdxml");
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    tools.getByRole("button", { name: "Save CDXML", exact: true }).click(),
+  ]);
+  const xml = new DOMParser().parseFromString(await readFile(await download.path(), "utf8"), "text/xml");
+  const double = Array.from(xml.getElementsByTagName("b")).find(b => b.getAttribute("Order") === "2");
+  assert.equal(double.getAttribute("DoublePosition"), "Center");
+  const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+  if (folder) await download.saveAs(resolve(folder, "centred-alkyl-chain.cdxml"));
+
+  await canvas.press("Control+z");
+  await bond.locator("line").nth(1).waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), lines);
+  await page.mouse.move(...await midpoint());
+  await canvas.locator("[data-bond-highlight]").waitFor();
+  await canvas.press("2");
+  await bond.locator("line").nth(1).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), centred);
+
+  for (const [key, side] of [["l", -1], ["r", 1], ["c", 0]]) {
+    await page.mouse.move(...await midpoint());
+    await canvas.locator("[data-bond-highlight]").waitFor();
+    const previous = await bond.locator("line").last().getAttribute("x1");
+    await canvas.press(key);
+    await page.waitForFunction(({ id, previous }) =>
+      document.querySelector(`[data-bond="${id}"] line:last-child`).getAttribute("x1") !== previous,
+    { id: await bond.getAttribute("data-bond"), previous });
+    const [main, secondary] = shifted(await lineGeometry(canvas));
+    if (side) {
+      near(main, 0, 1e-4);
+      assert.ok(side * secondary > 0.1);
+    } else {
+      near(main, top);
+      near(secondary, bottom);
+    }
+  }
 });
 
 test("build, adjust, export and reopen a bridged alcohol with the pointer", async t => {

@@ -1291,6 +1291,22 @@
                                   peers crossings)})]
     (update-in tree (conj (page-path tree) :children) into groups)))
 
+(defn write-automatic-double-centres [tree document]
+  (let [bonds (:bonds document)
+        centre (cdx/bytes 256 2)]
+    (letfn [(visit [{:keys [tag id children] :as object}]
+              (if-let [bond (when (= tag 0x8005) (bonds id))]
+                (cond
+                  (some? (:double-side bond)) object
+                  (and (= 2 (:order bond)) (not (m/crossed-double? bond))
+                       (= 0 (drawing/automatic-double-side document bond)))
+                  (assoc-in object [:properties 0x603] centre)
+                  ;; A compacted source may have stored the previous automatic centre.
+                  (= centre (prop object 0x603)) (update object :properties dissoc 0x603)
+                  :else object)
+                (cond-> object (seq children) (update :children #(mapv visit %)))))]
+      (visit tree))))
+
 (defn write-edited
   "Patch source objects in place; retain unrelated properties and document objects."
   [document]
@@ -1347,6 +1363,7 @@
         (write-stereo-labels document annotations resources)
         (patch-repeat-units document baseline resources)
         (write-repeat-units document resources)
+        (write-automatic-double-centres document)
         (fills/write-fills document baseline #(color-id resources (str/lower-case %)) ring-fill-graphics))))
 
 (defn write [document]

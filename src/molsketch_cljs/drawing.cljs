@@ -250,16 +250,14 @@
       ;; and inset the other stroke on the inside of the angle.
       (and end-label? (not start-label?) (= 1 (count start-branches))) (first begin)
       (and start-label? (not end-label?) (= 1 (count end-branches))) (first end)
-      ;; Keep the backbone continuous across an unbranched alkene. Choose
-      ;; the same junction if the bond's endpoint order is reversed.
+      ;; A zigzag has one continuation on each side. Centre the double so
+      ;; each continuation meets a stroke instead of leaving one floating.
       (and (not start-label?) (not end-label?) (= 1 (count start-branches) (count end-branches))
-           (every? #(= :C (get-in document [:nodes % :elem] :C)) (concat start-branches end-branches)))
-      (first (if (< a b) (concat begin end) (concat end begin)))
+           (= #{-1 1} (set (concat begin end)))) 0
       (and (not start-label?) (not end-label?) (some #{side} begin) (some #{side} end)) side)))
 
-(defn double-side [document bond]
-  (or (:double-side bond)
-      (when (= 2 (:order bond)) (aldehyde-side document (m/ends bond)))
+(defn automatic-double-side [document bond]
+  (or (when (= 2 (:order bond)) (aldehyde-side document (m/ends bond)))
       (let [[a b] (m/ends bond)]
         (if-let [ring (ring-path document a b)]
           (let [positions (map #(get-in document [:nodes % :pos]) ring)
@@ -267,7 +265,10 @@
                 pa (get-in document [:nodes a :pos]) pb (get-in document [:nodes b :pos])
                 [dx dy] (v/displacement pa pb) [cx cy] (v/displacement pa center)]
             (if (pos? (- (* dx cy) (* dy cx))) 1 -1))
-          (or (when (= 2 (:order bond)) (chain-double-side document a b)) 0)))))
+          (when (= 2 (:order bond)) (chain-double-side document a b))))))
+
+(defn double-side [document bond]
+  (or (:double-side bond) (automatic-double-side document bond) 0))
 
 (defn offset-bond-insets [document bond offset length]
   (let [[a b] (m/ends bond)]
