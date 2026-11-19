@@ -303,7 +303,7 @@
   (update-gesture-modifiers! event)
   (when-not (or (editing-text? event) (:template-panel @app-state) (:condense-edit @app-state)
                 (:bond-edit @app-state) (:style-edit @app-state) (:arrow-edit @app-state) (:stereo-edit @app-state)
-                (:text-edit @app-state) (:repeat-edit @app-state))
+                (:text-edit @app-state) (:repeat-edit @app-state) (:transform-edit @app-state))
     (let [key (.-key event) lower (str/lower-case key) command (or (.-metaKey event) (.-ctrlKey event))
           direction (nudge-directions key)
           nudge? (and direction (not command) (not (.-altKey event)) (canvas-key? event)
@@ -354,6 +354,7 @@
             (and (= lower "s") (.-shiftKey event)) (do (swap! app-state editor/begin-stereo-edit) true)
             (and (= lower "e") (.-shiftKey event)) (do (swap! app-state editor/begin-condensation) true)
             (and (= lower "p") (.-shiftKey event)) (do (swap! app-state editor/begin-repeat) true)
+            (and (= lower "d") (.-shiftKey event)) (do (swap! app-state editor/begin-transform-edit) true)
             (= lower "e") (do (swap! app-state editor/expand-abbreviations) true)
             (#{"+" "="} key) (do (swap! app-state editor/adjust-charge 1) true)
             (= key "-") (do (swap! app-state editor/adjust-charge -1) true)
@@ -473,6 +474,7 @@
 
 (def arrangement-options
   [["duplicate" "Duplicate" :duplicate nil] ["group" "Group" :group nil] ["ungroup" "Ungroup" :ungroup nil]
+   ["transform" "Transform…" :transform nil]
    ["flip-x" "Flip horizontally" :reflect :x] ["flip-y" "Flip vertically" :reflect :y]
    ["larger" "Scale up 10%" :scale 1.1] ["smaller" "Scale down" :scale (/ 1 1.1)]
    ["left" "Align left" :align :left] ["center" "Align centres" :align :center] ["right" "Align right" :align :right]
@@ -661,6 +663,27 @@
   (if apply? (swap! app-state editor/apply-repeat) (swap! app-state editor/cancel))
   (when-not (:repeat-edit @app-state) (some-> @svg-element .focus)))
 
+(defn finish-transform! [apply?]
+  (swap! app-state (if apply? editor/apply-transform-edit editor/cancel))
+  (when-not (:transform-edit @app-state) (some-> @svg-element .focus)))
+
+(defn transform-editor [{:keys [fields preview error error-field]}]
+  [:form.atom-editor.transform-editor
+   {:role "dialog" :aria-label "Transform selection"
+    :on-submit #(do (.preventDefault %) (finish-transform! true))
+    :on-key-down #(when (= "Escape" (.-key %)) (.preventDefault %) (.stopPropagation %) (finish-transform! false))}
+   [:div.atom-editor-heading [:strong "Transform selection"] [:span "Enter to apply · Esc to cancel"]]
+   [:div.atom-properties
+    (for [[field label] [[:x "Centre X (pt)"] [:y "Centre Y (pt)"] [:angle "Rotation (°)"] [:percent "Scale (%)"]]]
+      ^{:key field} [:label [:span label]
+                     [:input {:type "number" :step "any" :value (fields field) :auto-focus (= :x field)
+                              :aria-invalid (= error-field field)
+                              :on-change #(swap! app-state editor/preview-transform-edit field (.-value (.-target %)))}]])]
+   (when error [:p.atom-error {:role "alert"} error])
+   [:div.atom-actions
+    [:button {:type "button" :on-click #(finish-transform! false)} "Cancel"]
+    [:button {:type "submit" :disabled (nil? preview)} "Apply"]]])
+
 (defn repeat-editor [{:keys [shape label error preview]}]
   [:form.atom-editor.repeat-unit-editor
    {:role "dialog" :aria-label "Repeat unit"
@@ -821,7 +844,7 @@
 
 (defn editor-view []
   (let [state @app-state document (editor/document state)
-        inspector? (or (:style-edit state) (:repeat-edit state))
+        inspector? (or (:style-edit state) (:repeat-edit state) (:transform-edit state))
         export-format (:export-format state :svg)
         {:keys [x y zoom]} (:view state) [width height] (:size state)]
     [:main {:on-pointer-down-capture #(when (:nudge @app-state) (swap! app-state editor/finish-nudge))}
@@ -989,6 +1012,7 @@
       (when-let [edit (:bond-edit state)] [bond-editor edit])
       (when-let [edit (:style-edit state)] [drawing-style-editor edit])
       (when-let [edit (:repeat-edit state)] [repeat-editor edit])
+      (when-let [edit (:transform-edit state)] [transform-editor edit])
       (when-let [edit (:arrow-edit state)] [arrow-editor edit])
       (when (:agent-edit state) [agent-panel/panel app-state])
       (when-let [edit (:text-edit state)] [caption-editor edit])

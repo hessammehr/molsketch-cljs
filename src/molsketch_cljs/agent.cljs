@@ -216,6 +216,7 @@
    "set-arrow" [:id :properties]
    "set-equilibrium" [:id :equilibrium-ratio :shaft-spacing]
    "translate" [:items :delta] "rotate" [:items :center :angle] "scale" [:items :center :factor]
+   "transform" [:items :at :angle :factor]
    "group" [:id :items] "ungroup" [:items] "reaction" [:id :scheme :steps]
    "repeat-unit" [:items :shape :label]
    "aromatic" [:mode :items] "template" [:name :at :atom :bond :anchor :edge :side :angle :atoms :bonds :attachment]
@@ -365,6 +366,12 @@
                     factor (finite-number (:factor command) "Scale")]
                 (require! (pos? factor) "Scale must be positive")
                 (update context :document arrange/scale selection factor origin))
+      "transform" (let [selection (targets context command)
+                        angle (finite-number (:angle command 0) "Angle")
+                        factor (finite-number (:factor command 1) "Scale")
+                        at (when (contains? command :at) (point (:at command)))]
+                    (require! (pos? factor) "Scale must be positive")
+                    (update context :document arrange/transform selection {:at at :angle angle :factor factor}))
       "duplicate" (let [[document selection] (arrange/duplicate document (targets context command)
                                                                 (point (:offset command (vec (repeat 2 (get-in document [:style :bond-length]))))))]
                     (assoc context :document document :selection selection))
@@ -458,7 +465,8 @@
       (.then #(update % :document m/retain-warnings))))
 
 (defn apply-result [state base result]
-  (require! (not-any? state [:gesture :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit]) "Finish or cancel the current edit before applying commands")
+  (require! (not-any? state [:gesture :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit :transform-edit])
+            "Finish or cancel the current edit before applying commands")
   (require! (= base (revision (editor/document state) (:selection state)))
             "The drawing or selection changed after preview. Read a fresh snapshot and revise the plan.")
   (-> state (editor/commit (:document result)) (assoc :selection (:selection result) :hover nil)))

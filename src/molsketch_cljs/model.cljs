@@ -390,13 +390,16 @@
                                   (cond-> (reduce #(update %1 %2 f) arc [:center :major :minor])
                                     (neg? (- (* ax by) (* ay bx))) (update :angle -)))))))
 
+(defn attached-bracket-items [document atom-ids]
+  (into #{} (keep (fn [[id {:keys [bracket-members]}]]
+                    (when (and (seq bracket-members)
+                               (every? atom-ids (selection-nodes document bracket-members))) [:objects id])))
+        (:objects document)))
+
 (defn transform-selection [document selection f]
   (let [selection (if (seq selection) selection (all-items document))
         ids (selection-nodes document selection)
-        attached (into #{} (keep (fn [[id {:keys [bracket-members]}]]
-                                   (when (and (seq bracket-members)
-                                              (every? ids (selection-nodes document bracket-members))) [:objects id])))
-                       (:objects document))]
+        attached (attached-bracket-items document ids)]
     (-> document
         (update :nodes #(reduce (fn [nodes id] (update nodes id transform-node f)) % ids))
         (update :objects #(reduce (fn [objects [kind id]]

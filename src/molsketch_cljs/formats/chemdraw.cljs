@@ -513,6 +513,10 @@
                  :style :charge :isotope :radical :hydrogen-count])
 (def caption-keys [:text :runs :style :text-anchor])
 
+(defn regenerate-label? [before after]
+  (or (not= (select-keys before label-keys) (select-keys after label-keys))
+      (some #(and (contains? before %) (not (contains? after %))) [:label-pos :label-box])))
+
 (defn export-resources [document tree annotations]
   (let [baseline (get-in document [:cdx-source :baseline])
         hidden (keep :abbreviation (vals (:nodes document)))
@@ -520,8 +524,8 @@
                              (mapcat #(concat (vals (:nodes %)) (vals (:bonds %))) hidden))
         entities (concat (vals annotations)
                          (for [[id node] (:nodes document)
-                               :when (or (nil? (get-in baseline [:nodes id]))
-                                         (not= (select-keys node label-keys) (select-keys (get-in baseline [:nodes id]) label-keys)))] node)
+                               :let [before (get-in baseline [:nodes id])]
+                               :when (or (nil? before) (regenerate-label? before node))] node)
                          (for [[id object] (:objects document)
                                :when (or (:bracket-crossing object)
                                          (and (= :text (:kind object))
@@ -922,8 +926,7 @@
                    (-> original
                        (update :properties #(apply dissoc % [0x400 0x403 0x404 0x431 0x432 0x433 0x434]))
                        (update :children #(filterv (fn [child] (not= 0x8003 (:tag child))) %))) original)
-        changed-label? (or (not= (select-keys before label-keys) (select-keys after label-keys))
-                           (some #(and (contains? before %) (not (contains? after %))) [:label-pos :label-box]))
+        changed-label? (regenerate-label? before after)
         generated (if changed-label? (node-tree document resources id after) {:properties (node-properties resources after)})
         delta (mapv - (:pos after) (:pos before))]
     (cond-> (-> original

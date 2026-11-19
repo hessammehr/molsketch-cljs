@@ -104,6 +104,21 @@
     (let [origin (or origin (center (bounds document selection)))]
       (transform-artwork document selection #(v/transform-with-origin (fn [p] (v/scale p factor)) % origin)))))
 
+(defn placement-center [document selection]
+  (let [selection (m/expand-selection document selection)
+        attached (m/attached-bracket-items document (m/selection-nodes document selection))]
+    (center (bounds document (into selection attached)))))
+
+(defn transform [document selection {:keys [at angle factor] :or {angle 0 factor 1}}]
+  (let [selection (m/expand-selection document selection)
+        pivot (placement-center document selection)
+        result (-> document (scale selection factor pivot) (rotate selection (mod angle 360) pivot))
+        delta (v/displacement (placement-center result selection) (or at pivot))]
+    (when-not (every? js/Number.isFinite delta)
+      (throw (ex-info "The transform exceeds the drawing’s coordinate range" {})))
+    (if (every? zero? delta) result
+      (m/transform-selection result selection #(v/translate % delta)))))
+
 (defn selection-frame [document selection zoom]
   (let [ids (m/selection-nodes document selection)
         objects (count (filter #(= :objects (first %)) selection))]

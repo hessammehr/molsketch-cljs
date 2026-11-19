@@ -32,6 +32,7 @@
 (defn document [state]
   (or (get-in state [:atom-edit :preview]) (get-in state [:arrow-edit :preview]) (get-in state [:bond-edit :preview])
       (get-in state [:style-edit :preview]) (get-in state [:text-edit :preview]) (get-in state [:repeat-edit :preview])
+      (get-in state [:transform-edit :preview])
       (get-in state [:gesture :preview]) (get-in state [:nudge :preview]) (get-in state [:history :present])))
 
 (defn commit [state document]
@@ -39,7 +40,8 @@
                     (-> document m/retain-brackets m/synchronize-groups m/reconcile-schemes))
         items (m/all-items document)]
     (-> state (update :history h/commit document)
-        (dissoc :gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit :reaction-edit :import-request :bridge)
+        (dissoc :gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
+                :transform-edit :reaction-edit :import-request :bridge)
         (update :selection #(m/expand-selection document (set/intersection % items)))
         (update :hover #(when (items %) %)))))
 
@@ -50,7 +52,8 @@
     (catch :default error (assoc state :message (.-message error)))))
 
 (defn cancel [state]
-  (cond-> (dissoc state :gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit :template-preview :import-request :bridge)
+  (cond-> (dissoc state :gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
+                  :transform-edit :template-preview :import-request :bridge)
     (:import-request state) (assoc :message "Import cancelled")
     (:nudge state) (assoc :message "Move cancelled")
     (#{:duplicate :chain :ring :template} (get-in state [:gesture :mode])) (assoc :selection (get-in state [:gesture :before-selection]))))
@@ -58,7 +61,7 @@
 (defn nudge-ready? [state]
   (and (seq (:selection state)) (#{:select :lasso} (:tool state))
        (not-any? state [:gesture :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :reaction-edit :template-panel
-                        :condense-edit :text-edit :repeat-edit :structure-input :import-request])))
+                        :condense-edit :text-edit :repeat-edit :transform-edit :structure-input :import-request])))
 
 (defn preview-repeat [state settings]
   (let [{:keys [base selection shape label] :as draft} (merge (dissoc (:repeat-edit state) :preview :error) settings)]
@@ -646,8 +649,48 @@
       (:box :lasso) (assoc (cancel state) :selection (get-in state [:gesture :selection-preview]))
       (cancel state))))
 
+(defn transform-number [field input]
+  (let [value (js/Number input)]
+    (when-not (and (not (str/blank? input)) (js/Number.isFinite value)
+                   (or (not= :percent field) (pos? (/ value 100))))
+      (throw (ex-info (if (= :percent field) "Enter a scale greater than 0%." "Enter a finite number.") {:field field})))
+    value))
+
+(defn preview-transform-edit [state field input]
+  (let [{:keys [base selection fields] :as draft} (:transform-edit state)
+        fields (assoc fields field input)
+        draft (-> draft (assoc :fields fields) (dissoc :preview :error :error-field))]
+    (try
+      (let [{:keys [x y angle percent]} fields
+            at [(transform-number :x x) (transform-number :y y)]
+            angle (transform-number :angle angle)
+            factor (/ (transform-number :percent percent) 100)]
+        (assoc state :transform-edit (assoc draft :preview (arrange/transform base selection {:at at :angle angle :factor factor}))))
+      (catch :default error
+        (assoc state :transform-edit (assoc draft :error (.-message error) :error-field (:field (ex-data error))))))))
+
+(defn begin-transform-edit [state]
+  (let [state (cancel state)
+        base (document state)
+        selection (:selection state)]
+    (if (empty? selection) (assoc state :message "Select artwork to transform")
+      (let [[x y] (arrange/placement-center base selection)]
+        (assoc state :transform-edit {:base base :selection selection :preview base
+                                     :fields {:x (str x) :y (str y) :angle "0" :percent "100"}}
+               :tool :select :hover nil)))))
+
+(defn apply-transform-edit [state]
+  (let [{:keys [base preview]} (:transform-edit state)]
+    (cond
+      (not= base (get-in state [:history :present])) (assoc (cancel state) :message "The drawing changed. Open Transform again.")
+      preview (assoc (commit state preview) :message "Selection transformed")
+      :else state)))
+
 (defn arrange-selection [state operation argument]
-  (if (empty? (:selection state)) (assoc state :message "Select fragments or drawing objects first")
+  (cond
+    (empty? (:selection state)) (assoc state :message "Select fragments or drawing objects first")
+    (= :transform operation) (begin-transform-edit state)
+    :else
     (try
       (let [doc (document state) selection (:selection state)
             [result selected] (case operation

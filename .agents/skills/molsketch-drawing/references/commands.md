@@ -46,6 +46,7 @@ New documents follow the supplied reference's style (14.3984pt bonds and 10pt He
 | `translate` | `delta:[dx,dy]`, optional `items` |
 | `rotate` | `angle`, optional `items`, `center` (default selected bounds center) |
 | `scale` | positive `factor`, optional `items`, `center` |
+| `transform` | optional `at:[x,y]`, `angle`, positive `factor`, and `items`. Uses the selection centre as the pivot for scaling and rotation, then places the resulting artwork centre at `at`. Omit `at` to keep the original centre. |
 | `duplicate` | optional `items`, `offset` (default one bond length in each direction); selects the new copy |
 | `group` | optional `items` and `id` alias; groups selected artwork including its complete connected molecules |
 | `ungroup` | optional `items`; releases each selected outer group while leaving nested groups selectable |

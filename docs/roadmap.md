@@ -54,6 +54,8 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [x] Update drag previews immediately when Shift, Alt, Ctrl or Command changes. Let Alt switch a pending atom join to free placement. Keep joins on the constrained axis when Shift is held. Constrain straight and curved arrow placement and handle drags, with one undo step per release.
 - [x] Nudge selections at fixed drawing distances from the canvas keyboard. Keep grouped structures, arrows and captions together. Preview repeats until release, with Escape cancellation and one undo step per hold. Verify both step sizes and Undo/Redo on a browser reaction figure with a stationary title. Reopen the copied SVG and its CDXML export with the reaction scheme and molecular identities intact.
 - [ ] Native arrangement comparisons and broader controls for exact alignment and placement.
+- [x] Position the visible centre of a selection at exact drawing coordinates, with a numeric rotation and uniform scale. Preview the combined edit and undo it once. Use the same operation in command plans and verify native-format readback in molsketch.
+- [x] Transform a duplicate of the full reference and reopen it as CDX and CDXML in molsketch. Both retain 512 visible atoms, 519 bonds and six reaction schemes. Register fonts for imported labels whose position caches are replaced during transforms.
 - [x] Reassign native reaction references when ungrouping a referenced participant. Verify fragment IDs, scheme contents and group removal in CDXML.
 - [x] Drop/paste chemical text and multiple files at the pointer, with SDF record metadata and undo.
 - [x] Attach catalog and saved templates by dropping them onto an atom. Choose the attachment point in the thumbnail, preview and rotate the new bond, and commit one undoable edit. Internal artwork keeps its geometry and style.
@@ -177,3 +179,12 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 ## Completion evidence still required
 
 Recreate representative reference structures using the editor, including complex natural products; verify chemical identity/stereochemistry and visual fidelity; exercise all named application workflows; complete the capability checklist and tests. Importing the reference alone does not prove efficient construction or overall completion.
+
+## Ring interior colours
+
+- [ ] Fill individual bounded ring faces with colour beneath the existing bonds and labels. Support isolated, fused, and macrocyclic examples, follow the ring through geometry edits, and preserve editable vector artwork.
+- [ ] Review the pastel ring-colour specimen with the user before choosing the built-in swatches.
+
+## React embedding
+
+- [ ] Provide a documented React component for embedding the full editor in a host app. Keep drawing state, focus, keyboard events, and persistence local to each instance. Verify independent instances and mounting and unmounting in a separate React app.

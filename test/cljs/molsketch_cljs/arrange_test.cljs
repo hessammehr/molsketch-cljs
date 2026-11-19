@@ -6,7 +6,10 @@
             [molsketch-cljs.model :as m]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.chemistry :as chemistry]
+            [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.cdx-text :as cdx-text]
             [molsketch-cljs.formats.cdxml :as cdxml]
+            [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.model-test :refer [ethanol]]
             [molsketch-cljs.util :as v]))
 
@@ -116,6 +119,43 @@
     (is (nil? (editor/selection-frame state)))
     (is (= :arrow-handle (get-in active [:gesture :mode])))))
 
+(deftest exact-transform-positions-a-group-with-an-undoable-preview
+  (let [source (cdxml/read (cdxml/write ethanol))
+        artwork (assoc-in source [:objects 50] {:kind :text :text "Ethyl alcohol" :pos [18 24]
+                                                 :style {:font-size 12 :color "#21773F"}})
+        [grouped _ id] (m/group-items artwork (m/all-items artwork))
+        outside {:kind :text :text "Stationary" :pos [70 35]}
+        base (assoc-in grouped [:objects 70] outside)
+        picked #{[:groups id]}
+        state (assoc (editor/create base) :selection picked)
+        opened (editor/arrange-selection state :transform nil)
+        draft (-> opened
+                  (editor/preview-transform-edit :x "123.25")
+                  (editor/preview-transform-edit :y "89.5")
+                  (editor/preview-transform-edit :angle "37.5")
+                  (editor/preview-transform-edit :percent "125"))
+        invalid (editor/preview-transform-edit draft :percent "0")
+        preview (editor/document draft)
+        committed (editor/apply-transform-edit draft)
+        at [123.25 89.5]
+        span (fn [document] (v/displacement (get-in document [:nodes 1 :pos]) (get-in document [:nodes 2 :pos])))]
+    (is (empty? (get-in (editor/apply-transform-edit opened) [:history :past])))
+    (is (= base (get-in draft [:history :present]) (editor/document (editor/cancel draft))))
+    (is (= base (editor/document invalid)))
+    (is (= :percent (get-in invalid [:transform-edit :error-field])))
+    (is (= invalid (editor/apply-transform-edit invalid)))
+    (is (< (v/distance at (arrange/placement-center preview picked)) 1e-8))
+    (is (< (v/distance (v/scale (v/rotate-degrees (span base) 37.5) 1.25) (span preview)) 1e-8))
+    (is (= outside (get-in preview [:objects 70])))
+    (is (= (get-in base [:objects 50 :style]) (get-in preview [:objects 50 :style])))
+    (is (= (:groups base) (:groups preview)))
+    (is (= [base] (get-in committed [:history :past])))
+    (is (= base (editor/document (editor/undo committed))))
+    (is (= preview (editor/document (editor/redo (editor/undo committed)))))
+    (doseq [reopened [(cdxml/read (cdxml/write preview)) (-> preview chemdraw/write cdx/write cdx/read chemdraw/read)]]
+      (is (< (v/distance at (arrange/placement-center reopened picked)) 0.01))
+      (is (< (v/distance (span preview) (span reopened)) 0.001)))))
+
 (deftest rotating-imported-labels-and-captions-keeps-the-ink-upright
   (let [source (cdxml/read (cdxml/write ethanol))
         caption 50
@@ -136,6 +176,22 @@
     (is (< (v/distance (v/transform-with-origin #(v/scale % 1.5) (ink document) pivot) (ink enlarged)) 1e-10))
     (is (= (get-in document [:objects caption :style]) (get-in turned [:objects caption :style])
            (get-in enlarged [:objects caption :style])))))
+
+(deftest regenerating-cached-label-geometry-registers-the-output-font
+  (let [input (str "<CDXML BondLength='30' LabelFont='3' LabelSize='10'><page id='10'><fragment id='5'>"
+                   "<n id='1' p='60 70'/><n id='2' p='90 70' Element='8' NumHydrogens='1'>"
+                   "<t id='4' p='86.11 73.68' LabelAlignment='Left'><s font='3' size='10' face='96'>OH</s></t></n>"
+                   "<b id='3' B='1' E='2'/></fragment></page></CDXML>")
+        tree (-> (cdxml/read input) chemdraw/write
+                 (assoc-in [:properties 0x100] (cdx-text/write-fonts {3 {:name "Helvetica" :charset 10000}})))
+        legacy (-> tree cdx/write cdx/read chemdraw/read)
+        enlarged (arrange/transform legacy (m/all-items legacy) {:factor 1.125})
+        runs (fn [doc] (select-keys (first (:runs (drawing/label-layout doc 2))) [:font :size :text]))]
+    (is (= 10000 (:charset (get (chemdraw/font-table tree) 3))))
+    (is (some? (get-in legacy [:nodes 2 :label-pos])))
+    (is (nil? (get-in enlarged [:nodes 2 :label-pos])))
+    (doseq [restored [(cdxml/read (cdxml/write enlarged)) (-> enlarged chemdraw/write cdx/write cdx/read chemdraw/read)]]
+      (is (= (runs legacy) (runs restored))))))
 
 (deftest fragment-alignment-keeps-bond-geometry-rigid
   (let [[document _] (m/append-document ethanol ethanol [80 35])
