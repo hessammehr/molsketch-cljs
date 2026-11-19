@@ -1375,6 +1375,120 @@ test("recreate the reference ecdysteroid from a blank drawing and reopen both Ch
   }
 });
 
+test("draw a two-arrow mechanism from atoms and bonds without covering chemical ink", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const oxygen = [570, 249], carbon = [570, 285], donor = [444, 239], piBond = [570, 267];
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const contacts = canvas.locator("[data-curve-contact]");
+  const bend = page.getByRole("slider", { name: "New arrow bend" });
+  const countShafts = n => page.waitForFunction(count =>
+    document.querySelectorAll('svg.canvas path[fill="none"][stroke-width]').length === count, n);
+  const pathData = () => shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+  const handleX = name => canvas.locator(`[data-arrow-handle=":${name}"]`).evaluate(handle =>
+    new DOMPoint(handle.cx.baseVal.value, handle.cy.baseVal.value).matrixTransform(handle.getScreenCTM()).x);
+  const keyAt = async (position, key) => {
+    await page.mouse.move(...await point(position));
+    await canvas.press(key);
+  };
+  const startCurve = async (from, to) => {
+    await page.mouse.move(...await point(from));
+    await page.mouse.down();
+    await page.mouse.move(...await point(to), { steps: 5 });
+  };
+
+  await tool("Double bond");
+  await drag(carbon, oxygen);
+  await countBonds(1);
+  await tool("Bond");
+  await drag(carbon, [539, 303]);
+  await countBonds(2);
+  await drag(carbon, [601, 303]);
+  await countBonds(3);
+  await drag([413, 257], donor);
+  await countBonds(4);
+  await tool("Select");
+  await keyAt(oxygen, "o");
+  await keyAt(donor, "o");
+  await keyAt(donor, "-");
+  const label = canvas.getByText("O", { exact: true }).first();
+  await label.waitFor();
+
+  await tool("Curved arrow");
+  await bend.fill("-24");
+  await startCurve(donor, carbon);
+  await contacts.nth(1).waitFor();
+  const [snapped] = await pathData();
+  await page.keyboard.down("Control");
+  await contacts.first().waitFor({ state: "detached" });
+  assert.notEqual((await pathData())[0], snapped);
+  await page.keyboard.up("Control");
+  await contacts.nth(1).waitFor();
+  assert.equal((await pathData())[0], snapped);
+  await page.mouse.up();
+  await contacts.first().waitFor({ state: "detached" });
+  assert.ok(await handleX("to") < (await point(carbon))[0] - 4);
+
+  await bend.fill("45");
+  await startCurve(piBond, oxygen);
+  await contacts.nth(1).waitFor();
+  await countShafts(2);
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await countShafts(1);
+  assert.deepEqual(await pathData(), [snapped]);
+  assert.equal(await tools.getByRole("button", { name: "Curved arrow", exact: true }).getAttribute("aria-pressed"), "true");
+
+  await startCurve(piBond, oxygen);
+  await contacts.nth(1).waitFor();
+  await page.mouse.up();
+  await contacts.first().waitFor({ state: "detached" });
+  await countShafts(2);
+  const paths = await pathData();
+  assert.equal(paths[0], snapped);
+  const labelBox = await label.boundingBox();
+  assert.ok(await handleX("to") > labelBox.x + labelBox.width + 1);
+  assert.ok(await handleX("from") > (await point(piBond))[0] + 6);
+  await canvas.press("Control+z");
+  await countShafts(1);
+  assert.deepEqual(await pathData(), [snapped]);
+  await canvas.press("Control+Shift+z");
+  await countShafts(2);
+  assert.deepEqual(await pathData(), paths);
+
+  await tool("Select");
+  await click(790, 470);
+  await screenshot(page, "standalone-carbonyl-mechanism.png");
+  const lengths = await shafts.evaluateAll(paths => paths.map(path => path.getTotalLength()));
+  const files = [];
+  for (const format of ["cdxml", "cdx"]) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const name = `standalone-carbonyl-mechanism.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    files.push({ name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) });
+  }
+  const xml = new DOMParser().parseFromString(files[0].buffer.toString("utf8"), "application/xml");
+  const sweeps = Array.from(xml.getElementsByTagName("arrow"), arrow => Number(arrow.getAttribute("AngularSize")));
+  assert.equal(sweeps.length, 2);
+  assert.ok(sweeps[0] * sweeps[1] < 0);
+  for (const file of files) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countShafts(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await countShafts(2);
+    await countBonds(4);
+    const reopened = await shafts.evaluateAll(paths => paths.map(path => path.getTotalLength()));
+    reopened.forEach((length, i) => near(length, lengths[i], 0.08));
+  }
+});
+
 test("draw and edit a curved equilibrium arrow with two editable shafts", async t => {
   const { page, canvas, tools, tool, click, drag } = await drawing(t);
   const shafts = canvas.locator('path[fill="none"][stroke-width]');

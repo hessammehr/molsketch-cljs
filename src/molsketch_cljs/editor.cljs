@@ -8,6 +8,7 @@
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.captions :as captions]
             [molsketch-cljs.construction :as construction]
+            [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.history :as h]
@@ -368,7 +369,14 @@
 
 (defn pointer-radius [view] (/ 10 (:zoom view)))
 
-(defn target [state point] (hit (document state) point (pointer-radius (:view state))))
+(defn- curve-target [document point zoom]
+  (or (when-let [id (atom-at document point (/ 7 zoom))] [:nodes id])
+      (when-let [id (selection/bond-at document point (/ 5 zoom))] [:bonds id])))
+
+(defn target [state point]
+  (let [doc (document state) view (:view state)]
+    (or (when (= :curve (:tool state)) (curve-target doc point (:zoom view)))
+        (hit doc point (pointer-radius view)))))
 
 (defn ring-target [state point]
   (let [doc (document state)
@@ -847,6 +855,85 @@
 (defn curve-bend [state]
   (:curve-bend state default-curve-bend))
 
+(defn- curve-contact [document point zoom]
+  (let [[kind id] (curve-target document point zoom)]
+    (case kind
+      :nodes {:atom id :point (get-in document [:nodes id :pos])}
+      :bonds
+      (let [[a b] (mapv #(get-in document [:nodes % :pos]) (m/ends (get-in document [:bonds id])))
+            axis (v/displacement a b)
+            length (v/len-squared axis)]
+        (when (> length 1e-8)
+          (let [fraction (/ (v/inner-product axis (v/displacement a point)) length)]
+            (when (< 0 fraction 1)
+              (let [contact (curves/interpolate a b fraction)
+                    shape (get (drawing/bond-artwork document) id)]
+                (when-let [ink (crossings/band (drawing/bond-primitives shape) [a b] contact 0)]
+                  {:point contact :ink ink :approach (v/displacement contact point)}))))))
+      nil)))
+
+(defn- clear-curve-end [document {:keys [atom point ink approach]} tangent {:keys [margin line-width]}]
+  (if atom
+    (let [direction (v/normalize tangent 1)
+          clipped (drawing/clip-label document atom (v/translate point direction) line-width margin)
+          gap (+ margin (/ line-width 2))
+          end (v/translate point (v/scale direction gap))]
+      (if (= clipped point)
+        (if (selection/bond-at document end (/ gap 2))
+          ;; If the approach follows a bond into the atom, find the nearby gap in the ink.
+          (or (some (fn [angle]
+                      (let [candidate (v/translate point (v/rotate-degrees (v/scale direction (* 2 gap)) angle))]
+                        (when-not (selection/bond-at document candidate (/ gap 2)) candidate)))
+                    [0 15 -15 30 -30 45 -45 60 -60])
+              end)
+          end)
+        clipped))
+    (let [{:keys [axis low high]} ink
+          side (v/inner-product tangent axis)
+          side (if (< (abs side) 1e-8) (v/inner-product approach axis) side)
+          offset (if (neg? side) (- low margin) (+ high margin))]
+      (v/translate point (v/scale axis offset)))))
+
+(defn- shape-curve [{:keys [from to arrow-type] :as arrow} bend bezier?]
+  (let [midpoint (curves/interpolate from to 0.5)
+        offset (v/scale (arrows/normal (v/displacement from to)) (/ bend 100))]
+    (if bezier?
+      (arrows/editable-bezier (assoc arrow :control (v/translate midpoint (v/scale offset 2)))
+                               (#{:normal :fishhook :both} arrow-type))
+      (arrows/set-handle arrow :bend (v/translate midpoint offset)))))
+
+(defn- snap-curve [document {:keys [from to] :as arrow} zoom bend bezier?]
+  (let [tail (curve-contact document from zoom)
+        head (curve-contact document to zoom)
+        chord (v/displacement (:point tail from) (:point head to))]
+    (when (and (or tail head) (> (v/len-squared chord) 1e-8))
+      (let [anchored (assoc arrow :from (:point tail from) :to (:point head to))
+            path (arrows/path (shape-curve anchored bend bezier?))
+            style (drawing/style document arrow)
+            start (if tail (clear-curve-end document tail (curves/direction (first path) 0) style) from)
+            end (if head (clear-curve-end document head (v/invert (curves/direction (peek path) 1)) style) to)]
+        (when (> (v/inner-product chord (v/displacement start end)) (* (:line-width style) (v/len chord)))
+          {:arrow (assoc arrow :from start :to end)
+           :contacts (into [] (keep :point) [tail head])})))))
+
+(defn- preview-arrow-drag [state base start end modifiers view]
+  (let [id (m/next-id base)
+        type (:arrow-style state :normal)
+        arrow (merge {:kind :arrow :from start :to end :arrow-type type}
+                     (case type
+                       :equilibrium {:head :half-left :tail :half-left}
+                       :fishhook {:head :half-left}
+                       :wavy {:head :none :line-type :wavy}
+                       :no-go {:head :full :no-go :cross} {}))
+        curved? (= :curve (:tool state))
+        bezier? (or (:alt modifiers) (= :bezier (:curve-shape state)))
+        bend (curve-bend state)
+        snapped (when (and curved? (#{:normal :fishhook :both} type)
+                           (not (or (:shift modifiers) (:align modifiers))))
+                  (snap-curve base arrow (:zoom view) bend bezier?))
+        arrow (if curved? (shape-curve (:arrow snapped arrow) bend bezier?) arrow)]
+    (update state :gesture assoc :preview (assoc-in base [:objects id] arrow) :curve-contacts (:contacts snapped))))
+
 (defn graft-ring [state size alternating? flip?]
   (let [base (document state) [kind id] (:hover state)]
     (try
@@ -940,25 +1027,7 @@
                      (paint-rings state (map #(curves/interpolate last point (/ % steps)) (range 1 (inc steps)))))
         :bridge (drag-bridge state gesture point modifiers)
         :template (preview-construction state #(template-drag state gesture point modifiers))
-        :arrow (let [id (m/next-id base)
-                     end (if (:shift modifiers) (v/translate start delta) point)
-                     curved? (= :curve (:tool state))
-                     bezier? (and curved? (or (:alt modifiers) (= :bezier (:curve-shape state))))
-                     type (:arrow-style state :normal)
-                     object (merge {:kind :arrow :from start :to end :arrow-type type}
-                                   (case type
-                                     :equilibrium {:head :half-left :tail :half-left}
-                                     :fishhook {:head :half-left}
-                                     :wavy {:head :none :line-type :wavy}
-                                     :no-go {:head :full :no-go :cross} {}))
-                     midpoint (curves/interpolate start end 0.5)
-                     offset (v/scale (arrows/normal delta) (/ (curve-bend state) 100))
-                     object (cond
-                              bezier? (arrows/editable-bezier (assoc object :control (v/translate midpoint (v/scale offset 2)))
-                                                               (#{:normal :fishhook :both} type))
-                              curved? (arrows/set-handle object :bend (v/translate midpoint offset))
-                              :else object)]
-                 (assoc-in state [:gesture :preview] (assoc-in base [:objects id] object)))
+        :arrow (preview-arrow-drag state base start (if (:shift modifiers) (v/translate start delta) point) modifiers view)
         :pan (let [delta (if-let [start (get-in gesture [:modifiers :client])]
                            (v/scale (v/displacement start (:client modifiers)) (/ 1 (:zoom view))) delta)]
                (assoc state :view (-> view (update :x - (first delta)) (update :y - (second delta)))))

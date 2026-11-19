@@ -509,6 +509,19 @@
     (is (< (second bend) 40 (second (bend-point reshaped))))
     (is (= (e/document placed) (e/document (e/undo reshaped))))))
 
+(deftest a-bezier-fishhook-snaps-with-clearance-and-keeps-its-head
+  (let [donor [24 0] acceptor [6 -3.5]
+        initial (assoc (e/create ethanol) :tool :curve :curve-bend 32 :arrow-style :fishhook)
+        preview (-> initial (e/pointer-down donor {:alt true}) (e/pointer-move acceptor {:alt true}))
+        placed (e/pointer-up preview acceptor {:alt true})
+        arrow (get-in (e/document placed) [:objects 6])]
+    (is (= [donor acceptor] (get-in preview [:gesture :curve-contacts])))
+    (is (= :half-left (arrows/head-shape arrow)))
+    (is (= 1 (count (:beziers arrow))))
+    (is (> (v/distance donor (:from arrow)) 1.6))
+    (is (> (v/distance acceptor (:to arrow)) 1.6))
+    (is (= ethanol (e/document (e/undo placed))))))
+
 (deftest reversing-an-arrow-keeps-its-curve-and-moving-head
   (let [from [24 20] to [89 45]
         control [73 10]

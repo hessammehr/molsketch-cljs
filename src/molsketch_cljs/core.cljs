@@ -389,6 +389,8 @@
                                    (:space state) #(-> % editor/cancel (dissoc :space :space-panned?))
                                    (:nudge state) editor/cancel
                                    (#{:bond :chain :box :lasso} (get-in state [:gesture :mode])) editor/cancel
+                                   (#{:arrow :arrow-handle} (get-in state [:gesture :mode]))
+                                   #(assoc (editor/cancel %) :selection (get-in % [:gesture :before-selection]))
                                    (= :transform (get-in state [:gesture :mode])) #(assoc (editor/cancel %) :message "Transform cancelled")
                                    (= :template (:tool state)) editor/disarm-template
                                    (= :bridge (:tool state)) editor/cancel-bridge
@@ -607,6 +609,9 @@
    (when bridge? [bridge-overlay document state zoom])
    (when-let [[a b] (editor/bridge-guide state)]
      (drawing/line a b {:stroke-dasharray "2 2" :opacity 0.6 :data-bridge-guide true}))
+   (for [[x y :as point] (distinct (get-in state [:gesture :curve-contacts]))]
+     ^{:key point}
+     [:circle {:cx x :cy y :r (/ 5 zoom) :stroke-width (/ 1.5 zoom) :data-curve-contact true}])
    (when-let [id (get-in state [:gesture :connect-to])]
      (let [zoom (get-in state [:view :zoom])
            {:keys [runs] [[left top] [right bottom]] :box} (drawing/label-layout document id)
@@ -1428,9 +1433,10 @@
     :text "Click an atom to edit its label · Click blank space for a caption"
     :chain "Drag to draw a chain"
     :curve (cond
+             (seq (get-in state [:gesture :curve-contacts])) "Release to place the arrow · ⌘/Ctrl frees the ends"
              (editor/arc-under-curve-tool state (:hover state)) "Drag the shaft to change the bend"
              (editor/selected-curve state) "Drag a teal handle to reshape the arrow"
-             :else "Drag from tail to head · Adjust the bend with the slider")
+             :else "Drag from tail to head · Point at an atom or bond to snap")
     nil))
 
 (defn canvas-pointer-down! [{:keys [app-state] :as session} event]
