@@ -789,8 +789,30 @@
 
 (defn point3 [[x y]] (vec (concat (cdx/coordinate x) (cdx/coordinate y) [0 0 0 0])))
 
+(defn- rounded-circle [{:keys [from to arc]}]
+  (when-let [{:keys [angle center major minor]} arc]
+    (let [rounded (/ (js/Math.round (* 10 angle)) 10)
+          a (v/displacement center major)
+          b (v/displacement center minor)
+          tolerance (* 1e-6 (v/len-squared a))]
+      (if (and (not= rounded angle) (< 0 (abs rounded) 360)
+               (< (abs (- (v/len-squared a) (v/len-squared b))) tolerance)
+               (< (abs (v/inner-product a b)) tolerance))
+        (let [chord (v/displacement from to)
+              rise (* 0.5 (v/len chord) (js/Math.tan (v/degree-to-radian (/ rounded 4))))
+              bend (v/translate (v/scale (v/translate from to) 0.5)
+                                (v/normalize (arrows/normal chord) rise))
+              fitted (arrows/arc-through from bend to)]
+          ;; Keep both endpoints on the circle that the native sweep describes.
+          (if (and fitted (every? #(<= -32768 % 32767.99998)
+                                  (mapcat fitted [:center :major :minor])))
+            (assoc fitted :angle rounded)
+            arc))
+        arc))))
+
 (defn arrow-properties [document resources object]
   (let [style (arrows/head-style (drawing/style document object)) width (:line-width style)
+        arc (rounded-circle object)
         size (fn [key] (cdx/bytes (js/Math.round (* 100 (/ (get style key) width))) 2))]
     (cond-> {0x208 (point3 (:from object)) 0x207 (point3 (:to object))
              0xa2f (cdx/bytes (get {:solid 1 :hollow 2 :open 3} (:head-type object :solid)) 2)
@@ -800,10 +822,10 @@
              0xa01 (cdx/bytes (get {:solid 0 :dash 1 :bold 2 :wavy 4} (:line-type object :solid)) 2)
              0x807 (cdx/coordinate width)}
       (get-in object [:style :color]) (assoc 0x301 (cdx/bytes (color-id resources (get-in object [:style :color])) 2))
-      (:arc object) (assoc 0xa21 (cdx/bytes (js/Math.round (* 10 (get-in object [:arc :angle]))) 2)
-                           0x20d (point3 (get-in object [:arc :center]))
-                           0x20e (point3 (get-in object [:arc :major]))
-                           0x20f (point3 (get-in object [:arc :minor])))
+      arc (assoc 0xa21 (cdx/bytes (* 10 (:angle arc)) 2)
+                 0x20d (point3 (:center arc))
+                 0x20e (point3 (:major arc))
+                 0x20f (point3 (:minor arc)))
       (= :equilibrium (:arrow-type object))
       (assoc 0xa33 (cdx/bytes (js/Math.round (* 100 (/ (:shaft-spacing object (* 3 width)) width))) 2)
              0xa34 (cdx/bytes (js/Math.round (* 100 (:equilibrium-ratio object 1))) 2))

@@ -50,7 +50,7 @@
     (doseq [point [midpoint inset-midpoint]]
       (is (= [:bonds 4] (e/target state point)))
       (is (= [:bonds 4] (e/ring-target state point)))
-      (is (= [:bonds 4] (e/target (assoc state :tool :curve) point))))
+      (is (= [:bonds 4] (e/target (e/arm-arrow state :normal :circular) point))))
     (is (= [:nodes 1] (e/target state [1.5 0])))
     (is (= [:nodes 2] (e/target state [6 0])))
     (is (= [:objects 6] (e/target state [3 -7])))
@@ -532,10 +532,10 @@
     (is (nil? (e/condition-target ambiguous [:objects 3])))))
 
 (deftest straight-and-curved-arrows-constrain-the-actual-endpoint
-  (doseq [tool [:arrow :curve]]
+  (doseq [shape [nil :circular]]
     (let [base (assoc m/blank :nodes {1 {:pos [5 5]}})
           aim [70 36]
-          initial (assoc (e/create base) :tool tool)
+          initial (e/arm-arrow (e/create base) :normal shape)
           armed (e/pointer-down initial [20 20] {})
           drag (e/pointer-move armed aim {})
           preview (e/refresh-modifiers drag {:shift true})
@@ -546,11 +546,11 @@
       (is (= (e/document preview) (e/document finished)))
       (is (= (:nodes base) (:nodes (e/document finished))))
       (is (= (e/document drag) (e/document (e/refresh-modifiers preview {}))))
-      (is (= (= tool :curve) (boolean (get-in (e/document finished) [:objects 2 :arc]))))
+      (is (= (some? shape) (boolean (get-in (e/document finished) [:objects 2 :arc]))))
       (is (= base (e/document (e/cancel preview)) (e/document (e/undo finished)))))))
 
 (deftest a-curve-can-be-drawn-and-dragged-across-its-chord
-  (let [initial (assoc (e/create m/blank) :tool :curve :curve-bend -20)
+  (let [initial (-> (e/create m/blank) (e/arm-arrow :normal :circular) (assoc :curve-bend -20))
         placed (-> initial (e/pointer-down [20 40] {}) (e/pointer-up [80 40] {}))
         bend-point (fn [state] (:point (last (arrows/handles (get-in (e/document state) [:objects 1])))))
         bend (bend-point placed)
@@ -561,7 +561,7 @@
 
 (deftest a-bezier-fishhook-snaps-with-clearance-and-keeps-its-head
   (let [donor [24 0] acceptor [6 -3.5]
-        initial (assoc (e/create ethanol) :tool :curve :curve-bend 32 :arrow-style :fishhook)
+        initial (-> (e/create ethanol) (e/arm-arrow :fishhook :circular) (assoc :curve-bend 32))
         preview (-> initial (e/pointer-down donor {:alt true}) (e/pointer-move acceptor {:alt true}))
         placed (e/pointer-up preview acceptor {:alt true})
         arrow (get-in (e/document placed) [:objects 6])]

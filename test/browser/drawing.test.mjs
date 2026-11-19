@@ -66,6 +66,11 @@ async function drawing(t) {
   };
 }
 
+async function arrowStyle(tools, name) {
+  await tools.getByLabel("Arrow styles", { exact: true }).click();
+  await tools.locator(".arrow-picker").getByRole("button", { name, exact: true }).click();
+}
+
 async function screenshot(page, name) {
   const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
   if (folder) await page.screenshot({ path: resolve(folder, name) });
@@ -519,7 +524,7 @@ test("compact toolbar draws and reopens a filled fused ring reaction", async t =
   await page.setViewportSize({ width: 720, height: 540 });
   await checkToolbar(720, 43);
   for (const name of ["Select", "Lasso", "Eraser", "Bond", "Double bond", "Wedge bond", "Chain", "Nitrogen (N)",
-    "Oxygen (O)", "Ring", "5-ring", "Benzene", "Ring fill", "Arrow", "Curved arrow", "Text"]) {
+    "Oxygen (O)", "Ring", "5-ring", "Benzene", "Ring fill", "Arrow", "Text"]) {
     const button = tools.getByRole("button", { name, exact: true });
     const box = await button.boundingBox();
     assert.ok(box && box.width >= 28 && box.x >= 0 && box.x + box.width <= 720, `${name} stays in the toolbar`);
@@ -974,7 +979,7 @@ test("lasso a mechanism arrow closely, add a molecule with Shift and move them t
   await click(158, 309);
   await click(435, 310);
   await countBonds(12);
-  await tool("Curved arrow");
+  await arrowStyle(tools, "Curved arrow");
   await drag([300, 310], [570, 310]);
   const bend = canvas.locator('[data-arrow-handle=":bend"]');
   await bend.waitFor();
@@ -2013,6 +2018,104 @@ test("recreate the reference ecdysteroid from a blank drawing and reopen both Ch
   }
 });
 
+test("choose a pictured arrow style and bend through straight with a live snap override", async t => {
+  const { page, canvas, tools, tool, click, point, drag } = await drawing(t);
+  const arrow = tools.getByRole("button", { name: "Arrow", exact: true });
+  const drawer = tools.locator(".arrow-picker");
+  await arrow.press("ArrowDown");
+  const choices = drawer.getByRole("button");
+  await choices.first().waitFor();
+  assert.equal(await choices.count(), 8);
+  assert.equal(await drawer.locator("button svg").count(), 8);
+  assert.equal(await tools.getByRole("button", { name: "Curved arrow", exact: true }).count(), 1);
+  await screenshot(page, "arrow-style-drawer.png");
+  await page.keyboard.press("Escape");
+  await drawer.waitFor({ state: "hidden" });
+  assert.equal(await tools.getByRole("button", { name: "Curved arrow", exact: true }).count(), 0);
+
+  await arrowStyle(tools, "Curved arrow");
+  await tool("Select");
+  await tool("Arrow");
+  await page.getByRole("slider", { name: "New arrow bend" }).waitFor();
+  await drag([350, 250], [510, 250]);
+  const handle = key => canvas.locator(`[data-arrow-handle=":${key}"]`);
+  const position = key => handle(key).evaluate(handle => {
+    const p = new DOMPoint(handle.cx.baseVal.value, handle.cy.baseVal.value).matrixTransform(handle.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const path = canvas.locator('path[fill="none"][stroke-width]');
+  const original = await path.getAttribute("d");
+  const tail = await position("from");
+  const head = await position("to");
+  const bend = await position("bend");
+  const axis = tail[1];
+  const centre = (tail[0] + head[0]) / 2;
+  const flat = page.getByText("Straight · ⌘/Ctrl frees the bend", { exact: true });
+  assert.ok(bend[1] > axis + 20);
+
+  await page.mouse.move(...bend);
+  await page.mouse.down();
+  await page.mouse.move(centre, axis + 2);
+  await flat.waitFor();
+  const straight = await path.getAttribute("d");
+  near((await position("bend"))[1], axis, 0.03);
+  await page.keyboard.down("Control");
+  await flat.waitFor({ state: "detached" });
+  near((await position("bend"))[1], axis + 2, 0.1);
+  assert.notEqual(await path.getAttribute("d"), straight);
+  await page.keyboard.up("Control");
+  await flat.waitFor();
+  assert.equal(await path.getAttribute("d"), straight);
+  await page.mouse.move(centre, axis - 14);
+  await flat.waitFor({ state: "detached" });
+  near((await position("bend"))[1], axis - 14, 0.1);
+  await page.mouse.move(centre, axis - 2);
+  await flat.waitFor();
+  await page.mouse.up();
+  await page.waitForFunction(d => document.querySelector('svg.canvas path[fill="none"][stroke-width]').getAttribute("d") === d, straight);
+  assert.deepEqual(await position("from"), tail);
+  assert.deepEqual(await position("to"), head);
+  await canvas.press("Control+z");
+  await page.waitForFunction(d => document.querySelector('svg.canvas path[fill="none"][stroke-width]').getAttribute("d") === d, original);
+  await canvas.press("Control+Shift+z");
+  await page.waitForFunction(d => document.querySelector('svg.canvas path[fill="none"][stroke-width]').getAttribute("d") === d, straight);
+
+  await click(430, 250);
+  await handle("bend").waitFor();
+  await page.keyboard.down("Control");
+  await page.mouse.move(...await position("bend"));
+  await page.mouse.down();
+  await page.mouse.move(centre, axis + 2);
+  await page.mouse.up();
+  await page.keyboard.up("Control");
+  near((await position("bend"))[1], axis + 2, 0.1);
+  assert.notEqual(await path.getAttribute("d"), straight);
+  await click(720, 420);
+  await handle("bend").waitFor({ state: "detached" });
+  await screenshot(page, "arrow-drawer-shallow-bend.png");
+  const length = await path.evaluate(p => p.getTotalLength());
+  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("Export format").selectOption("cdxml");
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    tools.getByRole("button", { name: "Save CDXML", exact: true }).click(),
+  ]);
+  const name = "arrow-drawer-shallow-bend.cdxml";
+  const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+  if (folder) await download.saveAs(resolve(folder, name));
+  const buffer = await readFile(await download.path());
+  const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+  const arc = Number(xml.getElementsByTagName("arrow").item(0).getAttribute("AngularSize"));
+  near(arc, 5.7, 0.11);
+  await tools.getByText("File", { exact: true }).click();
+  await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+  await path.waitFor({ state: "detached" });
+  await tools.getByText("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/xml", buffer });
+  await path.waitFor({ state: "attached" });
+  near(await path.evaluate(p => p.getTotalLength()), length, 0.14);
+});
+
 test("draw a two-arrow mechanism from atoms and bonds without covering chemical ink", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const oxygen = [570, 249], carbon = [570, 285], donor = [444, 239], piBond = [570, 267];
@@ -2075,7 +2178,7 @@ test("draw a two-arrow mechanism from atoms and bonds without covering chemical 
   const label = canvas.getByText("O", { exact: true }).first();
   await label.waitFor();
 
-  await tool("Curved arrow");
+  await arrowStyle(tools, "Curved arrow");
   await bend.fill("-24");
   await startCurve(donor, carbon);
   await contacts.nth(1).waitFor();
@@ -2098,7 +2201,7 @@ test("draw a two-arrow mechanism from atoms and bonds without covering chemical 
   await page.mouse.up();
   await countShafts(1);
   assert.deepEqual(await pathData(), [snapped]);
-  assert.equal(await tools.getByRole("button", { name: "Curved arrow", exact: true }).getAttribute("aria-pressed"), "true");
+  assert.equal(await tools.getByRole("button", { name: "Arrow", exact: true }).getAttribute("aria-pressed"), "true");
 
   await startCurve(piBond, oxygen);
   await contacts.nth(1).waitFor();
@@ -2183,10 +2286,12 @@ test("draw and edit a curved equilibrium arrow with two editable shafts", async 
   const shafts = canvas.locator('path[fill="none"][stroke-width]');
   const lengths = () => shafts.evaluateAll(paths => paths.map(path => path.getTotalLength()));
   const inspector = page.getByRole("dialog", { name: "Edit arrow", exact: true });
-  await tool("Curved arrow");
-  await page.getByLabel("Arrow style", { exact: true }).selectOption("equilibrium");
-  await page.getByRole("slider", { name: "New arrow bend" }).fill("-28");
+  await arrowStyle(tools, "Equilibrium arrows");
   await drag([320, 275], [522, 275]);
+  await click(420, 275);
+  const bend = canvas.locator('[data-arrow-handle=":bend"]');
+  await bend.waitFor();
+  await drag([421, 275], [421, 219]);
   await shafts.nth(1).waitFor();
   await tool("Select");
   const mid = await shafts.first().evaluate(path => {
@@ -2247,7 +2352,7 @@ test("reshape a short carbonyl arrow through overlapping grips and across the bo
   await canvas.press("o");
   await canvas.getByText("O", { exact: true }).waitFor();
 
-  await tool("Curved arrow");
+  await arrowStyle(tools, "Curved arrow");
   await page.getByRole("slider", { name: "New arrow bend" }).fill("45");
   await page.mouse.move(...await point([570, 267]));
   await page.mouse.down();
@@ -2354,7 +2459,7 @@ test("shorten, reverse the span, and retarget a curved arrow by its head", async
   const label = canvas.getByText("O", { exact: true });
   await label.waitFor();
 
-  await tool("Curved arrow");
+  await arrowStyle(tools, "Curved arrow");
   await drag([380, 220], [630, 220]);
   await tool("Select");
   const shaft = canvas.locator('path[fill="none"][stroke-width]');
@@ -2580,7 +2685,7 @@ test("preview geometry cleanup from a bond and keep its mechanism arrow attached
   const label = canvas.getByText("O", { exact: true });
   await label.waitFor();
 
-  await tool("Curved arrow");
+  await arrowStyle(tools, "Curved arrow");
   await page.getByRole("slider", { name: "New arrow bend" }).fill("45");
   await page.mouse.move(...await point(piStroke));
   await page.mouse.down();
@@ -2699,7 +2804,7 @@ test("draw, link and reopen a two-step route with a fused ring and a mechanism a
     await caption.getByRole("button", { name: "Place", exact: true }).click();
   }
 
-  await tool("Curved arrow");
+  await arrowStyle(tools, "Curved arrow");
   await drag([457, 351], [526, 351]);
   const bend = canvas.locator('[data-arrow-handle=":bend"]');
   await bend.hover();
@@ -2721,7 +2826,7 @@ test("draw, link and reopen a two-step route with a fused ring and a mechanism a
   const reversed = await bend.boundingBox();
   near(reversed.y, handle.y, 0.01);
 
-  await tool("Curved arrow");
+  await arrowStyle(tools, "Curved arrow");
   assert.equal(await page.getByRole("slider", { name: "New arrow bend" }).inputValue(), "20");
   await click(558, 410);
   await bend.waitFor({ state: "detached" });
@@ -2748,7 +2853,7 @@ test("draw, link and reopen a two-step route with a fused ring and a mechanism a
   const open = page.getByRole("button", { name: "Reaction steps…", exact: true });
   const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
   const products = canvas.locator('[data-reaction-role="products"]');
-  await tool("Arrow");
+  await canvas.press("a");
   await open.click();
   await scheme.getByText("Click an arrow to add a step").waitFor();
   await click(320, 255);

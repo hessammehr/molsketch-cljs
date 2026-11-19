@@ -312,10 +312,11 @@
                (= :arrow (get-in (document state) [:objects id :kind])))
       id)))
 
-(defn selected-curve [state]
-  (when (and (seq (:selection state)) (nil? (:gesture state)))
-    (when-let [id (selected-arrow state)]
-      (when (some (get-in (document state) [:objects id]) [:arc :control :beziers]) id))))
+(defn arm-arrow [state type shape]
+  (assoc state :tool :arrow :arrow-style type :curve-shape shape :message nil))
+
+(defn curved-arrow-tool? [state]
+  (and (= :arrow (:tool state)) (some? (:curve-shape state))))
 
 (defn reversible-arrow [state]
   (when (and (seq (:selection state)) (not (editing? state)))
@@ -435,7 +436,7 @@
 
 (defn target [state point]
   (let [doc (document state) view (:view state)]
-    (or (when (= :curve (:tool state)) (curve-target doc point (:zoom view)))
+    (or (when (curved-arrow-tool? state) (curve-target doc point (:zoom view)))
         (hit doc point (pointer-radius view)))))
 
 (defn- begin-alignment [state]
@@ -650,7 +651,7 @@
   (first (filter #(<= (v/distance point (:point %)) (/ 7 (:zoom frame))) (:handles frame))))
 
 (defn handle-at [state point]
-  (when (and point (#{:select :lasso :curve} (:tool state)))
+  (when (and point (#{:select :lasso :arrow} (:tool state)))
     (let [radius (/ 7 (get-in state [:view :zoom]))
           objects (:objects (document state))]
       (second (first (sort-by first
@@ -666,8 +667,8 @@
     (when (= :arrow-handle mode) handle)
     (handle-at state (pointer-position state))))
 
-(defn arc-under-curve-tool [state [kind id]]
-  (when (and (= :curve (:tool state)) (= :objects kind))
+(defn arc-under-arrow-tool [state [kind id]]
+  (when (and (= :arrow (:tool state)) (= :objects kind))
     (let [object (get-in (document state) [:objects id])]
       (when (and (= :arrow (:kind object)) (:arc object)) object))))
 
@@ -705,11 +706,11 @@
         target (cond grip nil handle [:objects (first handle)]
                      (= :ring (:tool state)) (ring-target state point)
                      :else (target state point))
-        handle (or handle (when-let [arc (arc-under-curve-tool state target)]
+        handle (or handle (when-let [arc (arc-under-arrow-tool state target)]
                             [(second target) :bend (curves/point (arrows/path arc) 0.5)]))
         target-items (if target (m/expand-selection doc #{target}) #{})
         selection (cond (or (:pan modifiers) grip (= :bridge (:tool state))) (:selection state)
-                        (= :arrow (:tool state)) #{}
+                        (and (= :arrow (:tool state)) (not= :objects (first target))) #{}
                         (:shift modifiers) (into (:selection state) target-items)
                         (in-selection? doc (:selection state) target) (:selection state)
                         :else target-items)
@@ -719,14 +720,13 @@
                    (= (:tool state) :bond) :bond
                    (= (:tool state) :chain) :chain
                    (= (:tool state) :arrow) :arrow
-                   (= (:tool state) :curve) :arrow
                    (= (:tool state) :ring) :ring
                    (= (:tool state) :bridge) :bridge
                    (= (:tool state) :template) :template
                    target :move (= :lasso (:tool state)) :lasso :else :box)
         moving (if (= mode :move) (reaction-geometry/with-conditions doc selection) selection)
         atom (when (= mode :move) (atom-drag doc moving target))
-        reaction-source (when (and (= :arrow mode (:tool state))
+        reaction-source (when (and (= :arrow mode (:tool state)) (not (curved-arrow-tool? state))
                                    (#{:normal :equilibrium} (:arrow-style state :normal)))
                           (reaction-geometry/participant doc (reaction-target doc point (get-in state [:view :zoom]))))]
     (let [state (cond-> (assoc state :selection selection
@@ -1070,6 +1070,18 @@
                                (#{:normal :fishhook :both} arrow-type))
       (arrows/set-handle arrow :bend (v/translate midpoint offset)))))
 
+(defn arrow-draft [type from to]
+  (merge {:kind :arrow :from from :to to :arrow-type type}
+         (case type
+           :equilibrium {:head :half-left :tail :half-left}
+           :fishhook {:head :half-left}
+           :wavy {:head :none :line-type :wavy}
+           :no-go {:head :full :no-go :cross} {})))
+
+(defn arrow-sample [type shape]
+  (let [arrow (arrow-draft type [3 7] [49 7])]
+    (if shape (shape-curve arrow 20 (= :bezier shape)) arrow)))
+
 (defn- inward-tangent [path end]
   (if (= end :from) (curves/direction (first path) 0)
     (v/invert (curves/direction (peek path) 1))))
@@ -1095,17 +1107,14 @@
                     (cond-> {} tail (assoc :from (:anchor tail)) head (assoc :to (:anchor head))))
            :contacts (into [] (keep :point) [tail head])})))))
 
-(defn- bend-attached-arc [document {:keys [from to anchors] :as arrow} grip delta style]
+(defn- bend-attached-arc [document {:keys [from to anchors] :as arrow} rise requested style]
   (let [tail (attached-contact document from (:from anchors))
         head (attached-contact document to (:to anchors))
         source (:point tail from)
         target (:point head to)
         axis (v/normalize (v/displacement source target) 1)
         across (arrows/normal axis)
-        normal (v/normalize (arrows/normal (v/displacement from to)) 1)
         midpoint (curves/interpolate from to 0.5)
-        rise (v/inner-product (v/displacement midpoint grip) normal)
-        requested (+ rise (v/inner-product delta normal))
         side (if (< (abs rise) 1e-8) (v/inner-product (v/displacement source midpoint) across) rise)
         crossed? (neg? (* side requested))
         opposite (fn [contact endpoint]
@@ -1135,13 +1144,8 @@
 (defn- preview-arrow-drag [state base start end modifiers view]
   (let [id (m/next-id base)
         type (:arrow-style state :normal)
-        arrow (merge {:kind :arrow :from start :to end :arrow-type type}
-                     (case type
-                       :equilibrium {:head :half-left :tail :half-left}
-                       :fishhook {:head :half-left}
-                       :wavy {:head :none :line-type :wavy}
-                       :no-go {:head :full :no-go :cross} {}))
-        curved? (= :curve (:tool state))
+        arrow (arrow-draft type start end)
+        curved? (curved-arrow-tool? state)
         bezier? (or (:alt modifiers) (= :bezier (:curve-shape state)))
         bend (curve-bend state)
         snapped (when (and curved? (#{:normal :fishhook :both} type)
@@ -1157,14 +1161,40 @@
         preview (if (:error link) base (assoc-in base [:objects id] (:arrow link arrow)))]
     (update state :gesture assoc :preview preview :curve-contacts (:contacts snapped) :reaction-link link)))
 
+(defn- snap-rise [rise zoom]
+  (let [threshold (/ 3 zoom)
+        t (min 1 (max 0 (- (/ (abs rise) threshold) 1)))]
+    (* rise t t (- 3 (* 2 t)))))
+
+(defn- bend-arrow [document arrow grip point snap style]
+  (let [{:keys [from to]} arrow
+        midpoint (curves/interpolate from to 0.5)
+        normal (v/normalize (arrows/normal (v/displacement from to)) 1)
+        rise (v/inner-product (v/displacement midpoint grip) normal)
+        requested (snap (v/inner-product (v/displacement midpoint point) normal))]
+    (if (seq (:anchors arrow))
+      (or (bend-attached-arc document arrow rise requested style) arrow)
+      (arrows/set-handle arrow :bend (v/translate midpoint (v/scale normal requested))))))
+
+(defn- snap-control [arrow end point snap]
+  (let [[from to] (cond
+                    (#{:control :control2} end) ((juxt :from :to) arrow)
+                    (and (vector? end) (= :beziers (first end)))
+                    ((juxt first peek) (get-in arrow (pop end))))]
+    (if (and from to)
+      (let [normal (v/normalize (arrows/normal (v/displacement from to)) 1)
+            rise (v/inner-product (v/displacement from point) normal)]
+        (v/translate point (v/scale normal (- (snap rise) rise))))
+      point)))
+
 (defn- preview-arrow-handle [state {:keys [base handle view]} delta modifiers]
   (let [[id end grip] handle
         arrow (get-in base [:objects id])
         point (v/translate grip delta)
+        snap (if (:align modifiers) identity #(snap-rise % (:zoom view)))
         opposite (arrow (if (= end :from) :to :from))
         curve-end? (and (#{:from :to} end)
-                        (or (:anchors arrow) (:arc arrow) (:beziers arrow) (:control arrow)
-                            (= :curve (:tool state)))
+                        (or (:anchors arrow) (:arc arrow) (:beziers arrow) (:control arrow))
                         (#{:normal :fishhook :both} (:arrow-type arrow)))
         contact (when (and curve-end? (not (or (:shift modifiers) (:align modifiers))))
                   (curve-contact base point (:zoom view)))
@@ -1174,18 +1204,17 @@
                       endpoint (clear-curve-end base contact (inward-tangent path end) style)]
                   (when (> (v/distance opposite endpoint) (:line-width style)) endpoint)))
         updated (cond
-                  (and (= end :bend) (seq (:anchors arrow)))
-                  (or (bend-attached-arc base arrow grip delta style) arrow)
+                  (= end :bend) (bend-arrow base arrow grip point snap style)
 
                   clear (-> (arrows/set-handle arrow end clear)
                             (assoc-in [:anchors end] (:anchor contact)))
 
-                  :else (arrows/set-handle arrow end point))
+                  :else (arrows/set-handle arrow end (snap-control arrow end point snap)))
         preview (reaction-geometry/update-arrow base id updated (not (:alt modifiers)))]
     (update state :gesture assoc :preview preview :curve-contacts (when clear [(:point contact)])
-            :drag-hint (when curve-end?
-                         (if clear "Release to attach this arrow end · ⌘/Ctrl moves freely"
-                             "Drag onto an atom or bond to attach this arrow end")))))
+            :drag-hint (cond (and (= end :bend) (nil? (:arc updated))) "Straight · ⌘/Ctrl frees the bend"
+                             clear "Release to attach this arrow end · ⌘/Ctrl moves freely"
+                             curve-end? "Drag onto an atom or bond to attach this arrow end"))))
 
 (defn graft-ring [state size alternating? flip?]
   (let [base (document state) [kind id] (:hover state)]
@@ -1383,12 +1412,15 @@
                  (:error link) (assoc (cancel state) :message (:error link))
                  link (commit-reaction-arrow state doc id link)
                  :else (cond-> (commit state doc)
-                         (= :curve (:tool state))
+                         (curved-arrow-tool? state)
                          (assoc :selection #{[:objects id]} :hover nil :message nil))))
       :arrow-handle (let [[id end] (:handle gesture)
-                          {:keys [from to] :as arrow} (get-in doc [:objects id])]
-                      (if (and moved? (or (not (#{:from :to} end))
-                                          (> (v/distance from to) (:line-width (drawing/style doc arrow)))))
+                          {:keys [from to] :as arrow} (get-in doc [:objects id])
+                          endpoint? (#{:from :to} end)
+                          fine-bend? (and (:align modifiers) (not endpoint?)
+                                          (> (* (v/distance start point) (get-in state [:view :zoom])) 0.25))]
+                      (if (and (or moved? fine-bend?)
+                               (or (not endpoint?) (> (v/distance from to) (:line-width (drawing/style doc arrow)))))
                         (commit state doc)
                         (cancel state)))
       :transform (if (and moved? (not= base doc))

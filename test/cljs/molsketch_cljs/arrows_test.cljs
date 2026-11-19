@@ -248,7 +248,7 @@
       (is (not (js/Number.isNaN (arrows/distance object m/default-style [1 1])))))))
 
 (deftest circular-arrows-have-undoable-bend-handles
-  (let [drawn (-> (editor/create m/blank) (assoc :tool :curve)
+  (let [drawn (-> (editor/create m/blank) (editor/arm-arrow :normal :circular)
                   (editor/pointer-down [0 0] {}) (editor/pointer-up [80 0] {}))
         document (editor/document drawn)
         object (get-in document [:objects 1])
@@ -271,7 +271,7 @@
 
 (deftest draw-and-edit-a-bezier-with-native-heads
   (let [start [60 60] end [140 60]
-        held (-> (editor/create m/blank) (assoc :tool :curve) (editor/pointer-down start {}))
+        held (-> (editor/create m/blank) (editor/arm-arrow :normal :circular) (editor/pointer-down start {}))
         preview (editor/pointer-move held end {:alt true})
         circular (editor/refresh-modifiers preview {})
         created (editor/pointer-up preview end {:alt true})
@@ -529,6 +529,19 @@
   (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/short-carbonyl-arc.cdxml" "utf8"))
         native (native-cubic-paths "test/fixtures/native/short-carbonyl-arc.svg")]
     (verify-arc-comparisons (arc-comparisons document native [[8 4 5]]) 0.01 0.15)))
+
+(deftest shallow-bend-with-the-snap-override-survives-a-native-resave
+  (let [name "arrow-drawer-shallow-bend"
+        document (cdxml/read (fs/readFileSync (str "test/fixtures/transfer/" name ".cdxml") "utf8"))
+        saved (-> (fs/readFileSync (str "test/fixtures/native/" name ".cdx")) cdx/read chemdraw/read)
+        [_ original] (first (:objects document))
+        [_ reopened] (first (:objects saved))
+        paths (native-cubic-paths (str "test/fixtures/native/" name ".svg"))]
+    (is (near? 5.7 (get-in original [:arc :angle])))
+    (is (near? 5.7 (get-in reopened [:arc :angle])))
+    (is (near-point? (:from original) (:from reopened)))
+    (is (near-point? (:to original) (:to reopened)))
+    (verify-arc-comparisons (arc-comparisons document paths [[1 0 1]]) 0.01 0.05)))
 
 (deftest retargeted-arc-keeps-its-profile-and-oxygen-attachment-through-a-native-resave
   (let [file "retargeted-mechanism-arrow"
