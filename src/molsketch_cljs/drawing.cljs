@@ -198,6 +198,21 @@
                 side (v/inner-product (arrows/normal axis) branch)]
             (when (> (abs side) 1e-8) (if (pos? side) 1 -1))))))))
 
+(defn chain-double-side [document a b]
+  (let [position #(get-in document [:nodes % :pos])
+        normal (arrows/normal (v/normalize (v/displacement (position a) (position b)) 1))
+        branch-sides (fn [end opposite]
+                       (keep (fn [branch]
+                               (let [side (v/inner-product normal (v/displacement (position end) (position branch)))]
+                                 (when (> (abs side) 1e-8) (compare side 0))))
+                             (disj (m/neighbours document end) opposite)))
+        begin (branch-sides a b)
+        end (branch-sides b a)]
+    ;; Use the axial stroke along the chain and put its shorter partner on
+    ;; the more populated side when both ends have off-axis neighbours.
+    (when (and (seq begin) (seq end))
+      (compare (reduce + (concat begin end)) 0))))
+
 (defn double-side [document bond]
   (or (:double-side bond)
       (when (= 2 (:order bond)) (aldehyde-side document (m/ends bond)))
@@ -208,7 +223,7 @@
                 pa (get-in document [:nodes a :pos]) pb (get-in document [:nodes b :pos])
                 [dx dy] (v/displacement pa pb) [cx cy] (v/displacement pa center)]
             (if (pos? (- (* dx cy) (* dy cx))) 1 -1))
-          0))))
+          (or (when (= 2 (:order bond)) (chain-double-side document a b)) 0)))))
 
 (defn offset-bond-insets [document bond offset length]
   (let [[a b] (m/ends bond)]
@@ -251,20 +266,22 @@
 (defn centred-double? [document bond]
   (and (= 2 (bond-draw-order bond)) (not (m/crossed-double? bond)) (zero? (double-side document bond))))
 
-(defn axial-joins [document end opposite]
-  (when-not (seq (atom-runs document end))
-    (for [bond (vals (:bonds document))
-          :when (and ((:nodes bond) end) (not ((:nodes bond) opposite))
-                     (#{:solid :bold} (:display bond :solid))
-                     (not (centred-double? document bond)))
-          :let [other (first (disj (:nodes bond) end))
-                s (style document bond)]
-          :when (visible-bond-axis document end other (bond-clearance-width bond s) (get-in bond [:style :margin]))
-          :let [tip (get-in document [:nodes end :pos])
-                direction (v/normalize (v/displacement tip (get-in document [:nodes other :pos])) 1)]]
-      [direction
-       (/ (if (= :bold (:display bond)) (:bold-width s) (:line-width s)) 2)
-       (:color s)])))
+(defn axial-joins
+  ([document end opposite] (axial-joins document end opposite #{:solid :bold}))
+  ([document end opposite displays]
+   (when-not (seq (atom-runs document end))
+     (for [bond (vals (:bonds document))
+           :when (and ((:nodes bond) end) (not ((:nodes bond) opposite))
+                      (displays (:display bond :solid))
+                      (not (centred-double? document bond)))
+           :let [other (first (disj (:nodes bond) end))
+                 s (style document bond)]
+           :when (visible-bond-axis document end other (bond-clearance-width bond s) (get-in bond [:style :margin]))
+           :let [tip (get-in document [:nodes end :pos])
+                 direction (v/normalize (v/displacement tip (get-in document [:nodes other :pos])) 1)]]
+       [direction
+        (/ (if (= :bold (:display bond)) (:bold-width s) (:line-width s)) 2)
+        (:color s)]))))
 
 (defn outside-bond-join [document id]
   (let [[[[ax ay :as a] wa color] [[bx by :as b] wb other-color] & more] (axial-joins document id nil)]
@@ -294,13 +311,14 @@
             [:polygon {:fill color :points (points outline)}]))))))
 
 (defn centred-double-inset [joins axis offset length]
-  (when (= 2 (count joins))
-    (let [normal (arrows/normal axis)
-          ;; Extend only into the adjacent stroke on the same side.
-          [[edge sine] [_ other]] (sort-by #(* (- offset) (second %))
-                                          (map (fn [[edge]] [edge (v/inner-product normal edge)]) joins))]
-      (when (and (> (* offset sine) 1e-8) (< (* offset other) -1e-8))
-        (max (* -0.45 length) (min 0 (/ (* offset (v/inner-product axis edge)) sine)))))))
+  (let [normal (arrows/normal axis)
+        ;; Reach the closest adjacent stroke on the same side of the axis.
+        intersections (for [[edge] joins
+                            :let [sine (v/inner-product normal edge)]
+                            :when (> (* offset sine) 1e-8)]
+                        (/ (* offset (v/inner-product axis edge)) sine))]
+    (when (seq intersections)
+      (max (* -0.45 length) (min 0 (apply max intersections))))))
 
 (defn crossed-bond-end [origin from toward joins color]
   (let [axis (v/displacement from toward)
@@ -417,8 +435,9 @@
          (let [spacing (bond-separation document b)
                side (if (> order 1) (double-side document b) 0)
                centred? (and (= order 2) (zero? side) (= display :solid))
-               start-joins (when centred? (axial-joins document a z))
-               end-joins (when centred? (axial-joins document z a))
+               connectors #{:solid :bold :wedge :wedge-end}
+               start-joins (when centred? (axial-joins document a z connectors))
+               end-joins (when centred? (axial-joins document z a connectors))
                length (v/distance p q)
                offsets (cond (= order 3) [(- spacing) 0 spacing]
                              (= order 2) (if (zero? side) [(/ spacing -2) (/ spacing 2)] [0 (* side spacing)])

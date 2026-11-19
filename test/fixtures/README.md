@@ -10,6 +10,8 @@ The drawing-colours sheet exercises the eight palette colours at reference-scale
 
 The aldehyde sheet checks two orientations of lactaldehyde alongside propanal and benzaldehyde. The specimen uses an upright formyl carbonyl and an angled backbone. All four preserve the outer carbonyl join and their chemical identities.
 
+The branched alkene sheet checks automatic stroke placement, explicit centring, and the joins in both E/Z geometries. The private native SVG supplies 15 independent offset examples and 36 centred carbonyl controls.
+
 The N-Boc-glycine sheet checks the specimen's regular 120° backbone. The same attachment rule used during editing gives the Boc label room along its existing axis.
 
 The compact label clearance sheet checks two 9pt bonds and a 12pt N–O link. It captures both atom-label gaps and the remaining visible shafts at the reference font size.
@@ -72,7 +74,7 @@ The 36 native label endpoints are also compared numerically on every test run. T
 
 Known differences remain: bond joins, wedges/hashes, some angled clearances, enhanced-stereo annotations, Bézier head profiles/endpoints, and curved-arrow joins. Native SVG text positioning also differs slightly from native CDXML baselines. Add focused numerical comparisons as each discrepancy is resolved, rather than accepting new snapshots as evidence that it is fixed.
 
-The constructed-ring target checks seven inner double-bond strokes against native SVG rectangles. Their endpoint difference is below 0.0052pt, with a 0.01pt test limit. The bond-contour sheet adds eleven endpoint/width comparisons across explicit sides, stretched/bold rings, an offset carbonyl and triples. Local angles determine insets and actual bond lengths determine relative spacing; labelled endpoints receive only label clipping. These checks do not cover every outer join or exact labelled clearance. Optional private-reference checks cover 66 unlabelled offset doubles within 0.01pt and five approximate labelled examples within 0.1pt.
+The constructed-ring target checks seven inner double-bond strokes against native SVG rectangles. Their endpoint difference is below 0.0052pt, with a 0.01pt test limit. The bond-contour sheet adds eleven endpoint/width comparisons across explicit sides, stretched/bold rings, an offset carbonyl and triples. Local angles determine insets and actual bond lengths determine relative spacing. Labelled endpoints use label clipping. Optional private-reference checks cover 81 unlabelled offset doubles within 0.01pt and five labelled examples within 0.1pt.
 
 The corpus currently has 66 cases and fourteen independent native targets. It includes page-edge isotope placement, charge and formula styling, inferred halide and carbon hydrogens, and explicit MOL radical valences. The isotope/ammonium case checks molecular identity. transfer/copied-typography.cdxml captures the browser SVG clipboard and combined CDXML export. The atom-property sheet uses an independent native render of the included synthetic MOL. Command-driven cases cover grouped reaction artwork, condensed and expanded abbreviations, stereochemical identity after transforms, and shared chain and ring operations, including 3–12 rings, fused aromatic systems and unsaturated spiro junctions. Preserving the native groups adds an SVG wrapper to the label-direction and atom-property snapshots. Their paint order and shape and text attributes agree with the earlier snapshots.
 

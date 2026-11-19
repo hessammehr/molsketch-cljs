@@ -194,6 +194,12 @@
         (is (< (v/distance from native-end) 0.001)
             (str "The centred carbonyl stroke reaches its diagonal bond at " native-end))))))
 
+(deftest native-centred-double-joins-a-solid-wedge
+  (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/stereo-controls.cdxml" "utf8"))
+        native (native-bond-strokes "test/fixtures/native/stereo-controls.svg")]
+    (doseq [line (rendered-lines document 49)]
+      (is (< (endpoint-error line (:ends (closest-stroke native line))) 0.001)))))
+
 (deftest native-bond-contour-geometry
   (let [document (cdxml/read (fs/readFileSync "test/fixtures/native/bond-contours.cdxml" "utf8"))
         native (native-bond-strokes "test/fixtures/native/bond-contours.svg")
@@ -235,12 +241,52 @@
                                     labelled? (or (seq (drawing/atom-runs document a)) (seq (drawing/atom-runs document b)))]]
                           {:bond id :labelled? (boolean labelled?) :error (endpoint-error line (:ends (closest-stroke native line)))})
             plain (remove :labelled? comparisons) labelled (filter :labelled? comparisons)]
-        (is (= 66 (count plain)))
+        (is (= 81 (count plain)))
         (is (= 5 (count labelled)))
         (println "Reference offset doubles:" (count plain) "unlabelled; largest endpoint difference" (reduce max 0 (map :error plain))
                  "pt;" (count labelled) "labelled; largest" (reduce max 0 (map :error labelled)) "pt")
         (is (every? #(< (:error %) 0.01) plain) (str (filter #(>= (:error %) 0.01) plain)))
         (is (every? #(< (:error %) 0.1) labelled) (str labelled))))))
+
+(deftest acyclic-double-placement-follows-visible-branches
+  (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/branched-double-placement.cdxml" "utf8"))
+        side (fn [doc id] (drawing/double-side doc (get-in doc [:bonds id])))
+        reversed (update-in document [:bonds 11 :ends] #(vec (reverse %)))
+        reflected (m/transform-selection document #{} (fn [[x y]] [x (- 136 y)]))
+        explicit (assoc-in document [:bonds 11 :double-side] 0)
+        [main short] (rendered-lines document 11)]
+    (is (= [1 0 0 1] (mapv #(side document %) [11 111 211 311])))
+    (is (= -1 (side reversed 11) (side reflected 11)))
+    (is (zero? (side explicit 11)))
+    (is (= (mapv #(get-in document [:nodes % :pos]) [1 2]) main))
+    (is (every? #(> (second %) (second (first main))) short))
+    (is (< (first (first main)) (first (first short)) (first (second short)) (first (second main))))
+    (is (< (endpoint-error short (second (rendered-lines reversed 11))) 1e-8))
+    (let [[[a b] [c d]] (rendered-lines document 211)
+          [[p q]] (rendered-lines document 212)
+          [[r s]] (rendered-lines document 213)]
+      (is (< (v/distance-line-section p q c) 1e-8))
+      (is (< (v/distance-line-section r s b) 1e-8)))))
+
+(deftest private-reference-centred-carbonyls
+  (when-let [source (.-MOLSKETCH_REFERENCE_CDXML js/process.env)]
+    (when-let [svg (.-MOLSKETCH_REFERENCE_SVG js/process.env)]
+      (let [document (cdxml/read (fs/readFileSync source "utf8"))
+            native (native-bond-strokes svg)
+            centred (for [[id bond] (:bonds document)
+                          :let [[a b] (m/ends bond)]
+                          :when (and (= 2 (:order bond)) (nil? (:double-side bond))
+                                     (or (= :O (get-in document [:nodes a :elem]))
+                                         (= :O (get-in document [:nodes b :elem])))
+                                     (zero? (drawing/double-side document bond)))]
+                      id)
+            errors (for [id centred
+                         {:keys [ends width]} (rendered-strokes document id)]
+                     (reduce min js/Infinity (for [stroke native :when (< (abs (- width (:width stroke))) 0.04)]
+                                               (endpoint-error ends (:ends stroke)))))]
+        (is (= 36 (count centred)))
+        (is (= 72 (count errors)))
+        (is (< (reduce max 0 errors) 0.09))))))
 
 (deftest ring-inner-strokes-match-native-endpoints
   (let [document (cdxml/read (fs/readFileSync "test/fixtures/native/constructed-rings.cdxml" "utf8"))

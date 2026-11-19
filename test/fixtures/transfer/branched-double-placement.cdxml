@@ -1,0 +1,56 @@
+<CDXML BondLength="14.3984375" LineWidth="0.907073974609375" LabelFont="3" LabelSize="10">
+  <page id="500">
+    <fragment id="21">
+      <n id="1" p="46.8008 68" />
+      <n id="2" p="61.1992 68" />
+      <n id="3" p="39.6016 55.5306" />
+      <n id="4" p="39.6016 80.4694" />
+      <n id="5" p="68.3984 80.4694" />
+      <b B="1" E="2" Order="2" id="11" />
+      <b B="1" E="3" id="12" />
+      <b B="1" E="4" id="13" />
+      <b B="2" E="5" id="14" />
+    </fragment>
+    <t id="501" p="54 105" Justification="Center">
+      <s size="9" font="3" face="0">Branched</s>
+    </t>
+    <fragment id="121">
+      <n id="101" p="143.801 68" />
+      <n id="102" p="158.199 68" />
+      <n id="103" p="136.602 55.5306" />
+      <n id="104" p="136.602 80.4694" />
+      <n id="105" p="165.398 55.5306" />
+      <b B="101" E="102" Order="2" id="111" DoublePosition="Center" />
+      <b B="101" E="103" id="112" />
+      <b B="101" E="104" id="113" />
+      <b B="102" E="105" id="114" />
+    </fragment>
+    <t id="502" p="151 105" Justification="Center">
+      <s size="9" font="3" face="0">Centre override</s>
+    </t>
+    <fragment id="221">
+      <n id="201" p="240.801 68" />
+      <n id="202" p="255.199 68" />
+      <n id="203" p="233.602 80.4694" />
+      <n id="204" p="262.398 55.5306" />
+      <b B="201" E="202" Order="2" id="211" />
+      <b B="201" E="203" id="212" />
+      <b B="202" E="204" id="213" />
+    </fragment>
+    <t id="503" p="248 105" Justification="Center">
+      <s size="9" font="3" face="0">Opposite sides</s>
+    </t>
+    <fragment id="321">
+      <n id="301" p="337.801 68" />
+      <n id="302" p="352.199 68" />
+      <n id="303" p="330.602 80.4694" />
+      <n id="304" p="359.398 80.4694" />
+      <b B="301" E="302" Order="2" id="311" />
+      <b B="301" E="303" id="312" />
+      <b B="302" E="304" id="313" />
+    </fragment>
+    <t id="504" p="345 105" Justification="Center">
+      <s size="9" font="3" face="0">Same side</s>
+    </t>
+  </page>
+</CDXML>
