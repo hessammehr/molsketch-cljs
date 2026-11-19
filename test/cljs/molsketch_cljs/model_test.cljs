@@ -29,6 +29,13 @@
     (is (= h (history/commit h (:present h))))
     (is (empty? (:future (history/commit (history/undo h) m/blank))))))
 
+(deftest erasing-bonds-removes-only-newly-isolated-skeletal-ends
+  (let [document (-> ethanol (assoc-in [:nodes 2 :isotope] 13) (assoc-in [:nodes 6] {:pos [60 60]}))
+        erased (m/erase-selection document #{[:bonds 4] [:bonds 5]})]
+    (is (empty? (:bonds erased)))
+    (is (= (dissoc (:nodes document) 1) (:nodes erased)))
+    (is (= document (m/erase-selection document #{})))))
+
 (deftest selection-integrity
   (is (= #{1 2 3} (m/component ethanol 1)))
   (is (= #{1 2} (set (keys (:nodes (m/selected-document ethanol #{[:bonds 4]}))))))

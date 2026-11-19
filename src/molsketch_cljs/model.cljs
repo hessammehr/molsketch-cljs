@@ -407,6 +407,30 @@
           (assoc :records (records-for-nodes document (into #{} (remove ids) (keys (:nodes document))))))
         retain-arrow-anchors retain-brackets retain-groups retain-warnings retain-aromatic ring-fills/retain reconcile-schemes)))
 
+(defn- skeletal-carbon? [{:keys [elem charge radical label-visibility] :as node}]
+  (and (= :C (or elem :C))
+       (zero? (or charge 0))
+       (zero? (or radical 0))
+       (not= :show label-visibility)
+       (not-any? #(contains? node %) [:label :label-runs :hydrogen-count :isotope :mass-difference
+                                    :abbreviation :generic-nickname :atom-map :mol-parity
+                                    :stereo-group :stereo-label :valence])))
+
+(defn erase-selection
+  "Erase picked items, including any plain skeletal ends they leave disconnected."
+  [document items]
+  (let [picked-atoms (into #{} (keep #(when (= :nodes (first %)) (second %))) items)
+        {removed true surviving false}
+        (group-by (fn [[id bond]] (or (contains? items [:bonds id])
+                                      (boolean (some picked-atoms (:nodes bond)))))
+                  (:bonds document))
+        endpoints (mapcat (comp :nodes val))
+        connected (into #{} endpoints surviving)
+        orphans (into #{} (comp endpoints (remove connected)
+                                (filter #(skeletal-carbon? (get-in document [:nodes %])))
+                                (map #(vector :nodes %))) removed)]
+    (delete-selection document (into items orphans))))
+
 (defn translation? [f]
   (let [origin (f [0 0])]
     (every? #(< (abs %) 1e-9)

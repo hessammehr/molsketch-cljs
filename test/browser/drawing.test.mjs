@@ -440,7 +440,7 @@ test("compact toolbar draws and reopens a filled fused ring reaction", async t =
   }
   await page.setViewportSize({ width: 720, height: 540 });
   await checkToolbar(720, 43);
-  for (const name of ["Select", "Lasso", "Bond", "Double bond", "Wedge bond", "Chain", "Nitrogen (N)",
+  for (const name of ["Select", "Lasso", "Eraser", "Bond", "Double bond", "Wedge bond", "Chain", "Nitrogen (N)",
     "Oxygen (O)", "Ring", "5-ring", "Benzene", "Ring fill", "Arrow", "Curved arrow", "Text"]) {
     const button = tools.getByRole("button", { name, exact: true });
     const box = await button.boundingBox();
@@ -2381,6 +2381,104 @@ test("shorten, reverse the span, and retarget a curved arrow by its head", async
   await countBonds(3);
   await shaft.waitFor();
   near(await length(), beforeReopen, 0.14);
+});
+
+test("erase a sweep of bonds and annotations with one undo", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  await tool("Bond");
+  for (const row of [205, 275, 345]) await drag([420, row], [456, row]);
+  await drag([456, 345], [487, 327]);
+  await countBonds(4);
+  await tool("Select");
+  await page.mouse.move(...await point([456, 275]));
+  await canvas.press("o");
+  const alcohol = canvas.getByText("OH", { exact: true });
+  await alcohol.waitFor();
+  await tool("Ring");
+  await click(700, 275);
+  await countBonds(10);
+  await tool("Arrow");
+  await drag([360, 410], [530, 410]);
+  const shaft = canvas.locator('path[fill="none"][stroke-width]');
+  await shaft.waitFor({ state: "attached" });
+  await tool("Text");
+  await click(386, 467);
+  const caption = page.getByRole("dialog", { name: "Place caption" });
+  const note = canvas.getByText("Remove this note", { exact: true });
+  await caption.getByRole("textbox", { name: "Caption" }).fill("Remove this note");
+  await caption.getByRole("button", { name: "Place", exact: true }).click();
+  await note.waitFor();
+  const originalBonds = await lineGeometry(canvas);
+  const ringBonds = originalBonds.slice(-6);
+
+  await tool("Eraser");
+  const eraser = tools.getByRole("button", { name: "Eraser", exact: true });
+  await page.mouse.move(...await point([438, 205]));
+  await canvas.locator('[data-erase-target="bonds"] line[stroke="#B53D36"]').waitFor({ state: "attached" });
+  await screenshot(page, "erase-sweep-target.png");
+  const sweep = async () => {
+    await page.mouse.move(...await point([438, 183]));
+    await page.mouse.down();
+    // One move between the endpoints must still hit the intervening items.
+    await page.mouse.move(...await point([438, 482]));
+    await countBonds(7);
+    await note.waitFor({ state: "detached" });
+    await shaft.waitFor({ state: "detached" });
+  };
+  await sweep();
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await countBonds(10);
+  assert.deepEqual(await lineGeometry(canvas), originalBonds);
+  await alcohol.waitFor();
+  await note.waitFor();
+  assert.equal(await eraser.getAttribute("aria-pressed"), "true");
+
+  await sweep();
+  await page.mouse.up();
+  await countBonds(7);
+  assert.deepEqual((await lineGeometry(canvas)).slice(-6), ringBonds);
+  assert.equal(await canvas.getByText("CH4", { exact: true }).count(), 0);
+  await canvas.press("Control+z");
+  await countBonds(10);
+  await note.waitFor();
+  await shaft.waitFor({ state: "attached" });
+  await canvas.press("Control+Shift+z");
+  await countBonds(7);
+  await note.waitFor({ state: "detached" });
+  await shaft.waitFor({ state: "detached" });
+  await canvas.press("Escape");
+  await tools.getByRole("button", { name: "Eraser", exact: true, pressed: false }).waitFor();
+  await canvas.press("Shift+Delete");
+  await tools.getByRole("button", { name: "Eraser", exact: true, pressed: true }).waitFor();
+  await canvas.press("Escape");
+  await tools.getByRole("button", { name: "Eraser", exact: true, pressed: false }).waitFor();
+  await screenshot(page, "erase-sweep-result.png");
+
+  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("Export format").selectOption("cdxml");
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    tools.getByRole("button", { name: "Save CDXML", exact: true }).click(),
+  ]);
+  const name = "erase-sweep-result.cdxml";
+  const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+  if (folder) await download.saveAs(resolve(folder, name));
+  const file = await readFile(await download.path());
+  const xml = new DOMParser().parseFromString(file.toString(), "application/xml");
+  const fragments = Array.from(xml.getElementsByTagName("fragment"));
+  assert.deepEqual(fragments.map(f => f.getElementsByTagName("n").length).sort(), [1, 2, 6]);
+  assert.equal(fragments.find(f => f.getElementsByTagName("n").length === 1).getElementsByTagName("n")[0]
+    .getAttribute("Element"), "8");
+  assert.equal(xml.getElementsByTagName("arrow").length, 0);
+
+  await tools.getByText("File", { exact: true }).click();
+  await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+  await countBonds(0);
+  await tools.getByText("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/xml", buffer: file });
+  await countBonds(7);
+  assert.equal(await canvas.getByText("CH4", { exact: true }).count(), 0);
 });
 
 test("preview geometry cleanup from a bond and keep its mechanism arrow attached", async t => {

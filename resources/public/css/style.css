@@ -5,7 +5,7 @@
 :where(.molsketch-editor) :is(button, summary, select, input, textarea):focus-visible { outline: 2px solid #367d80; outline-offset: 2px; }
 :where(.molsketch-editor) button.active { color: #fff; background: #345e5c; border-color: #345e5c; }
 :where(.molsketch-editor) button:disabled { opacity: .45; cursor: default; }
-:where(.molsketch-editor) .toolbox { position: relative; z-index: 4; display: flex; flex: 0 0 auto; flex-wrap: wrap; align-items: center; gap: 2px; min-height: 43px; padding: 4px 6px; border-bottom: 1px solid #dce2de; }
+:where(.molsketch-editor) .toolbox { position: relative; z-index: 4; display: flex; flex: 0 0 auto; flex-wrap: wrap; align-items: center; gap: 1px; min-height: 43px; padding: 4px 6px; border-bottom: 1px solid #dce2de; }
 :where(.molsketch-editor) :is(.toolbox-group > button, .toolbox-split > button, .toolbox-menu > summary) { min-height: 32px; border-color: transparent; border-radius: 4px; background: transparent; padding: 5px 4px; font-size: 13px; font-weight: 550; }
 :where(.molsketch-editor) :is(.toolbox-group > button, .toolbox-split > button) { display: inline-flex; align-items: center; gap: 4px; }
 :where(.molsketch-editor) :is(.toolbox-group > button, .toolbox-split > button):hover, :where(.molsketch-editor) .toolbox-menu summary:hover, :where(.molsketch-editor) .toolbox-menu[open] > summary { background: #e6ede8; }
@@ -77,7 +77,7 @@
   :where(.molsketch-editor) .tool-variants > summary { min-width: 19px; }
 }
 @container (max-width: 575px) {
-  :where(.molsketch-editor) .toolbox { gap: 1px; padding-inline: 4px; }
+  :where(.molsketch-editor) .toolbox { padding-inline: 4px; }
   :where(.molsketch-editor) .toolbox-more { margin-inline-start: 0; }
   :where(.molsketch-editor) :is(.toolbox-menu, .toolbox-split) { position: static; }
   :where(.molsketch-editor) :is(.toolbox-menu, .tools-menu, .edit-menu) .toolbox-popover { left: 4px; right: 4px; width: auto; }
@@ -113,7 +113,7 @@
 :where(.molsketch-editor) .item-elements { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px; }
 :where(.molsketch-editor) .item-elements button { min-height: 33px; padding: 4px; text-align: center; font-weight: 600; }
 :where(.molsketch-editor) .canvas { display: block; height: 100%; width: 100%; touch-action: none; user-select: none; outline: none; }
-:where(.molsketch-editor) :is(.canvas.lasso, .canvas.ring-fill, .canvas.plus-placement) { cursor: crosshair; }
+:where(.molsketch-editor) :is(.canvas.lasso, .canvas.erase, .canvas.ring-fill, .canvas.plus-placement) { cursor: crosshair; }
 :where(.molsketch-editor) .canvas.curve-shaft { cursor: grab; }
 :where(.molsketch-editor) .canvas.reshaping-arrow { cursor: grabbing; }
 :where(.molsketch-editor) .empty-hint { position: absolute; pointer-events: none; top: 45%; width: 100%; text-align: center; color: #86918b; font-size: 13px; }

@@ -94,12 +94,38 @@
        :segments (bound-segments (partition 2 1 points) 0)})))
 
 (defn- arrow-paths [document]
-  ;; One immutable drawing is reused throughout the freehand gesture.
+  ;; Pointer and lasso hit tests reuse the sampled ink of each immutable drawing.
   (or (.get arrow-path-cache document)
       (let [paths (into {} (for [[id object] (:objects document) :when (= :arrow (:kind object))]
                              [id (into [] (keep sampled-path) (arrows/painted-paths object (drawing/style document object)))]))]
         (.set arrow-path-cache document paths)
         paths)))
+
+(defn- box-distance [[left top right bottom] [x y]]
+  (v/len [(max 0 (- left x) (- x right)) (max 0 (- top y) (- y bottom))]))
+
+(defn- arrow-distance [document id object point limit]
+  (let [style (drawing/style document object)
+        half-width (/ ((if (= :bold (:line-type object)) :bold-width :line-width) style) 2)
+        distance (reduce min js/Infinity
+                         (for [{:keys [box segments]} (get (arrow-paths document) id)
+                               :when (< (box-distance box point) (+ limit half-width))
+                               [[a b] _] segments]
+                           (v/distance-line-section a b point)))]
+    (max 0 (- distance half-width))))
+
+(defn object-hit [document point radius]
+  (reduce (fn [[nearest _ :as best] [id object]]
+            (let [distance (case (:kind object)
+                             (:text :plus :bracket) (when-not (:bracket-members object)
+                                                       (box-distance (object-box document id) point))
+                             :arrow (arrow-distance document id object point nearest)
+                             nil)]
+              (cond
+                (= 0 distance) (reduced [0 id])
+                (and distance (< distance nearest)) [distance id]
+                :else best)))
+          [radius nil] (:objects document)))
 
 (defn- path-inside? [inside? boundary {:keys [points box segments]}]
   (and (inside? (first points))

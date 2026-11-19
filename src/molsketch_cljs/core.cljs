@@ -412,7 +412,7 @@
             (do (swap! app-state (cond
                                    (:space state) #(-> % editor/cancel (dissoc :space :space-panned?))
                                    (:nudge state) editor/cancel
-                                   (#{:bond :chain :box :lasso} (get-in state [:gesture :mode])) editor/cancel
+                                   (#{:bond :chain :box :lasso :erase} (get-in state [:gesture :mode])) editor/cancel
                                    (#{:arrow :arrow-handle} (get-in state [:gesture :mode]))
                                    #(assoc (editor/cancel %) :selection (get-in % [:gesture :before-selection]))
                                    (= :transform (get-in state [:gesture :mode])) #(assoc (editor/cancel %) :message "Transform cancelled")
@@ -437,6 +437,8 @@
             (and command (= lower "g")) (do (swap! app-state editor/arrange-selection (if (.-shiftKey event) :ungroup :group) nil) true)
             (and command (#{"+" "=" "-"} key))
             (do (zoom-at! session nil (if (= "-" key) (/ 1 1.25) 1.25)) true)
+            (and (#{"Backspace" "Delete"} key) (.-shiftKey event) (not command) (nil? (:gesture state)))
+            (do (when-not (.-repeat event) (swap! app-state editor/arm-eraser)) true)
             (#{"Backspace" "Delete"} key)
             (do (when-not (.-repeat event) (swap! app-state editor/delete-items)) true)
             command false
@@ -565,9 +567,9 @@
         [:text {:x x :y (+ y (/ 3.4 zoom)) :font-size (/ 10 zoom) :text-anchor "middle"
                 :fill "#345e5c" :stroke "none"} (inc i)]])]))
 
-(defn bond-highlight [document id]
+(defn bond-highlight [document id colour]
   (when-let [shape (get (drawing/bond-artwork document) id)]
-    (let [highlight (fn [paint] (if (and paint (not= paint "none")) "#367d80" "none"))]
+    (let [highlight (fn [paint] (if (and paint (not= paint "none")) colour "none"))]
       [:g {:data-bond-highlight id :opacity 0.85}
        (for [[tag attributes :as primitive] (drawing/bond-primitives shape)]
          (with-meta [tag (-> attributes (update :stroke highlight) (update :fill highlight))]
@@ -588,15 +590,32 @@
        ^{:key label}
        [:circle {:cx x :cy y :r (/ 6 zoom) :data-bridgehead label}])]))
 
-(defn text-highlight [[left top right bottom] zoom id]
+(defn text-highlight [[left top right bottom] zoom id colour]
   (let [padding (/ 3 zoom)]
     [:rect {:x (- left padding) :y (- top padding) :rx (/ 2 zoom)
             :width (+ (- right left) (* 2 padding)) :height (+ (- bottom top) (* 2 padding))
-            :fill "#367d80" :fill-opacity 0.08 :stroke-opacity 0.7 :data-text-highlight id}]))
+            :fill colour :fill-opacity 0.08 :stroke-opacity 0.7 :data-text-highlight id}]))
+
+(defn item-highlight [document [kind id] zoom erase?]
+  (let [colour (if erase? "#B53D36" "#367d80")]
+    (case kind
+      :nodes (when-let [[x y] (get-in document [:nodes id :pos])]
+               (let [{:keys [runs box]} (drawing/label-layout document id)]
+                 (if (seq runs) (text-highlight (into (first box) (second box)) zoom id colour)
+                     [:circle {:cx x :cy y :r 4.5 :opacity 0.65 :data-atom-highlight id}])))
+      :bonds (bond-highlight document id colour)
+      :objects (let [object (get-in document [:objects id])]
+                 (case (:kind object)
+                   (:text :plus) (text-highlight (picking/object-box document id) zoom id colour)
+                   :arrow (when erase? (arrows/render object (assoc (drawing/style document object) :color colour)))
+                   :bracket (when erase? (text-highlight (picking/object-box document id) zoom id colour))
+                   nil))
+      nil)))
 
 (defn overlay [document state]
   (let [bridge? (= :bridge (:tool state))
-        selected (when-not (or bridge? (#{:ring :ring-fill} (:tool state)))
+        erase? (= :erase (:tool state))
+        selected (when-not (or bridge? erase? (#{:ring :ring-fill} (:tool state)))
                    (or (get-in state [:gesture :selection-preview]) (:selection state)))
         frame (editor/selection-frame state)
         [active-arrow active-grip] (when-not frame (editor/active-arrow-handle state))
@@ -628,18 +647,12 @@
                [l t r b] (arrange/bounds document members) padding 3]]
      ^{:key (str "group" id)} [:rect {:x (- l padding) :y (- t padding) :width (+ (- r l) (* 2 padding))
                                        :height (+ (- b t) (* 2 padding)) :stroke-dasharray "2 2" :data-selected-group id}])
-   (for [[kind id] (when-not editing? (conj roots hover)) :when kind
-         :let [shape
-               (case kind
-                 :nodes (let [[x y] (get-in document [:nodes id :pos])
-                              {:keys [runs box]} (when x (drawing/label-layout document id))]
-                          (cond (seq runs) (text-highlight (into (first box) (second box)) zoom id)
-                                x [:circle {:cx x :cy y :r 4.5 :opacity 0.65 :data-atom-highlight id}]))
-                 :bonds (bond-highlight document id)
-                 :objects (when (#{:text :plus} (get-in document [:objects id :kind]))
-                            (text-highlight (picking/object-box document id) zoom id)) nil)]
-         :when shape]
-     (with-meta shape {:key (str (name kind) id)}))
+   (if erase?
+     (when-let [shape (item-highlight document hover zoom true)]
+       [:g {:stroke "#B53D36" :data-erase-target (name (first hover))} shape])
+     (for [[kind id :as item] (when-not editing? (conj roots hover)) :when kind
+           :let [shape (item-highlight document item zoom false)] :when shape]
+       (with-meta shape {:key (str (name kind) id)})))
    (when frame [transform-overlay frame (get-in state [:view :zoom])])
    (when bridge? [bridge-overlay document state zoom])
    (when-let [[a b] (editor/bridge-guide state)]
@@ -1353,6 +1366,7 @@
      ["Insert SMILES or MOL" "⌘/Ctrl + K"]]]
    ["Edit and navigate"
     [["Select / lasso" "V / U"] ["Select molecule" "Double-click / Space"] ["Edit item under pointer" "Enter"]
+     ["Delete selected or pointed item / eraser" "Delete / Shift + Delete"]
      ["Carbon, nitrogen, oxygen, phosphorus, sulfur" "C N O P S"]
      ["Bromine, fluorine, iodine, chlorine" "B F I Shift + C"]
      ["Hydrogen, deuterium, potassium" "H D K"]
@@ -1381,7 +1395,9 @@
    [file-menu session]
    [:div.toolbox-group {:role "group" :aria-label "Selection"}
     [tool-button session :select "Select" "V"]
-    [tool-button session :lasso "Lasso" "U"]]
+    [tool-button session :lasso "Lasso" "U"]
+    [toolbar-button session [tool-icons/icon :eraser] nil (= :erase (:tool state)) editor/arm-eraser
+     {:description "Eraser"}]]
    [:div.toolbox-group {:role "group" :aria-label "Bonds and chains"}
     [drawing-tool session state :bond "Bond" "B"]
     [bond-tool session state "Double" "2" {:order 2 :display :solid} {:description "Double bond" :icon :double}]
@@ -1506,6 +1522,9 @@
               "Drag a handle · Enter edits the arrow"
               "Double-click an atom or bond to select its molecule · Enter to edit")
     :lasso "Drag around artwork to select"
+    :erase (if (seq (get-in state [:gesture :erased]))
+             "Release to erase · Esc cancels"
+             "Click an item or drag across several to erase · Esc to finish")
     :bond (let [properties (:bond-properties state)
                 [label] (first (filter #(= properties (second %)) brush-options))]
             (cond
@@ -1631,6 +1650,7 @@
                                  (= :arrow-handle (get-in state [:gesture :mode])) "reshaping-arrow"
                                  (or (:reaction-edit state) (:reaction-extension state) alignment) "reaction-pick"
                                  (= :lasso (:tool state)) "lasso"
+                                 (= :erase (:tool state)) "erase"
                                  (= :ring-fill (:tool state)) "ring-fill"
                                  (= :plus (:tool state)) "plus-placement"
                                  (editor/arc-under-curve-tool state (:hover state)) "curve-shaft")

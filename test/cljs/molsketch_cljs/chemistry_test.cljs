@@ -16,6 +16,20 @@
 
 (defn approx? [a b] (< (abs (- a b)) 0.002))
 
+(deftest standalone-eraser-result-keeps-connectivity-in-native-resave
+  (async done
+    (let [exported (cdxml/read (fs/readFileSync "test/fixtures/transfer/erase-sweep-result.cdxml" "utf8"))
+          resaved (-> (fs/readFileSync "test/fixtures/native/erase-sweep-result.cdx") cdx/read chemdraw/read)]
+      (doseq [document [exported resaved]]
+        (is (= [1 2 6] (sort (map count (m/components document)))))
+        (is (= 7 (count (:bonds document))))
+        (is (empty? (:objects document))))
+      (-> (js/Promise.all (into-array (map chemistry/write-smiles [exported resaved])))
+          (.then (fn [identities]
+                   (is (= ["C1CCCCC1.CC.O" "C1CCCCC1.CC.O"] (vec identities)))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
 (def enhanced-smiles
   "F[C@H](Cl)[C@H](Br)[C@H](O)[C@H](N)[C@H](S)I |a:1,o1:3,5,&1:7,9|")
 

@@ -392,6 +392,18 @@
               (if (> length 1e-8) (min limit (/ length 3)) limit)))
           radius (m/neighbours document id)))
 
+(defonce ^:private label-pick-cache (js/WeakMap.))
+
+(defn- label-pick-boxes [document]
+  (or (.get label-pick-cache document)
+      (let [boxes (vec (for [[id {:keys [elem label label-runs label-visibility charge isotope radical pos]}] (:nodes document)
+                             :when (or (and elem (not= :C elem)) label (seq label-runs)
+                                       (= :show label-visibility) charge isotope radical)
+                             :let [[a b] (:box (drawing/label-layout document id))]]
+                         [id pos (into a b)]))]
+        (.set label-pick-cache document boxes)
+        boxes)))
+
 (defn atom-at [document point radius & [mode]]
   (let [nodes (:nodes document)
         closest (fn [candidates] (second (first (sort candidates))))]
@@ -400,33 +412,13 @@
                                    (or (not= :pick mode)
                                        (< distance (atom-pick-radius document id (:pos node) radius))))]
                     [distance id]))
-        (closest (for [[id {:keys [elem label label-runs label-visibility charge isotope radical pos]}] nodes
-                        :when (or (and elem (not= :C elem)) label (seq label-runs)
-                                  (= :show label-visibility) charge isotope radical)
-                        :let [[a b] (:box (drawing/label-layout document id))]
-                        :when (selection/inside-box? (into a b) point)]
+        (closest (for [[id pos box] (label-pick-boxes document)
+                        :when (selection/inside-box? box point)]
                     [(v/distance point pos) id])))))
-
-(defn- object-hit [document [x y :as point] radius]
-  (reduce (fn [[nearest _ :as best] [id object]]
-            (let [distance (case (:kind object)
-                             (:text :plus :bracket)
-                             (when-not (:bracket-members object)
-                               (let [[left top right bottom] (selection/object-box document id)]
-                                 (v/len [(max 0 (- left x) (- x right)) (max 0 (- top y) (- y bottom))])))
-                             :arrow (let [style (drawing/style document object)
-                                          width ((if (= :bold (:line-type object)) :bold-width :line-width) style)]
-                                      (max 0 (- (arrows/distance object style point) (/ width 2))))
-                             nil)]
-              (cond
-                (= 0 distance) (reduced [0 id])
-                (and distance (< distance nearest)) [distance id]
-                :else best)))
-          [radius nil] (:objects document)))
 
 (defn hit [document point radius]
   (or (when-let [id (atom-at document point radius :pick)] [:nodes id])
-      (let [[distance object] (object-hit document point radius)]
+      (let [[distance object] (selection/object-hit document point radius)]
         (or (when (pos? distance)
               (when-let [bond (selection/bond-at document point distance)] [:bonds bond]))
             (when object [:objects object])))))
@@ -781,6 +773,22 @@
              :message nil)
       (paint-rings [point])))
 
+(defn arm-eraser [state]
+  (assoc (cancel state) :tool :erase :hover nil :selection #{} :message nil))
+
+(defn- erase-at [state points]
+  (let [{:keys [base erased]} (:gesture state)
+        radius (pointer-radius (:view state))
+        items (into erased (keep #(hit base % radius)) points)]
+    (if (= items erased) state
+      (update state :gesture assoc :erased items :preview (m/erase-selection base items)))))
+
+(defn- begin-erase [state point modifiers]
+  (-> state (track-pointer point modifiers)
+      (assoc :gesture {:mode :erase :base (document state) :start point :last point :erased #{}}
+             :hover nil :selection #{} :message nil)
+      (erase-at [point])))
+
 (defn place-element [state point]
   (let [[kind :as item] (target state point)
         element (:element-tool state)]
@@ -804,6 +812,7 @@
     (:reaction-edit state) (update state :reaction-edit reaction-edit/change reaction-edit/pick (target state point))
     (= :plus (:tool state)) (place-plus state point)
     (= :ring-fill (:tool state)) (begin-ring-fill state point modifiers)
+    (= :erase (:tool state)) (begin-erase state point modifiers)
     (= :element (:tool state)) (place-element (assoc state :message nil) point)
     (= :text (:tool state)) (begin-text-at state point modifiers)
     :else (begin-gesture state point modifiers)))
@@ -1250,6 +1259,11 @@
   (assoc-in state [:gesture :selection-preview]
             (into (if shift before-selection #{}) (m/expand-selection base enclosed))))
 
+(defn- swept-points [last point view]
+  (let [pixels (* (:zoom view) (v/distance last point))
+        steps (max 1 (js/Math.ceil (/ pixels 4)))]
+    (map #(curves/interpolate last point (/ % steps)) (range 1 (inc steps)))))
+
 (defn pointer-move [state point modifiers]
   (if-let [{:keys [mode start last base view] :as gesture} (:gesture state)]
     (let [delta (movement start point modifiers)
@@ -1266,9 +1280,8 @@
         :bond (preview-construction state #(bond-preview gesture point modifiers))
         :chain (preview-construction state #(chain-preview gesture point modifiers))
         :ring (preview-construction state #(construction/ring base (ring-options state gesture point modifiers)))
-        :ring-fill (let [pixels (* (get-in state [:view :zoom]) (v/distance last point))
-                         steps (max 1 (js/Math.ceil (/ pixels 4)))]
-                     (paint-rings state (map #(curves/interpolate last point (/ % steps)) (range 1 (inc steps)))))
+        :ring-fill (paint-rings state (swept-points last point (:view state)))
+        :erase (erase-at state (swept-points last point (:view state)))
         :bridge (drag-bridge state gesture point modifiers)
         :template (preview-construction state #(template-drag state gesture point modifiers))
         :arrow (preview-arrow-drag state base start (if (:shift modifiers) (v/translate start delta) point) modifiers view)
@@ -1387,6 +1400,7 @@
       :ring-fill (if (seq (get-in state [:gesture :painted]))
                    (assoc (commit state doc) :message (if (ring-fill-colour state) "Ring colours applied" "Ring fills cleared"))
                    (assoc (cancel state) :message "Click or drag through a bounded ring"))
+      :erase (if (seq (get-in state [:gesture :erased])) (commit state doc) (cancel state))
       :template (if (get-in state [:gesture :error])
                   (cancel state)
                   (commit-template state (assoc (:gesture state) :document doc)))
@@ -1493,7 +1507,7 @@
   ([state items]
    (if (and (seq items) (nil? (:gesture state)))
      (let [doc (document state)]
-       (-> state (commit (m/delete-selection doc (m/expand-selection doc items)))
+       (-> state (commit (m/erase-selection doc (m/expand-selection doc items)))
            (assoc :selection #{} :hover nil)))
      state)))
 

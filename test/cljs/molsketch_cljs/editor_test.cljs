@@ -203,7 +203,7 @@
     (is (= #{6 7} (set (keys (:nodes (e/document deleted))))))
     (is (= #{8} (set (keys (:bonds (e/document deleted))))))
     (is (= base (e/document (e/undo deleted))))
-    (is (= (:nodes base) (:nodes (e/document hover-only))))
+    (is (= (dissoc (:nodes base) 6) (:nodes (e/document hover-only))))
     (is (nil? (get-in (e/document hover-only) [:bonds 8])))
     (is (= held (e/delete-items held)))))
 
