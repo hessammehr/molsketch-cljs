@@ -8,7 +8,8 @@
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.model :as m]
-            [molsketch-cljs.repeat-units :as repeat-units]))
+            [molsketch-cljs.repeat-units :as repeat-units]
+            [molsketch-cljs.util :as v]))
 
 (def chain
   (assoc m/blank :nodes {1 {:pos [48 72]} 2 {:pos [60.47 64.8]} 3 {:pos [72.94 72]} 4 {:pos [85.41 64.8]}}
@@ -26,10 +27,10 @@
     (is (= chain (editor/document invalid)))
     (is (= invalid (editor/apply-repeat invalid)))
     (is (= [:curly :curly] (mapv :bracket-type (vals (:objects preview)))))
-    (is (= [5 7] (mapv #(get-in preview [:objects % :bracket-crossing 0 1]) [8 9])))
+    (is (= [5 7] (mapv #(get-in preview [:objects % :bracket-crossings 0 0 1]) [8 9])))
     (is (= chain (editor/document (editor/undo applied))))
     (is (= preview (editor/document (editor/redo (editor/undo applied)))))
-    (is (thrown-with-msg? js/Error #"one bond leaving" (repeat-units/create chain #{[:nodes 1]} :square "n")))))
+    (is (thrown-with-msg? js/Error #"at least two bonds leaving" (repeat-units/create chain #{[:nodes 1]} :square "n")))))
 
 (deftest new-repeat-units-reopen-with-their-external-bond-links
   (let [document (repeat-units/create chain unit :square "n₁")
@@ -59,3 +60,74 @@
       (is (empty? (:objects branched)))
       (is (empty? (groups (chemdraw/write branched))))
       (is (seq (cdxml/export-warnings branched))))))
+
+(def branched
+  (assoc m/blank
+         :nodes {1 {:pos [36 104.8]} 2 {:pos [36 119.2]} 3 {:pos [48.47 112]}
+                 4 {:pos [60.94 104.8] :elem :O} 5 {:pos [73.41 112]}}
+         :bonds {6 {:nodes #{1 3}} 7 {:nodes #{2 3}} 8 {:nodes #{3 4}} 9 {:nodes #{4 5}}}))
+
+(def four-exits
+  (assoc m/blank
+         :nodes {1 {:pos [38 62]} 2 {:pos [38 76.4]} 3 {:pos [50.47 69.2]}
+                 4 {:pos [62.94 76.4]} 5 {:pos [75.41 69.2]} 6 {:pos [75.41 83.6]}}
+         :bonds {7 {:nodes #{1 3}} 8 {:nodes #{2 3}} 9 {:nodes #{3 4}}
+                 10 {:nodes #{4 5}} 11 {:nodes #{4 6}}}))
+
+(def branch-unit #{[:nodes 3] [:nodes 4]})
+
+(defn crossing-counts [document]
+  (sort (map (comp count m/bracket-crossings) (filter :bracket-peers (vals (:objects document))))))
+
+(deftest preview-and-apply-a-branched-repeat
+  (doseq [[base expected] [[branched [1 2]]
+                           [(m/transform-selection four-exits #{} #(v/rotate-degrees % 58)) [2 2]]]
+          shape [:square :round :curly]]
+    (let [state (assoc (editor/create base) :selection branch-unit)
+          draft (-> state editor/begin-repeat (editor/preview-repeat {:shape shape :label "nᵦ"}))
+          drawing (editor/document draft)
+          applied (editor/apply-repeat draft)
+          imported (cdxml/read (cdxml/write drawing))
+          binary (-> drawing chemdraw/write cdx/write cdx/read chemdraw/read)
+          restored (-> drawing svg/write svg/read)]
+      (is (= expected (crossing-counts drawing) (crossing-counts imported) (crossing-counts binary)))
+      (is (= (m/crossing-bonds base #{3 4})
+             (into {} (map (fn [[[_ bond] [_ inner]]] [bond inner]))
+                   (mapcat m/bracket-crossings (vals (:objects drawing))))))
+      (is (= #{shape} (set (map :bracket-type (vals (:objects drawing))))))
+      (is (= drawing restored (editor/document applied)))
+      (is (= base (editor/document (editor/cancel draft)) (editor/document (editor/undo applied))))
+      (is (= drawing (editor/document (editor/redo (editor/undo applied)))))
+      (is (empty? (chemdraw/export-warnings drawing)))
+      (is (thrown-with-msg? js/Error #"bracketed chemistry" (chemistry/require-chemical-graph drawing))))))
+
+(deftest native-branch-links-follow-copy-and-topology
+  (let [authored (repeat-units/create branched branch-unit :square "n")
+        opened (cdxml/read (cdxml/write authored))
+        original (mapv m/bracket-crossings (map val (sort-by key (:objects opened))))
+        [combined _ ids] (m/append-document opened opened [100 0])
+        moved (m/transform-selection combined #{} #(v/translate % [14 27]))
+        reopened (-> moved chemdraw/write cdx/write cdx/read chemdraw/read)
+        repeats (filter #(= 0x8017 (:tag %)) (source/objects (chemdraw/write reopened)))
+        [one two] (sort-by :id repeats)
+        crossings (fn [group]
+                    (mapv #(mapv (comp vec source/references) (:children %)) (:children group)))
+        expected [[[6 3] [7 3]] [[9 4]]]
+        copy-expected (mapv (fn [links]
+                              (mapv (fn [[bond atom]] [(ids [:bonds bond]) (ids [:nodes atom])]) links)) expected)
+        broken (m/delete-selection opened #{[:bonds 6]})
+        cut (m/selected-document opened branch-unit)]
+    (is (= [[[:bonds 6] [:nodes 3]] [[:bonds 7] [:nodes 3]]] (first original)))
+    (is (= [1 1 2 2] (crossing-counts reopened)))
+    (is (= expected (crossings one)))
+    (is (= copy-expected (crossings two)))
+    (is (every? #(and (empty? (:objects %)) (seq (chemdraw/export-warnings %))) [broken cut]))))
+
+(deftest legacy-single-crossing-drawings-still-write-and-copy
+  (let [document (repeat-units/create chain unit :square "n")
+        legacy (update document :objects update-vals #(-> % (assoc :bracket-crossing (first (:bracket-crossings %)))
+                                                            (dissoc :bracket-crossings)))
+        [copied] (m/append-document legacy legacy [45 0])]
+    (is (= [1 1] (crossing-counts (cdxml/read (cdxml/write legacy)))))
+    (is (= [1 1 1 1] (crossing-counts (cdxml/read (cdxml/write copied)))))
+    (is (= legacy (-> legacy svg/write svg/read)))))

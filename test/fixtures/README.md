@@ -8,6 +8,8 @@ The delocalisation sheet captures benzene and pyrrole, three fused aromatic syst
 
 The drawing-colours sheet exercises the eight palette colours at reference-scale stroke widths, including stereochemical wedges, atom labels, captions and reaction arrows. It captures the joined axial aldehyde stroke and its shorter interior partner. The optional native-reference check compares endpoints from 30 aldehyde strokes.
 
+The branched repeat-unit sheet checks native-scale square and round marks crossing three and four bonds. The tests reopen each bracket’s crossing-bond list from CDX and CDXML, preserve it through copies, and check that removing a crossing invalidates the group.
+
 The pastel ring-fill sheet records all six approved swatches on benzene, a coloured 18-membered crown ether, and individually filled faces of quinoline. It captures layering under bond strokes, atom labels, and delocalisation circles. Focused tests cover face selection in spiro systems, history, motion, topology changes, and EMF paths. The synthetic closed-curve CDXML control checks a straight-sided fill with implicit closing and identifies its owner when two pages share atom coordinates.
 
 The aldehyde sheet checks two orientations of lactaldehyde alongside propanal and benzaldehyde. The specimen uses an upright formyl carbonyl and an angled backbone. All four preserve the outer carbonyl join and their chemical identities.

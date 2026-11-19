@@ -51,7 +51,7 @@ New documents follow the supplied reference's style (14.3984pt bonds and 10pt He
 | `group` | optional `items` and `id` alias; groups selected artwork including its complete connected molecules |
 | `ungroup` | optional `items`; releases each selected outer group while leaving nested groups selectable |
 | `reaction` | ordered `steps`, optional `id` alias and existing `scheme` id to replace |
-| `repeat-unit` | optional `items`, `shape` of `"square"`, `"round"` or `"curly"`, and `label` (default `"n"`). Select a connected unit with one bond leaving at each end. |
+| `repeat-unit` | optional `items`, `shape` of `"square"`, `"round"` or `"curly"`, and `label` (default `"n"`). Select a connected unit with external bonds that two opposed brackets can cross. Each bracket can carry multiple crossing bonds. |
 | `reflect` | `axis:"x"` (horizontal flip) or `"y"` (vertical flip), optional `items`; complete structures required to preserve stereochemistry |
 | `align` | `mode:left|center|right|top|middle|bottom`, optional `items` and stationary reference `to:[kind,idOrAlias]`; moves selected fragments and drawing objects rigidly |
 | `distribute` | `axis:x|y`, optional `items`; at least three fragments/objects, equal visible gaps with fixed outer items |

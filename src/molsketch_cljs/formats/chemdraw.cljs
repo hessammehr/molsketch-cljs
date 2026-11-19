@@ -332,6 +332,20 @@
           (let [n (cdx/read-double data)] (when (js/Number.isFinite n) (str n)))))
       (when (= 3 (number-prop group 0xa24 0)) "n")))
 
+(defn repeat-attachments [group document members marks]
+  (when (= 3 (number-prop group 0xa24 0))
+    (let [attachments (filter #(= 0x8018 (:tag %)) (:children group))
+          links (into {} (map (fn [attachment]
+                                [(number-prop attachment 0xa2b 0)
+                                 (mapv (fn [crossing]
+                                         [[:bonds (number-prop crossing 0xa2c 0)] [:nodes (number-prop crossing 0xa2d 0)]])
+                                       (filter #(= 0x8019 (:tag %)) (:children attachment)))])) attachments)]
+      ;; Treat incomplete or ambiguous native records as opaque source artwork.
+      (when (and (= (count attachments) (count links)) (= (set marks) (set (keys links)))
+                 (seq links) (every? seq (vals links))
+                 (m/repeat-links-current? document members (mapcat val links)))
+        links))))
+
 (defn attach-brackets [document tree fonts]
   (reduce
    (fn [document [group items]]
@@ -342,6 +356,7 @@
                            [tag kind] [[0xa2c :bonds] [0xa2d :nodes]]
                            :let [id (number-prop object tag 0)] :when (pos? id)] [kind id])
            members (into items crossings)
+           attachments (repeat-attachments group document members marks)
            points (keep #(get-in document [:nodes % :pos]) (m/selection-nodes document items))
            center (when (seq points) (v/scale (reduce v/translate points) (/ 1 (count points))))
            warning {:kind :unsupported-chemistry :feature :bracketed-group :object (:id group) :items items
@@ -354,7 +369,8 @@
                                              (update :bracket-peers (fnil into #{}) marks))
                                 (and center (neg? (v/inner-product (v/displacement (v/scale (v/translate from to) 0.5) center) lip)))
                                 (update :lip v/invert)
-                                label (assoc :repeat-label label)))))
+                                label (assoc :repeat-label label)
+                                (get attachments id) (assoc :bracket-crossings (attachments id))))))
                (update document :warnings (fnil conj []) warning) marks)))
    document (bracketed-items tree)))
 
@@ -531,7 +547,7 @@
                                :let [before (get-in baseline [:nodes id])]
                                :when (or (nil? before) (regenerate-label? before node))] node)
                          (for [[id object] (:objects document)
-                               :when (or (:bracket-crossing object)
+                               :when (or (seq (m/bracket-crossings object))
                                          (and (= :text (:kind object))
                                               (not= (select-keys object caption-keys)
                                                     (select-keys (get-in baseline [:objects id]) caption-keys))))] object))
@@ -803,7 +819,7 @@
                 :properties (cond-> {0xa00 [6 0] 0xa06 [(case (:bracket-type object) :square 3 :curly 4 :round 5) 0]
                                      0x204 (bracket-box object) 0x807 (cdx/coordinate line-width)
                                      0x301 (cdx/bytes (color-id resources color) 2)}
-                              (:bracket-crossing object) (assoc 0xa24 [3] 0xa25 [0]))})
+                              (seq (m/bracket-crossings object)) (assoc 0xa24 [3] 0xa25 [0]))})
     :arrow (let [curved? (or (:control object) (:beziers object))
                  controls (:outer-controls object)
                  points (when curved? (vec (concat [(:from controls (:from object))]
@@ -1188,20 +1204,22 @@
         linked (source/bracket-graphics tree)
         last-id (volatile! (source/maximum-id tree))
         allocate #(vswap! last-id inc)
-        groups (for [[id {:keys [bracket-peers bracket-crossing bracket-members repeat-label]}] (sort-by key objects)
-                     :when (and bracket-crossing (= id (apply min bracket-peers)) (not-any? linked bracket-peers))
+        groups (for [[id {:keys [bracket-peers bracket-members repeat-label] :as object}] (sort-by key objects)
+                     :when (and (seq (m/bracket-crossings object)) (= id (apply min bracket-peers)) (not-any? linked bracket-peers))
                      :let [peers (sort bracket-peers)
-                           crossings (map #(:bracket-crossing (objects %)) peers)
-                           crossing-items (set (map first crossings))
+                           crossings (map (comp m/bracket-crossings objects) peers)
+                           crossing-items (into #{} (map first) (mapcat identity crossings))
                            members (sort (map second (remove crossing-items bracket-members)))
                            font (text/font-id (:fonts resources) (:font (drawing/style document {})))]]
                  {:tag 0x8017 :id (allocate)
                   :properties {0xa24 [3] 0xa25 [0] 0xa27 (into [] (mapcat #(cdx/bytes % 4)) members)
                                0xa2a (text/write-runs [{:text repeat-label :font-id font}])}
-                  :children (mapv (fn [graphic [[_ bond] [_ atom]]]
+                  :children (mapv (fn [graphic links]
                                     {:tag 0x8018 :id (allocate) :properties {0xa2b (cdx/bytes graphic 4)}
-                                     :children [{:tag 0x8019 :id (allocate) :children []
-                                                 :properties {0xa2c (cdx/bytes bond 4) 0xa2d (cdx/bytes atom 4)}}]})
+                                     :children (mapv (fn [[[_ bond] [_ atom]]]
+                                                       {:tag 0x8019 :id (allocate) :children []
+                                                        :properties {0xa2c (cdx/bytes bond 4) 0xa2d (cdx/bytes atom 4)}})
+                                                     links)})
                                   peers crossings)})]
     (update-in tree (conj (page-path tree) :children) into groups)))
 
