@@ -1,6 +1,6 @@
 # Embed molsketch in React
 
-Run `npm ci` and `npm run build:react` in the molsketch repository. Install the resulting package in a React 18 app.
+Run `npm ci` and `npm run build:react` in the molsketch repository. Install the resulting package in a React 18 or 19 app.
 
 ```sh
 npm install /absolute/path/to/molsketch-cljs/target/react
@@ -29,6 +29,8 @@ Give the containing element a height and place it outside any enclosing HTML for
 - **`onChange`** receives `.molsketch` text after a document change, including Undo and Redo. Selection, navigation, and previews leave the saved document alone.
 - **`storageKey`** optionally saves the drawing and custom templates in the browser. Use a distinct key for each document. When supplied, `initialDocument` takes precedence over saved browser state at mount. Without a key, state lasts for the lifetime of the component.
 - **`ariaLabel`** distinguishes the canvases when several editors share a page.
+
+The package also exports `renderSvg(drawing)` for previews and `importKet(source)` for migrating Ketcher drawings. KET import supports small-molecule graphs, styled captions, straight reaction arrows and pluses. It throws if it encounters unsupported chemistry or drawing objects. The headless agent also accepts `--input drawing.ket`.
 
 Each mount has its own drawing, selection, history, and templates. Click or Tab to the canvas to use the drawing shortcuts. Read [the standalone editor’s README](https://github.com/hessammehr/molsketch-cljs#drawing) for shortcuts and supported formats.
 

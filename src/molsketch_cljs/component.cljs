@@ -4,7 +4,9 @@
             [molsketch-cljs.core :as core]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
+            [molsketch-cljs.formats.ket :as ket]
             [molsketch-cljs.formats.native :as native]
+            [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.template-panel :as template-panel]))
 
@@ -12,6 +14,13 @@
   (try
     (some-> (when storage-key (.getItem js/localStorage storage-key)) native/read)
     (catch :default _ nil)))
+
+(defn import-ket [source]
+  (native/write (ket/read source)))
+
+(defn render-svg [source]
+  (let [document (native/read source)]
+    (if (seq (m/all-items document)) (svg/write document) "")))
 
 (defn canvas-ref [svg-element app-state fit-initial?]
   (let [observer (atom nil)

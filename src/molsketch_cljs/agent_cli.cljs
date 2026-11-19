@@ -7,6 +7,7 @@
             [molsketch-cljs.model :as m]
             [molsketch-cljs.transfer :as transfer]
             [molsketch-cljs.formats.native :as native]
+            [molsketch-cljs.formats.ket :as ket]
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.formats.emf :as emf]
             [molsketch-cljs.formats.cdx :as cdx]
@@ -29,8 +30,9 @@
         :else (throw (ex-info (str "Unknown option " flag) {}))) result)))
 
 (defn read-input [filename]
-  (if (= ".cdx" (str/lower-case (path/extname filename)))
-    (js/Promise.resolve (chemdraw/read (cdx/read (fs/readFileSync filename))))
+  (case (str/lower-case (path/extname filename))
+    ".cdx" (js/Promise.resolve (chemdraw/read (cdx/read (fs/readFileSync filename))))
+    ".ket" (js/Promise.resolve (ket/read (fs/readFileSync filename "utf8")))
     (transfer/read-text (fs/readFileSync filename "utf8") filename)))
 
 (defn encode [document filename]

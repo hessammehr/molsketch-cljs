@@ -18,6 +18,8 @@
                   :js-options {:keep-as-import #{"react"}}
                   :closure-defines {molsketch-cljs.chemistry/BROWSER_ONLY true}
                   :modules {:editor {:exports {MolsketchEditor molsketch-cljs.component/editor-component
+                                               importKet molsketch-cljs.component/import-ket
+                                               renderSvg molsketch-cljs.component/render-svg
                                                configureToolkit molsketch-cljs.chemistry/configure-browser!}}}}
           :test {:target :node-test
                  :output-to "target/tests.js"

@@ -18,14 +18,25 @@ await writeFile(new URL('RDKit_minimal.mjs', destination), [
   'export default initRDKitModule;',
   '',
 ].join('\n'));
-await writeFile(new URL('index.js', destination), `import {MolsketchEditor, configureToolkit} from './editor.js';
+await writeFile(new URL('index.js', destination), `import {MolsketchEditor, importKet, renderSvg, configureToolkit} from './editor.js';
 import initRDKitModule from './RDKit_minimal.mjs';
 
 configureToolkit(() => initRDKitModule({
   locateFile: () => new URL('./RDKit_minimal.wasm', import.meta.url).href,
 }));
 
-export {MolsketchEditor};
+export {MolsketchEditor, importKet, renderSvg};
+`);
+await writeFile(new URL('index.d.ts', destination), `import type {ComponentType} from 'react';
+
+export const MolsketchEditor: ComponentType<{
+  ariaLabel?: string;
+  initialDocument?: string;
+  onChange?: (drawing: string) => void;
+  storageKey?: string;
+}>;
+export function importKet(source: string): string;
+export function renderSvg(drawing: string): string;
 `);
 await writeFile(new URL('package.json', destination), JSON.stringify({
   name: project.name,
@@ -33,12 +44,12 @@ await writeFile(new URL('package.json', destination), JSON.stringify({
   private: true,
   type: 'module',
   exports: {
-    '.': './index.js',
+    '.': {types: './index.d.ts', default: './index.js'},
     './style.css': './style.css',
   },
   peerDependencies: {
-    react: '^18.3.1',
-    'react-dom': '^18.3.1',
+    react: '^18.3.1 || ^19.0.0',
+    'react-dom': '^18.3.1 || ^19.0.0',
   },
 }, null, 2) + '\n');
 await Promise.all([
