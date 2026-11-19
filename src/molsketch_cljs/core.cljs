@@ -295,8 +295,8 @@
     (or (= @svg-element target)
         (and standalone? (= (.-body js/document) target)))))
 
-(defn begin-reaction! [{:keys [app-state svg-element]}]
-  (swap! app-state editor/begin-reaction)
+(defn begin-reaction! [{:keys [app-state svg-element]} & [infer?]]
+  (swap! app-state editor/begin-reaction infer?)
   (some-> @svg-element .focus))
 
 (defn finish-reaction! [{:keys [app-state svg-element]} apply?]
@@ -1268,6 +1268,11 @@
 
 (defn active-tool-controls [{:keys [app-state svg-element] :as session} state]
   (case (:tool state)
+    (:select :lasso)
+    (when (and (not-any? state [:gesture :arrow-edit :atom-edit :bond-edit :text-edit])
+               (seq (reaction-edit/selected-arrows (editor/document state) (:selection state))))
+      [:div.tool-controls
+       [:button {:type "button" :title "R" :on-click #(begin-reaction! session true)} "Reaction steps…"]])
     :ring
     [:div.tool-controls {:role "group" :aria-label "Ring drawing options"}
      [menu-choice "On an atom" (name (:ring-atom-mode state :auto))
@@ -1303,6 +1308,10 @@
     [:div.tool-controls {:role "group" :aria-label "Arrow drawing options"}
      [menu-choice "Arrow style" (name (:arrow-style state :normal)) arrow-options
       #(swap! app-state assoc :arrow-style (keyword %))]
+     (when (= :arrow (:tool state))
+       [:button {:type "button" :title "R" :on-click #(begin-reaction! session true)
+                 :disabled (not-any? #(= :arrow (:kind %)) (vals (:objects (editor/document state))))}
+        "Reaction steps…"])
      (when (= :curve (:tool state))
        (let [bend (editor/curve-bend state)]
          [:<>
@@ -1467,14 +1476,15 @@
           [:button {:type "button" :disabled (str/blank? value)
                     :on-click #(submit-structure! session value position true)} "Preview placement"]
           [:button {:type "submit" :disabled (str/blank? value)} "Insert"]]]])
-     [:footer
-      (when-not (or inspector? (:reaction-edit state) (:reaction-extension state))
-        [active-tool-controls session state])
-      [:span {:role "status"}
-       (or (editor/join-status state) (editor/transform-status state)
-           (get-in state [:gesture :atom-move-hint])
-           (when (get-in state [:gesture :connect-to]) "Release to connect to this atom")
-           (when (= :template (:tool state)) (get-in state [:template-preview :error]))
-           (when (= :bridge (:tool state)) (:error (editor/bridge-preview state)))
-           (editor/import-status state)
-           (:message state) (tool-hint state))]]]))
+     (when-not (:reaction-edit state)
+       [:footer
+        (when-not (or inspector? (:reaction-extension state))
+          [active-tool-controls session state])
+        [:span {:role "status"}
+         (or (editor/join-status state) (editor/transform-status state)
+             (get-in state [:gesture :atom-move-hint])
+             (when (get-in state [:gesture :connect-to]) "Release to connect to this atom")
+             (when (= :template (:tool state)) (get-in state [:template-preview :error]))
+             (when (= :bridge (:tool state)) (:error (editor/bridge-preview state)))
+             (editor/import-status state)
+             (:message state) (tool-hint state))]])]))

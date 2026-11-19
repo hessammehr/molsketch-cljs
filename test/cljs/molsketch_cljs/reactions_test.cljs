@@ -135,6 +135,23 @@
     (is (= [nil] (suggestions/propose offset-competitor (m/all-items offset-competitor) [{:arrows [8]}])))
     (is (= manual (edit/suggest-roles manual)))))
 
+(deftest a-mixed-artwork-selection-keeps-mechanism-arrows-out-of-the-inferred-route
+  (let [document (assoc-in suggestion-document [:objects 13]
+                           {:kind :arrow :from [88 145] :control [119 181] :to [150 145]})
+        artwork (m/all-items document)
+        inferred (edit/start document artwork)
+        explicit (edit/start document #{[:objects 13]})
+        linked (editor/link-reaction (assoc (editor/create document) :selection artwork))
+        final (editor/document linked)
+        [manual _] (reactions/save-scheme document nil [{:arrows [13] :reactants [[2]] :products [[3]]}])]
+    (is (= [[8] [7]] (mapv :arrows (:steps inferred))))
+    (is (= [[13]] (mapv :arrows (:steps explicit))))
+    (is (= #{7 8 13} (set (edit/step-arrows (assoc-in document [:objects 13 :arrow-type] :equilibrium) artwork))))
+    (is (= #{7 8 13} (set (edit/step-arrows manual (m/all-items manual)))))
+    (is (= [[8] [7]] (mapv :arrows (first (vals (:schemes final))))))
+    (is (= (get-in document [:objects 13]) (get-in final [:objects 13])))
+    (is (= document (editor/document (editor/undo linked))))))
+
 (deftest links-and-maps-selected-steps-with-one-undo
   (let [document (-> suggestion-document
                      (assoc-in [:nodes 3 :elem] :N)

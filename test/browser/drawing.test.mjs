@@ -395,24 +395,6 @@ test("draw, link and reopen a two-step route with a fused ring and a mechanism a
     await caption.getByRole("button", { name: "Place", exact: true }).click();
   }
 
-  await tool("Lasso");
-  await page.mouse.move(...await point([80, 160]));
-  await page.mouse.down();
-  for (const corner of [[905, 160], [905, 310], [80, 310], [80, 160]]) {
-    await page.mouse.move(...await point(corner));
-  }
-  await page.mouse.up();
-  await canvas.locator("[data-transform-frame]").waitFor();
-  await tools.getByText("Tools", { exact: true }).click();
-  await tools.getByRole("button", { name: "Reaction steps…" }).click();
-  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
-  await scheme.getByText("Review suggested roles", { exact: false }).waitFor();
-  await scheme.getByLabel("Reaction step", { exact: true }).selectOption("1");
-  const products = canvas.locator('[data-reaction-role="products"]');
-  await products.waitFor();
-  await scheme.getByRole("button", { name: "Apply scheme" }).click();
-  await page.getByText("Reaction scheme saved", { exact: true }).waitFor();
-
   await tool("Curved arrow");
   await page.getByRole("button", { name: "Flip bend", exact: true }).click();
   await drag([457, 351], [526, 351]);
@@ -430,16 +412,69 @@ test("draw, link and reopen a two-step route with a fused ring and a mechanism a
   }, box.y + 351);
   assert.equal(await bend.getAttribute("data-arrow-id"), arrowId);
   await tool("Select");
-  await click(950, 405);
+  await click(950, 440);
+
+  const open = page.getByRole("button", { name: "Reaction steps…", exact: true });
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  const products = canvas.locator('[data-reaction-role="products"]');
+  await tool("Arrow");
+  await open.click();
+  await scheme.getByText("Click an arrow to add a step").waitFor();
+  await click(320, 255);
+  await scheme.getByRole("button", { name: "Suggest roles", exact: true }).click();
+  await products.waitFor();
+  await scheme.getByRole("button", { name: "Cancel", exact: true }).click();
+  await scheme.waitFor({ state: "detached" });
+  await page.getByRole("group", { name: "Arrow drawing options" }).waitFor();
+
+  await tool("Lasso");
+  await page.mouse.move(...await point([80, 160]));
+  await page.mouse.down();
+  for (const corner of [[905, 160], [905, 420], [80, 420], [80, 160]]) {
+    await page.mouse.move(...await point(corner));
+  }
+  await page.mouse.up();
+  await canvas.locator("[data-transform-frame]").waitFor();
+  await open.click();
+  await scheme.getByText("Review suggested roles", { exact: false }).waitFor();
+  const chooser = scheme.getByLabel("Reaction step", { exact: true });
+  assert.equal(await chooser.locator("option").count(), 2);
+  assert.ok((await scheme.boundingBox()).height < 92);
+  await chooser.selectOption("1");
+  await products.waitFor();
+  await scheme.getByRole("button", { name: "Products", exact: true }).click();
+  await scheme.getByText("Click a product molecule").waitFor();
+  await click(809, 255);
+  await products.waitFor({ state: "detached" });
+  await click(809, 255);
+  await products.waitFor();
+  await screenshot(page, "standalone-reaction-roles.png");
+  await scheme.getByRole("button", { name: "Apply scheme" }).click();
+  await page.getByText("Reaction scheme saved", { exact: true }).waitFor();
+  await click(950, 440);
   await screenshot(page, "standalone-two-step-route.png");
+
+  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("Export format").selectOption("cdxml");
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    tools.getByRole("button", { name: "Save CDXML" }).click(),
+  ]);
+  const xml = new DOMParser().parseFromString(await readFile(await download.path(), "utf8"), "application/xml");
+  const steps = Array.from(xml.getElementsByTagName("step"));
+  assert.equal(steps.length, 2);
+  assert.equal(steps[0].getAttribute("ReactionStepProducts"), steps[1].getAttribute("ReactionStepReactants"));
+  const used = new Set(steps.map(step => step.getAttribute("ReactionStepArrows")));
+  assert.equal(used.size, 2);
+  assert.equal(Array.from(xml.getElementsByTagName("arrow")).filter(arrow => !used.has(arrow.getAttribute("id"))).length, 1);
 
   await page.reload();
   await countBonds(22);
   await fill.waitFor();
   await canvas.getByText("Step B", { exact: true }).waitFor();
   await click(320, 255);
-  await tools.getByText("Tools", { exact: true }).click();
-  await tools.getByRole("button", { name: "Reaction steps…" }).click();
-  await scheme.getByLabel("Reaction step", { exact: true }).selectOption("1");
+  await open.click();
+  await chooser.selectOption("1");
+  assert.equal(await chooser.locator("option").count(), 2);
   await products.waitFor();
 });

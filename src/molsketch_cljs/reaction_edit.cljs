@@ -22,6 +22,16 @@
   (sort (keep (fn [[kind id]] (when (and (= :objects kind) (= :arrow (get-in document [:objects id :kind]))) id))
               (m/expand-selection document selection))))
 
+(defn step-arrows [document selection]
+  (let [arrows (selected-arrows document selection)]
+    (if (next arrows)
+      (or (seq (filter (fn [id]
+                         (let [arrow (get-in document [:objects id])]
+                           (or (linked-step document id) (= :equilibrium (:arrow-type arrow))
+                               (suggestions/shaft arrow)))) arrows))
+          arrows)
+      arrows)))
+
 (defn choose-role [draft role]
   (-> draft (assoc :role role) (dissoc :map-start :error :suggestion :attachment-warning)))
 
@@ -65,7 +75,7 @@
 
 (defn start [document selection]
   (let [selection (m/expand-selection document selection)
-        arrows (selected-arrows document selection)
+        arrows (step-arrows document selection)
         linked (some #(linked-step document %) arrows)
         scope (when (and (seq arrows)
                          (or (seq (m/selection-nodes document selection))

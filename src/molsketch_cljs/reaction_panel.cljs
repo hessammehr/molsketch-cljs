@@ -15,6 +15,8 @@
 (def shortcuts
   (into {} (map-indexed (fn [i [role]] [(str (inc i)) role]) role-controls)))
 
+(def primary-roles #{:reactants :products :above :below})
+
 (defn pressed [value] {:aria-pressed value :class (when value "active")})
 
 (defn panel [{:keys [steps active role error map-start scheme layout? layout-error suggestion attachment-warning] :as draft} change! finish! fit!]
@@ -37,6 +39,12 @@
       [:button (merge (pressed (= role :new-step)) {:on-click #(change! edit/choose-role :new-step)}) "Add step"]
       (when step
         [:<>
+         [:div.reaction-roles {:role "group" :aria-label "Assign reaction roles"}
+          (for [[slot label _ hint] role-controls :when (primary-roles slot)]
+            ^{:key slot}
+            [:button (merge (pressed (= role slot))
+                            {:type "button" :title hint :on-click #(change! edit/choose-role slot)})
+             label])]
          [:select {:aria-label "Pick reaction role" :value (if (= role :new-step) "" (name role))
                    :title "Press 1–7 on the canvas to change the role"
                    :on-change #(change! edit/choose-role (keyword (.-value (.-target %))))}
@@ -62,7 +70,10 @@
           [:option {:value "maps" :disabled (not (edit/mappable? step))} "Suggest atom maps (M)"]
           (when (> (count steps) 1)
             [:option {:value "all-maps" :disabled (not-any? edit/mappable? steps)} "Suggest maps for all steps (Shift-M)"])
-          [:option {:value "fit"} "Fit drawing"]]])
+          [:option {:value "fit"} "Fit drawing"]]
+         [:button {:type "button" :title "G" :disabled (not-any? edit/unassigned? steps)
+                   :on-click #(change! edit/suggest-roles)}
+          "Suggest roles"]])
       [:div.reaction-actions
        (when (seq steps)
          [:button (merge (pressed (boolean layout?))

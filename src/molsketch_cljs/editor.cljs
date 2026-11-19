@@ -144,10 +144,10 @@
         draft (reaction-edit/start document selection)
         nearby? (and (nil? (:scope draft)) (or infer? (not= selection (:selection state))))
         proposed (if nearby? (reaction-edit/suggest-roles draft) draft)]
-    (assoc state :reaction-edit (reaction-edit/attach-inferred proposed)
+    (assoc state :reaction-edit (assoc (reaction-edit/attach-inferred proposed) :return-tool (:tool state))
            :tool :select :hover nil :message nil)))
 
-(defn begin-reaction [state] (open-reaction state false))
+(defn begin-reaction [state & [infer?]] (open-reaction state infer?))
 
 (defn preview-extension [state point modifiers]
   (let [plan (:reaction-extension state)]
@@ -173,10 +173,11 @@
       (assoc (cancel state) :message "The drawing changed. Start the reaction step again."))))
 
 (defn finish-reaction [state apply?]
-  (let [{:keys [base scheme steps layout-preview layout-error] :as draft} (:reaction-edit state)]
+  (let [{:keys [base scheme steps layout-preview layout-error return-tool] :as draft} (:reaction-edit state)]
     (cond
       (not draft) state
-      (not apply?) (-> state (dissoc :reaction-edit) (assoc :hover nil :message "Scheme edit cancelled"))
+      (not apply?) (-> state (dissoc :reaction-edit)
+                       (assoc :tool (or return-tool :select) :hover nil :message "Scheme edit cancelled"))
       (not= base (get-in state [:history :present]))
       (-> state (dissoc :reaction-edit) (assoc :message "The drawing changed. Open the scheme again."))
       layout-error state
