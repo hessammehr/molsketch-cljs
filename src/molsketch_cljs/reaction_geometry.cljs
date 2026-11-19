@@ -165,41 +165,114 @@
               changed rows)
       changed)))
 
+(defn- lane-molecules [step]
+  (mapv #(mapv set (% step)) m/reaction-molecule-roles))
+
+(defn- distance-to-box [[x y :as point] [l t r b]]
+  (v/distance-squared point [(max l (min x r)) (max t (min y b))]))
+
+(defn- end-molecules [boxes step arrow]
+  (mapv (fn [molecules end]
+          (first (sort-by #(distance-to-box end (boxes %)) (filter boxes molecules))))
+        (lane-molecules step) [(:from arrow) (:to arrow)]))
+
+(defn- gap-center [a b]
+  (when (and a b)
+    (let [start (v/box-center a)
+          end (v/box-center b)
+          exit (second (v/segment-box-interval start end a))
+          enter (first (v/segment-box-interval start end b))]
+      (when (and exit enter (< exit enter))
+        (curves/interpolate start end (/ (+ exit enter) 2))))))
+
+(defn- separator-pair [boxes step arrow position]
+  (let [axis (v/displacement (:from arrow) (:to arrow))
+        along #(v/inner-product axis (v/displacement (:from arrow) %))
+        here (along position)
+        center #(along (v/box-center (boxes %)))
+        matches (for [lane (lane-molecules step)
+                      [a b] (partition 2 1 (sort-by center (filter boxes lane)))
+                      :when (< (center a) here (center b))
+                      :let [gap (gap-center (boxes a) (boxes b))]
+                      :when gap]
+                  [(v/distance-squared position gap) [a b] gap])]
+    (rest (first (sort-by first matches)))))
+
+(defn- translate-box [[l t r b] [dx dy]]
+  [(+ l dx) (+ t dy) (+ r dx) (+ b dy)])
+
+(defn- follow-separators [before result step arrow old-boxes boxes current excluded]
+  (let [document (:document result)
+        uses (frequencies (mapcat :pluses (mapcat val (:schemes before))))
+        shifts (for [id (:pluses step)
+                     :let [item [:objects id]
+                           object (get-in before item)]
+                     :when (and (= 1 (uses id)) (not (excluded item)) (reactions/plus-sign? object)
+                                (= object (get-in document item))
+                                (= #{item} (m/expand-selection before #{item})))
+                     :let [box (drawing/bounds before [] [id])
+                           position (v/box-center box)
+                           [pair old-center] (separator-pair old-boxes step arrow position)
+                           updated (mapv (comp boxes current) pair)]
+                     :when (and pair (not= (mapv old-boxes pair) updated))
+                     :let [center (apply gap-center updated)
+                           available? (fn [delta]
+                                        (let [placed (translate-box box delta)]
+                                          (not-any? #(v/boxes-intersect? placed %) (vals boxes))))
+                           delta (when center
+                                   (first (filter available? [(v/displacement old-center center)
+                                                              (v/displacement position center)])))]]
+                 [id object delta])]
+    (reduce (fn [result [id object delta]]
+              (if delta
+                (assoc-in result [:document :objects id] (m/transform-object object #(v/translate % delta)))
+                (assoc result :separator-blocked? true)))
+            result shifts)))
+
 (defn- arrow-for-moved-participants [document boxes arrow source product offsets]
   (if (apply = offsets)
-    (m/transform-object arrow #(v/translate % (first offsets)))
+    (let [{:keys [from to] :as updated} (m/transform-object arrow #(v/translate % (first offsets)))]
+      (when-not (obstructed? @boxes source product from to (* 0.25 (get-in document [:style :bond-length])))
+        updated))
     (when (and (@boxes source) (@boxes product))
       (:arrow (arrow-between document @boxes source product
                               (assoc arrow :from (v/box-center (@boxes source)) :to (v/box-center (@boxes product))))))))
 
 (defn reflow-participants [before document selection]
   (let [steps (for [[scheme steps] (:schemes before)
-                    [index {:keys [follow-participants? reactants products] :as step}] (map-indexed vector steps)
+                    [index {:keys [follow-participants?] :as step}] (map-indexed vector steps)
                     :when follow-participants?
                     :let [id (reactions/single-straight-arrow before step)] :when id]
-                [scheme index id (set (first reactants)) (set (first products))])]
+                [scheme index id step])]
     (if (seq steps)
       (let [selected (if (seq selection) (set selection) (m/all-items before))
             selected-atoms (m/selection-nodes before selected)
             moved (fn [id] (v/displacement (get-in before [:nodes id :pos]) (get-in document [:nodes id :pos])))
+            before-boxes (delay (participant-boxes before))
             boxes (delay (participant-boxes document))]
-        (reduce (fn [{doc :document :as result} [scheme index id source product]]
-                  (let [atoms (set/union source product)
+        (reduce (fn [{doc :document :as result} [scheme index id step]]
+                  (let [atoms (apply set/union (reactions/atom-roles step))
                         path [:objects id]
                         arrow (get-in before path)
-                        written (get-in document path)]
-                    (if (selected path)
-                      (cond-> result
-                        (and (not (every? selected-atoms atoms)) (not= arrow written))
-                        (update-in [:document :schemes scheme index] dissoc :follow-participants?))
-                      (if (and (some selected-atoms atoms) (every? (:nodes document) atoms))
-                        (let [offsets (mapv moved atoms)]
-                          (if (some #(not= [0 0] %) offsets)
-                            (if-let [updated (arrow-for-moved-participants document boxes arrow source product offsets)]
-                              (assoc result :document (move-arrow before doc id updated (condition-rows before #{id} selected)))
-                              (assoc result :blocked? true))
-                            result))
-                        result))))
+                        independent? (and (selected path) (not (every? selected-atoms atoms))
+                                          (not= arrow (get-in document path)))]
+                    (cond
+                      independent? (update-in result [:document :schemes scheme index] dissoc :follow-participants?)
+
+                      (and (some selected-atoms atoms) (every? (:nodes document) atoms)
+                           (some #(not= [0 0] (moved %)) atoms))
+                      (let [[source product] (end-molecules @before-boxes step arrow)
+                            offsets (mapv moved (set/union source product))
+                            result (if (or (selected path) (not (and source product))) result
+                                     (if-let [updated (arrow-for-moved-participants document boxes arrow source product offsets)]
+                                       (if (= arrow updated) result
+                                         (assoc result :document (move-arrow before doc id updated (condition-rows before #{id} selected))))
+                                       (assoc result :blocked? true)))]
+                        (if (seq (:pluses step))
+                          (follow-separators before result step arrow @before-boxes @boxes identity selected)
+                          result))
+
+                      :else result)))
                 {:document document} steps))
       {:document document})))
 
@@ -259,29 +332,37 @@
                         :when (and id (:follow-participants? old)
                                    (= id (reactions/single-straight-arrow before old))
                                    (= arrow (get-in document [:objects id])))
-                        :let [old-source (set (first (:reactants old)))
-                              old-product (set (first (:products old)))
-                              source (remaining-participant document (first (:reactants step)))
-                              product (remaining-participant document (first (:products step)))
+                        :let [old-lanes (lane-molecules old)
+                              old-molecules (mapcat identity old-lanes)
+                              current (into {} (map (juxt identity (partial remaining-participant document))) old-molecules)
+                              lanes (mapv #(into #{} (keep (partial remaining-participant document)) %) (lane-molecules step))
+                              [old-source old-product] (end-molecules @previous-boxes old arrow)
+                              source (current old-source)
+                              product (current old-product)
                               a (@boxes source)
                               b (@boxes product)
                               old-boxes [(@previous-boxes old-source) (@previous-boxes old-product)]]
                         :when (and a b (not= source product)
-                                   (= source (remaining-participant document old-source))
-                                   (= product (remaining-participant document old-product))
-                                   (not= [a b] old-boxes))
-                        :let [resized (resized-arrow document @boxes source product old-boxes arrow)
+                                   (= lanes (mapv #(into #{} (map current) %) old-lanes))
+                                   (some #(not= (@previous-boxes %) (@boxes (current %))) old-molecules))
+                        :let [resized (if (not= [a b] old-boxes)
+                                        (resized-arrow document @boxes source product old-boxes arrow)
+                                        (when-not (obstructed? @boxes source product (:from arrow) (:to arrow)
+                                                              (* 0.25 (get-in document [:style :bond-length])))
+                                          arrow))
                               updated (when resized
                                         (reduce (fn [result end]
                                                   (if (< (v/distance-squared (arrow end) (result end)) 1e-16)
                                                     (assoc result end (arrow end)) result))
-                                                resized [:from :to]))]
-                        :when (not= arrow updated)]
-                    [id updated])]
-      (reduce (fn [{drawing :document :as result} [id arrow]]
-                (if arrow
-                  (assoc result :document (move-arrow before drawing id arrow (condition-rows before #{id} #{})))
-                  (assoc result :blocked? true)))
+                                                resized [:from :to]))]]
+                    [id old arrow updated current])]
+      (reduce (fn [{drawing :document :as result} [id step arrow updated current]]
+                (let [result (cond (nil? updated) (assoc result :blocked? true)
+                                   (= arrow updated) result
+                                   :else (assoc result :document (move-arrow before drawing id updated (condition-rows before #{id} #{}))))]
+                  (if (seq (:pluses step))
+                    (follow-separators before result step arrow @previous-boxes @boxes current #{})
+                    result)))
               {:document document} changes))
     {:document document}))
 

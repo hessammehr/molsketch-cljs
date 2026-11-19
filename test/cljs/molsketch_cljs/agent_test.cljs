@@ -35,6 +35,25 @@
     (is (= [135 52] (get-in moved [:nodes 3 :pos])))
     (is (< (second (get-in moved [:objects 7 :to])) (second (get-in moved [:objects 7 :from])) 80))))
 
+(deftest headless-steps-can-follow-multiple-participants-and-a-separator
+  (async done
+    (let [document (assoc m/blank
+                         :nodes {1 {:pos [10 70]} 2 {:pos [25 70]}
+                                 3 {:pos [68 70]} 4 {:pos [82 70]}
+                                 5 {:pos [137 70]} 6 {:pos [152 70]}}
+                         :bonds {7 {:nodes #{1 2}} 8 {:nodes #{3 4}} 9 {:nodes #{5 6}}}
+                         :objects {10 (m/plus-mark m/blank [47 70])
+                                   11 {:kind :arrow :from [89 70] :to [130 70]}})
+          step {:reactants [1 3] :products [5] :arrows [11] :pluses [10] :follow-participants true}
+          commands [{:op "reaction" :steps [step]}
+                    {:op "translate" :items [["nodes" 1] ["nodes" 2]] :delta [-20 0]}]]
+      (-> (agent/apply-plan document #{} (plan document #{} commands))
+          (.then (fn [{:keys [document]}]
+                   (is (< (v/distance [37 70] (get-in document [:objects 10 :pos])) 1e-8))
+                   (is (= [[89 70] [130 70]] ((juxt :from :to) (get-in document [:objects 11]))))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
 (deftest command-comparison-frames-follow-edits-and-reaction-metadata
   (let [before (-> ethanol
                    (assoc-in [:objects 10] {:kind :text :text "Unrelated caption" :pos [700 700]})

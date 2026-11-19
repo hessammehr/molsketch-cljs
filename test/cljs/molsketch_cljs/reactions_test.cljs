@@ -2,6 +2,7 @@
   (:require [cljs.test :refer-macros [async deftest is]]
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.atom-mapping :as mapping]
+            [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-source :as source]
@@ -61,6 +62,28 @@
     (is (< (v/distance (:from forward) (:to backward)) 1e-8))
     (is (< (v/distance (:to forward) (:from backward)) 1e-8))
     (is (= {:arrow nil :error "Another molecule is between the arrow ends"} blocked))))
+
+(deftest molecular-edits-move-only-the-neighbouring-separator-or-shaft-end
+  (let [drawing (-> m/blank
+                    (assoc :nodes {1 {:pos [10 70]} 2 {:pos [25 70]}
+                                   3 {:pos [68 70]} 4 {:pos [82 70]}
+                                   5 {:pos [137 70]} 6 {:pos [152 70]}}
+                           :objects {10 (m/plus-mark m/blank [47 70])
+                                     11 {:kind :arrow :from [89 70] :to [130 70]}})
+                    (connected 7 [[1 2] [3 4] [5 6]]))
+        [drawing] (reactions/save-scheme drawing nil [{:reactants [[1 2] [3 4]] :products [[5 6]]
+                                                       :arrows [11] :pluses [10] :follow-participants? true}])
+        extend (fn [document atom pos]
+                 (->> (-> document (assoc-in [:nodes 20] {:pos pos}) (connected 21 [[atom 20]])
+                          m/reconcile-schemes)
+                      (geometry/follow-edited-participants document)))
+        outer (extend drawing 2 [36 70])
+        inner (extend drawing 4 [92 70])]
+    (is (= [52.5 70] (get-in outer [:objects 10 :pos])))
+    (is (= (get-in drawing [:objects 11]) (get-in outer [:objects 11])))
+    (is (= (get-in drawing [:objects 10]) (get-in inner [:objects 10])))
+    (is (= [99 70] (get-in inner [:objects 11 :from])))
+    (is (= [130 70] (get-in inner [:objects 11 :to])))))
 
 (deftest native-resaves-keep-the-directly-drawn-route
   (async done
@@ -177,6 +200,30 @@
       (-> (js/Promise.all #js [(reaction-smiles/write source) (reaction-smiles/write restored)])
           (.then (fn [values]
                    (is (= "c1ccccc1>>Oc1ccccc1\nOc1ccccc1>>c1ccccc1" (aget values 0) (aget values 1)))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest native-resave-keeps-a-moved-plus-separated-step
+  (async done
+    (let [source (cdxml/read (fs/readFileSync "test/fixtures/transfer/moved-esterification.cdxml" "utf8"))
+          native (-> (fs/readFileSync "test/fixtures/native/moved-esterification.cdx") cdx/read)
+          raw-step (first (filter #(= 0x800e (:tag %)) (source/objects native)))
+          restored (chemdraw/read native)
+          artwork (fn [document]
+                    (let [step (first (mapcat val (:schemes document)))
+                          {:keys [from to]} (get-in document [:objects (first (:arrows step))])]
+                      (is (:follow-participants? step))
+                      (is (= [2 2 2] (mapv #(count (% step)) [:reactants :products :pluses])))
+                      {:ends [from to]
+                       :pluses (mapv #(v/box-center (drawing/bounds document [] [%])) (:pluses step))}))
+          before (artwork source)
+          after (artwork restored)]
+      (is (= [4 4] (mapv #(count (get-in raw-step [:properties %])) [0xc01 0xc02])))
+      (is (every? #(< % 0.01) (map v/distance (:ends before) (:ends after))))
+      (is (every? #(< % 0.5) (map v/distance (:pluses before) (:pluses after))))
+      (-> (js/Promise.all #js [(reaction-smiles/write source) (reaction-smiles/write restored)])
+          (.then (fn [values]
+                   (is (= "CC(=O)O.CCO>>CCOC(C)=O.O" (aget values 0) (aget values 1)))
                    (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 

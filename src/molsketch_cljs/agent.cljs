@@ -211,7 +211,7 @@
       (throw (ex-info error {})))
     (if following?
       (do (require! (reactions/single-straight-arrow document step)
-                    "Follow participants needs one straight arrow and one molecule on each side")
+                    "Follow participants needs one straight arrow and molecules on both sides")
           (assoc step :follow-participants? true))
       step)))
 

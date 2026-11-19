@@ -44,14 +44,14 @@ New documents follow the supplied reference's style (14.3984pt bonds and 10pt He
 | `set-arrow-handle` | arrow `id`, `handle`, `at:[x,y]`, optional `follow-conditions` (defaults to true). Handles include `from`, `to`, `bend`, `control`, `control2`, `["beziers",i,j]` and `["outer-controls","from"]` or `["outer-controls","to"]` when present on the arrow. |
 | `set-equilibrium` | `id` of an existing equilibrium arrow and one or both of `equilibrium-ratio` and `shaft-spacing` |
 | `insert` | `text`, optional `filename` hint, `offset:[0,0]`, `atoms` or `bonds` alias arrays, and `match-style:true` to adopt drawing dimensions and fonts while retaining source colours |
-| `translate` | `delta:[dx,dy]`, optional `items`. Moving a participant updates arrows with Follow molecules and their exclusive conditions. Set `follow-conditions:true` to carry exclusive conditions when moving the arrow itself. |
+| `translate` | `delta:[dx,dy]`, optional `items`. With Follow molecules, the arrow ends track the nearest participants and linked plus signs track their neighbouring pairs. Set `follow-conditions:true` to carry exclusive conditions when moving the arrow itself. |
 | `rotate` | `angle`, optional `items`, `center` (default selected bounds center) |
 | `scale` | positive `factor`, optional `items`, `center` |
 | `transform` | optional `at:[x,y]`, `angle`, positive `factor`, and `items`. Uses the selection centre as the pivot for scaling and rotation, then places the resulting artwork centre at `at`. Omit `at` to keep the original centre. |
 | `duplicate` | optional `items`, `offset` (default one bond length in each direction); selects the new copy |
 | `group` | optional `items` and `id` alias; groups selected artwork including its complete connected molecules |
 | `ungroup` | optional `items`; releases each selected outer group while leaving nested groups selectable |
-| `reaction` | ordered `steps`, optional `id` alias and existing `scheme` id to replace. A step with one straight arrow, one reactant and one product can set `follow-participants:true`. |
+| `reaction` | ordered `steps`, optional `id` alias and existing `scheme` id to replace. A step with one straight arrow and molecules on both sides can set `follow-participants:true`. |
 | `layout-reaction` | existing `scheme` ID or alias. Arranges a left-to-right route with clearance for labels and conditions. Supports forks, joins, and later co-reactants. In cyclic routes or routes with conflicting positions for the same structure, use `translate` or `transform` to arrange artwork directly. |
 | `map-reaction` | existing `scheme` ID or alias. Optional `step` counts from 1. Suggests additional pairs for that step or for all its steps. Uses element, isotope, bonded neighbours, and existing pairs. Review the resulting `auto-map`; ambiguous atoms stay unmapped. |
 | `extend-reaction` | `items` or current selection identifies one molecule or a linked arrow with one product. `at` requests the new product centre. Optional `id` binds its scheme and `arrow` binds the new arrow. Use `atoms` and `bonds` to address corresponding parts of the product in source ID order. The product is selected after the operation. |

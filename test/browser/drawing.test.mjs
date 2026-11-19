@@ -2504,7 +2504,7 @@ test("drag directly between molecules to create one linked route", async t => {
   }
 });
 
-test("link both plus-separated sides of a reaction with one arrow drag", async t => {
+test("link and move the molecules on both plus-separated sides of a reaction", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Bond");
   for (const [from, to] of [
@@ -2550,7 +2550,7 @@ test("link both plus-separated sides of a reaction with one arrow drag", async t
   await tool("Select");
   await click(1050, 460);
   await screenshot(page, "direct-esterification.png");
-  async function save(format) {
+  async function save(format, name = "direct-esterification") {
     await tools.getByText("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
@@ -2558,7 +2558,7 @@ test("link both plus-separated sides of a reaction with one arrow drag", async t
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
     ]);
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
-    if (folder) await download.saveAs(resolve(folder, `direct-esterification.${format}`));
+    if (folder) await download.saveAs(resolve(folder, `${name}.${format}`));
     return readFile(await download.path());
   }
   const xml = await save("cdxml");
@@ -2580,7 +2580,60 @@ test("link both plus-separated sides of a reaction with one arrow drag", async t
   const expected = "CC(=O)O.CCO>>CCOC(C)=O.O";
   const smiles = async () => (await save("smiles")).toString().trim();
   assert.equal(await smiles(), expected);
-  for (const [format, buffer] of [["cdxml", xml], ["cdx", binary]]) {
+
+  const shaftData = () => shafts.first().getAttribute("d");
+  const plusPositions = () => canvas.locator('g[shape-rendering="geometricPrecision"] > g:not([data-bond])')
+    .evaluateAll(groups => groups.filter(group => group.children.length === 2
+      && [...group.children].every(element => element.localName === "line"))
+      .map(group => {
+        const line = group.firstElementChild;
+        return [(line.x1.baseVal.value + line.x2.baseVal.value) / 2, line.y1.baseVal.value];
+      }));
+  const moveMolecule = async (from, to) => {
+    await page.mouse.dblclick(...await point(from));
+    await canvas.locator("[data-transform-frame]").waitFor();
+    await drag(from, to);
+  };
+  const originalShaft = await shaftData();
+  const originalPluses = await plusPositions();
+  assert.equal(originalPluses.length, 2);
+
+  await moveMolecule([110, 270], [78, 327]);
+  const separated = await plusPositions();
+  assert.ok(separated[0][0] < originalPluses[0][0] - 3);
+  assert.ok(separated[0][1] > originalPluses[0][1] + 6);
+  assert.deepEqual(separated[1], originalPluses[1]);
+  assert.equal(await shaftData(), originalShaft);
+
+  await moveMolecule([306, 270], [348, 237]);
+  const movedShaft = await shaftData();
+  const movedPluses = await plusPositions();
+  assert.notEqual(movedShaft, originalShaft);
+  assert.ok(movedPluses[0][0] > separated[0][0] + 3);
+  assert.ok(movedPluses[0][1] < separated[0][1] - 3);
+  assert.deepEqual(movedPluses[1], originalPluses[1]);
+
+  await drag([941, 270], [961, 326]);
+  const finalPluses = await plusPositions();
+  assert.deepEqual(finalPluses[0], movedPluses[0]);
+  assert.ok(finalPluses[1][1] > originalPluses[1][1] + 6);
+  assert.equal(await shaftData(), movedShaft);
+  const waitForRightPlus = position => page.waitForFunction(([x, y]) =>
+    [...document.querySelectorAll('svg.canvas g[shape-rendering="geometricPrecision"] > g:not([data-bond]) > line')]
+      .some(line => (line.x1.baseVal.value + line.x2.baseVal.value) / 2 === x && line.y1.baseVal.value === y),
+  position);
+  await canvas.press("Control+z");
+  await waitForRightPlus(movedPluses[1]);
+  assert.deepEqual(await plusPositions(), movedPluses);
+  await canvas.press("Control+Shift+z");
+  await waitForRightPlus(finalPluses[1]);
+  assert.deepEqual(await plusPositions(), finalPluses);
+  assert.equal(await shaftData(), movedShaft);
+  await click(1050, 460);
+  await screenshot(page, "moved-esterification.png");
+  const movedXml = await save("cdxml", "moved-esterification");
+  const movedBinary = await save("cdx", "moved-esterification");
+  for (const [format, buffer] of [["cdxml", xml], ["cdx", binary], ["cdxml", movedXml], ["cdx", movedBinary]]) {
     await tools.getByText("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
@@ -2594,6 +2647,7 @@ test("link both plus-separated sides of a reaction with one arrow drag", async t
       return [p.x, p.y];
     });
     await page.mouse.click(...point);
+    await page.getByRole("button", { name: "Follow molecules", exact: true, pressed: true }).waitFor();
     await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
     const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
     const marked = canvas.locator('[data-reaction-role="pluses"]');

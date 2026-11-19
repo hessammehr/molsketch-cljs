@@ -1,5 +1,6 @@
 (ns molsketch-cljs.formats.cdx-reactions
-  (:require [clojure.string :as str]
+  (:require [clojure.set :as set]
+            [clojure.string :as str]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-source :as source]
             [molsketch-cljs.formats.cdx-text :as text]
@@ -13,8 +14,9 @@
 (def separator-tag-prefix "/molsketch/reaction-separator/")
 (def step-order-tag-prefix "/molsketch/reaction-step-order/")
 (def follow-participants-tag "/molsketch/reaction-follow-participants")
+(def participant-tag-prefix "/molsketch/reaction-participant/")
 (def tag-prefix-bytes (into {} (map #(vector % (text/utf8 %)))
-                            [separator-tag-prefix step-order-tag-prefix follow-participants-tag]))
+                            [separator-tag-prefix step-order-tag-prefix follow-participants-tag participant-tag-prefix]))
 
 (defn tag-name? [name]
   (some #(str/starts-with? name %) (keys tag-prefix-bytes)))
@@ -49,25 +51,34 @@
   {:tag 0x8011 :id 0 :children []
    :properties {0x8 (text/utf8 name) 0xd00 [3 0] 0xd04 [1]}})
 
-(defn- tags-for-step [document scheme rank ordered? {:keys [id arrows pluses follow-participants?] :as step}]
-  (let [separator (str separator-tag-prefix id)]
+(defn- participant-tags [arrow {:keys [id reactants products]}]
+  (when (> (+ (count reactants) (count products)) 2)
+    (let [prefix (str participant-tag-prefix id "/")]
+      (cons [arrow (str prefix "a/" (count reactants) "/" (count products))]
+            (mapcat (fn [code molecules]
+                      (map-indexed (fn [rank atoms] [(first atoms) (str prefix code "/" rank)]) molecules))
+                    ["r" "p"] [reactants products])))))
+
+(defn- tags-for-step [document scheme rank ordered? tag-participants? {:keys [id arrows pluses follow-participants?] :as step}]
+  (let [separator (str separator-tag-prefix id)
+        arrow (reactions/single-straight-arrow document step)]
     (concat (when ordered? (map #(vector % (str step-order-tag-prefix scheme "/" rank)) arrows))
-            (when-let [arrow (when follow-participants? (reactions/single-straight-arrow document step))]
-              [[arrow follow-participants-tag]])
+            (when (and arrow follow-participants?) [[arrow follow-participants-tag]])
+            (when (and arrow tag-participants?) (participant-tags arrow step))
             (when (seq pluses)
               (concat (map #(vector % separator) arrows)
                       (map-indexed #(vector %2 (str separator "/" %1)) pluses))))))
 
-(defn- write-tags [tree document schemes ordered]
+(defn- write-tags [tree document schemes ordered participant-steps]
   (let [entries (for [[scheme steps] (sort-by key schemes)
                       [rank step] (map-indexed vector steps)
-                      entry (tags-for-step document scheme rank (ordered scheme) step)]
+                      entry (tags-for-step document scheme rank (ordered scheme) (participant-steps (:id step)) step)]
                   entry)
         tags (reduce (fn [index [id name]] (update index id (fnil conj []) name)) {} entries)]
     (letfn [(visit [{:keys [id tag] :as object}]
               (update object :children (fn [children]
                                          (cond-> (into [] (comp (remove reaction-tag?) (map visit)) children)
-                                           (#{0x8006 0x8007 0x8008 0x8021 0x8027} tag)
+                                           (#{0x8004 0x8006 0x8007 0x8008 0x8021 0x8027} tag)
                                            (into (map tag-tree) (distinct (tags id)))))))]
       (visit tree))))
 
@@ -163,6 +174,55 @@
                            steps)))
       schemes)))
 
+(defn- participant-marks [tree document index]
+  (for [{:keys [id children]} (source/objects tree)
+        child children :let [suffix (tag-suffix child participant-tag-prefix)]
+        :when suffix
+        :let [[_ step kind rank-or-count products]
+              (re-matches #"([1-9][0-9]{0,9})/([arp])/([0-9]{1,10})(?:/([0-9]{1,10}))?" suffix)
+              arrow (get-in index [:objects id])
+              number (js/Number rank-or-count)]
+        :when step
+        :let [mark (case kind
+                     "a" (when (and products (= :arrow (get-in document [:objects arrow :kind])))
+                           {:arrow arrow :counts [number (js/Number products)]})
+                     (when (and (nil? products) (get-in document [:nodes id]))
+                       {:role (if (= "r" kind) :reactants :products) :rank number :atom id}))]
+        :when mark]
+    (assoc mark :key [(get-in index [:pages id]) step])))
+
+(defn- tagged-molecules [document marks role expected]
+  (let [tagged (sort-by :rank (distinct (filter #(= role (:role %)) marks)))]
+    (when (and (pos? expected) (= expected (count tagged)) (= (range expected) (map :rank tagged)))
+      (let [molecules (mapv #(reactions/molecule document (:atom %)) tagged)]
+        (when (apply distinct? molecules) molecules)))))
+
+(defn- restore-participants [tree document index schemes]
+  (let [marks (vals (group-by :key (participant-marks tree document index)))
+        candidates (for [group marks
+                         :let [owners (distinct (filter :arrow group))]
+                         :when (= 1 (count owners))
+                         :let [{:keys [arrow counts]} (first owners)
+                               [reactants products] (mapv (partial tagged-molecules document group)
+                                                         m/reaction-molecule-roles counts)]
+                         :when (and reactants products (not-any? (set reactants) products))]
+                     {:arrow arrow :reactants reactants :products products})
+        by-arrow (group-by :arrow candidates)]
+    (:schemes
+     (m/map-scheme-steps (assoc document :schemes schemes)
+                         (fn [step]
+                           (let [[id] (:arrows step)
+                                 matches (by-arrow id)
+                                 roles (select-keys (first matches) m/reaction-molecule-roles)]
+                             ;; Native saves may omit participants away from the shaft. Keep native
+                             ;; assignments if they conflict, or if tagged artwork is missing or duplicated.
+                             (if (and (= 1 (count (:arrows step)) (count matches))
+                                      (every? #(set/subset? (set (mapcat identity (% step)))
+                                                            (set (mapcat identity (% roles))))
+                                              m/reaction-molecule-roles))
+                               (merge step roles)
+                               step)))))))
+
 (defn read-schemes [tree document]
   (when-let [schemes (seq (filter #(= 0x800d (:tag %)) (source/objects tree)))]
     (let [index (project tree document)
@@ -170,6 +230,7 @@
                                   (let [steps (mapv #(when (= 0x800e (:tag %)) (read-step index %)) children)]
                                     (when (and (seq steps) (every? some? steps)) [id steps])))) schemes)]
       (->> models (restore-step-order tree index) (restore-separators tree document index)
+           (restore-participants tree document index)
            (restore-following tree document index)))))
 
 (defn participant-ids [index atoms]
@@ -208,6 +269,14 @@
             arranged (arrange (without-schemes tree))
             index (project arranged document)
             previous-order (order-tags-by-arrow arranged index)
+            previous-participants (into #{} (keep :arrow) (participant-marks arranged document index))
+            previous-steps (into {} (map (juxt :id identity)) (mapcat val old-schemes))
+            roles #(select-keys % m/reaction-molecule-roles)
+            participant-steps (into #{} (keep (fn [{:keys [id arrows follow-participants?] :as step}]
+                                                 (when (and (reactions/single-straight-arrow document step)
+                                                            (or follow-participants? (some previous-participants arrows)
+                                                                (not= (roles step) (roles (previous-steps id)))))
+                                                   id))) (mapcat val schemes))
             ;; An unrelated edit to imported native artwork need not add any order tags.
             ordered (into #{} (keep (fn [[id steps]]
                                       (when (and (> (count steps) 1)
@@ -233,4 +302,4 @@
                   (if (= 0x8001 (:tag object))
                     (update object :children into (map second (by-page (:id object))))
                     (update object :children #(mapv visit %))))]
-          (write-tags (visit arranged) document schemes ordered))))))
+          (write-tags (visit arranged) document schemes ordered participant-steps))))))

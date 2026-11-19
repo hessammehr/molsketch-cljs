@@ -60,15 +60,20 @@
       (get-in state [:transform-edit :preview]) (get-in state [:reaction-edit :layout-preview])
       (get-in state [:gesture :preview]) (get-in state [:nudge :preview]) (get-in state [:history :present])))
 
+(defn- reaction-spacing-message [{:keys [blocked? separator-blocked?]}]
+  (cond blocked? "Leave more space between the molecules for the linked arrow"
+        separator-blocked? "Leave more space between the molecules for the linked plus sign"))
+
 (defn commit [state document]
   (let [previous (get-in state [:history :present])
         document (reactions/retain-compatible-auto-maps document previous)
         document (if (identical? (:bonds document) (:bonds previous)) document
                     (-> document m/retain-brackets m/synchronize-groups m/reconcile-schemes ring-fills/retain))
-        {:keys [document blocked?]} (reaction-geometry/reflow-edited-participants previous document)
+        {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants previous document)
         items (m/all-items document)]
     (-> state (update :history h/commit document)
-        (assoc :reaction-arrow-blocked? blocked?)
+        (assoc :reaction-spacing-message (or (reaction-spacing-message reflow)
+                                             (:reaction-spacing-message (or (:gesture state) (:atom-edit state)))))
         (dissoc :gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
                 :transform-edit :alignment :reaction-edit :reaction-extension :bridge)
         (update :selection #(m/expand-selection document (set/intersection % items)))
@@ -833,14 +838,16 @@
         offset (if terminal (pivot-offset terminal delta) (:delta snap delta))
         join (when-not (or (:align modifiers) (:alt modifiers))
                (preview-join working moving join-anchor delta zoom fixed-axis join-preview terminal))
-        motion (or (when (:document join) join) (arrange/translation working moving offset))]
+        motion (or (when (:document join) join) (arrange/translation working moving offset))
+        spacing (reaction-spacing-message motion)]
     (update state :gesture assoc :guides (:guides snap) :join-preview join :selection-preview (or (:selection join) (:selection copy) whole)
-            :drag-hint (cond (:blocked? motion) "Leave room between molecules for the linked arrow"
-                             copy "Duplicating artwork · Release Alt to move the original"
-                             (and free? atom-drag) "Moving atom freely"
-                             terminal "Bond length locked · Alt to resize"
-                             whole "Moving the molecule · Alt to reshape one atom"
-                             duplicate "Moving artwork · Alt to duplicate")
+            :reaction-spacing-message spacing
+            :drag-hint (or spacing
+                           (cond copy "Duplicating artwork · Release Alt to move the original"
+                                 (and free? atom-drag) "Moving atom freely"
+                                 terminal "Bond length locked · Alt to resize"
+                                 whole "Moving the molecule · Alt to reshape one atom"
+                                 duplicate "Moving artwork · Alt to duplicate"))
             :preview (:document motion))))
 
 (defn join-status [state]
@@ -1169,15 +1176,15 @@
 (defn preview-construction [state build]
   (try
     (let [{:keys [document selection attachment fusion connect-to]} (build)
-          {:keys [document blocked?]} (reaction-geometry/reflow-edited-participants (get-in state [:gesture :base]) document)]
-      (cond-> (update state :gesture #(-> % (assoc :preview document :reaction-arrow-blocked? blocked?)
+          {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants (get-in state [:gesture :base]) document)]
+      (cond-> (update state :gesture #(-> % (assoc :preview document :reaction-spacing-message (reaction-spacing-message reflow))
                                          (dissoc :error :attachment :fusion :connect-to)))
         selection (assoc-in [:gesture :selection] selection)
         attachment (assoc-in [:gesture :attachment] attachment)
         connect-to (assoc-in [:gesture :connect-to] connect-to)
         fusion (assoc-in [:gesture :fusion] fusion)))
     (catch :default error
-      (-> state (update :gesture dissoc :preview :attachment :fusion :connect-to :reaction-arrow-blocked?)
+      (-> state (update :gesture dissoc :preview :attachment :fusion :connect-to :reaction-spacing-message)
           (assoc-in [:gesture :error] (.-message error))
           (assoc :message (.-message error))))))
 
@@ -1419,7 +1426,7 @@
 
 (defn history-step [state step]
   (-> (if (import-placement? state) (disarm-template state) (cancel state))
-      (dissoc :reaction-edit :bridge :reaction-arrow-blocked?) (update :history step) (assoc :selection #{} :hover nil)))
+      (dissoc :reaction-edit :bridge :reaction-spacing-message) (update :history step) (assoc :selection #{} :hover nil)))
 
 (defn undo [state] (history-step state h/undo))
 (defn redo [state] (history-step state h/redo))
@@ -1740,12 +1747,13 @@
             properties (merge properties (atoms/typography-properties fields))
             node (atoms/update-node (get-in base [:nodes id] {}) properties (get-in base [:style :font]))
             [preview id] (if id [(m/edit-atom base id node) id] (m/add-atom base position node))
-            {:keys [document blocked?]} (reaction-geometry/reflow-edited-participants base (reflow-atom-label preview id properties))]
+            {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base (reflow-atom-label preview id properties))]
         (-> state (assoc-in [:atom-edit :fields] fields)
-            (update :atom-edit assoc :preview (m/retain-warnings document) :result-id id :reaction-arrow-blocked? blocked?)
+            (update :atom-edit assoc :preview (m/retain-warnings document) :result-id id
+                    :reaction-spacing-message (reaction-spacing-message reflow))
             (update :atom-edit dissoc :error)))
       (catch :default error (-> state (assoc-in [:atom-edit :error] (.-message error))
-                               (update :atom-edit dissoc :preview :reaction-arrow-blocked?))))))
+                               (update :atom-edit dissoc :preview :reaction-spacing-message))))))
 
 (defn apply-atom-edit [state]
   (let [{:keys [base preview error result-id id]} (:atom-edit state)]

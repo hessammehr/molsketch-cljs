@@ -17,7 +17,7 @@
 (defn single-straight-arrow [document {:keys [reactants products arrows]}]
   (let [[id] arrows
         arrow (get-in document [:objects id])]
-    (when (and (= 1 (count reactants) (count products) (count arrows))
+    (when (and (= 1 (count arrows)) (seq reactants) (seq products)
                (= :arrow (:kind arrow)) (#{:normal :equilibrium} (:arrow-type arrow :normal))
                (not-any? arrow [:arc :control :control2 :beziers :anchors]))
       id)))
