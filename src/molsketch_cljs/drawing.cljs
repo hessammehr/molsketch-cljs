@@ -2,7 +2,9 @@
   (:require [clojure.string :as str]
             [molsketch-cljs.aromatic :as aromatic]
             [molsketch-cljs.arrows :as arrows]
+            [molsketch-cljs.brackets :as brackets]
             [molsketch-cljs.crossings :as crossings]
+            [molsketch-cljs.curves :as curves]
             [molsketch-cljs.groups :as groups]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.stereo-labels :as stereo-labels]
@@ -443,6 +445,24 @@
 (defn plus-corners [{:keys [pos span]}]
   (let [half (v/scale span 0.5)] [(v/displacement half pos) (v/translate pos half)]))
 
+(defn bracket-runs [document id bracket style]
+  (when-let [label (:repeat-label bracket)]
+    (let [position (fn [peer]
+                     (let [{:keys [from to]} (get-in document [:objects peer])]
+                       (conj (v/translate from to) peer)))]
+      (when (= id (last (sort-by position (:bracket-peers bracket))))
+        [{:text label :size (* 0.75 (:font-size style)) :face (if (re-matches #"[A-Za-z]" label) 2 0)}]))))
+
+(defn bracket-artwork [document id bracket style]
+  (let [{:keys [polyline curves]} (brackets/geometry bracket)
+        pen {:stroke (:color style) :stroke-width (:line-width style) :fill "none"
+             :stroke-linecap "butt" :stroke-linejoin "miter"}]
+    [:g {:data-repeat-bracket (name (:bracket-type bracket))}
+     (if polyline [:polyline (assoc pen :points (points polyline))]
+         [:path (assoc pen :d (curves/data curves))])
+     (when-let [runs (bracket-runs document id bracket style)]
+       (rich-text document bracket runs (brackets/label-position bracket)))]))
+
 (defn object [document id]
   (let [{:keys [kind pos runs text] :as obj} (get-in document [:objects id])
         s (style document obj)]
@@ -453,6 +473,7 @@
                   paint {:stroke (:color s) :stroke-width (:line-width s)}]
               [:g (line [l y] [r y] paint) (line [x t] [x b] paint)])
       :arrow (arrows/render obj s)
+      :bracket (bracket-artwork document id obj s)
       nil)))
 
 (defn grouped-shapes [groups shapes]
@@ -596,6 +617,9 @@
                                             [(:pos object)])
                                   :plus (plus-corners object)
                                   :arrow (arrows/bounds-points object s)
+                                  :bracket (concat (brackets/outline (brackets/geometry object))
+                                                   (when-let [runs (bracket-runs document id object s)]
+                                                     (typography/bounds s object runs (brackets/label-position object))))
                                   []))) object-ids))]
      (if (seq ps)
        (let [xs (map first ps) ys (map second ps)] [(apply min xs) (apply min ys) (apply max xs) (apply max ys)])
@@ -609,5 +633,8 @@
      :height (+ (- bottom top) (* 2 padding))}))
 
 (defn artwork-warnings [document]
-  (when (some #(= :bracketed-group (:feature %)) (:warnings document))
-    ["The vector artwork omits repeat brackets. CDX and CDXML retain complete repeat units."]))
+  (let [depictions (keep :bracket-members (vals (:objects document)))]
+    (when (some (fn [{:keys [feature items unrendered-brackets?]}]
+                  (and (= :bracketed-group feature)
+                       (or unrendered-brackets? (not-any? #(every? % items) depictions)))) (:warnings document))
+      ["The vector artwork omits some repeat brackets. CDX and CDXML retain complete repeat units."])))

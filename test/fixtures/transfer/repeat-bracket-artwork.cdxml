@@ -1,0 +1,70 @@
+<CDXML BondLength="14.3984375" LineWidth="0.907073974609375" LabelFont="3" LabelSize="10">
+  <page id="500">
+    <fragment id="20">
+      <n id="1" p="48 72" />
+      <n id="2" p="60.47 64.8" />
+      <n id="3" p="72.94 72" />
+      <n id="4" p="85.41 64.8" />
+      <b id="5" B="1" E="2" Order="1" />
+      <b id="6" B="2" E="3" Order="1" />
+      <b id="7" B="3" E="4" Order="1" />
+    </fragment>
+    <graphic id="21" GraphicType="Bracket" BracketType="Square" BracketUsage="SRU" PolymerRepeatPattern="HeadToTail" LipSize="144" BoundingBox="54 80 54 56" />
+    <graphic id="22" GraphicType="Bracket" BracketType="Square" BracketUsage="SRU" PolymerRepeatPattern="HeadToTail" LipSize="144" BoundingBox="79 56 79 80" />
+    <bracketedgroup id="23" BracketUsage="SRU" BracketedObjectIDs="2 3 6" PolymerRepeatPattern="HeadToTail" SRULabel="n">
+      <bracketattachment id="24" GraphicID="21">
+        <crossingbond id="25" BondID="5" InnerAtomID="2" />
+      </bracketattachment>
+      <bracketattachment id="26" GraphicID="22">
+        <crossingbond id="27" BondID="7" InnerAtomID="3" />
+      </bracketattachment>
+    </bracketedgroup>
+    <t id="501" p="66.5 106" Justification="Center">
+      <s size="9" face="0" font="3">Square brackets</s>
+    </t>
+    <fragment id="120">
+      <n id="101" p="138 72" />
+      <n id="102" p="150.47 64.8" />
+      <n id="103" p="162.94 72" />
+      <n id="104" p="175.41 64.8" />
+      <b id="105" B="101" E="102" Order="1" />
+      <b id="106" B="102" E="103" Order="1" />
+      <b id="107" B="103" E="104" Order="1" />
+    </fragment>
+    <graphic id="121" GraphicType="Bracket" BracketType="Round" BracketUsage="MultipleGroup" PolymerRepeatPattern="HeadToTail" LipSize="144" BoundingBox="144 80 144 56" />
+    <graphic id="122" GraphicType="Bracket" BracketType="Round" BracketUsage="MultipleGroup" PolymerRepeatPattern="HeadToTail" LipSize="144" BoundingBox="169 56 169 80" />
+    <bracketedgroup id="123" BracketUsage="MultipleGroup" BracketedObjectIDs="102 103 106" PolymerRepeatPattern="HeadToTail" RepeatCount="2.75">
+      <bracketattachment id="124" GraphicID="121">
+        <crossingbond id="125" BondID="105" InnerAtomID="102" />
+      </bracketattachment>
+      <bracketattachment id="126" GraphicID="122">
+        <crossingbond id="127" BondID="107" InnerAtomID="103" />
+      </bracketattachment>
+    </bracketedgroup>
+    <t id="502" p="156.5 106" Justification="Center">
+      <s size="9" face="0" font="3">Round brackets</s>
+    </t>
+    <fragment id="220">
+      <n id="201" p="228 72" />
+      <n id="202" p="240.47 64.8" />
+      <n id="203" p="252.94 72" />
+      <n id="204" p="265.41 64.8" />
+      <b id="205" B="201" E="202" Order="1" />
+      <b id="206" B="202" E="203" Order="1" />
+      <b id="207" B="203" E="204" Order="1" />
+    </fragment>
+    <graphic id="221" GraphicType="Bracket" BracketType="Curly" BracketUsage="SRU" PolymerRepeatPattern="HeadToTail" LipSize="144" BoundingBox="234 80 234 56" />
+    <graphic id="222" GraphicType="Bracket" BracketType="Curly" BracketUsage="SRU" PolymerRepeatPattern="HeadToTail" LipSize="144" BoundingBox="259 56 259 80" />
+    <bracketedgroup id="223" BracketUsage="SRU" BracketedObjectIDs="202 203 206" PolymerRepeatPattern="HeadToTail" SRULabel="m">
+      <bracketattachment id="224" GraphicID="221">
+        <crossingbond id="225" BondID="205" InnerAtomID="202" />
+      </bracketattachment>
+      <bracketattachment id="226" GraphicID="222">
+        <crossingbond id="227" BondID="207" InnerAtomID="203" />
+      </bracketattachment>
+    </bracketedgroup>
+    <t id="503" p="246.5 106" Justification="Center">
+      <s size="9" face="0" font="3">Curly brackets</s>
+    </t>
+  </page>
+</CDXML>

@@ -6,9 +6,12 @@
             [molsketch-cljs.formats.cdx-source :as source]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
+            [molsketch-cljs.formats.emf :as emf]
             [molsketch-cljs.formats.native :as native]
+            [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.construction :as construction]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.emf-test :refer [records record-text]]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.templates :as templates]
             [molsketch-cljs.util :as v]
@@ -199,9 +202,60 @@
     (is (empty? (chemdraw/bracket-warnings unrelated (chemdraw/write unrelated))))
     (is (seq (drawing/artwork-warnings cut)))
     (is (empty? (drawing/artwork-warnings unrelated)))
+    (is (empty? (drawing/artwork-warnings document)))
     (is (= 2 (count (:nodes (chemistry/require-chemical-graph unrelated)))))
     (is (thrown-with-msg? js/Error #"bracketed chemistry" (chemistry/export-smiles cut)))
     (is (thrown-with-msg? js/Error #"bracketed chemistry" (chemistry/export-ctfile document :sdf)))))
+
+(deftest repeat-brackets-render-and-transform-with-their-molecule
+  (let [panel (cdxml/read (fs/readFileSync "test/fixtures/transfer/repeat-bracket-artwork.cdxml" "utf8"))
+        marks (fn [document] (filter #(= :bracket (:kind (val %))) (:objects document)))
+        chain #{[:nodes 1] [:nodes 2] [:nodes 3] [:nodes 4]}
+        selected (m/selected-document panel chain)
+        mirrored (m/transform-selection selected chain (fn [[x y]] [(- 150 x) y]))
+        rotated (m/transform-selection selected chain (fn [[x y]] [(- 150 y) x]))
+        reopened (-> mirrored cdxml/write cdxml/read)
+        shape (fn [document id] (drawing/object document id))
+        same-artwork? (fn [a b]
+                        (every? (fn [[id _]] (= (shape a id) (shape b id))) (marks a)))
+        outputs (records (emf/write panel))]
+    (is (= {:square 2 :round 2 :curly 2} (frequencies (map (comp :bracket-type val) (marks panel)))))
+    (is (= #{"n" "m" "2.75"}
+           (set (keep (fn [[id object]]
+                        (:text (first (drawing/bracket-runs panel id object (drawing/style panel object)))))
+                      (marks panel)))))
+    (is (= 10 (count (filter #(= 5 (first %)) outputs))) "Round and curly brackets contribute cubic curves to EMF")
+    (is (every? (set (map (comp record-text second) (filter #(= 84 (first %)) outputs))) ["m" "n"]))
+    (is (= [21 22] (sort (map first (marks selected)))))
+    (is (= [-2 0] (get-in mirrored [:objects 21 :lip])))
+    (is (= "n" (:text (first (drawing/bracket-runs mirrored 21 (get-in mirrored [:objects 21]) (:style mirrored))))))
+    (is (same-artwork? mirrored reopened))
+    (is (same-artwork? rotated (-> rotated cdxml/write cdxml/read)))
+    (is (same-artwork? panel (svg/read (svg/write panel))))
+    (is (same-artwork? panel (-> panel chemdraw/write cdx/write cdx/read chemdraw/read)))
+    (let [ids (map first (marks panel))
+          old (-> panel (update :objects #(apply dissoc % ids))
+                  (update-in [:cdx-source :baseline :objects] #(apply dissoc % ids)))
+          legacy (native/read (pr-str old))]
+      (is (= (set ids) (set (map first (marks legacy)))))
+      (is (same-artwork? panel legacy)))))
+
+(deftest a-rotated-copy-of-an-imported-repeat-retains-native-membership
+  (let [panel (cdxml/read (fs/readFileSync "test/fixtures/transfer/repeat-bracket-artwork.cdxml" "utf8"))
+        [drawing _ ids] (m/append-document m/blank panel [44 20])
+        round-unit (set (map #(vector :nodes (ids [:nodes %])) [101 102 103 104]))
+        [duplicate selected] (m/append-document drawing (m/selected-document drawing round-unit) [0 55])
+        rotated (m/transform-selection duplicate selected (fn [[x y]] [(- 250 y) x]))
+        copied (svg/read (svg/write (m/selected-document rotated selected)))
+        raw (chemdraw/write copied)
+        unit (first (tagged raw 0x8017))]
+    (is (= [4 3 2] (mapv #(count (% copied)) [:nodes :bonds :objects])))
+    (is (= 1 (count (tagged raw 0x8017))))
+    (is (= 2 (count (tagged raw 0x8018)) (count (source/bracket-graphics raw))))
+    (is (= 2 (count (tagged raw 0x8019))))
+    (is (no-dangling-references? raw))
+    (is (= 2.75 (some-> (chemdraw/prop unit 0xa28) cdx/read-double)))
+    (is (empty? (cdxml/export-warnings copied)))))
 
 (deftest selection-retains-owned-chemistry
   (let [document (cdxml/read complex-source)

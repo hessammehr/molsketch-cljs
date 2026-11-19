@@ -13,6 +13,6 @@
     (when-let [data (:groups document)]
       (when-not (and (map? data) (every? set? (vals data)) (groups/valid? data (model/all-items document)))
         (throw (ex-info "The drawing contains invalid group membership" {}))))
-    (molfile/validate (merge model/blank document))))
+    (molfile/validate (chemdraw/restore-legacy-brackets (merge model/blank document)))))
 
 (defn write [document] (pr-str (chemdraw/compact-source document)))

@@ -21,7 +21,9 @@
 
 (defn enclosed-items [document inside?]
   (set (concat (for [[id node] (:nodes document) :when (inside? (:pos node))] [:nodes id])
-               (for [[id _] (:objects document) :when (every? inside? (box-corners (object-box document id)))] [:objects id]))))
+               (for [[id object] (:objects document)
+                     :when (and (not (:bracket-members object)) (every? inside? (box-corners (object-box document id))))]
+                 [:objects id]))))
 
 (defn rectangle [document [x1 y1] [x2 y2]]
   (enclosed-items document #(inside-box? [(min x1 x2) (min y1 y2) (max x1 x2) (max y1 y2)] %)))

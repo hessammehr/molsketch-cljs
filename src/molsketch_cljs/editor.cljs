@@ -35,7 +35,7 @@
 
 (defn commit [state document]
   (let [document (if (identical? (:bonds document) (get-in state [:history :present :bonds])) document
-                    (-> document m/synchronize-groups m/reconcile-schemes))
+                    (-> document m/retain-brackets m/synchronize-groups m/reconcile-schemes))
         items (m/all-items document)]
     (-> state (update :history h/commit document)
         (dissoc :gesture :nudge :atom-edit :bond-edit :arrow-edit :stereo-edit :text-edit :reaction-edit :import-request :bridge)
@@ -194,8 +194,10 @@
                      (for [[id node] (:nodes document) :when (< (v/distance point (:pos node)) radius)] [:nodes id])))
       (first (for [[id object] (:objects document)
                    :when (case (:kind object)
-                           (:text :plus) (let [[l t r b] (selection/object-box document id)]
-                                   (selection/inside-box? [(- l radius) (- t radius) (+ r radius) (+ b radius)] point))
+                           (:text :plus :bracket)
+                           (when-not (:bracket-members object)
+                             (let [[l t r b] (selection/object-box document id)]
+                               (selection/inside-box? [(- l radius) (- t radius) (+ r radius) (+ b radius)] point)))
                            :arrow (< (arrows/distance object (merge (:style document) (:style object)) point) radius)
                            false)] [:objects id]))
       (first (sort-by #(v/distance-bond document (second %) point)

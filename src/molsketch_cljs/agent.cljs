@@ -434,7 +434,7 @@
                                           (-> (js/Promise.resolve nil) (.then #(execute context command))
                                               (.then (fn [result]
                                                        (if (identical? (get-in context [:document :bonds]) (get-in result [:document :bonds])) result
-                                                         (let [document (-> (:document result) m/synchronize-groups m/reconcile-schemes)]
+                                                         (let [document (-> (:document result) m/retain-brackets m/synchronize-groups m/reconcile-schemes)]
                                                            (assoc result :document document
                                                                          :selection (m/expand-selection document (:selection result)))))))
                                               (.catch #(throw (ex-info (str "Command " (inc index) ": " (.-message %)) {:index index} %)))))))

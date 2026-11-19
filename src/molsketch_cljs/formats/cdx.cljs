@@ -18,6 +18,7 @@
 (defn read-coordinate [data] (/ (integer data true) 65536))
 (defn point [[x y]] (into (coordinate y) (coordinate x)))
 (defn read-point [data] [(read-coordinate (subvec data 4 8)) (read-coordinate (subvec data 0 4))])
+(defn read-double [data] (.getFloat64 (js/DataView. (.-buffer (js/Uint8Array. (clj->js data)))) 0 true))
 
 (defn read
   "Read a CDX object tree, retaining every property, including unknown ones."

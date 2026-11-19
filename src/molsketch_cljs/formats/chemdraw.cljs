@@ -308,10 +308,51 @@
               :when (seq items)]
           [group items])))))
 
-(defn bracketed-chemistry-warnings [tree]
-  (for [[group items] (bracketed-items tree)]
-    {:kind :unsupported-chemistry :feature :bracketed-group :object (:id group) :items items
-     :message "The source includes bracketed chemistry that cannot be represented by this MOL, SDF or SMILES exporter. Use CDX or CDXML for the bracketed group."}))
+(def bracket-types {3 :square 4 :curly 5 :round})
+
+(defn read-bracket [object]
+  (let [box (prop object 0x204)
+        kind (bracket-types (number-prop object 0xa06 0))]
+    (when (and kind (= 16 (count box)) (pos? (number-prop object 0x11 1)))
+      (let [[from to] (mapv #(cdx/read-point (vec %)) (partition 8 box))
+            axis (v/displacement from to)]
+        (when (> (v/len axis) 1e-8)
+          {:kind :bracket :bracket-type kind :from from :to to
+           :lip (v/scale (arrows/normal axis) (if (= kind :square) (/ 1 12) (/ 1 6)))})))))
+
+(defn repeat-label [group fonts]
+  (or (when-let [data (prop group 0xa2a)]
+        (not-empty (apply str (map :text (text/read-runs data fonts [] (first (sort (keys fonts))))))))
+      (when-let [data (prop group 0xa28)]
+        (when (= 8 (count data))
+          (let [n (cdx/read-double data)] (when (js/Number.isFinite n) (str n)))))
+      (when (= 3 (number-prop group 0xa24 0)) "n")))
+
+(defn attach-brackets [document tree fonts]
+  (reduce
+   (fn [document [group items]]
+     (let [graphics (source/bracket-graphics group)
+           marks (filter #(= :bracket (get-in document [:objects % :kind])) (sort graphics))
+           label (repeat-label group fonts)
+           crossings (for [object (source/objects group) :when (= 0x8019 (:tag object))
+                           [tag kind] [[0xa2c :bonds] [0xa2d :nodes]]
+                           :let [id (number-prop object tag 0)] :when (pos? id)] [kind id])
+           members (into items crossings)
+           points (keep #(get-in document [:nodes % :pos]) (m/selection-nodes document items))
+           center (when (seq points) (v/scale (reduce v/translate points) (/ 1 (count points))))
+           warning {:kind :unsupported-chemistry :feature :bracketed-group :object (:id group) :items items
+                    :unrendered-brackets? (or (empty? marks) (not= (count graphics) (count marks)))
+                    :message "The source includes bracketed chemistry that cannot be represented by this MOL, SDF or SMILES exporter. Use CDX or CDXML for the bracketed group."}]
+       (reduce (fn [document id]
+                 (update-in document [:objects id]
+                            (fn [{:keys [from to lip] :as mark}]
+                              (cond-> (-> mark (update :bracket-members (fnil into #{}) members)
+                                             (update :bracket-peers (fnil into #{}) marks))
+                                (and center (neg? (v/inner-product (v/displacement (v/scale (v/translate from to) 0.5) center) lip)))
+                                (update :lip v/invert)
+                                label (assoc :repeat-label label)))))
+               (update document :warnings (fnil conj []) warning) marks)))
+   document (bracketed-items tree)))
 
 (defn move-bracket-graphics [tree baseline document]
   (let [moves (reduce (fn [moves [group items]]
@@ -323,7 +364,8 @@
                               translation (when (and offset (every? #(and % (< (v/distance offset %) 1e-8)) offsets))
                                             offset)]
                           (reduce (fn [moves id] (update moves id (fnil conj #{}) translation))
-                                  moves (source/bracket-graphics group))))
+                                  moves (remove #(= :bracket (get-in document [:objects % :kind]))
+                                                (source/bracket-graphics group)))))
                       {} (bracketed-items tree))
         translations (into {} (keep (fn [[id offsets]]
                                      (let [offset (first offsets)]
@@ -380,8 +422,7 @@
         attached (reduce-kv (fn [index node {:keys [bond-order]}]
                               (reduce (fn [index [port bond]] (assoc-in index [bond node] port))
                                       index (map-indexed vector bond-order))) {} groups)
-        warnings (into (chemical-warnings tree (into (set (keys groups)) (mapcat :port-ids (vals groups))) stereo-groups)
-                       (bracketed-chemistry-warnings tree))
+        warnings (chemical-warnings tree (into (set (keys groups)) (mapcat :port-ids (vals groups))) stereo-groups)
         absolute? (some #(pos? (number-prop % 0x501 0)) (stereo/fragments tree))
         result (atom (cond-> (assoc m/blank :style style)
                        (seq warnings) (assoc :warnings warnings)
@@ -428,7 +469,11 @@
                            (merge common {:kind :text :pos p :runs runs :text (apply str (map :text runs))}
                                   (case (signed-prop object 0x701 0) -1 {:text-anchor "end"} 1 {:text-anchor "middle"} {}))))
                   0x8007
-                  (when (source/plus-symbol? object)
+                  (cond
+                    (source/bracket-graphic? object)
+                    (when-let [mark (read-bracket object)]
+                      (swap! result assoc-in [:objects id] (merge common mark)))
+                    (source/plus-symbol? object)
                     (let [box (prop object 0x204)
                           [a b] (when (= 16 (count box))
                                   (mapv #(cdx/read-point (vec %)) (partition 8 box)))
@@ -456,6 +501,7 @@
             groups (layout/read-groups tree document)
             document (cond-> document (seq groups) (assoc :groups groups))
             {:keys [document graphics]} (circular/read-circles tree document colors)
+            document (attach-brackets document tree fonts)
             schemes (reactions/read-schemes tree document)
             document (cond-> document (seq schemes) (assoc :schemes schemes))]
         (assoc document :cdx-source (cond-> {:tree tree :baseline document}
@@ -717,6 +763,11 @@
           (case (arrows/head-shape object) :full 8 (:half-left :half-right) 32 0)
           (case (arrows/tail-shape object) :full 16 (:half-left :half-right) 64 0)))
 
+(defn bracket-box [{:keys [from to lip bracket-members]}]
+  (let [normal (arrows/normal (v/displacement from to))
+        reversed? (and (empty? bracket-members) (neg? (v/inner-product lip normal)))]
+    (into [] (mapcat cdx/point) (if reversed? [to from] [from to]))))
+
 (defn object-tree [document resources id object]
   (case (:kind object)
     :text (let [runs (or (:runs object) [{:text (:text object)}])
@@ -733,6 +784,11 @@
                           0x204 (vec (mapcat cdx/point (drawing/plus-corners object)))
                           0x807 (cdx/coordinate line-width)
                           0x301 (cdx/bytes (color-id resources color) 2)}})
+    :bracket (let [{:keys [line-width color]} (drawing/style document object)]
+               {:tag 0x8007 :id id :children []
+                :properties {0xa00 [6 0] 0xa06 [(case (:bracket-type object) :square 3 :curly 4 :round 5) 0]
+                             0x204 (bracket-box object) 0x807 (cdx/coordinate line-width)
+                             0x301 (cdx/bytes (color-id resources color) 2)}})
     :arrow (let [curved? (or (:control object) (:beziers object))
                  controls (:outer-controls object)
                  points (when curved? (vec (concat [(:from controls (:from object))]
@@ -742,6 +798,15 @@
               :properties (cond-> (arrow-properties document resources object)
                             curved? (assoc 0xa08 (cdx/bytes (curve-flags object) 2)
                                            0xa23 (vec (concat (cdx/bytes (count points) 2) (mapcat cdx/point points)))))})))
+
+(defn patch-bracket [resources object before after]
+  (let [geometry [:from :to :lip]
+        color (get-in after [:style :color])]
+    (cond-> (patch-geometry-style object (:style before) (:style after))
+      (not= (select-keys before geometry) (select-keys after geometry))
+      (assoc-in [:properties 0x204] (bracket-box after))
+      (not= (get-in before [:style :color]) color)
+      (update :properties #(if color (assoc % 0x301 (cdx/bytes (color-id resources color) 2)) (dissoc % 0x301))))))
 
 (defn patch-arrow [document resources id original object]
   (let [generated (object-tree document resources id object)
@@ -1003,12 +1068,15 @@
           layout (when-not (or (:partial? first-source) (get-in document [:cdx-source :partial?]))
                    (some-> (:tree first-source) (get-in (page-path (:tree first-source))) :properties
                            (select-keys [0x204 0x80f 0x810 0x816 0x818 0x819])))
+          ;; Imported trees still contain objects outside the current selection.
+          ;; Reserve their mapped IDs until the completed tree has been scoped.
+          reserved-id (reduce max 0 (mapcat (comp vals :ids) (:cdx-imports document)))
           initial (or (get-in document [:cdx-source :tree])
-                      (cond-> (empty-tree document)
+                      (cond-> (empty-tree (update document :last-id (fnil max 0) reserved-id))
                         (seq layout) (-> (assoc-in [:children 0 :properties] layout)
                                          (update :properties merge (select-keys (get-in first-source [:tree :properties])
                                                                                [0x800 0x801 0x802])))))
-          start (max (source/maximum-id initial) (m/next-id document))
+          start (max (source/maximum-id initial) (m/next-id document) reserved-id)
           [tree additions _]
           (reduce
            (fn [[tree additions last-id] {:keys [ids offset shared attachment] fragment :document}]
@@ -1117,6 +1185,7 @@
                                                                       #(merge (dissoc % 0x704)
                                                                               (dissoc (:properties (object-tree document resources id after)) 0x708))))
                                                             :plus (update original :properties merge (:properties (object-tree document resources id after)))
+                                                            :bracket (patch-bracket resources original before after)
                                                             :arrow (patch-arrow document resources id original after))) :id id))))
                               (assoc-in tree path nil)) tree)) tree (kind baseline)))
               tree [:nodes :bonds :objects])
@@ -1160,6 +1229,19 @@
       (assoc document :cdx-source (cond-> {:tree tree :baseline document}
                                     (get-in paths [:cdx-source :aromatic-graphics])
                                     (assoc :aromatic-graphics (get-in paths [:cdx-source :aromatic-graphics])))))))
+
+(defn restore-legacy-brackets [document]
+  (let [{:keys [tree baseline]} (:cdx-source document)]
+    (if (and tree (not-any? #(= :bracket (:kind %)) (vals (:objects document)))
+             (some #(= :bracketed-group (:feature %)) (:warnings document)))
+      (let [marks (fn [source]
+                    (into {} (filter (fn [[_ object]] (= :bracket (:kind object)))) (:objects (read source))))
+            original (marks tree)
+            current (marks (move-bracket-graphics tree baseline document))]
+        (-> document
+            (update :objects merge current)
+            (update-in [:cdx-source :baseline :objects] merge original)))
+      document)))
 
 (defn place-on-page
   "Keep new/selected artwork inside the native page; retain imported page layouts."

@@ -298,6 +298,13 @@
     [(retain-groups (update document :groups #(apply dissoc % (map second outer))))
      (expand-selection document selection)]))
 
+(defn retain-brackets [document]
+  (update document :objects
+          (fn [objects]
+            (into {} (filter (fn [[_ {:keys [bracket-members bracket-peers]}]]
+                               (and (every? #(get-in document %) bracket-members)
+                                    (every? objects bracket-peers)))) objects))))
+
 (defn selected-document [document selection]
   (if (empty? selection)
     document
@@ -307,12 +314,14 @@
           (assoc :bonds (into {} (filter (fn [[_ b]] (set/subset? (set (:nodes b)) ids))
                                         (:bonds document))))
           (assoc :objects (select-keys (:objects document)
-                                      (keep (fn [[k id]] (when (= k :objects) id)) selection)))
+                                      (into (set (keep (fn [[k id]] (when (= k :objects) id)) selection))
+                                            (keep (fn [[id object]] (when (:bracket-members object) id)))
+                                            (:objects document))))
           (assoc :records (records-for-nodes document ids))
           (dissoc :source :mol-source)
           (cond-> (or (:cdx-source document) (seq (:cdx-imports document)))
             (assoc-in [:cdx-source :partial?] true))
-          retain-groups retain-warnings retain-aromatic retain-schemes))))
+          retain-brackets retain-groups retain-warnings retain-aromatic retain-schemes))))
 
 (defn delete-selection [document selection]
   (let [ids (into #{} (keep (fn [[k id]] (when (= k :nodes) id))) selection)
@@ -325,7 +334,7 @@
         (update :objects #(apply dissoc % (map second (:objects selected))))
         (cond-> (and (seq ids) (drawing-records document))
           (assoc :records (records-for-nodes document (into #{} (remove ids) (keys (:nodes document))))))
-        retain-groups retain-warnings retain-aromatic reconcile-schemes)))
+        retain-brackets retain-groups retain-warnings retain-aromatic reconcile-schemes)))
 
 (defn translation? [f]
   (let [origin (f [0 0])]
@@ -356,6 +365,7 @@
         [bx by] (v/displacement origin (f [0 1]))]
     (cond-> result
       (:span object) (update :span #(mapv * % [(v/len [ax ay]) (v/len [bx by])]))
+      (:lip object) (update :lip #(v/displacement origin (f %)))
       (:beziers object) (update :beziers #(mapv (fn [segment] (mapv f segment)) %))
       (:outer-controls object) (update :outer-controls update-vals f)
       (:arc object) (update :arc (fn [arc]
@@ -364,12 +374,16 @@
 
 (defn transform-selection [document selection f]
   (let [selection (if (seq selection) selection (all-items document))
-        ids (selection-nodes document selection)]
+        ids (selection-nodes document selection)
+        attached (into #{} (keep (fn [[id {:keys [bracket-members]}]]
+                                   (when (and (seq bracket-members)
+                                              (every? ids (selection-nodes document bracket-members))) [:objects id])))
+                       (:objects document))]
     (-> document
         (update :nodes #(reduce (fn [nodes id] (update nodes id transform-node f)) % ids))
         (update :objects #(reduce (fn [objects [kind id]]
                                     (if (= kind :objects) (update objects id transform-object f) objects))
-                                  % selection)))))
+                                  % (into selection attached))))))
 
 (defn median-bond-length [document]
   (let [lengths (sort (keep (fn [[_ b]]
@@ -455,7 +469,7 @@
             (assoc :records (mapv (fn [record] (update record :nodes #(into #{} (map replace) %)))
                                   (drawing-records document))))
           (map-scheme-steps #(remap-step-items % replace identity))
-          synchronize-groups retain-warnings retain-aromatic reconcile-schemes))))
+          retain-brackets synchronize-groups retain-warnings retain-aromatic reconcile-schemes))))
 
 (defn bond-order [document id]
   (reduce + 0 (for [[_ bond] (:bonds document) :when (contains? (set (:nodes bond)) id)]
@@ -515,7 +529,10 @@
           translate #(v/translate % offset)]
       (case kind
         :nodes (transform-node entity translate)
-        :objects (transform-object entity translate)
+        :objects (cond-> (transform-object entity translate)
+                   (:bracket-members entity) (update :bracket-members #(into #{} (keep (fn [[kind :as item]]
+                                                                                       (when-let [id (ids item)] [kind id]))) %))
+                   (:bracket-peers entity) (update :bracket-peers #(into #{} (keep (fn [id] (ids [:objects id]))) %)))
         :bonds (assoc entity :nodes (set (map #(ids [:nodes %]) (:nodes entity)))
                             :ends (mapv #(ids [:nodes %]) (ends entity)))))))
 

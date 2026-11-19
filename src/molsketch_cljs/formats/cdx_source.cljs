@@ -45,12 +45,16 @@
        (= 7 (cdx/integer (get properties 0xa00 [0]) false))
        (= 8 (cdx/integer (get properties 0xa07 [0]) false))))
 
+(defn bracket-graphic? [object]
+  (and (= 0x8007 (:tag object))
+       (= 6 (cdx/integer (get-in object [:properties 0xa00] [0]) false))))
+
 (defn visible-kind [object]
   (case (:tag object)
     0x8004 :nodes
     0x8005 :bonds
     (0x8006 0x8008 0x8021 0x8027) :objects
-    0x8007 (when (plus-symbol? object) :objects)
+    0x8007 (when (or (plus-symbol? object) (bracket-graphic? object)) :objects)
     nil))
 
 (defn bracket-members [group]
@@ -91,16 +95,16 @@
                 (let [descendants (below path) item (get paths path)
                       complete? (and (seq descendants) (set/subset? descendants kept))
                       retained? (seq (set/intersection descendants kept))
-                      bracket-graphic? (linked-graphics (:id object))]
+                      linked-graphic? (and (bracket-graphic? object) (linked-graphics (:id object)))]
                   (cond
                     item (when (kept item) object)
-                    (and (seq descendants) (not retained?) (not bracket-graphic?) (not (empty? path))) nil
-                    (or (empty? path) retained? full? bracket-graphic? (seq (mapcat references (objects object)))
+                    (and (seq descendants) (not retained?) (not linked-graphic?) (not (empty? path))) nil
+                    (or (empty? path) retained? full? linked-graphic? (seq (mapcat references (objects object)))
                         (and (not partial?) (empty? descendants)))
                     (cond-> (update object :children
                                     #(vec (keep-indexed (fn [i child] (slice child (conj path :children i) (or complete? full?))) %)))
                       (and (:xml object) partial? (not full?) (not complete?)
-                           (not bracket-graphic?) (not (bracket-parts (:tag object))))
+                           (not linked-graphic?) (not (bracket-parts (:tag object))))
                       (update-in [:xml :children]
                                  #(filterv (fn [child] (or (contains? child :object)
                                                           (#{"fonttable" "colortable"} (:name child))))
@@ -119,7 +123,7 @@
                               ;; A partially retained repeat would describe different chemistry.
                               (and (bracket-parts (:tag object))
                                    (or (seq missing) (not= (count children) (count (:children object)))))
-                              (and (linked-graphics (:id object)) (not (graphics (:id object))))
+                              (and (bracket-graphic? object) (linked-graphics (:id object)) (not (graphics (:id object))))
                               (and (#{0x800d 0x8002 0x8003} (:tag object)) (seq (:children object)) (empty? children))
                               (and (= 0x8007 (:tag object)) (seq refs) (empty? (filter ids refs))))
                   (assoc object :properties properties :children children))))]

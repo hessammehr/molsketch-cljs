@@ -165,7 +165,7 @@
     (:enum :enum8) (or (get values (cdx/integer data false)) (get values (cdx/integer data true)) (str (cdx/integer data false)))
     (:u8 :u16 :u32) (str (cdx/integer data false))
     (:i8 :i16 :i32) (str (cdx/integer data true))
-    :f64 (str (.getFloat64 (js/DataView. (.-buffer (js/Uint8Array. (clj->js data)))) 0 true))
+    :f64 (str (cdx/read-double data))
     (:bool :implied) (if (or (empty? data) (pos? (cdx/integer data false))) "yes" "no")
     (:coordinate :angle) (str (cdx/read-coordinate data))
     :spacing (str (/ (cdx/integer data false) 10))
