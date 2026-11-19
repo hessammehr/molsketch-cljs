@@ -195,3 +195,22 @@
   (if (and (= element (:elem node :C)) (not (:abbreviation node)) (simple-label? node))
     node
     (update-node node {:elem element :label nil :generic-nickname nil})))
+
+(defn- ordinary-charge-hydrogens [node order]
+  (let [{:keys [elem charge] :or {elem :C charge 0}} node]
+    (when (or (zero? charge) (contains? m/charged-valences [elem charge]))
+      (when-let [valence (first (filter #(>= % order) (m/allowed-valences node)))]
+        (- valence order)))))
+
+(defn adjust-charge [document id delta]
+  (let [{:keys [charge hydrogen-count valence radical abbreviation] :or {charge 0} :as node}
+        (get-in document [:nodes id])
+        charge-after (max -128 (min 127 (+ charge delta)))
+        changed {:charge charge-after}
+        hydrogens (when (and (some? hydrogen-count) (nil? valence) (nil? abbreviation)
+                             (zero? (or radical 0)) (simple-label? node))
+                    (let [order (m/bond-order document id)
+                          before (ordinary-charge-hydrogens node order)
+                          after (ordinary-charge-hydrogens (assoc node :charge charge-after) order)]
+                      (when (and (= before hydrogen-count) (int? after)) after)))]
+    (update-node node (cond-> changed (some? hydrogens) (assoc :hydrogen-count hydrogens)))))

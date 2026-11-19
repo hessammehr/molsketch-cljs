@@ -259,6 +259,45 @@
     (is (= [2 2] (mapv #(get-in (editor/document radical) [:nodes % :radical]) [1 3])))
     (is (= ethanol (editor/document (editor/undo charged))))))
 
+(deftest quick-charge-updates-only-ordinary-counted-hydrogens
+  (let [source (-> (assoc-in ethanol [:nodes 3 :hydrogen-count] 1)
+                   (assoc-in [:nodes 3 :isotope] 18))
+        start (assoc (editor/create source) :selection #{[:nodes 3]})
+        negative (editor/adjust-charge start -1)
+        restored (editor/adjust-charge negative 1)
+        node #(get-in (editor/document %) [:nodes 3])]
+    (is (= {:charge -1 :hydrogen-count 0 :isotope 18}
+           (select-keys (node negative) [:charge :hydrogen-count :isotope])))
+    (is (= source (editor/document (editor/undo negative))))
+    (is (= 1 (:hydrogen-count (node restored))))
+    (is (nil? (:charge (node restored))))
+    (is (= (:bonds source) (:bonds (editor/document negative))))
+    (is (= 1 (:hydrogen-count (atoms/adjust-charge (assoc-in source [:nodes 3 :radical] 2) 3 -1)))))
+  (let [ammonia (assoc m/blank :nodes {1 {:pos [20 20] :elem :N :hydrogen-count 3}})
+        ion (atoms/adjust-charge ammonia 1 1)
+        custom (assoc-in ammonia [:nodes 1 :hydrogen-count] 2)
+        radical (assoc-in ammonia [:nodes 1 :radical] 2)]
+    (is (= [1 4] ((juxt :charge :hydrogen-count) ion)))
+    (is (= [1 2] ((juxt :charge :hydrogen-count) (atoms/adjust-charge custom 1 1))))
+    (is (= [1 3 2] ((juxt :charge :hydrogen-count :radical) (atoms/adjust-charge radical 1 1))))
+    (is (= [2 4] ((juxt :charge :hydrogen-count) (atoms/adjust-charge (assoc-in ammonia [:nodes 1] ion) 1 1))))))
+
+(deftest benzoate-retains-its-charge-when-resaved-in-chemdraw
+  (async done
+    (let [authored (cdxml/read (fs/readFileSync "test/fixtures/transfer/charged-benzoate.cdxml" "utf8"))
+          saved (cdxml/read (fs/readFileSync "test/fixtures/native/benzoate-resaved.cdxml" "utf8"))
+          site (first (for [[id node] (:nodes authored) :when (= -1 (:charge node))] id))
+          pose (fn [document] (get-in document [:nodes site :pos]))
+          signature (fn [document]
+                      [(get-in document [:nodes site :charge]) (m/hydrogens document site)
+                       (m/bond-order document site) (text-of document site)])]
+      (is (= [9 9] (mapv #(count (get saved %)) [:nodes :bonds])))
+      (is (= [-1 0 1 "O-"] (signature authored) (signature saved)))
+      (is (every? #(< (abs %) 0.005) (map - (pose authored) (pose saved))))
+      (-> (chemistry/write-smiles saved)
+          (.then #(do (is (= "O=C([O-])c1ccccc1" %)) (done)))
+          (.catch #(do (is false (str %)) (done)))))))
+
 (deftest replacing-an-imported-nickname-clears-its-old-graph
   (let [document (cdxml/read "<CDXML><page id='10'><fragment id='11'><n id='1' p='20 20' NodeType='Nickname'><t id='12'><s>Ph</s></t><fragment id='21'><n id='22' p='20 20'/></fragment></n></fragment></page></CDXML>")
         edited (-> (editor/create document) (assoc :selection #{[:nodes 1]}) (editor/set-element :N) editor/document)

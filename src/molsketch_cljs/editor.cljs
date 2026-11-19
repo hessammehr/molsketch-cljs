@@ -1843,11 +1843,14 @@
         (catch :default error (assoc state :message (.-message error))))
       (assoc state :message "Select an expandable abbreviation first"))))
 
-(defn change-atoms [state f]
+(defn- update-selected-atoms [state update-node]
   (let [doc (document state) ids (m/selection-nodes doc (active-selection state))]
     (try
-      (commit state (m/retain-warnings (reduce (fn [doc id] (m/edit-atom doc id (f (get-in doc [:nodes id])))) doc ids)))
+      (commit state (m/retain-warnings (reduce (fn [doc id] (m/edit-atom doc id (update-node doc id))) doc ids)))
       (catch :default error (assoc state :message (.-message error))))))
+
+(defn change-atoms [state f]
+  (update-selected-atoms state (fn [doc id] (f (get-in doc [:nodes id])))))
 
 (defn set-element [state element & [position]]
   (if (and position (empty? (m/selection-nodes (document state) (active-selection state))))
@@ -1863,7 +1866,7 @@
       (set-element state element))))
 
 (defn adjust-charge [state delta]
-  (change-atoms state #(atoms/update-node % {:charge (max -128 (min 127 (+ (:charge % 0) delta)))})))
+  (update-selected-atoms state #(atoms/adjust-charge %1 %2 delta)))
 
 (defn cycle-radical [state]
   (change-atoms state #(atoms/update-node % {:radical (get {0 2 2 3 3 1 1 0} (:radical % 0) 0)})))

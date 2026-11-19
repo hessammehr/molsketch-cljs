@@ -1,5 +1,6 @@
 (ns molsketch-cljs.item-menu
   (:require [molsketch-cljs.arrange :as arrange]
+            [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.events :as events]
             [molsketch-cljs.model :as m]
@@ -95,6 +96,13 @@
                    :aria-current (when (= properties {:order (:order entity 1) :display (:display entity :solid)}) true)
                    :on-click #(choose (fn [] (swap! app-state editor/set-bond properties)) false)}
           [:span.brush-type (previews label) label]]))
+     (when (and atom? (nil? abbreviation) (atoms/simple-label? entity))
+       [:div.item-charges {:role "none"}
+        (for [[delta sign action] [[1 "+" "Increase charge"] [-1 "−" "Decrease charge"]]]
+          ^{:key delta}
+          [:button {:type "button" :role "menuitem" :aria-label action :title (str action " (" sign ")")
+                    :on-click #(choose (fn [] (swap! app-state editor/adjust-charge delta)) false)}
+           (str "Charge " sign)])])
      (when condense?
        [:button {:type "button" :role "menuitem" :title "Shift+E"
                  :on-click #(choose! session selection (fn [] (swap! app-state editor/begin-condensation)) true)}

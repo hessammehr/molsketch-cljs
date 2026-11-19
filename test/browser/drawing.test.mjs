@@ -540,6 +540,81 @@ test("pick and export a native charged atom by its visible label", async t => {
   assert.equal(cdx.subarray(0, 8).toString(), "VjCD0100");
 });
 
+test("charge a typed OH label and reopen the editable benzoate", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  await tool("Benzene");
+  await click(360, 265);
+  await countBonds(6);
+  await tool("Bond");
+  await drag([396, 265], [432, 265]);
+  await tool("Double bond");
+  await drag([432, 265], [450, 234]);
+  await tool("Bond");
+  await drag([432, 265], [450, 296]);
+  await countBonds(9);
+  await page.mouse.move(...await point([450, 234]));
+  await canvas.press("o");
+  const site = await point([450, 296]);
+  await page.mouse.move(...site);
+  await canvas.press("t");
+  const formula = page.getByRole("textbox", { name: "Atom or label" });
+  await formula.fill("OH");
+  await formula.press("Enter");
+  await formula.waitFor({ state: "detached" });
+  const acid = canvas.locator("text").filter({ hasText: /^OH$/ });
+  const ion = canvas.locator("text").filter({ hasText: /^O-$/ });
+  await acid.waitFor();
+  const baseline = (await lineGeometry(canvas)).slice(0, 6);
+  await tool("Select");
+  await page.mouse.move(...site);
+  await canvas.press("-");
+  await ion.waitFor();
+  const [oxygenBaseline, minusBaseline] = await ion.locator("tspan").evaluateAll(runs =>
+    runs.map(run => Number(run.getAttribute("y"))));
+  assert.ok(minusBaseline < oxygenBaseline);
+  assert.deepEqual((await lineGeometry(canvas)).slice(0, 6), baseline);
+
+  await page.mouse.click(...site, { button: "right" });
+  const menu = page.getByRole("menu", { name: "Atom options" });
+  await menu.getByRole("menuitem", { name: "Increase charge" }).click();
+  await acid.waitFor();
+  await page.mouse.click(...site, { button: "right" });
+  await menu.getByRole("menuitem", { name: "Decrease charge" }).click();
+  await ion.waitFor();
+  await canvas.press("Control+z");
+  await acid.waitFor();
+  await canvas.press("Control+Shift+z");
+  await ion.waitFor();
+  await click(700, 420);
+  await screenshot(page, "charged-benzoate.png");
+  async function save(format) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const name = `charged-benzoate.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    return { name, buffer: await readFile(await download.path()) };
+  }
+  const verifyIdentity = async () =>
+    assert.equal((await save("smiles")).buffer.toString().trim(), "O=C([O-])c1ccccc1");
+  await verifyIdentity();
+  for (const format of ["cdxml", "cdx"]) {
+    const { name, buffer } = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
+    await countBonds(9);
+    await ion.waitFor();
+    await verifyIdentity();
+  }
+});
+
 test("all element keys from ChemDraw act at the atom hotspot", async t => {
   const { page, canvas, tool, point, drag } = await drawing(t);
   await tool("Bond");
