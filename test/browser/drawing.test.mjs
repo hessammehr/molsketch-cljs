@@ -309,6 +309,69 @@ test("draw and edit hydrogen-first formulas as atoms", async t => {
   }
 });
 
+test("pick and export a native charged atom by its visible label", async t => {
+  const { page, canvas, tools } = await drawing(t);
+  const buffer = await readFile(new URL("../fixtures/native/isolated-formulas.cdxml", import.meta.url));
+  const source = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+  const atom = Array.from(source.getElementsByTagName("n")).find(node => node.getAttribute("id") === "27");
+  const [left, top] = atom.getElementsByTagName("t")[0].getAttribute("BoundingBox").split(" ").map(Number);
+  await tools.getByText("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles({ name: "isolated-formulas.cdxml",
+    mimeType: "application/octet-stream", buffer });
+  const hydronium = canvas.locator("text").filter({ hasText: /^OH3\+$/ });
+  await hydronium.waitFor();
+  const mark = canvas.locator("[data-text-highlight]");
+  const screen = async ([x, y]) => canvas.locator("[data-canvas-layer]").evaluate((layer, [x, y]) => {
+    const p = new DOMPoint(x, y).matrixTransform(layer.getScreenCTM());
+    return [p.x, p.y];
+  }, [x, y]);
+  const glyph = await hydronium.locator("tspan").first().evaluate(span =>
+    [Number(span.getAttribute("x")) + 2, Number(span.getAttribute("y")) - 3]);
+  await page.mouse.move(...await screen(glyph));
+  await mark.waitFor();
+  await page.mouse.move(...await screen([left + 1, top + 1]));
+  await mark.waitFor({ state: "detached" });
+
+  await page.mouse.click(...await screen(glyph));
+  async function save(format) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, `script-label.${format}`));
+    return readFile(await download.path());
+  }
+  const svg = new DOMParser().parseFromString((await save("svg")).toString(), "application/xml");
+  const [, croppedTop] = svg.documentElement.getAttribute("viewBox").split(" ").map(Number);
+  assert.ok(croppedTop > top - 1, `the SVG frame starts at ${croppedTop} for stored top ${top}`);
+  assert.equal(svg.getElementsByTagName("text").length, 1);
+
+  await page.mouse.move(...await screen(glyph));
+  await canvas.press("t");
+  const input = page.getByRole("textbox", { name: "Atom or label" });
+  await input.fill("HO⁻");
+  await input.press("Enter");
+  await hydronium.waitFor({ state: "detached" });
+  const hydroxides = await canvas.locator("text").filter({ hasText: /^OH-$/ }).all();
+  assert.equal(hydroxides.length, 2);
+  for (const hydroxide of hydroxides) {
+    const minus = hydroxide.getByText("-", { exact: true });
+    const baseline = Number(await hydroxide.locator("tspan").first().getAttribute("y"));
+    assert.ok(Number(await minus.getAttribute("y")) < baseline);
+  }
+  await screenshot(page, "edited-script-label.png");
+  assert.equal((await save("smiles")).toString().trim(), "[OH-]");
+  const xml = (await save("cdxml")).toString();
+  const exported = new DOMParser().parseFromString(xml, "application/xml").getElementsByTagName("n")[0];
+  assert.equal(exported.getAttribute("Charge"), "-1");
+  assert.equal(exported.getAttribute("NumHydrogens"), "1");
+  const cdx = await save("cdx");
+  assert.equal(cdx.subarray(0, 8).toString(), "VjCD0100");
+});
+
 test("all element keys from ChemDraw act at the atom hotspot", async t => {
   const { page, canvas, tool, point, drag } = await drawing(t);
   await tool("Bond");

@@ -144,11 +144,13 @@
 (defn label-clearance [style entity runs pos origin angle margin width]
   (reduce max 0 (keep #(ink-clearance % origin angle margin width) (glyph-ink style entity runs pos))))
 
-(defn bounds [style entity runs [x y]]
-  (let [layout (layout style runs)]
-    (reduce union-box nil
-            (for [{:keys [box line]} (:runs layout)]
-              (translate-box box [(+ x (anchor-offset layout (:text-anchor entity "start") line)) y])))))
+(defn placed-bounds [layout anchor [x y]]
+  (reduce union-box nil
+          (for [{:keys [box line]} (:runs layout)]
+            (translate-box box [(+ x (anchor-offset layout anchor line)) y]))))
+
+(defn bounds [style entity runs pos]
+  (placed-bounds (layout style runs) (:text-anchor entity "start") pos))
 
 (defn text [style entity runs [x y]]
   (let [layout (layout style runs)

@@ -3,6 +3,7 @@
             [clojure.string :as str]
             [molsketch-cljs.typography :as typography]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.editor :as editor]
             [molsketch-cljs.formats.xml :as xml]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdxml :as cdxml]
@@ -28,7 +29,7 @@
         saved (cdxml/read (fs/readFileSync "test/fixtures/native/isolated-formulas.cdxml" "utf8"))
         pairs (for [id (sort (keys (:nodes draft)))]
                 [(drawing/label-layout draft id) (drawing/label-layout saved id)])
-        label-text #(str/replace (apply str (map :text (:runs %))) "−" "-")
+        label-text #(apply str (map :text (:runs %)))
         neutral (filter #(= :right (:alignment (second %))) pairs)]
     (is (= 24 (count (:nodes saved)) (count pairs)))
     (is (= 9 (count neutral)))
@@ -38,6 +39,56 @@
     (doseq [[actual recorded] neutral]
       (is (every? #(< (abs %) 0.005) (map - (:pos actual) (:pos recorded))))
       (is (every? #(< (abs %) 0.005) (map - (flatten (:box actual)) (flatten (:box recorded))))))))
+
+(defn native-svg-text [{:keys [attrs] :as node}]
+  (let [[scale _ _ _ x y] (map js/parseFloat (re-seq #"-?[0-9.]+" (attrs "transform")))
+        size (js/parseFloat (second (re-find #"([0-9]+)px" (attrs "style"))))]
+    {:text (str/trim (cdxml/contents node)) :x x :y y :size (* scale size)}))
+
+(defn text-offsets [runs]
+  (reductions + 0 (map (comp count :text) runs)))
+
+(deftest atom-scripts-match-relative-positions-in-the-native-vector
+  (let [document (native/read (fs/readFileSync "test/fixtures/transfer/isolated-formulas.molsketch" "utf8"))
+        svg (xml/parse (fs/readFileSync "test/fixtures/native/isolated-formulas.svg" "utf8"))
+        texts (filter #(= "text" (:name %)) (:children (xml/element-tree (.-documentElement svg))))
+        native-runs (map native-svg-text texts)
+        ids (sort (keys (:nodes document)))]
+    (reduce (fn [remaining id]
+              (let [{:keys [style runs]} (drawing/label-layout document id)
+                    actual (map #(assoc % :text (get-in % [:run :text])) (:runs (typography/layout style runs)))
+                    length (last (text-offsets actual))
+                    [target remainder] (split-at (count (take-while #(< % length) (text-offsets remaining))) remaining)
+                    at-offset (zipmap (text-offsets actual) actual)
+                    coordinates #(vector (- (:x %1) (:x %2)) (- (:y %1) (:y %2)) (:size %1))]
+                (is (= (apply str (map :text target)) (apply str (map :text actual))) (str "Atom " id))
+                (doseq [[run offset] (map vector target (text-offsets target))]
+                  (is (every? #(< (abs %) 0.002)
+                              (map - (coordinates run (first target))
+                                   (coordinates (at-offset offset) (first actual))))
+                      (str "Atom " id ", run at " offset)))
+                remainder))
+            native-runs ids)))
+
+(deftest imported-script-labels-use-the-ink-for-picking-and-cropping
+  (let [source (fs/readFileSync "test/fixtures/native/isolated-formulas.cdxml" "utf8")
+        document (cdxml/read source)
+        id 27
+        {:keys [runs style pos anchor box native-box]} (drawing/label-layout document id)
+        stored-top (get-in native-box [0 1])
+        ink-top (get-in box [0 1])
+        horizontal (inc (get-in box [0 0]))
+        phantom [horizontal (/ (+ stored-top ink-top) 2)]
+        ink [horizontal (inc ink-top)]
+        rebuilt (-> document (dissoc :cdx-source) chemdraw/write-binary cdx/read chemdraw/read)]
+    (is (< 3 (- ink-top stored-top) 4))
+    (is (= box (typography/bounds style {:text-anchor anchor} runs pos)))
+    (is (= (vec (flatten box)) (drawing/bounds document [id] [])))
+    (is (= native-box (get-in document [:nodes id :label-box])))
+    (is (= native-box (get-in rebuilt [:nodes id :label-box])))
+    (is (nil? (editor/atom-at document phantom 0.5)))
+    (is (= id (editor/atom-at document ink 0.5)))
+    (is (= source (cdxml/write document)))))
 
 (deftest measured-kerning-and-subscript-position
   (let [font m/default-style
@@ -111,10 +162,7 @@
         svg (xml/parse (fs/readFileSync "test/fixtures/native/styled-reaction-captions.svg" "utf8"))
         texts (filter #(= "text" (:name %)) (:children (xml/element-tree (.-documentElement svg))))
         runs (drop-while #(not= "–H" (str/trim (cdxml/contents %))) texts)
-        metrics (mapv (fn [{:keys [attrs]}]
-                        (let [[scale _ _ _ x y] (map js/parseFloat (re-seq #"-?[0-9.]+" (attrs "transform")))
-                              size (js/parseFloat (second (re-find #"([0-9]+)px" (attrs "style"))))]
-                          [x y (* scale size)])) (take 3 runs))
+        metrics (mapv (comp (juxt :x :y :size) native-svg-text) (take 3 runs))
         [x y] (first metrics)
         [first-step second-step] (first (vals (:schemes document)))
         source (get-in document [:objects 59])

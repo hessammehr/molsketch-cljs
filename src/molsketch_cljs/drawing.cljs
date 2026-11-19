@@ -34,7 +34,7 @@
                             (when (and (not label) (not hide-hydrogens?) (pos? h))
                               (cond-> [{:text "H"}] (> h 1) (conj {:text (str h) :face 32})))
                             (when-not (zero? charge)
-                              [{:text (str (when (> (abs charge) 1) (abs charge)) (if (pos? charge) "+" "−")) :face 64}])
+                              [{:text (str (when (> (abs charge) 1) (abs charge)) (if (pos? charge) "+" "-")) :face 64}])
                             (when (pos? (or radical 0)) [{:text (if (= radical 2) "•" ":") :face (if (= radical 2) 65 1)}])))))))
 
 (defn formula-groups [runs]
@@ -116,11 +116,14 @@
         [x y] (:pos node)
         pos (or (:label-pos node) [(if centered? x (+ x (- (:x attachment)) (if right? width 0)))
                                   (+ y (/ (:ascent attachment) 2) (- (:y attachment)))])
-        [anchor-x baseline] pos
-        left (- anchor-x (case anchor "end" width "middle" (/ width 2) 0))]
+        ink (typography/placed-bounds layout anchor pos)
+        native-box (or (:label-box node) ink [[x y] [x y]])
+        ;; Native formula boxes can include extra leading above their scripts.
+        measured-scripts? (and (:label-box node) (some #(= 64 (bit-and 96 (:face % 0))) runs)
+                               (every? #(#{"Helvetica" "Arial"} (:family (typography/font s %))) runs))]
     {:runs runs :pos pos :anchor anchor :alignment alignment :style s
-     :box (or (:label-box node) (typography/translate-box (:box layout) [left baseline])
-              [[x y] [x y]])}))
+     :box (if measured-scripts? (or ink native-box) native-box)
+     :native-box native-box}))
 
 (defn label-layout [document id]
   (layout-label document id (atom-runs document id)))

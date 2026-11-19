@@ -66,6 +66,8 @@ The contour test pairs the browser strokes with distinct native strokes for four
 
 Charged formula runs retain ChemDraw's formula face while the renderer expands subscripts and charges explicitly. Right-facing labels put the charge at the outward end; stacked labels keep it with the principal atom. Superscript rise follows half the font's measured H cap height, matching the native Helvetica caption displacement. Visible carbon labels now include their hydrogens; charged valences and explicit MOL valences prevent spurious halide hydrogens and double radical adjustments.
 
+The isolated-formula SVG from ChemDraw checks the visible text of 24 formulas. Generated atomic negative charges use its short hyphen. Relative run positions and type sizes agree within 0.002pt. Whole-label origins still differ horizontally by up to 0.90pt in this control. Imported Helvetica and Arial superscript labels use measured glyph bounds for picking and SVG cropping, while CDX and CDXML retain their recorded boxes. A standalone edit from hydronium to hydroxide retained `[OH-]` after ChemDraw reopened and saved both exports.
+
 Native testing exposed an isotope-wrap failure when a label crossed the physical page edge. The same source, translated inside the page, exported its isotope on one line. New/selected CDX/CDXML file exports now place all artwork inside a 36pt margin. This was verified with the actual browser export in ChemDraw. Imported source layouts remain unchanged. Remaining native anchor, line-height, glyph-position and bond-join differences still require calibration.
 
 ## Native vector benchmark

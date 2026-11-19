@@ -87,11 +87,11 @@
   (is (= "H2NHN" (apply str (map :text (drawing/reverse-formula-runs (drawing/formula-runs "NHNH2")))))))
 
 (deftest visible-hydrogens-respect-charge-and-carbon-adornments
-  (doseq [[node expected] [[{:elem :Cl :charge -1} "Cl−"]
-                          [{:elem :O :charge -1} "OH−"]
+  (doseq [[node expected] [[{:elem :Cl :charge -1} "Cl-"]
+                          [{:elem :O :charge -1} "OH-"]
                           [{:elem :N :charge 1} "NH4+"]
-                          [{:elem :N :charge -1} "NH2−"]
-                          [{:elem :B :charge -1} "BH4−"]
+                          [{:elem :N :charge -1} "NH2-"]
+                          [{:elem :B :charge -1} "BH4-"]
                           [{:elem :C} "CH4"]
                           [{:elem :C :isotope 13} "13CH4"]
                           [{:elem :C :radical 2} "CH3•"]]]
