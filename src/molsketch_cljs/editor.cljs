@@ -547,6 +547,7 @@
         :arrow (let [id (m/next-id base)
                      end (if (:shift modifiers) (v/translate start delta) point)
                      curved? (= :curve (:tool state))
+                     bezier? (and curved? (or (:alt modifiers) (= :bezier (:curve-shape state))))
                      type (:arrow-style state :normal)
                      object (merge {:kind :arrow :from start :to end :arrow-type type}
                                    (case type
@@ -554,10 +555,13 @@
                                      :fishhook {:head :half-left}
                                      :wavy {:head :none :line-type :wavy}
                                      :no-go {:head :full :no-go :cross} {}))
-                     bend (v/translate (curves/interpolate start end 0.5)
-                                       (v/scale (arrows/normal delta) 0.2))
-                     object (cond-> object curved?
-                              (assoc :arc (arrows/arc-through start bend end)))]
+                     midpoint (curves/interpolate start end 0.5)
+                     offset (arrows/normal delta)
+                     object (cond
+                              bezier? (arrows/editable-bezier (assoc object :control (v/translate midpoint (v/scale offset 0.4)))
+                                                               (#{:normal :fishhook :both} type))
+                              curved? (assoc object :arc (arrows/arc-through start (v/translate midpoint (v/scale offset 0.2)) end))
+                              :else object)]
                  (assoc-in state [:gesture :preview] (assoc-in base [:objects id] object)))
         :pan (let [delta (if-let [start (get-in gesture [:modifiers :client])]
                            (v/scale (v/displacement start (:client modifiers)) (/ 1 (:zoom view))) delta)]

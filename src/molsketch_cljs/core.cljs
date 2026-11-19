@@ -362,7 +362,8 @@
             (= lower "j") (do (swap! app-state assoc :tool :chain :message "Drag to grow a chain · Shift flips · Alt frees the angle") true)
             (= lower "a") (do (swap! app-state assoc :tool :arrow :arrow-style (cond (.-shiftKey event) :equilibrium
                                                                                   (.-altKey event) :wavy :else :normal)) true)
-            (= lower "q") (do (swap! app-state assoc :tool :curve :arrow-style (if (.-shiftKey event) :fishhook :normal)) true)
+            (= lower "q") (do (swap! app-state assoc :tool :curve :arrow-style (if (.-shiftKey event) :fishhook :normal)
+                                     :message "Drag a curved arrow · Alt for Bézier") true)
             (and (= lower "t") (.-shiftKey event))
             (do (template-panel/open! app-state) true)
             (= lower "t") (do (swap! app-state assoc :tool :text) true)
@@ -860,6 +861,11 @@
                               (when operation (swap! app-state editor/arrange-selection operation argument)))}
        [:option {:value ""} "Arrange…"]
        (for [[key text] arrangement-options] ^{:key key} [:option {:value key} text])]
+      (when (= :curve (:tool state))
+        [:select {:aria-label "Curve shape" :value (name (:curve-shape state :circular))
+                  :on-change #(swap! app-state assoc :curve-shape (keyword (.-value (.-target %))))}
+         [:option {:value "circular"} "Circular"]
+         [:option {:value "bezier"} "Bézier"]])
       (when (#{:arrow :curve} (:tool state))
         [:select {:aria-label "Arrow style" :value (name (:arrow-style state :normal))
                   :on-change #(swap! app-state assoc :arrow-style (keyword (.-value (.-target %))))}

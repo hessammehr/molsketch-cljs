@@ -22,6 +22,10 @@
     control [[from (curves/interpolate from control (/ 2 3)) (curves/interpolate to control (/ 2 3)) to]]
     :else [(curves/line from to)]))
 
+(defn editable-bezier [{:keys [from to] :as object} chemdraw-heads?]
+  (cond-> (assoc (dissoc object :control :control2) :beziers (path object))
+    chemdraw-heads? (assoc :outer-controls {:from from :to to})))
+
 (defn arc-through [from bend to]
   (let [[ax ay] from [bx by] bend [cx cy] to
         determinant (* 2 (+ (* ax (- by cy)) (* bx (- cy ay)) (* cx (- ay by))))]

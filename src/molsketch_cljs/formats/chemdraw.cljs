@@ -831,8 +831,8 @@
                          (not= :solid (:head-type object :solid))
                          (some #{:half-right} shapes))))) objects)
       (conj "ChemDraw uses a different endpoint or head profile for some Bézier arrows. Use SVG for exact artwork.")
-      (some #(and (= :equilibrium (:arrow-type %)) (:arc %)) objects)
-      (conj "The curved equilibrium arrow retains its centre arc, spacing and ratio in CDX/CDXML. Use SVG for the verified shaft artwork."))))
+      (some #(and (= :equilibrium (:arrow-type %)) (or (:arc %) (:control %) (seq (:beziers %)))) objects)
+      (conj "The curved equilibrium arrow retains its centreline, spacing and ratio in CDX/CDXML. Use SVG for the verified shaft artwork."))))
 
 (defn radical-warnings [document]
   (when (some #(= 3 (:radical %)) (abbreviations/chemical-nodes document))

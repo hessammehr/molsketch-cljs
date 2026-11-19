@@ -211,7 +211,7 @@
    "condense" [:id :items :label :atom] "expand" [:items]
    "caption" [:id :pos :text :runs :style :text-anchor] "set-caption" [:id :text :runs :style :text-anchor]
    "plus" [:id :pos :style]
-   "arrow" [:id :from :to :control :control2 :bend :arrow-type :style :equilibrium-ratio :shaft-spacing]
+   "arrow" [:id :from :to :control :control2 :bend :arrow-type :style :equilibrium-ratio :shaft-spacing :head-profile]
    "set-arrow" [:id :properties]
    "set-equilibrium" [:id :equilibrium-ratio :shaft-spacing]
    "translate" [:items :delta] "rotate" [:items :center :angle] "scale" [:items :center :factor]
@@ -317,6 +317,11 @@
                                    [:control :control2])
                     _ (require! (> (v/distance (:from object) (:to object)) 1e-6) "Arrow endpoints must be distinct")
                     type (choice (:arrow-type command "normal") #{:normal :both :equilibrium :fishhook :wavy :no-go} "arrow type")
+                    profile (when (contains? command :head-profile)
+                              (choice (:head-profile command) #{:chemdraw} "arrowhead profile"))
+                    _ (when profile
+                        (require! (and control (#{:normal :both :fishhook} type))
+                                  "The ChemDraw profile needs Bézier controls and a normal, resonance or fishhook arrow"))
                     arc (when (some? bend)
                           (let [arc (arrows/arc-through (:from object) (point bend) (:to object))]
                             (require! (and arc (every? js/Number.isFinite (flatten (vals arc))))
@@ -328,6 +333,7 @@
                                     :no-go {:head :full :no-go :cross} {}))
                     object (cond-> object
                              arc (assoc :arc arc)
+                             profile (arrows/editable-bezier true)
                              (:style command) (assoc :style (style (:style command))))
                     settings (select-keys command [:equilibrium-ratio :shaft-spacing])
                     object (if (seq settings)

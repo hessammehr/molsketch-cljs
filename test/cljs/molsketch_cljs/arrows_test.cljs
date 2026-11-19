@@ -1,6 +1,7 @@
 (ns molsketch-cljs.arrows-test
   (:require [cljs.test :refer-macros [deftest is]]
             [clojure.string :as str]
+            [molsketch-cljs.agent :as agent]
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.drawing :as drawing]
@@ -194,6 +195,39 @@
     (is (seq (chemdraw/export-warnings (assoc m/blank :objects {1 object}))))
     (is (empty? (chemdraw/export-warnings (assoc m/blank :objects {1 (assoc object :head :none)}))))))
 
+(deftest draw-and-edit-a-bezier-with-native-heads
+  (let [start [60 60] end [140 60]
+        held (-> (editor/create m/blank) (assoc :tool :curve) (editor/pointer-down start {}))
+        preview (editor/pointer-move held end {:alt true})
+        circular (editor/refresh-modifiers preview {})
+        created (editor/pointer-up preview end {:alt true})
+        document (editor/document created)
+        object (get-in document [:objects 1])
+        handle (get-in object [:beziers 0 2])
+        target (v/translate handle [4 -12])
+        selected (assoc created :tool :select :selection #{[:objects 1]})
+        moved (-> selected (editor/pointer-down handle {}) (editor/pointer-move target {}))
+        edited (editor/pointer-up moved target {})
+        edited-curve (get-in (editor/document edited) [:objects 1])]
+    (is (= m/blank (editor/document (editor/cancel preview))))
+    (is (:arc (get-in (editor/document circular) [:objects 1])))
+    (is (= object (get-in (editor/document (editor/refresh-modifiers circular {:alt true})) [:objects 1])))
+    (is (= object (get-in (editor/document (editor/pointer-up (assoc held :curve-shape :bezier) end {})) [:objects 1])))
+    (is (= {:from start :to end} (:outer-controls object)))
+    (is (= :arrow-handle (get-in moved [:gesture :mode])))
+    (is (= target (get-in edited-curve [:beziers 0 2])))
+    (is (= document (editor/document (editor/cancel moved)) (editor/document (editor/undo edited))))
+    (is (= m/blank (editor/document (editor/undo created))))
+    (is (empty? (chemdraw/arrow-warnings (editor/document edited))))
+    (doseq [readback [(cdxml/read (cdxml/write (editor/document edited)))
+                      (-> edited editor/document chemdraw/write cdx/write cdx/read chemdraw/read)]
+            :let [restored (get-in readback [:objects 1])]]
+      (is (= (:outer-controls edited-curve) (:outer-controls restored)))
+      (is (every? true? (map near-point? (first (:beziers edited-curve)) (first (:beziers restored)))))
+      (is (every? true? (map near-point?
+                            (map first (get-in (arrows/layout edited-curve m/default-style) [:heads 0 :contour]))
+                            (map first (get-in (arrows/layout restored (drawing/style readback restored)) [:heads 0 :contour]))))))))
+
 (deftest native-bezier-outer-handles-survive-edits-and-interchange
   (let [document (cdxml/read (fs/readFileSync "test/fixtures/native/bezier-handles.cdxml" "utf8"))
         selection #{[:objects 3]}
@@ -304,7 +338,16 @@
     (is (= (count expected-vertices) (count actual-vertices)))
     (is (< (apply max (map v/distance (mapcat identity expected-shaft) (mapcat identity actual-shaft))) 0.005))
     (is (< (apply max (map v/distance expected-vertices actual-vertices)) tolerance)
-        (str fixture " curve " id))))
+        (str fixture " curve " id))
+    (when (= fixture "arrow-styles")
+      (let [[from control control2 to] (first (:beziers arrow))
+            type (if (= :half-left (:head arrow)) "fishhook" "normal")
+            command {:op "arrow" :from from :to to :control control :control2 control2
+                     :arrow-type type :head-profile "chemdraw"}
+            {created :document} (agent/execute {:document (assoc m/blank :style (:style document))} command)
+            fresh (get-in created [:objects 1])]
+        (is (= layout (arrows/layout fresh (drawing/style created fresh))))
+        (is (empty? (chemdraw/arrow-warnings created)))))))
 
 (defn verify-native-waves [document filename waves]
   (let [native (native-cubic-paths filename)]
