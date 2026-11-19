@@ -423,6 +423,22 @@
     (is (= {:pos blank :elem :N} (get-in (e/document added) [:nodes (m/next-id ethanol)])))
     (is (= (e/document replaced) (e/document (e/undo added))))))
 
+(deftest text-edits-the-pointed-atom-or-opens-a-caption
+  (let [initial (assoc (e/create ethanol) :tool :text :selection (m/all-items ethanol))
+        atom (get-in ethanol [:nodes 1 :pos])
+        opened (e/pointer-down initial atom {})
+        edited (-> opened (e/change-atom-field :label "15N") e/apply-atom-edit)
+        caption (e/pointer-down edited [60 55] {})
+        overlaid (e/pointer-down initial atom {:alt true})]
+    (is (= 1 (get-in opened [:atom-edit :id])))
+    (is (= :text (:tool edited)))
+    (is (= [:N 15] ((juxt :elem :isotope) (get-in (e/document edited) [:nodes 1]))))
+    (is (= #{[:nodes 1]} (:selection edited)))
+    (is (= (:bonds ethanol) (:bonds (e/document edited))))
+    (is (= ethanol (e/document (e/undo edited))))
+    (is (= [60 55] (get-in caption [:text-edit :caption :pos])))
+    (is (= atom (get-in overlaid [:text-edit :caption :pos])))))
+
 (deftest straight-and-curved-arrows-constrain-the-actual-endpoint
   (doseq [tool [:arrow :curve]]
     (let [base (assoc m/blank :nodes {1 {:pos [5 5]}})

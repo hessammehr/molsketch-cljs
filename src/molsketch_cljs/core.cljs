@@ -1107,10 +1107,28 @@
    (and (= :bond (:tool state)) (= properties (:bond-properties state {:order 1 :display :solid})))
    #(assoc % :tool :bond :bond-properties properties :message nil) options? description])
 
-(defn element-tool [session state element label]
-  [toolbar-button session (name element) nil
-   (and (= :element (:tool state)) (= element (:element-tool state)))
-   #(assoc % :tool :element :element-tool element :message nil) false label])
+(defn arm-element [state element]
+  (assoc state :tool :element :element-tool element :message nil))
+
+(defn element-active? [state element]
+  (and (= :element (:tool state)) (= element (:element-tool state))))
+
+(defn element-tool [session state element label & [options?]]
+  [toolbar-button session (name element) nil (element-active? state element)
+   #(arm-element % element) options? label])
+
+(defn element-picker [{:keys [app-state] :as session} state]
+  [:div.toolbox-split
+   [element-tool session state :O "Oxygen (O)" true]
+   [toolbox-menu nil "tool-variants"
+    [:div.toolbox-popover.element-picker {:role "group" :aria-label "Element brushes"}
+     (for [[element title] item-menu/elements
+           :let [symbol (name element)
+                 label (str title " (" symbol ")")]]
+       ^{:key element}
+       [menu-action session symbol #(swap! app-state arm-element element)
+        {:aria-label label :title label :pressed (element-active? state element)}])]
+    {:aria-label "More elements" :title "More elements"}]])
 
 (defn ring-tool [session state label shortcut size alternating? & [options?]]
   [toolbar-button session label shortcut
@@ -1198,7 +1216,8 @@
     [["Bond, double, triple" "B / 2 / 3"] ["Wedge / hashed wedge" "W / H"] ["Chain" "J"]
      ["Rings of 4–8 atoms" "4–8"] ["Alternating ring" "Shift + 6"] ["Template library" "Shift + T"]
      ["Build a bridge between atoms" "Shift + B"]
-     ["Arrow / equilibrium arrow" "A / Shift + A"] ["Curve / fishhook" "Q / Shift + Q"] ["Text" "T"]
+     ["Arrow / equilibrium arrow" "A / Shift + A"] ["Curve / fishhook" "Q / Shift + Q"]
+     ["Atom label or caption" "T"] ["Place a caption at an atom with Text" "Alt + click"]
      ["Insert SMILES or MOL" "⌘/Ctrl + K"]]]
    ["Edit and navigate"
     [["Select / lasso" "V / U"] ["Edit item under pointer" "Enter"] ["Change atom element" "C N O S P"]
@@ -1231,7 +1250,7 @@
     [tool-button session :chain "Chain" "J"]]
    [:div.toolbox-group {:role "group" :aria-label "Atoms"}
     [element-tool session state :N "Nitrogen (N)"]
-    [element-tool session state :O "Oxygen (O)"]]
+    [element-picker session state]]
    [:div.toolbox-group {:role "group" :aria-label "Rings"}
     [drawing-tool session state :ring "Ring" "6"]
     [ring-tool session state "5-ring" "5" 5 false]
@@ -1322,7 +1341,7 @@
               (get-in state [:bridge :start]) "Click the second atom to review the bridge"
               :else "Click two atoms, or drag between them")
     :arrow "Drag an arrow from tail to head"
-    :text "Click to place or edit text"
+    :text "Click an atom to edit its label · Click blank space for a caption"
     :chain "Drag to draw a chain"
     :curve (if (seq (:selection state))
              "Drag the teal handle to reshape the arrow"
@@ -1334,14 +1353,10 @@
     (.preventDefault event)
     (let [canvas (.-currentTarget event)
           point (point session event)
-          modifiers (modifiers session event)
-          state @app-state]
+          modifiers (modifiers session event)]
       (.focus canvas)
       (.setPointerCapture canvas (.-pointerId event))
-      (if (and (not (:pan modifiers)) (= :text (:tool state)) (nil? (:reaction-edit state)))
-        (swap! app-state editor/begin-caption point
-               (editor/caption-id (editor/document state) (editor/target state point)))
-        (swap! app-state editor/pointer-down point modifiers)))))
+      (swap! app-state editor/pointer-down point modifiers))))
 
 (defn canvas-context-menu! [{:keys [app-state] :as session} event]
   (.preventDefault event)

@@ -295,6 +295,77 @@ test("link aromatic rings or share a spiro atom from the same tool", async t => 
   await countBonds(24);
 });
 
+test("draw a Boc-protected chiral bromopyrrolidine with a labelled nitrogen", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  await page.setViewportSize({ width: 1204, height: 850 });
+  assert.ok((await tools.boundingBox()).height <= 46);
+  await tool("5-ring");
+  await click(360, 240);
+  await countBonds(5);
+  await tool("Nitrogen (N)");
+  await click(329.4, 240);
+  await tool("Bond");
+  await click(329.4, 240);
+  await countBonds(6);
+
+  await tool("Text");
+  const atom = page.getByRole("dialog", { name: "Edit atom" });
+  const label = atom.getByRole("textbox", { name: "Atom or label" });
+  await click(293.4, 240);
+  await label.fill("Boc");
+  await canvas.getByText("Boc", { exact: true }).waitFor();
+  await atom.getByRole("button", { name: "Apply", exact: true }).click();
+  await atom.waitFor({ state: "detached" });
+  await click(329.4, 240);
+  await label.fill("15N");
+  await atom.getByRole("button", { name: "Apply", exact: true }).click();
+  await atom.waitFor({ state: "detached" });
+  await canvas.locator("text").filter({ hasText: "15N" }).waitFor();
+
+  await tool("Wedge bond");
+  await drag([384.8, 222], [416, 204]);
+  await countBonds(7);
+  await tools.getByLabel("More elements", { exact: true }).click();
+  await tools.getByRole("button", { name: "Bromine (Br)" }).click();
+  await click(416, 204);
+  await canvas.getByText("Br", { exact: true }).waitFor();
+  await tool("Text");
+  const caption = page.getByRole("dialog", { name: "Place caption" });
+  await click(335, 315);
+  await caption.getByRole("textbox", { name: "Caption" }).fill("Protected pyrrolidine");
+  await caption.getByLabel("Caption alignment").selectOption("middle");
+  await caption.getByRole("button", { name: "Place", exact: true }).click();
+  await canvas.getByText("Protected pyrrolidine", { exact: true }).waitFor();
+  await tool("Select");
+  await click(700, 315);
+  await canvas.locator("circle").waitFor({ state: "detached" });
+  await screenshot(page, "protected-pyrrolidine.png");
+
+  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("Export format").selectOption("smiles");
+  const [download] = await Promise.all([
+    page.waitForEvent("download", { timeout: 10000 }),
+    tools.getByRole("button", { name: "Save SMILES" }).click(),
+  ]);
+  const smiles = (await readFile(await download.path(), "utf8")).trim();
+  assert.equal(smiles, "CC(C)(C)OC(=O)[15N]1CC[C@H](Br)C1");
+  const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+  if (folder) {
+    await download.saveAs(resolve(folder, "protected-pyrrolidine.smi"));
+    await tools.getByText("File", { exact: true }).click();
+    const [native] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: "Save editable drawing" }).click(),
+    ]);
+    await native.saveAs(resolve(folder, "protected-pyrrolidine.molsketch"));
+  }
+  await page.reload();
+  await countBonds(7);
+  await canvas.getByText("Boc", { exact: true }).waitFor();
+  await canvas.getByText("Br", { exact: true }).waitFor();
+  await canvas.locator("text").filter({ hasText: "15N" }).waitFor();
+});
+
 test("draw, link and reopen a two-step route with a fused ring and a mechanism arrow", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Benzene");

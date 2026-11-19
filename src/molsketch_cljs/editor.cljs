@@ -499,7 +499,7 @@
                  {:keys [key] p :point} (arrows/handles object)
                  :when (< (v/distance p point) (/ 7 (get-in state [:view :zoom])))] [id key p]))))
 
-(declare pointer-move set-element)
+(declare pointer-move set-element begin-text-at)
 
 (defn movable-join-anchor [document selection [kind id :as target]]
   (when (and (= :nodes kind)
@@ -595,6 +595,7 @@
     (:reaction-edit state) (update state :reaction-edit reaction-edit/change reaction-edit/pick (target state point))
     (= :ring-fill (:tool state)) (paint-ring-at state point)
     (= :element (:tool state)) (place-element (assoc state :message nil) point)
+    (= :text (:tool state)) (begin-text-at state point modifiers)
     :else (begin-gesture state point modifiers)))
 
 (defn movement [start end modifiers]
@@ -1237,6 +1238,12 @@
       (assoc (cancel state) :atom-edit {:base base :id id :position position :fields fields :initial fields
                                       :preview preview :result-id result-id}))))
 
+(defn begin-text-at [state point modifiers]
+  (let [[kind :as item] (target state point)]
+    (if (and (= kind :nodes) (not (:alt modifiers)))
+      (begin-atom-edit (assoc state :hover item) point)
+      (begin-caption state point (caption-id (document state) item)))))
+
 (def atom-field-properties
   {:label [:elem :label :charge :isotope :hydrogen-count :radical]
    :charge [:charge] :isotope [:isotope] :radical [:radical] :hydrogens [:hydrogen-count]
@@ -1264,7 +1271,8 @@
   (let [{:keys [base preview error result-id id]} (:atom-edit state)]
     (if error state
       (-> state (dissoc :atom-edit) (commit (or preview base))
-          (assoc :selection (if-let [id (or result-id id)] #{[:nodes id]} #{}) :hover nil :tool :select
+          (assoc :selection (if-let [id (or result-id id)] #{[:nodes id]} #{}) :hover nil
+                 :tool (if (= :text (:tool state)) :text :select)
                  :message (if id "Atom updated" "Atom placed"))))))
 
 (defn set-bond [state properties]
