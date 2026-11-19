@@ -433,6 +433,42 @@ test("a zigzag double bond centres by default and joins both continuations", asy
   }
 });
 
+test("a terminal double bond continues the zigzag through its only junction", async t => {
+  const { page, canvas, tool, drag, countBonds } = await drawing(t);
+  await tool("Chain");
+  await drag([300, 265], [410, 265]);
+  await countBonds(4);
+  const singles = await lineGeometry(canvas);
+  const [x1, y1] = await lineEnd(canvas, 3, 1);
+  const [x2, y2] = await lineEnd(canvas, 3, 2);
+  const target = [(x1 + x2) / 2, (y1 + y2) / 2];
+  const terminal = canvas.locator("[data-bond]").nth(3);
+  const secondary = terminal.locator("line").nth(1);
+  await tool("Double bond");
+  await page.mouse.click(...target);
+  await secondary.waitFor();
+  const doubled = await lineGeometry(canvas);
+  assert.deepEqual(doubled.slice(0, 4), singles);
+  const axial = doubled[3];
+  const inset = doubled[4];
+  assert.deepEqual(axial.slice(0, 2), singles[2].slice(2));
+  assert.ok(bondLength(inset) < bondLength(axial));
+  const side = ([x, y]) => (axial[2] - axial[0]) * (y - axial[1]) - (axial[3] - axial[1]) * (x - axial[0]);
+  assert.ok(side(inset) * side(singles[2]) > 0);
+
+  await tool("Select");
+  await canvas.press("Control+z");
+  await secondary.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), singles);
+  await page.mouse.move(...target);
+  await canvas.locator("[data-bond-highlight]").waitFor();
+  await canvas.press("2");
+  await secondary.waitFor();
+  assert.deepEqual(await lineGeometry(canvas), doubled);
+  await canvas.press("Escape");
+  await screenshot(page, "standalone-terminal-alkene.png");
+});
+
 test("lasso a mechanism arrow closely, add a molecule with Shift and move them together", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Ring");

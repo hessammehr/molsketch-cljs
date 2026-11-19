@@ -248,8 +248,8 @@
     (cond
       ;; At a single unlabelled junction, keep the main stroke connected
       ;; and inset the other stroke on the inside of the angle.
-      (and end-label? (not start-label?) (= 1 (count start-branches))) (first begin)
-      (and start-label? (not end-label?) (= 1 (count end-branches))) (first end)
+      (and (not start-label?) (= 1 (count start-branches)) (or end-label? (empty? end-branches))) (first begin)
+      (and (not end-label?) (= 1 (count end-branches)) (or start-label? (empty? start-branches))) (first end)
       ;; A zigzag has one continuation on each side. Centre the double so
       ;; each continuation meets a stroke instead of leaving one floating.
       (and (not start-label?) (not end-label?) (= 1 (count start-branches) (count end-branches))

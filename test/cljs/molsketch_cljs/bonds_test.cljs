@@ -345,6 +345,21 @@
       (doseq [[expected actual] (map vector (rendered-lines doc id) (rendered-lines reopened id))]
         (is (< (endpoint-error expected actual) 0.001))))))
 
+(deftest terminal-alkene-matches-the-native-chain-junction
+  (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/terminal-alkene.cdxml" "utf8"))
+        native (native-bond-strokes "test/fixtures/native/terminal-alkene.svg")
+        id 18
+        reversed (update-in document [:bonds id :ends] #(vec (reverse %)))
+        [axial inset] (rendered-lines document id)
+        joined (-> (m/edit-bond document id {:order 1}) (construction/change-bond id {:order 2}))]
+    (is (= axial (mapv #(get-in document [:nodes % :pos]) [15 17])))
+    (is (= (first axial) (second (first (rendered-lines document 16)))))
+    (is (some? (drawing/outside-bond-join document 15)))
+    (is (= [axial inset] (rendered-lines joined id)))
+    (doseq [[line reverse-line] (map vector [axial inset] (rendered-lines reversed id))]
+      (is (< (endpoint-error line reverse-line) 1e-8))
+      (is (< (endpoint-error line (:ends (closest-stroke native line))) 0.01)))))
+
 (deftest private-reference-centred-carbonyls
   (when-let [source (.-MOLSKETCH_REFERENCE_CDXML js/process.env)]
     (when-let [svg (.-MOLSKETCH_REFERENCE_SVG js/process.env)]

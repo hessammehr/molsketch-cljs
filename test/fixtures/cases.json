@@ -83,6 +83,7 @@
   {"id":"lactic-acid-absolute","smiles":"C[C@H](O)C(=O)O","covers":["absolute stereo","stereo export","diagonal labels"]},
   {"id":"lactic-acid-opposite","smiles":"C[C@@H](O)C(=O)O","covers":["opposite stereoisomer"]},
   {"id":"alkyl-chain-double","cdxml":"transfer/alkyl-chain-double.cdxml","native":"native/alkyl-chain-double.svg","identity":"C/C=C/CC","covers":["centred strokes at a zigzag double bond","connection to the adjacent single bond at each end","independent ChemDraw default placement for comparison"]},
+  {"id":"terminal-alkene","cdxml":"transfer/terminal-alkene.cdxml","native":"native/terminal-alkene.svg","identity":"C=CCCC.CCCCC","covers":["terminal C=C on a zigzag chain","continuous axial stroke and inset secondary stroke","independent ChemDraw scale and geometry"]},
   {"id":"alkene-trans","smiles":"F/C=C/F","covers":["E geometry","centred double bond"]},
   {"id":"alkene-cis","smiles":"F/C=C\\F","covers":["Z geometry"]},
   {"id":"acetylene","smiles":"ClC#CBr","covers":["triple bond","two-letter elements"]},
