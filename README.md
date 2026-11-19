@@ -79,6 +79,7 @@ Use **Tools → Ring fill**, pick a pastel, and click a ring interior. Fused rin
 - **⌘/Ctrl-Shift-K** or **Commands…**: inspect the current drawing and selection, preview a JSON command plan, and apply it as one undoable edit. Plans reject intervening drawing/selection changes.
 - Wheel: zoom around the pointer. **Space-drag** or middle-button drag: pan.
 - **⌘/Ctrl-Z** undoes an edit and **⌘/Ctrl-Shift-Z** redoes it. **Escape** cancels a gesture. **Delete** removes the selection, or the item at the pointer when nothing is selected.
+- **⌘/Ctrl-X** or **Edit → Cut selection** copies the selection as editable SVG and then removes it. **⌘/Ctrl-V** pastes it at the pointer. Undo restores a cut in one step.
 
 A completed drawing gesture is one undo step. Edits autosave in browser storage; **File → Save editable drawing** creates a portable .molsketch file. Opening a drawing is undoable.
 

@@ -63,6 +63,11 @@
        (not-any? state [:gesture :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :reaction-edit :reaction-extension :template-panel
                         :condense-edit :text-edit :repeat-edit :transform-edit :structure-input :import-request])))
 
+(defn editing? [state]
+  (some state [:gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit
+               :text-edit :repeat-edit :transform-edit :reaction-extension :reaction-edit
+               :template-panel :template-preview :bridge :condense-edit :structure-input :import-request]))
+
 (defn preview-repeat [state settings]
   (let [{:keys [base selection] :as draft} (merge (dissoc (:repeat-edit state) :preview :error) settings)]
     (try
@@ -871,6 +876,25 @@
        (-> state (commit (m/delete-selection doc (m/expand-selection doc items)))
            (assoc :selection #{} :hover nil)))
      state)))
+
+(defn cut-ready? [state]
+  (and (seq (:selection state)) (not-any? state [:cut-request :agent-edit]) (not (editing? state))))
+
+(defn begin-cut [state]
+  (if (cut-ready? state)
+    (assoc state :cut-request (select-keys state [:history :selection]) :message "Cutting selection…")
+    state))
+
+(defn finish-cut [state request copied? message]
+  (if (identical? request (:cut-request state))
+    (let [state (dissoc state :cut-request)]
+      (cond
+        (not copied?) (assoc state :message message)
+        (and (cut-ready? state) (identical? (:history request) (:history state))
+             (identical? (:selection request) (:selection state)))
+        (assoc (delete-items state (:selection request)) :message message)
+        :else (assoc state :message "Selection copied. The drawing or selection changed before the cut.")))
+    state))
 
 (defn caption-id [document [kind id]]
   (when (and (= kind :objects) (= :text (get-in document [:objects id :kind]))) id))

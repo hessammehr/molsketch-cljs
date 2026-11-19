@@ -32,6 +32,7 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 
 - [x] Bond creation, angle snapping, atom joining, moving, rectangular selection, and connected-component selection.
 - [x] Select a molecule from an atom or bond with the context menu, Shift-V or a modified double-click. Keep a selection together when dragging from an internal bond. Verify rigid movement of an ecdysteroid in Labo, deletion of the selection with the pointer over a neighbour, and Undo of both edits.
+- [x] Cut explicitly selected artwork to the editable SVG clipboard. Verify one-step Undo, a grouped mapped reaction pasted at a new position in Labo, and preservation of the source when the clipboard fails or the drawing changes during the write.
 - [x] Preview joining a whole selected molecule at a shared atom. Keep the target position and the moving fragment’s internal geometry. Verify cancellation, valence and isotope checks, and one-step undo. Recombine plain sibling CDX/CDXML connection tables after joining and preserve annotated tables with a warning.
 - [x] Regular rings, alternating bonds, and bond fusion.
 - [x] Element changes, multiple bonds, wedge/hash rendering, inferred hydrogens, charges/isotopes in the model.

@@ -116,6 +116,26 @@
     (is (nil? (get-in (e/document hover-only) [:bonds 8])))
     (is (= held (e/delete-items held)))))
 
+(deftest cut-applies-only-after-a-successful-current-clipboard-write
+  (let [base (e/create ethanol)
+        selected (assoc base :selection (m/all-items ethanol))
+        pending (e/begin-cut selected)
+        request (:cut-request pending)
+        cut (e/finish-cut pending request true "Selection cut")
+        denied (e/finish-cut pending request false "Clipboard denied")
+        moved (e/commit pending (m/transform-selection ethanol (:selection pending) #(v/translate % [10 0])))
+        guarded (e/finish-cut moved request true "Selection cut")
+        deselected (e/finish-cut (assoc pending :selection #{}) request true "Selection cut")]
+    (is (= base (e/begin-cut base)))
+    (is (= pending (e/begin-cut pending)))
+    (is (= ethanol (e/document pending) (e/document denied) (e/document deselected)))
+    (is (= ethanol (e/document (e/undo cut))))
+    (is (empty? (m/all-items (e/document cut))))
+    (is (= (e/document moved) (e/document guarded)))
+    (is (every? #(nil? (:cut-request %)) [cut denied guarded deselected]))
+    (is (= "Clipboard denied" (:message denied)))
+    (is (= "Selection copied. The drawing or selection changed before the cut." (:message guarded) (:message deselected)))))
+
 (deftest keyboard-nudges-use-drawing-points-and-one-undo-step
   (let [unrelated {:kind :text :text "Reference" :pos [95 80]}
         drawing (-> ethanol

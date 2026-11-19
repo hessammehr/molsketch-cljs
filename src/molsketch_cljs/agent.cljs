@@ -533,9 +533,7 @@
       (.then #(update % :document m/retain-warnings))))
 
 (defn ready? [state]
-  (not-any? state [:gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit
-                   :text-edit :repeat-edit :transform-edit :reaction-extension :reaction-edit
-                   :template-panel :template-preview :bridge :condense-edit :structure-input :import-request]))
+  (not (editor/editing? state)))
 
 (defn apply-result [state base result]
   (require! (ready? state)

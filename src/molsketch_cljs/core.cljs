@@ -84,6 +84,24 @@
       (.then #(message! session %))
       (.catch #(message! session (str "Could not copy: " (.-message %))))))
 
+(defn cut! [{:keys [app-state] :as session}]
+  (let [state @app-state]
+    (cond
+      (:cut-request state) nil
+      (empty? (:selection state)) (message! session "Select artwork to cut")
+      (not (editor/cut-ready? state)) (message! session "Finish the current edit before cutting")
+      :else
+      (let [{:keys [cut-request]} (swap! app-state editor/begin-cut)
+            finish! #(swap! app-state editor/finish-cut cut-request %1 %2)
+            failed! #(finish! false (str "Could not cut selection. " (.-message %)))]
+        (try
+          (let [document (editor/document state)
+                selection (m/expand-selection document (:selection state))]
+            (-> (transfer/copy-svg (m/selected-document document selection))
+                (.then #(finish! true (str "Selection cut · " %)))
+                (.catch failed!)))
+          (catch :default error (failed! error)))))))
+
 (defn copy-smiles! [session]
   (-> (js/Promise.resolve (exported-smiles session))
       (.then transfer/copy-smiles) (.then #(message! session %))
@@ -368,6 +386,7 @@
             (and command (= lower "y")) (do (swap! app-state editor/redo) true)
             (and command (= lower "a")) (do (swap! app-state assoc :selection (m/all-items (current session))) true)
             (and command (= lower "c")) (do (if (.-shiftKey event) (copy-smiles! session) (copy! session)) true)
+            (and command (= lower "x")) (do (when-not (.-repeat event) (cut! session)) true)
             (and command (= lower "k") (.-shiftKey event)) (do (agent-panel/open! app-state) true)
             (and command (= lower "k")) (do (swap! app-state assoc :structure-input {:value "" :position (insert-position session)}) true)
             (and command (= lower "s")) (do (save! session :native) true)
@@ -997,6 +1016,7 @@
       [menu-action session "Redo" #(swap! app-state editor/redo) {:disabled (empty? (get-in state [:history :future])) :title "⌘/Ctrl-Shift-Z"}]
       [menu-action session (if selected? "Edit item…" "Place atom…") #(edit-item! session) {:dialog? true :title "Enter"}]
       [menu-action session "Select all" #(swap! app-state assoc :selection (m/all-items document)) {:title "⌘/Ctrl-A"}]
+      [menu-action session "Cut selection" #(cut! session) {:disabled (not (editor/cut-ready? state)) :title "⌘/Ctrl-X"}]
       [menu-action session "Delete selection" #(swap! app-state editor/delete-items (:selection state)) {:disabled (not selected?) :title "Delete"}]
       [:div.toolbox-rule]
       [:label.toolbox-choice [:span "Arrange selection"]
