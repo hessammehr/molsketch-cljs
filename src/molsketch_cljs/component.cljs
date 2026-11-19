@@ -1,0 +1,116 @@
+(ns molsketch-cljs.component
+  (:require ["react" :as react]
+            [reagent.core :as r]
+            [molsketch-cljs.core :as core]
+            [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.editor :as editor]
+            [molsketch-cljs.formats.native :as native]
+            [molsketch-cljs.model :as m]
+            [molsketch-cljs.template-panel :as template-panel]))
+
+(defn stored-document [storage-key]
+  (try
+    (some-> (when storage-key (.getItem js/localStorage storage-key)) native/read)
+    (catch :default _ nil)))
+
+(defn canvas-ref [svg-element app-state fit-initial?]
+  (let [observer (atom nil)
+        fit? (atom fit-initial?)]
+    (fn [element]
+      (some-> @observer .disconnect)
+      (reset! observer nil)
+      (reset! svg-element element)
+      (when-let [parent (some-> element .-parentElement)]
+        (let [measure! (fn []
+                         (let [width (.-clientWidth parent) height (.-clientHeight parent)]
+                           (when (and (pos? width) (pos? height))
+                             (let [size [width height]]
+                               (if @fit?
+                                 (do
+                                   (reset! fit? false)
+                                   (swap! app-state (fn [state]
+                                                      (assoc state :size size
+                                                             :view (editor/fitted-view (drawing/bounds (editor/document state)) size)))))
+                                 (swap! app-state assoc :size size))))))]
+          (measure!)
+          (when (exists? js/ResizeObserver)
+            (let [resize (js/ResizeObserver. measure!)]
+              (reset! observer resize)
+              (.observe resize parent))))))))
+
+(defn create-session [^js props id-prefix]
+  (let [standalone? (boolean (.-standalone props))
+        storage-key (.-storageKey props)
+        storage-prefix (when (seq storage-key) (str "molsketch.editor." storage-key))
+        document-storage-key (if standalone?
+                               "molsketch.document.v1"
+                               (some-> storage-prefix (str ".document.v1")))
+        template-storage-key (if standalone?
+                               "molsketch.templates.v1"
+                               (some-> storage-prefix (str ".templates.v1")))
+        [document error] (if-let [source (.-initialDocument props)]
+                           (try [(native/read source) nil]
+                                (catch :default _ [m/blank "Could not read the initial molsketch drawing."]))
+                           [(or (stored-document document-storage-key) m/blank) nil])
+        app-state (r/atom (cond-> (editor/create document) error (assoc :message error)))
+        svg-element (atom nil)]
+    {:app-state app-state
+     :standalone? standalone?
+     :id-prefix id-prefix
+     :document-storage-key document-storage-key
+     :template-storage-key template-storage-key
+     :library (r/atom (template-panel/restored-library template-storage-key))
+     :svg-element svg-element
+     :caption-element (atom nil)
+     :attach-canvas (canvas-ref svg-element app-state (and (not standalone?) (seq (m/all-items document))))}))
+
+(defn watch-drawing! [{:keys [app-state document-storage-key svg-element] :as session} on-change]
+  (when (or document-storage-key on-change)
+    (add-watch app-state :document-change
+               (fn [_ _ old new]
+                 (let [before (get-in old [:history :present])
+                       document (get-in new [:history :present])]
+                   (when (and @svg-element (not= before document))
+                     (let [source (native/write document)]
+                       (when document-storage-key
+                         (try (.setItem js/localStorage document-storage-key source)
+                              (catch :default _
+                                (core/message! session "Autosave unavailable. Save drawing to keep a copy."))))
+                       (when on-change (on-change source)))))))))
+
+(defn listen-for-window-blur! [{:keys [app-state standalone?] :as session}]
+  (let [blur (fn [_]
+               (if standalone?
+                 (swap! app-state #(-> % editor/cancel (assoc :space false)))
+                 (core/leave-editor! app-state)))
+        keyboard #(when (identical? (.-target %) (.-body js/document))
+                    (case (.-type %)
+                      "keydown" (core/key-down! session %)
+                      "keyup" (core/key-up! session %)
+                      "paste" (core/paste! session %)))]
+    (.addEventListener js/window "blur" blur)
+    ;; Preserve standalone shortcuts when browser focus returns to the page body.
+    (when standalone?
+      (doseq [event ["keydown" "keyup" "paste"]]
+        (.addEventListener js/window event keyboard)))
+    (fn []
+      (.removeEventListener js/window "blur" blur)
+      (when standalone?
+        (doseq [event ["keydown" "keyup" "paste"]]
+          (.removeEventListener js/window event keyboard))))))
+
+(defn editor-component [^js props]
+  (let [id-prefix (react/useId)
+        [session] (react/useState #(create-session props id-prefix))
+        on-change (.-onChange props)]
+    (react/useEffect
+     (fn []
+       (when (:standalone? session) (some-> @(:svg-element session) .focus))
+       (listen-for-window-blur! session))
+     #js [session])
+    (react/useEffect
+     (fn []
+       (watch-drawing! session on-change)
+       #(remove-watch (:app-state session) :document-change))
+     #js [session on-change])
+    (r/as-element [core/editor-view session (.-ariaLabel props)])))

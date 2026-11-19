@@ -39,14 +39,14 @@
                                              "Selection updated"))))))
     (catch :default error (swap! state assoc-in [:agent-edit :error] (.-message error)))))
 
-(defn panel [state]
+(defn panel [state focus!]
   (let [{:keys [snapshot input error busy result]} (:agent-edit @state)
         document (:document result)
         [l t r b] (when document (drawing/bounds document))]
     [:aside.command-panel {:role "dialog" :aria-label "Drawing commands"
-                           :on-key-down #(when (= "Escape" (.-key %)) (.stopPropagation %) (swap! state dissoc :agent-edit))}
+                           :on-key-down #(when (= "Escape" (.-key %)) (.stopPropagation %) (swap! state dissoc :agent-edit) (focus!))}
      [:div.command-heading [:strong "Drawing commands"]
-      [:button {:on-click #(swap! state dissoc :agent-edit) :aria-label "Close drawing commands"} "Close"]]
+      [:button {:on-click #(do (swap! state dissoc :agent-edit) (focus!)) :aria-label "Close drawing commands"} "Close"]]
      [:p "Read the current drawing, preview a command plan, then apply it as one undoable edit."]
      [:label [:span "Drawing snapshot"]
       [:textarea {:aria-label "Drawing snapshot" :value snapshot :read-only true :rows 5}]]

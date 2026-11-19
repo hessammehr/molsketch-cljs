@@ -22,6 +22,10 @@ npm run build
 
 The production build is a static site in resources/public. No server, installed helper, or native wrapper is required for editing or export.
 
+## React embedding
+
+Build the full editor as a local React package with `npm run build:react`. The [React integration guide](docs/react.md) covers installation, loading a drawing, and saving edits in a host application.
+
 ## Drawing
 
 - **B**: draw a bond by clicking or dragging. Endpoints snap to atoms and 30° angles; hold **Alt** for a free endpoint.

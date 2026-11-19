@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>molsketch React integration test</title>
+  <link rel="stylesheet" href="../../target/react/style.css">
+  <style>
+    body { margin: 16px; font: 14px system-ui, sans-serif; }
+    #editors { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    #editors section { height: 610px; border: 1px solid #999; }
+    #controls { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+  </style>
+  <script src="../../node_modules/react/umd/react.production.min.js"></script>
+  <script src="../../node_modules/react-dom/umd/react-dom.production.min.js"></script>
+  <script type="importmap">{"imports":{"react":"./react-umd.mjs"}}</script>
+</head>
+<body>
+  <h1>molsketch React integration test</h1>
+  <div id="host"></div>
+  <script type="module">
+    import {MolsketchEditor} from '../../target/react/index.js';
+    import React from 'react';
+
+    const h = React.createElement;
+    const blank = {count: 0, source: undefined};
+
+    function Host() {
+      const [mounted, setMounted] = React.useState(true);
+      const [loadSaved, setLoadSaved] = React.useState(false);
+      const [recordA, setRecordA] = React.useState(blank);
+      const [recordB, setRecordB] = React.useState(blank);
+      const [hostKeys, setHostKeys] = React.useState('');
+
+      function record(setRecord) {
+        return source => setRecord(previous => ({count: previous.count + 1, source}));
+      }
+
+      return h('div', {onKeyDown: event => setHostKeys(event.key)},
+        h('div', {id: 'controls'},
+          h('label', null, 'Host input ', h('input', {placeholder: 'Type or paste here'})),
+          h('button', {onClick: () => setMounted(!mounted)}, mounted ? 'Unmount B' : 'Mount B'),
+          h('button', {onClick: () => {setLoadSaved(true); setMounted(true);}}, 'Load saved B'),
+          h('button', {onClick: () => {setLoadSaved(false); setMounted(true);}}, 'Load blank B'),
+          h('output', {'aria-label': 'A changes'}, recordA.count),
+          h('output', {'aria-label': 'B changes'}, recordB.count),
+          h('output', {'aria-label': 'Last host key'}, hostKeys)),
+        h('div', {id: 'editors'},
+          h('section', {'aria-label': 'Editor A'}, h(MolsketchEditor, {
+            ariaLabel: 'Canvas A',
+            storageKey: 'react-integration-test-a',
+            onChange: record(setRecordA),
+          })),
+          h('section', {'aria-label': 'Editor B'}, mounted && h(MolsketchEditor, {
+            key: loadSaved ? 'saved' : 'blank',
+            ariaLabel: 'Canvas B',
+            initialDocument: loadSaved ? recordB.source : undefined,
+            onChange: record(setRecordB),
+          }))));
+    }
+
+    ReactDOM.createRoot(document.getElementById('host')).render(h(React.StrictMode, null, h(Host)));
+  </script>
+</body>
+</html>

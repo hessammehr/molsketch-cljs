@@ -9,7 +9,8 @@
     "agent": "shadow-cljs compile agent && node target/agent.js",
     "visual:render": "shadow-cljs compile visual && node target/visual-fixtures.js",
     "prebuild": "node scripts/prepare-assets.mjs",
-    "build": "shadow-cljs release app"
+    "build": "shadow-cljs release app",
+    "build:react": "shadow-cljs release react && node scripts/package-react.mjs"
   },
   "dependencies": {
     "@rdkit/rdkit": "2026.9.2",

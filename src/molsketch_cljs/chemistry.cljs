@@ -11,7 +11,13 @@
             [molsketch-cljs.formats.molfile :as molfile]
             [molsketch-cljs.formats.mol-sgroups :as sgroups]))
 
+(goog-define BROWSER_ONLY false)
+
 (defonce toolkit-promise (atom nil))
+(defonce browser-toolkit (atom nil))
+
+(defn configure-browser! [load-toolkit]
+  (reset! browser-toolkit load-toolkit))
 
 (defn ready!
   "Load the same RDKit build in the browser or Node. The browser needs no service."
@@ -19,11 +25,13 @@
   (or @toolkit-promise
       (let [promise
             (try
-              (if (exists? js/window)
-                (if (exists? js/initRDKitModule)
+              (if (or BROWSER_ONLY (exists? js/window))
+                (cond
+                  @browser-toolkit (@browser-toolkit)
+                  (exists? js/initRDKitModule)
                   (js/initRDKitModule #js {:locateFile (fn [filename]
                                                        (str (js/URL. (str "vendor/" filename) (.-baseURI js/document))))})
-                  (js/Promise.reject (js/Error. "The chemistry toolkit has not loaded. Refresh the page and try again.")))
+                  :else (js/Promise.reject (js/Error. "The chemistry toolkit has not loaded. Refresh the page and try again.")))
                 ((js/require "@rdkit/rdkit")))
               (catch :default error (js/Promise.reject error)))]
         (reset! toolkit-promise (.catch promise (fn [error] (reset! toolkit-promise nil) (throw error)))))))

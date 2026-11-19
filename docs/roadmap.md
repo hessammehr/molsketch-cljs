@@ -183,8 +183,8 @@ Recreate representative reference structures using the editor, including complex
 ## Ring interior colours
 
 - [ ] Fill individual bounded ring faces with colour beneath the existing bonds and labels. Support isolated, fused, and macrocyclic examples, follow the ring through geometry edits, and preserve editable vector artwork.
-- [ ] Review the pastel ring-colour specimen with the user before choosing the built-in swatches.
+- [x] The user approved the specimen swatches: Mist blue `#E1ECF3`, Soft sage `#E7EEE1`, Pale straw `#F5EDD6`, Shell pink `#F4E4E8`, Lilac grey `#EAE5F2`, and Warm clay `#F5E7DE`.
 
 ## React embedding
 
-- [ ] Provide a documented React component for embedding the full editor in a host app. Keep drawing state, focus, keyboard events, and persistence local to each instance. Verify independent instances and mounting and unmounting in a separate React app.
+- [x] Build the full editor as a documented local React 18 package with instance-scoped controls, state, and optional storage. A separate host verified two editors, keyboard focus, independent Undo and templates, editable SVG and SMILES, storage, and clean remounts with blank or saved drawings.
