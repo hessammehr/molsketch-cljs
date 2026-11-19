@@ -37,7 +37,7 @@
 (defn boxes-intersect? [[left top right bottom] [l t r b]]
   (and (<= left r) (<= l right) (<= top b) (<= t bottom)))
 
-(defn segment-intersects-box? [[ax ay] [bx by] [left top right bottom]]
+(defn segment-box-interval [[ax ay] [bx by] [left top right bottom]]
   (let [interval (fn [start end lower upper]
                    (if (= start end)
                      (when (<= lower start upper) [0 1])
@@ -46,7 +46,11 @@
                        [(min a b) (max a b)])))]
     (when-let [[x0 x1] (interval ax bx left right)]
       (when-let [[y0 y1] (interval ay by top bottom)]
-        (<= (max 0 x0 y0) (min 1 x1 y1))))))
+        (let [enter (max 0 x0 y0) exit (min 1 x1 y1)]
+          (when (<= enter exit) [enter exit]))))))
+
+(defn segment-intersects-box? [a b box]
+  (when (segment-box-interval a b box) true))
 
 ;; Clip line section by radius clip1 on one side
 ;; and clip2 on the other.

@@ -625,6 +625,13 @@
    (for [[x y :as point] (distinct (get-in state [:gesture :curve-contacts]))]
      ^{:key point}
      [:circle {:cx x :cy y :r (/ 5 zoom) :stroke-width (/ 1.5 zoom) :data-curve-contact true}])
+   (when-let [{:keys [boxes error]} (get-in state [:gesture :reaction-link])]
+     (for [[role [l t r b]] (map vector ["reactant" "product"] boxes)
+           :let [padding (/ 4 zoom)]]
+       ^{:key role}
+       [:rect {:x (- l padding) :y (- t padding) :width (+ (- r l) (* 2 padding))
+               :height (+ (- b t) (* 2 padding)) :rx padding :data-arrow-participant role
+               :stroke (when error "#A86B00") :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))}]))
    (when-let [id (get-in state [:gesture :connect-to])]
      (let [zoom (get-in state [:view :zoom])
            {:keys [runs] [[left top] [right bottom]] :box} (drawing/label-layout document id)
@@ -1457,7 +1464,15 @@
               (get-in state [:bridge :end]) "Review the bridge, then place it"
               (get-in state [:bridge :start]) "Click the second atom to review the bridge"
               :else "Click two atoms, or drag between them")
-    :arrow "Drag an arrow from tail to head"
+    :arrow (let [{:keys [reaction-source reaction-link]} (:gesture state)]
+             (cond
+               (:error reaction-link) (str (:error reaction-link) " · Alt draws freely")
+               reaction-link "Release to link this reaction step · Alt draws freely"
+               (and reaction-source (get-in state [:pointer-modifiers :alt])) "Drawing freely · Release Alt to link molecules"
+               reaction-source "Drag to another molecule to link a step · Alt draws freely"
+               (#{:normal :equilibrium} (:arrow-style state :normal))
+               "Drag between molecules to link them, or drag in blank space for a free arrow"
+               :else "Drag an arrow from tail to head"))
     :plus "Click between molecules to place the plus sign · Esc to cancel"
     :text "Click an atom to edit its label · Click blank space for a caption"
     :chain "Drag to draw a chain"

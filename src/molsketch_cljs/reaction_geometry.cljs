@@ -1,11 +1,36 @@
 (ns molsketch-cljs.reaction-geometry
-  "Keep linked conditions in place relative to the arrows being edited."
+  "Place reaction arrows and keep their linked conditions in place during edits."
   (:require [clojure.set :as set]
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.arrows :as arrows]
+            [molsketch-cljs.curves :as curves]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.util :as v]))
+
+(defn participant [document item]
+  (when-let [atom (first (m/selection-nodes document [item]))]
+    (m/component document atom)))
+
+(defn participant-boxes [document]
+  (into {} (map (fn [atoms] [atoms (drawing/bounds document atoms [])])) (m/components document)))
+
+(defn arrow-between [document boxes source product {:keys [from to] :as arrow}]
+  (let [unit (get-in document [:style :bond-length])
+        gap (* 0.5 unit)
+        padded (fn [[l t r b] margin] (v/segment-box [[l t] [r b]] margin))
+        source-box (boxes source) product-box (boxes product)
+        start (or (second (v/segment-box-interval from to (padded source-box gap))) 0)
+        end (or (first (v/segment-box-interval from to (padded product-box gap))) 1)
+        tail (curves/interpolate from to start) head (curves/interpolate from to end)
+        error (cond (< (* (- end start) (v/distance from to)) unit)
+                    "Leave more space between the molecules"
+                    (some (fn [[atoms box]]
+                            (and (not (#{source product} atoms))
+                                 (v/segment-intersects-box? tail head (padded box (/ gap 2))))) boxes)
+                    "Another molecule is between the arrow ends")]
+    {:boxes [source-box product-box] :source source :product product :error error
+     :arrow (when-not error (assoc arrow :from tail :to head))}))
 
 (defn- claims [step]
   (let [atoms (concat (mapcat identity (mapcat step m/reaction-molecule-roles))

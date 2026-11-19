@@ -11,15 +11,65 @@
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.reaction-edit :as edit]
             [molsketch-cljs.reaction-extension :as extension]
+            [molsketch-cljs.reaction-geometry :as geometry]
             [molsketch-cljs.reaction-layout :as layout]
+            [molsketch-cljs.reaction-smiles :as reaction-smiles]
             [molsketch-cljs.reaction-suggestions :as suggestions]
             [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.visual-fixtures :as fixtures]
+            [molsketch-cljs.util :as v]
             ["fs" :as fs]))
 
 (defn connected [document start edges]
   (update document :bonds into (map-indexed (fn [i [a b order]] [(+ start i) {:nodes #{a b} :order (or order 1)}]) edges)))
+
+(deftest directly-linked-arrow-clears-visible-labels-and-keeps-its-axis
+  (let [document (assoc m/blank :nodes {1 {:pos [20 30] :elem :N :charge 1 :isotope 15}
+                                       2 {:pos [120 75] :elem :Cl}})
+        source #{1} product #{2}
+        boxes (geometry/participant-boxes document)
+        arrow {:kind :arrow :from [20 30] :to [120 75] :arrow-type :equilibrium}
+        link (geometry/arrow-between document boxes source product arrow)
+        reverse (geometry/arrow-between document boxes product source
+                                        (assoc arrow :from (:to arrow) :to (:from arrow)))
+        head (:to (:arrow link)) tail (:from (:arrow link))
+        near? (fn [a b] (< (v/distance a b) 1e-8))]
+    (is (some? (:arrow link)))
+    (is (= :equilibrium (get-in link [:arrow :arrow-type])))
+    (is (> (first tail) (+ (nth (boxes source) 2) 7)))
+    (is (< (first head) (- (first (boxes product)) 7)))
+    (is (near? (v/normalize (v/displacement tail head) 1) (v/normalize [100 45] 1)))
+    (is (near? tail (get-in reverse [:arrow :to])))
+    (is (near? head (get-in reverse [:arrow :from])))
+    (let [packed (assoc-in document [:nodes 2 :pos] [48 30])
+          failed (geometry/arrow-between packed (geometry/participant-boxes packed) source product
+                                         (assoc arrow :to [48 30]))]
+      (is (= "Leave more space between the molecules" (:error failed)))
+      (is (nil? (:arrow failed))))))
+
+(deftest native-resaves-keep-the-directly-drawn-route
+  (async done
+    (let [filename "direct-reaction-route"
+          read-xml #(cdxml/read (fs/readFileSync (str "test/fixtures/" % "/" filename ".cdxml") "utf8"))
+          original (read-xml "transfer")
+          documents [(read-xml "native")
+                     (chemdraw/read (cdx/read (fs/readFileSync (str "test/fixtures/native/" filename ".cdx"))))]
+          positions #(sort (map :pos (vals (:nodes %))))
+          ends #(sort (mapcat (juxt :from :to) (filter (comp #{:arrow} :kind) (vals (:objects %)))))]
+      (doseq [document documents
+              :let [[steps] (vals (:schemes document))]]
+        (is (= 1 (count (:schemes document))))
+        (is (= 2 (count steps)))
+        (is (= (:products (first steps)) (:reactants (second steps))))
+        (is (= [18 18 4] [(count (:nodes document)) (count (:bonds document)) (count (ends document))]))
+        (is (every? #(< % 0.003) (map v/distance (positions original) (positions document))))
+        (is (every? #(< % 0.003) (map v/distance (ends original) (ends document)))))
+      (-> (js/Promise.all (into-array (map reaction-smiles/write (cons original documents))))
+          (.then (fn [identities]
+                   (is (= (repeat 3 "c1ccccc1>>c1ccccc1\nc1ccccc1>>c1ccccc1") (array-seq identities)))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
 
 (deftest suggests-oxidation-maps-without-replacing-manual-pairs
   (let [document (-> m/blank

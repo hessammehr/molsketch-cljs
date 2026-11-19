@@ -1901,6 +1901,110 @@ test("draw, link and reopen a two-step route with a fused ring and a mechanism a
   await products.waitFor();
 });
 
+test("drag directly between molecules to create one linked route", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  await tool("Benzene");
+  for (const x of [190, 495, 800]) await click(x, 255);
+  await countBonds(18);
+  const rings = await lineGeometry(canvas);
+  const arrows = canvas.locator('path[fill="none"][stroke-width]');
+  const participants = canvas.locator("[data-arrow-participant]");
+  const startDrag = async (from, to) => {
+    await page.mouse.move(...await point([from, 255]));
+    await page.mouse.down();
+    await page.mouse.move(...await point([to, 255]), { steps: 4 });
+  };
+  await tool("Arrow");
+  await startDrag(225, 765);
+  await page.getByText("Another molecule is between the arrow ends", { exact: false }).waitFor();
+  await page.mouse.up();
+  assert.equal(await arrows.count(), 0);
+
+  await startDrag(225, 460);
+  await page.getByText("Release to link this reaction step", { exact: false }).waitFor();
+  await participants.nth(1).waitFor();
+  const clipped = await arrows.getAttribute("d");
+  await page.keyboard.down("Alt");
+  await participants.first().waitFor({ state: "detached" });
+  assert.notEqual(await arrows.getAttribute("d"), clipped);
+  await page.keyboard.up("Alt");
+  await participants.nth(1).waitFor();
+  assert.equal(await arrows.getAttribute("d"), clipped);
+  await screenshot(page, "direct-reaction-preview.png");
+  await canvas.press("Escape");
+  await page.mouse.up();
+  assert.equal(await arrows.count(), 0);
+
+  for (const [from, to] of [[190, 495], [530, 765]]) {
+    await startDrag(from, to);
+    await participants.nth(1).waitFor();
+    await page.mouse.up();
+    await page.getByText("Reaction step linked", { exact: true }).waitFor();
+  }
+  const shafts = () => arrows.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+  const linked = await shafts();
+  assert.equal(linked.length, 2);
+  await canvas.press("Control+z");
+  await arrows.nth(1).waitFor({ state: "detached" });
+  assert.deepEqual(await shafts(), linked.slice(0, 1));
+  await canvas.press("Control+Shift+z");
+  await arrows.nth(1).waitFor({ state: "attached" });
+  assert.deepEqual(await shafts(), linked);
+  assert.deepEqual(await lineGeometry(canvas), rings);
+  await tool("Select");
+  await click(1080, 445);
+  await screenshot(page, "direct-reaction-route.png");
+
+  const files = [];
+  for (const format of ["cdxml", "cdx"]) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const name = `direct-reaction-route.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    files.push({ name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) });
+  }
+  const xml = new DOMParser().parseFromString(files[0].buffer.toString("utf8"), "application/xml");
+  const [scheme] = Array.from(xml.getElementsByTagName("scheme"));
+  const steps = Array.from(scheme.getElementsByTagName("step"));
+  assert.equal(steps.length, 2);
+  assert.equal(steps[0].getAttribute("ReactionStepProducts"), steps[1].getAttribute("ReactionStepReactants"));
+  const arrowById = new Map(Array.from(xml.getElementsByTagName("arrow"), arrow => [arrow.getAttribute("id"), arrow]));
+  const fragments = new Map(Array.from(xml.getElementsByTagName("fragment"), fragment => [fragment.getAttribute("id"), fragment]));
+  const xs = (step, role) => Array.from(fragments.get(step.getAttribute(role)).getElementsByTagName("n"),
+    atom => Number(atom.getAttribute("p").split(" ")[0]));
+  for (const step of steps) {
+    const arrow = arrowById.get(step.getAttribute("ReactionStepArrows"));
+    const tail = Number(arrow.getAttribute("Tail3D").split(" ")[0]);
+    const head = Number(arrow.getAttribute("Head3D").split(" ")[0]);
+    near(tail - Math.max(...xs(step, "ReactionStepReactants")), 7.19921875, 0.001);
+    near(Math.min(...xs(step, "ReactionStepProducts")) - head, 7.19921875, 0.001);
+  }
+
+  for (const file of files) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await countBonds(18);
+    const midpoint = await arrows.first().evaluate(path => {
+      const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+      return [p.x, p.y];
+    });
+    await page.mouse.click(...midpoint);
+    await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+    const editor = page.getByRole("region", { name: "Reaction scheme editor" });
+    await editor.getByLabel("Reaction step", { exact: true }).locator("option").nth(1).waitFor({ state: "attached" });
+    assert.equal(await editor.getByLabel("Reaction step", { exact: true }).locator("option").count(), 2);
+    await editor.getByRole("button", { name: "Cancel", exact: true }).click();
+  }
+});
+
 test("start and branch a linked route without overlapping the existing product", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const extension = page.getByRole("region", { name: "Extend reaction" });

@@ -377,6 +377,10 @@
   (or (when-let [id (atom-at document point (/ 7 zoom))] [:nodes id])
       (when-let [id (selection/bond-at document point (/ 5 zoom))] [:bonds id])))
 
+(defn- reaction-target [document point zoom]
+  (or (curve-target document point zoom)
+      (when-let [id (first (ring-fills/at document point))] [:nodes id])))
+
 (defn target [state point]
   (let [doc (document state) view (:view state)]
     (or (when (= :curve (:tool state)) (curve-target doc point (:zoom view)))
@@ -643,6 +647,7 @@
                             [(second target) :bend (curves/point (arrows/path arc) 0.5)]))
         target-items (if target (m/expand-selection doc #{target}) #{})
         selection (cond (or (:pan modifiers) grip (= :bridge (:tool state))) (:selection state)
+                        (= :arrow (:tool state)) #{}
                         (:shift modifiers) (into (:selection state) target-items)
                         (in-selection? doc (:selection state) target) (:selection state)
                         :else target-items)
@@ -658,7 +663,10 @@
                    (= (:tool state) :template) :template
                    target :move (= :lasso (:tool state)) :lasso :else :box)
         moving (if (= mode :move) (reaction-geometry/with-conditions doc selection) selection)
-        atom (when (= mode :move) (atom-drag doc moving target))]
+        atom (when (= mode :move) (atom-drag doc moving target))
+        reaction-source (when (and (= :arrow mode (:tool state))
+                                   (#{:normal :equilibrium} (:arrow-style state :normal)))
+                          (reaction-geometry/participant doc (reaction-target doc point (get-in state [:view :zoom]))))]
     (let [state (cond-> (assoc state :selection selection
                        :gesture (cond-> {:mode mode :start point :last point :base doc :target target :points [point]
                                          :selection moving :target-items target-items :before-selection (:selection state)
@@ -672,7 +680,10 @@
                                                               :alignment (delay (arrange/alignment-geometry drawing items))})))
                                   (= mode :bridge) (assoc :bridge-start (or (get-in state [:bridge :start]) (bridge-atom target)))
                                   (= mode :bond) (assoc :bond-properties (:bond-properties state {:order 1 :display :solid}))
+                                  reaction-source (assoc :reaction-source reaction-source
+                                                         :participant-boxes (delay (reaction-geometry/participant-boxes doc)))
                                   grip (assoc :frame frame :grip grip)))
+                  (= :arrow (:tool state)) (assoc :hover nil :message nil)
                   (and (= mode :pan) (:space state)) (assoc :space-panned? true))]
       (if (#{:ring :template :bridge} mode) (pointer-move (dissoc state :template-preview) point modifiers) state))))
 
@@ -978,8 +989,15 @@
         snapped (when (and curved? (#{:normal :fishhook :both} type)
                            (not (or (:shift modifiers) (:align modifiers))))
                   (snap-curve base arrow (:zoom view) bend bezier?))
-        arrow (if curved? (shape-curve (:arrow snapped arrow) bend bezier?) arrow)]
-    (update state :gesture assoc :preview (assoc-in base [:objects id] arrow) :curve-contacts (:contacts snapped))))
+        arrow (if curved? (shape-curve (:arrow snapped arrow) bend bezier?) arrow)
+        {:keys [reaction-source participant-boxes]} (:gesture state)
+        link (when (and reaction-source (not (:alt modifiers)))
+               (let [target (reaction-target base end (:zoom view))
+                     product (reaction-geometry/participant base target)]
+                 (when (and product (not= reaction-source product))
+                   (reaction-geometry/arrow-between base @participant-boxes reaction-source product arrow))))
+        preview (if (:error link) base (assoc-in base [:objects id] (:arrow link arrow)))]
+    (update state :gesture assoc :preview preview :curve-contacts (:contacts snapped) :reaction-link link)))
 
 (defn- preview-arrow-handle [state {:keys [base handle view]} delta modifiers]
   (let [[id end grip] handle
@@ -1153,6 +1171,13 @@
                        (assoc :message (:error bridge-result)))
       :else (assoc (cancel state) :message "Start on a bridgehead atom"))))
 
+(defn- commit-reaction-arrow [state document id {:keys [source product]}]
+  (let [step (reactions/normalize-step {:arrows [id] :reactants [(vec (sort source))] :products [(vec (sort product))]})
+        {:keys [scheme steps attachment-warning]}
+        (reaction-edit/attach-inferred {:base document :steps [step] :active 0})]
+    (assoc (commit state (reactions/apply-draft document scheme steps))
+           :message (if attachment-warning "Reaction step linked in a separate scheme" "Reaction step linked"))))
+
 (defn pointer-up [state point modifiers]
   (let [{:keys [mode base start] :as gesture} (:gesture state)
         state (pointer-move state point modifiers)
@@ -1173,11 +1198,15 @@
       :bond (if (get-in state [:gesture :error]) (cancel state) (commit state doc))
       :chain (if (and moved? (not (get-in state [:gesture :error])))
                (assoc (commit state doc) :selection (get-in state [:gesture :selection])) (cancel state))
-      :arrow (if moved?
-               (cond-> (commit state doc)
-                 (= :curve (:tool state))
-                 (assoc :selection #{[:objects (m/next-id base)]} :hover nil :message nil))
-               (cancel state))
+      :arrow (let [link (get-in state [:gesture :reaction-link])
+                   id (m/next-id base)]
+               (cond
+                 (not moved?) (cancel state)
+                 (:error link) (assoc (cancel state) :message (:error link))
+                 link (commit-reaction-arrow state doc id link)
+                 :else (cond-> (commit state doc)
+                         (= :curve (:tool state))
+                         (assoc :selection #{[:objects id]} :hover nil :message nil))))
       :arrow-handle (if moved? (commit state doc) (cancel state))
       :transform (if (and moved? (not= base doc))
                    (assoc (commit state doc) :message (transform-status state))

@@ -92,6 +92,8 @@ The aromatic ring controls retain centred source circles and the native ChemDraw
 
 The aromatic round-trip drawing was made in the standalone editor. ChemDraw 18.0.0.231 saved both native exports. Import tests verify the canonical SMILES and compare all six circle centres and radii against the original drawing.
 
+The directly drawn route records two Arrow drags between three rings. The native CDX and CDXML saves verify its shared intermediate, both reaction SMILES lines and the coordinates of the atoms and arrow ends.
+
 The separately verified ChemDraw re-save of the structure specimen checks 11 molecular components, eight groups, and four arrows against the authored drawing. It uses publicly specified molecules.
 
 Native SVG files are independent visual targets. The expected/ files are snapshots of the editor's current behaviour. A snapshot match detects side effects; it does **not** establish equivalence to ChemDraw.
