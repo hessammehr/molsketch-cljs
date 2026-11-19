@@ -71,6 +71,65 @@
                    (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest participant-movement-reflows-the-arrow-and-its-unselected-condition
+  (let [drawing (-> m/blank
+                    (assoc :nodes {1 {:pos [27 80]} 2 {:pos [41 80]}
+                                   3 {:pos [135 80]} 4 {:pos [149 80]}}
+                           :objects {7 {:kind :arrow :from [49 80] :to [127 80]}
+                                     8 {:kind :text :pos [88 65] :text "Heat" :text-anchor "middle"}})
+                    (connected 5 [[1 2] [3 4]]))
+        [document scheme] (reactions/save-scheme drawing nil
+                            [{:reactants [[1 2]] :products [[3 4]] :arrows [7] :above [{:object 8}] :follow-participants? true}])
+        follow? #(get-in % [:schemes scheme 0 :follow-participants?])
+        move #{[:nodes 3] [:nodes 4]}
+        near? (fn [a b] (< (v/distance a b) 0.001))
+        shifted (arrange/translate document move [10 -32])
+        moved-arrow (get-in shifted [:objects 7])
+        separate (arrange/translate shifted #{[:objects 7]} [0 5])
+        blocked (arrange/translation document move [-83 0])
+        all-molecules (arrange/translate document #{[:nodes 1] [:nodes 2] [:nodes 3] [:nodes 4]} [8 -6])
+        carried (arrange/translate document (conj move [:objects 8]) [10 -32])
+        mirrors [(cdxml/read (cdxml/write shifted))
+                 (chemdraw/read (cdx/read (cdx/write (chemdraw/write shifted))))
+                 (svg/read (svg/write shifted))]]
+    (is (= (select-keys (:nodes document) [1 2]) (select-keys (:nodes shifted) [1 2])))
+    (is (< (second (:to moved-arrow)) (second (:from moved-arrow)) 80))
+    (is (> (first (:from moved-arrow)) 47))
+    (is (not= (get-in document [:objects 8 :pos]) (get-in shifted [:objects 8 :pos])))
+    (is (= [98 33] (get-in carried [:objects 8 :pos])))
+    (is (= [57 74] (get-in all-molecules [:objects 7 :from])))
+    (is (near? [96 59] (get-in all-molecules [:objects 8 :pos])))
+    (is (nil? (follow? separate)))
+    (is (nil? (follow? (geometry/set-arrow-handle shifted 7 :to [132 48] true))))
+    (is (:blocked? blocked))
+    (is (= (:objects document) (get-in blocked [:document :objects])))
+    (is (follow? (:document blocked)))
+    (is (every? follow? mirrors))
+    (doseq [restored mirrors]
+      (let [next (arrange/translate restored move [0 -10])]
+        (is (not= (get-in restored [:objects 7 :to]) (get-in next [:objects 7 :to])))))))
+
+(deftest native-resaves-preserve-live-reaction-linkage
+  (async done
+    (let [file "test/fixtures/native/follow-reaction-molecules"
+          xml (cdxml/read (fs/readFileSync (str file ".cdxml") "utf8"))
+          binary (chemdraw/read (cdx/read (fs/readFileSync (str file ".cdx"))))]
+      (doseq [document [xml binary]
+              :let [[incoming outgoing] (first (vals (:schemes document)))
+                    caption (get-in incoming [:above 0 :object])
+                    items (m/molecular-items document (set (first (:products incoming))))
+                    moved (arrange/translate document items [0 -8])]]
+        (is (= (:products incoming) (:reactants outgoing)))
+        (is (= [true true] (mapv :follow-participants? [incoming outgoing])))
+        (is (= "Heat" (get-in document [:objects caption :text])))
+        (is (every? #(not= (get-in document [:objects %]) (get-in moved [:objects %]))
+                    (concat (:arrows incoming) (:arrows outgoing) [caption]))))
+      (-> (js/Promise.all #js [(reaction-smiles/write xml) (reaction-smiles/write binary)])
+          (.then (fn [values]
+                   (is (= "c1ccccc1>>c1ccc2c(c1)CCC2\nc1ccc2c(c1)CCC2>>c1ccccc1" (aget values 0) (aget values 1)))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
 (deftest suggests-oxidation-maps-without-replacing-manual-pairs
   (let [document (-> m/blank
                      (assoc :nodes {1 {:pos [20 40]} 2 {:pos [33 33]} 3 {:pos [46 40]} 4 {:pos [59 33] :isotope 13}

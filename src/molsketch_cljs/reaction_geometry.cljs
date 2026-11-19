@@ -1,11 +1,11 @@
 (ns molsketch-cljs.reaction-geometry
-  "Place reaction arrows and keep their linked conditions in place during edits."
+  "Place reaction arrows and update linked artwork during edits."
   (:require [clojure.set :as set]
-            [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.util :as v]))
 
 (defn participant [document item]
@@ -50,14 +50,14 @@
     (when (every? #(or (= :bonds (first %)) (= 1 (uses %))) items)
       items)))
 
-(defn- condition-rows [document arrow-ids]
+(defn- condition-rows [document arrow-ids excluded]
   (when (seq arrow-ids)
     (let [steps (mapcat val (:schemes document))
           moving (filter #(and (seq (:arrows %)) (every? arrow-ids (:arrows %))) steps)
           uses (frequencies (mapcat claims steps))]
       (for [step moving
             role m/reaction-condition-roles
-            :let [entries (keep (partial condition-items document uses) (get step role))
+            :let [entries (remove #(some excluded %) (keep (partial condition-items document uses) (get step role)))
                   allowed (into #{} cat entries)
                   items (into #{} cat (filter #(set/subset? (m/expand-selection document %) allowed) entries))]
             :when (seq items)]
@@ -66,7 +66,7 @@
 (defn with-conditions [document selection]
   (let [arrows (into #{} (keep (fn [[kind id]]
                                 (when (and (= :objects kind) (= :arrow (get-in document [kind id :kind]))) id))) selection)]
-    (into selection cat (condition-rows document arrows))))
+    (into selection cat (condition-rows document arrows #{}))))
 
 (defn- arrow-frame [document {:keys [from to] :as arrow}]
   (let [chord (v/displacement from to)
@@ -87,7 +87,7 @@
      (v/inner-product (mapv abs normal) half-size)))
 
 (defn- row-offset [before after [l t r b :as box]]
-  (let [center (arrange/center box)
+  (let [center (v/box-center box)
         half-size [(/ (- r l) 2) (/ (- b t) 2)]
         offset (v/displacement (:origin before) center)
         fraction (/ (v/inner-product (:axis before) offset) (:length before))
@@ -98,16 +98,63 @@
         across (v/scale (:normal after) (* side (+ gap (row-clearance after half-size side))))]
     (v/displacement center (v/translate (:origin after) (v/translate along across)))))
 
-(defn set-arrow-handle [document id handle point follow?]
-  (let [arrow (get-in document [:objects id])
-        updated (arrows/set-handle arrow handle point)
-        changed (assoc-in document [:objects id] updated)
-        rows (when (and follow? (not= arrow updated)) (seq (condition-rows document #{id})))]
-    (if-let [[before after] (when rows (let [before (arrow-frame document arrow)
-                                            after (arrow-frame document updated)]
-                                        (when (and before after) [before after])))]
+(defn- move-arrow [before document id updated rows]
+  (let [changed (assoc-in document [:objects id] updated)
+        original-frame (when (seq rows) (arrow-frame before (get-in before [:objects id])))
+        updated-frame (when original-frame (arrow-frame document updated))]
+    (if updated-frame
       (reduce (fn [drawing items]
-                (let [offset (row-offset before after (arrange/bounds document items))]
+                (let [object-ids (keep (fn [[kind id]] (when (= kind :objects) id)) items)
+                      box (drawing/bounds before (m/selection-nodes before items) object-ids)
+                      offset (row-offset original-frame updated-frame box)]
                   (m/transform-selection drawing items #(v/translate % offset))))
               changed rows)
       changed)))
+
+(defn- arrow-for-moved-participants [document boxes arrow source product offsets]
+  (if (apply = offsets)
+    (m/transform-object arrow #(v/translate % (first offsets)))
+    (when (and (@boxes source) (@boxes product))
+      (:arrow (arrow-between document @boxes source product
+                              (assoc arrow :from (v/box-center (@boxes source)) :to (v/box-center (@boxes product))))))))
+
+(defn reflow-participants [before document selection]
+  (let [steps (for [[scheme steps] (:schemes before)
+                    [index {:keys [follow-participants? reactants products] :as step}] (map-indexed vector steps)
+                    :when follow-participants?
+                    :let [id (reactions/single-straight-arrow before step)] :when id]
+                [scheme index id (set (first reactants)) (set (first products))])]
+    (if (seq steps)
+      (let [selected (if (seq selection) (set selection) (m/all-items before))
+            selected-atoms (m/selection-nodes before selected)
+            moved (fn [id] (v/displacement (get-in before [:nodes id :pos]) (get-in document [:nodes id :pos])))
+            boxes (delay (participant-boxes document))]
+        (reduce (fn [{doc :document :as result} [scheme index id source product]]
+                  (let [atoms (set/union source product)
+                        path [:objects id]
+                        arrow (get-in before path)
+                        written (get-in document path)]
+                    (if (selected path)
+                      (cond-> result
+                        (and (not (every? selected-atoms atoms)) (not= arrow written))
+                        (update-in [:document :schemes scheme index] dissoc :follow-participants?))
+                      (if (and (some selected-atoms atoms) (every? (:nodes document) atoms))
+                        (let [offsets (mapv moved atoms)]
+                          (if (some #(not= [0 0] %) offsets)
+                            (if-let [updated (arrow-for-moved-participants document boxes arrow source product offsets)]
+                              (assoc result :document (move-arrow before doc id updated (condition-rows before #{id} selected)))
+                              (assoc result :blocked? true))
+                            result))
+                        result))))
+                {:document document} steps))
+      {:document document})))
+
+(defn follow-participants [before document selection]
+  (:document (reflow-participants before document selection)))
+
+(defn set-arrow-handle [document id handle point follow?]
+  (let [arrow (get-in document [:objects id])
+        updated (arrows/set-handle arrow handle point)
+        selection #{[:objects id]}
+        rows (when (and follow? (not= arrow updated)) (condition-rows document #{id} #{}))]
+    (follow-participants document (move-arrow document document id updated rows) selection)))

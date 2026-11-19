@@ -12,7 +12,9 @@
 
 (def separator-tag-prefix "/molsketch/reaction-separator/")
 (def step-order-tag-prefix "/molsketch/reaction-step-order/")
-(def tag-prefix-bytes (into {} (map #(vector % (text/utf8 %))) [separator-tag-prefix step-order-tag-prefix]))
+(def follow-participants-tag "/molsketch/reaction-follow-participants")
+(def tag-prefix-bytes (into {} (map #(vector % (text/utf8 %)))
+                            [separator-tag-prefix step-order-tag-prefix follow-participants-tag]))
 
 (defn tag-name? [name]
   (some #(str/starts-with? name %) (keys tag-prefix-bytes)))
@@ -47,17 +49,19 @@
   {:tag 0x8011 :id 0 :children []
    :properties {0x8 (text/utf8 name) 0xd00 [3 0] 0xd04 [1]}})
 
-(defn- tags-for-step [scheme rank ordered? {:keys [id arrows pluses]}]
+(defn- tags-for-step [document scheme rank ordered? {:keys [id arrows pluses follow-participants?] :as step}]
   (let [separator (str separator-tag-prefix id)]
     (concat (when ordered? (map #(vector % (str step-order-tag-prefix scheme "/" rank)) arrows))
+            (when-let [arrow (when follow-participants? (reactions/single-straight-arrow document step))]
+              [[arrow follow-participants-tag]])
             (when (seq pluses)
               (concat (map #(vector % separator) arrows)
                       (map-indexed #(vector %2 (str separator "/" %1)) pluses))))))
 
-(defn- write-tags [tree schemes ordered]
+(defn- write-tags [tree document schemes ordered]
   (let [entries (for [[scheme steps] (sort-by key schemes)
                       [rank step] (map-indexed vector steps)
-                      entry (tags-for-step scheme rank (ordered scheme) step)]
+                      entry (tags-for-step document scheme rank (ordered scheme) step)]
                   entry)
         tags (reduce (fn [index [id name]] (update index id (fnil conj []) name)) {} entries)]
     (letfn [(visit [{:keys [id tag] :as object}]
@@ -146,13 +150,27 @@
                        (mapv second (sort-by (comp second first) (map vector tags steps)))
                        steps))))))
 
+(defn- restore-following [tree document index schemes]
+  (let [tagged (into #{} (keep (fn [{:keys [id children]}]
+                                (when (some #(= "" (tag-suffix % follow-participants-tag)) children)
+                                  (get-in index [:objects id]))))
+                     (source/objects tree))]
+    (if (seq tagged)
+      (update-vals schemes
+                   (fn [steps]
+                     (mapv #(cond-> %
+                              (tagged (reactions/single-straight-arrow document %)) (assoc :follow-participants? true))
+                           steps)))
+      schemes)))
+
 (defn read-schemes [tree document]
   (when-let [schemes (seq (filter #(= 0x800d (:tag %)) (source/objects tree)))]
     (let [index (project tree document)
           models (into {} (keep (fn [{:keys [id children]}]
                                   (let [steps (mapv #(when (= 0x800e (:tag %)) (read-step index %)) children)]
                                     (when (and (seq steps) (every? some? steps)) [id steps])))) schemes)]
-      (->> models (restore-step-order tree index) (restore-separators tree document index)))))
+      (->> models (restore-step-order tree index) (restore-separators tree document index)
+           (restore-following tree document index)))))
 
 (defn participant-ids [index atoms]
   (let [molecules (:molecules index)
@@ -167,7 +185,7 @@
           (throw (ex-info "A reaction participant does not match a complete ChemDraw fragment" {:atoms atoms})))))))
 
 (defn step-tree [index step original]
-  (if (and original (= step (read-step index original))) original
+  (if (and original (= (dissoc step :follow-participants?) (read-step index original))) original
     (let [participant #(participant-ids index %)
           condition #(if-let [atoms (:atoms %)] (participant atoms) [(:object %)])
           writers [[m/reaction-molecule-roles #(mapcat participant %)]
@@ -215,4 +233,4 @@
                   (if (= 0x8001 (:tag object))
                     (update object :children into (map second (by-page (:id object))))
                     (update object :children #(mapv visit %))))]
-          (write-tags (visit arranged) schemes ordered))))))
+          (write-tags (visit arranged) document schemes ordered))))))

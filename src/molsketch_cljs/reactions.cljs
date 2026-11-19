@@ -14,6 +14,14 @@
 
 (defn normalize-step [step] (merge (zipmap roles (repeat [])) step))
 
+(defn single-straight-arrow [document {:keys [reactants products arrows]}]
+  (let [[id] arrows
+        arrow (get-in document [:objects id])]
+    (when (and (= 1 (count reactants) (count products) (count arrows))
+               (= :arrow (:kind arrow)) (#{:normal :equilibrium} (:arrow-type arrow :normal))
+               (not-any? arrow [:arc :control :control2 :beziers :anchors]))
+      id)))
+
 (defn save-scheme [document id steps]
   (let [next-id (m/next-id document)
         scheme-id (or id next-id)

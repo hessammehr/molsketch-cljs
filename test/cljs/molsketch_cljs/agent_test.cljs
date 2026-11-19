@@ -20,6 +20,21 @@
 (defn plan [document selection commands]
   {:version 1 :base (agent/revision document selection) :commands commands})
 
+(deftest headless-translation-follows-explicit-reaction-links
+  (let [document (assoc m/blank
+                       :nodes {1 {:pos [30 80]} 2 {:pos [44 80]} 3 {:pos [135 80]} 4 {:pos [149 80]}}
+                       :bonds {5 {:nodes #{1 2}} 6 {:nodes #{3 4}}}
+                       :objects {7 {:kind :arrow :from [52 80] :to [127 80]}})
+        step {:reactants [1] :products [3] :arrows [7] :follow-participants true}
+        linked (agent/execute {:document document :selection #{}} {:op "reaction" :steps [step]})
+        moved (:document (agent/execute linked {:op "translate" :items [["nodes" 3] ["nodes" 4]] :delta [0 -28]}))
+        first-step (first (mapcat val (:schemes moved)))]
+    (is (:follow-participants? first-step))
+    (is (= [[1 2]] (:reactants first-step)))
+    (is (= [[3 4]] (:products first-step)))
+    (is (= [135 52] (get-in moved [:nodes 3 :pos])))
+    (is (< (second (get-in moved [:objects 7 :to])) (second (get-in moved [:objects 7 :from])) 80))))
+
 (deftest command-comparison-frames-follow-edits-and-reaction-metadata
   (let [before (-> ethanol
                    (assoc-in [:objects 10] {:kind :text :text "Unrelated caption" :pos [700 700]})

@@ -5,6 +5,7 @@
             [molsketch-cljs.groups :as groups]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.reaction-geometry :as reaction-geometry]
             [molsketch-cljs.selection :as picking]
             [molsketch-cljs.util :as v]))
 
@@ -13,7 +14,7 @@
     (drawing/bounds document (m/selection-nodes document selection)
                     (keep (fn [[kind id]] (when (= kind :objects) id)) selection))
     (drawing/bounds document)))
-(defn center [[l t r b]] [(/ (+ l r) 2) (/ (+ t b) 2)])
+(def center v/box-center)
 
 (defn units [document selection]
   (when (seq selection)
@@ -80,17 +81,25 @@
   (when-not (seq selection) (throw (ex-info "Select something to duplicate" {})))
   (m/append-document document (m/selected-document document selection) offset))
 
+(defn translation [document selection offset]
+  (reaction-geometry/reflow-participants document
+    (m/transform-selection document selection #(v/translate % offset)) selection))
+
+(defn translate [document selection offset]
+  (:document (translation document selection offset)))
+
 (defn transform-artwork [document selection f]
-  (let [selection (if (seq selection) selection (m/all-items document))]
-    ;; Move the visible centre of a caption while keeping its type upright.
-    (reduce (fn [result [kind id]]
-              (let [object (get-in document [:objects id])]
-                (if (and (= kind :objects) (= :text (:kind object)))
-                  (let [ink (center (picking/object-box document id))
-                        delta (v/displacement ink (f ink))]
-                    (assoc-in result [:objects id] (m/transform-object object #(v/translate % delta))))
-                  result)))
-            (m/transform-selection document selection f) selection)))
+  ;; Move the visible centre of a caption while keeping its type upright.
+  (let [selection (if (seq selection) selection (m/all-items document))
+        transformed (reduce (fn [result [kind id]]
+                              (let [object (get-in document [:objects id])]
+                                (if (and (= kind :objects) (= :text (:kind object)))
+                                  (let [ink (center (picking/object-box document id))
+                                        delta (v/displacement ink (f ink))]
+                                    (assoc-in result [:objects id] (m/transform-object object #(v/translate % delta))))
+                                  result)))
+                            (m/transform-selection document selection f) selection)]
+    (reaction-geometry/follow-participants document transformed selection)))
 
 (defn rotate [document selection angle origin]
   (if (zero? angle) document
@@ -118,7 +127,7 @@
     (when-not (every? js/Number.isFinite delta)
       (throw (ex-info "The transform exceeds the drawing’s coordinate range" {})))
     (if (every? zero? delta) result
-      (m/transform-selection result selection #(v/translate % delta)))))
+      (translate result selection delta))))
 
 (defn selection-frame [document selection zoom]
   (let [ids (m/selection-nodes document selection)
@@ -201,8 +210,9 @@
                        document (map vector parts boxes))]
     (when (some #(not= (get-in document %) (get-in result %)) anchor)
       (throw (ex-info "Choose artwork that stays fixed while the selection moves" {})))
-    (cond-> {:document result}
-      anchor (assoc :reference-box frame :guide (alignment-guide axis target (bounds result selection) frame)))))
+    (let [result (reaction-geometry/follow-participants document result (into selection anchor))]
+      (cond-> {:document result}
+        anchor (assoc :reference-box frame :guide (alignment-guide axis target (bounds result selection) frame))))))
 
 (defn align [document selection mode & [reference]]
   (:document (alignment document selection mode reference)))
@@ -215,8 +225,10 @@
         size #(- (nth % (+ index 2)) (nth % index))
         start (nth (first boxes) index) end (nth (last boxes) (+ index 2))
         gap (/ (- end start (reduce + (map size boxes))) (dec (count boxes)))]
-    (:document
-     (reduce (fn [{:keys [document cursor]} [part box]]
-               (let [delta (- cursor (nth box index)) offset (if (zero? index) [delta 0] [0 delta])]
-                 {:document (m/transform-selection document part #(v/translate % offset)) :cursor (+ cursor (size box) gap)}))
-             {:document document :cursor start} (map vector parts boxes)))))
+    (let [{result :document}
+          (reduce (fn [{:keys [document cursor]} [part box]]
+                    (let [delta (- cursor (nth box index)) offset (if (zero? index) [delta 0] [0 delta])]
+                      {:document (m/transform-selection document part #(v/translate % offset))
+                       :cursor (+ cursor (size box) gap)}))
+                  {:document document :cursor start} (map vector parts boxes))]
+      (reaction-geometry/follow-participants document result selection))))

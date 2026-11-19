@@ -2005,6 +2005,119 @@ test("drag directly between molecules to create one linked route", async t => {
   }
 });
 
+test("keep neighbouring arrows and conditions with a moved reaction intermediate", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const arrows = canvas.locator('path[fill="none"][stroke-width]');
+  const shafts = () => arrows.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+  const caption = canvas.getByText("Heat", { exact: true });
+  const conditions = () => caption.evaluate(node =>
+    ["x", "y"].map(key => node.closest("text").getAttribute(key)));
+  const clickArrow = async index => page.mouse.click(...await arrows.nth(index).evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  }));
+  const intermediate = async (x, y) => {
+    await page.mouse.dblclick(...await point([x, y]));
+    await canvas.locator("[data-transform-frame]").waitFor();
+  };
+  const follow = page.getByRole("button", { name: "Follow molecules", exact: true });
+
+  await tool("Benzene");
+  for (const x of [190, 495, 800]) await click(x, 285);
+  await tool("5-ring");
+  await drag([505, 254], [505, 220]);
+  await countBonds(22);
+  await tool("Arrow");
+  await drag([190, 285], [495, 285]);
+  await page.getByText("Reaction step linked", { exact: true }).waitFor();
+  await drag([495, 285], [800, 285]);
+  await arrows.nth(1).waitFor({ state: "attached" });
+  await tool("Text");
+  await click(329, 239);
+  const text = page.getByRole("dialog", { name: "Place caption" });
+  await text.getByRole("textbox", { name: "Caption" }).fill("Heat");
+  await text.getByRole("button", { name: "Place", exact: true }).click();
+  await caption.waitFor();
+  await tool("Select");
+  await clickArrow(0);
+  await follow.waitFor();
+  assert.equal(await follow.getAttribute("aria-pressed"), "true");
+  await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+  const editor = page.getByRole("region", { name: "Reaction scheme editor" });
+  await editor.getByRole("button", { name: "Above arrow", exact: true }).click();
+  await caption.click();
+  await editor.getByRole("button", { name: "Apply scheme", exact: true }).click();
+  await editor.waitFor({ state: "detached" });
+
+  const original = await shafts();
+  const originalCaption = await conditions();
+  const originalBonds = await lineGeometry(canvas);
+  await intermediate(524, 301);
+  await drag([524, 301], [469, 191]);
+  const shifted = await shafts();
+  const shiftedCaption = await conditions();
+  const shiftedBonds = await lineGeometry(canvas);
+  assert.ok(shifted.every((path, i) => path !== original[i]));
+  assert.notDeepEqual(shiftedCaption, originalCaption);
+  assert.deepEqual(shiftedBonds.slice(0, 9), originalBonds.slice(0, 9));
+  assert.deepEqual(shiftedBonds.slice(18, 27), originalBonds.slice(18, 27));
+  assert.equal(shiftedBonds.length, originalBonds.length);
+
+  await canvas.press("Control+z");
+  await page.waitForFunction(d => [...document.querySelectorAll('svg.canvas path[fill="none"][stroke-width]')]
+    .every((path, i) => path.getAttribute("d") === d[i]), original);
+  assert.deepEqual(await conditions(), originalCaption);
+  assert.deepEqual(await lineGeometry(canvas), originalBonds);
+  await canvas.press("Control+Shift+z");
+  await page.waitForFunction(d => [...document.querySelectorAll('svg.canvas path[fill="none"][stroke-width]')]
+    .every((path, i) => path.getAttribute("d") === d[i]), shifted);
+  assert.deepEqual(await conditions(), shiftedCaption);
+
+  await clickArrow(0);
+  await follow.click();
+  await page.waitForFunction(() => [...document.querySelectorAll("button")].find(button =>
+    button.textContent === "Follow molecules")?.getAttribute("aria-pressed") === "false");
+  await intermediate(469, 191);
+  await drag([469, 191], [469, 148]);
+  const independent = await shafts();
+  assert.equal(independent[0], shifted[0]);
+  assert.notEqual(independent[1], shifted[1]);
+  await canvas.press("Control+z");
+  await canvas.press("Control+z");
+  await click(1010, 490);
+  await page.waitForFunction(d => [...document.querySelectorAll('svg.canvas path[fill="none"][stroke-width]')]
+    .every((path, i) => path.getAttribute("d") === d[i]), shifted);
+  assert.deepEqual(await conditions(), shiftedCaption);
+  await screenshot(page, "follow-reaction-molecules.png");
+
+  const files = [];
+  for (const format of ["cdxml", "cdx"]) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const name = `follow-reaction-molecules.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    files.push({ name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) });
+  }
+  for (const file of files) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await countBonds(22);
+    for (const index of [0, 1]) {
+      await clickArrow(index);
+      await follow.waitFor();
+      assert.equal(await follow.getAttribute("aria-pressed"), "true");
+    }
+  }
+});
+
 test("start and branch a linked route without overlapping the existing product", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const extension = page.getByRole("region", { name: "Extend reaction" });

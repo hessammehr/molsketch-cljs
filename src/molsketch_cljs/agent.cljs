@@ -187,9 +187,12 @@
       (contains? command :bonds) (bind-ids (:bonds command) :bonds (ids :bonds)))))
 
 (defn reaction-step [context step]
-  (known-keys! step reactions/roles)
-  (doseq [[_ entries] step] (require! (vector? entries) "Reaction roles must be arrays"))
+  (known-keys! step (conj (vec reactions/roles) :follow-participants))
+  (doseq [[_ entries] (dissoc step :follow-participants)] (require! (vector? entries) "Reaction roles must be arrays"))
+  (when (contains? step :follow-participants)
+    (require! (boolean? (:follow-participants step)) "follow-participants must be true or false"))
   (let [document (:document context)
+        following? (:follow-participants step)
         node #(reference context :nodes %)
         object #(reference context :objects %)
         molecule #(reactions/molecule document (node %))
@@ -206,7 +209,11 @@
         step (into {} (for [[fields resolve] roles field fields] [field (mapv resolve (get step field))]))]
     (when-let [error (reactions/step-error document step)]
       (throw (ex-info error {})))
-    step))
+    (if following?
+      (do (require! (reactions/single-straight-arrow document step)
+                    "Follow participants needs one straight arrow and one molecule on each side")
+          (assoc step :follow-participants? true))
+      step)))
 
 (def command-keys
   {"select" [:items] "add-atom" [:id :pos :properties] "add-bond" [:id :ends :properties]
@@ -388,7 +395,7 @@
                         follow? (:follow-conditions command false)
                         _ (require! (boolean? follow?) "follow-conditions must be true or false")
                         selection (cond->> selection follow? (reaction-geometry/with-conditions document))]
-                    (update context :document m/transform-selection selection #(v/translate % delta)))
+                    (update context :document arrange/translate selection delta))
       "rotate" (let [selection (targets context command)
                      origin (some-> (:center command) point)
                      angle (finite-number (:angle command) "Angle")]

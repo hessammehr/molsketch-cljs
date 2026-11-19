@@ -129,7 +129,7 @@
             selection (reaction-geometry/with-conditions base (m/expand-selection base (:selection state)))
             offset (v/translate (get-in state [:nudge :offset] [0 0]) delta)]
         (assoc state :nudge {:key key :offset offset
-                             :preview (m/transform-selection base selection #(v/translate % offset))}
+                             :preview (arrange/translate base selection offset)}
                :message "Moving selection · Esc cancels"))
       state)))
 
@@ -298,6 +298,20 @@
       (when-not (some #(and (next (:arrows %)) (some #{id} (:arrows %)))
                       (mapcat val (:schemes (document state))))
         id))))
+
+(defn selected-following-step [state]
+  (when (seq (:selection state))
+    (let [document (document state)
+          {:keys [scheme active] :as linked} (some->> (selected-arrow state) (reaction-edit/linked-step document))
+          step (reaction-edit/current-step linked)]
+      (when (reactions/single-straight-arrow document step)
+        {:path [:schemes scheme active] :following? (boolean (:follow-participants? step))}))))
+
+(defn toggle-following-step [state]
+  (if-let [{:keys [path following?]} (selected-following-step state)]
+    (commit state (update-in (document state) path
+                             #(if following? (dissoc % :follow-participants?) (assoc % :follow-participants? true))))
+    state))
 
 (defn reverse-arrow [state]
   (if-let [id (reversible-arrow state)]
@@ -783,14 +797,16 @@
                (arrange/alignment-snap @alignment delta axes (/ 7 zoom)))
         offset (if terminal (pivot-offset terminal delta) (:delta snap delta))
         join (when-not (or (:align modifiers) (:alt modifiers))
-               (preview-join working moving join-anchor delta zoom fixed-axis join-preview terminal))]
+               (preview-join working moving join-anchor delta zoom fixed-axis join-preview terminal))
+        motion (or (when (:document join) join) (arrange/translation working moving offset))]
     (update state :gesture assoc :guides (:guides snap) :join-preview join :selection-preview (or (:selection join) (:selection copy) whole)
-            :drag-hint (cond copy "Duplicating artwork · Release Alt to move the original"
+            :drag-hint (cond (:blocked? motion) "Leave room between molecules for the linked arrow"
+                             copy "Duplicating artwork · Release Alt to move the original"
                              (and free? atom-drag) "Moving atom freely"
                              terminal "Bond length locked · Alt to resize"
                              whole "Moving the molecule · Alt to reshape one atom"
                              duplicate "Moving artwork · Alt to duplicate")
-            :preview (or (:document join) (m/transform-selection working moving #(v/translate % offset))))))
+            :preview (:document motion))))
 
 (defn join-status [state]
   (when-let [{:keys [error]} (get-in state [:gesture :join-preview])]
@@ -1172,7 +1188,8 @@
       :else (assoc (cancel state) :message "Start on a bridgehead atom"))))
 
 (defn- commit-reaction-arrow [state document id {:keys [source product]}]
-  (let [step (reactions/normalize-step {:arrows [id] :reactants [(vec (sort source))] :products [(vec (sort product))]})
+  (let [step (reactions/normalize-step {:arrows [id] :reactants [(vec (sort source))] :products [(vec (sort product))]
+                                        :follow-participants? true})
         {:keys [scheme steps attachment-warning]}
         (reaction-edit/attach-inferred {:base document :steps [step] :active 0})]
     (assoc (commit state (reactions/apply-draft document scheme steps))

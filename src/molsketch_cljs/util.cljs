@@ -37,6 +37,9 @@
 (defn boxes-intersect? [[left top right bottom] [l t r b]]
   (and (<= left r) (<= l right) (<= top b) (<= t bottom)))
 
+(defn box-center [[left top right bottom]]
+  [(/ (+ left right) 2) (/ (+ top bottom) 2)])
+
 (defn segment-box-interval [[ax ay] [bx by] [left top right bottom]]
   (let [interval (fn [start end lower upper]
                    (if (= start end)

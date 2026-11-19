@@ -1378,6 +1378,8 @@
           [:div.tool-controls
            (when (and arrow? (editor/reversible-arrow state))
              [toolbar-button session "Reverse arrow" nil false editor/reverse-arrow])
+           (when-let [{:keys [following?]} (editor/selected-following-step state)]
+             [toolbar-button session "Follow molecules" nil following? editor/toggle-following-step])
            (when arrow?
              [:button {:type "button" :title "R" :on-click #(begin-reaction! session true)} "Reaction steps…"])
            (when extend?
