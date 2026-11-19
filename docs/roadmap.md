@@ -112,6 +112,7 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [x] Edit arrowhead shapes, shaft appearance, head dimensions and no-reaction marks in place. Preserve the underlying curve and object ID. Verify one-step history, the same edits through Commands, and edited fields through molsketch CDX/CDXML readback.
 - [x] Preserve the native outer Bézier handles and match the solid full and left-half head controls. Verify undoable handle edits and CDX/CDXML readback.
 - [x] Draw Bézier arrows directly with the curve tool and choose the same solid-head profile in command plans. Compare authored full and left-half styles with the independent native controls and retain both editable handles on reopen.
+- [x] Drag circular shafts directly with Curve and flip a selected circular or Bézier arrow across its endpoints. Verify reflection, preserved anchors, one-step Undo, and the edited mechanism arrow on reopening a two-step standalone drawing.
 - [ ] Verify curved equilibrium shaft artwork and remaining Bézier head styles in ChemDraw.
 
 ## Formats and fidelity

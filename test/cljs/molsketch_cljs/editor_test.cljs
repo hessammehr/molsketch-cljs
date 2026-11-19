@@ -4,6 +4,7 @@
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.editor :as e]
             [molsketch-cljs.construction :as construction]
+            [molsketch-cljs.curves :as curves]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.groups :as groups]
@@ -492,6 +493,31 @@
     (is (= #{[:objects 1]} (:selection placed)))
     (is (< (second bend) 40 (second (bend-point reshaped))))
     (is (= (e/document placed) (e/document (e/undo reshaped))))))
+
+(deftest flipping-a-bend-reflects-the-curve-without-moving-its-anchors
+  (let [from [24 20] to [89 45]
+        axis (v/normalize (v/displacement from to) 1)
+        normal (arrows/normal axis)
+        control [73 10]
+        prototype {:kind :arrow :head :half-left :from from :to to}
+        components #(let [offset (v/displacement from %)]
+                      [(v/inner-product offset axis) (v/inner-product offset normal)])]
+    (doseq [arrow [(assoc prototype :arc (arrows/arc-through from control to))
+                   (-> prototype (assoc :control control) (arrows/editable-bezier true)
+                       (assoc-in [:outer-controls :to] [86 37]))]
+            :let [base (assoc-in m/blank [:objects 1] arrow)
+                  initial (assoc (e/create base) :selection #{[:objects 1]})
+                  flipped (e/flip-arrow-bend initial)
+                  result (get-in (e/document flipped) [:objects 1])]]
+      (is (= (select-keys arrow [:from :to :head]) (select-keys result [:from :to :head])))
+      (is (= #{[:objects 1]} (:selection flipped)))
+      (is (= [base] (get-in flipped [:history :past])))
+      (is (= base (e/document (e/undo flipped))))
+      (doseq [t [0 0.17 0.5 0.82 1]
+              :let [[x y] (components (curves/point (arrows/path arrow) t))
+                    [flipped-x flipped-y] (components (curves/point (arrows/path result) t))]]
+        (is (< (abs (- x flipped-x)) 1e-8))
+        (is (< (abs (+ y flipped-y)) 1e-8))))))
 
 (deftest arrow-handles-move-from-their-original-position
   (let [base (assoc m/blank :nodes {1 {:pos [5 5]}}

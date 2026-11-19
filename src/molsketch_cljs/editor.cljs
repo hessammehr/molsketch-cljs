@@ -264,6 +264,16 @@
                (= :arrow (get-in (document state) [:objects id :kind])))
       id)))
 
+(defn selected-curve [state]
+  (when (and (seq (:selection state)) (nil? (:gesture state)))
+    (when-let [id (selected-arrow state)]
+      (when (some (get-in (document state) [:objects id]) [:arc :control :beziers]) id))))
+
+(defn flip-arrow-bend [state]
+  (if-let [id (selected-curve state)]
+    (commit state (reaction-geometry/flip-arrow-bend (document state) id))
+    state))
+
 (defn begin-arrow-edit [state]
   (if-let [id (selected-arrow state)]
     (let [state (cancel state)
@@ -500,6 +510,11 @@
                  {:keys [key] p :point} (arrows/handles object)
                  :when (< (v/distance p point) (/ 7 (get-in state [:view :zoom])))] [id key p]))))
 
+(defn arc-under-curve-tool [state [kind id]]
+  (when (and (= :curve (:tool state)) (= :objects kind))
+    (let [object (get-in (document state) [:objects id])]
+      (when (and (= :arrow (:kind object)) (:arc object)) object))))
+
 (declare pointer-move set-element begin-text-at)
 
 (defn movable-join-anchor [document selection [kind id :as target]]
@@ -534,6 +549,8 @@
         target (cond grip nil handle [:objects (first handle)]
                      (= :ring (:tool state)) (ring-target state point)
                      :else (target state point))
+        handle (or handle (when-let [arc (arc-under-curve-tool state target)]
+                            [(second target) :bend (curves/point (arrows/path arc) 0.5)]))
         target-items (if target (m/expand-selection doc #{target}) #{})
         selection (cond (or (:pan modifiers) grip (= :bridge (:tool state))) (:selection state)
                         (:shift modifiers) (into (:selection state) target-items)

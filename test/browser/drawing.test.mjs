@@ -592,12 +592,38 @@ test("draw, link and reopen a two-step route with a fused ring and a mechanism a
   const box = await canvas.boundingBox();
   const start = [handle.x + handle.width / 2 - box.x, handle.y + handle.height / 2 - box.y];
   assert.ok(start[1] < 351);
-  await drag(start, [491.5, 378]);
+  const ends = () => canvas.locator('[data-arrow-handle=":from"], [data-arrow-handle=":to"]')
+    .evaluateAll(handles => handles.map(handle => [handle.cx.baseVal.value, handle.cy.baseVal.value]));
+  const anchors = await ends();
+  await tool("Select");
+  await page.getByRole("button", { name: "Flip selected bend", exact: true }).click();
   await page.waitForFunction(y => {
     const handle = document.querySelector('[data-arrow-handle=":bend"]');
-    return handle.getBoundingClientRect().top > y;
+    return handle?.getBoundingClientRect().top > y;
+  }, box.y + 351);
+  assert.deepEqual(await ends(), anchors);
+
+  await tool("Curved arrow");
+  assert.equal(await page.getByRole("slider", { name: "New arrow bend" }).inputValue(), "-20");
+  await click(558, 410);
+  await bend.waitFor({ state: "detached" });
+  const shaft = canvas.locator('path[fill="none"][stroke-width]').last();
+  const onShaft = await shaft.evaluate(path => {
+    const point = path.getPointAtLength(path.getTotalLength() * 0.23).matrixTransform(path.getScreenCTM());
+    return [point.x, point.y];
+  });
+  const grip = [onShaft[0] - box.x, onShaft[1] - box.y];
+  await page.mouse.move(...onShaft);
+  await page.getByText("Drag the shaft to change the bend", { exact: true }).waitFor();
+  await drag(grip, [grip[0], grip[1] - 42]);
+  await page.waitForFunction(y => {
+    const handle = document.querySelector('[data-arrow-handle=":bend"]');
+    return handle?.getBoundingClientRect().bottom < y;
   }, box.y + 351);
   assert.equal(await bend.getAttribute("data-arrow-id"), arrowId);
+  assert.deepEqual(await ends(), anchors);
+  const reshapedPath = await shaft.getAttribute("d");
+  await screenshot(page, "standalone-reshaped-mechanism-arrow.png");
   await tool("Select");
   await click(950, 440);
 
@@ -659,6 +685,7 @@ test("draw, link and reopen a two-step route with a fused ring and a mechanism a
   await countBonds(22);
   await fill.waitFor();
   await canvas.getByText("Step B", { exact: true }).waitFor();
+  assert.equal(await shaft.getAttribute("d"), reshapedPath);
   await click(320, 255);
   await open.click();
   await chooser.selectOption("1");

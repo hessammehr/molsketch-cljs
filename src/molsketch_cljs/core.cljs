@@ -1330,6 +1330,8 @@
     (when (and (not-any? state [:gesture :arrow-edit :atom-edit :bond-edit :text-edit])
                (seq (reaction-edit/selected-arrows (editor/document state) (:selection state))))
       [:div.tool-controls
+       (when (editor/selected-curve state)
+         [toolbar-button session "Flip selected bend" nil false editor/flip-arrow-bend])
        [:button {:type "button" :title "R" :on-click #(begin-reaction! session true)} "Reaction steps…"]])
     :ring
     [:div.tool-controls {:role "group" :aria-label "Ring drawing options"}
@@ -1382,10 +1384,10 @@
                     :aria-valuetext (str bend "%")
                     :on-change #(swap! app-state assoc :curve-bend (js/Number (.-value (.-target %))))}]
            [:span.bend-value {:aria-hidden true} (str (when (pos? bend) "+") bend "%")]]
-          [:button {:type "button"
-                    :on-click #(do (swap! app-state assoc :curve-bend (if (zero? bend) (- editor/default-curve-bend) (- bend)))
-                                   (some-> @svg-element .focus))}
-           "Flip bend"]]))]
+          (if (editor/selected-curve state)
+            [toolbar-button session "Flip selected bend" nil false editor/flip-arrow-bend]
+            [toolbar-button session "Flip bend" nil false
+             #(assoc % :curve-bend (if (zero? bend) (- editor/default-curve-bend) (- bend)))])]))]
     nil))
 
 (defn tool-hint [state]
@@ -1410,9 +1412,10 @@
     :arrow "Drag an arrow from tail to head"
     :text "Click an atom to edit its label · Click blank space for a caption"
     :chain "Drag to draw a chain"
-    :curve (if (seq (:selection state))
-             "Drag the teal handle to reshape the arrow"
-             "Drag from tail to head · Flip bend to curve the other way")
+    :curve (cond
+             (editor/arc-under-curve-tool state (:hover state)) "Drag the shaft to change the bend"
+             (editor/selected-curve state) "Drag the teal handles or flip the selected bend"
+             :else "Drag from tail to head · Flip bend to curve the other way")
     nil))
 
 (defn canvas-pointer-down! [{:keys [app-state] :as session} event]
@@ -1475,9 +1478,11 @@
      [:div.canvas-wrap
       [:svg.canvas {:ref attach-canvas :role "application" :aria-label (or label "Chemical structure editor")
                     :class (cond (= :transform (get-in state [:gesture :mode])) "transforming"
+                                 (= :arrow-handle (get-in state [:gesture :mode])) "reshaping-arrow"
                                  (or (:reaction-edit state) (:reaction-extension state)) "reaction-pick"
                                  (= :lasso (:tool state)) "lasso"
-                                 (= :ring-fill (:tool state)) "ring-fill")
+                                 (= :ring-fill (:tool state)) "ring-fill"
+                                 (editor/arc-under-curve-tool state (:hover state)) "curve-shaft")
                     :style (when (or inspector? (:atom-edit state) (:bond-edit state) (:arrow-edit state) (:text-edit state))
                              {:pointer-events "none"})
                     :tab-index 0 :preserveAspectRatio "xMinYMin meet"
