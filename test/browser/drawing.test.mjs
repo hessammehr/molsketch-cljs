@@ -2248,6 +2248,100 @@ test("link both plus-separated sides of a reaction with one arrow drag", async t
   }
 });
 
+test("place a condition directly on each step of a drawn route", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  await tool("Benzene");
+  for (const x of [180, 540, 900]) await click(x, 300);
+  await tool("Bond");
+  for (const x of [576, 936]) await drag([x, 300], [x + 36, 300]);
+  await drag([972, 300], [990, 269]);
+  await tool("Oxygen (O)");
+  for (const x of [612, 972]) await click(x, 300);
+  await countBonds(21);
+  await tool("Arrow");
+  for (const [x, y] of [[180, 540], [540, 900]]) await drag([x, 300], [y, 300]);
+
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const onShaft = (index, fraction = 0.5) => shafts.nth(index).evaluate((path, fraction) => {
+    const position = path.getPointAtLength(path.getTotalLength() * fraction).matrixTransform(path.getScreenCTM());
+    return [position.x, position.y];
+  }, fraction);
+  const dialog = page.getByRole("dialog", { name: "Add reaction condition" });
+  const entry = dialog.getByRole("textbox", { name: "Reaction condition" });
+  const first = canvas.getByText("Oxidation", { exact: true });
+
+  await tool("Text");
+  await page.mouse.move(...await onShaft(0));
+  await page.getByRole("status").getByText("Click to add a reaction condition", { exact: false }).waitFor();
+  await page.mouse.click(...await onShaft(0));
+  await entry.fill("Oxidation");
+  const firstBox = await first.boundingBox();
+  const [, arrowY] = await onShaft(0);
+  assert.ok(firstBox.y + firstBox.height < arrowY - 6);
+  await dialog.getByRole("button", { name: "Place", exact: true }).click();
+  await canvas.press("Control+z");
+  await first.waitFor({ state: "detached" });
+  await canvas.press("Control+Shift+z");
+  await first.waitFor();
+
+  await tool("Select");
+  await page.mouse.click(...await onShaft(1));
+  const addCondition = page.getByRole("button", { name: "Add condition…", exact: true });
+  await addCondition.click();
+  await entry.fill("Discard this draft");
+  await entry.press("Escape");
+  await addCondition.waitFor();
+  await canvas.getByText("Discard this draft", { exact: true }).waitFor({ state: "detached" });
+  await page.mouse.move(...await onShaft(1, 0.4));
+  await canvas.press("t");
+  await entry.fill("K₂CO₃");
+  await dialog.getByRole("combobox", { name: "Condition position" }).selectOption("below");
+  const second = canvas.getByText("K₂CO₃", { exact: true });
+  assert.ok((await second.boundingBox()).y > (await onShaft(1))[1] + 6);
+  await entry.press("Enter");
+  await dialog.waitFor({ state: "detached" });
+  await tool("Select");
+  await page.mouse.click(...await point([1120, 440]));
+  await screenshot(page, "condition-linked-route.png");
+
+  async function save(format, artifact = false) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (artifact && folder) await download.saveAs(resolve(folder, `condition-linked-route.${format}`));
+    return readFile(await download.path());
+  }
+  function checkLinks(buffer, carbonate) {
+    const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+    const steps = Array.from(xml.getElementsByTagName("step"));
+    const captions = new Map(Array.from(xml.getElementsByTagName("t")).filter(t => t.hasAttribute("id"))
+      .map(t => [t.getAttribute("id"), t.textContent]));
+    assert.deepEqual(steps.map(step => ["Above", "Below"].map(side =>
+      captions.get(step.getAttribute(`ReactionStepObjects${side}Arrow`)) ?? null)),
+    [["Oxidation", null], [null, carbonate]]);
+    assert.equal(steps[0].getAttribute("ReactionStepProducts"), steps[1].getAttribute("ReactionStepReactants"));
+  }
+  const xml = await save("cdxml", true);
+  checkLinks(xml, "K₂CO₃");
+  const expected = ["c1ccccc1>>Oc1ccccc1", "Oc1ccccc1>>COc1ccccc1"];
+  assert.deepEqual((await save("smiles")).toString().trim().split(/\r?\n/), expected);
+  const binary = await save("cdx", true);
+  for (const [format, buffer, carbonate] of [["cdxml", xml, "K₂CO₃"], ["cdx", binary, "K2CO3"]]) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles({ name: `condition-linked-route.${format}`, mimeType: "application/octet-stream", buffer });
+    await countBonds(21);
+    checkLinks(await save("cdxml"), carbonate);
+    assert.deepEqual((await save("smiles")).toString().trim().split(/\r?\n/), expected);
+  }
+});
+
 test("keep neighbouring arrows and conditions with a moved reaction intermediate", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const arrows = canvas.locator('path[fill="none"][stroke-width]');
@@ -2591,6 +2685,14 @@ test("edit restored plus-sign roles after ChemDraw re-saves either format", asyn
   const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
   const plus = canvas.getByText("+", { exact: true });
   const role = canvas.locator('[data-reaction-role="pluses"]');
+  const openFirstStep = async () => {
+    const shaft = await canvas.locator('path[fill="none"][stroke-width]').first().evaluate(path => {
+      const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+      return [p.x, p.y];
+    });
+    await page.mouse.click(...shaft);
+    await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+  };
   for (const [format, filename] of [["cdxml", "reaction-route.cdxml"], ["cdx", "styled-reaction-captions.cdx"]]) {
     const buffer = await readFile(new URL(`../fixtures/native/${filename}`, import.meta.url));
     await tools.getByText("File", { exact: true }).click();
@@ -2603,12 +2705,7 @@ test("edit restored plus-sign roles after ChemDraw re-saves either format", asyn
     await plus.waitFor();
     const captions = format === "cdx" ? ["–H2O", "H2 / Pd"] : ["−H₂O", "H₂ / Pd"];
     for (const caption of captions) await canvas.locator("text").filter({ hasText: caption }).waitFor();
-    const shaft = await canvas.locator('path[fill="none"][stroke-width]').first().evaluate(path => {
-      const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
-      return [p.x, p.y];
-    });
-    await page.mouse.click(...shaft);
-    await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+    await openFirstStep();
     const step = scheme.getByLabel("Reaction step", { exact: true });
     await role.waitFor();
     assert.equal(await step.locator("option").count(), 2);
@@ -2622,8 +2719,8 @@ test("edit restored plus-sign roles after ChemDraw re-saves either format", asyn
     await scheme.getByRole("button", { name: "Apply scheme" }).click();
     await page.getByText("Reaction scheme saved", { exact: true }).waitFor();
     await canvas.press("Control+z");
-    await page.mouse.click(...shaft);
-    await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+    await page.getByRole("button", { name: "Reaction steps…", exact: true }).waitFor({ state: "detached" });
+    await openFirstStep();
     await role.waitFor();
     await scheme.getByRole("button", { name: "Cancel", exact: true }).click();
   }

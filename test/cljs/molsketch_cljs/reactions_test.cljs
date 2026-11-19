@@ -146,6 +146,37 @@
                    (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest native-resaves-preserve-directly-placed-conditions
+  (async done
+    (let [fixture "test/fixtures/native/condition-linked-route"
+          source (cdxml/read (fs/readFileSync "test/fixtures/transfer/condition-linked-route.cdxml" "utf8"))
+          xml (cdxml/read (fs/readFileSync (str fixture ".cdxml") "utf8"))
+          binary (chemdraw/read (cdx/read (fs/readFileSync (str fixture ".cdx"))))
+          conditions (fn [document]
+                       (for [step (first (vals (:schemes document)))
+                             role m/reaction-condition-roles
+                             {:keys [object]} (role step)]
+                         [role (get-in document [:objects object])]))
+          baseline (map (comp :pos second) (conditions source))]
+      (doseq [[document carbonate] [[xml "K₂CO₃"] [binary "K2CO3"]]]
+        (let [[incoming outgoing] (first (vals (:schemes document)))
+              placed (conditions document)
+              caption (get-in outgoing [:below 0 :object])
+              arrow (first (:arrows outgoing))
+              edited (-> (assoc (editor/create document) :selection #{[:objects arrow]})
+                         editor/begin-selected-condition (editor/change-caption-text "Stir") editor/apply-caption)]
+          (is (= [[:above "Oxidation"] [:below carbonate]] (mapv (fn [[role caption]] [role (:text caption)]) placed)))
+          (is (every? #(< % 0.006) (map v/distance baseline (map (comp :pos second) placed))))
+          (is (= (:products incoming) (:reactants outgoing)))
+          (is (= 3 (count (conditions (editor/document edited)))))
+          (is (= (get-in document [:objects caption]) (get-in (editor/document edited) [:objects caption])))))
+      (is (= [0 32 0 32] (mapv :face (:runs (second (second (conditions binary)))))))
+      (-> (js/Promise.all #js [(reaction-smiles/write xml) (reaction-smiles/write binary)])
+          (.then (fn [values]
+                   (is (= "c1ccccc1>>Oc1ccccc1\nOc1ccccc1>>COc1ccccc1" (aget values 0) (aget values 1)))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
 (deftest suggests-oxidation-maps-without-replacing-manual-pairs
   (let [document (-> m/blank
                      (assoc :nodes {1 {:pos [20 40]} 2 {:pos [33 33]} 3 {:pos [46 40]} 4 {:pos [59 33] :isotope 13}

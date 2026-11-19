@@ -481,6 +481,35 @@
     (is (= [60 55] (get-in caption [:text-edit :caption :pos])))
     (is (= atom (get-in overlaid [:text-edit :caption :pos])))))
 
+(deftest text-conditions-preview-with-clearance-and-commit-with-their-reaction-role
+  (let [step {:reactants [[1]] :products [[2]] :arrows [3] :id 5}
+        base (assoc m/blank :nodes {1 {:pos [150 10]} 2 {:pos [10 10]}}
+                     :objects {3 {:kind :arrow :from [135 10] :to [25 10]}}
+                     :schemes {4 [step]})
+        start (assoc (e/create base) :tool :text)
+        opened (e/pointer-down start [80 10] {})
+        preview (e/change-caption-text opened "Heat")
+        id (get-in preview [:text-edit :id])
+        on-side (fn [state side] (get-in (e/document state) [:schemes 4 0 side]))
+        box (fn [state id] (drawing/bounds (e/document state) [] [id]))
+        placed (e/apply-caption preview)
+        extra (-> placed (e/pointer-down [80 10] {}) (e/change-caption-text "NH₄Cl"))
+        new-id (get-in extra [:text-edit :id])
+        below (e/change-condition-side extra :below)
+        free (e/pointer-down start [80 10] {:alt true})
+        ambiguous (update-in base [:schemes 4] conj (assoc step :id 6))]
+    (is (= [{:object id}] (on-side preview :above)))
+    (is (= base (e/document (e/cancel preview))))
+    (is (= base (e/document (e/undo placed))))
+    (is (< (peek (box placed id)) 5))
+    (is (< (peek (box extra new-id)) (second (box placed id))))
+    (is (= (box placed id) (box below id)))
+    (is (> (second (box below new-id)) 15))
+    (is (= [{:object id}] (on-side below :above)))
+    (is (= [{:object new-id}] (on-side below :below)))
+    (is (nil? (get-in free [:text-edit :condition])))
+    (is (nil? (e/condition-target ambiguous [:objects 3])))))
+
 (deftest straight-and-curved-arrows-constrain-the-actual-endpoint
   (doseq [tool [:arrow :curve]]
     (let [base (assoc m/blank :nodes {1 {:pos [5 5]}})

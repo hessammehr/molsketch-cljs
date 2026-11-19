@@ -829,22 +829,29 @@
      [:button {:type "button" :on-click #(close-stereo! session)} "Cancel"]
      [:button {:type "submit" :disabled (boolean pending)} (if pending "Checking…" "Apply")]]]])
 
-(defn caption-editor [{:keys [app-state caption-element] :as session} {:keys [runs anchor existing? caption size-input error base id]}]
+(defn caption-editor [{:keys [app-state caption-element] :as session}
+                      {:keys [runs anchor existing? positioned condition size-input error base id preview]}]
   (let [value (captions/text runs)
-        style (drawing/style base caption)
-        [x y] (:pos caption)
-        top (if existing? (second (picking/object-box base id)) (- y (:font-size style)))
+        style (drawing/style base positioned)
+        [x y] (:pos positioned)
+        top (cond
+              (and condition preview) (second (picking/object-box preview id))
+              existing? (second (picking/object-box base id))
+              :else (- y (:font-size style)))
         alignment ({"start" :left "middle" :center "end" :right} anchor :left)
-        {:keys [entry controls]} (inline-text-layout @app-state [x top] style value alignment 120)]
+        {:keys [entry controls]} (inline-text-layout @app-state [x top] style value alignment 120)
+        label (if condition "Reaction condition" "Caption")]
     [:form.inline-text-editor.caption-editor
-     {:role "dialog" :aria-label (if existing? "Edit caption" "Place caption")
+     {:role "dialog" :aria-label (cond condition "Add reaction condition" existing? "Edit caption" :else "Place caption")
       :on-submit #(do (.preventDefault %) (finish-caption! session true))
       :on-key-down #(cond
                       (= "Escape" (.-key %)) (do (.preventDefault %) (.stopPropagation %) (finish-caption! session false))
-                      (and (= "Enter" (.-key %)) (or (.-metaKey %) (.-ctrlKey %)))
+                      (and (= "Enter" (.-key %))
+                           (or (.-metaKey %) (.-ctrlKey %)
+                               (and condition (= (.-target %) @caption-element) (not (.-shiftKey %)))))
                       (do (.preventDefault %) (.stopPropagation %) (finish-caption! session true)))}
-     [:textarea.inline-entry {:ref #(reset! caption-element %) :auto-focus true :aria-label "Caption"
-                 :placeholder "Caption" :value value :style entry
+     [:textarea.inline-entry {:ref #(reset! caption-element %) :auto-focus true :aria-label label
+                 :placeholder label :value value :style entry
                  :on-change #(swap! app-state editor/change-caption-text (.-value (.-target %)))}]
      [:div.atom-editor.inline-controls {:style controls}
       [:div.caption-controls
@@ -853,11 +860,16 @@
          ^{:key face}
          [:button {:type "button" :aria-label label :title label
                    :on-mouse-down #(.preventDefault %) :on-click #(format-caption! session face)} example])
-       [:select {:aria-label "Caption alignment" :value anchor
-                 :on-change #(swap! app-state editor/change-caption-anchor (.-value (.-target %)))}
-        [:option {:value "start"} "Left"]
-        [:option {:value "middle"} "Centre"]
-        [:option {:value "end"} "Right"]]
+       (if condition
+         [:select {:aria-label "Condition position" :value (name (:side condition))
+                   :on-change #(swap! app-state editor/change-condition-side (keyword (.-value (.-target %))))}
+          [:option {:value "above"} "Above arrow"]
+          [:option {:value "below"} "Below arrow"]]
+         [:select {:aria-label "Caption alignment" :value anchor
+                   :on-change #(swap! app-state editor/change-caption-anchor (.-value (.-target %)))}
+          [:option {:value "start"} "Left"]
+          [:option {:value "middle"} "Centre"]
+          [:option {:value "end"} "Right"]])
        [:label.caption-size "Size"
         [:input {:type "number" :min "1" :step "any" :aria-label "Caption size in points" :value size-input
                  :on-change #(swap! app-state editor/change-caption-size (.-value (.-target %)))}]]]
@@ -1375,6 +1387,7 @@
       (let [document (editor/document state)
             selection (:selection state)
             arrow? (seq (reaction-edit/selected-arrows document selection))
+            condition? (and (= 1 (count selection)) (editor/condition-target document (first selection)))
             extend? (extension/linked-selection? document selection)]
         (when (or arrow? extend?)
           [:div.tool-controls
@@ -1382,6 +1395,9 @@
              [toolbar-button session "Reverse arrow" nil false editor/reverse-arrow])
            (when-let [{:keys [following?]} (editor/selected-following-step state)]
              [toolbar-button session "Follow molecules" nil following? editor/toggle-following-step])
+           (when condition?
+             [:button {:type "button" :title "T over the arrow"
+                       :on-click #(swap! app-state editor/begin-selected-condition)} "Add condition…"])
            (when arrow?
              [:button {:type "button" :title "R" :on-click #(begin-reaction! session true)} "Reaction steps…"])
            (when extend?
@@ -1479,7 +1495,10 @@
                "Drag between molecules to link them, or drag in blank space for a free arrow"
                :else "Drag an arrow from tail to head"))
     :plus "Click between molecules to place the plus sign · Esc to cancel"
-    :text "Click an atom to edit its label · Click blank space for a caption"
+    :text (if (and (not (get-in state [:pointer-modifiers :alt]))
+                   (editor/condition-target (editor/document state) (:hover state)))
+            "Click to add a reaction condition · Alt-click for a free caption"
+            "Click an atom to edit its label · Click blank space for a caption")
     :chain "Drag to draw a chain"
     :curve (cond
              (seq (get-in state [:gesture :curve-contacts])) "Release to place the arrow · ⌘/Ctrl frees the ends"

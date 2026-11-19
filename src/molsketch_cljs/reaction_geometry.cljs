@@ -6,6 +6,7 @@
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reactions :as reactions]
+            [molsketch-cljs.typography :as typography]
             [molsketch-cljs.util :as v]))
 
 (defn participant [document item]
@@ -84,6 +85,32 @@
 (defn- row-clearance [{:keys [normal extent]} half-size side]
   (+ (if (neg? side) (- (first extent)) (second extent))
      (v/inner-product (mapv abs normal) half-size)))
+
+(defn- box-radius [[l t r b] axis]
+  (v/inner-product [(/ (- r l) 2) (/ (- b t) 2)] (mapv abs axis)))
+
+(defn place-condition [document arrow-id step role caption]
+  (let [arrow (get-in document [:objects arrow-id])
+        {:keys [origin length axis normal extent]} (arrow-frame document arrow)
+        center (v/translate origin (v/scale axis (/ length 2)))
+        [nx ny] normal
+        above-side (if (or (neg? ny) (and (zero? ny) (neg? nx))) 1 -1)
+        side (if (= :above role) above-side (- above-side))
+        outward (v/scale normal side)
+        caption-style (drawing/style document caption)
+        box (vec (mapcat identity (or (typography/bounds caption-style caption (:runs caption [{:text (:text caption)}]) [0 0])
+                                      (typography/bounds caption-style caption [{:text "Ag"}] [0 0]))))
+        along-radius (box-radius box axis)
+        obstacle-edges (for [{:keys [atoms object]} (mapcat step m/reaction-condition-roles)
+                             :let [bounds (drawing/bounds document atoms (when object [object]))
+                                   offset (v/displacement center (v/box-center bounds))]
+                             :when (< (abs (v/inner-product axis offset)) (+ along-radius (box-radius bounds axis)))]
+                         (+ (v/inner-product outward offset) (box-radius bounds outward)))
+        shaft-edge (if (neg? side) (- (first extent)) (second extent))
+        gap (* 0.3 (:bond-length caption-style))
+        distance (+ (reduce max shaft-edge obstacle-edges) gap (box-radius box outward))
+        ink-center (v/translate center (v/scale outward distance))]
+    (assoc caption :pos (v/displacement (v/box-center box) ink-center))))
 
 (defn- row-offset [before after [l t r b :as box]]
   (let [center (v/box-center box)
