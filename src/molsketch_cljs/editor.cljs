@@ -75,7 +75,8 @@
                   :transform-edit :template-preview :reaction-extension :bridge)
     (:nudge state) (assoc :message "Move cancelled")
     (:reaction-extension state) (assoc :message "Step placement cancelled")
-    (#{:bond :chain :ring :template} (get-in state [:gesture :mode])) (assoc :selection (get-in state [:gesture :before-selection]))))
+    (#{:bond :chain :ring :template :box :lasso} (get-in state [:gesture :mode]))
+    (assoc :selection (get-in state [:gesture :before-selection]))))
 
 (defn nudge-ready? [state]
   (and (seq (:selection state)) (#{:select :lasso} (:tool state))
@@ -867,8 +868,12 @@
         result (bridge-result state base bridge-start end modifiers previous)]
     (update state :gesture assoc :bridge-result result :preview (:document result))))
 
+(defn- preview-region-selection [state {:keys [base before-selection]} enclosed {:keys [shift]}]
+  (assoc-in state [:gesture :selection-preview]
+            (into (if shift before-selection #{}) (m/expand-selection base enclosed))))
+
 (defn pointer-move [state point modifiers]
-  (if-let [{:keys [mode start last base selection view] :as gesture} (:gesture state)]
+  (if-let [{:keys [mode start last base view] :as gesture} (:gesture state)]
     (let [delta (movement start point modifiers)
           state (assoc-in (track-pointer state point modifiers) [:gesture :last] point)]
       (case mode
@@ -877,8 +882,8 @@
         :lasso (let [points (:points gesture)
                      points (if (> (v/distance (peek points) point) (/ 2 (get-in state [:view :zoom]))) (conj points point) points)]
                  (-> state (assoc-in [:gesture :points] points)
-                     (assoc-in [:gesture :selection-preview] (into selection (m/expand-selection base (selection/lasso base points))))))
-        :box (assoc-in state [:gesture :selection-preview] (into selection (m/expand-selection base (selection/rectangle base start point))))
+                     (preview-region-selection gesture (selection/lasso base points) modifiers)))
+        :box (preview-region-selection state gesture (selection/rectangle base start point) modifiers)
         :arrow-handle (let [[id key grip] (:handle gesture)]
                         (assoc-in state [:gesture :preview]
                                   (reaction-geometry/set-arrow-handle base id key (v/translate grip delta) (not (:alt modifiers)))))
@@ -943,8 +948,8 @@
 (defn refresh-modifiers [state modifiers]
   (let [{:keys [mode start last]} (:gesture state)]
     (cond
-      (and (#{:move :transform :bond :chain :ring :template :bridge :arrow :arrow-handle} mode)
-           (or (not= start last) (#{:ring :template :bridge} mode)))
+      (and (#{:move :transform :bond :chain :ring :template :bridge :arrow :arrow-handle :box :lasso} mode)
+           (or (not= start last) (#{:ring :template :bridge :box :lasso} mode)))
       (pointer-move state last modifiers)
       mode state
       (:reaction-extension state) (preview-extension state (get-in state [:reaction-extension :point]) modifiers)

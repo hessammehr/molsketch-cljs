@@ -433,6 +433,104 @@ test("a zigzag double bond centres by default and joins both continuations", asy
   }
 });
 
+test("lasso a mechanism arrow closely, add a molecule with Shift and move them together", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(158, 309);
+  await click(435, 310);
+  await countBonds(12);
+  await tool("Curved arrow");
+  await drag([300, 310], [570, 310]);
+  const bend = canvas.locator('[data-arrow-handle=":bend"]');
+  await bend.waitFor();
+  await canvas.press("Escape");
+  await tool("Lasso");
+
+  const frame = canvas.locator("[data-transform-frame]");
+  const highlights = canvas.locator("[data-atom-highlight]");
+  const trace = async () => {
+    const route = [[266, 276], [309, 276], [322, 314], [351, 333], [390, 346], [435, 353], [481, 344],
+      [523, 329], [549, 303], [563, 275], [602, 278], [602, 331], [555, 365], [503, 389], [435, 399],
+      [374, 393], [322, 369], [278, 331], [266, 276]];
+    await page.mouse.move(...await point(route[0]));
+    await page.mouse.down();
+    for (const corner of route.slice(1)) await page.mouse.move(...await point(corner));
+    await bend.waitFor();
+    assert.equal(await highlights.count(), 0);
+  };
+
+  await trace();
+  await screenshot(page, "standalone-concave-arrow-lasso.png");
+  await page.mouse.up();
+  await page.getByRole("button", { name: "Reaction steps…" }).waitFor();
+  assert.equal(await frame.count(), 0);
+
+  await page.mouse.dblclick(...await lineEnd(canvas, 0, 1));
+  await frame.waitFor();
+  await trace();
+  await page.keyboard.down("Shift");
+  await highlights.nth(5).waitFor();
+  await page.keyboard.up("Shift");
+  await highlights.first().waitFor({ state: "detached" });
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await frame.waitFor();
+  await bend.waitFor({ state: "detached" });
+
+  await trace();
+  await page.keyboard.down("Shift");
+  await highlights.nth(5).waitFor();
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  await frame.waitFor();
+  await canvas.press("Control+g");
+  const group = canvas.locator("[data-group-id]");
+  await group.waitFor();
+  assert.equal(await group.locator("[data-bond]").count(), 6);
+  const shaft = group.locator('path[fill="none"]').first();
+  const originalPath = await shaft.getAttribute("d");
+  const original = await lineGeometry(canvas);
+  const [x, y] = await shaft.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() * 0.5).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const { x: left, y: top } = await canvas.boundingBox();
+  await drag([x - left, y - top], [x - left + 55, y - top + 78]);
+  await page.waitForFunction(d => document.querySelector('[data-group-id] path[fill="none"]').getAttribute("d") !== d,
+    originalPath);
+  const movedPath = await shaft.getAttribute("d");
+  const moved = await lineGeometry(canvas);
+  assert.deepEqual(moved.slice(6), original.slice(6));
+  const delta = moved[0].slice(0, 2).map((value, axis) => value - original[0][axis]);
+  assert.ok(delta.every(value => value > 10));
+  moved.slice(0, 6).forEach((line, i) => line.forEach((value, coord) =>
+    near(value - original[i][coord], delta[coord % 2], 1e-4)));
+
+  await canvas.press("Control+z");
+  await page.waitForFunction(d => document.querySelector('[data-group-id] path[fill="none"]').getAttribute("d") === d,
+    originalPath);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("Control+Shift+z");
+  await page.waitForFunction(d => document.querySelector('[data-group-id] path[fill="none"]').getAttribute("d") === d,
+    movedPath);
+
+  await tools.getByText("File", { exact: true }).click();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    tools.getByRole("button", { name: "Save editable drawing" }).click(),
+  ]);
+  const saved = await readFile(await download.path());
+  await tools.getByText("File", { exact: true }).click();
+  await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+  await countBonds(0);
+  await tools.getByText("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles({name: "lasso-group.molsketch", mimeType: "application/json", buffer: saved});
+  await countBonds(12);
+  assert.equal(await group.locator("[data-bond]").count(), 6);
+  assert.deepEqual(await lineGeometry(canvas), moved);
+  assert.equal(await shaft.getAttribute("d"), movedPath);
+});
+
 test("build, adjust, export and reopen a bridged alcohol with the pointer", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   assert.ok((await tools.boundingBox()).height <= 46);

@@ -76,10 +76,23 @@
     (assoc bond :display display)
     bond))
 
+(defonce ^:private incident-cache (js/WeakMap.))
+
+(defn- bond-incidence [bonds]
+  ;; Coordinate and view changes reuse the same immutable bond map.
+  (or (.get incident-cache bonds)
+      (let [index (reduce (fn [index bond]
+                            (reduce #(update %1 %2 (fnil conj []) bond) index (set (:nodes bond))))
+                          {} (vals bonds))]
+        (.set incident-cache bonds index)
+        index)))
+
+(defn- incident-bonds [document id]
+  (when-let [bonds (:bonds document)]
+    (get (bond-incidence bonds) id)))
+
 (defn neighbours [document id]
-  (into #{} (mapcat (fn [[_ bond]]
-                     (when (contains? (set (:nodes bond)) id)
-                       (remove #{id} (:nodes bond)))) (:bonds document))))
+  (into #{} (comp (mapcat :nodes) (remove #{id})) (incident-bonds document id)))
 
 (defn component [document start]
   (loop [todo [start] visited #{}]
@@ -526,8 +539,7 @@
           retain-brackets synchronize-groups retain-warnings retain-aromatic ring-fills/retain reconcile-schemes))))
 
 (defn bond-order [document id]
-  (reduce + 0 (for [[_ bond] (:bonds document) :when (contains? (set (:nodes bond)) id)]
-                (:order bond 1))))
+  (reduce + 0 (map #(:order % 1) (incident-bonds document id))))
 
 (def valences {:C [4] :N [3 5] :O [2] :S [2 4 6] :P [3 5]
                :F [1] :Cl [1] :Br [1] :I [1] :B [3] :Si [4]})

@@ -46,6 +46,13 @@
   (is (= [[0 0] [0 0]] (v/clip-line [0 0] [0 0] 2 2)))
   (is (= 4 (count (:nodes (m/sprout ethanol 1))))))
 
+(deftest bond-lookups-follow-the-drawing-version
+  (let [double (m/edit-bond ethanol 5 {:order 2})
+        detached (m/delete-selection double #{[:bonds 5]})]
+    (doseq [[document neighbours order] [[ethanol #{1 3} 2] [double #{1 3} 3] [detached #{1} 1] [ethanol #{1 3} 2]]]
+      (is (= neighbours (m/neighbours document 2)))
+      (is (= order (m/bond-order document 2))))))
+
 (deftest portable-vector-export
   (let [source (svg/write (assoc-in ethanol [:nodes 3 :label] "<OH&>"))]
     (is (.includes source "xmlns=\"http://www.w3.org/2000/svg\""))

@@ -374,16 +374,17 @@
                         [(curves/line [(- x r) (+ y r)] [(+ x r) (- y r)])]]))]
     (assoc geometry :decoration decoration)))
 
-(defn bounds-points [object style]
+(defn painted-paths [object style]
   (let [{:keys [shafts heads decoration]} (layout object style)]
-    (mapcat curves/bounds-points (concat (map :path shafts) (map :contour heads) decoration))))
+    (concat (keep :path shafts) (map :contour heads) decoration)))
+
+(defn bounds-points [object style]
+  (mapcat curves/bounds-points (painted-paths object style)))
 
 (defn distance [object style point]
-  (let [{:keys [shafts heads decoration]} (layout object style)
-        paths (concat (map :path shafts) (map :contour heads) decoration)]
-    (reduce min js/Infinity
-            (for [path paths [a b] (partition 2 1 (curves/samples path))]
-              (v/distance-line-section a b point)))))
+  (reduce min js/Infinity
+          (for [path (painted-paths object style) [a b] (partition 2 1 (curves/samples path))]
+            (v/distance-line-section a b point))))
 
 (defn render [object style]
   (let [{:keys [shafts heads decoration]} (layout object style)

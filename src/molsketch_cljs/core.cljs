@@ -389,7 +389,7 @@
             (do (swap! app-state (cond
                                    (:space state) #(-> % editor/cancel (dissoc :space :space-panned?))
                                    (:nudge state) editor/cancel
-                                   (#{:bond :chain} (get-in state [:gesture :mode])) editor/cancel
+                                   (#{:bond :chain :box :lasso} (get-in state [:gesture :mode])) editor/cancel
                                    (= :transform (get-in state [:gesture :mode])) #(assoc (editor/cancel %) :message "Transform cancelled")
                                    (= :template (:tool state)) editor/disarm-template
                                    (= :bridge (:tool state)) editor/cancel-bridge
@@ -598,7 +598,7 @@
                  :nodes (let [[x y] (get-in document [:nodes id :pos])
                               {:keys [runs box]} (when x (drawing/label-layout document id))]
                           (cond (seq runs) (text-highlight (into (first box) (second box)) zoom id)
-                                x [:circle {:cx x :cy y :r 4.5 :opacity 0.65}]))
+                                x [:circle {:cx x :cy y :r 4.5 :opacity 0.65 :data-atom-highlight id}]))
                  :bonds (bond-highlight document id)
                  :objects (when (#{:text :plus} (get-in document [:objects id :kind]))
                             (text-highlight (picking/object-box document id) zoom id)) nil)]
@@ -1512,7 +1512,7 @@
                        :bridge (when-not (:gesture state) (get-in state [:bridge :result]))
                        nil)]
          [:<>
-          (drawing/structure (or (:document preview) document))
+          [drawing/structure (or (:document preview) document)]
           (when (and (= :template (:tool state)) (:template-point state) (nil? (:gesture state)) (nil? preview))
             (let [{:keys [fragment angle import-source]} (:template state)
                   positioned (if import-source templates/positioned-import templates/positioned)]

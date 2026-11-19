@@ -1,5 +1,6 @@
 (ns molsketch-cljs.arrange-test
   (:require [cljs.test :refer-macros [deftest is async]]
+            [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.selection :as selection]
             [molsketch-cljs.editor :as editor]
@@ -30,6 +31,14 @@
       "Enclosing only the arrow's start does not select the whole arrow")
   (is (contains? (selection/rectangle area-document [-10 -10] [100 60]) [:objects 6])))
 
+(deftest a-concave-lasso-selects-an-arrow-by-its-shaft-and-head
+  (let [arrow (arrows/set-handle {:kind :arrow :from [0 0] :to [108 0]} :bend [54 21.6])
+        document (assoc m/blank :nodes {1 {:pos [54 4]}} :objects {2 arrow})
+        wrapped [[-14 -14] [4 -14] [10 2] [22 10] [36 15] [54 18] [72 15] [88 6] [101 -2] [104 -14]
+                 [121 -14] [121 10] [102 23] [81 32] [54 35] [28 33] [9 24] [-11 10]]]
+    (is (= #{[:objects 2]} (selection/lasso document wrapped)))
+    (is (= #{[:nodes 1]} (selection/lasso document [[-5 -4] [106 -4] [106 28] [-5 28]])))))
+
 (deftest lasso-and-modifier-selections-have-no-document-history
   (let [initial (assoc (editor/create area-document) :tool :lasso :selection #{[:nodes 4]})
         dragged (reduce #(editor/pointer-move %1 %2 {:shift true})
@@ -42,6 +51,22 @@
         toggled (-> initial (editor/pointer-down [0 0] {:shift true}) (editor/pointer-up [0 0] {:shift true}))]
     (is (= #{[:nodes 2]} (:selection toggled)))
     (is (empty? (get-in toggled [:history :past])))))
+
+(deftest shift-updates-region-selection-throughout-the-drag
+  (doseq [tool [:select :lasso]]
+    (let [initial (assoc (editor/create area-document) :tool tool :selection #{[:nodes 4]})
+          start (editor/pointer-down initial [-6 -6] {})
+          points (if (= tool :select) [[5 5]] [[5 -6] [5 5] [-6 5] [-6 -6]])
+          dragged (reduce #(editor/pointer-move %1 %2 {}) start points)
+          held (editor/refresh-modifiers dragged {:shift true})
+          released (editor/refresh-modifiers held {})
+          finished (editor/pointer-up released (peek points) {:shift true})]
+      (is (= #{[:nodes 1] [:nodes 4]} (:selection finished)))
+      (is (= (:selection initial) (:selection (editor/cancel dragged))))
+      (is (= area-document (editor/document finished)))
+      (is (empty? (get-in finished [:history :past])))
+      (is (= #{[:nodes 1] [:nodes 4]} (get-in held [:gesture :selection-preview])))
+      (is (= #{[:nodes 1]} (get-in released [:gesture :selection-preview]))))))
 
 (deftest duplicate-drags-preview-cancel-and-commit-once
   (let [source (cdxml/read (cdxml/write ethanol)) selected (m/all-items source)

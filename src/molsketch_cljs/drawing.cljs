@@ -688,7 +688,7 @@
 (defn bounds
   ([document] (bounds document (keys (:nodes document)) (keys (:objects document))))
   ([document atom-ids object-ids]
-   (let [annotations (stereo-label-layouts document)
+   (let [annotations (when (seq atom-ids) (stereo-label-layouts document))
          ps (concat (mapcat (fn [id] (if (seq (atom-runs document id))
                                       (:box (label-layout document id))
                                       [(get-in document [:nodes id :pos])])) atom-ids)
