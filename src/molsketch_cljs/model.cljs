@@ -40,6 +40,11 @@
 
 (defn reversed-wedge? [bond] (contains? #{:wedge-end :hash-end :hollow-end} (:display bond)))
 
+(def opposite-wedge-end
+  {:wedge :wedge-end :wedge-end :wedge
+   :hash :hash-end :hash-end :hash
+   :hollow :hollow-end :hollow-end :hollow})
+
 (defn wedged-atom [bond]
   (when (= 1 (:order bond 1))
     (case (:display bond)

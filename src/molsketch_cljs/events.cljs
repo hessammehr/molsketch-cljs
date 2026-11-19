@@ -14,16 +14,13 @@
    :shift (aget ev "shiftKey")
    :ctrl (aget ev "ctrlKey")})
 
-(defn svg-point [svg event]
-  (let [p (.createSVGPoint svg)]
-    (set! (.-x p) (.-clientX event))
-    (set! (.-y p) (.-clientY event))
-    (let [p (.matrixTransform p (.inverse (.getScreenCTM svg)))] [(.-x p) (.-y p)])))
+(defn canvas-layer [canvas]
+  (.querySelector canvas "[data-canvas-layer]"))
 
-(defn canvas-offset [svg [width height] [x y]]
-  (let [rect (.getBoundingClientRect svg)
-        screen-width (.-width rect)
-        screen-height (.-height rect)]
-    (when (and (pos? screen-width) (pos? screen-height))
-      [(* width (/ (- x (.-left rect)) screen-width))
-       (* height (/ (- y (.-top rect)) screen-height))])))
+(defn svg-local-point [element [x y]]
+  (when-let [matrix (.getScreenCTM element)]
+    (let [point (.matrixTransform (js/DOMPoint. x y) (.inverse matrix))]
+      [(.-x point) (.-y point)])))
+
+(defn svg-point [element event]
+  (svg-local-point element [(.-clientX event) (.-clientY event)]))

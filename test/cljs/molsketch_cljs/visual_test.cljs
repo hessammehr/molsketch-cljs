@@ -8,6 +8,8 @@
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.svg :as svg]
+            [molsketch-cljs.model :as m]
+            [molsketch-cljs.util :as v]
             [reagent.dom.server :as server]
             ["fs" :as fs]
             ["crypto" :as crypto]))
@@ -51,6 +53,33 @@
                   (js/Promise.resolve nil) cases)
           (.then (fn [_] (fixtures/gallery! cases) (done)))
           (.catch (fn [error] (fixtures/gallery! cases) (is false (str error)) (done)))))))
+
+(deftest ecdysteroid-matches-reference-coordinates-and-wedge-ends
+  (when-let [filename (aget js/process.env "MOLSKETCH_REFERENCE_CDXML")]
+    (let [reference (cdxml/read (fs/readFileSync filename "utf8"))
+          drawn (cdxml/read (fs/readFileSync "test/fixtures/transfer/standalone-ecdysteroid.cdxml" "utf8"))
+          atoms (m/component reference 901)
+          carbonyl-oxygen (first (for [[id atom] (:nodes drawn)
+                                       :when (and (= :O (:elem atom)) (= 2 (m/bond-order drawn id)))]
+                                   id))
+          shift (v/displacement (get-in reference [:nodes 901 :pos]) (get-in drawn [:nodes carbonyl-oxygen :pos]))
+          matches (into {}
+                        (for [id atoms
+                              :let [target (v/translate (get-in reference [:nodes id :pos]) shift)
+                                    distance #(v/distance target (get-in drawn [:nodes % :pos]))
+                                    nearest (apply min-key distance (keys (:nodes drawn)))]]
+                          [id [nearest (distance nearest)]]))
+          mapping (update-vals matches first)
+          edges (into {} (map (juxt :nodes identity)) (vals (:bonds drawn)))]
+      (is (= 34 (count atoms) (count (:nodes drawn)) (count (set (vals mapping)))))
+      (is (every? #(< % 0.015) (map second (vals matches))))
+      (let [bonds (filter #(every? atoms (:nodes %)) (vals (:bonds reference)))
+            shape (fn [bond] (let [display (:display bond :solid)]
+                               (if (m/reversed-wedge? bond) (m/opposite-wedge-end display) display)))]
+        (is (= 37 (count bonds) (count edges)))
+        (doseq [before bonds :let [after (edges (into #{} (map mapping) (:nodes before)))]]
+          (is (= [(:order before 1) (shape before) (mapping (m/wedged-atom before))]
+                 [(:order after 1) (shape after) (m/wedged-atom after)])))))))
 
 (deftest specimen-re-saved-in-chemdraw
   (async done

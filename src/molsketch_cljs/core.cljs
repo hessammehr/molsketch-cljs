@@ -42,7 +42,7 @@
 
 (defn update-viewport [state svg view size]
   (let [client (get-in state [:pointer-modifiers :client])
-        offset (when (and svg client) (events/canvas-offset svg size client))]
+        offset (when (and svg client) (events/svg-local-point svg client))]
     (editor/change-view (assoc state :pointer-offset offset) view size)))
 
 (defn fit! [{:keys [app-state svg-element] :as session} & [selection?]]
@@ -56,7 +56,7 @@
       (swap! app-state update-viewport @svg-element (editor/fitted-view (arrange/bounds document selection) size) size))))
 
 (defn point [{:keys [svg-element]} event]
-  (events/svg-point @svg-element event))
+  (events/svg-point (events/canvas-layer @svg-element) event))
 
 (defn zoom-at! [{:keys [app-state]} position factor & [modifiers]]
   (swap! app-state
@@ -1403,8 +1403,13 @@
   (case (:tool state)
     :select "Double-click an atom or bond to select its molecule · Enter to edit"
     :lasso "Drag around artwork to select"
-    :bond (let [[label] (first (filter #(= (:bond-properties state) (second %)) brush-options))]
-            (str (or label "Single") " bond · Click an atom or drag"))
+    :bond (let [properties (:bond-properties state)
+                [label] (first (filter #(= properties (second %)) brush-options))]
+            (cond
+              (editor/wedge-brush-reverses? (editor/document state) (:hover state) (:display properties))
+              "Click to reverse the wedge direction"
+              (= :bonds (first (:hover state))) (str "Click to apply " (str/lower-case (or label "single")))
+              :else (str (or label "Single") " bond · Click an atom or drag")))
     :element (str (name (:element-tool state)) " · Click an atom to replace it, or click blank space to add one")
     :ring (or (get-in state [:ring-preview :error])
               (case (first (:hover state))
@@ -1462,7 +1467,7 @@
   (let [state (assoc @app-state :ring-preview (editor/ring-preview @app-state))
         document (editor/document state)
         inspector? (or (:style-edit state) (:repeat-edit state) (:transform-edit state))
-        {:keys [x y zoom]} (:view state) [width height] (:size state)]
+        {:keys [x y zoom]} (:view state)]
     [:div.molsketch-editor {:on-key-down #(key-down! session %)
                            :on-key-up #(key-up! session %)
                            :on-paste #(paste! session %)
@@ -1496,8 +1501,7 @@
                                  (editor/arc-under-curve-tool state (:hover state)) "curve-shaft")
                     :style (when (or inspector? (:atom-edit state) (:bond-edit state) (:arrow-edit state) (:text-edit state))
                              {:pointer-events "none"})
-                    :tab-index 0 :preserveAspectRatio "xMinYMin meet"
-                    :viewBox (str x " " y " " (/ width zoom) " " (/ height zoom))
+                    :tab-index 0
                     :on-context-menu #(canvas-context-menu! session %)
                     :on-pointer-down #(canvas-pointer-down! session %)
                     :on-pointer-move #(swap! app-state editor/pointer-move (point session %) (modifiers session %))
@@ -1514,7 +1518,8 @@
                        :template (:template-preview state)
                        :bridge (when-not (:gesture state) (get-in state [:bridge :result]))
                        nil)]
-         [:<>
+         [:g {:data-canvas-layer true
+              :transform (str "scale(" zoom ") translate(" (- x) " " (- y) ")")}
           [drawing/structure (or (:document preview) document)]
           (when (and (= :template (:tool state)) (:template-point state) (nil? (:gesture state)) (nil? preview))
             (let [{:keys [fragment angle import-source]} (:template state)

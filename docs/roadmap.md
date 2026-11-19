@@ -29,6 +29,7 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [x] Arrange acyclic forks and joins with separate arrow endpoints at shared molecules. Place later co-reactants and their plus signs beside an existing intermediate. Exercise the preview and CDXML export on a route drawn in Labo.
 - [x] Extend a reaction from an existing molecule or a linked arrow with a single product. Verify a cancellable preview, Undo and Redo, in-place product edits, and mapped CDXML from a route built by copying its intermediate.
 - [x] Use the same bond-order editing logic in the inspector, shortcuts and agent. Verify an alcohol-to-ketone edit on a copied 34-atom ecdysteroid, including explicit hydrogen updates, neighbouring stereochemistry and retained atom pairs.
+- [x] Recreate the reference's 34-atom ecdysteroid from a blank standalone canvas. Fuse four rings, draw the branches, set the bond orders, and add all eleven wedges and seven oxygen labels. Reverse an existing wedge with a brush click and undo it. Reopen both browser downloads in Molsketch and check the stereochemical SMILES against the saved reference.
 - [ ] Compare common editing and multistep drawing workflows directly with the installed ChemDraw for interaction count, layout quality, and chemical round-trip fidelity.
 
 - [x] Bond creation, angle snapping, atom joining, moving, rectangular selection, and connected-component selection.
@@ -39,6 +40,7 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [x] Element changes, multiple bonds, wedge/hash rendering, inferred hydrogens, charges/isotopes in the model.
 - [x] Basic captions, straight/curved arrows, rotation, zoom/pan, native drawing files, and browser autosave.
 - [x] Fit the selection or full drawing and zoom at the pointer. Retarget hover shortcuts after a viewport change. Verify a focused bond edit on an ecdysteroid in Labo, return to the full view, and undo the bond edit in that view.
+- [x] Keep the drawing scale and pointer coordinates aligned while the toolbar or viewport resizes. Verify the transform before the resize notification, a bond click at the visible endpoint, and Fit after the resize.
 - [x] Edit multiline captions and reaction conditions in place with a live preview, range formatting, alignment, and one-step Undo. Preserve styled text and reaction links through browser SVG copy and molsketch readback of CDX and CDXML.
 - [ ] Rich atom-label editing, charge/isotope/radical controls, abbreviations with chemically valid expansion.
 - [x] Atom/label inspector with preview, cancellation and one-step undo; compact formula input, charge/radical shortcuts, isotope and explicit-H settings, carbon labels and label placement.

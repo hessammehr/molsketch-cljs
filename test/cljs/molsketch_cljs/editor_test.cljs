@@ -298,6 +298,21 @@
                     [a b] (drawing/visible-bond-axis (e/document dragged) 2 4)]]
         (is (and a b (>= (v/distance a b) (- (* 0.55 length) 1e-6))))))))
 
+(deftest a-stereo-brush-click-reverses-an-existing-wedge
+  (doseq [[display opposite] [[:wedge :wedge-end] [:hash :hash-end] [:hollow :hollow-end]]]
+    (let [base (-> m/blank (assoc :nodes {1 {:pos [0 0]} 2 {:pos [14 0]}}) (m/connect 1 2))
+          properties {:order 1 :display display}
+          click #(-> % (e/pointer-down [7 0] {}) (e/pointer-up [7 0] {}))
+          state (assoc (e/create base) :tool :bond :bond-properties properties)
+          applied (click state)
+          flipped (click applied)]
+      (is (= display (get-in (e/document applied) [:bonds 3 :display])))
+      (is (= opposite (get-in (e/document flipped) [:bonds 3 :display])))
+      (is (= (:nodes base) (:nodes (e/document flipped))))
+      (is (= (e/document applied) (e/document (click flipped)) (e/document (e/undo flipped))))
+      (let [shortcut (e/bond-shortcut (assoc flipped :hover [:bonds 3]) properties)]
+        (is (= (e/document applied) (e/document shortcut)))))))
+
 (deftest drawing-bonds-snaps-at-the-same-screen-distance-at-different-zooms
   (let [base (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [48 0]}})]
     (doseq [zoom [0.5 2.5 10]]

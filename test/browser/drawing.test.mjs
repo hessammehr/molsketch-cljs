@@ -219,12 +219,12 @@ test("text opens at the drawing and selection follows the connected molecule", a
   assert.ok((await frame.boundingBox()).x < x && (await frame.boundingBox()).x + (await frame.boundingBox()).width < split);
   await canvas.dblclick({ position: { x: 680, y: 229 } });
   await page.waitForFunction(x => document.querySelector("[data-transform-frame] polygon")?.getBoundingClientRect().x > x, split);
-  const view = await canvas.getAttribute("viewBox");
+  const view = await canvas.locator("[data-canvas-layer]").getAttribute("transform");
   const geometry = await lineGeometry(canvas);
   await page.keyboard.down("Space");
   await drag([644, 260], [675, 310]);
   await page.keyboard.up("Space");
-  await page.waitForFunction(view => document.querySelector("svg.canvas").getAttribute("viewBox") !== view, view);
+  await page.waitForFunction(view => document.querySelector("[data-canvas-layer]")?.getAttribute("transform") !== view, view);
   assert.deepEqual(await lineGeometry(canvas), geometry);
 });
 
@@ -245,10 +245,41 @@ test("all element keys from ChemDraw act at the atom hotspot", async t => {
   }
   await canvas.press("h");
   await canvas.getByText("H", { exact: true }).waitFor();
-  const before = await canvas.getAttribute("viewBox");
+  const before = await canvas.locator("[data-canvas-layer]").getAttribute("transform");
   await page.mouse.move(...await point([760, 530]));
   await canvas.press("f");
-  await page.waitForFunction(view => document.querySelector("svg.canvas").getAttribute("viewBox") !== view, before);
+  await page.waitForFunction(view => document.querySelector("[data-canvas-layer]")?.getAttribute("transform") !== view, before);
+});
+
+test("resizing the drawing area keeps the artwork and pointer at the same scale", async t => {
+  const { page, canvas, tool, point, drag, countBonds } = await drawing(t);
+  await tool("Bond");
+  await drag([275, 230], [311, 230]);
+  await countBonds(1);
+  const matrix = await canvas.evaluate(svg => {
+    const line = svg.querySelector("[data-bond] line");
+    const get = () => {
+      const { a, d, e, f } = line.getScreenCTM();
+      return [a, d, e, f];
+    };
+    const before = get();
+    // Measure both transforms in the same frame, before ResizeObserver delivers the change.
+    svg.parentElement.style.flex = "0 0 330px";
+    return { before, after: get(), height: svg.getBoundingClientRect().height };
+  });
+  assert.equal(matrix.height, 330);
+  assert.deepEqual(matrix.after, matrix.before);
+  const endpoint = await lineEnd(canvas, 0, 2);
+  await page.mouse.click(...endpoint);
+  await countBonds(2);
+  const [first, second] = await lineGeometry(canvas);
+  assert.deepEqual(first.slice(2), second.slice(0, 2));
+  near(bondLength(second), bondLength(first));
+  await canvas.press("Escape");
+  await page.mouse.move(...await point([705, 175]));
+  await canvas.press("f");
+  await page.waitForFunction(scale => document.querySelector("[data-canvas-layer]")?.getScreenCTM().a > scale,
+    matrix.before[0]);
 });
 
 test("stretching double and triple bonds keeps the stroke spacing fixed", async t => {
@@ -1212,6 +1243,136 @@ test("draw a Boc-protected chiral bromopyrrolidine with a labelled nitrogen", as
   await canvas.getByText("Boc", { exact: true }).waitFor();
   await canvas.getByText("Br", { exact: true }).waitFor();
   await canvas.locator("text").filter({ hasText: "15N" }).waitFor();
+});
+
+test("recreate the reference ecdysteroid from a blank drawing and reopen both ChemDraw formats", async t => {
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  const coordinates = [
+    [49.88,124.18], [49.88,109.78], [62.35,102.58], [62.35,88.18], [49.88,80.98], [37.41,88.18],
+    [24.94,80.98], [12.47,88.18], [0,80.98], [12.47,102.58], [0,109.78], [24.94,109.78],
+    [37.41,102.58], [37.41,73.78], [49.88,66.58], [62.35,59.39], [74.82,66.58], [74.82,80.98],
+    [76.32,95.30], [88.51,85.43], [96.97,73.78], [88.51,62.14], [92.96,48.44], [79.27,43.99],
+    [89.97,34.36], [107.04,45.45], [117.22,55.63], [110.77,31.54], [124.68,27.81], [128.40,13.91],
+    [132.13,0], [118.22,3.72], [142.31,10.18], [76.32,52.27],
+  ];
+  const placed = ([x, y]) => [225 + 2.5 * x, 195 + 2.5 * y];
+  const atom = id => placed(coordinates[id - 1]);
+  const mid = (a, b) => a.map((value, axis) => (value + b[axis]) / 2);
+  const onBond = (a, b) => mid(atom(a), atom(b));
+  const key = async (at, shortcut) => {
+    await page.mouse.move(...await point(at));
+    await canvas.press(shortcut);
+  };
+  const identity = "CC(C)(O)CC[C@@H](O)[C@](C)(O)[C@H]1CC[C@@]2(O)C3=CC(=O)[C@@H]4C[C@@H](O)[C@@H](O)C[C@]4(C)[C@H]3CC[C@]12C";
+  async function download(format) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [file] = await Promise.all([
+      page.waitForEvent("download", { timeout: 10000 }),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    return file;
+  }
+  async function assertIdentity() {
+    assert.equal((await readFile(await (await download("smiles")).path(), "utf8")).trim(), identity);
+  }
+
+  // Fuse three six-membered rings and one five-membered ring.
+  await tool("Ring");
+  await drag(placed([24.94, 95.38]), placed([35.33, 89.38]));
+  await countBonds(6);
+  await drag(onBond(6, 13), placed([48, 95.38]));
+  await countBonds(11);
+  await drag(onBond(4, 5), placed([62.35, 73.78]));
+  await countBonds(16);
+  await tool("5-ring");
+  await drag(onBond(17, 18), placed([87, 73.78]));
+  await countBonds(20);
+
+  // Use free endpoints for the small deviations from standard angles in the reference.
+  await tool("Bond");
+  const branches = [[2,1], [8,9], [10,11], [6,14], [18,19], [22,23], [23,24], [23,25],
+    [23,26], [26,27], [26,28], [28,29], [29,30], [30,31], [30,32], [30,33], [17,34]];
+  await page.keyboard.down("Alt");
+  for (const [index, [first, last]] of branches.entries()) {
+    await drag(atom(first), atom(last));
+    await countBonds(21 + index);
+  }
+  await page.keyboard.up("Alt");
+  await tool("Select");
+  await key(onBond(2, 1), "2");
+  await key(onBond(3, 4), "2");
+
+  const stereo = [[8,9,"w"], [10,11,"w"], [13,12,"h"], [6,14,"w"], [5,15,"w"],
+    [18,19,"h"], [22,21,"w"], [23,24,"w"], [23,25,"h"], [26,27,"w"], [17,34,"w"]];
+  const edges = await canvas.locator("[data-bond] line").evaluateAll(lines => lines.map(line => {
+    const ends = [1, 2].map(i => {
+      const p = new DOMPoint(line[`x${i}`].baseVal.value, line[`y${i}`].baseVal.value)
+        .matrixTransform(line.getScreenCTM());
+      return [p.x, p.y];
+    });
+    return { ends, id: line.closest("[data-bond]").getAttribute("data-bond") };
+  }));
+  const distance = ([x, y], [u, v]) => Math.hypot(x - u, y - v);
+  let methyl;
+  for (const [center, other, shortcut] of stereo) {
+    const from = await point(atom(center));
+    const to = await point(atom(other));
+    const match = edges.find(({ ends: [a, b] }) =>
+      (distance(a, from) < 8 && distance(b, to) < 8) || (distance(b, from) < 8 && distance(a, to) < 8));
+    assert.ok(match, `expected a visible bond at ${center}–${other}`);
+    const hotspot = mid(...match.ends);
+    await page.mouse.move(...hotspot);
+    await canvas.press(distance(match.ends[0], from) < 8 ? shortcut : `Shift+${shortcut}`);
+    if (center === 6) methyl = { id: match.id, hotspot };
+  }
+  await tool("Wedge bond");
+  const wedge = canvas.locator(`[data-bond="${methyl.id}"] polygon`);
+  const original = await wedge.getAttribute("points");
+  const hint = page.getByText("Click to reverse the wedge direction");
+  await page.mouse.move(...methyl.hotspot);
+  await hint.waitFor();
+  await page.mouse.click(...methyl.hotspot);
+  await page.waitForFunction(({ id, original }) => {
+    const points = document.querySelector(`[data-bond="${id}"] polygon`)?.getAttribute("points");
+    return points && points !== original;
+  }, { id: methyl.id, original });
+  await canvas.press("Control+z");
+  await page.waitForFunction(({ id, original }) =>
+    document.querySelector(`[data-bond="${id}"] polygon`)?.getAttribute("points") === original,
+    { id: methyl.id, original });
+
+  await tool("Select");
+  for (const id of [1, 9, 11, 19, 24, 27, 31]) await key(atom(id), "o");
+  await page.waitForFunction(() => document.querySelectorAll("svg.canvas text").length === 7);
+  await click(800, 450);
+  await screenshot(page, "standalone-ecdysteroid.png");
+  await assertIdentity();
+  const exported = [];
+  for (const format of ["cdxml", "cdx"]) {
+    const file = await download(format);
+    const name = `standalone-ecdysteroid.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await file.saveAs(resolve(folder, name));
+    exported.push({ name, mimeType: "application/octet-stream", buffer: await readFile(await file.path()) });
+  }
+  const xml = new DOMParser().parseFromString(exported[0].buffer.toString("utf8"), "application/xml");
+  const saved = Array.from(xml.getElementsByTagName("n"), node => node.getAttribute("p").split(" ").map(Number));
+  assert.equal(saved.length, coordinates.length);
+  const origin = [0, 1].map(axis => Math.min(...saved.map(pos => pos[axis])));
+  for (const [x, y] of coordinates) {
+    const target = [origin[0] + x, origin[1] + y];
+    assert.ok(saved.some(pos => distance(pos, target) < 0.015), `expected an atom at ${x}, ${y}`);
+  }
+  for (const file of exported) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await countBonds(37);
+    await assertIdentity();
+  }
 });
 
 test("draw and edit a curved equilibrium arrow with two editable shafts", async t => {

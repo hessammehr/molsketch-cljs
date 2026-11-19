@@ -762,12 +762,22 @@
     (throw (ex-info "Move overlapping atoms apart before connecting them" {}))
     (drawing/reflow-imported-labels document (construction/draw-bond document a b properties) [a b])))
 
+(defn wedge-brush-reverses? [document [kind id] display]
+  (when-let [opposite (m/opposite-wedge-end display)]
+    (and (= :bonds kind) (#{display opposite} (get-in document [:bonds id :display])))))
+
 (defn bond-preview [gesture point modifiers]
   (let [{:keys [base target start view bond-properties]} gesture
         [kind id] target
         click? (<= (* (v/distance start point) (:zoom view)) 3)]
     (if (= kind :bonds)
-      {:document (if click? (construction/change-bond base id bond-properties) base)}
+      {:document (if click?
+                   (let [display (get-in base [:bonds id :display])
+                         properties (cond-> bond-properties
+                                      (wedge-brush-reverses? base target (:display bond-properties))
+                                      (assoc :display (m/opposite-wedge-end display)))]
+                     (construction/change-bond base id properties))
+                   base)}
       (let [[doc a] (if (= kind :nodes) [base id] (m/add-atom base start))
             origin (get-in doc [:nodes a :pos])
             b (when-not click? (atom-at base point (pointer-radius view)))

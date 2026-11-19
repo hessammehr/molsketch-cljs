@@ -1,5 +1,6 @@
 (ns molsketch-cljs.item-menu
   (:require [molsketch-cljs.editor :as editor]
+            [molsketch-cljs.events :as events]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.util :as v]))
 
@@ -34,7 +35,7 @@
                                :style-edit :text-edit :stereo-edit :repeat-edit :transform-edit :condense-edit
                                :template-panel :structure-input :import-request]))
     (when-let [[x y] (target-position (editor/document @state) target)]
-      (let [p (.matrixTransform (js/DOMPoint. x y) (.getScreenCTM canvas))]
+      (let [p (.matrixTransform (js/DOMPoint. x y) (.getScreenCTM (events/canvas-layer canvas)))]
         (swap! state assoc :item-menu
                {:target target :style (position-style canvas (or client-point [(.-x p) (.-y p)]))})
         true))))
