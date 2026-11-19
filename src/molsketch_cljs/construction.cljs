@@ -55,20 +55,57 @@
   (let [{:keys [hydrogen-count] :as node} (get-in document [:nodes id])]
     (if (and (pos? order) (pos? (or hydrogen-count 0)) (atoms/simple-label? node))
       (m/edit-atom document id
-                   (atoms/update-node node {:hydrogen-count (max 0 (- hydrogen-count order))}))
+                   (atoms/update-node node {:hydrogen-count (max 0 (- hydrogen-count (js/Math.ceil order)))}))
       document)))
+
+(defn restore-hydrogens [before document id increase]
+  (let [{:keys [hydrogen-count radical] :as node} (get-in before [:nodes id])]
+    (if (and (neg? increase) (int? increase) (some? hydrogen-count) (not (pos? (or radical 0)))
+             (atoms/simple-label? node)
+             (some #{(+ (m/bond-order before id) hydrogen-count)} (m/allowed-valences node)))
+      (m/edit-atom document id (atoms/update-node node {:hydrogen-count (- hydrogen-count increase)}))
+      document)))
+
+(defn clear-planar-carbon-stereo [before document endpoints]
+  (let [already-multiple (into #{} (comp (filter #(> (:order % 1) 1)) (mapcat :nodes)) (vals (:bonds before)))
+        centers (into #{} (filter (fn [id]
+                                    (let [node (get-in before [:nodes id])]
+                                      (and (= :C (:elem node :C)) (not (:abbreviation node))
+                                           (atoms/simple-label? node) (not (already-multiple id)))))) endpoints)
+        stale (keep (fn [[id bond]] (when (centers (m/wedged-atom bond)) id)) (:bonds document))
+        native? (or (:cdx-source before) (seq (:cdx-imports before)))]
+    (m/retain-warnings
+     (reduce (fn [doc id]
+               (update-in doc [:nodes id]
+                          (fn [node]
+                            (cond-> (dissoc node :mol-parity :stereo-group :stereo-label :stereo-label-hidden?)
+                              native? (assoc :clear-source-stereo? true)))))
+             (reduce #(m/edit-bond %1 %2 {:display :solid}) document stale) centers))))
 
 (defn draw-bond [document a b properties]
   (let [connected (m/connect document a b properties)]
     (if (= connected document)
       document
-      (reduce #(consume-hydrogens %1 %2 (:order properties 1)) connected [a b]))))
+      (let [order (:order properties 1)
+            changed (reduce #(consume-hydrogens %1 %2 order) connected [a b])]
+        (if (> order 1) (clear-planar-carbon-stereo document changed [a b]) changed)))))
 
 (defn change-bond [document id properties]
   (let [before (get-in document [:bonds id])
+        old-order (:order before 1)
+        order (:order properties old-order)
+        increase (- order old-order)
+        wedge? (m/wedged-atom (assoc (merge before properties) :order 1))
+        properties (cond-> properties
+                     (and (not= old-order order) (> order 1) wedge?) (assoc :display :solid))
         changed (m/edit-bond document id properties)
-        increase (- (:order properties (:order before 1)) (:order before 1))]
-    (reduce #(consume-hydrogens %1 %2 increase) changed (m/ends before))))
+        endpoints (m/ends before)
+        changed (cond
+                  (pos? increase) (reduce #(consume-hydrogens %1 %2 increase) changed endpoints)
+                  (neg? increase) (reduce #(restore-hydrogens document %1 %2 increase) changed endpoints)
+                  :else changed)]
+    (if (and (= old-order 1) (> order 1))
+      (clear-planar-carbon-stereo document changed endpoints) changed)))
 
 (defn join-identity [node]
   (assoc (select-keys node [:isotope :hydrogen-count :valence :mass-difference :atom-map])

@@ -1110,7 +1110,7 @@
       (let [before (get-in base [:bonds id :style])
             style (patch-dimensions before (:dimensions initial) (:dimensions fields))
             properties (cond-> properties (not= before style) (assoc :style style))]
-        (assoc state :bond-edit (assoc edit :preview (m/edit-bond base id properties))))
+        (assoc state :bond-edit (assoc edit :preview (construction/change-bond base id properties))))
       (catch :default error
         (assoc state :bond-edit (assoc edit :error (.-message error) :error-field (:field (ex-data error))))))))
 

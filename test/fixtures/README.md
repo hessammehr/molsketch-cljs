@@ -52,6 +52,8 @@ The reaction SMILES esterification sheet imports two reactants, a proton as the 
 
 The extended reaction sheet starts with one phenol. Extending from the molecule and then from the first linked arrow makes two editable copies. The plan modifies each copy into the next product and keeps the intermediate shared. Focused tests cover preview cancellation, branch placement, undo, and removal of obsolete automatic pairs after a product atom changes.
 
+The ecdysteroid edit starts from the 20-hydroxyecdysone used in the specimen. It copies the scaffold into a reaction and changes one secondary alcohol to a ketone. The comparison uses an independently specified product SMILES. Tests cover explicit hydrogen counts, an adjacent stereocentre, and stale stereo flags in imported CDXML.
+
 The cleanup sheet shows the same esterification before and after cleaning one atom in each participant. It checks the positions of both molecules, the retained linked arrows and conditions, and the identity of both stereocentres.
 
 The stereo and generic attachment control uses a reversed internal bond order to check that a condensed NHCH3 and its host agree about the hashed wedge. It also checks that OR keeps a generic R when expanded and round-tripped in CDX and CDXML.

@@ -67,4 +67,5 @@
         document (assoc-in document [:objects arrow-id] arrow)
         step {:reactants [source] :products [product] :arrows [arrow-id] :atom-map pairs :auto-map pairs}
         [document scheme] (reactions/save-scheme document scheme (conj (vec (get-in document [:schemes scheme])) step))]
-    {:document document :selection selection :scheme scheme :arrow arrow-id :product product}))
+    {:document document :selection selection :scheme scheme :arrow arrow-id :product product
+     :bonds (mapv #(ids [:bonds %]) (sort (keys (:bonds fragment))))}))

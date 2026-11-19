@@ -221,14 +221,18 @@
     (assoc document :aromatic active) (dissoc document :aromatic)))
 
 (defn retain-warnings [document]
-  (let [items (all-items document)]
+  (let [items (all-items document)
+        cleared? (fn [{:keys [feature items]}]
+                   (when-let [flag (case feature
+                                     (:atom-type :atom-query) :replace-source-atom?
+                                     (:implicit-stereo :enhanced-stereo) :clear-source-stereo?
+                                     nil)]
+                     (and (seq items) (every? #(get-in document (conj % flag)) items))))]
     (cond-> document
       (contains? document :warnings)
       (update :warnings #(filterv (fn [warning]
                                     (and (or (nil? (:items warning)) (seq (set/intersection items (:items warning))))
-                                         (not (and (#{:atom-type :atom-query} (:feature warning))
-                                                   (seq (:items warning))
-                                                   (every? (fn [item] (get-in document (conj item :replace-source-atom?))) (:items warning)))))) %)))))
+                                         (not (cleared? warning)))) %)))))
 
 (defn selection-nodes [document selection]
   (reduce (fn [ids [kind id]]

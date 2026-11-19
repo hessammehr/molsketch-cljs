@@ -2,6 +2,7 @@
   (:require [cljs.test :refer-macros [async deftest is]]
             [clojure.string :as str]
             [molsketch-cljs.chemistry :as chemistry]
+            [molsketch-cljs.construction :as construction]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.formats.cdx :as cdx]
@@ -9,6 +10,42 @@
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.molfile :as molfile]
             [molsketch-cljs.model :as m]))
+
+(deftest carbonyl-edits-update-hydrogens-and-clear-only-the-new-planar-centre
+  (let [source (str "<CDXML><page id='1'><fragment id='15'>"
+                    "<n id='2' p='60 40' AS='R' ShowAtomStereo='yes' NumHydrogens='1' EnhancedStereoType='Absolute'/>"
+                    "<n id='3' p='60 25' Element='8' NumHydrogens='1'/>"
+                    "<n id='4' p='46 48' AS='S' ShowAtomStereo='yes'/>"
+                    "<n id='5' p='74 48'/><n id='6' p='33 41' Element='9'/><n id='7' p='46 63' Element='17'/>"
+                    "<b id='8' B='2' E='3'/><b id='9' B='4' E='2' Display='WedgeBegin'/>"
+                    "<b id='10' B='2' E='5' Display='WedgedHashBegin'/><b id='11' B='4' E='6'/><b id='12' B='4' E='7'/>"
+                    "</fragment></page></CDXML>")
+        document (cdxml/read source)
+        start (assoc (editor/create document) :selection #{[:bonds 8]})
+        opened (editor/begin-bond-edit start 8)
+        preview (editor/preview-bond opened :order 2)
+        applied (editor/apply-bond-edit preview)
+        result (editor/document applied)
+        shortcut (editor/document (editor/bond-shortcut start {:order 2 :display :solid}))
+        reduced (construction/change-bond result 8 {:order 1})
+        implicit (cdxml/read (str/replace source "AS='R'" "AS='R' HDot='yes'"))
+        implicit-edited (construction/change-bond implicit 8 {:order 2})
+        xml (cdxml/write result)
+        reopened (cdxml/read xml)]
+    (is (= [:absolute] (get-in document [:nodes 2 :stereo-group])))
+    (is (some #(= :implicit-stereo (:feature %)) (:warnings implicit)))
+    (is (empty? (:warnings implicit-edited)))
+    (is (= result shortcut (editor/document preview)))
+    (is (= document (editor/document (editor/cancel preview)) (editor/document (editor/undo applied))))
+    (is (= [0 0] (mapv #(:hydrogen-count (get-in result [:nodes %])) [2 3])))
+    (is (= [1 1] (mapv #(:hydrogen-count (get-in reduced [:nodes %])) [2 3])))
+    (is (nil? (get-in result [:nodes 2 :stereo-group])))
+    (is (= :solid (get-in result [:bonds 10 :display]) (get-in reopened [:bonds 10 :display])))
+    (is (= 4 (m/wedged-atom (get-in result [:bonds 9])) (m/wedged-atom (get-in reopened [:bonds 9]))))
+    (is (not (str/includes? xml "AS=\"R\"")))
+    (is (not (str/includes? (cdxml/write implicit-edited) "HDot=")))
+    (is (str/includes? xml "AS=\"S\""))
+    (is (= 2 (get-in reopened [:bonds 8 :order])))))
 
 (deftest switching-an-imported-bond-to-automatic-positions
   (let [source (str "<CDXML><page id='1'><fragment id='6'>"

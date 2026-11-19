@@ -226,7 +226,7 @@
    "transform" [:items :at :angle :factor]
    "group" [:id :items] "ungroup" [:items] "reaction" [:id :scheme :steps]
    "infer-reaction" [:id :items] "layout-reaction" [:scheme] "map-reaction" [:scheme :step]
-   "extend-reaction" [:id :items :at :arrow :atoms]
+   "extend-reaction" [:id :items :at :arrow :atoms :bonds]
    "repeat-unit" [:items :shape :label :connectivity]
    "aromatic" [:mode :items] "template" [:name :at :atom :bond :anchor :edge :side :angle :atoms :bonds :attachment]
    "duplicate" [:items :offset] "reflect" [:items :axis] "align" [:items :mode :to] "distribute" [:items :axis]
@@ -291,7 +291,7 @@
                        node (atoms/update-node (get-in document [:nodes atom-id]) properties (get-in document [:style :font]))
                        edited (m/edit-atom document atom-id node)]
                    (assoc context :document (if (contains? properties :elem) (editor/space-around-atom edited atom-id) edited)))
-      "set-bond" (assoc context :document (m/edit-bond document (reference context :bonds id) (bond-properties properties)))
+      "set-bond" (assoc context :document (construction/change-bond document (reference context :bonds id) (bond-properties properties)))
       "stereo-group" (let [changes (select-keys command [:group :show-label])
                            ids (m/stereo-targets document (targets context command))]
                        (require! (seq changes) "Supply a group or label visibility")
@@ -407,12 +407,13 @@
       "layout-reaction" (let [id (reference context :schemes (:scheme command))]
                           (assoc context :document (reaction-layout/arrange-horizontal document (get-in document [:schemes id]))))
       "extend-reaction" (let [plan (reaction-extension/prepare document (targets context command))
-                              {:keys [document selection scheme arrow product]}
+                              {:keys [document selection scheme arrow product bonds]}
                               (reaction-extension/place plan (reaction-extension/preview plan (point (:at command)) false))]
                           (-> context (assoc :document document :selection selection)
                               (bind-id id :schemes scheme)
                               (bind-id (:arrow command) :objects arrow)
-                              (bind-ids (:atoms command) :nodes product)))
+                              (bind-ids (:atoms command) :nodes product)
+                              (bind-ids (:bonds command) :bonds bonds)))
       "map-reaction" (let [id (reference context :schemes (:scheme command))
                            steps (get-in document [:schemes id])
                            step (:step command)]

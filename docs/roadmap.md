@@ -22,6 +22,7 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [x] Preview horizontal layout for linked sequences. Space molecules and plus signs using their visible widths, clear arrow ends, and centre conditions above or below the shafts. Verify preview toggling and export in the React host, plus a rendered control with a co-reactant and one shared intermediate.
 - [x] Arrange acyclic forks and joins with separate arrow endpoints at shared molecules. Place later co-reactants and their plus signs beside an existing intermediate. Exercise the preview and CDXML export on a route drawn in Labo.
 - [x] Extend a reaction from an existing molecule or a linked arrow with a single product. Verify a cancellable preview, Undo and Redo, in-place product edits, and mapped CDXML from a route built by copying its intermediate.
+- [x] Use the same bond-order editing logic in the inspector, shortcuts and agent. Verify an alcohol-to-ketone edit on a copied 34-atom ecdysteroid, including explicit hydrogen updates, neighbouring stereochemistry and retained atom pairs.
 - [ ] Compare common editing and multistep drawing workflows directly with the installed ChemDraw for interaction count, layout quality, and chemical round-trip fidelity.
 
 - [x] Bond creation, angle snapping, atom joining, moving, rectangular selection, and connected-component selection.
