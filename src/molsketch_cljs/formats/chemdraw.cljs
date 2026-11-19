@@ -332,8 +332,12 @@
           (let [n (cdx/read-double data)] (when (js/Number.isFinite n) (str n)))))
       (when (= 3 (number-prop group 0xa24 0)) "n")))
 
+(def repeat-patterns {0 :head-to-tail 1 :head-to-head 2 :either})
+(def repeat-pattern-codes {:head-to-tail 0 :head-to-head 1 :either 2})
+
 (defn repeat-attachments [group document members marks]
-  (when (= 3 (number-prop group 0xa24 0))
+  (when (and (= 3 (number-prop group 0xa24 0))
+             (not-any? #(prop group %) [0xa28 0xa29]))
     (let [attachments (filter #(= 0x8018 (:tag %)) (:children group))
           links (into {} (map (fn [attachment]
                                 [(number-prop attachment 0xa2b 0)
@@ -346,6 +350,11 @@
                  (m/repeat-links-current? document members (mapcat val links)))
         links))))
 
+(defn repeat-connectivity [group graphics]
+  (let [patterns (set (keep #(when (prop % 0xa25) (number-prop % 0xa25 0)) graphics))]
+    (when (and (<= (count patterns) 1) (every? #(zero? (number-prop % 0xa26 0)) (cons group graphics)))
+      (repeat-patterns (or (first patterns) (number-prop group 0xa25 0))))))
+
 (defn attach-brackets [document tree fonts]
   (reduce
    (fn [document [group items]]
@@ -356,12 +365,16 @@
                            [tag kind] [[0xa2c :bonds] [0xa2d :nodes]]
                            :let [id (number-prop object tag 0)] :when (pos? id)] [kind id])
            members (into items crossings)
-           attachments (repeat-attachments group document members marks)
+           source-marks (map #(get-in tree (get-in document [:objects % :cdx-path])) marks)
+           connectivity (repeat-connectivity group source-marks)
+           attachments (when connectivity (repeat-attachments group document members marks))
            points (keep #(get-in document [:nodes % :pos]) (m/selection-nodes document items))
            center (when (seq points) (v/scale (reduce v/translate points) (/ 1 (count points))))
            warning {:kind :unsupported-chemistry :feature :bracketed-group :object (:id group) :items items
                     :unrendered-brackets? (or (empty? marks) (not= (count graphics) (count marks)))
-                    :message "The source includes bracketed chemistry that cannot be represented by this MOL, SDF or SMILES exporter. Use CDX or CDXML for the bracketed group."}]
+                    :message (if attachments
+                               "The source includes bracketed chemistry. Keep the repeat in a drawing or connection-table file."
+                               "The source includes bracketed chemistry with unsupported annotations. Use CDX or CDXML to retain the original group.")}]
        (reduce (fn [document id]
                  (update-in document [:objects id]
                             (fn [{:keys [from to lip] :as mark}]
@@ -370,7 +383,8 @@
                                 (and center (neg? (v/inner-product (v/displacement (v/scale (v/translate from to) 0.5) center) lip)))
                                 (update :lip v/invert)
                                 label (assoc :repeat-label label)
-                                (get attachments id) (assoc :bracket-crossings (attachments id))))))
+                                (get attachments id) (assoc :bracket-crossings (attachments id)
+                                                            :repeat-connectivity connectivity)))))
                (update document :warnings (fnil conj []) warning) marks)))
    document (bracketed-items tree)))
 
@@ -819,7 +833,7 @@
                 :properties (cond-> {0xa00 [6 0] 0xa06 [(case (:bracket-type object) :square 3 :curly 4 :round 5) 0]
                                      0x204 (bracket-box object) 0x807 (cdx/coordinate line-width)
                                      0x301 (cdx/bytes (color-id resources color) 2)}
-                              (seq (m/bracket-crossings object)) (assoc 0xa24 [3] 0xa25 [0]))})
+                              (seq (m/bracket-crossings object)) (assoc 0xa24 [3] 0xa25 [(get repeat-pattern-codes (:repeat-connectivity object) 0)]))})
     :arrow (let [curved? (or (:control object) (:beziers object))
                  controls (:outer-controls object)
                  points (when curved? (vec (concat [(:from controls (:from object))]
@@ -899,10 +913,13 @@
     ["An enhanced stereo group spans separate ChemDraw fragments or abbreviations. Use V3000 MOL/SDF or CXSMILES to retain the relationship."]))
 
 (defn bracket-warnings [document tree]
-  (when-let [expected (seq (filter #(= :bracketed-group (:feature %)) (:warnings document)))]
-    (let [retained (frequencies (map second (bracketed-items tree)))]
-      (when (some (fn [[items n]] (> n (get retained items 0))) (frequencies (map :items expected)))
-        ["This export omits a bracketed group whose members or crossing bonds are missing."]))))
+  (let [expected (frequencies (map :items (filter #(= :bracketed-group (:feature %)) (:warnings document))))
+        retained (frequencies (map second (bracketed-items tree)))]
+    (cond-> []
+      (some (fn [[items n]] (> n (get retained items 0))) expected)
+      (conj "This export omits a bracketed group whose members or crossing bonds are missing.")
+      (some #(or (seq (:repeat-head-bonds %)) (seq (:repeat-bond-pairs %))) (vals (:objects document)))
+      (conj "CDX/CDXML retain the repeat and its crossing bonds. Explicit head bonds and bond correspondence require V3000 or editable SVG."))))
 
 (defn ring-fill-warnings [document]
   (when (seq (:ring-fills document))
@@ -1204,7 +1221,7 @@
         linked (source/bracket-graphics tree)
         last-id (volatile! (source/maximum-id tree))
         allocate #(vswap! last-id inc)
-        groups (for [[id {:keys [bracket-peers bracket-members repeat-label] :as object}] (sort-by key objects)
+        groups (for [[id {:keys [bracket-peers bracket-members repeat-label repeat-connectivity] :as object}] (sort-by key objects)
                      :when (and (seq (m/bracket-crossings object)) (= id (apply min bracket-peers)) (not-any? linked bracket-peers))
                      :let [peers (sort bracket-peers)
                            crossings (map (comp m/bracket-crossings objects) peers)
@@ -1212,7 +1229,7 @@
                            members (sort (map second (remove crossing-items bracket-members)))
                            font (text/font-id (:fonts resources) (:font (drawing/style document {})))]]
                  {:tag 0x8017 :id (allocate)
-                  :properties {0xa24 [3] 0xa25 [0] 0xa27 (into [] (mapcat #(cdx/bytes % 4)) members)
+                  :properties {0xa24 [3] 0xa25 [(get repeat-pattern-codes repeat-connectivity 0)] 0xa27 (into [] (mapcat #(cdx/bytes % 4)) members)
                                0xa2a (text/write-runs [{:text repeat-label :font-id font}])}
                   :children (mapv (fn [graphic links]
                                     {:tag 0x8018 :id (allocate) :properties {0xa2b (cdx/bytes graphic 4)}

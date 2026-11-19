@@ -17,7 +17,7 @@ From the repository, compile once with `npx shadow-cljs compile agent`. Then run
 - WordCraft artwork: `node target/agent.js --input drawing.molsketch --write figure.emf`. Use Insert → Pictures in WordCraft.
 - `--plan -` reads JSON from stdin; repeat `--write` for multiple exports.
 
-The CLI starts each invocation with an empty selection. Inspect the actual input file afresh before planning another invocation; selection and opaque source serialization can differ after a save/reload. Use `select` in the plan for subsequent operations. Read export warnings from the result. `.molsketch` and molsketch SVG retain editable drawing data; SMILES/MOL/SDF omit drawing objects.
+The CLI starts each invocation with an empty selection. Inspect the actual input file afresh before planning another invocation; selection and opaque source serialization can differ after a save/reload. Use `select` in the plan for subsequent operations. Read export warnings from the result. `.molsketch` and molsketch SVG retain editable drawing data. MOL and SDF retain supported repeating units. SMILES rejects bracketed chemistry.
 
 Run [the executable example](scripts/draw-example.mjs) with `node .agents/skills/molsketch-drawing/scripts/draw-example.mjs /absolute/output/directory`. It constructs an isotopic ion, inserts a chiral molecule, adds reaction artwork, and exports editable files and an SVG preview. Inspect the render as well as the molecular identity; a successful conversion does not establish visual quality.
 

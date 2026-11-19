@@ -103,6 +103,7 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [x] SMILES import/export, insertion, and clipboard control, with focused isotope/charge/radical/stereochemistry round-trip tests.
 - [x] MOL V2000/V3000 and SDF codecs, large tables, source-coordinate retention, and unsupported-annotation diagnostics.
 - [x] Import and export ordinary MOL/SDF abbreviation groups with full atom tables and plain single attachments. Cover V2000 Boc and a V3000 two-ended linker in the render corpus, with stereochemistry and record properties.
+- [x] Read and write supported structural repeat units in MOL and SDF. Verify V2000 membership, bracket coordinates and repeat direction, and V3000 head bonds and ordered pairs. Two production-browser downloads reopen with all six crossing bonds and both repeat records, and RDKit independently reads the SDF groups. SMILES still guards against flattening bracketed chemistry. [BIOVIA CTfile Formats](https://www.wincept.eu/toxlab/pdf/ctfile.pdf)
 - [x] Retain disconnected components of imported SDF records together with their title, data fields and chiral flag. Check edits, selection, legacy drawings, reused atom IDs, and joining or separating records. Report data precedence and mixed chiral flags when a join merges records.
 - [x] Import an exported chiral MOL in ChemDraw and independently verify its canonical SMILES through the native clipboard.
 - [x] Reopen saved SVG as an editable drawing, including chemical and source-format metadata.

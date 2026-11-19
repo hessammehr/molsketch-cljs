@@ -253,7 +253,8 @@
   (if (and (not (contains? document :mol-sgroups))
            (source-matches? document (get-in document [:mol-source :baseline])))
     (get-in document [:mol-source :text])
-    ((if (or (seq (m/stereo-groups document)) (> (count (:nodes document)) 999) (> (count (:bonds document)) 999))
+    ((if (or (seq (m/stereo-groups document)) (> (count (:nodes document)) 999) (> (count (:bonds document)) 999)
+             (some #(or (seq (:head-bonds %)) (seq (:bond-pairs %))) (:mol-sgroups document)))
        write-v3000 write-v2000) document)))
 
 (defn sdf-properties [text]

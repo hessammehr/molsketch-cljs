@@ -206,7 +206,7 @@
                                                                                              format-warnings)
                                                                          :smiles (chemistry/smiles-warnings document) nil))]
                                            (str/join " " warnings))
-                                    (when (and (#{:mol :sdf :smiles} format) (seq (:objects document)))
+                                    (when (and (#{:mol :sdf :smiles} format) (some #(not= :bracket (:kind %)) (vals (:objects document))))
                                       "Chemical structure exported. Captions and arrows remain in the drawing.")
                                     "Drawing exported"))))
         (.catch #(message! session (str "Export failed: " (.-message %)))))))

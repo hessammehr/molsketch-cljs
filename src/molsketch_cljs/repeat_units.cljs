@@ -64,9 +64,12 @@
       ;; A bond can meet two adjoining curve samples at their shared endpoint.
       (some #(< (v/distance-line-section inner outer %) 1e-6) outline)))
 
+(defn bracket-outline [shape mark]
+  (let [{:keys [polyline curves]} (brackets/geometry (assoc mark :bracket-type shape))]
+    (or polyline (curves/samples curves))))
+
 (defn valid-bracket? [shape mark]
-  (let [{:keys [polyline curves]} (brackets/geometry (assoc mark :bracket-type shape))
-        outline (or polyline (curves/samples curves))]
+  (let [outline (bracket-outline shape mark)]
     (every? #(mark-crosses-bond? outline (:axis %)) (:crossings mark))))
 
 (defn parallel-brackets [points exits along shape clearance padding]
@@ -104,6 +107,31 @@
     (or (some #(parallel-brackets points exits % shape clearance padding) (bracket-axes exits))
         (throw (ex-info "Arrange the crossing bonds so two brackets can meet every exit with room for atom labels" {})))))
 
+(defn install [document items geometry {:keys [shape label connectivity head-bonds bond-pairs]}]
+  (let [start (m/next-id document)
+        ids (vec (range start (+ start (count geometry))))
+        crossings (mapcat :crossings geometry)
+        members (into items (map #(vector :bonds (:bond %))) crossings)
+        bracket (cond-> {:kind :bracket :bracket-type shape :bracket-members members
+                         :bracket-peers (set ids) :repeat-label label}
+                  connectivity (assoc :repeat-connectivity connectivity)
+                  (seq head-bonds) (assoc :repeat-head-bonds head-bonds)
+                  (seq bond-pairs) (assoc :repeat-bond-pairs bond-pairs))]
+    (when (some #(= members (:bracket-members %)) (vals (:objects document)))
+      (throw (ex-info "This unit already has repeat brackets" {})))
+    (-> document
+        (update :objects into
+                (map (fn [id {:keys [crossings] :as placement}]
+                       [id (assoc (merge bracket (dissoc placement :crossings))
+                                  :bracket-crossings (mapv (fn [{:keys [bond inner]}] [[:bonds bond] [:nodes inner]]) crossings))])
+                     ids geometry))
+        (update :warnings (fnil conj [])
+                {:kind :unsupported-chemistry :feature :bracketed-group :items items
+                 :message "This drawing includes bracketed chemistry. Keep the repeat in a drawing or connection-table file."}))))
+
+(defn layout-brackets [document atoms crossings shape]
+  ((if (= 2 (count crossings)) linear-brackets branched-brackets) document atoms crossings shape))
+
 (defn create [document selection shape label]
   (when-not (shapes shape) (throw (ex-info "Choose square, round or curly brackets" {})))
   (when-not (and (string? label) (not (str/blank? label)))
@@ -114,20 +142,4 @@
         crossings (vec (crossing-geometry document atoms))]
     (when-not (and (seq atoms) (<= 2 (count crossings)) (= atoms (m/component {:bonds bonds} (first atoms))))
       (throw (ex-info "Select a connected repeat unit with at least two bonds leaving it" {})))
-    (let [left (m/next-id document) right (inc left)
-          members (into items (map #(vector :bonds (:bond %))) crossings)
-          bracket {:kind :bracket :bracket-type shape :bracket-members members
-                   :bracket-peers #{left right} :repeat-label (str/trim label)}
-          arrange (if (= 2 (count crossings)) linear-brackets branched-brackets)
-          geometry (arrange document atoms crossings shape)]
-      (when (some #(= members (:bracket-members %)) (vals (:objects document)))
-        (throw (ex-info "This unit already has repeat brackets" {})))
-      (-> document
-          (update :objects into
-                  (map (fn [id {:keys [crossings] :as placement}]
-                         [id (assoc (merge bracket (dissoc placement :crossings))
-                                    :bracket-crossings (mapv (fn [{:keys [bond inner]}] [[:bonds bond] [:nodes inner]]) crossings))])
-                       [left right] geometry))
-          (update :warnings (fnil conj [])
-                  {:kind :unsupported-chemistry :feature :bracketed-group :items items
-                   :message "This drawing includes bracketed chemistry. Use CDX or CDXML to retain the repeat unit."})))))
+    (install document items (layout-brackets document atoms crossings shape) {:shape shape :label (str/trim label)})))

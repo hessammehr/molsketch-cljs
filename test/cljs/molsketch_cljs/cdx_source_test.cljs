@@ -205,7 +205,8 @@
     (is (empty? (drawing/artwork-warnings document)))
     (is (= 2 (count (:nodes (chemistry/require-chemical-graph unrelated)))))
     (is (thrown-with-msg? js/Error #"bracketed chemistry" (chemistry/export-smiles cut)))
-    (is (thrown-with-msg? js/Error #"bracketed chemistry" (chemistry/export-ctfile document :sdf)))))
+    (is (str/includes? (chemistry/write-sdf document) " SRU"))
+    (is (thrown-with-msg? js/Error #"bracketed chemistry" (chemistry/export-ctfile cut :sdf)))))
 
 (deftest repeat-brackets-render-and-transform-with-their-molecule
   (let [panel (cdxml/read (fs/readFileSync "test/fixtures/transfer/repeat-bracket-artwork.cdxml" "utf8"))

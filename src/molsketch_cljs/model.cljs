@@ -571,6 +571,8 @@
                        (assoc :bracket-crossings
                               (mapv (fn [crossing] (mapv (fn [[kind :as item]] [kind (ids item)]) crossing))
                                     (bracket-crossings entity))))
+                   (:repeat-head-bonds entity) (update :repeat-head-bonds #(mapv (fn [id] (ids [:bonds id])) %))
+                   (:repeat-bond-pairs entity) (update :repeat-bond-pairs #(mapv (fn [pair] (mapv (fn [id] (ids [:bonds id])) pair)) %))
                    (:bracket-peers entity) (update :bracket-peers #(into #{} (keep (fn [id] (ids [:objects id]))) %)))
         :bonds (assoc entity :nodes (set (map #(ids [:nodes %]) (:nodes entity)))
                             :ends (mapv #(ids [:nodes %]) (ends entity)))))))

@@ -49,7 +49,7 @@
                       (".svg" ".emf") (drawing/artwork-warnings document)
                       (".mol" ".sdf") (chemdraw/radical-warnings document)
                       (".smi" ".smiles") (chemistry/smiles-warnings document) []))
-      (and (#{".mol" ".sdf" ".smi" ".smiles"} extension) (seq (:objects document)))
+      (and (#{".mol" ".sdf" ".smi" ".smiles"} extension) (some #(not= :bracket (:kind %)) (vals (:objects document))))
       (conj "This chemical format omits captions and arrows; retain the drawing or SVG as well."))))
 
 (defn encode-file [document filename]

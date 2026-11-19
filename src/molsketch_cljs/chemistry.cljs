@@ -9,7 +9,8 @@
             [molsketch-cljs.model :as m]
             [molsketch-cljs.util :as v]
             [molsketch-cljs.formats.molfile :as molfile]
-            [molsketch-cljs.formats.mol-sgroups :as sgroups]))
+            [molsketch-cljs.formats.mol-sgroups :as sgroups]
+            [molsketch-cljs.formats.mol-repeats :as mol-repeats]))
 
 (goog-define BROWSER_ONLY false)
 
@@ -49,20 +50,24 @@
         (assoc :mol-scale (* (molfile/scale-factor document) (/ length actual)))) document))
 
 (defn mol-display-geometry [document]
-  (select-keys document [:nodes :bonds :name :mol-chiral :mol-scale]))
+  (let [brackets (into {} (filter (fn [[_ object]] (= :bracket (:kind object)))) (:objects document))]
+    (cond-> (select-keys document [:nodes :bonds :name :mol-chiral :mol-scale])
+      (seq brackets) (assoc :brackets brackets))))
 
 (defn display-mol [document]
   (let [document (normalize-display document (:bond-length m/default-style))
         groups (get-in document [:mol-source :groups])]
     (if (and (seq groups) (not-any? #(= :unsupported-mol (:kind %)) (:warnings document)))
       (try
-        (let [condensed (reduce (fn [doc {:keys [label atoms]}]
-                                  (first (abbreviations/condense doc (into #{} (map #(vector :nodes %)) atoms) label nil)))
+        (let [displayed (reduce (fn [doc {:keys [type label atoms] :as group}]
+                                  (if (= "SRU" type)
+                                    (mol-repeats/display doc group)
+                                    (first (abbreviations/condense doc (into #{} (map #(vector :nodes %)) atoms) label nil))))
                                 document groups)]
-          (assoc-in condensed [:mol-source :display-baseline] (mol-display-geometry condensed)))
+          (assoc-in displayed [:mol-source :display-baseline] (mol-display-geometry displayed)))
         (catch ExceptionInfo error
           (update document :warnings conj {:kind :unsupported-mol
-                                           :message (str "Could not display MOL abbreviation groups. " (.-message error))})))
+                                           :message (str "Could not display MOL groups. " (.-message error))})))
       document)))
 
 (defn read-mol [text]
@@ -411,7 +416,8 @@
 (defn sdf-record-parts [document]
   (let [records (filterv #(map? (:properties %)) (m/drawing-records document))
         parts (m/coalesce-components (m/components document)
-                                     (concat (map :nodes records) (m/correlated-stereo-groups document)))]
+                                     (concat (map :nodes records) (m/correlated-stereo-groups document)
+                                             (map :atoms (:mol-sgroups document))))]
     (mapv (fn [ids] [ids (filterv #(some ids (:nodes %)) records)])
           (sort-by #(apply min %) parts))))
 
@@ -450,6 +456,8 @@
       (and (some #(= :mol-sgroup-display (:kind %)) (:warnings document))
            (or (= :sdf format) (not (original-mol? document))))
       (conj "Rewriting the connection table replaces the original abbreviation bond vectors.")
+      (some :shape-changed? (mol-repeats/export-groups document))
+      (conj "MOL/SDF use square brackets for curly or mixed bracket styles. The repeat membership and crossing bonds are retained.")
       (seq joined)
       (conj "Joined SDF records use the first imported title and any conflicting property values. Other fields are retained.")
       (and (not explicit-stereo?) (some #(> (count (set (map :mol-chiral %))) 1) joined))
@@ -465,9 +473,14 @@
                                           [doc members] (abbreviations/expand-with-members doc id)]
                                       [doc (cond-> groups (supported id) (conj {:atoms members :label (str/trim label)}))]))
                                   [document []] ids)
-        graph (check-expanded-graph expanded :chemical)]
+        repeats (mol-repeats/export-groups expanded)
+        _ (when-not (mol-repeats/represented? expanded repeats)
+            (throw (ex-info "MOL/SDF cannot retain this bracketed chemistry. Check the repeat's brackets and crossing bonds, or use the drawing format." {})))
+        expanded (update expanded :warnings #(filterv (fn [warning] (not= :bracketed-group (:feature warning))) %))
+        graph (check-expanded-graph expanded :chemical)
+        groups (into (mapv #(assoc % :bonds (sgroups/crossing-bonds graph (:atoms %))) groups) repeats)]
     (cond-> graph
-      (seq groups) (assoc :mol-sgroups (mapv #(assoc % :bonds (sgroups/crossing-bonds graph (:atoms %))) groups)))))
+      (seq groups) (assoc :mol-sgroups groups))))
 
 (defn write-mol [document]
   (let [graph (mol-graph document)]
