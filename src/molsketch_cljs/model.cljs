@@ -575,12 +575,14 @@
                        :when (> (v/len offset) 1e-8)]
                    {:angle (mod (v/angle offset) 360) :order (:order bond 1)})
         angles (sort (map :angle incident))
-        candidates (case (count angles)
+        degree (count angles)
+        candidates (case degree
                      0 [[360 -30]]
                      1 (let [angle (first angles) existing (:order (first incident))
                              linear? (or (= 3 existing) (= 3 order) (and (= 2 existing) (= 2 order)))]
+                         ;; Try a counterclockwise turn first when both continuations fit equally well.
                          (if linear? [[360 (+ angle 180)]]
-                           [[240 (+ angle 120)] [240 (- angle 120)]]))
+                           [[240 (- angle 120)] [240 (+ angle 120)]]))
                      (map (fn [a b] [(- b a) (/ (+ a b) 2)]) angles
                           (concat (rest angles) [(+ (first angles) 360)])))
         away (vals (apply dissoc (:nodes document) id (neighbours document id)))
@@ -590,8 +592,9 @@
                      end (endpoint angle)
                      clearance (reduce min (* length length)
                                        (map #(v/distance-squared end (:pos %)) away))]
-                 [(- (js/Math.round (* 1000 gap))) (- clearance)
-                  (js/Math.round (* 1000 (abs dy))) (- dx) dy]))]
+                 (cond-> [(- (js/Math.round (* 1000 gap))) (- clearance)
+                          (js/Math.round (* 1000 (abs dy)))]
+                   (not= 1 degree) (conj (- dx) dy))))]
     (endpoint (second (first (sort-by rank candidates))))))
 
 (defn sprout [document id]

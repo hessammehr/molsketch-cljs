@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CDXML BondLength="14.40" LineWidth="0.91" BondSpacing="18" BoldWidth="2" MarginWidth="1.60" LabelSize="10" LabelFont="21" HashSpacing="2.70">
+  <fonttable>
+    <font id="21" charset="x-mac-roman" name="Helvetica" />
+  </fonttable>
+  <page id="126">
+    <fragment id="101">
+      <n id="1" p="92 110" />
+      <n id="2" p="106.40 110" />
+      <n id="113" p="113.60 97.53" />
+      <b id="3" B="1" E="2" />
+      <b id="114" B="2" E="113" />
+    </fragment>
+    <fragment id="102">
+      <n id="4" p="92 161.60" />
+      <n id="5" p="92 176" />
+      <n id="115" p="104.47 183.20" />
+      <b id="6" B="4" E="5" />
+      <b id="116" B="5" E="115" />
+    </fragment>
+    <fragment id="103">
+      <n id="7" p="92 232" />
+      <n id="8" p="104.47 224.80" />
+      <n id="117" p="116.94 232" />
+      <b id="9" B="7" E="8" />
+      <b id="118" B="8" E="117" />
+    </fragment>
+    <fragment id="104">
+      <n id="10" p="92 294" />
+      <n id="11" p="92 279.60" />
+      <n id="119" p="79.53 272.40" />
+      <b id="12" B="10" E="11" />
+      <b id="120" B="11" E="119" />
+    </fragment>
+    <fragment id="105">
+      <n id="13" p="178 110" />
+      <n id="14" p="163.60 110" />
+      <n id="121" p="156.40 122.47" />
+      <b id="15" B="13" E="14" />
+      <b id="122" B="14" E="121" />
+    </fragment>
+    <fragment id="106">
+      <n id="16" p="178 176" />
+      <n id="17" p="165.53 168.80" />
+      <n id="123" p="153.06 176" />
+      <b id="18" B="16" E="17" />
+      <b id="124" B="17" E="123" />
+    </fragment>
+    <fragment id="107">
+      <n id="19" p="178 232" />
+      <n id="20" p="190.47 239.20" />
+      <n id="21" p="202.94 232" />
+      <n id="109" p="215.41 239.20" />
+      <b id="22" B="19" E="20" Order="2" />
+      <b id="23" B="20" E="21" />
+      <b id="110" B="21" E="109" />
+    </fragment>
+    <fragment id="108">
+      <n id="24" p="178 294" />
+      <n id="25" p="190.47 286.80" />
+      <n id="26" p="202.94 294" />
+      <n id="111" p="215.41 286.80" />
+      <b id="27" B="24" E="25" Order="2" />
+      <b id="28" B="25" E="26" />
+      <b id="112" B="26" E="111" />
+    </fragment>
+  </page>
+</CDXML>

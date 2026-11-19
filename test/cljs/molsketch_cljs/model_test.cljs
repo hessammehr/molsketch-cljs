@@ -4,7 +4,9 @@
             [molsketch-cljs.model :as m]
             [molsketch-cljs.util :as v]
             [molsketch-cljs.drawing :as drawing]
-            [molsketch-cljs.formats.svg :as svg]))
+            [molsketch-cljs.formats.cdxml :as cdxml]
+            [molsketch-cljs.formats.svg :as svg]
+            ["fs" :as fs]))
 
 (def ethanol
   (assoc m/blank
@@ -52,6 +54,18 @@
     (doseq [[document neighbours order] [[ethanol #{1 3} 2] [double #{1 3} 3] [detached #{1} 1] [ethanol #{1 3} 2]]]
       (is (= neighbours (m/neighbours document 2)))
       (is (= order (m/bond-order document 2))))))
+
+(deftest terminal-extensions-match-native-ethyl-bonds
+  (let [native (cdxml/read (fs/readFileSync "test/fixtures/native/terminal-ethyl.cdxml" "utf8"))]
+    (doseq [[anchor end] [[2 113] [5 115] [8 117] [11 119] [14 121] [17 123] [21 109] [26 111]]]
+      (let [before (m/delete-selection native #{[:nodes end]})
+            expected (get-in native [:nodes end :pos])
+            actual (m/sprout-position before anchor 1)]
+        (is (< (v/distance actual expected) 0.01) (str "Native continuation at atom " anchor))))
+    (let [before (m/delete-selection native #{[:nodes 113]})
+          [x y] (m/sprout-position before 2 1)
+          [with-blocker _] (m/add-atom before [x y])]
+      (is (< y 110 (second (m/sprout-position with-blocker 2 1)))))))
 
 (deftest portable-vector-export
   (let [source (svg/write (assoc-in ethanol [:nodes 3 :label] "<OH&>"))]

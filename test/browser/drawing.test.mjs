@@ -433,6 +433,80 @@ test("a zigzag double bond centres by default and joins both continuations", asy
   }
 });
 
+test("terminal ethyl bonds follow the drawn axis with both clicks and shortcuts", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const cases = [
+    { at: [235, 202], along: [38, 0], angle: -60 },
+    { at: [355, 202], along: [0, 38], angle: 30, key: "1" },
+    { at: [475, 202], along: [-38, 0], angle: 120, key: "0" },
+    { at: [235, 325], along: [0, -38], angle: -150 },
+    { at: [355, 325], along: [33, -19], angle: 30, key: "1" },
+    { at: [555, 325], along: [-33, -19], angle: 150 },
+  ];
+  for (const [i, { at, along, angle, key }] of cases.entries()) {
+    const index = 2 * i;
+    await tool("Bond");
+    await drag(at, [at[0] + along[0], at[1] + along[1]]);
+    await countBonds(index + 1);
+    const end = await lineEnd(canvas, index, 2);
+    if (key) {
+      await page.mouse.move(...end);
+      await canvas.press(key);
+    } else {
+      await page.mouse.click(...end);
+    }
+    await countBonds(index + 2);
+    const [first, second] = (await lineGeometry(canvas)).slice(index);
+    assert.deepEqual(second.slice(0, 2), first.slice(2));
+    near(bondLength(second), bondLength(first), 1e-4);
+    near(Math.atan2(second[3] - second[1], second[2] - second[0]) * 180 / Math.PI, angle, 1e-3);
+  }
+
+  await tool("Benzene");
+  await click(755, 270);
+  const last = cases.length * 2 + 6;
+  await countBonds(last);
+  const ringEnds = await canvas.locator("[data-bond]").evaluateAll(bonds =>
+    bonds.slice(-6).flatMap(bond => {
+      const line = bond.querySelector("line");
+      return [1, 2].map(i => {
+        const p = new DOMPoint(line[`x${i}`].baseVal.value, line[`y${i}`].baseVal.value)
+          .matrixTransform(line.getScreenCTM());
+        return [p.x, p.y];
+      });
+    }).sort(([x1], [x2]) => x1 - x2));
+  await tool("Bond");
+  await page.mouse.click(...ringEnds[0]);
+  await countBonds(last + 1);
+  const lines = await canvas.locator("[data-bond]").nth(last).locator("line");
+  const end = await lines.evaluate(line => {
+    const p = new DOMPoint(line.x2.baseVal.value, line.y2.baseVal.value).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.click(...end);
+  await countBonds(last + 2);
+  const ethyl = (await lineGeometry(canvas)).slice(-2);
+  assert.deepEqual(ethyl[0].slice(2), ethyl[1].slice(0, 2));
+  near(ethyl[0][1], ethyl[0][3]);
+  assert.ok(ethyl[1][2] < ethyl[1][0] && ethyl[1][3] > ethyl[1][1]);
+
+  await tool("Select");
+  await canvas.press("Escape");
+  await screenshot(page, "terminal-ethyl.png");
+  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("Export format").selectOption("cdxml");
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    tools.getByRole("button", { name: "Save CDXML", exact: true }).click(),
+  ]);
+  const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+  if (folder) await download.saveAs(resolve(folder, "terminal-ethyl-browser.cdxml"));
+  const original = await lineGeometry(canvas);
+  await page.reload();
+  await countBonds(last + 2);
+  assert.deepEqual(await lineGeometry(canvas), original);
+});
+
 test("a terminal double bond continues the zigzag through its only junction", async t => {
   const { page, canvas, tool, drag, countBonds } = await drawing(t);
   await tool("Chain");
