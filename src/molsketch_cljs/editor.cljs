@@ -110,7 +110,7 @@
 (defn begin-reaction [state]
   (let [state (cancel state)]
     (assoc state :reaction-edit (reaction-edit/start (document state) (:selection state))
-           :tool :select :hover nil)))
+           :tool :select :hover nil :message nil)))
 
 (defn finish-reaction [state apply?]
   (let [{:keys [base scheme steps layout-preview layout-error] :as draft} (:reaction-edit state)]

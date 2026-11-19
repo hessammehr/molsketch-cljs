@@ -3,6 +3,7 @@
   (:require [clojure.set :as set]
             [clojure.string :as str]
             [molsketch-cljs.abbreviations :as abbreviations]
+            [molsketch-cljs.atom-mapping :as atom-mapping]
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.bridges :as bridges]
             [molsketch-cljs.atoms :as atoms]
@@ -223,7 +224,7 @@
    "translate" [:items :delta] "rotate" [:items :center :angle] "scale" [:items :center :factor]
    "transform" [:items :at :angle :factor]
    "group" [:id :items] "ungroup" [:items] "reaction" [:id :scheme :steps]
-   "infer-reaction" [:id :items] "layout-reaction" [:scheme]
+   "infer-reaction" [:id :items] "layout-reaction" [:scheme] "map-reaction" [:scheme :step]
    "repeat-unit" [:items :shape :label :connectivity]
    "aromatic" [:mode :items] "template" [:name :at :atom :bond :anchor :edge :side :angle :atoms :bonds :attachment]
    "duplicate" [:items :offset] "reflect" [:items :axis] "align" [:items :mode :to] "distribute" [:items :axis]
@@ -403,6 +404,13 @@
                          (-> context (assoc :document document) (bind-id id :schemes scheme-id)))
       "layout-reaction" (let [id (reference context :schemes (:scheme command))]
                           (assoc context :document (reaction-layout/arrange-horizontal document (get-in document [:schemes id]))))
+      "map-reaction" (let [id (reference context :schemes (:scheme command))
+                           steps (get-in document [:schemes id])
+                           step (:step command)]
+                       (if (some? step)
+                         (do (require! (and (int? step) (<= 1 step (count steps))) "Step number is outside this scheme")
+                             (update-in context [:document :schemes id (dec step)] #(atom-mapping/fill-step document %)))
+                         (assoc-in context [:document :schemes id] (mapv #(atom-mapping/fill-step document %) steps))))
       "template" (let [{:keys [at atom bond anchor edge side angle]} command
                        template (templates/find-template (keyword (:name command)) (:style document))
                        _ (require! template (str "Unknown template: " (:name command)))

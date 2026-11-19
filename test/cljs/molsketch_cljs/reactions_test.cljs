@@ -1,6 +1,7 @@
 (ns molsketch-cljs.reactions-test
   (:require [cljs.test :refer-macros [async deftest is]]
             [molsketch-cljs.arrange :as arrange]
+            [molsketch-cljs.atom-mapping :as mapping]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-source :as source]
@@ -14,6 +15,58 @@
             [molsketch-cljs.model :as m]
             [molsketch-cljs.visual-fixtures :as fixtures]
             ["fs" :as fs]))
+
+(defn connected [document start edges]
+  (update document :bonds into (map-indexed (fn [i [a b order]] [(+ start i) {:nodes #{a b} :order (or order 1)}]) edges)))
+
+(deftest suggests-oxidation-maps-without-replacing-manual-pairs
+  (let [document (-> m/blank
+                     (assoc :nodes {1 {:pos [20 40]} 2 {:pos [33 33]} 3 {:pos [46 40]} 4 {:pos [59 33] :isotope 13}
+                                    5 {:pos [46 54] :elem :O} 6 {:pos [20 70] :elem :Br}
+                                    22 {:pos [210 40]} 18 {:pos [197 33]} 30 {:pos [184 40]} 25 {:pos [171 33] :isotope 13}
+                                    17 {:pos [184 54] :elem :O}}
+                            :objects {45 {:kind :arrow :from [85 40] :to [140 40]}})
+                     (connected 32 [[1 2] [2 3] [3 4] [3 5] [22 18] [18 30] [30 25] [30 17 2]]))
+        step {:reactants [[1 2 3 4 5] [6]] :products [[17 18 22 25 30]] :arrows [45] :manual-map [[2 18]] :atom-map [[2 18]]}
+        [document scheme] (reactions/save-scheme document nil [step])
+        original (-> (editor/create document) (assoc :selection #{[:objects 45]}) editor/begin-reaction)
+        draft (update original :reaction-edit edit/change edit/suggest-maps)
+        updated (edit/current-step (:reaction-edit draft))
+        saved (editor/finish-reaction draft true)
+        drawing (editor/document saved)
+        mirrors (map #(get-in % [:schemes scheme]) [(cdxml/read (cdxml/write drawing))
+                                                    (chemdraw/read (cdx/read (cdx/write (chemdraw/write drawing))))
+                                                    (svg/read (svg/write drawing))])]
+    (is (= [[1 22] [3 30] [4 25] [5 17]] (:auto-map updated)))
+    (is (= [[1 22] [2 18] [3 30] [4 25] [5 17]] (mapping/suggest document (dissoc step :manual-map :atom-map))))
+    (is (= [[2 18]] (:manual-map updated)))
+    (is (= (into #{[2 18]} (:auto-map updated)) (set (:atom-map updated))))
+    (is (= [] (mapping/suggest document updated)))
+    (is (= :atom-map (get-in draft [:reaction-edit :role])))
+    (is (= "Review 4 suggested pairs. Unmapped atoms · 1 in reactants, 0 in products." (get-in draft [:reaction-edit :suggestion])))
+    (is (= (dissoc document :schemes) (dissoc drawing :schemes)))
+    (is (= document (editor/document (editor/finish-reaction draft false)) (editor/document (editor/undo saved))))
+    (is (every? #(= (get-in drawing [:schemes scheme]) %) mirrors))))
+
+(deftest symmetric-atoms-stay-unmapped-until-manual-pairs-disambiguate-them
+  (let [left [1 2 3 4 5 6] right [16 14 12 17 13 15]
+        ring #(mapv vector % (conj (subvec % 1) (first %)) (cycle [1 2]))
+        document (-> m/blank
+                     (assoc :nodes (zipmap (concat left right) (repeat {:elem :C})))
+                     (connected 20 (concat (ring left) (ring right))))
+        step {:reactants [left] :products [right]}
+        anchored (assoc step :manual-map [[1 16] [2 14]])]
+    (is (empty? (mapping/suggest document step)))
+    (is (= [[4 17]] (mapping/suggest document (assoc step :manual-map [[1 16]]))))
+    (is (= [[3 12] [4 17] [5 13] [6 15]] (mapping/suggest document anchored)))
+    (is (thrown-with-msg? js/Error #"conflicting atom pairs"
+                          (mapping/suggest document (assoc anchored :auto-map [[3 14]]))))))
+
+(deftest distinct-isotopes-and-unresolved-atom-labels-stay-unmapped
+  (let [document (assoc m/blank :nodes {1 {:elem :C :isotope 13} 2 {:elem :C :label "R"} 3 {:elem :Cl}
+                                        4 {:elem :C :isotope 14} 5 {:elem :C} 6 {:elem :Cl}}
+                        :warnings [{:feature :atom-query :items #{[:nodes 3]}}])]
+    (is (empty? (mapping/suggest document {:reactants [[1] [2] [3]] :products [[4] [5] [6]]})))))
 
 (def suggestion-document
   (assoc m/blank

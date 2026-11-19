@@ -1,6 +1,7 @@
 (ns molsketch-cljs.reaction-edit
   "Draft operations for editing a reaction scheme by picking existing artwork."
-  (:require [molsketch-cljs.model :as m]
+  (:require [molsketch-cljs.atom-mapping :as mapping]
+            [molsketch-cljs.model :as m]
             [molsketch-cljs.reaction-layout :as layout]
             [molsketch-cljs.reaction-suggestions :as suggestions]
             [molsketch-cljs.reactions :as reactions]))
@@ -110,6 +111,22 @@
     (-> step (update role toggle-entry same? value) (update opposite #(into [] (remove same?) %)))))
 
 (defn update-step [draft f & args] (apply update-in draft [:steps (:active draft)] f args))
+
+(defn suggest-maps [{:keys [base active] :as draft}]
+  (let [step (current-step draft)
+        [left right] (reactions/atom-roles step)
+        draft (choose-role draft :atom-map)]
+    (if (and (seq left) (seq right))
+      (try
+        (let [updated (mapping/fill-step base step)
+              total (count (reactions/mapped-pairs updated))
+              added (- total (count (reactions/mapped-pairs step)))
+              summary (if (pos? added) (str "Review " added " suggested " (if (= added 1) "pair." "pairs.")) "No new matches.")
+              remaining (str " Unmapped atoms · " (- (count left) total) " in reactants, " (- (count right) total) " in products.")]
+          (assoc-in (assoc draft :suggestion (str summary remaining))
+                    [:steps active] updated))
+        (catch :default error (assoc draft :error (.-message error))))
+      (assoc draft :error "Link reactants and products before suggesting atom maps"))))
 
 (defn pick-map [{:keys [map-start base] :as draft} atom]
   (let [[left right] (reactions/atom-roles (current-step draft))

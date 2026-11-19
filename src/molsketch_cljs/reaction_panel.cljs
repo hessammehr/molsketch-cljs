@@ -10,7 +10,7 @@
    [:below "Below arrow" "#536876" "Click a caption or molecule below the arrow"]
    [:pluses "Plus signs" "#536876" "Click a plus sign"]
    [:arrows "Arrows" "#355CAB" "Click an arrow to add or remove it from this step"]
-   [:atom-map "Atom maps" "#784F86" "Click a reactant atom, then its product atom. Repeat a pair to clear it."]])
+   [:atom-map "Atom maps" "#784F86" "Click a reactant atom, then its product atom. Press M to suggest more pairs."]])
 
 (def shortcuts
   (into {} (map-indexed (fn [i [role]] [(str (inc i)) role]) role-controls)))
@@ -49,6 +49,7 @@
                                  "later" (change! edit/move-step 1)
                                  "remove" (change! edit/remove-step)
                                  "suggest" (change! edit/suggest-roles)
+                                 "maps" (change! edit/suggest-maps)
                                  "fit" (fit!)
                                  nil)}
           [:option {:value ""} "Step actions…"]
@@ -56,6 +57,7 @@
           [:option {:value "later" :disabled (= active (dec (count steps)))} "Move later"]
           [:option {:value "remove"} "Remove step"]
           [:option {:value "suggest" :disabled (not-any? edit/unassigned? steps)} "Suggest roles (G)"]
+          [:option {:value "maps" :disabled (not (and (seq (:reactants step)) (seq (:products step))))} "Suggest atom maps (M)"]
           [:option {:value "fit"} "Fit drawing"]]])
       [:div.reaction-actions
        (when (seq steps)
@@ -78,7 +80,8 @@
 (defn overlay [document {:keys [role map-start] :as draft} zoom]
   (let [step (edit/current-step draft)
         pad (/ 5 zoom)
-        point #(get-in document [:nodes % :pos])]
+        point #(get-in document [:nodes % :pos])
+        automatic (set (:auto-map step))]
     [:g {:pointer-events "none" :aria-hidden true :stroke-width (/ 1.4 zoom)}
      (for [[slot _ color] role-controls
            [i items] (map-indexed vector (role-items step slot))
@@ -93,10 +96,11 @@
      (when (= :atom-map role)
        [:g {:font-family "sans-serif" :font-size (/ 10 zoom) :text-anchor "middle"}
         (for [[i pair] (map-indexed vector (reactions/mapped-pairs step))
-              atom pair :let [[x y] (point atom)] :when x]
+              atom pair :let [[x y] (point atom) auto? (automatic pair)] :when x]
           ^{:key [i atom]}
-          [:g {:transform (str "translate(" (+ x (/ 9 zoom)) " " (- y (/ 9 zoom)) ")")}
-           [:circle {:r (/ 7 zoom) :fill "#784F86"}]
+          [:g {:transform (str "translate(" (+ x (/ 9 zoom)) " " (- y (/ 9 zoom)) ")")
+               :data-atom-map (if auto? "automatic" "existing")}
+           [:circle {:r (/ 7 zoom) :fill (if auto? "#3B7E88" "#784F86")}]
            [:text {:y (/ 3.2 zoom) :fill "white"} (inc i)]])
         (when-let [[x y] (point map-start)]
           [:circle {:cx x :cy y :r (/ 7 zoom) :fill "none" :stroke "#784F86"}])])]))

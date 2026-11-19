@@ -299,6 +299,8 @@
       (= lower "f") (do (fit! session) true)
       (= lower "g") (do (when-not (.-repeat event)
                          (swap! app-state update :reaction-edit reaction-edit/change reaction-edit/suggest-roles)) true)
+      (= lower "m") (do (when-not (.-repeat event)
+                         (swap! app-state update :reaction-edit reaction-edit/change reaction-edit/suggest-maps)) true)
       (= lower "l") (do (swap! app-state update :reaction-edit reaction-edit/change reaction-edit/toggle-layout) true)
       (and (#{"ArrowLeft" "ArrowRight"} key) (canvas-key? session event))
       (do (swap! app-state update :reaction-edit reaction-edit/choose-step
