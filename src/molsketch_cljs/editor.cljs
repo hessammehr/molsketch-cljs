@@ -332,6 +332,13 @@
 
 (defn target [state point] (hit (document state) point (pointer-radius (:view state))))
 
+(defn ring-target [state point]
+  (let [doc (document state)
+        radius (pointer-radius (:view state))
+        atom-radius (min (* 0.6 radius) (* 0.22 (get-in doc [:style :bond-length])))]
+    (or (when-let [id (atom-at doc point atom-radius)] [:nodes id])
+        (when-let [id (selection/bond-at doc point radius)] [:bonds id]))))
+
 (defn template-target [template hit modifiers]
   (when (and (#{:nodes :bonds} (first hit)) (not (:alt modifiers))
              (or (not (:import-source template)) (and (:snap? template) (:shift modifiers))))
@@ -484,13 +491,13 @@
   (first (filter #(<= (v/distance point (:point %)) (/ 7 (:zoom frame))) (:handles frame))))
 
 (defn handle-at [state point]
-  (when (#{:select :lasso} (:tool state))
+  (when (#{:select :lasso :curve} (:tool state))
     (first (for [[kind id] (:selection state) :when (= kind :objects)
                  :let [object (get-in (document state) [:objects id])] :when (= :arrow (:kind object))
                  {:keys [key] p :point} (arrows/handles object)
                  :when (< (v/distance p point) (/ 7 (get-in state [:view :zoom])))] [id key p]))))
 
-(declare pointer-move)
+(declare pointer-move set-element)
 
 (defn movable-join-anchor [document selection [kind id :as target]]
   (when (and (= :nodes kind)
@@ -509,7 +516,9 @@
         frame (when-not (:pan modifiers) (selection-frame state))
         grip (transform-handle frame point)
         handle (when-not frame (handle-at state point))
-        target (cond grip nil handle [:objects (first handle)] :else (target state point))
+        target (cond grip nil handle [:objects (first handle)]
+                     (= :ring (:tool state)) (ring-target state point)
+                     :else (target state point))
         target-items (if target (m/expand-selection doc #{target}) #{})
         selection (cond (or (:pan modifiers) grip (= :bridge (:tool state))) (:selection state)
                         (:shift modifiers) (into (:selection state) target-items)
@@ -541,17 +550,28 @@
                                   grip (assoc :frame frame :grip grip)))]
       (if (#{:ring :template :bridge} mode) (pointer-move (dissoc state :template-preview) point modifiers) state))))
 
+(defn ring-fill-colour [state]
+  (get state :ring-fill-colour (second (first ring-fills/palette))))
+
 (defn arm-ring-fill [state colour]
   (assoc (cancel state) :tool :ring-fill :ring-fill-colour colour :hover nil
          :message (if colour "Click a ring interior to colour it · Esc to finish"
                       "Click a ring interior to clear its fill · Esc to finish")))
 
 (defn paint-ring-at [state point]
-  (let [doc (document state) colour (:ring-fill-colour state)]
+  (let [doc (document state) colour (ring-fill-colour state)]
     (if-let [face (ring-fills/at doc point)]
       (-> state (commit (ring-fills/set-fill doc face colour))
           (assoc :message (if colour "Ring coloured" "Ring fill cleared")))
       (assoc state :message "Click inside a bounded ring"))))
+
+(defn place-element [state point]
+  (let [[kind :as item] (target state point)
+        element (:element-tool state)]
+    (case kind
+      :nodes (set-element (assoc state :hover item) element)
+      :bonds (assoc state :message "Click a bond end to change its atom")
+      (set-element (assoc state :hover nil :selection #{}) element point))))
 
 (defn pointer-down [state point modifiers]
   (cond
@@ -559,6 +579,7 @@
     (:reaction-extension state) (place-extension (preview-extension state point modifiers))
     (:reaction-edit state) (update state :reaction-edit reaction-edit/change reaction-edit/pick (target state point))
     (= :ring-fill (:tool state)) (paint-ring-at state point)
+    (= :element (:tool state)) (place-element (assoc state :message nil) point)
     :else (begin-gesture state point modifiers)))
 
 (defn movement [start end modifiers]
@@ -664,17 +685,34 @@
         result (build-chain base (assoc parameters :at start :atom atom :join join))]
     (cond-> result (and join (not= base (:document result))) (assoc :connect-to join))))
 
-(defn ring-options [state gesture point modifiers]
-  (let [{:keys [base target start]} gesture [kind id] target
+(defn ring-options [state {:keys [base target start]} point modifiers]
+  (let [[kind id] target
         size (:ring-size state 6)
-        options (merge {:size size :alternating? (or (:alternating state) (:shift modifiers))}
-                       (case kind :nodes {:atom id} :bonds {:bond id} {:at start}))
+        options {:size size :alternating? (or (:alternating state) (:shift modifiers))}
         origin (if (= kind :nodes) (get-in base [:nodes id :pos]) start)
-        moved? (> (v/distance start point) (/ 3 (get-in state [:view :zoom])))]
-    (if-not moved? options
-      (if (= kind :bonds) (assoc options :side (construction/side-toward base id point))
-        (let [angle (v/angle (v/displacement origin point))]
-          (assoc options :angle (if (:alt modifiers) angle (* 30 (js/Math.round (/ angle 30))))))))))
+        moved? (> (v/distance start point) (/ 3 (get-in state [:view :zoom])))
+        angle (when moved? (v/angle (v/displacement origin point)))
+        angle (when angle (if (:alt modifiers) angle (* 30 (js/Math.round (/ angle 30)))))]
+    (case kind
+      :bonds (assoc options :bond id :side (when moved? (construction/side-toward base id point)))
+      :nodes (assoc options :atom id :angle angle)
+      (let [radius (construction/ring-radius size (get-in base [:style :bond-length]))]
+        (assoc options :at (v/translate start (v/rotate-degrees [(- radius) 0] (or angle 0))) :angle angle)))))
+
+(defn ring-preview [state]
+  (when (and (= :ring (:tool state)) (nil? (:gesture state)))
+    (when-let [point (pointer-position state)]
+      (let [base (document state)
+            options (ring-options state {:base base :target (ring-target state point) :start point}
+                                  point (:pointer-modifiers state))]
+        (try
+          {:points (construction/ring-geometry base options)}
+          (catch :default error {:error (.-message error)}))))))
+
+(def default-curve-bend 20)
+
+(defn curve-bend [state]
+  (:curve-bend state default-curve-bend))
 
 (defn graft-ring [state size alternating? flip?]
   (let [base (document state) [kind id] (:hover state)]
@@ -771,11 +809,11 @@
                                      :wavy {:head :none :line-type :wavy}
                                      :no-go {:head :full :no-go :cross} {}))
                      midpoint (curves/interpolate start end 0.5)
-                     offset (arrows/normal delta)
+                     offset (v/scale (arrows/normal delta) (/ (curve-bend state) 100))
                      object (cond
-                              bezier? (arrows/editable-bezier (assoc object :control (v/translate midpoint (v/scale offset 0.4)))
+                              bezier? (arrows/editable-bezier (assoc object :control (v/translate midpoint (v/scale offset 2)))
                                                                (#{:normal :fishhook :both} type))
-                              curved? (assoc object :arc (arrows/arc-through start (v/translate midpoint (v/scale offset 0.2)) end))
+                              curved? (arrows/set-handle object :bend (v/translate midpoint offset))
                               :else object)]
                  (assoc-in state [:gesture :preview] (assoc-in base [:objects id] object)))
         :pan (let [delta (if-let [start (get-in gesture [:modifiers :client])]
@@ -789,6 +827,7 @@
           :template (hover-template state point modifiers)
           :bridge (preview-bridge state point modifiers)
           :ring-fill (assoc state :cursor point :hover nil)
+          :ring (assoc state :cursor point :hover (ring-target state point) :message nil)
           (assoc state :hover (target state point) :cursor point))))))
 
 (defn pointer-leave [state]
@@ -847,7 +886,11 @@
       :bond (if (get-in state [:gesture :error]) (cancel state) (commit state doc))
       :chain (if (and moved? (not (get-in state [:gesture :error])))
                (assoc (commit state doc) :selection (get-in state [:gesture :selection])) (cancel state))
-      :arrow (if moved? (commit state doc) (cancel state))
+      :arrow (if moved?
+               (cond-> (commit state doc)
+                 (= :curve (:tool state))
+                 (assoc :selection #{[:objects (m/next-id base)]} :hover nil :message nil))
+               (cancel state))
       :arrow-handle (if moved? (commit state doc) (cancel state))
       :transform (if (and moved? (not= base doc))
                    (assoc (commit state doc) :message (transform-status state))

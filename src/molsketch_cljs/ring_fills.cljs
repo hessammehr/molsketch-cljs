@@ -50,11 +50,19 @@
                            [(sides i) (sides j)])))
       {:face face :points polygon :area area})))
 
+(defonce ^:private face-shapes (js/WeakMap.))
+
+(defn shape-at [document point]
+  (let [shapes (or (.get face-shapes document)
+                   (let [shapes (->> (faces document)
+                                     (keep #(face-shape document %))
+                                     (sort-by (juxt :area :face)) vec)]
+                     (.set face-shapes document shapes)
+                     shapes))]
+    (some #(when (v/inside-polygon? (aromatic/paired (:points %)) point) %) shapes)))
+
 (defn at [document point]
-  (->> (faces document)
-       (keep #(face-shape document %))
-       (filter #(v/inside-polygon? (aromatic/paired (:points %)) point))
-       (sort-by (juxt :area :face)) first :face))
+  (:face (shape-at document point)))
 
 (defn valid? [document]
   (if-some [fills (:ring-fills document)]

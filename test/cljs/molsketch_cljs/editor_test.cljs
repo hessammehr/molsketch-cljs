@@ -1,5 +1,6 @@
 (ns molsketch-cljs.editor-test
   (:require [cljs.test :refer-macros [deftest is]]
+            [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.editor :as e]
             [molsketch-cljs.construction :as construction]
@@ -349,6 +350,35 @@
     (is (= 1 (count (get-in placed [:history :past]))))
     (is (= base (e/document (e/undo placed))))))
 
+(deftest a-free-ring-appears-at-its-preview-and-fuses-onto-the-targeted-bond
+  (let [initial (assoc (e/create m/blank) :tool :ring)
+        centre [45 45]
+        hovered (e/pointer-move initial centre {})
+        points (:points (e/ring-preview hovered))
+        placed (-> hovered (e/pointer-down centre {}) (e/pointer-up centre {}))
+        doc (e/document placed)
+        [a b] (take 2 points)
+        midpoint (v/scale (v/translate a b) 0.5)
+        fuse-aim (v/translate midpoint (v/displacement centre midpoint))
+        fused (-> placed (e/pointer-down midpoint {}) (e/pointer-up fuse-aim {}))]
+    (is (< (v/distance centre (v/scale (reduce v/translate points) (/ 1 6))) 1e-8))
+    (is (= (set points) (into #{} (map :pos) (vals (:nodes doc)))))
+    (is (= 10 (count (:nodes (e/document fused)))))
+    (is (= 11 (count (:bonds (e/document fused)))))
+    (is (= doc (e/document (e/undo fused))))))
+
+(deftest an-element-brush-targets-a-single-atom-or-adds-one-at-the-click
+  (let [initial (assoc (e/create ethanol) :tool :element :element-tool :N
+                       :selection (m/all-items ethanol))
+        atom (get-in ethanol [:nodes 1 :pos])
+        replaced (e/pointer-down initial atom {})
+        blank [90 90]
+        added (e/pointer-down replaced blank {})]
+    (is (= :N (get-in (e/document replaced) [:nodes 1 :elem])))
+    (is (= (dissoc (:nodes ethanol) 1) (dissoc (:nodes (e/document replaced)) 1)))
+    (is (= {:pos blank :elem :N} (get-in (e/document added) [:nodes (m/next-id ethanol)])))
+    (is (= (e/document replaced) (e/document (e/undo added))))))
+
 (deftest straight-and-curved-arrows-constrain-the-actual-endpoint
   (doseq [tool [:arrow :curve]]
     (let [base (assoc m/blank :nodes {1 {:pos [5 5]}})
@@ -366,6 +396,16 @@
       (is (= (e/document drag) (e/document (e/refresh-modifiers preview {}))))
       (is (= (= tool :curve) (boolean (get-in (e/document finished) [:objects 2 :arc]))))
       (is (= base (e/document (e/cancel preview)) (e/document (e/undo finished)))))))
+
+(deftest a-curve-can-be-drawn-and-dragged-across-its-chord
+  (let [initial (assoc (e/create m/blank) :tool :curve :curve-bend -20)
+        placed (-> initial (e/pointer-down [20 40] {}) (e/pointer-up [80 40] {}))
+        bend-point (fn [state] (:point (last (arrows/handles (get-in (e/document state) [:objects 1])))))
+        bend (bend-point placed)
+        reshaped (-> placed (e/pointer-down bend {}) (e/pointer-up [50 57] {}))]
+    (is (= #{[:objects 1]} (:selection placed)))
+    (is (< (second bend) 40 (second (bend-point reshaped))))
+    (is (= (e/document placed) (e/document (e/undo reshaped))))))
 
 (deftest arrow-handles-move-from-their-original-position
   (let [base (assoc m/blank :nodes {1 {:pos [5 5]}}

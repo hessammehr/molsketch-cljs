@@ -365,6 +365,12 @@
           (cond
             (:reaction-edit state) (reaction-key session event state key lower command)
             (:reaction-extension state) (extension-key session event key lower command)
+            (and (= key "?") (not command))
+            (when-let [help (some-> @(:svg-element session) (.closest ".molsketch-editor")
+                                   (.querySelector ".shortcuts-menu > summary"))]
+              (.click help)
+              (.focus (if (.-open (.-parentElement help)) help @(:svg-element session)))
+              true)
             (and (canvas-key? session event) (or (= key "ContextMenu") (and (= key "F10") (.-shiftKey event))))
             (item-menu/open! app-state @(:svg-element session) (item-menu/keyboard-target state) nil)
             nudge?
@@ -376,7 +382,7 @@
                                    (= :transform (get-in state [:gesture :mode])) #(assoc (editor/cancel %) :message "Transform cancelled")
                                    (= :template (:tool state)) editor/disarm-template
                                    (= :bridge (:tool state)) editor/cancel-bridge
-                                   (= :ring-fill (:tool state)) #(-> % editor/cancel (dissoc :ring-fill-colour)
+                                   (= :ring-fill (:tool state)) #(-> % editor/cancel
                                                                  (assoc :tool :select :message "Ring fill tool closed"))
                                    (and (seq (:pending-imports state)) (nil? (:gesture state))) editor/cancel-imports
                                    :else #(-> % editor/cancel (assoc :selection #{} :hover nil :tool :select)))) true)
@@ -425,7 +431,7 @@
             (= lower "a") (do (swap! app-state assoc :tool :arrow :arrow-style (cond (.-shiftKey event) :equilibrium
                                                                                   (.-altKey event) :wavy :else :normal)) true)
             (= lower "q") (do (swap! app-state assoc :tool :curve :arrow-style (if (.-shiftKey event) :fishhook :normal)
-                                     :message "Drag a curved arrow · Alt for Bézier") true)
+                                     :message nil) true)
             (and (= lower "t") (.-shiftKey event))
             (do (template-panel/open! app-state) true)
             (= lower "t") (do (swap! app-state assoc :tool :text) true)
@@ -521,8 +527,18 @@
 (defn overlay [document state]
   (let [selected (or (get-in state [:gesture :selection-preview]) (:selection state))
         frame (editor/selection-frame state)
+        zoom (get-in state [:view :zoom])
         roots (when-not frame (groups/roots (:groups document) selected))]
-   [:g {:pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.5 (get-in state [:view :zoom])) :fill "none"}
+   [:g {:pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.5 zoom) :fill "none"}
+   (when-let [points (get-in state [:ring-preview :points])]
+     [:polygon {:points (drawing/points points) :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))
+                :fill "#367d80" :fill-opacity 0.07 :data-ring-preview true}])
+   (when (and (= :ring-fill (:tool state)) (nil? (:gesture state)))
+     (when-let [point (editor/pointer-position state)]
+       (when-let [points (:points (ring-fills/shape-at document point))]
+         [:polygon {:points (drawing/points points) :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))
+                    :fill (or (editor/ring-fill-colour state) "none") :fill-opacity 0.45
+                    :data-ring-fill-target true}])))
    (for [[kind id :as item] roots :when (= :groups kind)
          :let [members (set (groups/leaves (:groups document) item))
                [l t r b] (arrange/bounds document members) padding 3]]
@@ -561,12 +577,16 @@
      (with-meta (drawing/line a b {:stroke-width (/ 1 zoom) :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))
                                    :opacity 0.8 :data-alignment-guide axis})
                 {:key (str "alignment" axis)}))
-   (for [[kind id] (when-not frame selected) :when (= kind :objects)
+   (for [[kind id] (when (and (not frame) (#{:select :lasso :curve} (:tool state))) selected)
+         :when (= kind :objects)
          :let [object (get-in document [:objects id])] :when (= :arrow (:kind object))
-         {:keys [key point]} (arrows/handles object)]
+         {:keys [key point]} (arrows/handles object)
+         :let [bend? (not (#{:from :to} key))]]
      ^{:key (str "handle" id key)}
-     [:circle {:cx (first point) :cy (second point) :r (/ 4 (get-in state [:view :zoom])) :fill "white"
-               :data-arrow-id id :data-arrow-handle (pr-str key)}])
+     [:circle {:cx (first point) :cy (second point) :r (/ (if bend? 5 4) zoom)
+               :fill (if bend? "#367d80" "white") :stroke (when bend? "white") :class "arrow-handle"
+               :data-arrow-id id :data-arrow-handle (pr-str key)}
+      [:title (if bend? "Drag to change the bend" "Drag to move this end")]])
    (when (= :box (get-in state [:gesture :mode]))
      (let [[x1 y1] (get-in state [:gesture :start]) [x2 y2] (get-in state [:gesture :last])]
        [:rect {:x (min x1 x2) :y (min y1 y2) :width (abs (- x2 x1)) :height (abs (- y2 y1))
@@ -590,9 +610,10 @@
     (cond-> (assoc state :tool tool :message nil)
       (#{:arrow :curve} tool) (assoc :arrow-style :normal))))
 
-(defn tool-button [{:keys [app-state svg-element]} tool label shortcut & [options?]]
-  [:button {:type "button" :class (when (= tool (:tool @app-state)) "active")
-            :title (str label " (" shortcut ")") :aria-pressed (= tool (:tool @app-state))
+(defn toolbar-button [{:keys [app-state svg-element]} label shortcut active? arm & [options? description]]
+  [:button {:type "button" :class (when active? "active")
+            :title (or description (if shortcut (str label " (" shortcut ")") label))
+            :aria-label description :aria-pressed (boolean active?)
             :on-key-down (when options?
                            (fn [event]
                              (when (= "ArrowDown" (.-key event))
@@ -601,8 +622,11 @@
                                (let [menu (.-nextElementSibling (.-currentTarget event))]
                                  (set! (.-open menu) true)
                                  (some-> (.querySelector menu "button") .focus)))))
-            :on-click #(do (swap! app-state select-tool tool) (some-> @svg-element .focus))}
-   label])
+            :on-click #(do (swap! app-state arm) (some-> @svg-element .focus))}
+   label (when shortcut [:kbd {:aria-hidden true} shortcut])])
+
+(defn tool-button [{:keys [app-state] :as session} tool label shortcut & [options?]]
+  [toolbar-button session label shortcut (= tool (:tool @app-state)) #(select-tool % tool) options?])
 
 (defn atom-field [{:keys [app-state]} key label options]
   [:label [:span label]
@@ -1057,11 +1081,28 @@
           [label [:svg.brush-preview {:viewBox "0 0 22 12" :aria-hidden true}
                   (drawing/bond drawing 3)]])))
 
+(defn bond-tool [session state label shortcut properties & [options? description]]
+  [toolbar-button session label shortcut
+   (and (= :bond (:tool state)) (= properties (:bond-properties state {:order 1 :display :solid})))
+   #(assoc % :tool :bond :bond-properties properties :message nil) options? description])
+
+(defn element-tool [session state element label]
+  [toolbar-button session (name element) nil
+   (and (= :element (:tool state)) (= element (:element-tool state)))
+   #(assoc % :tool :element :element-tool element :message nil) false label])
+
+(defn ring-tool [session state label shortcut size alternating? & [options?]]
+  [toolbar-button session label shortcut
+   (and (= :ring (:tool state)) (= size (:ring-size state 6)) (= alternating? (boolean (:alternating state))))
+   #(assoc % :tool :ring :ring-size size :alternating alternating? :message nil) options?])
+
 (defn drawing-tool [session state tool label shortcut]
   (let [{:keys [app-state]} session
         title (str label " options")]
     [:div.toolbox-split {:role "group" :aria-label (str label " tool")}
-     [tool-button session tool label shortcut true]
+     (if (= tool :ring)
+       [ring-tool session state label shortcut 6 false true]
+       [bond-tool session state label shortcut {:order 1 :display :solid} true])
      [toolbox-menu nil "tool-variants"
       (case tool
         :bond
@@ -1099,13 +1140,6 @@
               #(swap! app-state editor/bridge-option :bridge-element (keyword %))]
              [menu-action session "Place bridge" #(swap! app-state editor/place-bridge)
               {:disabled (or (:gesture state) (not (get-in state [:bridge :result :document])))}]]
-    (:arrow :curve) [:<>
-                     [menu-choice "Arrow style" (name (:arrow-style state :normal)) arrow-options
-                      #(swap! app-state assoc :arrow-style (keyword %))]
-                     (when (= :curve (:tool state))
-                       [menu-choice "Curve shape" (name (:curve-shape state :circular))
-                        [["circular" "Circular"] ["bezier" "Bézier"]]
-                        #(swap! app-state assoc :curve-shape (keyword %))])]
     :template (when (editor/import-placement? state)
                 [menu-action session "Match drawing style" #(swap! app-state editor/toggle-import-style) {:title "Shift-M"}])
     nil))
@@ -1118,10 +1152,7 @@
       [:div.toolbox-section
        (when options [:<> [:h3 "Current tool"] options [:div.toolbox-rule]])
        [:h3 "Draw"]
-       [menu-action session "Lasso selection" #(swap! app-state select-tool :lasso) {:title "U"}]
-       [menu-action session "Chain" #(swap! app-state select-tool :chain) {:title "J"}]
        [menu-action session "Bridge" #(swap! app-state select-tool :bridge) {:title "Shift-B"}]
-       [menu-action session "Curved arrow" #(swap! app-state select-tool :curve) {:title "Q"}]
        [menu-action session "Templates…" #(template-panel/open! app-state) {:title "Shift-T" :dialog? true}]
        [menu-action session "Insert structure…" #(swap! app-state assoc :structure-input {:value "" :position (insert-position session)})
         {:title "⌘/Ctrl-K" :dialog? true}]
@@ -1145,21 +1176,94 @@
         #(when (seq %) (depict-aromatic! session (keyword %)))]
        (when (seq (:selection state))
          [palette-menu session "Selection colour" m/drawing-colours #(apply-colour! session %1 %2)])
-       [palette-menu session "Ring fill" (conj ring-fills/palette ["Clear fill" nil])
-        (fn [_ colour] (swap! app-state editor/arm-ring-fill colour))]
        [:div.toolbox-rule]
        [menu-action session "Commands…" #(agent-panel/open! app-state) {:title "⌘/Ctrl-Shift-K" :dialog? true}]]]]))
 
-(defn toolbox [session state document inert?]
+(def shortcut-groups
+  [["Draw"
+    [["Bond, double, triple" "B / 2 / 3"] ["Wedge / hashed wedge" "W / H"] ["Chain" "J"]
+     ["Rings of 4–8 atoms" "4–8"] ["Alternating ring" "Shift + 6"] ["Template library" "Shift + T"]
+     ["Arrow / equilibrium arrow" "A / Shift + A"] ["Curve / fishhook" "Q / Shift + Q"] ["Text" "T"]
+     ["Insert SMILES or MOL" "⌘/Ctrl + K"]]]
+   ["Edit and navigate"
+    [["Select / lasso" "V / U"] ["Edit item under pointer" "Enter"] ["Change atom element" "C N O S P"]
+     ["Add a bond to an atom" "0 / 1"] ["Double bond left / right / centre" "L / R / C"]
+     ["Undo / redo" "⌘/Ctrl + Z / Shift + Z"] ["Copy as SMILES" "⌘/Ctrl + Shift + C"]
+     ["Pan canvas" "Space + drag"] ["Fit all / fit selection" "F / Shift + F"]
+     ["Cancel or return to Select" "Esc"]]]])
+
+(defn shortcuts-menu []
+  [toolbox-menu [:<> "Shortcuts" [:kbd {:aria-hidden true} "?"]] "shortcuts-menu"
+   [:div.toolbox-popover.shortcuts-list
+    (for [[heading rows] shortcut-groups]
+      ^{:key heading}
+      [:section
+       [:h3 heading]
+       [:dl
+        (for [[action keys] rows]
+          ^{:key action} [:div [:dt action] [:dd [:kbd keys]]])]])]])
+
+(defn toolbox [{:keys [app-state] :as session} state document inert?]
   [:nav.toolbox {:aria-label "Drawing tools" :inert (when inert? "")}
    [file-menu session]
-   [tool-button session :select "Select" "V"]
-   [drawing-tool session state :bond "Bond" "B"]
-   [drawing-tool session state :ring "Ring" "6"]
-   [tool-button session :arrow "Arrow" "A"]
-   [tool-button session :text "Text" "T"]
-   [edit-menu session state document]
-   [tools-menu session state document]])
+   [:div.toolbox-group {:role "group" :aria-label "Selection"}
+    [tool-button session :select "Select" "V"]
+    [tool-button session :lasso "Lasso" "U"]]
+   [:div.toolbox-group {:role "group" :aria-label "Bonds and chains"}
+    [drawing-tool session state :bond "Bond" "B"]
+    [bond-tool session state "Double" "2" {:order 2 :display :solid} false "Double bond"]
+    [bond-tool session state "Wedge" "W" {:order 1 :display :wedge} false "Wedge bond"]
+    [tool-button session :chain "Chain" "J"]]
+   [:div.toolbox-group {:role "group" :aria-label "Atoms"}
+    [element-tool session state :N "Nitrogen (N)"]
+    [element-tool session state :O "Oxygen (O)"]]
+   [:div.toolbox-group {:role "group" :aria-label "Rings"}
+    [drawing-tool session state :ring "Ring" "6"]
+    [ring-tool session state "5-ring" "5" 5 false]
+    [ring-tool session state "Benzene" nil 6 true]
+    [toolbar-button session "Ring fill" nil (= :ring-fill (:tool state))
+     #(editor/arm-ring-fill % (editor/ring-fill-colour %))]]
+   [:div.toolbox-group {:role "group" :aria-label "Arrows and text"}
+    [tool-button session :arrow "Arrow" "A"]
+    [toolbar-button session "Curve" "Q" (= :curve (:tool state)) #(select-tool % :curve) false "Curved arrow"]
+    [tool-button session :text "Text" "T"]]
+   [:div.toolbox-group.toolbox-more
+    [edit-menu session state document]
+    [tools-menu session state document]
+    [shortcuts-menu]]])
+
+(defn active-tool-controls [{:keys [app-state svg-element] :as session} state]
+  (case (:tool state)
+    :ring-fill
+    [:div.tool-controls {:role "group" :aria-label "Ring fill colours"}
+     (for [[label colour] ring-fills/palette]
+       ^{:key colour}
+       [:button.fill-swatch {:type "button" :title label :aria-label label
+                             :aria-pressed (= colour (editor/ring-fill-colour state))
+                             :style {:--swatch colour}
+                             :on-click #(do (swap! app-state editor/arm-ring-fill colour) (some-> @svg-element .focus))}])
+     [toolbar-button session "Clear fill" nil (nil? (editor/ring-fill-colour state)) #(editor/arm-ring-fill % nil)]]
+    (:arrow :curve)
+    [:div.tool-controls {:role "group" :aria-label "Arrow drawing options"}
+     [menu-choice "Arrow style" (name (:arrow-style state :normal)) arrow-options
+      #(swap! app-state assoc :arrow-style (keyword %))]
+     (when (= :curve (:tool state))
+       (let [bend (editor/curve-bend state)]
+         [:<>
+          [menu-choice "Curve shape" (name (:curve-shape state :circular))
+           [["circular" "Circular"] ["bezier" "Bézier"]]
+           #(swap! app-state assoc :curve-shape (keyword %))]
+          [:label.curve-bend
+           [:span "New arrow bend"]
+           [:input {:type "range" :min -60 :max 60 :step 1 :value bend
+                    :aria-valuetext (str bend "%")
+                    :on-change #(swap! app-state assoc :curve-bend (js/Number (.-value (.-target %))))}]
+           [:span.bend-value {:aria-hidden true} (str (when (pos? bend) "+") bend "%")]]
+          [:button {:type "button"
+                    :on-click #(do (swap! app-state assoc :curve-bend (if (zero? bend) (- editor/default-curve-bend) (- bend)))
+                                   (some-> @svg-element .focus))}
+           "Flip bend"]]))]
+    nil))
 
 (defn tool-hint [state]
   (case (:tool state)
@@ -1167,12 +1271,19 @@
     :lasso "Drag around artwork to select"
     :bond (let [[label] (first (filter #(= (:bond-properties state) (second %)) brush-options))]
             (str (or label "Single") " bond · Click an atom or drag"))
-    :ring (str (:ring-size state 6) "-membered ring"
-               (when (:alternating state) " with alternating bonds") " · Click to place or drag to attach")
+    :element (str (name (:element-tool state)) " · Click an atom to replace it, or click blank space to add one")
+    :ring (or (get-in state [:ring-preview :error])
+              (case (first (:hover state))
+                :bonds "Click to fuse along this bond · Drag across it to choose the side"
+                :nodes "Click to share this atom · Drag to set the angle"
+                (str (:ring-size state 6) "-membered ring"
+                     (when (:alternating state) " with alternating bonds") " · Click to place at the pointer")))
     :arrow "Drag an arrow from tail to head"
     :text "Click to place or edit text"
     :chain "Drag to draw a chain"
-    :curve "Drag to draw a curved arrow"
+    :curve (if (seq (:selection state))
+             "Drag the teal handle to reshape the arrow"
+             "Drag from tail to head · Flip bend to curve the other way")
     nil))
 
 (defn canvas-pointer-down! [{:keys [app-state] :as session} event]
@@ -1195,7 +1306,8 @@
                    [(.-clientX event) (.-clientY event)]))
 
 (defn editor-view [{:keys [app-state svg-element attach-canvas id-prefix] :as session} label]
-  (let [state @app-state document (editor/document state)
+  (let [state (assoc @app-state :ring-preview (editor/ring-preview @app-state))
+        document (editor/document state)
         inspector? (or (:style-edit state) (:repeat-edit state) (:transform-edit state))
         {:keys [x y zoom]} (:view state) [width height] (:size state)]
     [:div.molsketch-editor {:on-key-down #(key-down! session %)
@@ -1297,11 +1409,14 @@
           [:button {:type "button" :disabled (str/blank? value)
                     :on-click #(submit-structure! session value position true)} "Preview placement"]
           [:button {:type "submit" :disabled (str/blank? value)} "Insert"]]]])
-     [:footer {:role "status"}
-      (or (editor/join-status state) (editor/transform-status state)
-          (when (get-in state [:gesture :connect-to]) "Release to connect to this atom")
-          (when (= :template (:tool state)) (get-in state [:template-preview :error]))
-          (when (= :bridge (:tool state))
-            (or (get-in state [:gesture :bridge-result :error]) (get-in state [:bridge :result :error])))
-          (editor/import-status state)
-          (:message state) (tool-hint state))]]))
+     [:footer
+      (when-not (or inspector? (:reaction-edit state) (:reaction-extension state))
+        [active-tool-controls session state])
+      [:span {:role "status"}
+       (or (editor/join-status state) (editor/transform-status state)
+           (when (get-in state [:gesture :connect-to]) "Release to connect to this atom")
+           (when (= :template (:tool state)) (get-in state [:template-preview :error]))
+           (when (= :bridge (:tool state))
+             (or (get-in state [:gesture :bridge-result :error]) (get-in state [:bridge :result :error])))
+           (editor/import-status state)
+           (:message state) (tool-hint state))]]]))

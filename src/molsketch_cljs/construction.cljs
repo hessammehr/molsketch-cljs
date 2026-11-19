@@ -173,9 +173,7 @@
                 (if (> (score candidate) (score best)) candidate best)))
             document (range (if (even? size) 2 size)))))
 
-(defn ring
-  "Place a regular ring, sharing only an explicitly supplied atom or bond."
-  [document {:keys [at atom bond size angle side alternating?] :or {size 6}}]
+(defn ring-geometry [document {:keys [at atom bond size angle side] :or {size 6}}]
   (when-not (and (js/Number.isInteger size) (<= 3 size 12))
     (throw (ex-info "A ring needs between 3 and 12 atoms" {})))
   (when-not (= 1 (count (filter some? [at atom bond])))
@@ -188,11 +186,16 @@
                                   (< (available-hydrogens document id) (if atom 2 1))) id))
                      (cond atom [atom] bond (m/ends (get-in document [:bonds bond])) :else []))]
     (throw (ex-info "This atom has no room for the additional ring bonds; check its charge and explicit hydrogens" {:atom id})))
-  (let [before (m/all-items document) existing-bonds (set (keys (:bonds document)))
+  (if bond (fused-points document bond size (or side (preferred-side document bond size)))
+    (ring-points (if atom (get-in document [:nodes atom :pos]) at) size
+                 (get-in document [:style :bond-length]) (or angle (when atom (open-direction document atom)) 0))))
+
+(defn ring
+  "Place a regular ring, sharing only an explicitly supplied atom or bond."
+  [document {:keys [atom bond alternating?] :as options}]
+  (let [points (ring-geometry document options)
+        before (m/all-items document) existing-bonds (set (keys (:bonds document)))
         shared (cond bond (m/ends (get-in document [:bonds bond])) atom [atom] :else [])
-        points (if bond (fused-points document bond size (or side (preferred-side document bond size)))
-                 (ring-points (if atom (get-in document [:nodes atom :pos]) at) size
-                              (get-in document [:style :bond-length]) (or angle (when atom (open-direction document atom)) 0)))
         [document ids] (reduce (fn [[doc ids] [i p]]
                                  (if-let [id (get shared i)] [doc (conj ids id)]
                                    (let [[doc id] (m/add-atom doc p)] [doc (conj ids id)])))
