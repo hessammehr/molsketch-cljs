@@ -41,9 +41,10 @@ New documents follow the supplied reference's style (14.3984pt bonds and 10pt He
 | `plus` | `pos`, optional `id` alias and `style`. Assign the alias to `pluses` in a reaction step |
 | `arrow` | `from`, `to`, optional `bend` or `control` and optional `control2`, `id` alias, `style`, `arrow-type`, optional `equilibrium-ratio`, `shaft-spacing`, and `head-profile` |
 | `set-arrow` | `id` numeric/alias and `properties` for in-place appearance edits |
+| `set-arrow-handle` | arrow `id`, `handle`, `at:[x,y]`, optional `follow-conditions` (defaults to true). Handles include `from`, `to`, `bend`, `control`, `control2`, `["beziers",i,j]` and `["outer-controls","from"]` or `["outer-controls","to"]` when present on the arrow. |
 | `set-equilibrium` | `id` of an existing equilibrium arrow and one or both of `equilibrium-ratio` and `shaft-spacing` |
 | `insert` | `text`, optional `filename` hint, `offset:[0,0]`, `atoms` or `bonds` alias arrays, and `match-style:true` to adopt drawing dimensions and fonts while retaining source colours |
-| `translate` | `delta:[dx,dy]`, optional `items` |
+| `translate` | `delta:[dx,dy]`, optional `items`. Set `follow-conditions:true` to carry a moved arrow's exclusive conditions. |
 | `rotate` | `angle`, optional `items`, `center` (default selected bounds center) |
 | `scale` | positive `factor`, optional `items`, `center` |
 | `transform` | optional `at:[x,y]`, `angle`, positive `factor`, and `items`. Uses the selection centre as the pivot for scaling and rotation, then places the resulting artwork centre at `at`. Omit `at` to keep the original centre. |

@@ -15,6 +15,7 @@
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reaction-edit :as reaction-edit]
             [molsketch-cljs.reaction-extension :as reaction-extension]
+            [molsketch-cljs.reaction-geometry :as reaction-geometry]
             [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.reaction-layout :as reaction-layout]
             [molsketch-cljs.repeat-units :as repeat-units]
@@ -221,8 +222,9 @@
    "plus" [:id :pos :style]
    "arrow" [:id :from :to :control :control2 :bend :arrow-type :style :equilibrium-ratio :shaft-spacing :head-profile]
    "set-arrow" [:id :properties]
+   "set-arrow-handle" [:id :handle :at :follow-conditions]
    "set-equilibrium" [:id :equilibrium-ratio :shaft-spacing]
-   "translate" [:items :delta] "rotate" [:items :center :angle] "scale" [:items :center :factor]
+   "translate" [:items :delta :follow-conditions] "rotate" [:items :center :angle] "scale" [:items :center :factor]
    "transform" [:items :at :angle :factor]
    "group" [:id :items] "ungroup" [:items] "reaction" [:id :scheme :steps]
    "infer-reaction" [:id :items] "layout-reaction" [:scheme] "map-reaction" [:scheme :step]
@@ -364,7 +366,22 @@
                           (require! (seq settings) "Supply an equilibrium ratio or shaft gap")
                           (assoc-in context [:document :objects id]
                                     (arrows/equilibrium-settings object (drawing/style document object) settings)))
-      "translate" (let [selection (targets context command) delta (point (:delta command))]
+      "set-arrow-handle" (let [id (reference context :objects id)
+                               object (get-in document [:objects id])
+                               handle (:handle command)
+                               handle (cond
+                                        (= "outer-controls" (first (when (vector? handle) handle))) (mapv keyword handle)
+                                        (vector? handle) (update handle 0 keyword)
+                                        :else (keyword handle))
+                               follow? (:follow-conditions command true)]
+                           (require! (= :arrow (:kind object)) "Choose an arrow")
+                           (require! (some #(= handle (:key %)) (arrows/handles object)) "Choose a handle present on this arrow")
+                           (require! (boolean? follow?) "follow-conditions must be true or false")
+                           (update context :document reaction-geometry/set-arrow-handle id handle (point (:at command)) follow?))
+      "translate" (let [selection (targets context command) delta (point (:delta command))
+                        follow? (:follow-conditions command false)
+                        _ (require! (boolean? follow?) "follow-conditions must be true or false")
+                        selection (cond->> selection follow? (reaction-geometry/with-conditions document))]
                     (update context :document m/transform-selection selection #(v/translate % delta)))
       "rotate" (let [selection (targets context command)
                      origin (some-> (:center command) point)

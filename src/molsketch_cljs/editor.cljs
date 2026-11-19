@@ -14,6 +14,7 @@
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reaction-edit :as reaction-edit]
             [molsketch-cljs.reaction-extension :as extension]
+            [molsketch-cljs.reaction-geometry :as reaction-geometry]
             [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.repeat-units :as repeat-units]
             [molsketch-cljs.ring-fills :as ring-fills]
@@ -98,7 +99,7 @@
     (if (and (nudge-ready? state) (or (not repeat?) continuing?))
       (let [state (if continuing? state (finish-nudge state))
             base (get-in state [:history :present])
-            selection (m/expand-selection base (:selection state))
+            selection (reaction-geometry/with-conditions base (m/expand-selection base (:selection state)))
             offset (v/translate (get-in state [:nudge :offset] [0 0]) delta)]
         (assoc state :nudge {:key key :offset offset
                              :preview (m/transform-selection base selection #(v/translate % offset))}
@@ -456,13 +457,14 @@
                    (= (:tool state) :template) :template
                    (and target (:alt modifiers)) :duplicate
                    target :move (= :lasso (:tool state)) :lasso :else :box)
-        [working selection] (if (= mode :duplicate) (arrange/duplicate doc selection [0 0]) [doc selection])]
+        [working selection] (if (= mode :duplicate) (arrange/duplicate doc selection [0 0]) [doc selection])
+        moving (if (= mode :move) (reaction-geometry/with-conditions working selection) selection)]
     (let [state (assoc state :selection selection
                        :gesture (cond-> {:mode mode :start point :last point :base doc :working working :target target :points [point]
-                                         :selection selection :target-items target-items :before-selection (:selection state)
+                                         :selection moving :target-items target-items :before-selection (:selection state)
                                          :view (:view state) :modifiers modifiers :handle handle}
                                   (= mode :duplicate) (assoc :preview working)
-                                  (#{:move :duplicate} mode) (assoc :alignment (delay (arrange/alignment-geometry working selection)))
+                                  (#{:move :duplicate} mode) (assoc :alignment (delay (arrange/alignment-geometry working moving)))
                                   (= mode :move) (assoc :join-anchor (movable-join-anchor doc selection target))
                                   (= mode :bridge) (assoc :bridge-start (or (get-in state [:bridge :start]) (bridge-atom target)))
                                   (= mode :bond) (assoc :bond-properties (:bond-properties state {:order 1 :display :solid}))
@@ -665,7 +667,7 @@
         :box (assoc-in state [:gesture :selection-preview] (into selection (m/expand-selection base (selection/rectangle base start point))))
         :arrow-handle (let [[id key grip] (:handle gesture)]
                         (assoc-in state [:gesture :preview]
-                                  (update-in base [:objects id] arrows/set-handle key (v/translate grip delta))))
+                                  (reaction-geometry/set-arrow-handle base id key (v/translate grip delta) (not (:alt modifiers)))))
         :bond (preview-construction state #(hash-map :document (bond-preview gesture point modifiers)))
         :chain (preview-construction state #(chain-preview gesture point modifiers))
         :ring (preview-construction state #(construction/ring base (ring-options state gesture point modifiers)))

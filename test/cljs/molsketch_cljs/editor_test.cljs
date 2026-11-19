@@ -1,5 +1,6 @@
 (ns molsketch-cljs.editor-test
   (:require [cljs.test :refer-macros [deftest is]]
+            [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.editor :as e]
             [molsketch-cljs.construction :as construction]
             [molsketch-cljs.drawing :as drawing]
@@ -254,6 +255,69 @@
     (is (= [95 30] (get-in (e/document placed) [:objects 2 :to])))
     (is (= (:nodes base) (:nodes (e/document placed))))
     (is (= base (e/document (e/cancel preview)) (e/document (e/undo placed))))))
+
+(def linked-arrow-artwork
+  (assoc m/blank
+         :nodes {1 {:pos [15 80]} 2 {:pos [110 80]} 3 {:pos [210 80]}
+                 4 {:pos [64 30] :elem :N} 5 {:pos [78 30]}}
+         :bonds {6 {:nodes #{4 5} :ends [4 5]}}
+         :objects {10 {:kind :arrow :from [40 80] :to [93 80]}
+                   11 {:kind :arrow :from [133 80] :to [193 80]}
+                   12 {:kind :text :text "MeOH, H₂O" :pos [63 56] :text-anchor "middle"}
+                   13 {:kind :text :text "Workup" :pos [115 115]}}
+         :schemes {20 [{:id 21 :arrows [10] :reactants [[1]] :products [[2]]
+                        :above [{:object 12} {:atoms [4 5]}] :below [{:object 13}]}
+                       {:id 22 :arrows [11] :reactants [[2]] :products [[3]] :below [{:object 13}]}]}))
+
+(deftest dragged-and-nudged-arrows-carry-exclusive-conditions
+  (let [base linked-arrow-artwork
+        initial (e/create base)
+        delta [12 7]
+        armed (e/pointer-down initial [65 80] {})
+        preview (e/pointer-move armed [77 87] {})
+        committed (e/pointer-up preview [77 87] {})
+        doc (e/document committed)
+        selected (assoc initial :selection #{[:objects 10]})
+        nudged (e/document (e/finish-nudge (e/nudge selected "ArrowRight" [1 0] false)))
+        grouped (assoc base :groups {25 #{[:objects 12] [:objects 13]}})
+        grouped-preview (-> (e/create grouped) (e/pointer-down [65 80] {}) (e/pointer-move [77 87] {}) e/document)]
+    (is (= doc (e/document preview)))
+    (is (= [52 87] (get-in doc [:objects 10 :from])))
+    (is (= delta (v/displacement (get-in base [:objects 12 :pos]) (get-in doc [:objects 12 :pos]))))
+    (is (= [76 37] (get-in doc [:nodes 4 :pos])))
+    (is (= [90 37] (get-in doc [:nodes 5 :pos])))
+    (is (= [64 56] (get-in nudged [:objects 12 :pos])))
+    (is (= (:selection selected) (:selection committed)))
+    (is (= (select-keys (:objects base) [11 13]) (select-keys (:objects doc) [11 13])))
+    (is (= (get-in base [:objects 12]) (get-in grouped-preview [:objects 12])))
+    (is (= (:schemes base) (:schemes doc)))
+    (is (= base (e/document (e/cancel preview)) (e/document (e/undo committed))))))
+
+(deftest arrow-endpoint-edits-preserve-condition-placement-and-honor-alt
+  (let [base linked-arrow-artwork
+        items #{[:objects 12] [:nodes 4] [:nodes 5]}
+        [before-x before-y] (arrange/center (arrange/bounds base items))
+        initial (assoc (e/create base) :selection #{[:objects 10]})
+        shape (e/pointer-down initial [93 80] {})
+        stretched (e/document (e/pointer-move shape [123 80] {}))
+        [after-x after-y] (arrange/center (arrange/bounds stretched items))
+        tilt (e/pointer-move shape [123 100] {})
+        tilted (e/document tilt)
+        free (e/document (e/refresh-modifiers tilt {:alt true}))
+        placed (e/pointer-up tilt [123 100] {})
+        bent (-> initial (e/pointer-down [66.5 80] {}) (e/pointer-move [66.5 65] {}) e/document)
+        gap (fn [doc] (- (second (drawing/bounds doc [] [10])) (last (arrange/bounds doc items))))]
+    (is (< (abs (- (/ (- before-x 40) 53) (/ (- after-x 40) 83))) 1e-8))
+    (is (< (abs (- before-y after-y)) 1e-8))
+    (is (= [123 100] (get-in tilted [:objects 10 :to]) (get-in free [:objects 10 :to])))
+    (is (= (get-in base [:objects 12]) (get-in free [:objects 12])))
+    (is (not= (get-in base [:objects 12 :pos]) (get-in tilted [:objects 12 :pos])))
+    (is (= (get-in base [:objects 13]) (get-in tilted [:objects 13])))
+    (is (= tilted (e/document placed)))
+    (is (= base (e/document (e/undo placed))))
+    (is (some? (get-in bent [:objects 10 :arc])))
+    (is (< (get-in bent [:objects 12 :pos 1]) (get-in base [:objects 12 :pos 1])))
+    (is (< (abs (- (gap base) (gap bent))) 1e-8))))
 
 (deftest deleted-items-leave-the-selection
   (let [state (assoc (e/create ethanol) :selection #{[:nodes 2]} :hover [:bonds 4])
