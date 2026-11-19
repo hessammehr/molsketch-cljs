@@ -426,6 +426,109 @@ test("resizing the drawing area keeps the artwork and pointer at the same scale"
     matrix.before[0]);
 });
 
+test("compact toolbar draws and reopens a filled fused ring reaction", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const checkToolbar = async (width, height) => {
+    const sizes = await tools.evaluate(nav => [nav.clientWidth, nav.scrollWidth, nav.getBoundingClientRect().height]);
+    assert.deepEqual(sizes.slice(0, 2), [width, width]);
+    assert.ok(sizes[2] <= height, `toolbar height ${sizes[2]} exceeds ${height} at ${width}px`);
+  };
+  for (const width of [1221, 1171, 1100, 1051, 1001, 960, 951]) {
+    await page.setViewportSize({ width, height: 700 });
+    await checkToolbar(width, 43);
+    await tools.getByRole("button", { name: "Select", exact: true }).getByText("Select").waitFor();
+  }
+  await page.setViewportSize({ width: 720, height: 540 });
+  await checkToolbar(720, 43);
+  for (const name of ["Select", "Lasso", "Bond", "Double bond", "Wedge bond", "Chain", "Nitrogen (N)",
+    "Oxygen (O)", "Ring", "5-ring", "Benzene", "Ring fill", "Arrow", "Curved arrow", "Text"]) {
+    const button = tools.getByRole("button", { name, exact: true });
+    const box = await button.boundingBox();
+    assert.ok(box && box.width >= 28 && box.x >= 0 && box.x + box.width <= 720, `${name} stays in the toolbar`);
+  }
+  assert.equal(await tools.getByRole("button", { name: "Double bond", exact: true }).getAttribute("title"), "Double bond (2)");
+
+  await tools.getByRole("button", { name: "Bond", exact: true }).press("ArrowDown");
+  const bondOptions = tools.locator(".bond-picker");
+  await bondOptions.getByText("Shift+H", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await bondOptions.waitFor({ state: "hidden" });
+  await canvas.press("?");
+  const shortcuts = tools.locator(".shortcuts-list");
+  await shortcuts.getByText("B / 2 / 3", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await shortcuts.waitFor({ state: "hidden" });
+
+  await tool("Benzene");
+  await click(140, 195);
+  await click(540, 195);
+  await countBonds(12);
+  await tools.getByRole("button", { name: "Ring", exact: true }).press("ArrowDown");
+  const alternating = tools.getByRole("switch", { name: "Alternating double bonds", exact: true });
+  assert.equal(await alternating.getAttribute("aria-checked"), "true");
+  await alternating.click();
+  await tools.getByRole("button", { name: "5-membered ring", exact: true }).click();
+  await drag([150, 164], [150, 130]);
+  await countBonds(16);
+  await tool("Ring fill");
+  const fills = canvas.locator("[data-ring-fill]");
+  await page.getByRole("button", { name: "Mist blue", exact: true }).click();
+  await click(140, 195);
+  await fills.first().waitFor();
+  await tool("Arrow");
+  await drag([140, 195], [540, 195]);
+  await page.getByText("Reaction step linked", { exact: true }).waitFor();
+  await tool("Select");
+  const shaft = await canvas.locator('path[fill="none"][stroke-width]').first().evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() * 0.5).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.click(...shaft);
+  const addCondition = page.getByRole("button", { name: "Add condition…", exact: true });
+  await addCondition.waitFor();
+
+  await page.setViewportSize({ width: 360, height: 700 });
+  await checkToolbar(360, 76);
+  const reaction = page.locator(".reaction-controls > button");
+  const rows = await reaction.evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().y));
+  assert.equal(rows.length, 5);
+  assert.equal(new Set(rows).size, 1);
+  await page.mouse.move(...await point([20, 80]));
+  await canvas.press("f");
+  await addCondition.click();
+  const condition = page.getByRole("dialog", { name: "Add reaction condition" });
+  const entry = condition.getByRole("textbox", { name: "Reaction condition" });
+  await entry.fill("Heat");
+  await entry.press("Enter");
+  await condition.waitFor({ state: "detached" });
+  const caption = canvas.getByText("Heat", { exact: true });
+  await caption.waitFor();
+  await canvas.press("Escape");
+  await screenshot(page, "compact-toolbar-reaction.png");
+
+  async function save(format) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    return readFile(await download.path());
+  }
+  const expected = "c1ccc2c(c1)CCC2>>c1ccccc1";
+  assert.equal((await save("smiles")).toString().trim(), expected);
+  const buffer = await save("svg");
+  await tools.getByText("File", { exact: true }).click();
+  await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+  await countBonds(0);
+  await tools.getByText("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles({ name: "compact-reaction.svg", mimeType: "image/svg+xml", buffer });
+  await countBonds(16);
+  await caption.waitFor();
+  await fills.first().waitFor();
+  assert.equal((await save("smiles")).toString().trim(), expected);
+});
+
 test("stretching double and triple bonds keeps the stroke spacing fixed", async t => {
   const { page, canvas, tool, drag, point, countBonds } = await drawing(t);
   for (const [key, y, count] of [["2", 220, 2], ["3", 390, 3]]) {
@@ -2412,8 +2515,7 @@ test("keep neighbouring arrows and conditions with a moved reaction intermediate
 
   await clickArrow(0);
   await follow.click();
-  await page.waitForFunction(() => [...document.querySelectorAll("button")].find(button =>
-    button.textContent === "Follow molecules")?.getAttribute("aria-pressed") === "false");
+  await page.getByRole("button", { name: "Follow molecules", exact: true, pressed: false }).waitFor();
   await intermediate(469, 191);
   await drag([469, 191], [469, 148]);
   const independent = await shafts();

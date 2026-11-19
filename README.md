@@ -30,6 +30,8 @@ Build the full editor as a local React package with `npm run build:react`. The [
 
 ## Drawing
 
+In a narrow pane the drawing buttons use symbols. Hover for the full tool name and shortcut, or press **?** to open the shortcut list.
+
 Click **Ring fill**, pick a pastel, and click or drag through ring interiors. Each stroke is one undoable edit. Fused rings can be filled individually. Pick **Clear fill** to remove a colour or press **Esc** to return to selection. Fills move with their rings and are retained in molsketch, editable SVG, EMF, and vector PDF. CDX and CDXML place separate closed curves behind the artwork. Molsketch restores the editable fill when the curve still matches its ring.
 
 - Click **Bond** or press **B** for a single bond. **Double** and **Wedge** have their own buttons. The chevron beside **Bond** opens the other types and shows their shortcuts. Click an atom to add a bond at an open angle, click a bond to apply the chosen type, or drag to choose its direction. Endpoints snap to atoms and 30° angles. Hold **Alt** for a free endpoint.

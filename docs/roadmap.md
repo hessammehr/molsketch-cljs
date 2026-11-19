@@ -17,10 +17,11 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 
 ## Drawing and interaction
 
-The standalone Chromium route walkthrough measured main toolbar heights of 43, 75, 75, and 107 CSS pixels at widths of 1280, 960, 720, and 480 pixels, including the bottom border. Selecting a linked arrow kept those heights. The status and action footer used 37 pixels at 1280×850 and 59 pixels at 720×540, leaving 769 and 405 pixels of drawing height respectively.
+The standalone Chromium route walkthrough measured main toolbar heights of 43, 43, 43, 74, and 74 CSS pixels at widths of 1280, 960, 720, 480, and 360 pixels. At 720×540, drawing height with a linked arrow selected grew from 405 to 437 pixels. At 360×700 it grew from 381 to 567 pixels, and all five reaction actions fit on one row. The top toolbar takes three rows at 320 pixels wide.
 
 - [x] Use the same sprouting geometry for Bond clicks and number shortcuts. Verified 120° placement, explicit hydrogen substitution, label hit testing, and minimum visible stroke length on OH and NH₂ throughout snapped drag directions.
-- [x] Keep eight controls in the default toolbox and group secondary actions under File, Edit, and Tools. Verify a pointer and keyboard workflow in the React host for a two-step drawing with three edited molecules, two captions, reaction roles, atom mapping, CDXML export, and save to an entry.
+- [x] Group secondary actions under File, Edit, and Tools. Verify a pointer and keyboard workflow in the React host for a two-step drawing with three edited molecules, two captions, reaction roles, atom mapping, CDXML export, and save to an entry.
+- [x] Keep common drawing actions directly clickable at narrow widths. Verify keyboard access to bond and ring variants, make and colour a fused ring at 720 pixels, add a linked reaction condition at 360 pixels, and reopen the drawing from its editable SVG.
 - [x] Open bond types and ring sizes from the Bond and Ring controls. Show drawn bond previews and their shortcuts. In Labo, verify text placement, keyboard access to the choices, and click, drag, 0 and 1 directly over OH and NH₂ labels.
 - [x] Edit common elements and bond types from a menu at the item. Verify right-click, keyboard menu navigation, one-step Undo, SMILES export, and middle-button panning with the Text tool.
 - [x] Pick and highlight the drawn strokes of a bond, including offset double bonds, wedge edges and gaps at crossings. Verify keyboard and right-click edits on both bonds of a crossing in Labo.

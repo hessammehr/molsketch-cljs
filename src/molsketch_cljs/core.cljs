@@ -15,6 +15,7 @@
             [molsketch-cljs.reaction-smiles :as reaction-smiles]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.ring-fills :as ring-fills]
+            [molsketch-cljs.tool-icons :as tool-icons]
             [molsketch-cljs.selection :as picking]
             [molsketch-cljs.events :as events]
             [molsketch-cljs.drawing :as drawing]
@@ -687,23 +688,29 @@
     (cond-> (assoc state :tool tool :message nil)
       (#{:arrow :curve} tool) (assoc :arrow-style :normal))))
 
-(defn toolbar-button [{:keys [app-state svg-element]} label shortcut active? arm & [options? description]]
-  [:button {:type "button" :class (when active? "active")
-            :title (or description (if shortcut (str label " (" shortcut ")") label))
-            :aria-label description :aria-pressed (boolean active?)
-            :on-key-down (when options?
-                           (fn [event]
-                             (when (= "ArrowDown" (.-key event))
-                               (.preventDefault event)
-                               (.stopPropagation event)
-                               (let [menu (.-nextElementSibling (.-currentTarget event))]
-                                 (set! (.-open menu) true)
-                                 (some-> (.querySelector menu "button") .focus)))))
-            :on-click #(do (swap! app-state arm) (some-> @svg-element .focus))}
-   label (when shortcut [:kbd {:aria-hidden true} shortcut])])
+(defn adaptive-label [label compact]
+  (if compact [:<> [:span.tool-label label] [:span.tool-compact {:aria-hidden true} compact]] label))
 
-(defn tool-button [{:keys [app-state] :as session} tool label shortcut & [options?]]
-  [toolbar-button session label shortcut (= tool (:tool @app-state)) #(select-tool % tool) options?])
+(defn toolbar-button [{:keys [app-state svg-element]} label shortcut active? arm
+                      & [{:keys [options? description icon compact]}]]
+  (let [name (or description label)]
+    [:button {:type "button" :class (when active? "active")
+              :title (if shortcut (str name " (" shortcut ")") name)
+              :aria-label name :aria-pressed (boolean active?)
+              :on-key-down (when options?
+                             (fn [event]
+                               (when (= "ArrowDown" (.-key event))
+                                 (.preventDefault event)
+                                 (.stopPropagation event)
+                                 (let [menu (.-nextElementSibling (.-currentTarget event))]
+                                   (set! (.-open menu) true)
+                                   (some-> (.querySelector menu "button") .focus)))))
+              :on-click #(do (swap! app-state arm) (some-> @svg-element .focus))}
+     (adaptive-label label (or compact (when icon [tool-icons/icon icon])))
+     (when shortcut [:kbd {:aria-hidden true} shortcut])]))
+
+(defn tool-button [{:keys [app-state] :as session} tool label shortcut]
+  [toolbar-button session label shortcut (= tool (:tool @app-state)) #(select-tool % tool) {:icon tool}])
 
 (defn atom-field [{:keys [app-state]} key label options]
   [:label [:span label]
@@ -1198,10 +1205,10 @@
           [label [:svg.brush-preview {:viewBox "0 0 22 12" :aria-hidden true}
                   (drawing/bond drawing 3)]])))
 
-(defn bond-tool [session state label shortcut properties & [options? description]]
+(defn bond-tool [session state label shortcut properties options]
   [toolbar-button session label shortcut
    (and (= :bond (:tool state)) (= properties (:bond-properties state {:order 1 :display :solid})))
-   #(assoc % :tool :bond :bond-properties properties :message nil) options? description])
+   #(assoc % :tool :bond :bond-properties properties :message nil) options])
 
 (defn arm-element [state element]
   (assoc state :tool :element :element-tool element :message nil))
@@ -1211,7 +1218,7 @@
 
 (defn element-tool [session state element label & [options?]]
   [toolbar-button session (name element) nil (element-active? state element)
-   #(arm-element % element) options? label])
+   #(arm-element % element) {:options? options? :description label}])
 
 (defn element-picker [{:keys [app-state] :as session} state]
   [:div.toolbox-split
@@ -1226,18 +1233,18 @@
         {:aria-label label :title label :pressed (element-active? state element)}])]
     {:aria-label "More elements" :title "More elements"}]])
 
-(defn ring-tool [session state label shortcut size alternating? & [options?]]
+(defn ring-tool [session state label shortcut size alternating? options]
   [toolbar-button session label shortcut
    (and (= :ring (:tool state)) (= size (:ring-size state 6)) (= alternating? (boolean (:alternating state))))
-   #(assoc % :tool :ring :ring-size size :alternating alternating? :message nil) options?])
+   #(assoc % :tool :ring :ring-size size :alternating alternating? :message nil) options])
 
 (defn drawing-tool [session state tool label shortcut]
   (let [{:keys [app-state]} session
         title (str label " options")]
     [:div.toolbox-split {:role "group" :aria-label (str label " tool")}
      (if (= tool :ring)
-       [ring-tool session state label shortcut 6 false true]
-       [bond-tool session state label shortcut {:order 1 :display :solid} true])
+       [ring-tool session state label shortcut 6 false {:options? true :icon :ring}]
+       [bond-tool session state label shortcut {:order 1 :display :solid} {:options? true :icon :bond}])
      [toolbox-menu nil "tool-variants"
       (case tool
         :bond
@@ -1255,7 +1262,8 @@
             ^{:key size}
             [menu-action session size #(swap! app-state assoc :tool :ring :ring-size size :message nil)
              {:aria-label name :title name :pressed (= size (:ring-size state 6))}])]
-         [:button.toolbox-check {:type "button" :role "switch" :aria-checked (boolean (:alternating state))
+         [:button.toolbox-check {:type "button" :role "switch" :aria-label "Alternating double bonds"
+                                 :aria-checked (boolean (:alternating state))
                                  :on-click #(swap! app-state (fn [state]
                                                                (-> state (assoc :tool :ring :message nil)
                                                                    (update :alternating not))))}
@@ -1329,7 +1337,7 @@
      ["Cancel or return to Select" "Esc"]]]])
 
 (defn shortcuts-menu []
-  [toolbox-menu [:<> "Shortcuts" [:kbd {:aria-hidden true} "?"]] "shortcuts-menu"
+  [toolbox-menu (adaptive-label [:<> "Shortcuts" [:kbd {:aria-hidden true} "?"]] [:kbd "?"]) "shortcuts-menu"
    [:div.toolbox-popover.shortcuts-list
     (for [[heading rows] shortcut-groups]
       ^{:key heading}
@@ -1337,7 +1345,8 @@
        [:h3 heading]
        [:dl
         (for [[action keys] rows]
-          ^{:key action} [:div [:dt action] [:dd [:kbd keys]]])]])]])
+          ^{:key action} [:div [:dt action] [:dd [:kbd keys]]])]])]
+   {:aria-label "Shortcuts" :title "Keyboard shortcuts (?)"}])
 
 (defn toolbox [{:keys [app-state] :as session} state document inert?]
   [:nav.toolbox {:aria-label "Drawing tools" :inert (when inert? "")}
@@ -1347,21 +1356,21 @@
     [tool-button session :lasso "Lasso" "U"]]
    [:div.toolbox-group {:role "group" :aria-label "Bonds and chains"}
     [drawing-tool session state :bond "Bond" "B"]
-    [bond-tool session state "Double" "2" {:order 2 :display :solid} false "Double bond"]
-    [bond-tool session state "Wedge" "W" {:order 1 :display :wedge} false "Wedge bond"]
+    [bond-tool session state "Double" "2" {:order 2 :display :solid} {:description "Double bond" :icon :double}]
+    [bond-tool session state "Wedge" "W" {:order 1 :display :wedge} {:description "Wedge bond" :icon :wedge}]
     [tool-button session :chain "Chain" "J"]]
    [:div.toolbox-group {:role "group" :aria-label "Atoms"}
     [element-tool session state :N "Nitrogen (N)"]
     [element-picker session state]]
    [:div.toolbox-group {:role "group" :aria-label "Rings"}
     [drawing-tool session state :ring "Ring" "6"]
-    [ring-tool session state "5-ring" "5" 5 false]
-    [ring-tool session state "Benzene" nil 6 true]
+    [ring-tool session state "5-ring" "5" 5 false {:icon :five-ring}]
+    [ring-tool session state "Benzene" nil 6 true {:icon :benzene}]
     [toolbar-button session "Ring fill" nil (= :ring-fill (:tool state))
-     #(editor/arm-ring-fill % (editor/ring-fill-colour %))]]
+     #(editor/arm-ring-fill % (editor/ring-fill-colour %)) {:icon :ring-fill}]]
    [:div.toolbox-group {:role "group" :aria-label "Arrows and text"}
-    [toolbar-button session "Arrow" "A" (#{:arrow :plus} (:tool state)) #(select-tool % :arrow)]
-    [toolbar-button session "Curve" "Q" (= :curve (:tool state)) #(select-tool % :curve) false "Curved arrow"]
+    [toolbar-button session "Arrow" "A" (#{:arrow :plus} (:tool state)) #(select-tool % :arrow) {:icon :arrow}]
+    [toolbar-button session "Curve" "Q" (= :curve (:tool state)) #(select-tool % :curve) {:description "Curved arrow" :icon :curve}]
     [tool-button session :text "Text" "T"]]
    [:div.toolbox-group.toolbox-more
     [edit-menu session state document]
@@ -1390,18 +1399,21 @@
             condition? (and (= 1 (count selection)) (editor/condition-target document (first selection)))
             extend? (extension/linked-selection? document selection)]
         (when (or arrow? extend?)
-          [:div.tool-controls
+          [:div.tool-controls.reaction-controls
            (when (and arrow? (editor/reversible-arrow state))
-             [toolbar-button session "Reverse arrow" nil false editor/reverse-arrow])
+             [toolbar-button session "Reverse arrow" nil false editor/reverse-arrow {:compact "Reverse"}])
            (when-let [{:keys [following?]} (editor/selected-following-step state)]
-             [toolbar-button session "Follow molecules" nil following? editor/toggle-following-step])
+             [toolbar-button session "Follow molecules" nil following? editor/toggle-following-step {:compact "Follow"}])
            (when condition?
-             [:button {:type "button" :title "T over the arrow"
-                       :on-click #(swap! app-state editor/begin-selected-condition)} "Add condition…"])
+             [:button {:type "button" :title "Add condition (T over the arrow)" :aria-label "Add condition…"
+                       :on-click #(swap! app-state editor/begin-selected-condition)}
+              (adaptive-label "Add condition…" "Condition…")])
            (when arrow?
-             [:button {:type "button" :title "R" :on-click #(begin-reaction! session true)} "Reaction steps…"])
+             [:button {:type "button" :title "Reaction steps (R)" :aria-label "Reaction steps…"
+                       :on-click #(begin-reaction! session true)}
+              (adaptive-label "Reaction steps…" "Steps…")])
            (when extend?
-             [toolbar-button session "Extend reaction…" "Alt+R" false editor/begin-extension])])))
+             [toolbar-button session "Extend reaction…" "Alt+R" false editor/begin-extension {:compact "Extend…"}])])))
     :ring
     [:div.tool-controls {:role "group" :aria-label "Ring drawing options"}
      [menu-choice "On an atom" (name (:ring-atom-mode state :auto))
@@ -1462,7 +1474,9 @@
 
 (defn tool-hint [state]
   (case (:tool state)
-    :select "Double-click an atom or bond to select its molecule · Enter to edit"
+    :select (if (and (seq (:selection state)) (editor/selected-arrow state))
+              "Drag a handle · Enter edits the arrow"
+              "Double-click an atom or bond to select its molecule · Enter to edit")
     :lasso "Drag around artwork to select"
     :bond (let [properties (:bond-properties state)
                 [label] (first (filter #(= properties (second %)) brush-options))]
