@@ -136,17 +136,59 @@
     (is (= [[2 5]] (get-in restored [:schemes 16 0 :manual-map])))))
 
 (deftest a-preview-is-recomputed-or-removed-after-a-role-change
-  (let [draft (edit/start layout-document #{[:objects 10]})
+  (let [document (assoc-in layout-document [:objects 25] (m/plus-mark layout-document [159 48]))
+        draft (edit/start document #{[:objects 10]})
         preview (edit/change draft edit/toggle-layout)
-        branched (edit/change preview update-in [:steps 1 :reactants] conj [7])
+        branched (edit/change preview update-in [:steps 1] #(-> % (update :reactants conj [7]) (assoc :pluses [25])))
+        placed (:layout-preview branched)
+        head (get-in placed [:objects 10 :to])
+        tail (get-in placed [:objects 11 :from])
+        [intermediate-left _ intermediate-right _] (arrange/bounds placed #{[:nodes 4] [:nodes 5]})
+        [reagent-left _ reagent-right _] (arrange/bounds placed #{[:nodes 7]})
+        plus-x (first (get-in placed [:objects 25 :pos]))
         reset (edit/change branched edit/toggle-layout)]
     (is (some? (:layout-preview preview)))
-    (is (nil? (:layout-preview branched)))
-    (is (re-find #"products to match" (:layout-error branched)))
+    (is (nil? (:layout-error branched)))
+    (is (< (first head) intermediate-left intermediate-right plus-x reagent-left reagent-right (first tail)))
+    (is (= [[4 5] [7]] (get-in branched [:steps 1 :reactants])))
+    (is (= (:schemes document) (:schemes placed)))
     (is (nil? (:layout-error reset)))
-    (is (= layout-document (:base reset)))
-    (is (thrown-with-msg? js/Error #"products to match"
-                          (layout/arrange-horizontal layout-document (:steps branched))))))
+    (is (nil? (:layout-preview reset)))
+    (is (= document (:base reset)))))
+
+(deftest arranges-a-fork-and-join-with-single-shared-molecules
+  (async done
+    (-> (fixtures/load-document (first (filter #(= "branched-reaction-layout" (:id %)) (fixtures/cases))))
+        (.then (fn [document]
+                 (let [[_ steps] (first (:schemes document))
+                       [a b c d] steps
+                       [upper-in lower-in upper-out lower-out] (map #(get-in document [:objects (first (:arrows %))]) steps)
+                       twice (layout/arrange-horizontal document steps)
+                       ids (keys (:objects document))
+                       position (fn [doc id] (or (get-in doc [:objects id :pos]) (get-in doc [:objects id :to])))
+                       restored (cdxml/read (cdxml/write document))]
+                   (is (= (:reactants a) (:reactants b)))
+                   (is (= (:products c) (:products d)))
+                   (is (= (:products a) (:reactants c)))
+                   (is (= (:products b) (:reactants d)))
+                   (is (< (second (:from upper-in)) (second (:from lower-in))))
+                   (is (< (second (:to upper-out)) (second (:to lower-out))))
+                   (is (= (set ids) (set (keys (:objects twice)))))
+                   (is (every? #(every? (fn [delta] (< (abs delta) 1e-8))
+                                        (map - (position document %) (position twice %))) ids))
+                   (is (= (:schemes document) (:schemes restored))))
+                 (done)))
+        (.catch (fn [error] (is false (str error)) (done))))))
+
+(deftest cyclic-layout-keeps-the-drawing-available-for-manual-editing
+  (let [step {:arrows [10] :reactants [[1 2]] :products [[4 5]]}
+        other {:arrows [11] :reactants [[4 5]] :products [[1 2]]}
+        original (assoc-in layout-document [:schemes 16] [(assoc step :id 17) (assoc other :id 18)])
+        draft (edit/start original #{[:objects 10]})
+        preview (edit/change draft edit/toggle-layout)]
+    (is (= original (:base preview)))
+    (is (nil? (:layout-preview preview)))
+    (is (re-find #"cyclic reaction" (:layout-error preview)))))
 
 (deftest arranging-parallel-arrows-twice-preserves-the-baseline
   (let [original (-> layout-document

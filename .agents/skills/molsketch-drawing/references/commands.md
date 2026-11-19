@@ -51,7 +51,7 @@ New documents follow the supplied reference's style (14.3984pt bonds and 10pt He
 | `group` | optional `items` and `id` alias; groups selected artwork including its complete connected molecules |
 | `ungroup` | optional `items`; releases each selected outer group while leaving nested groups selectable |
 | `reaction` | ordered `steps`, optional `id` alias and existing `scheme` id to replace |
-| `layout-reaction` | existing `scheme` ID or alias. Arranges it horizontally with visible clearance for labels and conditions. A multistep sequence must carry each step’s products forward as the next step’s reactants. |
+| `layout-reaction` | existing `scheme` ID or alias. Arranges a left-to-right route with clearance for labels and conditions. Supports forks, joins, and later co-reactants. In cyclic routes or routes with conflicting positions for the same structure, use `translate` or `transform` to arrange artwork directly. |
 | `infer-reaction` | `items` or current selection, optional `id`. Reads the positions of selected straight arrows, molecules, plus signs and captions. Requires a clear match on both sides of each arrow. Inspect `schemes` for the resulting roles, or use `reaction` to specify them directly. |
 | `repeat-unit` | optional `items`, `shape` (`"square"`, `"round"`, `"curly"`), `label`, and `connectivity` (`"head-to-tail"`, `"head-to-head"`, `"either"`). Select the connected atoms inside the unit. Select the same atoms or target a bracket object to edit an existing unit. Omitted fields keep the existing settings. New units default to square brackets, `"n"`, and head-to-tail. |
 | `reflect` | `axis:"x"` (horizontal flip) or `"y"` (vertical flip), optional `items`; complete structures required to preserve stereochemistry |

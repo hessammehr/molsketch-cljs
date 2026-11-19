@@ -1,6 +1,9 @@
 (ns molsketch-cljs.reaction-layout
-  "Lay out a linked sequence from its painted bounds and existing reaction roles."
-  (:require [molsketch-cljs.arrange :as arrange]
+  "Lay out linked reactions from their painted bounds and existing roles."
+  (:require [clojure.set :as set]
+            [molsketch-cljs.arrange :as arrange]
+            [molsketch-cljs.arrows :as arrows]
+            [molsketch-cljs.curves :as curves]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reactions :as reactions]
@@ -92,15 +95,21 @@
                    (+ height (v/inner-product [(- dy) dx] offset))]))]
     (assoc (m/transform-object arrow local) :from [0 height] :to [length height])))
 
+(defn parallel-shafts [document ids length gap]
+  (into {} (map-indexed (fn [index id]
+                         [id (normalize-shaft (get-in document [:objects id]) length
+                                              (* gap (- index (/ (dec (count ids)) 2))))])) ids))
+
+(defn step-conditions [document step gap]
+  (into {} (for [side [:above :below]]
+             [side (row document (sort-in-place document (map (partial condition-items document) (side step))) gap)])))
+
 (defn place-step [document step {:keys [above below]} x y unit]
   (let [ids (:arrows step)
         gap (* 0.55 unit)
         length (max (* 3 unit) (+ gap (max (:width above) (:width below))))
-        shafts (into {} (map-indexed (fn [index id]
-                                       [id (normalize-shaft (get-in document [:objects id]) length
-                                                            (* gap (- index (/ (dec (count ids)) 2))))])) ids)
         items (into #{} (map #(vector :objects %)) ids)
-        local (update document :objects merge shafts)
+        local (update document :objects merge (parallel-shafts document ids length gap))
         [left top right bottom] (arrange/bounds local items)
         center (/ length 2)
         condition-width (max (:width above) (:width below))
@@ -114,6 +123,195 @@
          (place-condition below (+ y bottom gap (/ (:height below) 2))))
      (+ dx right)]))
 
+(defn place-sequence [document steps unit]
+  (let [gap (* 0.6 unit)
+        margin (* 0.85 unit)
+        pluses (plus-lanes document steps)
+        lanes (mapv (fn [index molecules] (row document (lane-items document molecules (pluses index)) gap))
+                    (range) (into [(:reactants (first steps))] (map :products) steps))
+        conditions (mapv #(step-conditions document % gap) steps)
+        arrows (mapcat :arrows steps)
+        _ (distinct-artwork! (concat lanes (mapcat vals conditions)) arrows)
+        {:keys [from to]} (get-in document [:objects (first arrows)])
+        start (if-let [box (get-in lanes [0 :elements 0 :box])] (first box) (min (first from) (first to)))
+        first-shafts (map (:objects document) (:arrows (first steps)))
+        y (/ (reduce + (mapcat (fn [{:keys [from to]}] [(second from) (second to)]) first-shafts))
+             (* 2 (count first-shafts)))]
+    (first
+     (reduce (fn [[document x] [step captions before after]]
+               (let [lane-end (+ x (:width before))
+                     [document arrow-end] (place-step document step captions
+                                                       (+ lane-end (if (seq (:elements before)) margin 0)) y unit)
+                     next-lane (+ arrow-end margin)]
+                 [(place-row document after next-lane y) next-lane]))
+             [(place-row document (first lanes) start y) start] (map vector steps conditions lanes (rest lanes))))))
+
+(defn rank-layers [dependencies message]
+  (loop [remaining dependencies layers []]
+    (if (empty? remaining)
+      layers
+      (let [ready (into #{} (keep (fn [[id needs]] (when (empty? needs) id))) remaining)]
+        (when (empty? ready) (throw (ex-info message {})))
+        (recur (into {} (map (fn [[id needs]] [id (set/difference needs ready)])) (apply dissoc remaining ready))
+               (conj layers ready))))))
+
+(defn participant-blocks [sides]
+  (reduce (fn [blocks side]
+            (let [{joined true separate false} (group-by #(boolean (some side %)) blocks)]
+              (conj (vec separate) (reduce set/union side joined)))) [] sides))
+
+(defn ordered-members [members edges block appearances]
+  ;; At the left edge of a block, an incoming arrow must meet the members it
+  ;; produces. At the right edge, the same rule applies to outgoing reactants.
+  (let [needs (reduce (fn [needs [before after]]
+                        (reduce #(update %1 %2 set/union before) needs after))
+                      (zipmap members (repeat #{}))
+                      (concat (for [{:keys [to products]} edges :when (= block to)] [products (set/difference members products)])
+                              (for [{:keys [from reactants]} edges :when (= block from)] [(set/difference members reactants) reactants])))
+        priority #(conj (:center (appearances %)) %)
+        layers (rank-layers needs "Separate co-participants whose reaction arrows need conflicting positions")]
+    (vec (mapcat #(sort-by priority %) layers))))
+
+(defn block-items [document members appearances separators]
+  (let [pairs (mapv set (partition 2 1 members))
+        centers (mapv (fn [[a b]] (/ (+ (first (:center (appearances a))) (first (:center (appearances b)))) 2))
+                      (partition 2 1 members))
+        slots (reduce (fn [result [id sides]]
+                        (let [item (object-items id)
+                              x (first (arrange/center (arrange/bounds document item)))
+                              options (filter (fn [i] (and (not (contains? result i))
+                                                           (every? #(set/subset? (pairs i) %) sides))) (range (count pairs)))]
+                          (when (empty? options)
+                            (throw (ex-info "Put linked plus signs between the molecules on the same side of their arrow" {})))
+                          (assoc result (first (sort-by #(abs (- x (centers %))) options)) item)))
+                      {} (sort-by key separators))]
+    (into [] (mapcat (fn [[i member]] (cond-> [(:items (appearances member))] (slots i) (conj (slots i)))))
+          (map-indexed vector members))))
+
+(defn route-geometry [document steps unit]
+  (let [sides (mapv (fn [step] (mapv (fn [role] (into #{} (map #(vec (sort %))) (role step)))
+                                    m/reaction-molecule-roles)) steps)
+        _ (when (some empty? (mapcat identity sides))
+            (throw (ex-info "Choose molecules on both sides of each arrow to arrange this route" {})))
+        blocks (into {} (map (fn [members] [(first (sort members)) members])) (participant-blocks (mapcat identity sides)))
+        owner (into {} (for [[id members] blocks member members] [member id]))
+        appearances (into {} (for [member (keys owner)] [member (appearance document (atom-items document member))]))
+        gap (* 0.6 unit)
+        edges (mapv (fn [step [left right]]
+                      {:step step :from (owner (first left)) :to (owner (first right))
+                       :reactants left :products right :conditions (step-conditions document step gap)}) steps sides)
+        needs (reduce (fn [result {:keys [from to]}] (update result to conj from)) (zipmap (keys blocks) (repeat #{})) edges)
+        columns (rank-layers needs "A cyclic reaction route needs manual arrangement")
+        separators (reduce (fn [result {:keys [step from to reactants products]}]
+                             (let [lanes (plus-lanes document [step])]
+                               (reduce (fn [result [block ids side]]
+                                         (reduce #(update-in %1 [block %2] (fnil conj []) side) result ids))
+                                       result [[from (lanes 0) reactants] [to (lanes 1) products]]))) {} edges)
+        rows (into {} (for [[id members] blocks
+                            :let [order (ordered-members members edges id appearances)]]
+                        [id (row document (block-items document order appearances (separators id)) gap)]))
+        caps (mapcat (comp vals :conditions) edges)
+        _ (distinct-artwork! (concat (vals rows) caps) (mapcat :arrows steps))
+        old-box (fn [id] (arrange/bounds document (into #{} (mapcat :items) (:elements (rows id)))))
+        columns (mapv #(sort-by (fn [id] [(second (arrange/center (old-box id))) id]) %) columns)
+        origin (arrange/bounds document (into #{} (mapcat :items) (mapcat (comp :elements rows) (first columns))))]
+    {:rows rows :edges edges :columns columns :origin origin :caption-height (reduce max 0 (map :height caps))}))
+
+(defn column-heights [rows ids center gap]
+  (let [total (+ (reduce + (map (comp :height rows) ids)) (* gap (dec (count ids))))]
+    (first (reduce (fn [[heights top] id]
+                     (let [height (:height (rows id))]
+                       [(assoc heights id (+ top (/ height 2))) (+ top height gap)]))
+                   [{} (- center (/ total 2))] ids))))
+
+(defn arrow-ports [edges rows heights side opposite unit]
+  (into {}
+        (for [[id connected] (group-by (comp side second) (map-indexed vector edges))
+              :let [n (count connected)
+                    gap (min (* 1.1 unit) (/ (max (* 0.95 unit) (:height (rows id))) n))]
+              [position [index _]] (map-indexed vector (sort-by (juxt (comp heights opposite second) first) connected))]
+          [index (+ (heights id) (* gap (- position (/ (dec n) 2))))])))
+
+(defn place-route-step [document {:keys [step conditions]} from to unit]
+  (let [length (v/distance from to)
+        [cosine sine] (v/normalize (v/displacement from to) 1)
+        gap (* 0.62 unit)
+        shafts (parallel-shafts document (:arrows step) length gap)
+        items (into #{} (map #(vector :objects %)) (:arrows step))
+        [_ top _ bottom] (arrange/bounds (update document :objects merge shafts) items)
+        into-drawing (fn [[x y]] (v/translate from [(+ (* cosine x) (* (- sine) y)) (+ (* sine x) (* cosine y))]))
+        [cx cy] (into-drawing [(/ length 2) 0])
+        place-caption (fn [document [side {:keys [width height] :as caption}]]
+                        (let [extent (+ (* (abs sine) (/ width 2)) (* cosine (/ height 2)))
+                              offset (/ (+ gap extent (if (= side :above) (- top) bottom)) cosine)]
+                          (place-row document caption (- cx (/ width 2)) ((if (= side :above) - +) cy offset))))]
+    (reduce place-caption
+            (update document :objects merge (update-vals shafts #(m/transform-object % into-drawing)))
+            conditions)))
+
+(defn place-route [document {:keys [rows edges columns origin caption-height]} unit spacing]
+  (let [[left _ :as origin] origin
+        center (second (arrange/center origin))
+        lane-gap (* spacing (+ (* 2.5 unit) (* 3.5 caption-height)))
+        heights (apply merge (map #(column-heights rows % center lane-gap) columns))
+        from-y (arrow-ports edges rows heights :from :to unit)
+        to-y (arrow-ports edges rows heights :to :from unit)
+        ranks (into {} (for [[i ids] (map-indexed vector columns) id ids] [id i]))
+        margin (* unit 0.9)
+        column-gap (fn [rank]
+                     (reduce max (* 5 unit)
+                             (for [[i {:keys [from to conditions]}] (map-indexed vector edges)
+                                   :when (<= (ranks from) rank (dec (ranks to)))
+                                   :let [width (reduce max (map :width (vals conditions)))]]
+                               (max (+ width (* 3 unit)) (* 1.3 (abs (- (from-y i) (to-y i))))))))
+        widths (mapv #(reduce max (map (comp :width rows) %)) columns)
+        starts (vec (reductions + left (map-indexed #(+ %2 (* spacing (column-gap %1))) widths)))
+        placed (reduce (fn [doc [id rank]] (place-row doc (rows id) (starts rank) (heights id))) document ranks)]
+    (reduce (fn [doc [i {:keys [from to] :as edge}]]
+              (let [tail [(+ (starts (ranks from)) (:width (rows from)) margin) (from-y i)]
+                    head [(- (starts (ranks to)) margin) (to-y i)]]
+                (place-route-step doc edge tail head unit)))
+            placed (map-indexed vector edges))))
+
+(defn overlap? [gap [l1 t1 r1 b1] [l2 t2 r2 b2]]
+  (and (< l1 (+ r2 gap)) (< l2 (+ r1 gap)) (< t1 (+ b2 gap)) (< t2 (+ b1 gap))))
+
+(defn arrow-ink-boxes [document id]
+  (let [object (get-in document [:objects id])
+        style (drawing/style document object)
+        {:keys [shafts heads decoration]} (arrows/layout object style)
+        stroke (/ (if (= :bold (:line-type object)) (:bold-width style) (:line-width style)) 2)]
+    (for [segment (mapcat identity (concat (map :path shafts) (map :contour heads) decoration))
+          i (range 8)
+          :let [points (curves/bounds-points [(curves/section segment (/ i 8) (/ (inc i) 8))])
+                xs (map first points) ys (map second points)]]
+      [(- (apply min xs) stroke) (- (apply min ys) stroke)
+       (+ (apply max xs) stroke) (+ (apply max ys) stroke)])))
+
+(defn route-clear? [document {:keys [rows edges]} unit]
+  (let [gap (* 0.22 unit)
+        boxes (vec (for [row (concat (vals rows) (mapcat (comp vals :conditions) edges))
+                         :when (seq (:elements row))]
+                     (arrange/bounds document (into #{} (mapcat :items) (:elements row)))))
+        ink (mapcat #(arrow-ink-boxes document %) (mapcat (comp :arrows :step) edges))]
+    (and (not-any? true? (for [i (range (count boxes)) j (range (inc i) (count boxes))]
+                           (overlap? gap (boxes i) (boxes j))))
+         (not-any? (fn [box] (some #(overlap? gap box %) boxes)) ink))))
+
+(defn arrange-route [document steps unit]
+  (let [geometry (route-geometry document steps unit)]
+    (or (some (fn [spacing]
+                (let [placed (place-route document geometry unit spacing)]
+                  (when (route-clear? placed geometry unit) placed))) [1 1.25 1.6])
+        (throw (ex-info "This route still overlaps after arrangement. Move the crossing part of the drawing manually." {})))))
+
+(defn sequence? [steps]
+  (let [members (fn [side] (set (map set side)))
+        lanes (into [(:reactants (first steps))] (map :products) steps)]
+    (and (apply distinct? (map set (mapcat identity lanes)))
+         (every? (fn [[a b]] (and (seq (:products a)) (= (members (:products a)) (members (:reactants b)))))
+                 (partition 2 1 steps)))))
+
 (defn arrange-horizontal [document steps]
   (let [steps (vec steps)]
     (when-not (seq steps) (throw (ex-info "Add a step before arranging the reaction" {})))
@@ -123,29 +321,5 @@
                           (let [{:keys [from to]} (get-in document [:objects id])]
                             (and from to (> (v/distance from to) 1e-8)))) (:arrows step))
         (throw (ex-info "Give each arrow a tail and head before arranging the reaction" {}))))
-    (doseq [[a b] (partition 2 1 steps)]
-      (when-not (and (seq (:products a)) (= (set (map set (:products a))) (set (map set (:reactants b)))))
-        (throw (ex-info "Horizontal layout requires each step’s products to match the next step’s reactants" {}))))
-    (let [unit (:bond-length (drawing/style document {}))
-          gap (* 0.6 unit)
-          margin (* 0.85 unit)
-          pluses (plus-lanes document steps)
-          lanes (mapv (fn [index molecules] (row document (lane-items document molecules (pluses index)) gap))
-                      (range) (into [(:reactants (first steps))] (map :products) steps))
-          conditions (mapv #(into {} (for [side [:above :below]]
-                                      [side (row document (sort-in-place document (map (partial condition-items document) (side %))) gap)])) steps)
-          arrows (mapcat :arrows steps)
-          _ (distinct-artwork! (concat lanes (mapcat vals conditions)) arrows)
-          {:keys [from to]} (get-in document [:objects (first arrows)])
-          start (if-let [box (get-in lanes [0 :elements 0 :box])] (first box) (min (first from) (first to)))
-          first-shafts (map (:objects document) (:arrows (first steps)))
-          y (/ (reduce + (mapcat (fn [{:keys [from to]}] [(second from) (second to)]) first-shafts))
-               (* 2 (count first-shafts)))]
-      (first
-       (reduce (fn [[document x] [step captions before after]]
-                 (let [lane-end (+ x (:width before))
-                       [document arrow-end] (place-step document step captions
-                                                        (+ lane-end (if (seq (:elements before)) margin 0)) y unit)
-                       next-lane (+ arrow-end margin)]
-                   [(place-row document after next-lane y) next-lane]))
-               [(place-row document (first lanes) start y) start] (map vector steps conditions lanes (rest lanes)))))))
+    (let [unit (:bond-length (drawing/style document {}))]
+      (if (sequence? steps) (place-sequence document steps unit) (arrange-route document steps unit)))))

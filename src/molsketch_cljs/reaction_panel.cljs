@@ -60,8 +60,8 @@
       [:div.reaction-actions
        (when (seq steps)
          [:button (merge (pressed (boolean layout?))
-                         {:title "Preview horizontal arrangement (L)"
-                          :on-click #(change! edit/toggle-layout)}) "Arrange sequence"])
+                         {:title "Preview left-to-right reaction layout (L)"
+                          :on-click #(change! edit/toggle-layout)}) "Arrange reaction"])
        [:button {:on-click #(finish! false)} "Cancel"]
        [:button {:disabled (or (some? layout-error) (and (empty? steps) (nil? scheme)))
                  :on-click #(finish! true)} "Apply scheme"]]]

@@ -20,6 +20,7 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [x] Use the same sprouting geometry for Bond clicks and number shortcuts. Verified 120° placement, explicit hydrogen substitution, label hit testing, and minimum visible stroke length on OH and NH₂ throughout snapped drag directions.
 - [x] Keep eight controls in the default toolbox and group secondary actions under File, Edit, and Tools. Verify a pointer and keyboard workflow in the React host for a two-step drawing with three edited molecules, two captions, reaction roles, atom mapping, CDXML export, and save to an entry.
 - [x] Preview horizontal layout for linked sequences. Space molecules and plus signs using their visible widths, clear arrow ends, and centre conditions above or below the shafts. Verify preview toggling and export in the React host, plus a rendered control with a co-reactant and one shared intermediate.
+- [x] Arrange acyclic forks and joins with separate arrow endpoints at shared molecules. Place later co-reactants and their plus signs beside an existing intermediate. Exercise the preview and CDXML export on a route drawn in Labo.
 - [ ] Compare common editing and multistep drawing workflows directly with the installed ChemDraw for interaction count, layout quality, and chemical round-trip fidelity.
 
 - [x] Bond creation, angle snapping, atom joining, moving, rectangular selection, and connected-component selection.
