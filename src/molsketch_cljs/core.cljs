@@ -317,7 +317,8 @@
       (= lower "g") (do (when-not (.-repeat event)
                          (swap! app-state update :reaction-edit reaction-edit/change reaction-edit/suggest-roles)) true)
       (= lower "m") (do (when-not (.-repeat event)
-                         (swap! app-state update :reaction-edit reaction-edit/change reaction-edit/suggest-maps)) true)
+                         (swap! app-state update :reaction-edit reaction-edit/change
+                                (if (.-shiftKey event) reaction-edit/suggest-all-maps reaction-edit/suggest-maps))) true)
       (= lower "l") (do (swap! app-state update :reaction-edit reaction-edit/change reaction-edit/toggle-layout) true)
       (and (#{"ArrowLeft" "ArrowRight"} key) (canvas-key? session event))
       (do (swap! app-state update :reaction-edit reaction-edit/choose-step
@@ -407,7 +408,8 @@
             (= lower "m") (do (depict-aromatic! session :toggle) true)
             (and (.-altKey event) (or (= lower "r") (= "KeyR" (.-code event))))
             (do (swap! app-state editor/begin-extension) true)
-            (and (= lower "r") (.-shiftKey event)) (do (swap! app-state editor/link-reaction) true)
+            (and (= lower "r") (.-shiftKey event))
+            (do (when-not (.-repeat event) (swap! app-state editor/link-reaction)) true)
             (= lower "r") (do (begin-reaction! session) true)
             (= key "[") (do (rotate! session 15) true)
             (= key "]") (do (rotate! session -15) true)
@@ -1043,8 +1045,7 @@
 
 (defn tools-menu [{:keys [app-state] :as session} state document]
   (let [options (tool-options session state)
-        arrow-selected? (some (fn [[kind id]] (and (= kind :objects) (= :arrow (get-in document [:objects id :kind]))))
-                              (:selection state))]
+        arrow-selected? (seq (reaction-edit/selected-arrows document (:selection state)))]
     [toolbox-menu "Tools" "tools-menu"
      [:div.toolbox-popover.toolbox-columns
       [:div.toolbox-section

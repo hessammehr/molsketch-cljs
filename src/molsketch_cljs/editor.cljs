@@ -49,12 +49,6 @@
         (update :selection #(m/expand-selection document (set/intersection % items)))
         (update :hover #(when (items %) %)))))
 
-(defn link-reaction [state]
-  (try
-    (-> state (commit (reactions/link-selection (document state) (:selection state)))
-        (assoc :message "Linked reaction step"))
-    (catch :default error (assoc state :message (.-message error)))))
-
 (defn cancel [state]
   (cond-> (dissoc state :gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
                   :transform-edit :template-preview :reaction-extension :import-request :bridge)
@@ -111,10 +105,23 @@
                :message "Moving selection · Esc cancels"))
       state)))
 
-(defn begin-reaction [state]
-  (let [state (cancel state)]
-    (assoc state :reaction-edit (reaction-edit/start (document state) (:selection state))
+(defn reaction-selection [document selection hover]
+  (let [[kind id] hover]
+    (if (and (= :objects kind) (= :arrow (get-in document [:objects id :kind]))
+             (not (some #{id} (reaction-edit/selected-arrows document selection))))
+      #{hover}
+      selection)))
+
+(defn- open-reaction [state infer?]
+  (let [state (cancel state)
+        document (document state)
+        selection (reaction-selection document (:selection state) (:hover state))
+        draft (reaction-edit/start document selection)
+        nearby? (and (nil? (:scope draft)) (or infer? (not= selection (:selection state))))]
+    (assoc state :reaction-edit (if nearby? (reaction-edit/suggest-roles draft) draft)
            :tool :select :hover nil :message nil)))
+
+(defn begin-reaction [state] (open-reaction state false))
 
 (defn preview-extension [state point modifiers]
   (let [plan (:reaction-extension state)]
@@ -154,6 +161,27 @@
           (-> state (commit document)
               (assoc :selection (into #{} (mapcat reaction-edit/step-items) steps) :hover nil
                      :message (if (seq steps) "Reaction scheme saved" "Reaction scheme removed"))))))))
+
+(defn link-reaction [state]
+  (let [base (document state)
+        selection (reaction-selection base (:selection state) (:hover state))
+        arrows (reaction-edit/selected-arrows base selection)]
+    (try
+      (cond
+        (empty? arrows) (assoc state :message "Point at an arrow or select a reaction route")
+        (and (= 1 (count arrows)) (seq (m/selection-nodes base (m/expand-selection base selection))))
+        (-> state (commit (reactions/link-selection base selection)) (assoc :message "Linked reaction step"))
+        :else
+        (let [review (open-reaction state true)
+              {:keys [steps] :as draft} (:reaction-edit review)]
+          (cond
+            (every? :id steps) (assoc state :message "The selected arrows are already linked · R opens the scheme")
+            (some reaction-edit/unassigned? steps)
+            (assoc-in review [:reaction-edit :suggestion] "Review unresolved roles before applying the scheme.")
+            :else
+            (-> review (assoc :reaction-edit (reaction-edit/map-steps draft (comp nil? :id)))
+                (finish-reaction true)))))
+      (catch :default error (assoc state :message (.-message error))))))
 
 (defn arm-template [state template]
   (-> state cancel (dissoc :template-point :reaction-edit)

@@ -50,6 +50,7 @@
                                  "remove" (change! edit/remove-step)
                                  "suggest" (change! edit/suggest-roles)
                                  "maps" (change! edit/suggest-maps)
+                                 "all-maps" (change! edit/suggest-all-maps)
                                  "fit" (fit!)
                                  nil)}
           [:option {:value ""} "Step actions…"]
@@ -57,7 +58,9 @@
           [:option {:value "later" :disabled (= active (dec (count steps)))} "Move later"]
           [:option {:value "remove"} "Remove step"]
           [:option {:value "suggest" :disabled (not-any? edit/unassigned? steps)} "Suggest roles (G)"]
-          [:option {:value "maps" :disabled (not (and (seq (:reactants step)) (seq (:products step))))} "Suggest atom maps (M)"]
+          [:option {:value "maps" :disabled (not (edit/mappable? step))} "Suggest atom maps (M)"]
+          (when (> (count steps) 1)
+            [:option {:value "all-maps" :disabled (not-any? edit/mappable? steps)} "Suggest maps for all steps (Shift-M)"])
           [:option {:value "fit"} "Fit drawing"]]])
       [:div.reaction-actions
        (when (seq steps)

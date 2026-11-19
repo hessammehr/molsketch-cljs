@@ -135,6 +135,45 @@
     (is (= [nil] (suggestions/propose offset-competitor (m/all-items offset-competitor) [{:arrows [8]}])))
     (is (= manual (edit/suggest-roles manual)))))
 
+(deftest links-and-maps-selected-steps-with-one-undo
+  (let [document (-> suggestion-document
+                     (assoc-in [:nodes 3 :elem] :N)
+                     (assoc-in [:nodes 4 :elem] :N))
+        state (assoc (editor/create document) :selection (m/all-items document))
+        linked (editor/link-reaction state)
+        [a b] (first (vals (:schemes (editor/document linked))))
+        hovered (assoc (editor/create document) :hover [:objects 8])
+        [pointed] (first (vals (:schemes (editor/document (editor/link-reaction hovered)))))
+        ambiguous (assoc-in document [:nodes 13] {:pos [64 96] :elem :F})
+        unresolved (editor/link-reaction (assoc (editor/create ambiguous) :selection (m/all-items ambiguous)))]
+    (is (= [[8] [7]] (mapv :arrows [a b])))
+    (is (= [[3]] (:products a) (:reactants b)))
+    (is (= [[2 3]] (:auto-map a) (:auto-map pointed)))
+    (is (= [[3 4]] (:auto-map b)))
+    (is (= [{:object 10}] (:above a) (:above pointed)))
+    (is (= document (editor/document (editor/undo linked))))
+    (is (= (editor/document linked) (editor/document (editor/redo (editor/undo linked)))))
+    (is (= ambiguous (editor/document unresolved)))
+    (is (= 2 (count (get-in unresolved [:reaction-edit :steps]))))
+    (is (= "Review unresolved roles before applying the scheme." (get-in unresolved [:reaction-edit :suggestion])))))
+
+(deftest suggests-maps-for-the-whole-scheme-and-preserves-manual-pairs
+  (let [document (-> suggestion-document
+                     (assoc-in [:nodes 3 :elem] :N)
+                     (assoc-in [:nodes 4 :elem] :N))
+        draft (-> (edit/start document (m/all-items document))
+                  (update-in [:steps 0] reactions/manual-pair [2 3])
+                  (update :steps conj {:arrows [99]}))
+        mapped (edit/suggest-all-maps draft)
+        malformed (assoc-in draft [:steps 1 :manual-map] [[1 4]])
+        rejected (edit/suggest-all-maps malformed)]
+    (is (= :atom-map (:role mapped)))
+    (is (= [[2 3]] (get-in mapped [:steps 0 :manual-map])))
+    (is (= [[3 4]] (get-in mapped [:steps 1 :auto-map])))
+    (is (= (get-in draft [:steps 2]) (get-in mapped [:steps 2])))
+    (is (= (:steps malformed) (:steps rejected)))
+    (is (re-find #"Step 2 · .*conflicting atom pairs" (:error rejected)))))
+
 (def layout-document
   (assoc m/blank
          :nodes {1 {:pos [20 25] :elem :O} 2 {:pos [34 18]} 3 {:pos [66 33] :elem :N}

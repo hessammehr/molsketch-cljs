@@ -59,12 +59,13 @@
                            (take-while #(= :molecule (:kind %)) entries)))]
     (when (and (= :molecule (:kind first-entry)) (<= (:near first-entry) (* 6 unit))
                (not (competing? first-entry more)))
-      (loop [molecules [first-entry] pluses [] [plus next & remaining] more]
-        (if (and (= :plus (:kind plus)) (= :molecule (:kind next))
-                 (close? (peek molecules) plus) (close? plus next)
-                 (not (competing? next remaining)))
-          (recur (conj molecules next) (conj pluses (:object plus)) remaining)
-          {:molecules molecules :pluses pluses})))))
+      (loop [molecules [first-entry] pluses [] entries more]
+        (let [[between [plus next & remaining]] (split-with #(= :molecule (:kind %)) entries)]
+          (if (and (= :plus (:kind plus)) (close? (peek molecules) plus))
+            (when (and (empty? between) (= :molecule (:kind next))
+                       (close? plus next) (not (competing? next remaining)))
+              (recur (conj molecules next) (conj pluses (:object plus)) remaining))
+            {:molecules molecules :pluses pluses}))))))
 
 (defn read-arrow [step shafts entries unit]
   (when-let [endpoints (some shafts (:arrows step))]

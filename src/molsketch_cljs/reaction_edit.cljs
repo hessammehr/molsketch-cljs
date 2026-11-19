@@ -112,6 +112,34 @@
 
 (defn update-step [draft f & args] (apply update-in draft [:steps (:active draft)] f args))
 
+(defn mappable? [step]
+  (and (seq (:reactants step)) (seq (:products step))))
+
+(defn map-steps [{:keys [base steps] :as draft} eligible?]
+  (assoc draft :steps
+         (mapv (fn [index step]
+                 (if (and (eligible? step) (mappable? step))
+                   (try (mapping/fill-step base step)
+                        (catch :default error
+                          (throw (ex-info (str "Step " (inc index) " · " (.-message error)) {:step index}))))
+                   step))
+               (range) steps)))
+
+(defn suggest-all-maps [{:keys [steps] :as draft}]
+  (if (some mappable? steps)
+    (try
+      (let [updated (map-steps draft (constantly true))
+            added (reduce + (map (fn [before after]
+                                   (- (count (reactions/mapped-pairs after)) (count (reactions/mapped-pairs before))))
+                                 steps (:steps updated)))]
+        (-> updated (choose-role :atom-map)
+            (assoc :suggestion (case added
+                                 0 "No new matches in the scheme."
+                                 1 "Review 1 new pair across the scheme."
+                                 (str "Review " added " new pairs across the scheme.")))))
+      (catch :default error (assoc draft :error (.-message error))))
+    (assoc draft :error "Link reactants and products before suggesting atom maps")))
+
 (defn suggest-maps [{:keys [base active] :as draft}]
   (let [step (current-step draft)
         [left right] (reactions/atom-roles step)
