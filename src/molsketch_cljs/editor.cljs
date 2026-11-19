@@ -896,6 +896,9 @@
     :link :attach-to
     (if (construction/ring-bond-room? document atom 2) :atom :attach-to)))
 
+(defn arm-ring [state size alternating?]
+  (assoc state :tool :ring :ring-size size :alternating alternating? :message nil))
+
 (defn ring-options [state {:keys [base target start]} point modifiers]
   (let [[kind id] target
         size (:ring-size state 6)
@@ -917,7 +920,15 @@
             options (ring-options state {:base base :target (ring-target state point) :start point}
                                   point (:pointer-modifiers state))]
         (try
-          (construction/ring-layout base options)
+          (if (:alternating? options)
+            (let [{:keys [document bonds] :as built} (construction/ring base options)
+                  strokes (for [id bonds
+                                :when (and (not (get-in base [:bonds id])) (= 2 (get-in document [:bonds id :order])))
+                                :let [stroke (second (drawing/bond-primitives (drawing/bond document id)))]
+                                :when stroke]
+                            stroke)]
+              (assoc (select-keys built [:points :link]) :double-strokes (vec strokes)))
+            (construction/ring-layout base options))
           (catch :default error {:error (.-message error)}))))))
 
 (def default-curve-bend 20)
@@ -1184,6 +1195,7 @@
       (and (= :template (:tool state)) (:template-point state))
       (hover-template state (:template-point state) modifiers)
       (= :bridge (:tool state)) (refresh-bridge state modifiers)
+      (= :ring (:tool state)) (update state :pointer-modifiers merge modifiers)
       :else state)))
 
 (defn finish-bridge-drag [state point modifiers moved?]

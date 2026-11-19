@@ -491,7 +491,7 @@
                   (let [size (js/parseInt ring-key)]
                     (if (#{:nodes :bonds} (first (:hover state)))
                       (swap! app-state editor/graft-ring size (.-shiftKey event) (.-altKey event))
-                      (swap! app-state assoc :tool :ring :ring-size size :alternating (.-shiftKey event) :message nil)))) true)
+                      (swap! app-state editor/arm-ring size (.-shiftKey event))))) true)
             (#{"c" "n" "o" "s" "p" "i"} lower)
             (let [element (if (and (= lower "c") (.-shiftKey event)) :Cl (keyword (str/upper-case lower)))]
               (swap! app-state editor/set-element element (insert-position session)) true)
@@ -590,6 +590,9 @@
    (when-let [points (get-in state [:ring-preview :points])]
      [:polygon {:points (drawing/points points) :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))
                 :fill "#367d80" :fill-opacity 0.07 :data-ring-preview true}])
+   (for [[i [_ attrs]] (map-indexed vector (get-in state [:ring-preview :double-strokes]))]
+     ^{:key (str "ring-double-" i)}
+     [:line (assoc (dissoc attrs :stroke :stroke-width) :data-ring-double-preview true)])
    (when-let [[from to] (get-in state [:ring-preview :link])]
      (drawing/line from to {:stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom)) :data-ring-link-preview true}))
    (when (and (= :plus (:tool state)) (nil? (:gesture state)))
@@ -1236,7 +1239,7 @@
 (defn ring-tool [session state label shortcut size alternating? options]
   [toolbar-button session label shortcut
    (and (= :ring (:tool state)) (= size (:ring-size state 6)) (= alternating? (boolean (:alternating state))))
-   #(assoc % :tool :ring :ring-size size :alternating alternating? :message nil) options])
+   #(editor/arm-ring % size alternating?) options])
 
 (defn drawing-tool [session state tool label shortcut]
   (let [{:keys [app-state]} session
@@ -1260,13 +1263,14 @@
           (for [size (range 3 13)
                 :let [name (str size "-membered ring")]]
             ^{:key size}
-            [menu-action session size #(swap! app-state assoc :tool :ring :ring-size size :message nil)
+            [menu-action session size #(swap! app-state (fn [state] (editor/arm-ring state size (:ring-picker-alternating? state false))))
              {:aria-label name :title name :pressed (= size (:ring-size state 6))}])]
          [:button.toolbox-check {:type "button" :role "switch" :aria-label "Alternating double bonds"
-                                 :aria-checked (boolean (:alternating state))
+                                 :aria-checked (boolean (:ring-picker-alternating? state))
                                  :on-click #(swap! app-state (fn [state]
-                                                               (-> state (assoc :tool :ring :message nil)
-                                                                   (update :alternating not))))}
+                                                               (let [alternating? (not (:ring-picker-alternating? state))]
+                                                                 (-> state (assoc :ring-picker-alternating? alternating?)
+                                                                     (editor/arm-ring (:ring-size state 6) alternating?)))))}
           "Alternating double bonds"]])
       {:aria-label title :title title}]]))
 

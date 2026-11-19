@@ -206,8 +206,8 @@
 (defn ring
   "Place a regular ring, optionally sharing an atom or bond, or adding one attachment bond."
   [document {:keys [atom bond attach-to alternating?] :as options}]
-  (let [{:keys [points]} (ring-layout document options)
-        before (m/all-items document) existing-bonds (set (keys (:bonds document)))
+  (let [{:keys [points] :as layout} (ring-layout document options)
+        existing-bonds (:bonds document)
         shared (cond bond (m/ends (get-in document [:bonds bond])) atom [atom] :else [])
         [document ids] (reduce (fn [[doc ids] [i p]]
                                  (if-let [id (get shared i)] [doc (conj ids id)]
@@ -221,9 +221,9 @@
         document (cond-> document
                    attach-to (draw-bond attach-to (first ids) {:order 1})
                    alternating? (alternate-ring bonds existing-bonds))]
-    (cond-> {:document document :atoms ids :bonds bonds
-             :selection (into (set/difference (m/all-items document) before)
-                              (concat (map #(vector :nodes %) ids) (map #(vector :bonds %) bonds)))}
+    (cond-> (assoc layout :document document :atoms ids :bonds bonds
+                          :selection (into (set (map #(vector :nodes %) ids))
+                                           (map #(vector :bonds %) (cond-> bonds attachment (conj attachment)))))
       attachment (assoc :attachment attachment))))
 
 (defn chain-points [start bonds length angle flip?]

@@ -465,8 +465,7 @@ test("compact toolbar draws and reopens a filled fused ring reaction", async t =
   await countBonds(12);
   await tools.getByRole("button", { name: "Ring", exact: true }).press("ArrowDown");
   const alternating = tools.getByRole("switch", { name: "Alternating double bonds", exact: true });
-  assert.equal(await alternating.getAttribute("aria-checked"), "true");
-  await alternating.click();
+  assert.equal(await alternating.getAttribute("aria-checked"), "false");
   await tools.getByRole("button", { name: "5-membered ring", exact: true }).click();
   await drag([150, 164], [150, 130]);
   await countBonds(16);
@@ -1407,6 +1406,83 @@ test("link aromatic rings or share a spiro atom from the same tool", async t => 
   await tools.getByText("Edit", { exact: true }).click();
   await tools.getByRole("button", { name: "Undo", exact: true }).click();
   await countBonds(24);
+});
+
+test("size picker uses its own bond pattern and previews new double strokes", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const buffer = await readFile(new URL("../fixtures/native/condition-linked-route.cdxml", import.meta.url));
+  await tools.getByText("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles({ name: "condition-linked-route.cdxml",
+    mimeType: "application/xml", buffer });
+  await countBonds(21);
+  const edge = () => canvas.locator('[data-bond="11"] line').first().evaluate(line => {
+    const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const ghost = canvas.locator("[data-ring-preview]");
+  const doubles = canvas.locator("[data-ring-double-preview]");
+  const openPicker = () => tools.getByRole("button", { name: "Ring", exact: true }).press("ArrowDown");
+  const alternating = tools.getByRole("switch", { name: "Alternating double bonds", exact: true });
+  const five = tools.getByRole("button", { name: "5-membered ring", exact: true });
+
+  await tool("Benzene");
+  await page.mouse.move(...await point([900, 490]));
+  await doubles.nth(2).waitFor({ state: "attached" });
+  await countBonds(21);
+  await openPicker();
+  assert.equal(await alternating.getAttribute("aria-checked"), "false");
+  await five.click();
+  await page.mouse.move(...await edge());
+  await ghost.waitFor();
+  await doubles.first().waitFor({ state: "detached" });
+  await page.keyboard.down("Shift");
+  await doubles.first().waitFor({ state: "attached" });
+  await screenshot(page, "ring-picker-shift-preview.png");
+  await page.keyboard.up("Shift");
+  await doubles.first().waitFor({ state: "detached" });
+  await page.mouse.click(...await edge());
+  await countBonds(25);
+  const seam = await canvas.locator('[data-bond="11"] line').evaluateAll(lines => lines.map(line => line.y1.baseVal.value));
+  assert.equal(seam.length, 2);
+  assert.ok(seam[1] > seam[0], "the fusion stroke stays inside benzene");
+  await tool("Select");
+  await click(1070, 690);
+  await screenshot(page, "ring-picker-native-fusion.png");
+
+  async function save(format) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, `ring-picker-fusion.${format}`));
+    return readFile(await download.path());
+  }
+  assert.equal((await save("smiles")).toString().trim(), "c1ccc2c(c1)CCC2>>Oc1ccccc1\nOc1ccccc1>>COc1ccccc1");
+  await save("cdxml");
+  await save("cdx");
+
+  await canvas.press("Control+z");
+  await countBonds(21);
+  await openPicker();
+  await alternating.click();
+  await five.click();
+  await tool("5-ring");
+  await page.mouse.move(...await edge());
+  await ghost.waitFor();
+  await doubles.first().waitFor({ state: "detached" });
+  await openPicker();
+  assert.equal(await alternating.getAttribute("aria-checked"), "true");
+  await five.click();
+  await page.mouse.move(...await edge());
+  await doubles.first().waitFor({ state: "attached" });
+  assert.equal(await doubles.count(), 1);
+  await canvas.press("Escape");
+  await doubles.first().waitFor({ state: "detached" });
+  await countBonds(21);
 });
 
 test("keep separate aromatic circles through CDX and CDXML", async t => {

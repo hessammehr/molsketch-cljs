@@ -421,6 +421,26 @@
     (println "Native ring double bonds:" (count comparisons) "inner strokes; largest endpoint difference" largest "pt")
     (is (< largest 0.01) (str comparisons))))
 
+(deftest shared-double-stroke-stays-inside-the-alternating-ring
+  (let [fixture "test/fixtures/native/ring-picker-fusion"
+        document (cdxml/read (fs/readFileSync "test/fixtures/transfer/ring-picker-fusion.cdxml" "utf8"))
+        xml (cdxml/read (fs/readFileSync (str fixture ".cdxml") "utf8"))
+        binary (chemdraw/read (cdx/read (fs/readFileSync (str fixture ".cdx"))))
+        independent (native-bond-strokes (str fixture ".svg"))
+        [_ expected] (rendered-lines document 11)
+        native (:ends (closest-stroke independent expected))
+        manual (assoc-in document [:bonds 11 :double-side] 1)]
+    (doseq [drawing [document xml binary]]
+      (let [[axial inner] (rendered-lines drawing 11)
+            [incoming outgoing] (first (vals (:schemes drawing)))
+            error (endpoint-error native inner)]
+        (is (> (second (first inner)) (second (first axial))))
+        (is (< error 0.01) (str "Shared stroke endpoint difference: " error "pt"))
+        (is (= 25 (count (:bonds drawing))))
+        (is (= (:products incoming) (:reactants outgoing)))))
+    (let [[axial inner] (rendered-lines manual 11)]
+      (is (< (second (first inner)) (second (first axial)))))))
+
 (deftest regular-ring-insets-follow-the-interior-angle
   (let [hexagon (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [30 0]} 3 {:pos [45 26]}
                                                4 {:pos [30 52]} 5 {:pos [0 52]} 6 {:pos [-15 26]}}

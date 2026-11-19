@@ -119,6 +119,23 @@
       (is (= (editor/document placed) (editor/document shortcut)))
       (is (= before (editor/document (editor/undo placed)))))))
 
+(deftest hovered-ring-previews-the-new-double-bond-strokes
+  (let [{benzene :document [seam] :bonds} (construction/ring m/blank {:at [20 40] :alternating? true})
+        [a b] (map #(get-in benzene [:nodes % :pos]) (m/ends (get-in benzene [:bonds seam])))
+        midpoint (v/scale (v/translate a b) 0.5)]
+    (doseq [[base point count-strokes] [[m/blank [60 70] 2] [benzene midpoint 1]]]
+      (let [hovered (-> (editor/create base) (editor/arm-ring 5 false) (editor/pointer-move point {}))
+            preview (editor/ring-preview (editor/refresh-modifiers hovered {:shift true}))
+            placed (-> hovered (editor/pointer-down point {:shift true}) (editor/pointer-up point {:shift true})
+                       editor/document)
+            strokes (for [[id bond] (sort-by key (:bonds placed))
+                          :when (and (= 2 (:order bond)) (nil? (get-in base [:bonds id])))]
+                      (second (drawing/bond-primitives (drawing/bond placed id))))]
+        (is (nil? (:double-strokes (editor/ring-preview hovered))))
+        (is (= count-strokes (count strokes)))
+        (is (= strokes (:double-strokes preview)))
+        (is (= base (editor/document hovered)))))))
+
 (deftest constructed-rings-have-the-expected-chemical-identities
   (async done
     (let [{benzene :document bonds :bonds} (construction/ring m/blank {:at [0 0] :alternating? true})

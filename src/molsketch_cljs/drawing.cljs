@@ -228,6 +228,25 @@
               (let [next (remove seen (neighbours id))]
                 (recur (into (subvec queue 1) (map #(conj path %) next)) (into seen next)))))))))
 
+(defn- alternating-ring-path [document a b]
+  (loop [queue [[a]] seen #{[a 1]}]
+    (when-let [path (first queue)]
+      (let [id (peek path) order (if (odd? (count path)) 1 2) next-order (- 3 order)]
+        (if (= id b)
+          path
+          (let [next (for [bond (m/incident-bonds document id) :when (= order (:order bond 1))
+                           :let [atom (first (disj (:nodes bond) id))]
+                           :when (and (not (some #{atom} path)) (not (seen [atom next-order]))
+                                      (or (not= b atom) (= 1 order)))]
+                       atom)]
+            (recur (into (subvec queue 1) (map #(conj path %) next))
+                   (into seen (map #(vector % next-order)) next))))))))
+
+(defn- single-bond-path? [document path]
+  (every? (fn [[a b]]
+            (some #(and ((:nodes %) b) (= 1 (:order % 1))) (m/incident-bonds document a)))
+          (partition 2 1 path)))
+
 (defn aldehyde-side [document [a b]]
   (let [element #(get-in document [:nodes % :elem] :C)
         [carbon oxygen] (if (= :O (element a)) [b a] [a b])]
@@ -272,7 +291,12 @@
   (or (when (= 2 (:order bond)) (aldehyde-side document (m/ends bond)))
       (let [[a b] (m/ends bond)]
         (if-let [ring (ring-path document a b)]
-          (let [positions (map #(get-in document [:nodes % :pos]) ring)
+          (let [;; A shared double can belong to an alternating ring beside a shorter, saturated path.
+                ring (or (when (and (= 2 (:order bond)) (> (count (m/neighbours document a)) 2)
+                                    (> (count (m/neighbours document b)) 2) (single-bond-path? document ring))
+                           (alternating-ring-path document a b))
+                         ring)
+                positions (map #(get-in document [:nodes % :pos]) ring)
                 center (v/scale (reduce v/translate [0 0] positions) (/ 1 (count positions)))
                 pa (get-in document [:nodes a :pos]) pb (get-in document [:nodes b :pos])
                 [dx dy] (v/displacement pa pb) [cx cy] (v/displacement pa center)]
