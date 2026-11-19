@@ -47,6 +47,10 @@
 (defn update-maps [step f]
   (reduce #(update %1 %2 f) step m/reaction-map-roles))
 
+(defn reverse-step [{:keys [reactants products] :as step}]
+  (-> step (assoc :reactants products :products reactants)
+      (update-maps #(mapv (fn [[a b]] [b a]) %))))
+
 (defn atom-identity [node]
   (when node [(:elem node :C) (:isotope node 0)]))
 

@@ -393,6 +393,7 @@
                                    (= :transform (get-in state [:gesture :mode])) #(assoc (editor/cancel %) :message "Transform cancelled")
                                    (= :template (:tool state)) editor/disarm-template
                                    (= :bridge (:tool state)) editor/cancel-bridge
+                                   (= :plus (:tool state)) #(assoc % :tool :arrow :hover nil :message nil)
                                    (= :ring-fill (:tool state)) #(-> % editor/cancel
                                                                  (assoc :tool :select :message "Ring fill tool closed"))
                                    (and (seq (:pending-imports state)) (nil? (:gesture state))) editor/cancel-imports
@@ -576,6 +577,10 @@
                 :fill "#367d80" :fill-opacity 0.07 :data-ring-preview true}])
    (when-let [[from to] (get-in state [:ring-preview :link])]
      (drawing/line from to {:stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom)) :data-ring-link-preview true}))
+   (when (and (= :plus (:tool state)) (nil? (:gesture state)))
+     (when-let [point (editor/pointer-position state)]
+       [:g {:opacity 0.65 :data-plus-preview true}
+        (drawing/plus-artwork (m/plus-mark document point) (assoc (drawing/style document {}) :color "#367d80"))]))
    (when (and (= :ring-fill (:tool state)) (nil? (:gesture state)))
      (when-let [point (editor/pointer-position state)]
        (when-let [points (:points (ring-fills/shape-at document point))]
@@ -1316,7 +1321,7 @@
     [toolbar-button session "Ring fill" nil (= :ring-fill (:tool state))
      #(editor/arm-ring-fill % (editor/ring-fill-colour %))]]
    [:div.toolbox-group {:role "group" :aria-label "Arrows and text"}
-    [tool-button session :arrow "Arrow" "A"]
+    [toolbar-button session "Arrow" "A" (#{:arrow :plus} (:tool state)) #(select-tool % :arrow)]
     [toolbar-button session "Curve" "Q" (= :curve (:tool state)) #(select-tool % :curve) false "Curved arrow"]
     [tool-button session :text "Text" "T"]]
    [:div.toolbox-group.toolbox-more
@@ -1330,8 +1335,8 @@
     (when (and (not-any? state [:gesture :arrow-edit :atom-edit :bond-edit :text-edit])
                (seq (reaction-edit/selected-arrows (editor/document state) (:selection state))))
       [:div.tool-controls
-       (when (editor/selected-curve state)
-         [toolbar-button session "Flip selected bend" nil false editor/flip-arrow-bend])
+       (when (editor/reversible-arrow state)
+         [toolbar-button session "Reverse arrow" nil false editor/reverse-arrow])
        [:button {:type "button" :title "R" :on-click #(begin-reaction! session true)} "Reaction steps…"]])
     :ring
     [:div.tool-controls {:role "group" :aria-label "Ring drawing options"}
@@ -1364,14 +1369,19 @@
                              :style {:--swatch colour}
                              :on-click #(do (swap! app-state editor/arm-ring-fill colour) (some-> @svg-element .focus))}])
      [toolbar-button session "Clear fill" nil (nil? (editor/ring-fill-colour state)) #(editor/arm-ring-fill % nil)]]
-    (:arrow :curve)
+    (:arrow :plus :curve)
     [:div.tool-controls {:role "group" :aria-label "Arrow drawing options"}
      [menu-choice "Arrow style" (name (:arrow-style state :normal)) arrow-options
       #(swap! app-state assoc :arrow-style (keyword %))]
-     (when (= :arrow (:tool state))
-       [:button {:type "button" :title "R" :on-click #(begin-reaction! session true)
-                 :disabled (not-any? #(= :arrow (:kind %)) (vals (:objects (editor/document state))))}
-        "Reaction steps…"])
+     (when (#{:arrow :plus} (:tool state))
+       [:<>
+        [toolbar-button session "Plus sign" nil (= :plus (:tool state))
+         #(assoc % :tool (if (= :plus (:tool %)) :arrow :plus) :selection #{} :hover nil :message nil)]
+        [:button {:type "button" :title "R" :on-click #(begin-reaction! session true)
+                  :disabled (not-any? #(= :arrow (:kind %)) (vals (:objects (editor/document state))))}
+         "Reaction steps…"]])
+     (when (editor/reversible-arrow state)
+       [toolbar-button session "Reverse arrow" nil false editor/reverse-arrow])
      (when (= :curve (:tool state))
        (let [bend (editor/curve-bend state)]
          [:<>
@@ -1383,11 +1393,7 @@
            [:input {:type "range" :min -60 :max 60 :step 1 :value bend
                     :aria-valuetext (str bend "%")
                     :on-change #(swap! app-state assoc :curve-bend (js/Number (.-value (.-target %))))}]
-           [:span.bend-value {:aria-hidden true} (str (when (pos? bend) "+") bend "%")]]
-          (if (editor/selected-curve state)
-            [toolbar-button session "Flip selected bend" nil false editor/flip-arrow-bend]
-            [toolbar-button session "Flip bend" nil false
-             #(assoc % :curve-bend (if (zero? bend) (- editor/default-curve-bend) (- bend)))])]))]
+          [:span.bend-value {:aria-hidden true} (str (when (pos? bend) "+") bend "%")]]]))]
     nil))
 
 (defn tool-hint [state]
@@ -1410,12 +1416,13 @@
               (get-in state [:bridge :start]) "Click the second atom to review the bridge"
               :else "Click two atoms, or drag between them")
     :arrow "Drag an arrow from tail to head"
+    :plus "Click between molecules to place the plus sign · Esc to cancel"
     :text "Click an atom to edit its label · Click blank space for a caption"
     :chain "Drag to draw a chain"
     :curve (cond
              (editor/arc-under-curve-tool state (:hover state)) "Drag the shaft to change the bend"
-             (editor/selected-curve state) "Drag the teal handles or flip the selected bend"
-             :else "Drag from tail to head · Flip bend to curve the other way")
+             (editor/selected-curve state) "Drag a teal handle to reshape the arrow"
+             :else "Drag from tail to head · Adjust the bend with the slider")
     nil))
 
 (defn canvas-pointer-down! [{:keys [app-state] :as session} event]
@@ -1482,6 +1489,7 @@
                                  (or (:reaction-edit state) (:reaction-extension state)) "reaction-pick"
                                  (= :lasso (:tool state)) "lasso"
                                  (= :ring-fill (:tool state)) "ring-fill"
+                                 (= :plus (:tool state)) "plus-placement"
                                  (editor/arc-under-curve-tool state (:hover state)) "curve-shaft")
                     :style (when (or inspector? (:atom-edit state) (:bond-edit state) (:arrow-edit state) (:text-edit state))
                              {:pointer-events "none"})

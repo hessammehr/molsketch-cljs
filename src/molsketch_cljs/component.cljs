@@ -122,6 +122,19 @@
                             (when @svg-element (swap! app-state editor/place-ready-import)))))))
     #(remove-watch app-state :place-imports)))
 
+(defn listen-for-edit-dismissal! [{:keys [app-state svg-element]}]
+  (let [dismiss (fn [event]
+                  (when (and (= 0 (.-button event)) @svg-element)
+                    (when-let [key (editor/item-edit-key @app-state)]
+                      (let [target (.-target event)
+                            form (when (instance? js/Element target)
+                                   (.closest target ".inline-text-editor, .bond-editor, .arrow-editor"))
+                            root (.closest @svg-element ".molsketch-editor")]
+                        (when-not (and form root (.contains root form))
+                          (swap! app-state editor/dismiss-item-edit key))))))]
+    (.addEventListener js/document "pointerdown" dismiss true)
+    #(.removeEventListener js/document "pointerdown" dismiss true)))
+
 (defn editor-component [^js props]
   (let [id-prefix (react/useId)
         [session] (react/useState #(create-session props id-prefix))
@@ -137,4 +150,5 @@
        #(remove-watch (:app-state session) :document-change))
      #js [session on-change])
     (react/useEffect #(watch-imports! session) #js [session])
+    (react/useEffect #(listen-for-edit-dismissal! session) #js [session])
     (r/as-element [core/editor-view session (.-ariaLabel props)])))

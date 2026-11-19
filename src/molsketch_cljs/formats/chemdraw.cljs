@@ -813,6 +813,24 @@
         reversed? (and (empty? bracket-members) (neg? (v/inner-product lip normal)))]
     (into [] (mapcat cdx/point) (if reversed? [to from] [from to]))))
 
+(defn plus-symbol-properties [document resources object]
+  (let [{:keys [line-width color]} (drawing/style document object)]
+    {0xa00 [7 0] 0xa07 [8 0]
+     0x204 (vec (mapcat cdx/point (drawing/plus-corners object)))
+     0x807 (cdx/coordinate line-width)
+     0x301 (cdx/bytes (color-id resources color) 2)}))
+
+(defn plus-caption [document {:keys [pos span] :as object}]
+  ;; ChemDraw interprets its graphic Plus as a charge marker. A caption
+  ;; with chemical interpretation disabled remains a reaction separator.
+  (let [style (drawing/style document object)
+        caption (assoc object :kind :text :text "+" :text-anchor "middle")
+        [[left top] [right bottom]] (typography/bounds style caption [{:text "+"}] [0 0])
+        ratio (/ (first span) (- right left))
+        ink-centre (v/scale (v/translate [left top] [right bottom]) (/ ratio 2))]
+    (-> caption (assoc :pos (v/displacement ink-centre pos))
+        (assoc-in [:style :font-size] (* ratio (:font-size style))))))
+
 (defn object-tree [document resources id object]
   (case (:kind object)
     :text (let [runs (or (:runs object) [{:text (:text object)}])
@@ -823,12 +841,7 @@
                                    0x700 (styled-string document resources object runs)
                                    0x708 [0]}
                             box (assoc 0x204 (vec (mapcat cdx/point box))))})
-    :plus (let [{:keys [line-width color]} (drawing/style document object)]
-            {:tag 0x8007 :id id :children []
-             :properties {0xa00 [7 0] 0xa07 [8 0]
-                          0x204 (vec (mapcat cdx/point (drawing/plus-corners object)))
-                          0x807 (cdx/coordinate line-width)
-                          0x301 (cdx/bytes (color-id resources color) 2)}})
+    :plus (object-tree document resources id (plus-caption document object))
     :bracket (let [{:keys [line-width color]} (drawing/style document object)]
                {:tag 0x8007 :id id :children []
                 :properties (cond-> {0xa00 [6 0] 0xa06 [(bracket-codes (:bracket-type object)) 0]
@@ -888,6 +901,10 @@
   (when (some #(= 3 (:radical %)) (abbreviations/chemical-nodes document))
     ["ChemDraw 18 normalizes triplet radicals to singlets in the tested native imports. The drawing and exported radical flag retain the supplied spin state; verify it in ChemDraw."]))
 
+(defn reaction-warnings [document]
+  (when (some (comp seq :pluses) (mapcat val (:schemes document)))
+    ["ChemDraw 18 drops the links between plus signs and reaction steps when it saves the drawing. Molsketch and editable SVG retain the links."]))
+
 (declare write)
 
 (defn bond-warnings
@@ -937,7 +954,7 @@
   (let [tree (when (or (:cdx-source document) (seq (:cdx-imports document))
                       (seq (m/current-aromatic document)) (seq (m/stereo-group-keys document))
                       (some #(= :bracketed-group (:feature %)) (:warnings document))) (write document))]
-    (cond-> (vec (concat (arrow-warnings document) (cdx-radical-warnings document) (bond-warnings document tree)
+    (cond-> (vec (concat (arrow-warnings document) (reaction-warnings document) (cdx-radical-warnings document) (bond-warnings document tree)
                          (stereo-warnings tree) (bracket-warnings document tree) (ring-fill-warnings document)))
       (some #(seq (get-in % [:cdx-source :tree :xml-losses]))
             (tree-seq #(seq (:cdx-imports %)) #(map :document (:cdx-imports %)) document))
@@ -1303,7 +1320,7 @@
                                                               (update :properties
                                                                       #(merge (dissoc % 0x704)
                                                                               (dissoc (:properties (object-tree document resources id after)) 0x708))))
-                                                            :plus (update original :properties merge (:properties (object-tree document resources id after)))
+                                                            :plus (update original :properties merge (plus-symbol-properties document resources after))
                                                             :bracket (patch-bracket resources original before after)
                                                             :arrow (patch-arrow document resources id original after))) :id id))))
                               (assoc-in tree path nil)) tree)) tree (kind baseline)))

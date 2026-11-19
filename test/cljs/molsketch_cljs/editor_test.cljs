@@ -494,30 +494,27 @@
     (is (< (second bend) 40 (second (bend-point reshaped))))
     (is (= (e/document placed) (e/document (e/undo reshaped))))))
 
-(deftest flipping-a-bend-reflects-the-curve-without-moving-its-anchors
+(deftest reversing-an-arrow-keeps-its-curve-and-moving-head
   (let [from [24 20] to [89 45]
-        axis (v/normalize (v/displacement from to) 1)
-        normal (arrows/normal axis)
         control [73 10]
-        prototype {:kind :arrow :head :half-left :from from :to to}
-        components #(let [offset (v/displacement from %)]
-                      [(v/inner-product offset axis) (v/inner-product offset normal)])]
+        prototype {:kind :arrow :head :half-left :from from :to to}]
     (doseq [arrow [(assoc prototype :arc (arrows/arc-through from control to))
+                   (assoc prototype :control control :control2 [85 9])
                    (-> prototype (assoc :control control) (arrows/editable-bezier true)
                        (assoc-in [:outer-controls :to] [86 37]))]
             :let [base (assoc-in m/blank [:objects 1] arrow)
                   initial (assoc (e/create base) :selection #{[:objects 1]})
-                  flipped (e/flip-arrow-bend initial)
-                  result (get-in (e/document flipped) [:objects 1])]]
-      (is (= (select-keys arrow [:from :to :head]) (select-keys result [:from :to :head])))
-      (is (= #{[:objects 1]} (:selection flipped)))
-      (is (= [base] (get-in flipped [:history :past])))
-      (is (= base (e/document (e/undo flipped))))
-      (doseq [t [0 0.17 0.5 0.82 1]
-              :let [[x y] (components (curves/point (arrows/path arrow) t))
-                    [flipped-x flipped-y] (components (curves/point (arrows/path result) t))]]
-        (is (< (abs (- x flipped-x)) 1e-8))
-        (is (< (abs (+ y flipped-y)) 1e-8))))))
+                  reversed (e/reverse-arrow initial)
+                  result (get-in (e/document reversed) [:objects 1])]]
+      (is (= [to from :half-left] ((juxt :from :to :head) result)))
+      (is (= #{[:objects 1]} (:selection reversed)))
+      (is (= [base] (get-in reversed [:history :past])))
+      (is (= base (e/document (e/undo reversed)) (e/document (e/reverse-arrow reversed))))
+      (when (:outer-controls arrow)
+        (is (= {:from [86 37] :to from} (:outer-controls result))))
+      (doseq [t [0 0.17 0.5 0.82 1]]
+        (is (< (v/distance (curves/point (arrows/path arrow) t)
+                           (curves/point (arrows/path result) (- 1 t))) 1e-8))))))
 
 (deftest arrow-handles-move-from-their-original-position
   (let [base (assoc m/blank :nodes {1 {:pos [5 5]}}
@@ -544,6 +541,22 @@
          :schemes {20 [{:id 21 :arrows [10] :reactants [[1]] :products [[2]]
                         :above [{:object 12} {:atoms [4 5]}] :below [{:object 13}]}
                        {:id 22 :arrows [11] :reactants [[2]] :products [[3]] :below [{:object 13}]}]}))
+
+(deftest reversing-a-linked-arrow-reverses-participants-and-atom-pairs
+  (let [base (assoc-in linked-arrow-artwork [:schemes 20 0 :manual-map] [[1 2]])
+        initial (assoc (e/create base) :selection #{[:objects 10]})
+        reversed (e/reverse-arrow initial)
+        result (e/document reversed)
+        [step next] (get-in result [:schemes 20])]
+    (is (= [[2]] (:reactants step)))
+    (is (= [[1]] (:products step)))
+    (is (= [[2 1]] (:manual-map step)))
+    (is (= (get-in base [:schemes 20 1]) next))
+    (is (= (select-keys (:objects base) [12 13]) (select-keys (:objects result) [12 13])))
+    (is (= base (e/document (e/undo reversed))))
+    (let [parallel (assoc-in base [:schemes 20 0 :arrows] [10 11])
+          selected (assoc initial :history (:history (e/create parallel)))]
+      (is (= parallel (e/document (e/reverse-arrow selected)))))))
 
 (deftest dragged-and-nudged-arrows-carry-exclusive-conditions
   (let [base linked-arrow-artwork

@@ -233,22 +233,28 @@
 (defn chain-double-side [document a b]
   (let [position #(get-in document [:nodes % :pos])
         normal (arrows/normal (v/normalize (v/displacement (position a) (position b)) 1))
-        branch-sides (fn [end opposite]
+        start-branches (disj (m/neighbours document a) b)
+        end-branches (disj (m/neighbours document b) a)
+        branch-sides (fn [end branches]
                        (keep (fn [branch]
                                (let [side (v/inner-product normal (v/displacement (position end) (position branch)))]
                                  (when (> (abs side) 1e-8) (compare side 0))))
-                             (disj (m/neighbours document end) opposite)))
-        begin (branch-sides a b)
-        end (branch-sides b a)
+                             branches))
+        begin (branch-sides a start-branches)
+        end (branch-sides b end-branches)
         start-label? (seq (atom-runs document a))
         end-label? (seq (atom-runs document b))
         side (compare (reduce + (concat begin end)) 0)]
     (cond
       ;; At a single unlabelled junction, keep the main stroke connected
       ;; and inset the other stroke on the inside of the angle.
-      (and end-label? (not start-label?) (= 2 (count (m/neighbours document a)))) (first begin)
-      (and start-label? (not end-label?) (= 2 (count (m/neighbours document b)))) (first end)
-      ;; An offset stroke in an unlabelled chain needs support at both ends.
+      (and end-label? (not start-label?) (= 1 (count start-branches))) (first begin)
+      (and start-label? (not end-label?) (= 1 (count end-branches))) (first end)
+      ;; Keep the backbone continuous across an unbranched alkene. Choose
+      ;; the same junction if the bond's endpoint order is reversed.
+      (and (not start-label?) (not end-label?) (= 1 (count start-branches) (count end-branches))
+           (every? #(= :C (get-in document [:nodes % :elem] :C)) (concat start-branches end-branches)))
+      (first (if (< a b) (concat begin end) (concat end begin)))
       (and (not start-label?) (not end-label?) (some #{side} begin) (some #{side} end)) side)))
 
 (defn double-side [document bond]
@@ -520,15 +526,17 @@
      (when-let [runs (bracket-runs document id bracket style)]
        (rich-text document bracket runs (brackets/label-position bracket)))]))
 
+(defn plus-artwork [{[x y] :pos :as object} style]
+  (let [[[left top] [right bottom]] (plus-corners object)
+        paint {:stroke (:color style) :stroke-width (:line-width style)}]
+    [:g (line [left y] [right y] paint) (line [x top] [x bottom] paint)]))
+
 (defn object [document id]
   (let [{:keys [kind pos runs text] :as obj} (get-in document [:objects id])
         s (style document obj)]
     (case kind
       :text (rich-text document obj (or runs [{:text text}]) pos)
-      :plus (let [[[l t] [r b]] (plus-corners obj)
-                  [x y] pos
-                  paint {:stroke (:color s) :stroke-width (:line-width s)}]
-              [:g (line [l y] [r y] paint) (line [x t] [x b] paint)])
+      :plus (plus-artwork obj s)
       :arrow (arrows/render obj s)
       :bracket (bracket-artwork document id obj s)
       nil)))

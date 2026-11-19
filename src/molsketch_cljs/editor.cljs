@@ -269,9 +269,18 @@
     (when-let [id (selected-arrow state)]
       (when (some (get-in (document state) [:objects id]) [:arc :control :beziers]) id))))
 
-(defn flip-arrow-bend [state]
-  (if-let [id (selected-curve state)]
-    (commit state (reaction-geometry/flip-arrow-bend (document state) id))
+(defn reversible-arrow [state]
+  (when (and (seq (:selection state)) (not (editing? state)))
+    (when-let [id (selected-arrow state)]
+      (when-not (some #(and (next (:arrows %)) (some #{id} (:arrows %)))
+                      (mapcat val (:schemes (document state))))
+        id))))
+
+(defn reverse-arrow [state]
+  (if-let [id (reversible-arrow state)]
+    (commit state (-> (document state)
+                      (update-in [:objects id] arrows/reverse-direction)
+                      (m/map-scheme-steps #(if (some #{id} (:arrows %)) (reactions/reverse-step %) %))))
     state))
 
 (defn begin-arrow-edit [state]
@@ -609,11 +618,17 @@
       :bonds (assoc state :message "Click a bond end to change its atom")
       (set-element (assoc state :hover nil :selection #{}) element point))))
 
+(defn place-plus [state point]
+  (let [doc (document state) id (m/next-id doc)]
+    (-> state (commit (assoc-in doc [:objects id] (m/plus-mark doc point)))
+        (assoc :tool :arrow :selection #{} :hover nil :message nil))))
+
 (defn pointer-down [state point modifiers]
   (cond
     (:pan modifiers) (begin-gesture state point modifiers)
     (:reaction-extension state) (place-extension (preview-extension state point modifiers))
     (:reaction-edit state) (update state :reaction-edit reaction-edit/change reaction-edit/pick (target state point))
+    (= :plus (:tool state)) (place-plus state point)
     (= :ring-fill (:tool state)) (paint-ring-at state point)
     (= :element (:tool state)) (place-element (assoc state :message nil) point)
     (= :text (:tool state)) (begin-text-at state point modifiers)
@@ -894,6 +909,7 @@
           :template (hover-template state point modifiers)
           :bridge (preview-bridge state point modifiers)
           :ring-fill (assoc state :cursor point :hover nil)
+          :plus (assoc state :cursor point :hover nil)
           :ring (assoc state :cursor point :hover (ring-target state point) :message nil)
           (assoc state :hover (target state point) :cursor point))))))
 
@@ -1458,6 +1474,19 @@
       (nil? preview) (cancel state)
       :else (-> state (commit preview)
                 (assoc :selection (m/expand-selection preview #{[:bonds id]}) :hover nil :message "Bond updated")))))
+
+(def item-edit-appliers
+  {:atom-edit apply-atom-edit :text-edit apply-caption :bond-edit apply-bond-edit :arrow-edit apply-arrow})
+
+(defn item-edit-key [state]
+  (some #(when (state %) %) (keys item-edit-appliers)))
+
+(defn dismiss-item-edit [state key]
+  (let [{:keys [id error fields initial]} (state key)
+        empty-atom? (and (= :atom-edit key) (nil? id) (= fields initial))
+        applied (if empty-atom? state ((item-edit-appliers key) state))]
+    (cond-> (assoc (dissoc applied key) :tool :select :hover nil)
+      error (assoc :message (str "Edit discarded. " error)))))
 
 (defn sprout-bond [state id & [properties]]
   (try

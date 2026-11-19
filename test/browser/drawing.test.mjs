@@ -164,9 +164,11 @@ test("text opens at the drawing and selection follows the connected molecule", a
   assert.ok(atomBox.y < y && y < atomBox.y + atomBox.height);
   await atom.fill("O");
   await screenshot(page, "inline-atom.png");
-  await atom.press("Enter");
+  await page.mouse.click(...await point([854, 403]));
+  await atom.waitFor({ state: "detached" });
   await canvas.getByText("O", { exact: true }).waitFor();
 
+  await tool("Text");
   await click(365, 365);
   const caption = page.getByRole("textbox", { name: "Caption" });
   await caption.fill("Reaction conditions\nRoom temperature");
@@ -189,6 +191,24 @@ test("text opens at the drawing and selection follows the connected molecule", a
   await caption.press("Escape");
   await caption.waitFor({ state: "detached" });
   await captionInk.waitFor();
+  await page.mouse.move(...await point([854, 403]));
+  await page.mouse.move(ink.x + ink.width - 5, ink.y + ink.height / 2);
+  await canvas.press("t");
+  await caption.fill("Water, 20 °C");
+  await page.mouse.click(...await point([854, 403]));
+  await caption.waitFor({ state: "detached" });
+  await canvas.getByText("Water, 20 °C", { exact: true }).waitFor();
+  await canvas.press("Control+z");
+  await captionInk.waitFor();
+  await tool("Text");
+  await click(365, 460);
+  const invalid = page.getByRole("dialog", { name: "Place caption" });
+  await caption.fill("Invalid draft");
+  await invalid.getByLabel("Caption size in points").fill("0");
+  await invalid.getByRole("alert").getByText("Enter a positive text size").waitFor();
+  await page.mouse.click(...await point([854, 403]));
+  await invalid.waitFor({ state: "detached" });
+  assert.equal(await canvas.getByText("Invalid draft", { exact: true }).count(), 0);
 
   await tool("Bond");
   await page.mouse.move(...await point([380, 229]));
@@ -331,6 +351,32 @@ test("Option duplicates a filled fused molecule before or during the drag", asyn
   await countBonds(22);
   assert.deepEqual(await lineGeometry(canvas), copied);
   assert.deepEqual(await colours(), ["#E1ECF3", "#E1ECF3", "#F4E4E8", "#F4E4E8"]);
+});
+
+test("a double bond placed in a zigzag keeps its backbone continuous", async t => {
+  const { page, canvas, tool, drag, countBonds } = await drawing(t);
+  await tool("Chain");
+  await drag([290, 267], [400, 267]);
+  await countBonds(4);
+  const lines = await lineGeometry(canvas);
+  const bond = canvas.locator("[data-bond]").nth(1);
+  const [x, y] = await bond.locator("line").evaluate(line => {
+    const centre = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+    return [centre.x, centre.y];
+  });
+  await tool("Double bond");
+  await page.mouse.click(x, y);
+  await bond.locator("line").nth(1).waitFor();
+  const changed = await lineGeometry(canvas);
+  assert.deepEqual(changed.filter((_, index) => index !== 2), lines);
+  await tool("Select");
+  await page.mouse.move(x, y);
+  await canvas.press("c");
+  await page.waitForFunction(original => {
+    const line = document.querySelectorAll("svg.canvas [data-bond]")[1].querySelector("line");
+    return Math.abs(line.x1.baseVal.value - original[0]) > 0.1;
+  }, lines[1]);
 });
 
 test("build, adjust, export and reopen a bridged alcohol with the pointer", async t => {
@@ -583,7 +629,6 @@ test("draw, link and reopen a two-step route with a fused ring and a mechanism a
   }
 
   await tool("Curved arrow");
-  await page.getByRole("button", { name: "Flip bend", exact: true }).click();
   await drag([457, 351], [526, 351]);
   const bend = canvas.locator('[data-arrow-handle=":bend"]');
   await bend.hover();
@@ -591,20 +636,22 @@ test("draw, link and reopen a two-step route with a fused ring and a mechanism a
   const arrowId = await bend.getAttribute("data-arrow-id");
   const box = await canvas.boundingBox();
   const start = [handle.x + handle.width / 2 - box.x, handle.y + handle.height / 2 - box.y];
-  assert.ok(start[1] < 351);
+  assert.ok(start[1] > 351);
   const ends = () => canvas.locator('[data-arrow-handle=":from"], [data-arrow-handle=":to"]')
     .evaluateAll(handles => handles.map(handle => [handle.cx.baseVal.value, handle.cy.baseVal.value]));
   const anchors = await ends();
   await tool("Select");
-  await page.getByRole("button", { name: "Flip selected bend", exact: true }).click();
-  await page.waitForFunction(y => {
-    const handle = document.querySelector('[data-arrow-handle=":bend"]');
-    return handle?.getBoundingClientRect().top > y;
-  }, box.y + 351);
-  assert.deepEqual(await ends(), anchors);
+  await page.getByRole("button", { name: "Reverse arrow", exact: true }).click();
+  await page.waitForFunction(([x, y]) => {
+    const handle = document.querySelector('[data-arrow-handle=":from"]');
+    return handle?.cx.baseVal.value === x && handle?.cy.baseVal.value === y;
+  }, anchors[1]);
+  assert.deepEqual(await ends(), [...anchors].reverse());
+  const reversed = await bend.boundingBox();
+  near(reversed.y, handle.y, 0.01);
 
   await tool("Curved arrow");
-  assert.equal(await page.getByRole("slider", { name: "New arrow bend" }).inputValue(), "-20");
+  assert.equal(await page.getByRole("slider", { name: "New arrow bend" }).inputValue(), "20");
   await click(558, 410);
   await bend.waitFor({ state: "detached" });
   const shaft = canvas.locator('path[fill="none"][stroke-width]').last();
@@ -621,7 +668,7 @@ test("draw, link and reopen a two-step route with a fused ring and a mechanism a
     return handle?.getBoundingClientRect().bottom < y;
   }, box.y + 351);
   assert.equal(await bend.getAttribute("data-arrow-id"), arrowId);
-  assert.deepEqual(await ends(), anchors);
+  assert.deepEqual(await ends(), [...anchors].reverse());
   const reshapedPath = await shaft.getAttribute("d");
   await screenshot(page, "standalone-reshaped-mechanism-arrow.png");
   await tool("Select");
@@ -691,4 +738,98 @@ test("draw, link and reopen a two-step route with a fused ring and a mechanism a
   await chooser.selectOption("1");
   assert.equal(await chooser.locator("option").count(), 2);
   await products.waitFor();
+});
+
+test("draw and export a reductive amination with a co-reactant", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  await tool("Benzene");
+  for (const x of [120, 525, 905]) await click(x, 270);
+  await countBonds(18);
+  await tool("Bond");
+  for (const x of [156, 561, 941]) await drag([x, 270], [x + 36, 270]);
+  await drag([258, 270], [294, 270]);
+  await drag([977, 270], [995, 239]);
+  await drag([995, 239], [1031, 239]);
+  await tool("Double bond");
+  for (const x of [192, 597]) await drag([x, 270], [x + 18, 239]);
+  await tool("Bond");
+  await drag([615, 239], [651, 239]);
+  await countBonds(27);
+  await tool("Oxygen (O)");
+  await click(210, 239);
+  await tool("Nitrogen (N)");
+  for (const [x, y] of [[294, 270], [615, 239], [995, 239]]) await click(x, y);
+
+  await tool("Arrow");
+  const plus = page.getByRole("button", { name: "Plus sign", exact: true });
+  const preview = canvas.locator("[data-plus-preview]");
+  for (const place of [false, true]) {
+    await plus.click();
+    await page.mouse.move(...await point([230, 270]));
+    await preview.waitFor();
+    if (place) await click(230, 270);
+    else await canvas.press("Escape");
+    await preview.waitFor({ state: "detached" });
+    assert.equal(await plus.getAttribute("aria-pressed"), "false");
+  }
+  await drag([330, 270], [437, 270]);
+  await drag([708, 270], [817, 270]);
+  await tool("Text");
+  const caption = page.getByRole("dialog", { name: "Place caption" });
+  for (const [x, label] of [[357, "−H₂O"], [731, "H₂ / Pd"]]) {
+    await click(x, 241);
+    await caption.getByRole("textbox", { name: "Caption" }).fill(label);
+    await caption.getByLabel("Caption size in points").fill("9");
+    await caption.getByRole("button", { name: "Place", exact: true }).click();
+    await caption.waitFor({ state: "detached" });
+  }
+
+  await tool("Select");
+  await drag([62, 155], [1080, 324]);
+  await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  await scheme.getByText("Review suggested roles", { exact: false }).waitFor();
+  await scheme.getByRole("button", { name: "Arrange reaction", exact: true }).click();
+  await scheme.getByRole("button", { name: "Arrange reaction", exact: true, pressed: true }).waitFor();
+  await scheme.getByRole("button", { name: "Apply scheme" }).click();
+  await page.getByText("Reaction scheme saved", { exact: true }).waitFor();
+  await click(1130, 440);
+  await canvas.locator("[data-transform-frame]").waitFor({ state: "detached" });
+  await screenshot(page, "reductive-amination.png");
+
+  async function exportDrawing(format) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download", { timeout: 10000 }),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, `reductive-amination.${format}`));
+    return readFile(await download.path());
+  }
+  const file = await exportDrawing("cdxml");
+  await page.getByRole("status").getByText("ChemDraw 18 drops the links between plus signs", { exact: false }).waitFor();
+  const xml = new DOMParser().parseFromString(file.toString(), "application/xml");
+  const [first, second, ...extra] = Array.from(xml.getElementsByTagName("step"));
+  assert.equal(extra.length, 0);
+  assert.equal(first.getAttribute("ReactionStepReactants").trim().split(/\s+/).length, 2);
+  assert.equal(first.getAttribute("ReactionStepProducts"), second.getAttribute("ReactionStepReactants"));
+  const separators = Array.from(xml.getElementsByTagName("t")).filter(caption => caption.textContent.trim() === "+");
+  assert.equal(separators.length, 1);
+  assert.equal(separators[0].getAttribute("InterpretChemically"), "no");
+  assert.equal(first.getAttribute("ReactionStepPlusses"), separators[0].getAttribute("id"));
+  assert.equal(second.getAttribute("ReactionStepPlusses"), null);
+  const expected = ["CN.O=Cc1ccccc1>>C/N=C/c1ccccc1", "C/N=C/c1ccccc1>>CNCc1ccccc1"];
+  assert.deepEqual((await exportDrawing("smiles")).toString().trim().split(/\r?\n/), expected);
+  const binary = await exportDrawing("cdx");
+  for (const [format, buffer] of [["cdxml", file], ["cdx", binary]]) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles({ name: `reductive-amination.${format}`, mimeType: "application/octet-stream", buffer });
+    await countBonds(27);
+    assert.deepEqual((await exportDrawing("smiles")).toString().trim().split(/\r?\n/), expected);
+  }
 });

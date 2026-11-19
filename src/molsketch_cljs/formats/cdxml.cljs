@@ -222,7 +222,7 @@
         unknown (for [object objects
                       [tag _] (:properties object)
                       :when (and (nil? (:xml object)) (not (get schema/by-tag tag)) (not (special-properties tag)))] tag)]
-    (cond-> (vec (concat (chemdraw/arrow-warnings document) (chemdraw/radical-warnings document)
+    (cond-> (vec (concat (chemdraw/arrow-warnings document) (chemdraw/reaction-warnings document) (chemdraw/radical-warnings document)
                          (chemdraw/bond-warnings document tree) (chemdraw/stereo-warnings tree)
                          (chemdraw/bracket-warnings document tree) (chemdraw/ring-fill-warnings document)))
       (some changed-run-metadata? objects)

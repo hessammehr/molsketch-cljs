@@ -73,9 +73,9 @@
         across (v/scale (:normal after) (* side (+ gap (row-clearance after half-size side))))]
     (v/displacement center (v/translate (:origin after) (v/translate along across)))))
 
-(defn- reshape-arrow [document id reshape follow?]
+(defn set-arrow-handle [document id handle point follow?]
   (let [arrow (get-in document [:objects id])
-        updated (reshape arrow)
+        updated (arrows/set-handle arrow handle point)
         changed (assoc-in document [:objects id] updated)
         rows (when (and follow? (not= arrow updated)) (seq (condition-rows document #{id})))]
     (if-let [[before after] (when rows (let [before (arrow-frame document arrow)
@@ -86,19 +86,3 @@
                   (m/transform-selection drawing items #(v/translate % offset))))
               changed rows)
       changed)))
-
-(defn set-arrow-handle [document id handle point follow?]
-  (reshape-arrow document id #(arrows/set-handle % handle point) follow?))
-
-(defn flip-arrow-bend [document id]
-  (reshape-arrow document id
-                 (fn [{:keys [from to] :as arrow}]
-                   (let [chord (v/displacement from to)
-                         length (v/len chord)]
-                     (if (> length 1e-8)
-                       (let [normal (arrows/normal (v/scale chord (/ 1 length)))
-                             mirror (fn [point]
-                                      (let [height (v/inner-product normal (v/displacement from point))]
-                                        (v/translate point (v/scale normal (* -2 height)))))]
-                         (assoc (m/transform-object arrow mirror) :from from :to to))
-                       arrow))) true))

@@ -84,7 +84,7 @@
 :where(.molsketch-editor) .item-elements { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px; }
 :where(.molsketch-editor) .item-elements button { min-height: 33px; padding: 4px; text-align: center; font-weight: 600; }
 :where(.molsketch-editor) .canvas { display: block; height: 100%; width: 100%; touch-action: none; user-select: none; outline: none; }
-:where(.molsketch-editor) .canvas.lasso, :where(.molsketch-editor) .canvas.ring-fill { cursor: crosshair; }
+:where(.molsketch-editor) :is(.canvas.lasso, .canvas.ring-fill, .canvas.plus-placement) { cursor: crosshair; }
 :where(.molsketch-editor) .canvas.curve-shaft { cursor: grab; }
 :where(.molsketch-editor) .canvas.reshaping-arrow { cursor: grabbing; }
 :where(.molsketch-editor) .empty-hint { position: absolute; pointer-events: none; top: 45%; width: 100%; text-align: center; color: #86918b; font-size: 13px; }

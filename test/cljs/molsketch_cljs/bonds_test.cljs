@@ -285,14 +285,14 @@
         reflected (m/transform-selection document #{} (fn [[x y]] [x (- 136 y)]))
         explicit (assoc-in document [:bonds 11 :double-side] 0)
         [main short] (rendered-lines document 11)]
-    (is (= [1 0 0 1] (mapv #(side document %) [11 111 211 311])))
+    (is (= [1 0 1 1] (mapv #(side document %) [11 111 211 311])))
     (is (= -1 (side reversed 11) (side reflected 11)))
     (is (zero? (side explicit 11)))
     (is (= (mapv #(get-in document [:nodes % :pos]) [1 2]) main))
     (is (every? #(> (second %) (second (first main))) short))
     (is (< (first (first main)) (first (first short)) (first (second short)) (first (second main))))
     (is (< (endpoint-error short (second (rendered-lines reversed 11))) 1e-8))
-    (let [[[a b] [c d]] (rendered-lines document 211)
+    (let [[[a b] [c d]] (rendered-lines (m/edit-bond document 211 {:double-side 0}) 211)
           [[p q]] (rendered-lines document 212)
           [[r s]] (rendered-lines document 213)]
       (is (< (v/distance-line-section p q c) 1e-8))
@@ -305,7 +305,7 @@
         bond-id 6
         side #(drawing/double-side % (get-in % [:bonds bond-id]))
         without-label (assoc-in document [:nodes 3 :elem] :C)]
-    (is (= 0 (side without-label)))
+    (is (= -1 (side without-label)))
     (is (= -1 (side document)))
     (is (= 1 (side (m/edit-bond document bond-id {:double-side 1}))))
     (let [[[start] [inset]] (rendered-lines document bond-id)]
@@ -315,6 +315,16 @@
     (let [[upper lower] (rendered-lines (m/edit-bond document bond-id {:double-side 0}) bond-id)]
       (is (< (second (second upper)) 0 (second (second lower))))
       (is (< (abs (+ (second (second upper)) (second (second lower)))) 1e-8)))))
+
+(deftest native-unbranched-alkene-keeps-the-backbone-continuous
+  (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/alkyl-chain-double.cdxml" "utf8"))
+        native (native-bond-strokes "test/fixtures/native/alkyl-chain-double.svg")
+        reversed (update-in document [:bonds 5 :ends] #(vec (reverse %)))
+        [main secondary] (rendered-lines document 5)]
+    (is (= main (mapv #(get-in document [:nodes % :pos]) [2 4])))
+    (is (= (reverse main) (first (rendered-lines reversed 5))))
+    (is (< (endpoint-error secondary (second (rendered-lines reversed 5))) 1e-8))
+    (is (< (endpoint-error secondary (:ends (closest-stroke native secondary))) 0.01))))
 
 (deftest private-reference-centred-carbonyls
   (when-let [source (.-MOLSKETCH_REFERENCE_CDXML js/process.env)]

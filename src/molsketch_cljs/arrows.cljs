@@ -26,6 +26,13 @@
   (cond-> (assoc (dissoc object :control :control2) :beziers (path object))
     chemdraw-heads? (assoc :outer-controls {:from from :to to})))
 
+(defn reverse-direction [{:keys [from to control control2] :as object}]
+  (cond-> (assoc object :from to :to from)
+    control2 (assoc :control control2 :control2 control)
+    (:arc object) (update-in [:arc :angle] -)
+    (:beziers object) (update :beziers curves/reverse-path)
+    (:outer-controls object) (update :outer-controls (fn [{:keys [from to]}] {:from to :to from}))))
+
 (defn arc-through [from bend to]
   (let [[ax ay] from [bx by] bend [cx cy] to
         determinant (* 2 (+ (* ax (- by cy)) (* bx (- cy ay)) (* cx (- ay by))))]

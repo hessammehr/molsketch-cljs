@@ -16,7 +16,7 @@ The pastel ring-fill sheet records all six approved swatches on benzene, a colou
 
 The aldehyde sheet checks two orientations of lactaldehyde alongside propanal and benzaldehyde. The specimen uses an upright formyl carbonyl and an angled backbone. All four preserve the outer carbonyl join and their chemical identities.
 
-The branched alkene sheet checks automatic stroke placement, explicit centring, and the joins in both E/Z geometries. The private native SVG supplies 15 independent offset examples and 36 centred carbonyl controls.
+The branched alkene sheet checks automatic stroke placement and explicit centring across E/Z geometries. The alkyl-chain fixture starts with a browser-drawn zigzag and compares its new double-bond stroke and continuous backbone against a separate ChemDraw SVG. The private native SVG supplies 15 independent offset examples and 36 centred carbonyl controls.
 
 The N-Boc-glycine sheet checks the specimen's regular 120° backbone. The same attachment rule used during editing gives the Boc label room along its existing axis.
 
