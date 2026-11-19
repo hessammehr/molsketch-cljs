@@ -90,6 +90,8 @@ The aromatic oval probe in transfer/ and its native re-save record ChemDraw 18.0
 
 The aromatic ring controls retain centred source circles and the native ChemDraw save for six cases at the reference scale. Their tests verify the order rewrites and the chemical identities of the three successful rings. The aromatic native-transfer snapshot opens actual molsketch CDXML containing three editable native circles and two editable bond-line fallbacks.
 
+The aromatic round-trip drawing was made in the standalone editor. ChemDraw 18.0.0.231 saved both native exports. Import tests verify the canonical SMILES and compare all six circle centres and radii against the original drawing.
+
 The separately verified ChemDraw re-save of the structure specimen checks 11 molecular components, eight groups, and four arrows against the authored drawing. It uses publicly specified molecules.
 
 Native SVG files are independent visual targets. The expected/ files are snapshots of the editor's current behaviour. A snapshot match detects side effects; it does **not** establish equivalence to ChemDraw.

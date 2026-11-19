@@ -3,6 +3,7 @@
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.cdx-aromatic :as aromatic]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.native :as native]
@@ -27,13 +28,38 @@
                  (cond-> (chemistry/combine-records (vec fragments))
                    (nil? style) (m/with-import-style-mode nil)))))))
 
+(defn- restore-native-aromatic [document]
+  (let [marked (aromatic/marked-bond-styles document)]
+    (if (seq marked)
+      (-> (chemistry/aromatic-depiction document (into #{} (map #(vector :bonds %)) (keys marked)) :circle)
+          (.then (fn [{perceived :document}]
+                   (let [restore (fn [{:keys [bonds] :as system}]
+                                   (let [styles (map marked bonds)]
+                                     ;; Recheck the chemistry and require a complete marked ring system.
+                                     (when (and (seq styles) (every? some? styles) (apply = styles))
+                                       (cond-> system (seq (first styles)) (assoc :circle-style (first styles))))))
+                         entries (keep (fn [entry]
+                                         (let [systems (into [] (keep restore) (:systems entry))]
+                                           (when (seq systems) (assoc entry :systems systems))))
+                                       (m/current-aromatic perceived))]
+                     (if (seq entries)
+                       (let [aromatic (into (m/current-aromatic document) entries)]
+                         (-> document (assoc :aromatic aromatic)
+                             (assoc-in [:cdx-source :baseline :aromatic] aromatic)
+                             (assoc-in [:cdx-source :tree :aromatic-omissions] true)))
+                       document)))))
+      (js/Promise.resolve document))))
+
+(defn read-binary [bytes]
+  (restore-native-aromatic (chemdraw/read (cdx/read bytes))))
+
 (defn read-text [text & [filename style]]
   (let [source text text (str/trimr text) name (str/lower-case (or filename ""))]
     (try
       (cond
         (str/starts-with? (str/triml text) "{") (js/Promise.resolve (native/read text))
         (svg/data-url? (str/triml text)) (js/Promise.resolve (svg/read-data-url (str/triml text)))
-        (re-find #"<CDXML\b" text) (js/Promise.resolve (cdxml/read source))
+        (re-find #"<CDXML\b" text) (restore-native-aromatic (cdxml/read source))
         (re-find #"<svg\b" text) (js/Promise.resolve (svg/read text))
         (or (str/ends-with? name ".sdf") (str/includes? text "$$$$"))
         (js/Promise.resolve (chemistry/combine-records (mapv chemistry/display-mol (molfile/sdf-records text))))
@@ -46,7 +72,7 @@
 
 (defn read-file [file & [style]]
   (if (str/ends-with? (str/lower-case (.-name file)) ".cdx")
-    (.then (.arrayBuffer file) #(chemdraw/read (cdx/read %)))
+    (.then (.arrayBuffer file) read-binary)
     (.then (.text file) #(read-text % (.-name file) style))))
 
 (defn copy-smiles [document]

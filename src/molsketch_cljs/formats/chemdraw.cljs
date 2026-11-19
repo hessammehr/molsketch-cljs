@@ -938,7 +938,7 @@
   ([document tree]
    (cond-> []
      (:aromatic-omissions tree)
-     (conj "Some delocalisation marks use editable bond lines in CDX/CDXML. Use SVG or EMF for the complete circular depiction.")
+     (conj "Some rings use bond lines in ChemDraw. Molsketch restores their circles on reopen. Use SVG or EMF to retain the circular artwork.")
      (:cross-fragment-edits tree)
      (conj "A joined structure spans native fragments with independent metadata. Verify editing after reopening in ChemDraw.")
      (some (fn [[id node]]
@@ -1359,7 +1359,8 @@
 (defn write-edited
   "Patch source objects in place; retain unrelated properties and document objects."
   [document]
-  (let [document (imported-sources document)
+  (let [single-source? (empty? (:cdx-imports document))
+        document (imported-sources document)
         {:keys [tree baseline partial? aromatic-graphics ring-fill-graphics]} (:cdx-source document)
         annotations (drawing/stereo-label-layouts document)
         resources (export-resources document (or tree (empty-tree document)) annotations)
@@ -1407,7 +1408,7 @@
         tree (if (seq rewired) (coalesce-rewired-fragments tree document (set (vals rewired))) tree)]
     (-> (reactions/write-schemes tree document (:schemes baseline)
                                  #(layout/write-groups % (:groups baseline) (:groups document) present))
-        (circular/write-circles document #(color-id resources %) aromatic-graphics)
+        (circular/write-circles document #(color-id resources %) aromatic-graphics (when single-source? baseline))
         (stereo/write-memberships document)
         (write-stereo-labels document annotations resources)
         (patch-repeat-units document baseline resources)

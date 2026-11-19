@@ -1,21 +1,34 @@
 (ns molsketch-cljs.formats.cdx-aromatic
-  "Convert between an editable six-membered aromatic ring and ChemDraw's circle encoding."
+  "Native aromatic circles and persistent depiction for rings that export as bond lines."
   (:require [clojure.set :as set]
+            [clojure.string :as str]
             [molsketch-cljs.aromatic :as aromatic]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-source :as source]
+            [molsketch-cljs.formats.cdx-text :as text]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.util :as v]))
 
+(defn pyrrole-nitrogen [document boundary]
+  (when (= 5 (count boundary))
+    (let [hetero (remove #(= :C (get-in document [:nodes % :elem] :C)) boundary)
+          [id] hetero
+          {:keys [elem label hydrogen-count]} (get-in document [:nodes id])]
+      (when (and (= 1 (count hetero)) (= :N elem) (= 2 (count (m/neighbours document id)))
+                 (or (= 1 hydrogen-count) (#{"NH" "HN"} label) (= 1 (m/hydrogens document id))))
+        id))))
+
 (defn supported-ring? [document {:keys [boundary bonds fused?]}]
-  (and (not fused?) (= 6 (count boundary) (count bonds))
+  (and (not fused?) (= (count boundary) (count bonds))
+       (or (= 6 (count boundary)) (pyrrole-nitrogen document boundary))
        (every? (fn [id]
                  (let [{:keys [elem charge hydrogen-count radical abbreviation]} (get-in document [:nodes id])]
                    (and (zero? (or charge 0)) (nil? radical) (nil? abbreviation)
                         (case (or elem :C)
                           :C true
-                          :N (and (zero? (or hydrogen-count 0)) (= 2 (count (m/neighbours document id))))
+                          :N (and (or (= 5 (count boundary)) (zero? (or hydrogen-count 0)))
+                                  (= 2 (count (m/neighbours document id))))
                           false)))) boundary)
        (every? (fn [id]
                  (let [bond (get-in document [:bonds id])]
@@ -75,11 +88,16 @@
                                         (cond-> {:radius-ratio (/ radius (aromatic/mean-edge-length points))}
                                           (and stroke (not= #{stroke} bond-colors)) (assoc :color stroke)
                                           (and width (pos? width)) (assoc :line-width width)))))
-        ;; A centred neutral C/N six-cycle has a valid alternating form.
-        ;; Keep the exact native 1.5 orders in the untouched source tree.
-        document (reduce (fn [doc {:keys [edges]}]
-                           (reduce-kv (fn [doc i id] (assoc-in doc [:bonds id :order] (if (even? i) 1 2)))
-                                      doc edges)) document matches)
+        ;; Keep native 1.5 orders in the source tree and an editable alternating graph in the model.
+        document (reduce (fn [doc {:keys [edges system]}]
+                           (let [boundary (:boundary system)
+                                 nitrogen (pyrrole-nitrogen doc boundary)
+                                 double? (if nitrogen
+                                           (let [index (first (keep-indexed #(when (= nitrogen %2) %1) boundary))]
+                                             #(#{1 3} (mod (- % index) 5)))
+                                           odd?)]
+                             (reduce-kv (fn [doc i id] (assoc-in doc [:bonds id :order] (if (double? i) 2 1)))
+                                        doc edges))) document matches)
         entries (mapv (fn [{:keys [atoms system]}]
                         {:atoms atoms :signature (m/aromatic-signature document atoms) :systems [system]}) matches)]
     {:document (cond-> document (seq entries) (assoc :aromatic entries))
@@ -90,14 +108,27 @@
         :let [[tag attrs] (drawing/delocalized-shape document system)] :when tag]
     (assoc system :shape (when (= tag :circle) attrs))))
 
-(defn exportable? [document {:keys [boundary shape] :as system}]
+(defn- verified-pyrrole? [document {:keys [boundary shape]}]
+  (when (pyrrole-nitrogen document boundary)
+    (let [{:keys [cx cy r]} shape
+          edges (aromatic/paired (positions document boundary))
+          lengths (map #(apply v/distance %) edges)
+          clearances (map (fn [[a b]] (v/distance-line-section a b [cx cy])) edges)]
+      (and (> (apply min lengths) (* 0.995 (apply max lengths)))
+           ;; Native probes used the reference bond length and a 7 pt circle.
+           (every? #(< 14.35 % 14.45) lengths)
+           (< 6.95 r 7.05)
+           (> (apply min clearances) (* 0.995 (apply max clearances)))))))
+
+(defn exportable? [document baseline {:keys [boundary shape] :as system} original]
   (and shape (supported-ring? document system)
-       (let [{:keys [cx cy r]} shape
-             midpoints (map (fn [[a b]] (v/scale (v/translate a b) 0.5))
-                            (aromatic/paired (positions document boundary)))]
-         ;; ChemDraw assigns aromatic order geometrically. A smaller circle
-         ;; can remain visible while its surrounding bonds become single.
-         (>= r (* 0.54 (apply max (map #(v/distance [cx cy] %) midpoints)))))))
+       (or (verified-pyrrole? document system)
+           ;; A native save can reinterpret otherwise identical circles after translation or rotation.
+           (and original baseline
+                (= (positions baseline boundary) (positions document boundary))
+                (= shape (second (drawing/delocalized-shape baseline system)))
+                (when-let [radius (match-circle {:points (positions document boundary)} original)]
+                  (< (abs (- radius (:r shape))) 0.01))))))
 
 (defn circle-object [id attrs color-id original]
   (let [{:keys [cx cy r stroke stroke-width]} attrs
@@ -110,30 +141,72 @@
         (update :properties merge properties)
         (dissoc :xml-index))))
 
-(defn write-circles [tree document color-id old-graphics]
-  (let [systems (visible-systems document)
+(def tag-prefix "/molsketch/aromatic-presentation/")
+(def tag-prefix-bytes (text/utf8 tag-prefix))
+
+(defn tag-name? [name] (str/starts-with? name tag-prefix))
+(defn tag-bytes? [data] (= tag-prefix-bytes (vec (take (count tag-prefix-bytes) data))))
+
+(defn- depiction-tag? [object]
+  (and (= 0x8011 (:tag object)) (tag-bytes? (get-in object [:properties 0x8]))))
+
+(defn- depiction-tag [style]
+  (let [{:keys [radius-ratio line-width color]} style]
+    {:tag 0x8011 :id 0 :children []
+     :properties {0x8 (text/utf8 (str tag-prefix radius-ratio "/" line-width "/" color))
+                  0xd00 [3 0] 0xd04 [1]}}))
+
+(defn- tag-style [object]
+  (when (depiction-tag? object)
+    (let [data (get-in object [:properties 0x8])
+          suffix (apply str (map char (drop (count tag-prefix-bytes) data)))]
+      (when-let [[_ radius width color] (re-matches #"([0-9e.+-]*)/([0-9e.+-]*)/(#[0-9a-fA-F]{6}|)" suffix)]
+        (let [positive #(let [n (js/Number %)] (when (and (js/Number.isFinite n) (pos? n)) n))
+              radius (positive radius) width (positive width)]
+          (cond-> {} radius (assoc :radius-ratio radius) width (assoc :line-width width)
+            (seq color) (assoc :color color)))))))
+
+(defn marked-bond-styles [document]
+  (let [{:keys [tree aromatic-graphics]} (:cdx-source document)
+        native-bonds (into #{} cat (keys aromatic-graphics))]
+    (into {} (keep (fn [[id {:keys [cdx-path]}]]
+                    (when-not (native-bonds id)
+                      (let [styles (distinct (keep tag-style (:children (get-in tree cdx-path))))]
+                        (when (= 1 (count styles)) [id (first styles)])))))
+          (:bonds document))))
+
+(defn write-circles [tree document color-id old-graphics baseline]
+  (let [systems (vec (visible-systems document))
         fragments (for [fragment (source/objects tree) :when (= 0x8003 (:tag fragment))]
                     [(:id fragment) (set (keep #(when (= 0x8005 (:tag %)) (:id %)) (:children fragment)))])
-        placements (for [{:keys [bonds] :as system} systems :when (exportable? document system)
-                         :let [parent (some (fn [[id ids]] (when (set/subset? bonds ids) id)) fragments)] :when parent]
-                     (assoc system :parent parent))
         old-ids (set (vals old-graphics))
         source-graphics (into {} (keep #(when (old-ids (:id %)) [(:id %) %])) (source/objects tree))
+        placements (for [{:keys [bonds] :as system} systems
+                         :when (exportable? document baseline system (source-graphics (get old-graphics bonds)))
+                         :let [parent (some (fn [[id ids]] (when (set/subset? bonds ids) id)) fragments)] :when parent]
+                     (assoc system :parent parent))
+        drawn (set (map :bonds placements))
+        fallback (into {} (mapcat (fn [{:keys [bonds circle-style]}]
+                                   (let [tag (depiction-tag circle-style)]
+                                     (map #(vector % tag) bonds))))
+                       (remove #(drawn (:bonds %)) systems))
         next-id (atom (source/maximum-id tree))
         exported (into #{} (mapcat :bonds) placements)
         former (into #{} cat (keys old-graphics))
         circles (group-by :parent placements)]
     (letfn [(visit [object]
               (let [id (:id object)
-                    children (into (into [] (comp (remove #(old-ids (:id %))) (map visit)) (:children object))
+                    children (into (into [] (comp (remove #(or (old-ids (:id %)) (depiction-tag? %))) (map visit)) (:children object))
                                    (map (fn [{:keys [bonds shape]}]
                                           (let [old-id (get old-graphics bonds)]
                                             (circle-object (or old-id (swap! next-id inc)) shape color-id (source-graphics old-id)))))
                                    (circles id))]
                 (cond-> (assoc object :children children)
+                  (and (= 0x8005 (:tag object)) (fallback id)) (update :children conj (fallback id))
                   (and (= 0x8005 (:tag object)) (former id) (not (exported id)))
                   (assoc-in [:properties 0x600] (cdx/bytes (get {1 1 1.5 128 2 2 3 4} (get-in document [:bonds id :order] 1) 1) 2))
                   (and (= 0x8005 (:tag object)) (exported id))
                   (update :properties #(assoc (dissoc % 0x602 0x603) 0x600 [128 0])))))]
-      (cond-> (if (or (seq placements) (seq old-ids)) (visit tree) tree)
-        (< (count placements) (count systems)) (assoc :aromatic-omissions true)))))
+      (cond-> (dissoc (if (or (seq systems) (seq old-ids) (some depiction-tag? (source/objects tree)))
+                        (visit tree) tree) :aromatic-omissions)
+        (seq fallback) (assoc :aromatic-omissions true)))))

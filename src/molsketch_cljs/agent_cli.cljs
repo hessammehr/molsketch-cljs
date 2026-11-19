@@ -11,7 +11,6 @@
             [molsketch-cljs.formats.ket :as ket]
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.formats.emf :as emf]
-            [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.chemistry :as chemistry]))
@@ -32,7 +31,7 @@
 
 (defn read-input [filename]
   (case (str/lower-case (path/extname filename))
-    ".cdx" (js/Promise.resolve (chemdraw/read (cdx/read (fs/readFileSync filename))))
+    ".cdx" (transfer/read-binary (fs/readFileSync filename))
     ".ket" (js/Promise.resolve (ket/read (fs/readFileSync filename "utf8")))
     (transfer/read-text (fs/readFileSync filename "utf8") filename)))
 

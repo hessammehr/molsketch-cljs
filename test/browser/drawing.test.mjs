@@ -1162,6 +1162,84 @@ test("link aromatic rings or share a spiro atom from the same tool", async t => 
   await countBonds(24);
 });
 
+test("keep separate aromatic circles through CDX and CDXML", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const marks = canvas.locator("circle[data-delocalized], [data-delocalized] circle");
+  const geometry = () => marks.evaluateAll(circles => circles
+    .map(circle => [circle.cx.baseVal.value, circle.cy.baseVal.value, circle.r.baseVal.value])
+    .sort(([x, y], [xx, yy]) => x - xx || y - yy));
+  const insert = async (position, smiles) => {
+    await page.mouse.move(...await point(position));
+    await canvas.press("Control+k");
+    const dialog = page.getByRole("dialog", { name: "Insert a structure" });
+    await dialog.getByRole("textbox").fill(smiles);
+    await dialog.getByRole("button", { name: "Insert", exact: true }).click();
+    await dialog.waitFor({ state: "detached" });
+  };
+  await tool("Benzene");
+  await click(330, 210);
+  await countBonds(6);
+  await click(780, 210);
+  await countBonds(12);
+  const edge = await canvas.locator("[data-bond] line").evaluateAll(lines => {
+    const midpoints = lines.map(line => ({
+      line, x: (line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      y: (line.y1.baseVal.value + line.y2.baseVal.value) / 2,
+    }));
+    const { line, x, y } = midpoints.reduce((a, b) => b.x > a.x ? b : a);
+    const p = new DOMPoint(x, y).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.click(...edge);
+  await countBonds(17);
+  await tool("Select");
+  await insert([330, 505], "c1cc[nH]c1");
+  await countBonds(22);
+  await insert([785, 505], "c1ccc2[nH]ccc2c1");
+  await countBonds(32);
+  await canvas.press("Control+a");
+  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByLabel("Aromatic bonds", { exact: true }).selectOption("circle");
+  await marks.nth(5).waitFor();
+  const original = await geometry();
+  assert.equal(original.length, 6);
+  await click(1080, 690);
+  await screenshot(page, "aromatic-roundtrip.png");
+
+  const files = [];
+  for (const format of ["cdxml", "cdx", "svg"]) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const name = `aromatic-roundtrip.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    files.push({ name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) });
+  }
+  const xml = new DOMParser().parseFromString(files[0].buffer.toString("utf8"), "application/xml");
+  assert.equal(Array.from(xml.getElementsByTagName("graphic")).filter(g => g.getAttribute("OvalType") === "Circle").length, 1);
+  for (const file of files) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await countBonds(32);
+    await marks.nth(5).waitFor();
+    const reopened = await geometry();
+    assert.equal(reopened.length, 6);
+    reopened.forEach((circle, i) => circle.forEach((value, j) => near(value, original[i][j], 0.02)));
+  }
+  await canvas.press("Control+a");
+  await canvas.press("m");
+  await marks.first().waitFor({ state: "detached" });
+  await canvas.press("Control+z");
+  await marks.nth(5).waitFor();
+});
+
 test("draw, condense and reopen a chiral linker and a terminal abbreviation", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const edit = tools.getByText("Edit", { exact: true });

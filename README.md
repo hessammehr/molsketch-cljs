@@ -101,7 +101,7 @@ In draw.io Desktop, use **Copy SVG**, then paste into the diagram. If draw.io di
 
 In WordCraft, choose **EMF** in the export menu, then **Save EMF** and **Insert → Pictures**. EMF stores vector strokes, fills and text. Keep the molsketch drawing or CDXML for chemical editing.
 
-Delocalised ring artwork is retained in molsketch, SVG and EMF. CDX and CDXML carry editable circles for supported six-membered rings. Other rings use editable bond lines, with a warning when the display changes. SMILES retains the molecular identity.
+Delocalised ring artwork is retained in molsketch, SVG and EMF. CDX and CDXML carry editable circles for regular pyrrole rings at the reference scale and supported circles imported from ChemDraw. Other aromatic rings appear as editable bond lines in ChemDraw. Molsketch restores their circles on reopen. SMILES retains the molecular identity.
 
 Groups and linked reaction steps persist in molsketch and editable SVG. CDX and CDXML encode them with native references on a single ChemDraw page. The editor and Commands panel can link several steps into one scheme and set atom maps. Manual pairs are stored with the general map and the manual-map field. [CDX atom mapping](https://iupac.github.io/IUPAC-FAIRSpec/cdx_sdk/properties/ReactionStep_Atom_Map.htm)
 

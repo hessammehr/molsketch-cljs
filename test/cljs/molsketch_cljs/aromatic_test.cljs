@@ -9,8 +9,10 @@
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.emf :as emf]
+            [molsketch-cljs.formats.native :as native]
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.transfer :as transfer]
             [molsketch-cljs.emf-test :refer [records]]
             ["fs" :as fs]))
 
@@ -106,16 +108,16 @@
 
 (deftest native-circle-encoding-follows-the-editable-ring
   (async done
-    (-> (chemistry/read-smiles "Cc1ccncc1")
+    (-> (chemistry/read-smiles "c1cc[nH]c1")
         (.then #(chemistry/aromatic-depiction % #{} :circle))
         (.then (fn [{:keys [document]}]
-                 (let [document (assoc-in document [:aromatic 0 :systems 0 :circle-style :radius-ratio] 0.4763)
-                       tree (chemdraw/write document)
+                 (let [tree (chemdraw/write document)
                        xml (cdxml/read (cdxml/write document))
                        binary (chemdraw/read (cdx/read (cdx/write tree)))
                        o (first (native-circles tree))
                        shifted (m/transform-selection xml #{} (fn [[x y]] [(+ x 70) (+ y 40)]))
                        duplicate (first (m/append-document xml xml [80 0]))
+                       scaled (m/transform-selection xml #{} #(mapv (partial * 2) %))
                        subset (m/selected-document xml #{[:nodes (first (sort (keys (:nodes xml))))]})
                        bond-lines (dissoc xml :aromatic)
                        bond-lines-tree (chemdraw/write bond-lines)]
@@ -128,8 +130,9 @@
                    (is (= 1 (count (native-circles (chemdraw/write shifted)))))
                    (is (= 2 (count (native-circles (chemdraw/write duplicate)))))
                    (is (empty? (native-circles (chemdraw/write subset))))
+                   (is (empty? (native-circles (chemdraw/write scaled))))
                    (is (empty? (native-circles bond-lines-tree)))
-                   (is (= {1 4, 2 3} (frequencies (map :order (vals (:bonds (chemdraw/read bond-lines-tree)))))))
+                   (is (= {1 3, 2 2} (frequencies (map :order (vals (:bonds (chemdraw/read bond-lines-tree)))))))
                    (is (= 4 (chemdraw/number-prop o 0xa00 0)))
                    (js/Promise.all #js [(chemistry/write-smiles document)
                                         (chemistry/write-smiles xml)
@@ -158,4 +161,58 @@
       (is (= 3 (count (native-circles (chemdraw/write safe)))))
       (-> (chemistry/write-smiles safe)
           (.then (fn [smiles] (is (= "Cc1ccccc1.c1ccccc1.c1ccncc1" smiles)) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(defn circle-geometry [document]
+  (sort (for [entry (m/current-aromatic document)
+              system (:systems entry)
+              :let [[tag attrs & faces] (drawing/delocalized-shape document system)]
+              [kind circle] (if (= :g tag) faces [[tag attrs]])
+              :when (= :circle kind)]
+          ((juxt :cx :cy :r) circle))))
+
+(deftest native-resaves-preserve-aromatic-chemistry-and-depiction
+  (async done
+    (let [base "test/fixtures/native/aromatic-roundtrip"
+          source (native/read (fs/readFileSync "test/fixtures/transfer/aromatic-roundtrip.molsketch" "utf8"))
+          xml (fs/readFileSync (str base ".cdxml") "utf8")
+          input (fs/readFileSync (str base ".cdx"))]
+      (-> (js/Promise.all #js [(transfer/read-text xml) (transfer/read-binary input)])
+          (.then (fn [documents]
+                   (is (= xml (cdxml/write (aget documents 0))))
+                   (doseq [document (array-seq documents)]
+                     (let [circles (circle-geometry document)]
+                       (is (= 6 (count circles)))
+                       (is (= 1 (count (native-circles (chemdraw/write document)))))
+                       (is (= [30 32] (mapv #(count (get document %)) [:nodes :bonds])))
+                       (is (every? true? (map (fn [before after] (every? #(< (abs %) 0.01) (map - before after)))
+                                              (circle-geometry source) circles)))))
+                   (js/Promise.all (into-array (map chemistry/write-smiles (cons source (array-seq documents)))))))
+          (.then (fn [identities]
+                   (is (= (repeat 3 "c1cc[nH]c1.c1ccc2[nH]ccc2c1.c1ccc2ccccc2c1.c1ccccc1")
+                          (array-seq identities)))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest native-depiction-tags-require-complete-aromatic-bonds
+  (async done
+    (let [style {:line-width 0.91 :radius-ratio 0.44 :color "#3B7E88"}]
+      (-> (chemistry/read-smiles "c1ccc2ccccc2c1")
+          (.then #(chemistry/aromatic-depiction % #{} :circle))
+          (.then (fn [{:keys [document]}]
+                   (let [document (assoc-in document [:aromatic 0 :systems 0 :circle-style] style)
+                         xml (cdxml/write document)]
+                     (js/Promise.all
+                      #js [(transfer/read-text xml)
+                           (transfer/read-binary (cdx/write (chemdraw/write document)))
+                           (transfer/read-text (str/replace xml "Order=\"2\"" "Order=\"1\""))
+                           (transfer/read-text (str/replace-first xml "aromatic-presentation" "unknown-presentation"))]))))
+          (.then (fn [documents]
+                   (doseq [document (take 2 (array-seq documents))]
+                     (is (= style (-> document m/current-aromatic first :systems first :circle-style)))
+                     (is (= 2 (count (circle-geometry document))))
+                     (is (not (str/includes? (cdxml/write (dissoc document :aromatic)) "aromatic-presentation"))))
+                   (is (empty? (m/current-aromatic (aget documents 2))))
+                   (is (empty? (m/current-aromatic (aget documents 3))))
+                   (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
