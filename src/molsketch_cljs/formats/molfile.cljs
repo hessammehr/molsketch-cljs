@@ -254,6 +254,7 @@
            (source-matches? document (get-in document [:mol-source :baseline])))
     (get-in document [:mol-source :text])
     ((if (or (seq (m/stereo-groups document)) (> (count (:nodes document)) 999) (> (count (:bonds document)) 999)
+             (some #(> (:atom-map % 0) 999) (vals (:nodes document)))
              (some #(or (seq (:head-bonds %)) (seq (:bond-pairs %))) (:mol-sgroups document)))
        write-v3000 write-v2000) document)))
 

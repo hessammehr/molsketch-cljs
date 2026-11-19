@@ -8,6 +8,7 @@
             [molsketch-cljs.formats.native :as native]
             [molsketch-cljs.formats.molfile :as molfile]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.reaction-smiles :as reaction-smiles]
             [molsketch-cljs.chemistry :as chemistry]))
 
 (defn download [content mime filename]
@@ -20,7 +21,7 @@
     (js/setTimeout #(.revokeObjectURL js/URL url) 10000)))
 
 (defn read-smiles-input [lines style]
-  (let [read-line #(-> (chemistry/read-smiles % style) (.then (fn [fragment] (m/with-import-style-mode fragment :generated))))]
+  (let [read-line #(-> (reaction-smiles/read-record % style) (.then (fn [fragment] (m/with-import-style-mode fragment :generated))))]
     (-> (js/Promise.all (into-array (map read-line lines)))
         (.then (fn [fragments]
                  (cond-> (chemistry/combine-records (vec fragments))
@@ -49,12 +50,14 @@
     (.then (.text file) #(read-text % (.-name file) style))))
 
 (defn copy-smiles [document]
-  (-> (chemistry/export-smiles document)
+  (-> (reaction-smiles/write document)
       (.then (fn [text]
                (if (.-clipboard js/navigator)
                  (-> (.writeText (.-clipboard js/navigator) text)
-                     (.then (fn [] (str (if (str/includes? text " |") "CXSMILES copied" "SMILES copied")
-                                        (when-let [warnings (seq (chemistry/smiles-warnings document))]
+                     (.then (fn [] (str (cond (seq (:schemes document)) "Reaction SMILES copied"
+                                              (str/includes? text " |") "CXSMILES copied"
+                                              :else "SMILES copied")
+                                        (when-let [warnings (seq (reaction-smiles/warnings document))]
                                                         (str " · " (str/join " " warnings)))))))
                  (js/Promise.reject (js/Error. "Clipboard access is unavailable. Save a SMILES file instead.")))))))
 

@@ -107,9 +107,14 @@
               document (m/components document))
       document)))
 
-(defn generated-document [^js molecule length]
+(defn generated-document [^js molecule length & [wide-maps?]]
   (.set_new_coords molecule true)
-  (let [document (-> (molfile/read (.get_molblock molecule)) (dissoc :mol-version)
+  (let [block #(if wide-maps? (.get_v3Kmolblock molecule) (.get_molblock molecule))
+        generated (block)
+        ;; CoordGen can leave isolated hydrogen ions and H₂ without finite coordinates.
+        text (if (re-find #"\s-?nan\s" generated)
+               (do (.set_new_coords molecule false) (block)) generated)
+        document (-> (molfile/read text) (dissoc :mol-version)
                      ;; RDKit flags unspecified alkenes even in a generated Kekulé drawing.
                      (update :bonds update-vals #(if (m/crossed-double? %) (assoc % :display :solid) %))
                      (normalize-display length))
@@ -123,10 +128,11 @@
             (m/components document))))
 
 (defn read-smiles [text & [style]]
-  (let [style (m/inherit-style m/default-style style)]
+  (let [style (m/inherit-style m/default-style style)
+        wide-maps? (re-find #":[0-9]{4,}\]" text)]
     (with-molecule (str/trim text)
       (fn [^js molecule]
-        (let [document (assoc (generated-document molecule (:bond-length style)) :style style)]
+        (let [document (assoc (generated-document molecule (:bond-length style) wide-maps?) :style style)]
           (cond-> document
             (and (str/includes? text "@") (empty? (m/stereo-groups document))) (assoc :mol-chiral 1)))))))
 
@@ -401,14 +407,17 @@
     ;; style. Copies of styled sources keep their own artwork through both placements.
     (let [style (some #(when (m/import-style-mode %) (:style %)) documents)
           canvas (cond-> m/blank style (assoc :style style))
-          [combined] (reduce (fn [[canvas x] document]
+          reactions? (some (comp seq :schemes) documents)
+          [combined] (reduce (fn [[canvas cursor] document]
                                (let [positions (map :pos (vals (:nodes document)))
-                                     left (reduce min 0 (map first positions))
-                                     right (reduce max 0 (map first positions))
-                                     top (reduce min 0 (map second positions))
-                                     [canvas _] (m/append-document canvas document [(- x left) (- top)]
-                                                                   nil {:keep-drawing-style? (some? style)})]
-                                 [canvas (+ x (- right left) (* 2 (get-in canvas [:style :bond-length])))]))
+                                     [left top right bottom] (if reactions?
+                                                              (drawing/bounds document)
+                                                              [(reduce min 0 (map first positions)) (reduce min 0 (map second positions))
+                                                               (reduce max 0 (map first positions)) nil])
+                                     [offset span] (if reactions? [[(- left) (- cursor top)] (- bottom top)]
+                                                       [[(- cursor left) (- top)] (- right left)])
+                                     [canvas _] (m/append-document canvas document offset nil {:keep-drawing-style? (some? style)})]
+                                 [canvas (+ cursor span (* 2 (get-in canvas [:style :bond-length])))]))
                              [canvas 0] documents)]
       (cond-> combined style
         (m/with-import-style-mode (if (every? #(= :generated (m/import-style-mode %)) documents) :generated :combined))))))

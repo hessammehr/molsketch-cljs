@@ -48,6 +48,8 @@ The branched layout sheet shows two routes to methyl 4-ethylbenzoate. The routes
 
 The mapped oxidation sheet retains a ¹³C label as an alcohol becomes a ketone. The command plan pairs a terminal methyl manually and suggests the remaining pairs. Focused tests check explicit isotope matching, symmetry with manual anchors, untouched artwork, and native reaction map fields.
 
+The reaction SMILES esterification sheet imports two reactants, a proton as the agent, and two products, with editable plus signs and a linked arrow. Reaction transfer tests cover wide map numbers, one-sided maps, equivalence classes, isotope and stereochemistry, and independent records for multistep schemes.
+
 The cleanup sheet shows the same esterification before and after cleaning one atom in each participant. It checks the positions of both molecules, the retained linked arrows and conditions, and the identity of both stereocentres.
 
 The stereo and generic attachment control uses a reversed internal bond order to check that a condensed NHCH3 and its host agree about the hashed wedge. It also checks that OR keeps a generic R when expanded and round-tripped in CDX and CDXML.

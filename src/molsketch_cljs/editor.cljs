@@ -148,7 +148,7 @@
         [document selection] (templates/place-import (document state) fragment position 0)]
     (-> state (commit document) (dissoc :template :template-point :template-preview :template-modifiers)
         (assoc :selection selection :hover nil :tool :select :last-insert {:pos position :cursor (:cursor state)}
-               :message (import-message "Structure inserted" fragment)))))
+               :message (import-message (if (seq (:schemes fragment)) "Reaction inserted" "Structure inserted") fragment)))))
 
 (defn template-placement [document {:keys [fragment anchor angle edge side import-source]} position [kind id] direction]
   (case kind

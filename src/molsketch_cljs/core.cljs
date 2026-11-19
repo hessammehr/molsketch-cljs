@@ -10,6 +10,7 @@
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reaction-edit :as reaction-edit]
             [molsketch-cljs.reaction-panel :as reaction-panel]
+            [molsketch-cljs.reaction-smiles :as reaction-smiles]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.events :as events]
@@ -30,6 +31,8 @@
 (defn message! [{:keys [app-state]} text] (swap! app-state assoc :message text))
 (defn current [{:keys [app-state]}] (editor/document @app-state))
 (defn exported [{:keys [app-state] :as session}] (m/selected-document (current session) (:selection @app-state)))
+(defn exported-smiles [{:keys [app-state] :as session}]
+  (reaction-smiles/selection-document (current session) (:selection @app-state)))
 
 (defn new-drawing! [{:keys [app-state] :as session}]
   (swap! app-state #(-> % (editor/commit m/blank) (dissoc :cursor :last-insert :template :template-point) (assoc :selection #{} :hover nil :tool :select
@@ -81,7 +84,7 @@
       (.catch #(message! session (str "Could not copy: " (.-message %))))))
 
 (defn copy-smiles! [session]
-  (-> (js/Promise.resolve (exported session))
+  (-> (js/Promise.resolve (exported-smiles session))
       (.then transfer/copy-smiles) (.then #(message! session %))
       (.catch #(message! session (str "Could not copy SMILES: " (.-message %))))))
 
@@ -192,7 +195,7 @@
                         (swap! app-state update :stereo-edit #(-> % (dissoc :pending) (assoc :error (.-message error))))))))))))
 
 (defn save! [session format]
-  (let [document (if (= format :native) (current session) (exported session))]
+  (let [document (case format :native (current session) :smiles (exported-smiles session) (exported session))]
     (-> (js/Promise.resolve document)
         (.then (fn [document]
                  (case format
@@ -207,7 +210,7 @@
                                   (transfer/download text "chemical/x-mdl-molfile" "structure.mol")
                                   (transfer/download text "chemical/x-mdl-sdfile" "structures.sdf"))
                                 warnings)))
-                   :smiles (-> (chemistry/export-smiles document)
+                   :smiles (-> (reaction-smiles/write document)
                                (.then #(transfer/download (str % "\n") "chemical/x-daylight-smiles" "structure.smi")))
                    :native (transfer/download (native/write document) "application/edn" "drawing.molsketch"))))
         (.then (fn [format-warnings] (message! session (or (when-let [warnings (seq (case format
@@ -216,9 +219,9 @@
                                                                          :cdxml (cdxml/export-warnings document)
                                                                          (:mol :sdf) (concat (chemdraw/radical-warnings document)
                                                                                              format-warnings)
-                                                                         :smiles (chemistry/smiles-warnings document) nil))]
+                                                                         :smiles (reaction-smiles/warnings document) nil))]
                                            (str/join " " warnings))
-                                    (when (and (#{:mol :sdf :smiles} format) (some #(not= :bracket (:kind %)) (vals (:objects document))))
+                                    (when (and (#{:mol :sdf} format) (some #(not= :bracket (:kind %)) (vals (:objects document))))
                                       "Chemical structure exported. Captions and arrows remain in the drawing.")
                                     "Drawing exported"))))
         (.catch #(message! session (str "Export failed: " (.-message %)))))))
@@ -1171,7 +1174,7 @@
         [:form.structure-dialog {:role "dialog" :aria-label "Insert a structure"
                                   :on-submit #(do (.preventDefault %) (submit-structure! session value position false))}
          [:label {:for (str id-prefix "-chemical-input")} "Insert a structure"]
-         [:textarea {:id (str id-prefix "-chemical-input") :auto-focus true :value value :placeholder "Paste SMILES, a MOL/SDF record, or molsketch SVG"
+         [:textarea {:id (str id-prefix "-chemical-input") :auto-focus true :value value :placeholder "Paste molecule or reaction SMILES, a MOL/SDF record, or molsketch SVG"
                      :on-change #(swap! app-state assoc-in [:structure-input :value] (.-value (.-target %)))
                      :on-key-down #(when (= "Escape" (.-key %))
                                      (.preventDefault %) (.stopPropagation %)

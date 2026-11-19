@@ -5,6 +5,7 @@
             [molsketch-cljs.agent :as agent]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.reaction-smiles :as reaction-smiles]
             [molsketch-cljs.transfer :as transfer]
             [molsketch-cljs.formats.native :as native]
             [molsketch-cljs.formats.ket :as ket]
@@ -42,7 +43,7 @@
     ".emf" (emf/write document)
     ".cdx" (js/Buffer.from (cdx/write (chemdraw/write (chemdraw/place-on-page document))))
     ".cdxml" (cdxml/write (chemdraw/place-on-page document))
-    (".smi" ".smiles") (-> (chemistry/export-smiles document) (.then #(str % "\n")))
+    (".smi" ".smiles") (-> (reaction-smiles/write document) (.then #(str % "\n")))
     (throw (ex-info (str "Unsupported output extension: " filename) {}))))
 
 (defn export-warnings [document filename]
@@ -50,8 +51,8 @@
     (cond-> (vec (case extension ".cdx" (chemdraw/export-warnings document) ".cdxml" (cdxml/export-warnings document)
                       (".svg" ".emf") (drawing/artwork-warnings document)
                       (".mol" ".sdf") (chemdraw/radical-warnings document)
-                      (".smi" ".smiles") (chemistry/smiles-warnings document) []))
-      (and (#{".mol" ".sdf" ".smi" ".smiles"} extension) (some #(not= :bracket (:kind %)) (vals (:objects document))))
+                      (".smi" ".smiles") (reaction-smiles/warnings document) []))
+      (and (#{".mol" ".sdf"} extension) (some #(not= :bracket (:kind %)) (vals (:objects document))))
       (conj "This chemical format omits captions and arrows; retain the drawing or SVG as well."))))
 
 (defn encode-file [document filename]
