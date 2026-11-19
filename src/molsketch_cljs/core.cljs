@@ -311,12 +311,16 @@
   (swap! app-state (if apply? editor/place-extension editor/cancel))
   (some-> @svg-element .focus))
 
-(defn extension-key [{:keys [app-state] :as session} event key lower command]
+(defn finish-alignment! [{:keys [app-state svg-element]} apply?]
+  (swap! app-state (if apply? editor/place-alignment editor/cancel))
+  (some-> @svg-element .focus))
+
+(defn placement-key [{:keys [app-state] :as session} event key lower command finish!]
   (cond
-    (= key "Escape") (do (finish-extension! session false) true)
+    (= key "Escape") (do (finish! session false) true)
     (and command (= "z" lower)) (do (swap! app-state (if (.-shiftKey event) editor/redo editor/undo)) true)
     command false
-    (= key "Enter") (do (finish-extension! session true) true)
+    (= key "Enter") (do (finish! session true) true)
     (= key " ") (do (swap! app-state assoc :space true) true)
     (= lower "f") (do (fit! session) true)
     :else false))
@@ -373,7 +377,8 @@
           handled?
           (cond
             (:reaction-edit state) (reaction-key session event state key lower command)
-            (:reaction-extension state) (extension-key session event key lower command)
+            (:reaction-extension state) (placement-key session event key lower command finish-extension!)
+            (:alignment state) (placement-key session event key lower command finish-alignment!)
             (and (= key "?") (not command))
             (when-let [help (some-> @(:svg-element session) (.closest ".molsketch-editor")
                                    (.querySelector ".shortcuts-menu > summary"))]
@@ -521,6 +526,13 @@
                                                      :fill "white" :data-transform-handle id}
                       [:title "Drag to resize · Alt from centre · Shift for 10% steps"]]))]))
 
+(defn alignment-overlay [{[left top right bottom] :reference-box {[a b] :ends} :guide} zoom]
+  (let [pad (/ 3 zoom)]
+    [:g {:pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.25 zoom) :fill "none"}
+     [:rect {:x (- left pad) :y (- top pad) :width (+ (- right left) (* 2 pad))
+             :height (+ (- bottom top) (* 2 pad)) :rx pad :data-alignment-target true}]
+     (drawing/line a b {:stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom)) :data-alignment-guide true})]))
+
 (defn bond-end-labels [document id zoom]
   (let [[a b] (map #(get-in document [:nodes % :pos]) (m/ends (get-in document [:bonds id])))
         [dx dy] (v/displacement a b)
@@ -652,6 +664,7 @@
 (def arrangement-options
   [["duplicate" "Duplicate" :duplicate nil] ["group" "Group" :group nil] ["ungroup" "Ungroup" :ungroup nil]
    ["transform" "Transform…" :transform nil]
+   ["align-to" "Align to artwork…" :align-to nil]
    ["flip-x" "Flip horizontally" :reflect :x] ["flip-y" "Flip vertically" :reflect :y]
    ["larger" "Scale up 10%" :scale 1.1] ["smaller" "Scale down" :scale (/ 1 1.1)]
    ["left" "Align left" :align :left] ["center" "Align centres" :align :center] ["right" "Align right" :align :right]
@@ -1127,7 +1140,7 @@
       [menu-action session "Delete selection" #(swap! app-state editor/delete-items (:selection state)) {:disabled (not selected?) :title "Delete"}]
       [:div.toolbox-rule]
       [:label.toolbox-choice [:span "Arrange selection"]
-       [:select {:value "" :disabled (not selected?)
+       [:select {:aria-label "Arrange selection" :value "" :disabled (not selected?)
                  :on-change (fn [event]
                               (let [input (.-target event)
                                     value (.-value input)
@@ -1333,6 +1346,14 @@
     [tools-menu session state document]
     [shortcuts-menu]]])
 
+(defn alignment-controls [{:keys [app-state] :as session} {:keys [mode]}]
+  [:div.tool-controls {:role "group" :aria-label "Align to artwork"}
+   [menu-choice "Align by" (name mode)
+    [["center" "Horizontal centres"] ["left" "Left edges"] ["right" "Right edges"]
+     ["middle" "Vertical centres"] ["top" "Top edges"] ["bottom" "Bottom edges"]]
+    #(swap! app-state editor/set-alignment-mode (keyword %))]
+   [:button {:type "button" :title "Esc" :on-click #(finish-alignment! session false)} "Cancel"]])
+
 (defn active-tool-controls [{:keys [app-state svg-element] :as session} state]
   (case (:tool state)
     :template
@@ -1457,7 +1478,7 @@
 (defn canvas-double-click! [{:keys [app-state] :as session} event]
   (let [state @app-state]
     (when (and (#{:select :lasso} (:tool state))
-               (not-any? state [:reaction-edit :reaction-extension]))
+               (not-any? state [:reaction-edit :reaction-extension :alignment]))
       (when-let [[kind id :as item] (editor/target state (point session event))]
         (let [object-kind (when (= kind :objects) (get-in (editor/document state) [:objects id :kind]))
               extend? (.-shiftKey event)
@@ -1472,6 +1493,8 @@
 (defn editor-view [{:keys [app-state svg-element attach-canvas id-prefix] :as session} label]
   (let [state (assoc @app-state :ring-preview (editor/ring-preview @app-state))
         document (editor/document state)
+        alignment (:alignment state)
+        aligned (:preview alignment)
         inspector? (or (:style-edit state) (:repeat-edit state) (:transform-edit state))
         {:keys [x y zoom]} (:view state)]
     [:div.molsketch-editor {:on-key-down #(key-down! session %)
@@ -1495,12 +1518,12 @@
         [:div.reaction-actions
          [:button {:type "button" :on-click #(finish-extension! session false)} "Cancel"]
          [:button {:type "button" :on-click #(finish-extension! session true) :title "Enter"} "Place step"]]]
-       :else [toolbox session state document inspector?])
+       :else [toolbox session state document (or inspector? alignment)])
      [:div.canvas-wrap
       [:svg.canvas {:ref attach-canvas :role "application" :aria-label (or label "Chemical structure editor")
                     :class (cond (= :transform (get-in state [:gesture :mode])) "transforming"
                                  (= :arrow-handle (get-in state [:gesture :mode])) "reshaping-arrow"
-                                 (or (:reaction-edit state) (:reaction-extension state)) "reaction-pick"
+                                 (or (:reaction-edit state) (:reaction-extension state) alignment) "reaction-pick"
                                  (= :lasso (:tool state)) "lasso"
                                  (= :ring-fill (:tool state)) "ring-fill"
                                  (= :plus (:tool state)) "plus-placement"
@@ -1526,13 +1549,15 @@
                        nil)]
          [:g {:data-canvas-layer true
               :transform (str "scale(" zoom ") translate(" (- x) " " (- y) ")")}
-          [drawing/structure (or (:document preview) document) (get-in state [:gesture :base])]
+          [drawing/structure (or (:document aligned) (:document preview) document)
+           (or (:base alignment) (get-in state [:gesture :base]))]
           (when (and (= :template (:tool state)) (:template-point state) (nil? (:gesture state)) (nil? preview))
             (let [{:keys [fragment angle import-source]} (:template state)
                   positioned (if import-source templates/positioned-import templates/positioned)]
               [:g {:opacity 0.45 :pointer-events "none"}
                (drawing/structure (positioned fragment (:template-point state) angle))]))
           (cond
+            alignment (when aligned [alignment-overlay aligned zoom])
             (:reaction-edit state) [reaction-panel/overlay document (:reaction-edit state) zoom]
             (:reaction-extension state)
             [:g {:opacity 0.55 :pointer-events "none" :data-reaction-placement true}
@@ -1573,9 +1598,12 @@
      (when-not (:reaction-edit state)
        [:footer
         (when-not (or inspector? (:reaction-extension state))
-          [active-tool-controls session state])
+          (if alignment [alignment-controls session alignment] [active-tool-controls session state]))
         [:span {:role "status"}
-         (or (editor/join-status state) (editor/transform-status state)
+         (or (:error alignment)
+             (when alignment (if aligned "Click or press Enter to align · Esc cancels"
+                                 "Point at stationary artwork to preview alignment"))
+             (editor/join-status state) (editor/transform-status state)
              (get-in state [:gesture :drag-hint])
              (when (get-in state [:gesture :connect-to]) "Release to connect to this atom")
              (when (= :template (:tool state)) (get-in state [:template-preview :error]))

@@ -67,14 +67,15 @@
         items (m/all-items document)]
     (-> state (update :history h/commit document)
         (dissoc :gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
-                :transform-edit :reaction-edit :reaction-extension :bridge)
+                :transform-edit :alignment :reaction-edit :reaction-extension :bridge)
         (update :selection #(m/expand-selection document (set/intersection % items)))
         (update :hover #(when (items %) %)))))
 
 (defn cancel [state]
   (cond-> (dissoc state :gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
-                  :transform-edit :template-preview :reaction-extension :bridge)
+                  :transform-edit :alignment :template-preview :reaction-extension :bridge)
     (:nudge state) (assoc :message "Move cancelled")
+    (:alignment state) (assoc :message "Alignment cancelled")
     (:reaction-extension state) (assoc :message "Step placement cancelled")
     (#{:bond :chain :ring :template :box :lasso} (get-in state [:gesture :mode]))
     (assoc :selection (get-in state [:gesture :before-selection]))))
@@ -82,11 +83,11 @@
 (defn nudge-ready? [state]
   (and (seq (:selection state)) (#{:select :lasso} (:tool state))
        (not-any? state [:gesture :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :reaction-edit :reaction-extension :template-panel
-                        :condense-edit :text-edit :repeat-edit :transform-edit :structure-input])))
+                        :condense-edit :text-edit :repeat-edit :transform-edit :alignment :structure-input])))
 
 (defn editing? [state]
   (some state [:gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit
-               :text-edit :repeat-edit :transform-edit :reaction-extension :reaction-edit
+               :text-edit :repeat-edit :transform-edit :alignment :reaction-extension :reaction-edit
                :template-panel :template-preview :bridge :condense-edit :structure-input]))
 
 (defn preview-repeat [state settings]
@@ -377,6 +378,40 @@
   (let [doc (document state) view (:view state)]
     (or (when (= :curve (:tool state)) (curve-target doc point (:zoom view)))
         (hit doc point (pointer-radius view)))))
+
+(defn- begin-alignment [state]
+  (let [state (cancel state)
+        base (document state)
+        selection (:selection state)
+        atoms (m/selection-nodes base selection)]
+    (if (every? #(set/subset? (m/neighbours base %) atoms) atoms)
+      (assoc state :alignment {:base base :selection selection :mode :center}
+             :tool :select :hover nil :message nil)
+      (assoc state :message "Select complete molecules to align them"))))
+
+(defn- preview-alignment [state point]
+  (let [{:keys [base selection mode target] :as draft} (:alignment state)
+        pointed (when point (hit base point (pointer-radius (:view state))))]
+    (if (= pointed target) state
+      (let [draft (assoc (dissoc draft :preview :error) :target pointed)]
+        (assoc state :alignment
+               (if pointed
+                 (try
+                   (assoc draft :preview (arrange/alignment base selection mode #{pointed}))
+                   (catch :default error (assoc draft :error (.-message error))))
+                 draft))))))
+
+(defn set-alignment-mode [state mode]
+  (-> state (update :alignment #(assoc (dissoc % :target :preview :error) :mode mode))
+      (preview-alignment (pointer-position state))))
+
+(defn place-alignment [state]
+  (let [{:keys [base preview]} (:alignment state)]
+    (cond
+      (not= base (get-in state [:history :present]))
+      (assoc (cancel state) :message "The drawing changed. Start alignment again.")
+      preview (assoc (commit state (:document preview)) :message "Selection aligned")
+      :else state)))
 
 (defn ring-target [state point]
   (let [doc (document state)
@@ -677,6 +712,9 @@
 (defn pointer-down [state point modifiers]
   (cond
     (:pan modifiers) (begin-gesture state point modifiers)
+    (:alignment state)
+    (let [state (preview-alignment (track-pointer state point modifiers) point)]
+      (if (get-in state [:alignment :target]) (place-alignment state) (cancel state)))
     (:reaction-extension state) (place-extension (preview-extension state point modifiers))
     (:reaction-edit state) (update state :reaction-edit reaction-edit/change reaction-edit/pick (target state point))
     (= :plus (:tool state)) (place-plus state point)
@@ -1056,9 +1094,10 @@
                (assoc state :view (-> view (update :x - (first delta)) (update :y - (second delta)))))
         state))
     (let [state (track-pointer state point modifiers)]
-      (if (:reaction-extension state)
-        (preview-extension state point modifiers)
-        (case (:tool state)
+      (cond
+        (:alignment state) (preview-alignment state point)
+        (:reaction-extension state) (preview-extension state point modifiers)
+        :else (case (:tool state)
           :template (hover-template state point modifiers)
           :bridge (preview-bridge state point modifiers)
           :ring-fill (assoc state :cursor point :hover nil)
@@ -1069,6 +1108,7 @@
 (defn pointer-leave [state]
   (if (:gesture state) state
     (cond-> (dissoc state :hover :pointer-offset :pointer-modifiers)
+      (:alignment state) (update :alignment dissoc :target :preview :error)
       (and (= :bridge (:tool state)) (not (get-in state [:bridge :end])))
       (update :bridge dissoc :point :result)
       (not (import-placement? state)) (dissoc :template-point :template-preview))))
@@ -1114,7 +1154,7 @@
         doc (document state)
         moved? (> (v/distance start point) (/ 3 (get-in state [:view :zoom])))]
     (case mode
-      :pan (repoint (if (:reaction-extension state) (dissoc state :gesture) (cancel state)))
+      :pan (repoint (if (or (:reaction-extension state) (:alignment state)) (dissoc state :gesture) (cancel state)))
       :move (let [{:keys [target error selection]} (get-in state [:gesture :join-preview])]
               (cond
                 (and moved? error) (assoc (cancel state) :message error)
@@ -1190,6 +1230,7 @@
   (cond
     (empty? (:selection state)) (assoc state :message "Select fragments or drawing objects first")
     (= :transform operation) (begin-transform-edit state)
+    (= :align-to operation) (begin-alignment state)
     :else
     (try
       (let [doc (document state) selection (:selection state)
@@ -1226,7 +1267,7 @@
       (assoc state :message "Point at an atom or bond to select its molecule"))))
 
 (defn release-space [state]
-  (let [select? (and (:space state) (not-any? state [:space-panned? :gesture :reaction-edit :reaction-extension]))
+  (let [select? (and (:space state) (not-any? state [:space-panned? :gesture :alignment :reaction-edit :reaction-extension]))
         state (dissoc state :space :space-panned?)]
     (if select?
       (let [pointed (when-let [point (pointer-position state)] (target state point))

@@ -742,6 +742,94 @@ test("lasso a mechanism arrow closely, add a molecule with Shift and move them t
   assert.equal(await shaft.getAttribute("d"), movedPath);
 });
 
+test("align a caption to stationary artwork with a canvas preview", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  await tool("Benzene");
+  await click(460, 260);
+  await countBonds(6);
+  await tool("Text");
+  await click(630, 365);
+  const editor = page.getByRole("dialog", { name: "Place caption" });
+  await editor.getByRole("textbox", { name: "Caption" }).fill("Phenyl precursor");
+  await editor.getByLabel("Caption alignment").selectOption("middle");
+  await editor.getByRole("button", { name: "Place", exact: true }).click();
+  await tool("Select");
+
+  const caption = canvas.locator("text").filter({ hasText: "Phenyl precursor" });
+  const captionX = async () => Number(await caption.getAttribute("x"));
+  const originalX = await captionX();
+  const originalBonds = await lineGeometry(canvas);
+  const guide = canvas.locator("[data-alignment-guide]");
+  const controls = page.getByRole("group", { name: "Align to artwork" });
+  const ringPoint = await lineEnd(canvas, 0, 1);
+  const begin = async () => {
+    await caption.click();
+    await tools.getByText("Edit", { exact: true }).click();
+    await tools.getByLabel("Arrange selection", { exact: true }).selectOption("align-to");
+    await controls.waitFor();
+  };
+
+  await begin();
+  await controls.getByLabel("Align by").selectOption("left");
+  await page.mouse.move(...ringPoint);
+  await guide.waitFor({ state: "attached" });
+  const leftGuide = Number(await guide.getAttribute("x1"));
+  assert.ok(await captionX() < originalX);
+  assert.deepEqual(await lineGeometry(canvas), originalBonds);
+  await canvas.press("Escape");
+  await controls.waitFor({ state: "detached" });
+  await guide.waitFor({ state: "detached" });
+  near(await captionX(), originalX);
+
+  await begin();
+  await click(975, 400);
+  await controls.waitFor({ state: "detached" });
+  near(await captionX(), originalX);
+
+  await begin();
+  await page.mouse.move(...ringPoint);
+  await guide.waitFor({ state: "attached" });
+  const centreGuide = Number(await guide.getAttribute("x1"));
+  assert.ok(centreGuide > leftGuide);
+  const alignedX = await captionX();
+  await screenshot(page, "align-caption-preview.png");
+  await page.mouse.click(...ringPoint);
+  await controls.waitFor({ state: "detached" });
+  await guide.waitFor({ state: "detached" });
+  near(await captionX(), alignedX);
+  assert.deepEqual(await lineGeometry(canvas), originalBonds);
+
+  await canvas.press("Control+z");
+  await page.waitForFunction(x => Number(document.querySelector("svg.canvas text").getAttribute("x")) === x, originalX);
+  assert.deepEqual(await lineGeometry(canvas), originalBonds);
+  await canvas.press("Control+Shift+z");
+  await page.waitForFunction(x => Number(document.querySelector("svg.canvas text").getAttribute("x")) === x, alignedX);
+
+  await click(975, 400);
+  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("Export format").selectOption("cdxml");
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    tools.getByRole("button", { name: "Save CDXML", exact: true }).click(),
+  ]);
+  const source = await readFile(await download.path());
+  const xml = new DOMParser().parseFromString(source.toString("utf8"), "application/xml");
+  const xs = Array.from(xml.getElementsByTagName("n"), atom => Number(atom.getAttribute("p").split(" ")[0]));
+  const [l, , r] = xml.getElementsByTagName("t").item(0).getAttribute("BoundingBox").split(" ").map(Number);
+  near((l + r) / 2, (Math.min(...xs) + Math.max(...xs)) / 2, 0.001);
+  const name = "aligned-caption.cdxml";
+  const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+  if (folder) await download.saveAs(resolve(folder, name));
+  await tools.getByText("File", { exact: true }).click();
+  await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+  await countBonds(0);
+  await tools.getByText("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer: source });
+  await countBonds(6);
+  await caption.waitFor();
+  near(await captionX(), alignedX, 0.001);
+});
+
 test("draw linear and branched repeat units and reopen both ChemDraw formats", async t => {
   const { page, canvas, tools, tool, drag, countBonds } = await drawing(t);
   await tool("Chain");

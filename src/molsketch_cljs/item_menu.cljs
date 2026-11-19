@@ -31,7 +31,7 @@
 
 (defn open! [state canvas target client-point]
   (when (and canvas (not (#{:bridge :template} (:tool @state)))
-             (not-any? @state [:gesture :reaction-edit :reaction-extension :atom-edit :bond-edit :arrow-edit
+             (not-any? @state [:gesture :alignment :reaction-edit :reaction-extension :atom-edit :bond-edit :arrow-edit
                                :style-edit :text-edit :stereo-edit :repeat-edit :transform-edit :condense-edit
                                :template-panel :structure-input :import-request]))
     (when-let [[x y] (target-position (editor/document @state) target)]

@@ -60,6 +60,12 @@
 (defn translated-box [box [dx dy]]
   (mapv + box [dx dy dx dy]))
 
+(defn- alignment-guide [axis target moving stationary]
+  (let [across (- 1 axis)
+        start (min (nth moving across) (nth stationary across))
+        end (max (nth moving (+ across 2)) (nth stationary (+ across 2)))]
+    {:axis axis :ends (if (zero? axis) [[target start] [target end]] [[start target] [end target]])}))
+
 (defn alignment-snap [{:keys [box fixed]} delta axes tolerance]
   (when (seq fixed)
     (let [proposed (translated-box box delta)
@@ -67,12 +73,7 @@
           delta (reduce (fn [delta {:keys [axis shift]}] (update delta axis + shift)) delta matches)
           moved (translated-box box delta)]
       {:delta delta
-       :guides (mapv (fn [{:keys [axis target box]}]
-                       (let [across (- 1 axis)
-                             start (min (nth moved across) (nth box across))
-                             end (max (nth moved (+ across 2)) (nth box (+ across 2)))]
-                         {:axis axis :ends (if (zero? axis) [[target start] [target end]]
-                                              [[start target] [end target]])}))
+       :guides (mapv (fn [{:keys [axis target box]}] (alignment-guide axis target moved box))
                      matches)})))
 
 (defn duplicate [document selection offset]
@@ -178,7 +179,7 @@
             #(into {} (for [[id bond] %]
                         [id (if (set/subset? (set (:nodes bond)) ids) (m/reverse-wedge bond) bond)])))))
 
-(defn align [document selection mode & [reference]]
+(defn alignment [document selection mode reference]
   (let [parts (vec (units document selection))
         anchor (when (seq reference)
                  (let [items (geometric-items document reference)]
@@ -191,11 +192,20 @@
         axis (if (#{:left :center :right} mode) 0 1)
         frame (if anchor (bounds document anchor)
                   (mapv (fn [i] (apply (if (< i 2) min max) (map #(nth % i) boxes))) (range 4)))
-        target (anchor-coordinate frame mode)]
-    (reduce (fn [doc [part box]]
-              (let [delta (- target (anchor-coordinate box mode))
-                    offset (if (zero? axis) [delta 0] [0 delta])]
-                (m/transform-selection doc part #(v/translate % offset)))) document (map vector parts boxes))))
+        target (anchor-coordinate frame mode)
+        result (reduce (fn [doc [part box]]
+                         (let [delta (- target (anchor-coordinate box mode))
+                               offset (if (zero? axis) [delta 0] [0 delta])]
+                           (if (zero? delta) doc
+                             (m/transform-selection doc part #(v/translate % offset)))))
+                       document (map vector parts boxes))]
+    (when (some #(not= (get-in document %) (get-in result %)) anchor)
+      (throw (ex-info "Choose artwork that stays fixed while the selection moves" {})))
+    (cond-> {:document result}
+      anchor (assoc :reference-box frame :guide (alignment-guide axis target (bounds result selection) frame)))))
+
+(defn align [document selection mode & [reference]]
+  (:document (alignment document selection mode reference)))
 
 (defn distribute [document selection axis]
   (let [index (if (= axis :x) 0 1)

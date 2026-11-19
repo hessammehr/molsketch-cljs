@@ -304,6 +304,13 @@
     (is (= 54 (get-in aligned [:objects 9 :pos 1])))
     (is (thrown-with-msg? js/Error #"stationary" (arrange/align document selection :center selection)))))
 
+(deftest alignment-requires-the-chosen-reference-to-stay-fixed
+  (let [document (assoc-in ethanol [:objects 9]
+                           {:kind :arrow :from [40 10] :to [90 15]
+                            :anchors {:from {:item [:nodes 3]}}})]
+    (is (thrown-with-msg? js/Error #"stays fixed"
+          (arrange/align document (m/all-items ethanol) :left #{[:objects 9]})))))
+
 (deftest distribution-spaces-visible-ink-with-fixed-outer-items
   (let [document (assoc m/blank :objects {1 {:kind :text :text "I" :pos [0 20]}
                                          2 {:kind :text :text "Middle" :pos [40 30]}
