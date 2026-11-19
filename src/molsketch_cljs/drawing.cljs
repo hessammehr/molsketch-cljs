@@ -506,6 +506,9 @@
                                (assoc :stroke-dasharray (str width " " (* width 2))))) {:key i}))) offsets))))]
       {::axis axis})))
 
+(defn bond-primitives [[_ _ children]]
+  (if (keyword? (first children)) [children] children))
+
 (defn plus-corners [{:keys [pos span]}]
   (let [half (v/scale span 0.5)] [(v/displacement half pos) (v/translate pos half)]))
 
@@ -517,6 +520,25 @@
       (when (= id (last (sort-by position (:bracket-peers bracket))))
         [{:text label :size (* 0.75 (:font-size style)) :face (if (re-matches #"[A-Za-z]" label) 2 0)}]))))
 
+(defn bracket-label [document id bracket style]
+  (when-let [runs (bracket-runs document id bracket style)]
+    (when-let [box (typography/bounds style bracket runs [0 0])]
+      (let [[x y :as preferred] (brackets/label-position bracket)
+            [lower-x] (last (sort-by (juxt second first) [(:from bracket) (:to bracket)]))
+            bonds (keep (fn [[kind id]] (when (= kind :bonds) id)) (:bracket-members bracket))
+            atoms (into #{} (mapcat #(get-in document [:bonds % :nodes])) bonds)
+            labels (keep (fn [id] (let [{:keys [runs box]} (label-layout document id)] (when (seq runs) box))) atoms)
+            polygons (for [id bonds primitive (bond-primitives (bond document id))
+                           [paint points] (crossings/ink primitive false)
+                           :when (and paint (not= "none" paint) (seq points))]
+                       {:points points :extent (stereo-labels/ink-box points)})
+            margin (:line-width style)
+            clear? #(stereo-labels/clear? (typography/translate-box box %) margin labels polygons)
+            left [(- lower-x margin (get-in box [1 0])) y]
+            bottom (reduce max y (map #(get-in % [1 1]) (concat labels (map :extent polygons))))
+            pos (or (first (filter clear? [preferred left])) [x (+ bottom margin (- (get-in box [0 1])))])]
+        {:runs runs :pos pos :box (typography/translate-box box pos)}))))
+
 (defn bracket-artwork [document id bracket style]
   (let [{:keys [polyline curves]} (brackets/geometry bracket)
         pen {:stroke (:color style) :stroke-width (:line-width style) :fill "none"
@@ -524,8 +546,8 @@
     [:g {:data-repeat-bracket (name (:bracket-type bracket))}
      (if polyline [:polyline (assoc pen :points (points polyline))]
          [:path (assoc pen :d (curves/data curves))])
-     (when-let [runs (bracket-runs document id bracket style)]
-       (rich-text document bracket runs (brackets/label-position bracket)))]))
+     (when-let [{:keys [runs pos]} (bracket-label document id bracket style)]
+       (rich-text document bracket runs pos))]))
 
 (defn plus-artwork [{[x y] :pos :as object} style]
   (let [[[left top] [right bottom]] (plus-corners object)
@@ -597,9 +619,6 @@
       (if fused?
         (into [:g marker] circles)
         [:circle (merge (second (first circles)) marker)]))))
-
-(defn bond-primitives [[_ _ children]]
-  (if (keyword? (first children)) [children] children))
 
 (defn bond-depth [id bond]
   [(or (:z-order bond) id) id])
@@ -702,8 +721,7 @@
                                   :plus (plus-corners object)
                                   :arrow (arrows/bounds-points object s)
                                   :bracket (concat (brackets/outline (brackets/geometry object))
-                                                   (when-let [runs (bracket-runs document id object s)]
-                                                     (typography/bounds s object runs (brackets/label-position object))))
+                                                   (:box (bracket-label document id object s)))
                                   []))) object-ids))]
      (if (seq ps)
        (let [xs (map first ps) ys (map second ps)] [(apply min xs) (apply min ys) (apply max xs) (apply max ys)])

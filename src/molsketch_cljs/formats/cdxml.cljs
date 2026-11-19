@@ -69,13 +69,18 @@
               (let [attrs (:attrs node) id (schema/integer (get attrs "id" "0") 4 false)
                     _ (when (and (#{"n" "b"} (:name node)) (zero? id))
                         (throw (ex-info "CDXML atoms and bonds need positive identifiers" {:element (:name node)})))
-                    _ (when (pos? id)
+                    ;; ChemDraw can reuse atom IDs for tags local to a graphic.
+                    _ (when (and (pos? id) (not= "objecttag" (:name node)))
                         (when (@ids id) (throw (ex-info "CDXML object identifiers must be unique" {:id id})))
                         (swap! ids conj id))
                     properties (reduce-kv
                                 (fn [props name value]
                                   (if-let [entry (get schema/by-name name)]
-                                    (try (if-let [encoded (schema/encode entry value)] (assoc props (first entry) encoded) props)
+                                    (try (if-let [encoded (if (and (= "objecttag" (:name node)) (= "Name" name)
+                                                                  (chemdraw/native-repeat-tag-names value))
+                                                           (text/utf8 value)
+                                                           (schema/encode entry value))]
+                                           (assoc props (first entry) encoded) props)
                                          (catch :default error
                                            (if (= :unsupported-cdxml-value (:kind (ex-data error)))
                                              (do (swap! warnings conj (merge (ex-data error)
@@ -167,8 +172,12 @@
         attrs (reduce (fn [attrs tag]
                         (if-let [[_ name :as entry] (get schema/by-tag tag)]
                           (if-let [data (get properties tag)]
-                            (assoc attrs name (if (= 0xa2a tag) (chemdraw/repeat-label object (chemdraw/font-table tree))
-                                                  (schema/decode entry data charset)))
+                            (assoc attrs name (cond
+                                                (= 0xa2a tag) (chemdraw/repeat-label object (chemdraw/font-table tree))
+                                                (and (= 0x8 tag) (= 0x8011 (:tag object))
+                                                     (or (= data chemdraw/bracket-tag-name) (= data chemdraw/repeat-pattern-tag-name)))
+                                                (text/decode data charset)
+                                                :else (schema/decode entry data charset)))
                             (dissoc attrs name)) attrs))
                       (or (:attrs source) (when (pos? (:id object)) {"id" (str (:id object))})) changed)
         attrs (cond-> attrs (pos? (:id object)) (assoc "id" (str (:id object))))

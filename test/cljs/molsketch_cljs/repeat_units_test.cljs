@@ -11,7 +11,8 @@
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.repeat-units :as repeat-units]
-            [molsketch-cljs.util :as v]))
+            [molsketch-cljs.util :as v]
+            ["fs" :as fs]))
 
 (def chain
   (assoc m/blank :nodes {1 {:pos [48 72]} 2 {:pos [60.47 64.8]} 3 {:pos [72.94 72]} 4 {:pos [85.41 64.8]}}
@@ -183,3 +184,22 @@
         mixed (assoc-in square [:objects 9] (get-in round [:objects 9]))
         revised (repeat-units/save mixed unit {:label "m"})]
     (is (= (update mixed :objects update-vals #(assoc % :repeat-label "m")) revised))))
+
+(deftest editing-a-native-resaved-repeat-updates-the-visible-label-and-pattern
+  (let [input (fs/readFileSync "test/fixtures/native/repeat-units-roundtrip.cdxml" "utf8")
+        document (cdxml/read input)
+        edited (repeat-units/save document #{[:objects 22]} {:label "k" :connectivity :head-to-tail})
+        xml (cdxml/write edited)
+        crossings #(update-vals (:objects %) m/bracket-crossings)
+        binary (-> edited chemdraw/write cdx/write cdx/read chemdraw/read)]
+    (is (= input (cdxml/write document)))
+    (is (= [1 1 1 2] (crossing-counts document)))
+    (is (= :head-to-head (get-in document [:objects 22 :repeat-connectivity])))
+    (is (str/includes? input "Name=\"polymerrepeat\""))
+    (is (not (str/includes? xml "polymerrepeat")))
+    (is (= 2 (count (re-seq #"Name=\"bracketusage\"" xml))))
+    (is (str/includes? xml ">k</s>"))
+    (doseq [reopened [(cdxml/read xml) binary]]
+      (is (= "k" (get-in reopened [:objects 22 :repeat-label])))
+      (is (= :head-to-tail (get-in reopened [:objects 22 :repeat-connectivity])))
+      (is (= (crossings document) (crossings reopened))))))

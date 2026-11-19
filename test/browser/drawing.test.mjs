@@ -567,6 +567,97 @@ test("lasso a mechanism arrow closely, add a molecule with Shift and move them t
   assert.equal(await shaft.getAttribute("d"), movedPath);
 });
 
+test("draw linear and branched repeat units and reopen both ChemDraw formats", async t => {
+  const { page, canvas, tools, tool, drag, countBonds } = await drawing(t);
+  await tool("Chain");
+  await drag([145, 255], [255, 255]);
+  await countBonds(4);
+  await drag([430, 255], [510, 255]);
+  await countBonds(7);
+  await tool("Bond");
+  await page.mouse.click(...await lineEnd(canvas, 4, 2));
+  await countBonds(8);
+
+  const inspector = page.getByRole("dialog", { name: "Repeat unit" });
+  const brackets = canvas.locator("[data-repeat-bracket]");
+  async function pickInterior(first, second) {
+    await tool("Select");
+    await page.mouse.click(...await lineEnd(canvas, first, 2));
+    await page.keyboard.down("Shift");
+    await page.mouse.click(...await lineEnd(canvas, second, 2));
+    await page.keyboard.up("Shift");
+  }
+  await pickInterior(0, 1);
+  await tools.getByText("Edit", { exact: true }).click();
+  await tools.getByRole("button", { name: "Repeat unit…", exact: true }).click();
+  await brackets.nth(1).waitFor();
+  await inspector.getByRole("button", { name: "Apply", exact: true }).click();
+
+  await pickInterior(4, 5);
+  await canvas.press("Shift+p");
+  await inspector.getByLabel("Repeat label").fill("m");
+  await inspector.getByLabel("Bracket shape").selectOption("round");
+  await inspector.getByLabel("Connectivity").selectOption("head-to-head");
+  await brackets.nth(3).waitFor();
+  await screenshot(page, "standalone-repeat-preview.png");
+  await inspector.getByRole("button", { name: "Apply", exact: true }).click();
+  await inspector.waitFor({ state: "detached" });
+  await canvas.press("Control+z");
+  await brackets.nth(2).waitFor({ state: "detached" });
+  await canvas.press("Control+Shift+z");
+  await brackets.nth(3).waitFor();
+  assert.deepEqual(await brackets.evaluateAll(shapes => shapes.map(el => el.getAttribute("data-repeat-bracket"))),
+    ["square", "square", "round", "round"]);
+  const labelRight = await canvas.getByText("m", { exact: true }).evaluate(el => {
+    const { x, width } = el.closest("text").getBBox();
+    return x + width;
+  });
+  const [, , , , , , , branch] = await lineGeometry(canvas);
+  assert.ok(labelRight < Math.min(branch[0], branch[2]) - 0.25);
+  await screenshot(page, "standalone-repeat-units.png");
+
+  const files = new Map();
+  for (const format of ["cdxml", "cdx"]) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, `standalone-repeat-units.${format}`));
+    files.set(format, await readFile(await download.path()));
+  }
+  const xml = new DOMParser().parseFromString(files.get("cdxml").toString(), "application/xml");
+  const groups = Array.from(xml.getElementsByTagName("bracketedgroup"));
+  assert.deepEqual(groups.map(group => group.getAttribute("SRULabel")), ["n", "m"]);
+  assert.deepEqual(groups.map(group => group.getAttribute("PolymerRepeatPattern")), ["HeadToTail", "HeadToHead"]);
+  assert.deepEqual(groups.map(group => Array.from(group.getElementsByTagName("bracketattachment"),
+    attachment => attachment.getElementsByTagName("crossingbond").length).sort()), [[1, 1], [1, 2]]);
+  const marks = Array.from(xml.getElementsByTagName("graphic"));
+  assert.deepEqual(marks.map(mark => mark.getAttribute("BracketUsage") || null), [null, "SRU", null, "SRU"]);
+  assert.deepEqual(Array.from(xml.getElementsByTagName("objecttag"), tag => [tag.getAttribute("Name"), tag.textContent]),
+    [["bracketusage", "n"], ["bracketusage", "m"]]);
+
+  files.set("native.cdxml", await readFile(new URL("../fixtures/native/repeat-units-roundtrip.cdxml", import.meta.url)));
+  for (const [format, buffer] of files) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles({ name: `repeat-units.${format}`, mimeType: "application/octet-stream", buffer });
+    await countBonds(8);
+    await brackets.nth(3).waitFor();
+    await canvas.getByText("n", { exact: true }).waitFor();
+    await canvas.getByText("m", { exact: true }).waitFor();
+    await pickInterior(4, 5);
+    await canvas.press("Shift+p");
+    await inspector.getByText("Edit repeat unit", { exact: true }).waitFor();
+    assert.equal(await inspector.getByLabel("Connectivity").inputValue(), "head-to-head");
+    await inspector.getByRole("button", { name: "Cancel", exact: true }).click();
+  }
+});
+
 test("build, adjust, export and reopen a bridged alcohol with the pointer", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   assert.ok((await tools.boundingBox()).height <= 46);

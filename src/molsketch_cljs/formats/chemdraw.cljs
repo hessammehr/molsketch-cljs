@@ -301,7 +301,7 @@
   (let [objects (source/objects tree)
         groups (seq (filter #(= 0x8017 (:tag %)) objects))]
     (when groups
-      (let [by-id (into {} (map (juxt :id identity)) objects)]
+      (let [by-id (into {} (comp (remove #(= 0x8011 (:tag %))) (map (juxt :id identity))) objects)]
         (for [group groups
               :let [items (into #{} (keep (fn [object]
                                             (let [kind (source/visible-kind object)]
@@ -366,9 +366,12 @@
                            [tag kind] [[0xa2c :bonds] [0xa2d :nodes]]
                            :let [id (number-prop object tag 0)] :when (pos? id)] [kind id])
            members (into items crossings)
+           ;; Native saves can list only the inner atoms in BracketedObjectIDs.
+           complete (into members (m/molecular-items document (m/selection-nodes document items)))
            source-marks (map #(get-in tree (get-in document [:objects % :cdx-path])) marks)
            connectivity (repeat-connectivity group source-marks)
-           attachments (when connectivity (repeat-attachments group document members marks))
+           attachments (when connectivity (repeat-attachments group document complete marks))
+           members (if attachments complete members)
            points (keep #(get-in document [:nodes % :pos]) (m/selection-nodes document items))
            center (when (seq points) (v/scale (reduce v/translate points) (/ 1 (count points))))
            warning {:kind :unsupported-chemistry :feature :bracketed-group :object (:id group) :items items
@@ -602,8 +605,8 @@
               (update children index patch)
               (conj (vec children) (patch nil))))))
 
-(defn patch-stereo-tag [tag properties]
-  (patch-child (or tag {:tag 0x8011 :id 0 :properties {0x8 stereo-tag-name 0xd00 [0 0]}})
+(defn patch-tag-text [tag name properties]
+  (patch-child (assoc-in (or tag {:tag 0x8011 :id 0 :properties {0xd00 [0 0]}}) [:properties 0x8] name)
                #(= 0x8006 (:tag %))
                #(update (or % {:tag 0x8006 :id 0 :children []}) :properties merge properties)))
 
@@ -622,7 +625,7 @@
                                       0x204 (vec (mapcat cdx/point box))
                                       0x700 (styled-string document resources {:style style} runs)
                                       0x707 [0 0]}]
-                      (patch-child object stereo-tag? #(patch-stereo-tag % properties)))))
+                      (patch-child object stereo-tag? #(patch-tag-text % stereo-tag-name properties)))))
                 (update object :children #(mapv visit %))))]
       (visit tree))))
 
@@ -831,6 +834,28 @@
     (-> caption (assoc :pos (v/displacement ink-centre pos))
         (assoc-in [:style :font-size] (* ratio (:font-size style))))))
 
+(def native-repeat-tag-names #{"bracketusage" "polymerrepeat"})
+(def bracket-tag-name (text/utf8 "bracketusage"))
+(def repeat-pattern-tag-name (text/utf8 "polymerrepeat"))
+
+(defn named-tag? [name object]
+  (let [stored (prop object 0x8)]
+    (and (= 0x8011 (:tag object)) (or (= name stored) (= (into [0 0] name) stored)))))
+
+(defn write-bracket-label [document resources graphic mark]
+  (let [bracket-tag? (partial named-tag? bracket-tag-name)
+        ;; ChemDraw can regenerate its connectivity annotation from the pattern.
+        graphic (update graphic :children #(filterv (complement (partial named-tag? repeat-pattern-tag-name)) %))]
+    (if-let [{:keys [pos box runs]} (drawing/bracket-label document (:id graphic) mark (drawing/style document mark))]
+      (let [properties {0x200 (cdx/point pos) 0x204 (vec (mapcat cdx/point box))
+                        0x700 (styled-string document resources mark runs) 0x707 [0 0]}]
+        (-> graphic (update :properties assoc 0xa24 [3] 0xa25 [(get repeat-pattern-codes (:repeat-connectivity mark) 0)])
+            (patch-child bracket-tag? #(patch-tag-text % bracket-tag-name properties))))
+      ;; ChemDraw reconstructs the unit from the graphics. Unlabelled marks
+      ;; still participate, and omitting their usage avoids a default "n".
+      (-> graphic (update :properties dissoc 0xa24 0xa25)
+          (update :children #(filterv (complement bracket-tag?) %))))))
+
 (defn object-tree [document resources id object]
   (case (:kind object)
     :text (let [runs (or (:runs object) [{:text (:text object)}])
@@ -842,12 +867,12 @@
                                    0x708 [0]}
                             box (assoc 0x204 (vec (mapcat cdx/point box))))})
     :plus (object-tree document resources id (plus-caption document object))
-    :bracket (let [{:keys [line-width color]} (drawing/style document object)]
-               {:tag 0x8007 :id id :children []
-                :properties (cond-> {0xa00 [6 0] 0xa06 [(bracket-codes (:bracket-type object)) 0]
-                                     0x204 (bracket-box object) 0x807 (cdx/coordinate line-width)
-                                     0x301 (cdx/bytes (color-id resources color) 2)}
-                              (seq (m/bracket-crossings object)) (assoc 0xa24 [3] 0xa25 [(get repeat-pattern-codes (:repeat-connectivity object) 0)]))})
+    :bracket (let [{:keys [line-width color]} (drawing/style document object)
+                   graphic {:tag 0x8007 :id id :children []
+                            :properties {0xa00 [6 0] 0xa06 [(bracket-codes (:bracket-type object)) 0]
+                                         0x204 (bracket-box object) 0x807 (cdx/coordinate line-width)
+                                         0x301 (cdx/bytes (color-id resources color) 2)}}]
+               (if (seq (m/bracket-crossings object)) (write-bracket-label document resources graphic object) graphic))
     :arrow (let [curved? (or (:control object) (:beziers object))
                  controls (:outer-controls object)
                  points (when curved? (vec (concat [(:from controls (:from object))]
@@ -858,7 +883,7 @@
                             curved? (assoc 0xa08 (cdx/bytes (curve-flags object) 2)
                                            0xa23 (vec (concat (cdx/bytes (count points) 2) (mapcat cdx/point points)))))})))
 
-(defn patch-bracket [resources object before after]
+(defn patch-bracket [document resources object before after]
   (let [geometry [:from :to :lip]
         color (get-in after [:style :color])]
     (cond-> (patch-geometry-style object (:style before) (:style after))
@@ -866,10 +891,9 @@
       (assoc-in [:properties 0x204] (bracket-box after))
       (not= (:bracket-type before) (:bracket-type after))
       (assoc-in [:properties 0xa06] [(bracket-codes (:bracket-type after)) 0])
-      (not= (:repeat-connectivity before) (:repeat-connectivity after))
-      (assoc-in [:properties 0xa25] [(get repeat-pattern-codes (:repeat-connectivity after) 0)])
       (not= (get-in before [:style :color]) color)
-      (update :properties #(if color (assoc % 0x301 (cdx/bytes (color-id resources color) 2)) (dissoc % 0x301))))))
+      (update :properties #(if color (assoc % 0x301 (cdx/bytes (color-id resources color) 2)) (dissoc % 0x301)))
+      (seq (m/bracket-crossings after)) (#(write-bracket-label document resources % after)))))
 
 (defn patch-arrow [document resources id original object]
   (let [generated (object-tree document resources id object)
@@ -1337,7 +1361,7 @@
                                                                       #(merge (dissoc % 0x704)
                                                                               (dissoc (:properties (object-tree document resources id after)) 0x708))))
                                                             :plus (update original :properties merge (plus-symbol-properties document resources after))
-                                                            :bracket (patch-bracket resources original before after)
+                                                            :bracket (patch-bracket document resources original before after)
                                                             :arrow (patch-arrow document resources id original after))) :id id))))
                               (assoc-in tree path nil)) tree)) tree (kind baseline)))
               tree [:nodes :bonds :objects])
