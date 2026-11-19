@@ -625,12 +625,14 @@
    (for [[x y :as point] (distinct (get-in state [:gesture :curve-contacts]))]
      ^{:key point}
      [:circle {:cx x :cy y :r (/ 5 zoom) :stroke-width (/ 1.5 zoom) :data-curve-contact true}])
-   (when-let [{:keys [boxes error]} (get-in state [:gesture :reaction-link])]
-     (for [[role [l t r b]] (map vector ["reactant" "product"] boxes)
+   (when-let [{:keys [highlights error]} (get-in state [:gesture :reaction-link])]
+     (for [{:keys [kind item] [l t r b] :box} highlights
            :let [padding (/ 4 zoom)]]
-       ^{:key role}
+       ^{:key [kind item]}
        [:rect {:x (- l padding) :y (- t padding) :width (+ (- r l) (* 2 padding))
-               :height (+ (- b t) (* 2 padding)) :rx padding :data-arrow-participant role
+               :height (+ (- b t) (* 2 padding)) :rx padding
+               :data-arrow-participant (when (not= :separator kind) (name kind))
+               :data-arrow-separator (when (= :separator kind) item)
                :stroke (when error "#A86B00") :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))}]))
    (when-let [id (get-in state [:gesture :connect-to])]
      (let [zoom (get-in state [:view :zoom])
@@ -1469,6 +1471,7 @@
     :arrow (let [{:keys [reaction-source reaction-link]} (:gesture state)]
              (cond
                (:error reaction-link) (str (:error reaction-link) " · Alt draws freely")
+               (seq (get-in reaction-link [:roles :pluses])) "Release to link the molecules and plus signs · Alt draws freely"
                reaction-link "Release to link this reaction step · Alt draws freely"
                (and reaction-source (get-in state [:pointer-modifiers :alt])) "Drawing freely · Release Alt to link molecules"
                reaction-source "Drag to another molecule to link a step · Alt draws freely"

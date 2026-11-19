@@ -29,8 +29,7 @@
                             (and (not (#{source product} atoms))
                                  (v/segment-intersects-box? tail head (padded box (/ gap 2))))) boxes)
                     "Another molecule is between the arrow ends")]
-    {:boxes [source-box product-box] :source source :product product :error error
-     :arrow (when-not error (assoc arrow :from tail :to head))}))
+    {:error error :arrow (when-not error (assoc arrow :from tail :to head))}))
 
 (defn- claims [step]
   (let [atoms (concat (mapcat identity (mapcat step m/reaction-molecule-roles))

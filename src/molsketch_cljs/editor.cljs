@@ -16,6 +16,7 @@
             [molsketch-cljs.reaction-edit :as reaction-edit]
             [molsketch-cljs.reaction-extension :as extension]
             [molsketch-cljs.reaction-geometry :as reaction-geometry]
+            [molsketch-cljs.reaction-suggestions :as reaction-suggestions]
             [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.repeat-units :as repeat-units]
             [molsketch-cljs.ring-fills :as ring-fills]
@@ -695,7 +696,8 @@
                                   (= mode :bridge) (assoc :bridge-start (or (get-in state [:bridge :start]) (bridge-atom target)))
                                   (= mode :bond) (assoc :bond-properties (:bond-properties state {:order 1 :display :solid}))
                                   reaction-source (assoc :reaction-source reaction-source
-                                                         :participant-boxes (delay (reaction-geometry/participant-boxes doc)))
+                                                         :reaction-context (delay (let [boxes (reaction-geometry/participant-boxes doc)]
+                                                                                    {:boxes boxes :reading (reaction-suggestions/direct-context doc boxes)})))
                                   grip (assoc :frame frame :grip grip)))
                   (= :arrow (:tool state)) (assoc :hover nil :message nil)
                   (and (= mode :pan) (:space state)) (assoc :space-panned? true))]
@@ -990,6 +992,16 @@
                     (cond-> {} tail (assoc :from (:anchor tail)) head (assoc :to (:anchor head))))
            :contacts (into [] (keep :point) [tail head])})))))
 
+(defn- reaction-link-preview [document {:keys [boxes reading]} id arrow source product]
+  (let [link (reaction-geometry/arrow-between document boxes source product arrow)
+        roles (reaction-suggestions/direct-roles reading id (:arrow link) source product)
+        participants (for [[kind role] [[:reactant :reactants] [:product :products]]
+                           atoms (get roles role)]
+                       {:kind kind :item atoms :box (boxes (set atoms))})
+        separators (for [id (:pluses roles)]
+                     {:kind :separator :item id :box (get-in reading [:plus-boxes id])})]
+    (assoc link :roles roles :highlights (into (vec participants) separators))))
+
 (defn- preview-arrow-drag [state base start end modifiers view]
   (let [id (m/next-id base)
         type (:arrow-style state :normal)
@@ -1006,12 +1018,12 @@
                            (not (or (:shift modifiers) (:align modifiers))))
                   (snap-curve base arrow (:zoom view) bend bezier?))
         arrow (if curved? (shape-curve (:arrow snapped arrow) bend bezier?) arrow)
-        {:keys [reaction-source participant-boxes]} (:gesture state)
+        {:keys [reaction-source reaction-context]} (:gesture state)
         link (when (and reaction-source (not (:alt modifiers)))
                (let [target (reaction-target base end (:zoom view))
                      product (reaction-geometry/participant base target)]
                  (when (and product (not= reaction-source product))
-                   (reaction-geometry/arrow-between base @participant-boxes reaction-source product arrow))))
+                   (reaction-link-preview base @reaction-context id arrow reaction-source product))))
         preview (if (:error link) base (assoc-in base [:objects id] (:arrow link arrow)))]
     (update state :gesture assoc :preview preview :curve-contacts (:contacts snapped) :reaction-link link)))
 
@@ -1187,9 +1199,9 @@
                        (assoc :message (:error bridge-result)))
       :else (assoc (cancel state) :message "Start on a bridgehead atom"))))
 
-(defn- commit-reaction-arrow [state document id {:keys [source product]}]
-  (let [step (reactions/normalize-step {:arrows [id] :reactants [(vec (sort source))] :products [(vec (sort product))]
-                                        :follow-participants? true})
+(defn- commit-reaction-arrow [state document id {:keys [roles]}]
+  (let [step (reactions/normalize-step (assoc roles :arrows [id]))
+        step (cond-> step (reactions/single-straight-arrow document step) (assoc :follow-participants? true))
         {:keys [scheme steps attachment-warning]}
         (reaction-edit/attach-inferred {:base document :steps [step] :active 0})]
     (assoc (commit state (reactions/apply-draft document scheme steps))

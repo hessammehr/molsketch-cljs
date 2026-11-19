@@ -71,6 +71,22 @@
                    (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest native-esterification-resaves-retain-both-separator-links
+  (async done
+    (let [base "test/fixtures/native/direct-esterification"
+          xml (cdxml/read (fs/readFileSync (str base ".cdxml") "utf8"))
+          binary (chemdraw/read (cdx/read (fs/readFileSync (str base ".cdx"))))]
+      (doseq [document [xml binary]
+              :let [[step] (mapcat val (:schemes document))]]
+        (is (= [[3 4] [6 1]] (mapv #(mapv count (get step %)) [:reactants :products])))
+        (is (= 2 (count (distinct (:pluses step)))))
+        (is (every? #(reactions/plus-sign? (get-in document [:objects %])) (:pluses step))))
+      (-> (js/Promise.all #js [(reaction-smiles/write xml) (reaction-smiles/write binary)])
+          (.then (fn [result]
+                   (is (= "CC(=O)O.CCO>>CCOC(C)=O.O" (aget result 0) (aget result 1)))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
 (deftest participant-movement-reflows-the-arrow-and-its-unselected-condition
   (let [drawing (-> m/blank
                     (assoc :nodes {1 {:pos [27 80]} 2 {:pos [41 80]}
@@ -190,6 +206,25 @@
                    10 {:kind :text :pos [124 66] :text "Heat" :text-anchor "middle"}
                    11 {:kind :text :pos [244 64] :text "Filter" :text-anchor "middle"}
                    12 {:kind :text :pos [246 169] :text "Workup note" :text-anchor "middle"}}))
+
+(deftest direct-role-reading-keeps-the-picked-molecules-and-requires-clear-separators
+  (let [arrow (get-in suggestion-document [:objects 8])
+        read (fn [document source product]
+               (let [document (update document :objects dissoc 8)
+                     context (suggestions/direct-context document (geometry/participant-boxes document))]
+                 (suggestions/direct-roles context 8 arrow source product)))
+        three (-> suggestion-document
+                  (assoc-in [:nodes 13] {:pos [-34 90] :elem :Cl})
+                  (assoc-in [:objects 14] (m/plus-mark m/blank [-5 90])))
+        direct {:reactants [[2]] :products [[3]] :pluses []}]
+    (is (= {:reactants [[1] [2]] :products [[3]] :pluses [9]}
+           (read suggestion-document #{2} #{3})))
+    (is (= (assoc direct :reactants [[1]]) (read suggestion-document #{1} #{3})))
+    (is (= direct (read (assoc-in suggestion-document [:nodes 13] {:pos [22 91] :elem :F}) #{2} #{3})))
+    (is (= {:reactants [[13] [1] [2]] :products [[3]] :pluses [14 9]} (read three #{2} #{3})))
+    (is (= direct (read (assoc-in suggestion-document [:objects 9 :pos] [63 90]) #{2} #{3})))
+    (is (= direct (read (assoc-in suggestion-document [:objects 9 :pos] [43 119]) #{2} #{3})))
+    (is (= direct (read (assoc-in suggestion-document [:objects 13] {:kind :arrow :from [46 90] :to [60 90]}) #{2} #{3})))))
 
 (deftest suggests-a-sequence-in-chemical-order-with-a-shared-intermediate
   (let [document suggestion-document

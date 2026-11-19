@@ -2005,6 +2005,105 @@ test("drag directly between molecules to create one linked route", async t => {
   }
 });
 
+test("link both plus-separated sides of a reaction with one arrow drag", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  await tool("Bond");
+  for (const [from, to] of [
+    [[110, 270], [146, 270]], [[146, 270], [164, 239]],
+    [[270, 270], [306, 270]], [[306, 270], [324, 301]],
+    [[675, 270], [711, 270]], [[711, 270], [729, 301]], [[729, 301], [765, 301]], [[765, 301], [783, 270]],
+  ]) await drag(from, to);
+  await tool("Double bond");
+  for (const x of [306, 711]) await drag([x, 270], [x + 18, 239]);
+  await countBonds(10);
+  await tool("Oxygen (O)");
+  for (const [x, y] of [[164, 239], [324, 239], [324, 301], [729, 239], [729, 301], [941, 270]]) {
+    await click(x, y);
+  }
+
+  await tool("Arrow");
+  const plus = page.getByRole("button", { name: "Plus sign", exact: true });
+  for (const x of [218, 852]) {
+    await plus.click();
+    await click(x, 270);
+  }
+  const reactants = canvas.locator('[data-arrow-participant="reactant"]');
+  const products = canvas.locator('[data-arrow-participant="product"]');
+  const separators = canvas.locator("[data-arrow-separator]");
+  await page.mouse.move(...await point([306, 270]));
+  await page.mouse.down();
+  await page.mouse.move(...await point([675, 270]), { steps: 5 });
+  await separators.nth(1).waitFor();
+  assert.equal(await reactants.count(), 2);
+  assert.equal(await products.count(), 2);
+  await page.keyboard.down("Alt");
+  await separators.first().waitFor({ state: "detached" });
+  await page.keyboard.up("Alt");
+  await separators.nth(1).waitFor();
+  await screenshot(page, "direct-separator-preview.png");
+  await canvas.press("Escape");
+  await page.mouse.up();
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  assert.equal(await shafts.count(), 0);
+
+  await drag([306, 270], [675, 270]);
+  await page.getByText("Reaction step linked", { exact: true }).waitFor();
+  await tool("Select");
+  await click(1050, 460);
+  await screenshot(page, "direct-esterification.png");
+  async function save(format) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, `direct-esterification.${format}`));
+    return readFile(await download.path());
+  }
+  const xml = await save("cdxml");
+  const binary = await save("cdx");
+  const doc = new DOMParser().parseFromString(xml.toString(), "application/xml");
+  const [step] = Array.from(doc.getElementsByTagName("step"));
+  const fragments = new Map(Array.from(doc.getElementsByTagName("fragment"), fragment => [fragment.getAttribute("id"), fragment]));
+  for (const field of ["Reactants", "Products", "Plusses"]) {
+    const ids = step.getAttribute("ReactionStep" + field).trim().split(/\s+/);
+    assert.equal(new Set(ids).size, 2);
+    if (field !== "Plusses") {
+      const centers = ids.map(id => {
+        const xs = Array.from(fragments.get(id).getElementsByTagName("n"), node => Number(node.getAttribute("p").split(" ")[0]));
+        return xs.reduce((sum, x) => sum + x, 0) / xs.length;
+      });
+      assert.ok(centers[0] < centers[1]);
+    }
+  }
+  const expected = "CC(=O)O.CCO>>CCOC(C)=O.O";
+  const smiles = async () => (await save("smiles")).toString().trim();
+  assert.equal(await smiles(), expected);
+  for (const [format, buffer] of [["cdxml", xml], ["cdx", binary]]) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles({ name: `direct-esterification.${format}`,
+      mimeType: "application/octet-stream", buffer });
+    await countBonds(10);
+    assert.equal(await smiles(), expected);
+    const point = await shafts.first().evaluate(path => {
+      const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+      return [p.x, p.y];
+    });
+    await page.mouse.click(...point);
+    await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+    const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+    const marked = canvas.locator('[data-reaction-role="pluses"]');
+    await marked.nth(1).waitFor();
+    assert.equal(await marked.count(), 2);
+    await scheme.getByRole("button", { name: "Cancel", exact: true }).click();
+  }
+});
+
 test("keep neighbouring arrows and conditions with a moved reaction intermediate", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const arrows = canvas.locator('path[fill="none"][stroke-width]');

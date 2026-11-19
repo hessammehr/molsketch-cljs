@@ -14,9 +14,11 @@
              (not= :cross no-go) (> (v/distance from to) 1e-8))
     [from to]))
 
+(defn- positioned [entry [left top right bottom :as box]]
+  (assoc entry :point (v/box-center box) :outline [[left top] [right top] [left bottom] [right bottom]]))
+
 (defn position [document items entry]
-  (let [[left top right bottom :as box] (arrange/bounds document items)]
-    (assoc entry :point (arrange/center box) :outline [[left top] [right top] [left bottom] [right bottom]])))
+  (positioned entry (arrange/bounds document items)))
 
 (defn artwork [document scope]
   (let [nodes (m/selection-nodes document scope)]
@@ -51,9 +53,11 @@
                           :cost (+ near (* 1.5 (abs across))))))))
        (sort-by (juxt :center :kind #(or (:atoms %) [(:object %)])))))
 
-(defn read-side [entries unit]
+(defn read-side [entries unit separated?]
   (let [[first-entry & more] entries
-        close? (fn [a b] (<= (- (:near b) (:far a)) (* 3 unit)))
+        close? (fn [a b]
+                 (let [gap (- (:near b) (:far a))]
+                   (and (<= gap (* 3 unit)) (or (not separated?) (>= gap 0)))))
         competing? (fn [a entries]
                      (some #(<= (- (:cost %) (:cost a)) (* 0.55 unit))
                            (take-while #(= :molecule (:kind %)) entries)))]
@@ -67,7 +71,7 @@
               (recur (conj molecules next) (conj pluses (:object plus)) remaining))
             {:molecules molecules :pluses pluses}))))))
 
-(defn read-arrow [step shafts entries unit]
+(defn read-arrow [step shafts entries unit & [separated?]]
   (when-let [endpoints (some shafts (:arrows step))]
     (let [[along across length] (coordinates endpoints)
           barriers (for [[id [from to]] (sort-by key shafts)
@@ -75,11 +79,37 @@
                                     (every? #(<= (abs (across %)) (* 1.3 unit)) [from to]))]
                      {:kind :arrow :object id :point (v/scale (v/translate from to) 0.5) :outline [from to]})
           entries (mapv #(projected % along across) (concat entries barriers))]
-      {:reactants (read-side (side-entries entries 0 -1 unit) unit)
-       :products (read-side (side-entries entries length 1 unit) unit)
+      {:reactants (read-side (side-entries entries 0 -1 unit) unit separated?)
+       :products (read-side (side-entries entries length 1 unit) unit separated?)
        :conditions (filter (fn [{:keys [kind along across]}]
                              (and (#{:caption :molecule} kind) (< 0 along length)
                                   (<= (* 0.45 unit) (abs across) (* 4.5 unit)))) entries)})))
+
+(defn- arrow-shafts [document]
+  (into {} (keep (fn [[id object]] (when-let [endpoints (shaft object)] [id endpoints]))) (:objects document)))
+
+(defn direct-context [document participant-boxes]
+  (let [pluses (into {} (keep (fn [[id object]]
+                                (when (reactions/plus-sign? object) [id (drawing/bounds document [] [id])])))
+                    (:objects document))]
+    (when (seq pluses)
+      {:unit (:bond-length (drawing/style document {})) :shafts (arrow-shafts document) :plus-boxes pluses
+       :entries (into (mapv (fn [[atoms box]] (positioned {:kind :molecule :atoms (vec (sort atoms))} box))
+                           participant-boxes)
+                      (map (fn [[id box]] (positioned {:kind :plus :object id} box)))
+                      pluses)})))
+
+(defn direct-roles [{:keys [shafts entries unit] :as context} id arrow source product]
+  ;; A clear lane can extend an explicit pick. It cannot replace the picked molecule.
+  (let [reading (when (and context arrow) (read-arrow {:arrows [id]} (assoc shafts id (shaft arrow)) entries unit true))
+        sides (for [[role atoms] [[:reactants source] [:products product]]
+                    :let [chosen (vec (sort atoms))
+                          {:keys [molecules pluses]} (get reading role)]]
+                (if (= chosen (:atoms (first molecules)))
+                  (let [ordered (if (= :reactants role) reverse identity)]
+                    [role (vec (ordered (map :atoms molecules))) (ordered pluses)])
+                  [role [chosen] []]))]
+    (reduce (fn [roles [role atoms pluses]] (-> roles (assoc role atoms) (update :pluses into pluses))) {:pluses []} sides)))
 
 (defn closest [distance unit matches]
   (let [[a b] (sort-by distance matches)]
@@ -105,7 +135,7 @@
 (defn propose [document scope steps]
   (let [scope (m/expand-selection document scope)
         unit (:bond-length (drawing/style document {}))
-        shafts (into {} (keep (fn [[id object]] (when-let [endpoints (shaft object)] [id endpoints]))) (:objects document))
+        shafts (arrow-shafts document)
         entries (artwork document scope)
         readings (mapv #(read-arrow % shafts entries unit) steps)
         owners (participant-owners readings unit)
