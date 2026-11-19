@@ -1,5 +1,6 @@
 (ns molsketch-cljs.arrows
   (:require [molsketch-cljs.curves :as curves]
+            [molsketch-cljs.model :as m]
             [molsketch-cljs.util :as v]))
 
 (defn normal [[x y]] [(- y) x])
@@ -31,6 +32,8 @@
     control2 (assoc :control control2 :control2 control)
     (:arc object) (update-in [:arc :angle] -)
     (:beziers object) (update :beziers curves/reverse-path)
+    (:anchors object) (update :anchors (fn [anchors]
+                                        (into {} (map (fn [[end anchor]] [(if (= end :from) :to :from) anchor])) anchors)))
     (:outer-controls object) (update :outer-controls (fn [{:keys [from to]}] {:from to :to from}))))
 
 (defn arc-through [from bend to]
@@ -66,7 +69,10 @@
     (vector? key) (assoc-in object key point)
     (#{:from :to :bend} key)
     (let [bend (if (= key :bend) point (curves/point (path object) 0.5))
-          changed (if (= key :bend) object (assoc object key point))
+          changed (cond-> object
+                    (#{:from :to} key) (assoc key point)
+                    (and (get-in object [:anchors key]) (not= (get object key) point))
+                    (m/with-arrow-anchors (dissoc (:anchors object) key)))
           changed (if (and (#{:from :to} key) (:beziers object))
                     (let [index (if (= key :from) 0 (dec (count (:beziers object))))
                           anchor (if (= key :from) 0 3) control (if (= key :from) 1 2)

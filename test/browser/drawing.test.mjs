@@ -1384,6 +1384,30 @@ test("draw a two-arrow mechanism from atoms and bonds without covering chemical 
   const countShafts = n => page.waitForFunction(count =>
     document.querySelectorAll('svg.canvas path[fill="none"][stroke-width]').length === count, n);
   const pathData = () => shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+  const screenPoint = p => shafts.first().evaluate((path, [x, y]) => {
+    const point = new DOMPoint(x, y).matrixTransform(path.getScreenCTM());
+    return [point.x, point.y];
+  }, p);
+  const tail = () => shafts.first().evaluate(path => {
+    const p = path.getPointAtLength(0).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const moveDonor = async ([x, y]) => {
+    const [tx, ty] = await tail();
+    const before = await pathData();
+    await page.mouse.dblclick(x, y);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x - 63, y - 10, { steps: 5 });
+    await page.mouse.up();
+    const [sx, sy] = await tail();
+    near(sx - tx, -63, 1);
+    near(sy - ty, -10, 1);
+    assert.equal((await pathData())[1], before[1]);
+    await canvas.press("Control+z");
+    await page.waitForFunction(d => document.querySelector('svg.canvas path[fill="none"][stroke-width]').getAttribute("d") === d, before[0]);
+    assert.deepEqual(await pathData(), before);
+  };
   const handleX = name => canvas.locator(`[data-arrow-handle=":${name}"]`).evaluate(handle =>
     new DOMPoint(handle.cx.baseVal.value, handle.cy.baseVal.value).matrixTransform(handle.getScreenCTM()).x);
   const keyAt = async (position, key) => {
@@ -1456,11 +1480,35 @@ test("draw a two-arrow mechanism from atoms and bonds without covering chemical 
   assert.deepEqual(await pathData(), paths);
 
   await tool("Select");
+  const arcCenter = await shafts.first().evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.click(...arcCenter);
+  const fromHandle = canvas.locator('[data-arrow-handle=":from"]');
+  await fromHandle.waitFor();
+  const handle = await fromHandle.evaluate(grip => {
+    const p = new DOMPoint(grip.cx.baseVal.value, grip.cy.baseVal.value).matrixTransform(grip.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.move(...handle);
+  await page.mouse.down();
+  await page.mouse.move(...await point(donor), { steps: 5 });
+  await contacts.first().waitFor();
+  await page.keyboard.down("Control");
+  await contacts.first().waitFor({ state: "detached" });
+  await page.keyboard.up("Control");
+  await contacts.first().waitFor();
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await contacts.first().waitFor({ state: "detached" });
+  assert.deepEqual(await pathData(), paths);
+  await moveDonor(await point(donor));
   await click(790, 470);
   await screenshot(page, "standalone-carbonyl-mechanism.png");
   const lengths = await shafts.evaluateAll(paths => paths.map(path => path.getTotalLength()));
   const files = [];
-  for (const format of ["cdxml", "cdx"]) {
+  for (const format of ["cdxml", "cdx", "svg"]) {
     await tools.getByText("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
@@ -1476,6 +1524,8 @@ test("draw a two-arrow mechanism from atoms and bonds without covering chemical 
   const sweeps = Array.from(xml.getElementsByTagName("arrow"), arrow => Number(arrow.getAttribute("AngularSize")));
   assert.equal(sweeps.length, 2);
   assert.ok(sweeps[0] * sweeps[1] < 0);
+  const chargedOxygen = Array.from(xml.getElementsByTagName("n")).find(node => node.getAttribute("Charge") === "-1");
+  const donorPosition = chargedOxygen.getAttribute("p").split(" ").map(Number);
   for (const file of files) {
     await tools.getByText("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
@@ -1486,6 +1536,7 @@ test("draw a two-arrow mechanism from atoms and bonds without covering chemical 
     await countBonds(4);
     const reopened = await shafts.evaluateAll(paths => paths.map(path => path.getTotalLength()));
     reopened.forEach((length, i) => near(length, lengths[i], 0.08));
+    await moveDonor(await screenPoint(donorPosition));
   }
 });
 

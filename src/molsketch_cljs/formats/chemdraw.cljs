@@ -4,6 +4,7 @@
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.cdx-anchors :as anchors]
             [molsketch-cljs.formats.cdx-aromatic :as circular]
             [molsketch-cljs.formats.cdx-groups :as layout]
             [molsketch-cljs.formats.cdx-reactions :as reactions]
@@ -540,7 +541,7 @@
             groups (layout/read-groups tree document)
             document (cond-> document (seq groups) (assoc :groups groups))
             {:keys [document graphics]} (circular/read-circles tree document colors)
-            document (attach-brackets document tree fonts)
+            document (anchors/restore tree (attach-brackets document tree fonts))
             schemes (reactions/read-schemes tree document)
             document (cond-> document (seq schemes) (assoc :schemes schemes))]
         (assoc document :cdx-source (cond-> {:tree tree :baseline document}
@@ -1412,6 +1413,7 @@
         (patch-repeat-units document baseline resources)
         (write-repeat-units document resources)
         (write-automatic-double-centres document)
+        (anchors/write-tags document baseline)
         (fills/write-fills document baseline #(color-id resources (str/lower-case %)) ring-fill-graphics))))
 
 (defn write [document]

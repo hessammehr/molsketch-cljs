@@ -104,6 +104,7 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [ ] Complete opaque-reference and source document/table metadata handling when combining different documents.
 - [x] Circular mechanism arrows with endpoint/bend handles, plus fishhook, resonance, equilibrium, no-go, and wavy variants.
 - [x] Preview mechanism arrow ends on atoms and bonds with room for label and bond ink. Start a second arrow on a bond beside an existing arrow. Draw both bends of a carbonyl addition from a blank canvas, release snapping during the drag with a modifier, cancel, undo and reopen CDX and CDXML. Verify a snapped Bézier fishhook keeps its half head.
+- [x] Keep attached mechanism arrow ends with their atoms and bonds during edits. Verify independent endpoint dragging, undo, copying and reopening edited artwork. A browser-authored carbonyl addition kept all four attachments through ChemDraw CDX and CDXML re-saves, which assigned new IDs to both arrows.
 - [x] Match wavy shaft spacing and endpoints against the two reference waves and an independent horizontal control. Check fractional lengths, rotation and curved waves in the render corpus.
 - [x] Bézier control-handle editing, curve-aware picking, exact cubic extrema for bounds, and predictable undo/cancellation.
 - [x] Link one selected reaction step with Shift-R. Author and edit ordered multistep schemes with shared intermediates, conditions, and atom maps through the agent. Preserve editable relationships through native drawing, SVG, CDX and CDXML reopens and across copies.
@@ -188,6 +189,7 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [x] Exported untouched CDX opens in the installed ChemDraw.
 - [x] Gesture-created circular/fishhook arrows, equilibrium shafts, and wavy lines reopen in ChemDraw without import warnings.
 - [x] Browser-generated styled CDXML reopens in ChemDraw and exports intact isotope labels and Unicode artwork.
+- [x] Open and save the standalone editor’s hand-drawn ecdysteroid in ChemDraw 18 as CDX and CDXML. Both reimports retain 34 atoms, 37 bonds, all 11 stereobonds and the same stereochemical SMILES.
 - [x] ChemDraw 18 opens the grouped lactic-acid reaction from CDXML and enables Ungroup. Its subsequent save retains 13 atoms, 11 bonds, the arrow, and the `MeOH` caption. The canonical SMILES agree before and after. New captions explicitly disable chemical interpretation, and new groups use ChemDraw’s editable group semantics.
 - [x] Inkscape 1.4.4 for Mac opens the saved caffeine SVG with vertical ring bonds and editable 10pt labels. File → Import with editable objects inserts the mechanism sample as a group of 11 objects, retaining the shafts, arrowheads, bonds and labels. A plain SVG round trip of the full specimen retained all three circle radii and all 56 text objects. Chrome's Copy SVG reached Inkscape as text in the clipboard test.
 - [x] Word 16.114.3 inserts the exported SVG through Pictures → Picture from File. A saved DOCX references the embedded SVG, with tested bond and glyph positions within 0.001pt of the source. Chrome's direct SVG clipboard pasted text in this version.

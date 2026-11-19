@@ -352,6 +352,30 @@
                                                    (repeat-members-current? document objects object)))) objects)]
               (into {} (filter (fn [[_ {:keys [bracket-peers]}]] (every? retained bracket-peers))) retained)))))
 
+(defn with-arrow-anchors [arrow anchors]
+  (if (seq anchors) (assoc arrow :anchors anchors) (dissoc arrow :anchors)))
+
+(defn- map-arrow-anchors [arrow f]
+  (if (contains? arrow :anchors)
+    (with-arrow-anchors arrow
+      (when (and (= :arrow (:kind arrow)) (map? (:anchors arrow)))
+        (into {} (keep (fn [[end anchor]]
+                         (when (#{:from :to} end)
+                           (when-let [updated (f anchor)] [end updated]))))
+              (:anchors arrow))))
+    arrow))
+
+(defn retain-arrow-anchors [document]
+  (let [objects (:objects document)]
+    (if (some #(contains? % :anchors) (vals objects))
+      (update document :objects update-vals
+              #(map-arrow-anchors % (fn [{:keys [item fraction] :as anchor}]
+                                    (when (and (vector? item) (= 2 (count item))
+                                               (#{:nodes :bonds} (first item)) (get-in document item)
+                                               (or (= :nodes (first item)) (and (number? fraction) (<= 0 fraction 1))))
+                                      anchor))))
+      document)))
+
 (defn selected-document [document selection]
   (if (empty? selection)
     document
@@ -368,7 +392,7 @@
           (dissoc :source :mol-source)
           (cond-> (or (:cdx-source document) (seq (:cdx-imports document)))
             (assoc-in [:cdx-source :partial?] true))
-          retain-brackets retain-groups retain-warnings retain-aromatic ring-fills/retain retain-schemes))))
+          retain-arrow-anchors retain-brackets retain-groups retain-warnings retain-aromatic ring-fills/retain retain-schemes))))
 
 (defn delete-selection [document selection]
   (let [ids (into #{} (keep (fn [[k id]] (when (= k :nodes) id))) selection)
@@ -381,7 +405,7 @@
         (update :objects #(apply dissoc % (map second (:objects selected))))
         (cond-> (and (seq ids) (drawing-records document))
           (assoc :records (records-for-nodes document (into #{} (remove ids) (keys (:nodes document))))))
-        retain-brackets retain-groups retain-warnings retain-aromatic ring-fills/retain reconcile-schemes)))
+        retain-arrow-anchors retain-brackets retain-groups retain-warnings retain-aromatic ring-fills/retain reconcile-schemes)))
 
 (defn translation? [f]
   (let [origin (f [0 0])]
@@ -419,6 +443,59 @@
                                   (cond-> (reduce #(update %1 %2 f) arc [:center :major :minor])
                                     (neg? (- (* ax by) (* ay bx))) (update :angle -)))))))
 
+(defn- anchor-atoms [document {[kind id] :item}]
+  (case kind
+    :nodes [id]
+    :bonds (when-let [bond (get-in document [:bonds id])] (ends bond))
+    nil))
+
+(defn- moved-bond-endpoint [before after [a b] fraction point]
+  (let [position #(get-in %1 [:nodes %2 :pos])
+        old-start (position before a) new-start (position after a)
+        old-axis (v/displacement old-start (position before b))
+        new-axis (v/displacement new-start (position after b))
+        old-site (v/translate old-start (v/scale old-axis fraction))
+        new-site (v/translate new-start (v/scale new-axis fraction))
+        offset (v/displacement old-site point)]
+    ;; A one-atom drag can rotate the bond. Keep the offset from its ink in points.
+    (v/translate new-site (if (and (> (v/len-squared old-axis) 1e-12) (> (v/len-squared new-axis) 1e-12))
+                            ((v/xform-from-to (v/normalize old-axis 1) (v/normalize new-axis 1)) offset)
+                            offset))))
+
+(defn- fit-arrow-ends [{:keys [from to] :as arrow} [start end]]
+  (let [old-axis (v/displacement from to)
+        new-axis (v/displacement start end)]
+    (cond
+      (and (= from start) (= to end)) arrow
+      (and (> (v/len-squared old-axis) 1e-12) (> (v/len-squared new-axis) 1e-12))
+      (let [fit (v/xform-from-to old-axis new-axis)]
+        (assoc (transform-object arrow #(v/translate start (fit (v/displacement from %)))) :from start :to end))
+      :else (assoc (dissoc arrow :arc :beziers :control :control2 :outer-controls) :from start :to end))))
+
+(defn- follow-arrow-anchors [before after moved-atoms selection f]
+  (reduce-kv
+   (fn [document id {:keys [anchors] :as arrow}]
+     (if (seq anchors)
+       (let [attached (update-vals anchors #(anchor-atoms before %))
+             carried (into #{} (keep (fn [[end atoms]]
+                                       (when (and (seq atoms) (every? moved-atoms atoms)) end))) attached)]
+         (cond
+           (selection [:objects id])
+           (if (= arrow (get-in document [:objects id])) document
+             (update-in document [:objects id] with-arrow-anchors (select-keys anchors carried)))
+           (= carried #{:from :to})
+           (assoc-in document [:objects id] (transform-object arrow f))
+           (some #(some moved-atoms %) (vals attached))
+           (assoc-in document [:objects id]
+                     (fit-arrow-ends arrow
+                       (mapv (fn [end]
+                               (let [atoms (attached end) point (arrow end)]
+                                 (cond (carried end) (f point)
+                                       (some moved-atoms atoms) (moved-bond-endpoint before after atoms (get-in anchors [end :fraction]) point)
+                                       :else point))) [:from :to])))
+           :else document))
+       document)) after (:objects before)))
+
 (defn attached-bracket-items [document atom-ids]
   (into #{} (keep (fn [[id {:keys [bracket-members]}]]
                     (when (and (seq bracket-members)
@@ -449,12 +526,13 @@
   ([document selection f preserve-spacing?]
    (let [selection (if (seq selection) selection (all-items document))
          ids (selection-nodes document selection)
-         attached (attached-bracket-items document ids)
+         selection (into (set selection) (attached-bracket-items document ids))
          transformed (-> document
                          (update :nodes #(reduce (fn [nodes id] (update nodes id transform-node f)) % ids))
                          (update :objects #(reduce (fn [objects [kind id]]
                                                      (if (= kind :objects) (update objects id transform-object f) objects))
-                                                   % (into selection attached))))]
+                                                   % selection)))
+         transformed (follow-arrow-anchors document transformed ids selection f)]
      (if (and preserve-spacing? (seq ids)) (preserve-multiple-bond-spacing document transformed ids)
        transformed))))
 
@@ -542,7 +620,7 @@
             (assoc :records (mapv (fn [record] (update record :nodes #(into #{} (map replace) %)))
                                   (drawing-records document))))
           (map-scheme-steps #(remap-step-items % replace identity))
-          retain-brackets synchronize-groups retain-warnings retain-aromatic ring-fills/retain reconcile-schemes))))
+          retain-arrow-anchors retain-brackets synchronize-groups retain-warnings retain-aromatic ring-fills/retain reconcile-schemes))))
 
 (defn bond-order [document id]
   (reduce + 0 (map #(:order % 1) (incident-bonds document id))))
@@ -639,6 +717,9 @@
       (case kind
         :nodes (transform-node entity translate)
         :objects (cond-> (transform-object entity translate)
+                   (:anchors entity)
+                   (map-arrow-anchors (fn [{[kind :as item] :item :as anchor}]
+                                        (when-let [id (ids item)] (assoc anchor :item [kind id]))))
                    (:bracket-members entity) (update :bracket-members #(into #{} (keep (fn [[kind :as item]]
                                                                                        (when-let [id (ids item)] [kind id]))) %))
                    (seq (bracket-crossings entity))

@@ -9,6 +9,8 @@
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
+            [molsketch-cljs.formats.native :as native]
+            [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.formats.xml :as xml]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.util :as v]
@@ -16,6 +18,67 @@
 
 (defn near? [a b] (< (abs (- a b)) 0.001))
 (defn near-point? [a b] (< (v/distance a b) 0.001))
+
+(def attached-arrow-drawing
+  (merge m/blank
+         {:nodes {1 {:pos [0 0] :elem :O} 2 {:pos [10 5]} 3 {:pos [30 5]}}
+          :bonds {4 {:nodes #{2 3} :ends [2 3] :order 2}}
+          :objects {5 (arrows/set-handle {:kind :arrow :arrow-type :normal :from [4 -1] :to [18 3]
+                                         :anchors {:from {:item [:nodes 1]} :to {:item [:bonds 4] :fraction 0.4}}}
+                                        :bend [11 -4])}}))
+
+(deftest mechanism-ends-follow-their-targets-through-edits
+  (let [document attached-arrow-drawing
+        original (get-in document [:objects 5])
+        move #(v/translate % [3 -7])
+        arrow #(get-in % [:objects 5])
+        moved (arrow (m/transform-selection document #{[:nodes 1]} move))
+        pivoted (arrow (m/transform-selection document #{[:nodes 3]} #(v/translate % [0 10])))
+        reflect (fn [[x y]] [(- x) y])
+        mirrored (arrow (m/transform-selection document #{[:nodes 1] [:bonds 4]} reflect))
+        independent (arrow (m/transform-selection document #{[:objects 5]} move))
+        [copy _ ids] (m/append-document document document [40 10])]
+    (is (= (move (:from original)) (:from moved)))
+    (is (= (:to original) (:to moved)))
+    (is (= (:anchors original) (:anchors moved)))
+    (is (near? (get-in original [:arc :angle]) (get-in moved [:arc :angle])))
+    (is (near-point? (v/translate [18 9] (v/normalize [10 -20] 2)) (:to pivoted)))
+    (is (= (m/transform-object original reflect) mirrored))
+    (is (= original (arrow (m/transform-selection document #{[:objects 5]} identity))))
+    (is (nil? (:anchors independent)))
+    (is (nil? (:anchors (arrow (m/selected-document document #{[:objects 5]})))))
+    (is (= {:to (get-in original [:anchors :to])}
+           (:anchors (arrow (m/delete-selection document #{[:nodes 1]})))))
+    (is (= {:from {:item [:nodes (ids [:nodes 1])]}
+            :to {:item [:bonds (ids [:bonds 4])] :fraction 0.4}}
+           (get-in copy [:objects (ids [:objects 5]) :anchors])))
+    (is (= (get-in original [:anchors :from]) (get-in (arrows/reverse-direction original) [:anchors :to])))))
+
+(deftest mechanism-attachments-survive-editable-formats
+  (doseq [[write read] [[native/write native/read] [svg/write svg/read] [cdxml/write cdxml/read]
+                        [chemdraw/write-binary (comp chemdraw/read cdx/read)]]]
+    (let [loaded (read (write attached-arrow-drawing))
+          anchor (get-in loaded [:objects 5 :anchors])
+          deleted (read (write (m/delete-selection loaded #{[:nodes 1]})))]
+      (is (= [:nodes 1] (get-in anchor [:from :item])))
+      (is (= [:bonds 4] (get-in anchor [:to :item])))
+      (is (near? 0.4 (get-in anchor [:to :fraction])))
+      (is (nil? (get-in deleted [:objects 5 :anchors :from])))
+      (is (= [:bonds 4] (get-in deleted [:objects 5 :anchors :to :item]))))))
+
+(deftest chemdraw-resaved-mechanism-attachments-resolve-renumbered-arrows
+  (let [path "test/fixtures/native/mechanism-attachments-roundtrip"]
+    (doseq [document [(cdxml/read (fs/readFileSync (str path ".cdxml") "utf8"))
+                      (-> (fs/readFileSync (str path ".cdx")) cdx/read chemdraw/read)]]
+      (let [arrows (:objects document)
+            moved (:objects (m/transform-selection document #{[:bonds 10]} #(v/translate % [-12 -2])))]
+        (is (= #{18 19} (set (keys arrows))))
+        (is (= {:from {:item [:nodes 9]} :to {:item [:nodes 1]}} (get-in arrows [18 :anchors])))
+        (is (= [:bonds 3] (get-in arrows [19 :anchors :from :item])))
+        (is (near? 0.5 (get-in arrows [19 :anchors :from :fraction])))
+        (is (= [:nodes 2] (get-in arrows [19 :anchors :to :item])))
+        (is (= (v/translate (get-in arrows [18 :from]) [-12 -2]) (get-in moved [18 :from])))
+        (is (= (arrows 19) (moved 19)))))))
 
 (deftest cubic-geometry-and-bounds
   (let [arch [[0 0] [0 10] [10 10] [10 0]]
