@@ -250,6 +250,26 @@
       ;; Prefer the 120° continuation over a straight extra segment.
       (< (penalty true) (- (penalty false) 1e-9)))))
 
+(defn snap-chain-attachment [document atom toward {:keys [bonds flip?] :as parameters}]
+  (let [start (get-in document [:nodes atom :pos])
+        aim (v/normalize (v/displacement start toward) 1)
+        round #(js/Math.round (* 1e9 %))
+        choices (for [end (m/sprout-positions document atom 1)
+                      turn [-30 30]
+                      :let [first-angle (v/angle (v/displacement start end))
+                            axis (- first-angle turn)
+                            ;; Each bond contributes cos(30°) along the axis.
+                            ;; Only an unmatched first-side step contributes across it.
+                            span [(* bonds 0.5 (js/Math.sqrt 3)) (if (odd? bonds) (/ (- turn) 60) 0)]
+                            direction (v/normalize (v/rotate-degrees span axis) 1)
+                            second-step (v/rotate-degrees [1 0] (- axis turn))]]
+                  {:first-angle first-angle :turn turn
+                   :rank [(- (round (v/inner-product aim direction)))
+                          (round (abs (second second-step)))]})
+        {:keys [first-angle turn]} (first (sort-by :rank choices))
+        turn (if flip? (- turn) turn)]
+    (assoc parameters :angle (- first-angle turn) :flip? (pos? turn))))
+
 (defn- fit-chain [points end]
   (let [start (first points)
         span (v/displacement start end)]

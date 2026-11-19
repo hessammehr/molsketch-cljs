@@ -543,6 +543,76 @@ test("a terminal double bond continues the zigzag through its only junction", as
   await screenshot(page, "standalone-terminal-alkene.png");
 });
 
+test("drag a terminal ethyl with Chain using the same junction as Bond", async t => {
+  const { page, canvas, tool, click, countBonds } = await drawing(t);
+  await tool("Benzene");
+  await click(420, 240);
+  await countBonds(6);
+  const tip = await canvas.locator("[data-bond] line").evaluateAll(lines => {
+    const ends = lines.flatMap(line => [1, 2].map(i =>
+      new DOMPoint(line[`x${i}`].baseVal.value, line[`y${i}`].baseVal.value)
+        .matrixTransform(line.getScreenCTM())));
+    const { x, y } = ends.sort((a, b) => b.x - a.x)[0];
+    return [x, y];
+  });
+  const direction = ([x1, y1, x2, y2]) => Math.atan2(y2 - y1, x2 - x1) * 180 / Math.PI;
+  async function dragEthyl(from, angle = 0, modifier) {
+    const radians = angle * Math.PI / 180;
+    await page.mouse.move(...from);
+    await page.mouse.down();
+    if (modifier) await page.keyboard.down(modifier);
+    await page.mouse.move(from[0] + 62 * Math.cos(radians), from[1] + 62 * Math.sin(radians), { steps: 5 });
+    await page.mouse.up();
+    if (modifier) await page.keyboard.up(modifier);
+  }
+  await tool("Chain");
+  await dragEthyl(tip);
+  await countBonds(8);
+  const [first, second] = (await lineGeometry(canvas)).slice(-2);
+  near(direction(first), 0, 1e-3);
+  near(direction(second), -60, 1e-3);
+  near(bondLength(first), bondLength(second), 1e-4);
+
+  await canvas.press("Control+z");
+  await countBonds(6);
+  await dragEthyl(tip, 0, "Shift");
+  await countBonds(8);
+  const [fixed, mirrored] = (await lineGeometry(canvas)).slice(-2);
+  assert.deepEqual(fixed, first);
+  near(direction(mirrored), 60, 1e-3);
+  near(bondLength(mirrored), bondLength(first), 1e-4);
+
+  await canvas.press("Control+z");
+  await countBonds(6);
+  await dragEthyl(tip, 0, "Alt");
+  await countBonds(8);
+  const [free] = (await lineGeometry(canvas)).slice(-2);
+  near(Math.abs(direction(free)), 30, 1e-3);
+
+  await canvas.press("Control+z");
+  await countBonds(6);
+  await tool("Bond");
+  await page.mouse.click(...tip);
+  await countBonds(7);
+  await page.mouse.click(...await lineEnd(canvas, -1, 2));
+  await countBonds(8);
+  const fromClicks = (await lineGeometry(canvas)).slice(-2);
+  fromClicks.forEach((bond, i) => bond.forEach((coordinate, j) => near(coordinate, [first, second][i][j], 1e-4)));
+
+  await tool("Chain");
+  await dragEthyl(await lineEnd(canvas, -1, 2), 0);
+  await countBonds(10);
+  const [third, fourth] = (await lineGeometry(canvas)).slice(-2);
+  near(direction(third), 0, 1e-3);
+  near(direction(fourth), -60, 1e-3);
+  near(bondLength(third), bondLength(first), 1e-4);
+  near(bondLength(fourth), bondLength(first), 1e-4);
+  await page.reload();
+  await countBonds(10);
+  assert.deepEqual((await lineGeometry(canvas)).slice(-2), [third, fourth]);
+  await screenshot(page, "terminal-ethyl-chain.png");
+});
+
 test("lasso a mechanism arrow closely, add a molecule with Shift and move them together", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Ring");

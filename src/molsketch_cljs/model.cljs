@@ -566,7 +566,9 @@
         (max 0 (- (or (first (filter #(>= % order) targets)) order)
                   order (radical-valence node))))))
 
-(defn sprout-position [document id order]
+(defn sprout-positions
+  "Preferred endpoints for a new bond. A terminal atom can offer two continuations."
+  [document id order]
   (let [position (get-in document [:nodes id :pos])
         length (get-in document [:style :bond-length] (:bond-length default-style))
         incident (for [bond (vals (:bonds document)) :when ((:nodes bond) id)
@@ -595,7 +597,10 @@
                  (cond-> [(- (js/Math.round (* 1000 gap))) (- clearance)
                           (js/Math.round (* 1000 (abs dy)))]
                    (not= 1 degree) (conj (- dx) dy))))]
-    (endpoint (second (first (sort-by rank candidates))))))
+    (mapv (comp endpoint second) (take (if (= 1 degree) 2 1) (sort-by rank candidates)))))
+
+(defn sprout-position [document id order]
+  (first (sprout-positions document id order)))
 
 (defn sprout [document id]
   (let [[document new-id] (add-atom document (sprout-position document id 1))]
