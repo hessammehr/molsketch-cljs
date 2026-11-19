@@ -1520,7 +1520,7 @@
                        nil)]
          [:g {:data-canvas-layer true
               :transform (str "scale(" zoom ") translate(" (- x) " " (- y) ")")}
-          [drawing/structure (or (:document preview) document)]
+          [drawing/structure (or (:document preview) document) (get-in state [:gesture :base])]
           (when (and (= :template (:tool state)) (:template-point state) (nil? (:gesture state)) (nil? preview))
             (let [{:keys [fragment angle import-source]} (:template state)
                   positioned (if import-source templates/positioned-import templates/positioned)]

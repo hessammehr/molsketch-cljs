@@ -92,7 +92,7 @@
         (.set incident-cache bonds index)
         index)))
 
-(defn- incident-bonds [document id]
+(defn incident-bonds [document id]
   (when-let [bonds (:bonds document)]
     (get (bond-incidence bonds) id)))
 
@@ -429,8 +429,9 @@
   (let [defaults (inherit-style reference-style (:style before))
         length (fn [doc bond] (apply v/distance (map #(get-in doc [:nodes % :pos]) (ends bond))))]
     (reduce-kv (fn [doc id bond]
-                 (let [style (inherit-style defaults (:style bond))]
-                   (if (and (> (:order bond 1) 1) (some ids (:nodes bond)) (nil? (:bond-spacing-abs style)))
+                 (let [style (when (and (> (:order bond 1) 1) (some ids (:nodes bond)))
+                               (inherit-style defaults (:style bond)))]
+                   (if (and style (nil? (:bond-spacing-abs style)))
                      (let [previous (length before bond)
                            current (length after bond)]
                        (if (< (abs (- previous current)) 1e-8) doc
@@ -576,7 +577,7 @@
   [document id order]
   (let [position (get-in document [:nodes id :pos])
         length (get-in document [:style :bond-length] (:bond-length default-style))
-        incident (for [bond (vals (:bonds document)) :when ((:nodes bond) id)
+        incident (for [bond (incident-bonds document id)
                        :let [other (first (disj (:nodes bond) id))
                              offset (v/displacement position (get-in document [:nodes other :pos]))]
                        :when (> (v/len offset) 1e-8)]

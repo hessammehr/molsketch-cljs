@@ -68,6 +68,34 @@
         (is (nil? (nth shape 2)))
         (is (= [[0 0] [0 0]] (::drawing/axis (meta shape))))))))
 
+(deftest a-drag-reuses-other-molecules-and-recalculates-crossing-gaps
+  (let [base (-> (assoc m/blank :nodes {1 {:pos [-18 30]} 2 {:pos [18 30] :elem :O}
+                                      3 {:pos [0 -15]} 4 {:pos [0 15]}})
+                 (m/connect 1 2) (m/connect 3 4 {:display :bold :z-order 10}))
+        moved #(m/transform-selection base #{[:bonds 5]} (fn [p] (v/translate p [0 %])))
+        stationary (get (drawing/bond-artwork base) 6)]
+    (doseq [[offset crosses?] [[-30 true] [-60 false]]
+            :let [preview (moved offset)
+                  reused (xml/hiccup (drawing/structure preview base))
+                  full (xml/hiccup (drawing/structure (into {} preview)))
+                  painted (drawing/bond-artwork preview)]]
+      (is (= full reused))
+      (is (identical? stationary (painted 6)))
+      (is (= crosses? (boolean (seq (shape-polygons (painted 5)))))))))
+
+(deftest previewing-a-bond-join-or-split-rebuilds-its-stroke-neighbours
+  (let [base (-> (assoc m/blank :nodes {1 {:pos [0 30]} 2 {:pos [14 30] :elem :N}
+                                      3 {:pos [20 40]} 4 {:pos [33 35]}
+                                      5 {:pos [20 0]} 6 {:pos [34 0]}})
+                 (m/connect 1 2) (m/connect 3 4) (m/connect 5 6))
+        original (get (drawing/bond-artwork base) 9)
+        joined (m/connect base 2 3)
+        split (m/delete-selection joined #{[:bonds 10]})]
+    (doseq [[before after] [[base joined] [joined split]]]
+      (is (= (xml/hiccup (drawing/structure (into {} after)))
+             (xml/hiccup (drawing/structure after before))))
+      (is (identical? original (get (drawing/bond-artwork after) 9))))))
+
 (defn polygon-error [a b]
   (let [directed (fn [p q] (apply max (map (fn [point] (apply min (map #(v/distance-squared point %) q))) p)))]
     (max (directed a b) (directed b a))))

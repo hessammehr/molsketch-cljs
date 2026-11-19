@@ -22,20 +22,20 @@
 (defn atom-runs [document id]
   (let [{:keys [elem label label-runs label-face label-visibility hide-hydrogens? charge isotope radical]
          :or {elem :C charge 0 label-face 0}} (get-in document [:nodes id])
-        hydrogen-isotope (when (= elem :H) (get {2 "D" 3 "T"} isotope))
-        h (m/hydrogens document id)]
+        hydrogen-isotope (when (= elem :H) (get {2 "D" 3 "T"} isotope))]
     (cond
       (seq label-runs) label-runs
       (and (nil? label) (not= label-visibility :show) (= elem :C) (zero? charge) (nil? isotope) (not (pos? (or radical 0)))
            (seq (m/neighbours document id))) []
-      :else (mapv #(update % :face (fn [face] (bit-or label-face (or face 0))))
-                   (concat (when (and isotope (not hydrogen-isotope)) [{:text (str isotope) :face 64}])
-                         (if label (formula-runs label) [{:text (or hydrogen-isotope (name elem))}])
-                         (when (and (not label) (not hide-hydrogens?) (pos? h))
-                           (cond-> [{:text "H"}] (> h 1) (conj {:text (str h) :face 32})))
-                         (when-not (zero? charge)
-                           [{:text (str (when (> (abs charge) 1) (abs charge)) (if (pos? charge) "+" "−")) :face 64}])
-                         (when (pos? (or radical 0)) [{:text (if (= radical 2) "•" ":") :face (if (= radical 2) 65 1)}]))))))
+      :else (let [h (m/hydrogens document id)]
+              (mapv #(update % :face (fn [face] (bit-or label-face (or face 0))))
+                    (concat (when (and isotope (not hydrogen-isotope)) [{:text (str isotope) :face 64}])
+                            (if label (formula-runs label) [{:text (or hydrogen-isotope (name elem))}])
+                            (when (and (not label) (not hide-hydrogens?) (pos? h))
+                              (cond-> [{:text "H"}] (> h 1) (conj {:text (str h) :face 32})))
+                            (when-not (zero? charge)
+                              [{:text (str (when (> (abs charge) 1) (abs charge)) (if (pos? charge) "+" "−")) :face 64}])
+                            (when (pos? (or radical 0)) [{:text (if (= radical 2) "•" ":") :face (if (= radical 2) 65 1)}])))))))
 
 (defn formula-groups [runs]
   (let [radical (when (#{":" "•"} (:text (last runs))) (last runs))
@@ -84,7 +84,7 @@
               (update-in document [:nodes id] dissoc :label-pos :label-box :label-anchor :label-reverse? :label-alignment)
               document)) after ids))
 
-(defn label-layout [document id]
+(defn- layout-label [document id canonical-runs]
   (let [node (get-in document [:nodes id])
         centered? (and (seq (get-in node [:abbreviation :ports])) (nil? (:label-pos node)))
         alignment (or (:label-alignment node)
@@ -94,7 +94,6 @@
         s (style document node)
         s (if (and (#{:above :below} alignment) (nil? (get-in node [:style :line-height])))
             (assoc s :line-height (* (/ 7 6) (/ (- (get-in (typography/measure-run s {:text "N"}) [:box 0 1])) (:font-size s)))) s)
-        canonical-runs (atom-runs document id)
         right? (= alignment :right)
         runs (case alignment
                :above (stack-formula-runs canonical-runs true)
@@ -119,23 +118,29 @@
      :box (or (:label-box node) (typography/translate-box (:box layout) [left baseline])
               [[x y] [x y]])}))
 
+(defn label-layout [document id]
+  (layout-label document id (atom-runs document id)))
+
 (defn rich-text [document entity runs [x y]]
   (typography/text (style document entity) entity runs [x y]))
 
 (defn atom-label [document id]
-  (let [{:keys [runs pos anchor style]} (label-layout document id)]
-    (when (seq runs) (rich-text document (assoc (get-in document [:nodes id]) :text-anchor anchor :style style) runs pos))))
+  (let [runs (atom-runs document id)]
+    (when (seq runs)
+      (let [{:keys [runs pos anchor style]} (layout-label document id runs)]
+        (rich-text document (assoc (get-in document [:nodes id]) :text-anchor anchor :style style) runs pos)))))
 
 (defn clip-label
   ([document id toward] (clip-label document id toward (:line-width (style document {}))))
   ([document id toward width] (clip-label document id toward width nil))
   ([document id toward width margin]
    (let [p (get-in document [:nodes id :pos])
-         {:keys [runs pos anchor style]} (label-layout document id)
+         runs (atom-runs document id)
          [dx dy :as axis] (v/displacement p toward)
          length (v/len axis)]
      (if (or (empty? runs) (zero? length)) p
-         (let [clearance (typography/label-clearance style {:text-anchor anchor} runs pos p
+         (let [{:keys [runs pos anchor style]} (layout-label document id runs)
+               clearance (typography/label-clearance style {:text-anchor anchor} runs pos p
                                                     (js/Math.atan2 dy dx) (or margin (:margin style)) width)]
            (v/translate p (v/scale axis (/ clearance length))))))))
 
@@ -168,7 +173,7 @@
 (defn space-terminal-label [document id]
   (let [[neighbour & rest] (m/neighbours document id)
         bond (when (and neighbour (empty? rest))
-               (first (filter #(= #{id neighbour} (:nodes %)) (vals (:bonds document)))))]
+               (first (filter #(= #{id neighbour} (:nodes %)) (m/incident-bonds document id))))]
     (if (and bond (m/plain-single-bond? bond) (seq (atom-runs document id))
              (nil? (get-in document [:nodes id :label-pos])))
       (let [width (:line-width (style document bond))
@@ -315,8 +320,8 @@
   ([document end opposite] (axial-joins document end opposite #{:solid :bold}))
   ([document end opposite displays]
    (when-not (seq (atom-runs document end))
-     (for [bond (vals (:bonds document))
-           :when (and ((:nodes bond) end) (not ((:nodes bond) opposite))
+     (for [bond (m/incident-bonds document end)
+           :when (and (not ((:nodes bond) opposite))
                       (displays (:display bond :solid))
                       (not (centred-double? document bond)))
            :let [other (first (disj (:nodes bond) end))
@@ -334,8 +339,7 @@
                ;; The two strokes can meet alone or straddle a centred double.
                (let [degree (count (m/neighbours document id))]
                  (or (= degree 2)
-                     (and (= degree 3) (some #(and ((:nodes %) id) (centred-double? document %))
-                                             (vals (:bonds document)))))))
+                     (and (= degree 3) (some #(centred-double? document %) (m/incident-bonds document id))))))
       (let [cross (- (* ax by) (* ay bx))
             cosine (v/inner-product a b)]
         (when (and (> (v/len a) 0) (> (v/len b) 0) (or (> (abs cross) 1e-8) (neg? cosine)))
@@ -623,35 +627,65 @@
 (defn bond-depth [id bond]
   [(or (:z-order bond) id) id])
 
-(defn- paint-bonds [document]
-  (let [ordered (sort (keys (:bonds document)))
-        shapes (into {} (map (fn [id] [id (bond document id)])) ordered)
-        axis #(-> (shapes %) meta ::axis)
+(defn- paint-bonds [document shapes]
+  (let [axis #(-> (shapes %) meta ::axis)
         gaps (crossings/intersections
               (for [[id bond] (:bonds document)]
                 {:id id :axis (axis id) :nodes (:nodes bond) :depth (bond-depth id bond)}))]
-    (for [id ordered
-          :let [shape (shapes id)
-                margin (:margin (style document (get-in document [:bonds id])))
-                bands (keep (fn [[over point]]
-                              (crossings/band (bond-primitives (shapes over)) (axis over) point margin))
-                            (gaps id))]]
-      [id (if (seq bands)
-            [:g {:data-bond id}
-             (map-indexed (fn [i [paint outline]]
-                            (with-meta [:polygon {:points (points outline) :fill paint}] {:key i}))
-                          (crossings/clipped-ink (bond-primitives shape) bands))]
-            shape)])))
+    (reduce-kv
+     (fn [artwork id intersections]
+       (let [shape (shapes id)
+             margin (:margin (style document (get-in document [:bonds id])))
+             bands (keep (fn [[over point]]
+                           (crossings/band (bond-primitives (shapes over)) (axis over) point margin))
+                         intersections)]
+         (cond-> artwork
+           (seq bands)
+           (assoc id [:g {:data-bond id}
+                      (map-indexed (fn [i [paint outline]]
+                                     (with-meta [:polygon {:points (points outline) :fill paint}] {:key i}))
+                                   (crossings/clipped-ink (bond-primitives shape) bands))]))))
+     shapes gaps)))
 
 (defonce ^:private bond-layouts (js/WeakMap.))
 
-(defn- bond-layout [document]
+(defn- changed-entries [before after]
+  (remove (fn [[id item]] (identical? item (get before id))) after))
+
+(defn- changed-components [document base]
+  ;; An edited ring can change stroke placement on bonds away from the edited atom.
+  (let [before (:bonds base) after (:bonds document)
+        ;; Both ends of removed bonds matter when a component splits.
+        edited-ends (when-not (identical? before after)
+                      (mapcat (comp :nodes second) (concat (changed-entries before after)
+                                                          (changed-entries after before))))
+        seeds (concat (map first (changed-entries (:nodes base) (:nodes document))) edited-ends)]
+    (reduce (fn [changed id]
+              (if (changed id) changed (into changed (m/component document id))))
+            #{} seeds)))
+
+(defn- atom-artwork [document previous changed]
+  (into (sorted-map)
+        (map (fn [id] [id (or (when-not (changed id) (previous id))
+                              [(outside-bond-join document id) (atom-label document id)])]))
+        (keys (:nodes document))))
+
+(defn- bond-layout [document & [base]]
   (or (.get bond-layouts document)
-      (let [aromatic (keep (fn [system]
+      (let [previous (when (and base (every? #(identical? (document %) (base %)) [:style :aromatic]))
+                       (.get bond-layouts base))
+            changed (if previous (changed-components document base) #{})
+            aromatic (keep (fn [system]
                              (when-let [shape (delocalized-shape document system)] [(:bonds system) shape]))
                            (mapcat :systems (m/current-aromatic document)))
             drawn (reduce #(assoc-in %1 [:bonds %2 ::draw-order] 1) document (mapcat first aromatic))
-            layout {:aromatic aromatic :drawn drawn :bonds (into (sorted-map) (paint-bonds drawn))}]
+            shapes (into (sorted-map)
+                         (map (fn [[id edge]]
+                                [id (or (when-not (some changed (:nodes edge)) (get-in previous [:shapes id]))
+                                        (bond drawn id))]))
+                         (:bonds drawn))
+            atoms (atom-artwork drawn (get previous :atoms {}) changed)
+            layout {:aromatic aromatic :shapes shapes :atoms atoms :bonds (paint-bonds drawn shapes)}]
         (.set bond-layouts document layout)
         layout)))
 
@@ -682,17 +716,16 @@
                      [(conj boxes (:box label)) (assoc labels id label)]))
                  [boxes (sorted-map)] visible))))))
 
-(defn structure [document]
+(defn structure [document & [base]]
   (let [annotations (stereo-label-layouts document)
-        {:keys [aromatic drawn bonds]} (bond-layout document)
-        document drawn
+        {:keys [aromatic atoms bonds]} (bond-layout document base)
         shapes (concat
-                (for [id (sort (keys (:nodes document))) :let [join (outside-bond-join document id)] :when join]
+                (for [[id [join]] atoms :when join]
                   [[:nodes id] (with-meta join {:key (str "j" id)})])
                 (for [[id shape] bonds] [[:bonds id] (with-meta shape {:key (str "b" id)})])
                 (for [[bonds shape] aromatic :let [id (apply min bonds)]]
                   [[:bonds id] (with-meta shape {:key (str "aromatic" id)})])
-                (for [id (sort (keys (:nodes document))) :let [label (atom-label document id)] :when label]
+                (for [[id [_ label]] atoms :when label]
                   [[:nodes id] (with-meta label {:key (str "n" id)})])
                 (for [[id {:keys [style runs pos]}] annotations]
                   [[:nodes id] (with-meta (assoc-in (typography/text style {} runs pos) [1 :data-stereo-label] id)

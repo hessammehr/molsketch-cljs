@@ -112,9 +112,8 @@
          :elem (:elem node :C) :charge (:charge node 0) :radical (:radical node 0)))
 
 (defn incident-bonds [document id]
-  (into {} (keep (fn [bond] (when ((:nodes bond) id)
-                              [(first (disj (:nodes bond) id)) bond])))
-        (vals (:bonds document))))
+  (into {} (map (fn [bond] [(first (disj (:nodes bond) id)) bond]))
+        (m/incident-bonds document id)))
 
 (defn join-atoms
   "Share one atom between two pieces of artwork. The target keeps its ID and position."
