@@ -65,9 +65,10 @@
         document (reactions/retain-compatible-auto-maps document previous)
         document (if (identical? (:bonds document) (:bonds previous)) document
                     (-> document m/retain-brackets m/synchronize-groups m/reconcile-schemes ring-fills/retain))
-        document (reaction-geometry/reflow-edited-participants previous document)
+        {:keys [document blocked?]} (reaction-geometry/reflow-edited-participants previous document)
         items (m/all-items document)]
     (-> state (update :history h/commit document)
+        (assoc :reaction-arrow-blocked? blocked?)
         (dissoc :gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
                 :transform-edit :alignment :reaction-edit :reaction-extension :bridge)
         (update :selection #(m/expand-selection document (set/intersection % items)))
@@ -1168,14 +1169,15 @@
 (defn preview-construction [state build]
   (try
     (let [{:keys [document selection attachment fusion connect-to]} (build)
-          document (reaction-geometry/reflow-edited-participants (get-in state [:gesture :base]) document)]
-      (cond-> (-> state (assoc-in [:gesture :preview] document) (update :gesture dissoc :error :attachment :fusion :connect-to))
+          {:keys [document blocked?]} (reaction-geometry/reflow-edited-participants (get-in state [:gesture :base]) document)]
+      (cond-> (update state :gesture #(-> % (assoc :preview document :reaction-arrow-blocked? blocked?)
+                                         (dissoc :error :attachment :fusion :connect-to)))
         selection (assoc-in [:gesture :selection] selection)
         attachment (assoc-in [:gesture :attachment] attachment)
         connect-to (assoc-in [:gesture :connect-to] connect-to)
         fusion (assoc-in [:gesture :fusion] fusion)))
     (catch :default error
-      (-> state (update :gesture dissoc :preview :attachment :fusion :connect-to)
+      (-> state (update :gesture dissoc :preview :attachment :fusion :connect-to :reaction-arrow-blocked?)
           (assoc-in [:gesture :error] (.-message error))
           (assoc :message (.-message error))))))
 
@@ -1417,7 +1419,7 @@
 
 (defn history-step [state step]
   (-> (if (import-placement? state) (disarm-template state) (cancel state))
-      (dissoc :reaction-edit :bridge) (update :history step) (assoc :selection #{} :hover nil)))
+      (dissoc :reaction-edit :bridge :reaction-arrow-blocked?) (update :history step) (assoc :selection #{} :hover nil)))
 
 (defn undo [state] (history-step state h/undo))
 (defn redo [state] (history-step state h/redo))
@@ -1738,12 +1740,12 @@
             properties (merge properties (atoms/typography-properties fields))
             node (atoms/update-node (get-in base [:nodes id] {}) properties (get-in base [:style :font]))
             [preview id] (if id [(m/edit-atom base id node) id] (m/add-atom base position node))
-            preview (reaction-geometry/reflow-edited-participants base (reflow-atom-label preview id properties))]
+            {:keys [document blocked?]} (reaction-geometry/reflow-edited-participants base (reflow-atom-label preview id properties))]
         (-> state (assoc-in [:atom-edit :fields] fields)
-            (assoc-in [:atom-edit :preview] (m/retain-warnings preview)) (assoc-in [:atom-edit :result-id] id)
+            (update :atom-edit assoc :preview (m/retain-warnings document) :result-id id :reaction-arrow-blocked? blocked?)
             (update :atom-edit dissoc :error)))
       (catch :default error (-> state (assoc-in [:atom-edit :error] (.-message error))
-                               (update :atom-edit dissoc :preview))))))
+                               (update :atom-edit dissoc :preview :reaction-arrow-blocked?))))))
 
 (defn apply-atom-edit [state]
   (let [{:keys [base preview error result-id id]} (:atom-edit state)]

@@ -2938,6 +2938,92 @@ test("edit an intermediate without drawing through its linked arrow", async t =>
   });
 });
 
+test("fit a linked arrow as a molecule grows into a narrow gap", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  await tool("Benzene");
+  await click(180, 280);
+  await click(351, 280);
+  await countBonds(12);
+  await tool("Arrow");
+  await drag([180, 280], [351, 280]);
+  const shaft = canvas.locator('path[fill="none"][stroke-width]').first();
+  await shaft.waitFor({ state: "attached" });
+  const zoom = () => shaft.evaluate(path => path.getScreenCTM().a);
+  const ends = () => shaft.evaluate(path => {
+    const tip = path.nextElementSibling;
+    return [path, tip].map(element => {
+      const p = element.getPointAtLength(0).matrixTransform(element.getScreenCTM());
+      return [p.x, p.y];
+    });
+  });
+  const originalScale = await zoom();
+  const original = await ends();
+  const edge = [315, 280], terminal = [279, 280], crowded = [243, 280];
+  await tool("Bond");
+  await drag(edge, terminal);
+  await countBonds(13);
+  const extended = await ends();
+  assert.ok(extended[0][0] < original[0][0]);
+  assert.ok(extended[1][0] < original[1][0] - 22);
+
+  await tool("Select");
+  await page.mouse.move(...await point(terminal));
+  await canvas.press("o");
+  const label = canvas.locator("text").filter({ hasText: /^(HO|OH)$/ });
+  await label.waitFor();
+  const compact = await ends();
+  near(compact[0][1], compact[1][1], 0.01);
+  assert.ok(compact[0][0] - (await point([216, 280]))[0] > 4);
+  assert.ok((await label.boundingBox()).x - compact[1][0] > 4);
+  assert.ok(compact[1][0] - compact[0][0] < 36);
+  assert.ok(await shaft.evaluate(path => path.getTotalLength()) > 3);
+
+  await tool("Bond");
+  await page.mouse.move(...await point(terminal));
+  await page.mouse.down();
+  await page.mouse.move(...await point(crowded), { steps: 5 });
+  await countBonds(14);
+  const warning = page.getByRole("status").getByText("Leave more space between the molecules for the linked arrow");
+  await warning.waitFor();
+  await page.mouse.up();
+  await warning.waitFor();
+  await canvas.press("Control+z");
+  await countBonds(13);
+  await label.waitFor();
+  await warning.waitFor({ state: "detached" });
+  assert.deepEqual(await ends(), compact);
+  await tool("Select");
+  await click(720, 385);
+  await screenshot(page, "compact-reaction.png");
+
+  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("Export format").selectOption("cdx");
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    tools.getByRole("button", { name: "Save CDX", exact: true }).click(),
+  ]);
+  const name = "compact-reaction.cdx";
+  const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+  if (folder) await download.saveAs(resolve(folder, name));
+  const buffer = await readFile(await download.path());
+  await tools.getByText("File", { exact: true }).click();
+  await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+  await countBonds(0);
+  await tools.getByText("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
+  await countBonds(13);
+  await label.waitFor();
+  const loaded = await ends();
+  const loadedScale = await zoom();
+  near((loaded[1][0] - loaded[0][0]) / loadedScale, (compact[1][0] - compact[0][0]) / originalScale, 0.02);
+  assert.ok((await label.boundingBox()).x - loaded[1][0] > 4);
+  await label.click();
+  await canvas.press("Delete");
+  await countBonds(12);
+  const expanded = await ends();
+  near((expanded[1][0] - expanded[0][0]) / loadedScale, (original[1][0] - original[0][0]) / originalScale, 0.02);
+});
+
 test("start and branch a linked route without overlapping the existing product", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const extension = page.getByRole("region", { name: "Extend reaction" });

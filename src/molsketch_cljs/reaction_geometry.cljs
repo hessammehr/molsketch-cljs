@@ -25,16 +25,38 @@
                (v/segment-intersects-box? from to (padded-box box margin))))
         boxes))
 
-(defn arrow-between [document boxes source product {:keys [from to] :as arrow}]
+(defn- shaft-length [axis [from to]]
+  (v/inner-product axis (v/displacement from to)))
+
+(defn- fit-ends [document arrow axis clip]
   (let [unit (get-in document [:style :bond-length])
-        gap (* 0.5 unit)
+        gap (* 0.5 unit)]
+    (when-let [preferred (clip gap)]
+      (let [preferred-length (shaft-length axis preferred)]
+        (if (>= preferred-length unit)
+          preferred
+          (let [{:keys [margin line-width bold-width head-length]} (arrows/head-style (drawing/style document arrow))
+                width (if (= :bold (:line-type arrow)) bold-width line-width)
+                head-count (count (remove #{:none} [(arrows/head-shape arrow) (arrows/tail-shape arrow)]))
+                head-count (if (= :equilibrium (:arrow-type arrow)) (min 1 head-count) head-count)
+                minimum (min unit (+ (* head-count head-length) (max (* 3 width) (* 0.22 unit))))]
+            (when-let [tight (clip (min gap (+ margin width)))]
+              (let [available (shaft-length axis tight)]
+                (when (>= available minimum)
+                  (if (<= available unit) tight
+                    (let [fraction (/ (- available unit) (- available preferred-length))]
+                      (mapv #(curves/interpolate %1 %2 fraction) tight preferred))))))))))))
+
+(defn arrow-between [document boxes source product {:keys [from to] :as arrow}]
+  (let [axis (v/normalize (v/displacement from to) 1)
         source-box (boxes source) product-box (boxes product)
-        start (or (second (v/segment-box-interval from to (padded-box source-box gap))) 0)
-        end (or (first (v/segment-box-interval from to (padded-box product-box gap))) 1)
-        tail (curves/interpolate from to start) head (curves/interpolate from to end)
-        error (cond (< (* (- end start) (v/distance from to)) unit)
-                    "Leave more space between the molecules"
-                    (obstructed? boxes source product tail head (/ gap 2))
+        clip (fn [gap]
+               (let [start (or (second (v/segment-box-interval from to (padded-box source-box gap))) 0)
+                     end (or (first (v/segment-box-interval from to (padded-box product-box gap))) 1)]
+                 [(curves/interpolate from to start) (curves/interpolate from to end)]))
+        [tail head :as ends] (fit-ends document arrow axis clip)
+        error (cond (not ends) "Leave more space between the molecules"
+                    (obstructed? boxes source product tail head (* 0.25 (get-in document [:style :bond-length])))
                     "Another molecule is between the arrow ends")]
     {:error error :arrow (when-not error (assoc arrow :from tail :to head))}))
 
@@ -202,22 +224,27 @@
   (let [unit (get-in document [:style :bond-length])
         gap (* 0.5 unit)
         axis (v/normalize (v/displacement from to) 1)
-        a (boxes source)
-        b (boxes product)
-        edge #(edge-on-axis from axis %1 gap %2)]
-    (if-let [[old-a new-a old-b new-b]
-             (when (every? some? previous-boxes)
-               (let [edges [(edge (first previous-boxes) second) (edge a second)
-                            (edge (second previous-boxes) first) (edge b first)]]
-                 (when (every? some? edges) edges)))]
-      ;; Each end follows the movement of the corresponding edge along the existing shaft.
-      (let [start (v/translate from (v/displacement old-a new-a))
-            end (v/translate to (v/displacement old-b new-b))]
-        (when (and (>= (v/inner-product axis (v/displacement start end)) unit)
-                   (not (obstructed? boxes source product start end (/ gap 2))))
+        current-boxes [(boxes source) (boxes product)]
+        clip (fn [[a b] padding]
+               (when (and a b)
+                 (let [start (edge-on-axis from axis a padding second)
+                       end (edge-on-axis from axis b padding first)]
+                   (when (and start end) [start end]))))
+        [old-a old-b] (clip previous-boxes gap)
+        [new-a new-b] (clip current-boxes gap)]
+    (if (and old-a new-a)
+      ;; Preserve the previous clearances unless one of the arrangements needs a compact arrow.
+      (let [relative [(v/translate from (v/displacement old-a new-a))
+                      (v/translate to (v/displacement old-b new-b))]
+            preferred? (and (>= (shaft-length axis [old-a old-b]) (- unit 1e-8))
+                            (>= (shaft-length axis relative) (- unit 1e-8)))
+            [start end :as ends] (if preferred? relative
+                                   (fit-ends document arrow axis #(clip current-boxes %)))]
+        (when (and ends (not (obstructed? boxes source product start end (/ gap 2))))
           (assoc arrow :from start :to end)))
       (:arrow (arrow-between document boxes source product
-                             (assoc arrow :from (v/box-center a) :to (v/box-center b)))))))
+                             (assoc arrow :from (v/box-center (first current-boxes))
+                                          :to (v/box-center (second current-boxes))))))))
 
 (defn reflow-edited-participants [before document]
   (if (and (seq (:schemes before))
@@ -243,18 +270,23 @@
                                    (= source (remaining-participant document old-source))
                                    (= product (remaining-participant document old-product))
                                    (not= [a b] old-boxes))
-                        :let [resized (resized-arrow document @boxes source product old-boxes arrow)]
-                        :when resized
-                        :let [updated (reduce (fn [result end]
-                                                (if (< (v/distance-squared (arrow end) (result end)) 1e-16)
-                                                  (assoc result end (arrow end)) result))
-                                              resized [:from :to])]
+                        :let [resized (resized-arrow document @boxes source product old-boxes arrow)
+                              updated (when resized
+                                        (reduce (fn [result end]
+                                                  (if (< (v/distance-squared (arrow end) (result end)) 1e-16)
+                                                    (assoc result end (arrow end)) result))
+                                                resized [:from :to]))]
                         :when (not= arrow updated)]
                     [id updated])]
-      (reduce (fn [drawing [id arrow]]
-                (move-arrow before drawing id arrow (condition-rows before #{id} #{})))
-              document changes))
-    document))
+      (reduce (fn [{drawing :document :as result} [id arrow]]
+                (if arrow
+                  (assoc result :document (move-arrow before drawing id arrow (condition-rows before #{id} #{})))
+                  (assoc result :blocked? true)))
+              {:document document} changes))
+    {:document document}))
+
+(defn follow-edited-participants [before document]
+  (:document (reflow-edited-participants before document)))
 
 (defn update-arrow [document id updated follow?]
   (let [arrow (get-in document [:objects id])

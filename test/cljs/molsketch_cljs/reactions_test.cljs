@@ -48,6 +48,20 @@
       (is (= "Leave more space between the molecules" (:error failed)))
       (is (nil? (:arrow failed))))))
 
+(deftest a-short-link-keeps-both-ends-clear-and-still-rejects-an-obstruction
+  (let [source #{1} product #{2}
+        boxes {source [10 25 20 35] product [39 25 49 35]}
+        arrow {:kind :arrow :from [15 30] :to [44 30]}
+        forward (:arrow (geometry/arrow-between m/blank boxes source product arrow))
+        backward (:arrow (geometry/arrow-between m/blank boxes product source
+                                                 (assoc arrow :from (:to arrow) :to (:from arrow))))
+        blocked (geometry/arrow-between m/blank (assoc boxes #{3} [29 27 30 33]) source product arrow)]
+    (is (< 22 (first (:from forward)) (first (:to forward)) 37))
+    (is (< 9 (v/distance (:from forward) (:to forward)) (get-in m/blank [:style :bond-length])))
+    (is (< (v/distance (:from forward) (:to backward)) 1e-8))
+    (is (< (v/distance (:to forward) (:from backward)) 1e-8))
+    (is (= {:arrow nil :error "Another molecule is between the arrow ends"} blocked))))
+
 (deftest native-resaves-keep-the-directly-drawn-route
   (async done
     (let [filename "direct-reaction-route"
@@ -163,6 +177,24 @@
       (-> (js/Promise.all #js [(reaction-smiles/write source) (reaction-smiles/write restored)])
           (.then (fn [values]
                    (is (= "c1ccccc1>>Oc1ccccc1\nOc1ccccc1>>c1ccccc1" (aget values 0) (aget values 1)))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest compact-reaction-retains-its-shaft-and-links-in-a-native-resave
+  (async done
+    (let [source (-> (fs/readFileSync "test/fixtures/transfer/compact-reaction.cdx") cdx/read chemdraw/read)
+          restored (cdxml/read (fs/readFileSync "test/fixtures/native/compact-reaction.cdxml" "utf8"))
+          arrow (fn [document]
+                  (let [step (first (mapcat val (:schemes document)))]
+                    (is (:follow-participants? step))
+                    (get-in document [:objects (first (:arrows step))])))
+          before (arrow source)
+          after (arrow restored)]
+      (is (< 8 (v/distance (:from after) (:to after)) 11))
+      (is (every? #(< (v/distance (before %) (after %)) 0.01) [:from :to]))
+      (-> (js/Promise.all #js [(reaction-smiles/write source) (reaction-smiles/write restored)])
+          (.then (fn [values]
+                   (is (= "c1ccccc1>>Oc1ccccc1" (aget values 0) (aget values 1)))
                    (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 

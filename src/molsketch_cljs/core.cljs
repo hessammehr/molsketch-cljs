@@ -1681,6 +1681,8 @@
                "Move the pointer to choose a position for the product · Esc cancels")
              (editor/join-status state) (editor/transform-status state)
              (get-in state [:gesture :drag-hint])
+             (when (:reaction-arrow-blocked? (or (:gesture state) (:atom-edit state) state))
+               "Leave more space between the molecules for the linked arrow")
              (when (get-in state [:gesture :connect-to]) "Release to connect to this atom")
              (when (= :template (:tool state)) (get-in state [:template-preview :error]))
              (when (= :bridge (:tool state)) (:error (editor/bridge-preview state)))

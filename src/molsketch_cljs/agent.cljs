@@ -537,7 +537,7 @@
                                                              bonds-changed? (not (identical? (:bonds previous) (:bonds document)))
                                                              document (cond-> document bonds-changed?
                                                                         (-> m/retain-brackets m/synchronize-groups m/reconcile-schemes ring-fills/retain))
-                                                             document (reaction-geometry/reflow-edited-participants previous document)]
+                                                             document (reaction-geometry/follow-edited-participants previous document)]
                                                          (cond-> (assoc result :document document)
                                                            bonds-changed?
                                                            (update :selection #(m/expand-selection document %))))))
