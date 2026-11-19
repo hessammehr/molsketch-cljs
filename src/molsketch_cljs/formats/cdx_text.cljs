@@ -15,6 +15,24 @@
 
 (defn utf8 [text] (vec (.encode (js/TextEncoder.) text)))
 
+(def ^:private caption-scripts
+  (into {} (concat (map #(vector %1 [32 %2]) "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎" "0123456789+–=()")
+                   (map #(vector %1 [64 %2]) "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾" "0123456789+–=()"))))
+
+(defn binary-caption-runs [runs]
+  (into []
+        (mapcat (fn [{:keys [text] :as run}]
+                  (let [script? (pos? (bit-and (:face run 0) 96))
+                        compatible (fn [character]
+                                     (or (when-not script? (caption-scripts character))
+                                         [0 (if (= "−" character) "–" character)]))]
+                    (if (empty? text) [run]
+                      (for [part (partition-by first (map compatible text))
+                            :let [face (ffirst part)]]
+                        (cond-> (assoc run :text (apply str (map second part)))
+                          (pos? face) (update :face #(bit-or (or % 0) face))))))))
+        runs))
+
 (defn read-fonts [data]
   (if data
     (loop [offset 4 remaining (cdx/integer (subvec data 2 4) false) result {}]

@@ -3,7 +3,9 @@
             [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.agent :as agent]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.formats.cdx :as binary]
             [molsketch-cljs.formats.cdxml :as cdxml]
+            [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.native :as native]
             [molsketch-cljs.formats.xml :as xml]
             [molsketch-cljs.model :as model]
@@ -16,8 +18,9 @@
 (defn cases []
   (js->clj (js/JSON.parse (fs/readFileSync (str fixture-root "cases.json") "utf8")) :keywordize-keys true))
 
-(defn load-document [{:keys [cdxml drawing sdf smiles style commands]}]
+(defn load-document [{:keys [cdx cdxml drawing sdf smiles style commands]}]
   (-> (cond
+        cdx (js/Promise.resolve (chemdraw/read (binary/read (fs/readFileSync (str fixture-root cdx)))))
         cdxml (js/Promise.resolve (cdxml/read (fs/readFileSync (str fixture-root cdxml) "utf8")))
         drawing (js/Promise.resolve (native/read (fs/readFileSync (str fixture-root drawing) "utf8")))
         sdf (transfer/read-text (fs/readFileSync (str fixture-root sdf) "utf8") sdf)

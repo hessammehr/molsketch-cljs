@@ -961,9 +961,21 @@
 
 (def mac-roman-characters (delay (set (text/decode (vec (range 256)) 10000))))
 
+(defn binary-caption [object]
+  (if (= :text (:kind object))
+    (let [runs (or (:runs object) [{:text (:text object)}])
+          formatted (text/binary-caption-runs runs)]
+      (if (= runs formatted) object
+        (assoc object :runs formatted :text (apply str (map :text formatted)))))
+    object))
+
 (defn cdx-caption-warnings [document]
-  (when (some #(and (= :text (:kind %)) (not-every? @mac-roman-characters (:text %))) (vals (:objects document)))
-    ["ChemDraw 18 on macOS can truncate Unicode captions when re-saving CDX. CDXML preserves the tested captions."]))
+  (let [captions (filter #(= :text (:kind %)) (vals (:objects document)))]
+    (cond-> []
+      (some #(re-find #"[−₋⁻]" (:text % "")) captions)
+      (conj "CDX uses an en dash for Unicode minus signs in captions.")
+      (some #(not-every? @mac-roman-characters (:text (binary-caption %))) captions)
+      (conj "ChemDraw 18 on macOS can truncate Unicode captions when re-saving CDX. CDXML preserves the tested captions."))))
 
 (defn stereo-warnings [tree]
   (when (:split-stereo-groups tree)
@@ -1446,3 +1458,6 @@
             delta [(max 0 (- 36 left)) (max 0 (- 36 top))]]
         (if (= [0 0] delta) document
             (m/transform-selection document (m/all-items document) #(v/translate % delta))))))
+
+(defn write-binary [document]
+  (-> document (update :objects update-vals binary-caption) place-on-page write cdx/write))

@@ -20,7 +20,6 @@
             [molsketch-cljs.util :as v]
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.formats.emf :as emf]
-            [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.native :as native]
@@ -217,7 +216,7 @@
                  (case format
                    :svg (transfer/download (svg/write document) "image/svg+xml" "structure.svg")
                    :emf (transfer/download (emf/write document) "image/emf" "structure.emf")
-                   :cdx (transfer/download (cdx/write (chemdraw/write (chemdraw/place-on-page document))) "chemical/x-cdx" "structure.cdx")
+                   :cdx (transfer/download (chemdraw/write-binary document) "chemical/x-cdx" "structure.cdx")
                    :cdxml (transfer/download (cdxml/write (chemdraw/place-on-page document)) "chemical/x-cdxml" "structure.cdxml")
                    (:mol :sdf)
                    (-> (chemistry/export-ctfile document format)

@@ -1368,7 +1368,9 @@ test("draw and export a reductive amination with a co-reactant", async t => {
   const expected = ["CN.O=Cc1ccccc1>>C/N=C/c1ccccc1", "C/N=C/c1ccccc1>>CNCc1ccccc1"];
   assert.deepEqual((await exportDrawing("smiles")).toString().trim().split(/\r?\n/), expected);
   const binary = await exportDrawing("cdx");
-  await page.getByRole("status").getByText("can truncate Unicode captions when re-saving CDX", { exact: false }).waitFor();
+  const status = page.getByRole("status");
+  await status.getByText("uses an en dash for Unicode minus signs", { exact: false }).waitFor();
+  assert.ok(!(await status.innerText()).includes("can truncate Unicode captions"));
   for (const [format, buffer] of [["cdxml", file], ["cdx", binary]]) {
     await tools.getByText("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
@@ -1376,6 +1378,19 @@ test("draw and export a reductive amination with a co-reactant", async t => {
     await tools.getByText("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({ name: `reductive-amination.${format}`, mimeType: "application/octet-stream", buffer });
     await countBonds(27);
+    if (format === "cdx") {
+      const caption = canvas.locator("text").filter({ hasText: "–H2O" });
+      await caption.waitFor();
+      const runs = await caption.locator("tspan").evaluateAll(spans => spans.map(span =>
+        [span.textContent, Number(span.getAttribute("y")), Number(span.getAttribute("font-size"))]));
+      assert.deepEqual(runs.map(([text]) => text), ["–H", "2", "O"]);
+      assert.equal(runs[0][1], runs[2][1]);
+      assert.ok(runs[1][1] > runs[0][1] && runs[1][2] < runs[0][2]);
+      await canvas.locator("text").filter({ hasText: "H2 / Pd" }).waitFor();
+    } else {
+      await canvas.getByText("−H₂O", { exact: true }).waitFor();
+      await canvas.getByText("H₂ / Pd", { exact: true }).waitFor();
+    }
     assert.deepEqual((await exportDrawing("smiles")).toString().trim().split(/\r?\n/), expected);
   }
 });
@@ -1385,16 +1400,18 @@ test("edit restored plus-sign roles after ChemDraw re-saves either format", asyn
   const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
   const plus = canvas.getByText("+", { exact: true });
   const role = canvas.locator('[data-reaction-role="pluses"]');
-  for (const format of ["cdxml", "cdx"]) {
-    const buffer = await readFile(new URL(`../fixtures/native/reaction-route.${format}`, import.meta.url));
+  for (const [format, filename] of [["cdxml", "reaction-route.cdxml"], ["cdx", "styled-reaction-captions.cdx"]]) {
+    const buffer = await readFile(new URL(`../fixtures/native/${filename}`, import.meta.url));
     await tools.getByText("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
     await tools.getByText("File", { exact: true }).click();
-    await tools.locator("input[type=file]").setInputFiles({ name: `reaction-route.${format}`,
+    await tools.locator("input[type=file]").setInputFiles({ name: filename,
       mimeType: "application/octet-stream", buffer });
     await countBonds(27);
     await plus.waitFor();
+    const captions = format === "cdx" ? ["–H2O", "H2 / Pd"] : ["−H₂O", "H₂ / Pd"];
+    for (const caption of captions) await canvas.locator("text").filter({ hasText: caption }).waitFor();
     const shaft = await canvas.locator('path[fill="none"][stroke-width]').first().evaluate(path => {
       const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
       return [p.x, p.y];

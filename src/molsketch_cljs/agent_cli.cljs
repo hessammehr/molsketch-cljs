@@ -41,7 +41,7 @@
     (".molsketch" ".edn") (native/write document)
     ".svg" (svg/write document)
     ".emf" (emf/write document)
-    ".cdx" (js/Buffer.from (cdx/write (chemdraw/write (chemdraw/place-on-page document))))
+    ".cdx" (js/Buffer.from (chemdraw/write-binary document))
     ".cdxml" (cdxml/write (chemdraw/place-on-page document))
     (".smi" ".smiles") (-> (reaction-smiles/write document) (.then #(str % "\n")))
     (throw (ex-info (str "Unsupported output extension: " filename) {}))))
