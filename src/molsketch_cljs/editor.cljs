@@ -75,7 +75,7 @@
                   :transform-edit :template-preview :reaction-extension :bridge)
     (:nudge state) (assoc :message "Move cancelled")
     (:reaction-extension state) (assoc :message "Step placement cancelled")
-    (#{:duplicate :bond :chain :ring :template} (get-in state [:gesture :mode])) (assoc :selection (get-in state [:gesture :before-selection]))))
+    (#{:bond :chain :ring :template} (get-in state [:gesture :mode])) (assoc :selection (get-in state [:gesture :before-selection]))))
 
 (defn nudge-ready? [state]
   (and (seq (:selection state)) (#{:select :lasso} (:tool state))
@@ -519,10 +519,10 @@
     (let [neighbours (m/neighbours document id)
           position (get-in document [:nodes id :pos])]
       (case (count neighbours)
-        0 nil
+        0 {:position position}
         1 (let [pivot (get-in document [:nodes (first neighbours) :pos])
                 length (v/distance position pivot)]
-            (when (> length 1e-8) {:pivot pivot :position position :length length}))
+            (cond-> {:position position} (> length 1e-8) (assoc :pivot pivot :length length)))
         (let [molecule (m/molecular-items document (m/component document id))]
           {:molecule molecule :alignment (delay (arrange/alignment-geometry document molecule))})))))
 
@@ -549,18 +549,20 @@
                    (= (:tool state) :ring) :ring
                    (= (:tool state) :bridge) :bridge
                    (= (:tool state) :template) :template
-                   (and target (:alt modifiers)) :duplicate
                    target :move (= :lasso (:tool state)) :lasso :else :box)
-        [working selection] (if (= mode :duplicate) (arrange/duplicate doc selection [0 0]) [doc selection])
-        moving (if (= mode :move) (reaction-geometry/with-conditions working selection) selection)]
+        moving (if (= mode :move) (reaction-geometry/with-conditions doc selection) selection)
+        atom (when (= mode :move) (atom-drag doc moving target))]
     (let [state (cond-> (assoc state :selection selection
-                       :gesture (cond-> {:mode mode :start point :last point :base doc :working working :target target :points [point]
+                       :gesture (cond-> {:mode mode :start point :last point :base doc :target target :points [point]
                                          :selection moving :target-items target-items :before-selection (:selection state)
                                          :view (:view state) :modifiers modifiers :handle handle}
-                                  (= mode :duplicate) (assoc :preview working)
-                                  (#{:move :duplicate} mode) (assoc :alignment (delay (arrange/alignment-geometry working moving)))
-                                  (= mode :move) (assoc :join-anchor (movable-join-anchor doc selection target)
-                                                        :atom-drag (atom-drag doc moving target))
+                                  (= mode :move) (assoc :alignment (delay (arrange/alignment-geometry doc moving))
+                                                        :join-anchor (movable-join-anchor doc selection target)
+                                                        :atom-drag atom)
+                                  (and (= mode :move) (not atom))
+                                  (assoc :duplicate (delay (let [[drawing items] (arrange/duplicate doc selection [0 0])]
+                                                             {:document drawing :selection items
+                                                              :alignment (delay (arrange/alignment-geometry drawing items))})))
                                   (= mode :bridge) (assoc :bridge-start (or (get-in state [:bridge :start]) (bridge-atom target)))
                                   (= mode :bond) (assoc :bond-properties (:bond-properties state {:order 1 :display :solid}))
                                   grip (assoc :frame frame :grip grip)))
@@ -631,12 +633,14 @@
         (if (< (v/distance-squared position end) 1e-16) [0 0]
           (v/displacement position end))))))
 
-(defn preview-translation [state {:keys [working selection alignment join-anchor join-preview atom-drag]} delta modifiers]
+(defn preview-translation [state {:keys [base selection alignment join-anchor join-preview atom-drag duplicate]} delta modifiers]
   (let [free? (:alt modifiers)
+        copy (when (and free? duplicate (not= [0 0] delta)) @duplicate)
+        working (:document copy base)
         whole (when-not free? (:molecule atom-drag))
         terminal (when (and (:pivot atom-drag) (not (or free? (:align modifiers)))) atom-drag)
-        moving (or whole selection)
-        alignment (if whole (:alignment atom-drag) alignment)
+        moving (or (:selection copy) whole selection)
+        alignment (or (:alignment copy) (when whole (:alignment atom-drag)) alignment)
         fixed-axis (when (:shift modifiers) (if (zero? (first delta)) 0 1))
         axes (if (some? fixed-axis) [(- 1 fixed-axis)] [0 1])
         zoom (get-in state [:view :zoom])
@@ -645,9 +649,12 @@
         offset (if terminal (pivot-offset terminal delta) (:delta snap delta))
         join (when-not (or (:align modifiers) (:alt modifiers))
                (preview-join working moving join-anchor delta zoom fixed-axis join-preview terminal))]
-    (update state :gesture assoc :guides (:guides snap) :join-preview join :selection-preview (or (:selection join) whole)
-            :atom-move-hint (cond terminal "Bond length locked · Hold Alt while dragging to resize"
-                                  whole "Moving the molecule · Hold Alt while dragging to reshape one atom")
+    (update state :gesture assoc :guides (:guides snap) :join-preview join :selection-preview (or (:selection join) (:selection copy) whole)
+            :drag-hint (cond copy "Duplicating artwork · Release Alt to move the original"
+                             (and free? atom-drag) "Moving atom freely"
+                             terminal "Bond length locked · Alt to resize"
+                             whole "Moving the molecule · Alt to reshape one atom"
+                             duplicate "Moving artwork · Alt to duplicate")
             :preview (or (:document join) (m/transform-selection working moving #(v/translate % offset))))))
 
 (defn join-status [state]
@@ -825,7 +832,7 @@
     (let [delta (movement start point modifiers)
           state (assoc-in (track-pointer state point modifiers) [:gesture :last] point)]
       (case mode
-        (:move :duplicate) (preview-translation state gesture delta modifiers)
+        :move (preview-translation state gesture delta modifiers)
         :transform (preview-transform state gesture point modifiers)
         :lasso (let [points (:points gesture)
                      points (if (> (v/distance (peek points) point) (/ 2 (get-in state [:view :zoom]))) (conj points point) points)]
@@ -892,7 +899,7 @@
 (defn refresh-modifiers [state modifiers]
   (let [{:keys [mode start last]} (:gesture state)]
     (cond
-      (and (#{:move :duplicate :transform :bond :chain :ring :template :bridge :arrow :arrow-handle} mode)
+      (and (#{:move :transform :bond :chain :ring :template :bridge :arrow :arrow-handle} mode)
            (or (not= start last) (#{:ring :template :bridge} mode)))
       (pointer-move state last modifiers)
       mode state
@@ -932,7 +939,6 @@
                 :else (cond-> (cancel state)
                         (and (get-in gesture [:modifiers :shift]) (contains? (:before-selection gesture) (:target gesture)))
                         (update :selection set/difference (:target-items gesture)))))
-      :duplicate (if moved? (commit state doc) (cancel state))
       :bond (if (get-in state [:gesture :error]) (cancel state) (commit state doc))
       :chain (if (and moved? (not (get-in state [:gesture :error])))
                (assoc (commit state doc) :selection (get-in state [:gesture :selection])) (cancel state))

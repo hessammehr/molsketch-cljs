@@ -94,12 +94,15 @@
         aim [16 36]
         swung (e/pointer-move drag aim {})
         free (e/refresh-modifiers swung {:alt true})
+        early (-> initial (e/pointer-down [0 0] {:alt true}) (e/pointer-up aim {:alt true}))
         fixed-click (e/pointer-up drag [-30 0] {})
         joined (e/pointer-up drag [16 16] {})]
     (is (= [16 16] (get-in (e/document swung) [:nodes 1 :pos])))
     (is (= [16 0] (get-in (e/document swung) [:nodes 2 :pos])))
     (is (nil? (get-in swung [:gesture :join-preview])))
     (is (= aim (get-in (e/document free) [:nodes 1 :pos])))
+    (is (= (e/document free) (e/document early)))
+    (is (= [base] (get-in early [:history :past])))
     (is (= (e/document swung) (e/document (e/refresh-modifiers free {}))))
     (is (= base (e/document fixed-click)))
     (is (empty? (get-in fixed-click [:history :past])))
@@ -114,7 +117,8 @@
         held (e/pointer-down (e/create base) start {})
         preview (e/pointer-move held end {})
         placed (e/pointer-up preview end {})
-        free (e/refresh-modifiers preview {:alt true})]
+        free (e/refresh-modifiers preview {:alt true})
+        early (-> (e/create base) (e/pointer-down start {:alt true}) (e/pointer-up end {:alt true}))]
     (is (= #{[:nodes 2]} (:selection held)))
     (is (= (m/molecular-items base #{1 2 3}) (:selection placed)))
     (is (= (e/document preview) (e/document placed)))
@@ -123,7 +127,27 @@
              (get-in (e/document placed) [:nodes id :pos]))))
     (is (= (get-in base [:nodes 9]) (get-in (e/document placed) [:nodes 9])))
     (is (= (assoc-in base [:nodes 2 :pos] end) (e/document free)))
+    (is (= (e/document free) (e/document early)))
     (is (= base (e/document (e/undo placed))))))
+
+(deftest dragging-a-selection-uses-the-current-option-key
+  (let [initial (e/select-molecule (e/create ethanol) [:nodes 1] false)
+        start [0 0] end [21 35]
+        moving (-> initial (e/pointer-down start {}) (e/pointer-move end {}))
+        copying (e/refresh-modifiers moving {:alt true})
+        early (-> initial (e/pointer-down start {:alt true}) (e/pointer-up end {:alt true}))
+        late (e/pointer-up copying end {:alt true})
+        released (e/pointer-up copying end {})]
+    (is (= (e/document early) (e/document late)))
+    (is (= 2 (count (m/components (e/document late)))))
+    (is (= (:selection early) (:selection late)))
+    (is (every? (m/all-items (e/document late)) (:selection late)))
+    (is (empty? (filter (m/all-items ethanol) (:selection late))))
+    (is (= (:nodes ethanol) (select-keys (:nodes (e/document late)) (keys (:nodes ethanol)))))
+    (is (= (:bonds ethanol) (select-keys (:bonds (e/document late)) (keys (:bonds ethanol)))))
+    (is (= (e/document moving) (e/document (e/refresh-modifiers copying {})) (e/document released)))
+    (is (= [ethanol] (get-in late [:history :past])))
+    (is (= ethanol (e/document (e/cancel copying)) (e/document (e/undo late))))))
 
 (deftest moving-an-atom-selection-can-start-on-an-internal-bond
   (let [base (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [16 0]} 3 {:pos [24 14]}
@@ -379,6 +403,7 @@
         aligned (e/refresh-modifiers drag {:align true})
         constrained (e/refresh-modifiers drag {:shift true})
         placed (e/pointer-up free aim {:alt true})
+        early (-> (e/create base) (e/pointer-down [0 0] {:alt true}) (e/pointer-up aim {:alt true}))
         join-restored (e/refresh-modifiers free {})
         horizontal (-> (assoc-in base [:nodes 2 :pos] [25 0]) e/create
                        (e/pointer-down [0 0] {}) (e/pointer-move aim {:shift true}))]
@@ -391,6 +416,7 @@
     (is (every? #(nil? (get-in % [:gesture :join-preview])) [free aligned constrained]))
     (is (every? #(empty? (get-in % [:history :past])) [drag free aligned constrained join-restored]))
     (is (= 2 (count (:nodes (e/document placed)))))
+    (is (= (e/document placed) (e/document early)))
     (is (= 1 (count (get-in placed [:history :past]))))
     (is (= base (e/document (e/undo placed))))))
 

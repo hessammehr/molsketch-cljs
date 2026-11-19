@@ -48,7 +48,7 @@
         initial (assoc (editor/create source) :selection selected)
         dragged (-> initial (editor/pointer-down [0 0] {:alt true})
                     (editor/pointer-move [40 20] {:alt true :shift true}))
-        copy (m/selected-document (editor/document dragged) (:selection dragged))
+        copy (m/selected-document (editor/document dragged) (get-in dragged [:gesture :selection-preview]))
         finished (editor/pointer-up dragged [40 20] {:alt true :shift true})]
     (is (= 6 (count (:nodes (editor/document dragged)))))
     (is (= (:nodes source) (select-keys (:nodes (editor/document dragged)) (keys (:nodes source)))))

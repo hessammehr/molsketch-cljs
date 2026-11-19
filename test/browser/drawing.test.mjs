@@ -246,8 +246,9 @@ test("stretching double and triple bonds keeps the stroke spacing fixed", async 
     assert.equal(before.length, count);
     await page.mouse.move(...await point([346, y]));
     await canvas.press("v");
+    if (count === 2) await page.keyboard.down("Alt");
     await page.mouse.down();
-    await page.keyboard.down("Alt");
+    if (count === 3) await page.keyboard.down("Alt");
     await page.mouse.move(...await point([432, y]), { steps: 4 });
     await page.mouse.up();
     await page.keyboard.up("Alt");
@@ -257,6 +258,79 @@ test("stretching double and triple bonds keeps the stroke spacing fixed", async 
     after.forEach((line, i) => near(line[2], before[i][2]));
   }
   await countBonds(2);
+});
+
+test("Option duplicates a filled fused molecule before or during the drag", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(300, 250);
+  await countBonds(6);
+  await drag([300, 219], [300, 175]);
+  await countBonds(11);
+
+  await tool("Ring fill");
+  const fills = canvas.locator("[data-ring-fill]");
+  const target = canvas.locator("[data-ring-fill-target]");
+  const colours = () => fills.evaluateAll(polygons => polygons.map(polygon => polygon.getAttribute("fill")).sort());
+  for (const [y, label] of [[250, "Mist blue"], [187, "Shell pink"]]) {
+    await page.getByRole("button", { name: label }).click();
+    await page.mouse.move(...await point([300, y]));
+    await target.waitFor();
+    await click(300, y);
+  }
+  await fills.nth(1).waitFor();
+  assert.deepEqual(await colours(), ["#E1ECF3", "#F4E4E8"]);
+  const original = await lineGeometry(canvas);
+  const start = [264, 250], end = [512, 289];
+  await tool("Select");
+  await canvas.dblclick({ position: { x: start[0], y: start[1] } });
+  await canvas.locator("[data-transform-frame]").waitFor();
+  await page.mouse.move(...await point(start));
+  await page.mouse.down();
+  await page.mouse.move(...await point(end), { steps: 5 });
+  await page.getByRole("status").getByText("Moving artwork", { exact: false }).waitFor();
+  await page.keyboard.down("Alt");
+  await countBonds(22);
+  assert.deepEqual((await lineGeometry(canvas)).slice(0, 11), original);
+  await screenshot(page, "option-copy-preview.png");
+  await page.keyboard.up("Alt");
+  await countBonds(11);
+  await page.keyboard.down("Alt");
+  await countBonds(22);
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  const copied = await lineGeometry(canvas);
+  assert.deepEqual(await colours(), ["#E1ECF3", "#E1ECF3", "#F4E4E8", "#F4E4E8"]);
+
+  await tools.getByText("Edit", { exact: true }).click();
+  await tools.getByRole("button", { name: "Undo", exact: true }).click();
+  await countBonds(11);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.dblclick({ position: { x: start[0], y: start[1] } });
+  await canvas.locator("[data-transform-frame]").waitFor();
+  await page.keyboard.down("Alt");
+  await drag(start, end);
+  await page.keyboard.up("Alt");
+  await countBonds(22);
+  assert.deepEqual(await lineGeometry(canvas), copied);
+  await click(750, 440);
+  await canvas.locator("[data-transform-frame]").waitFor({ state: "detached" });
+  await screenshot(page, "option-copy-filled-rings.png");
+
+  await tools.getByText("File", { exact: true }).click();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    tools.getByRole("button", { name: "Save editable drawing" }).click(),
+  ]);
+  const saved = await readFile(await download.path());
+  await tools.getByText("File", { exact: true }).click();
+  await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+  await countBonds(0);
+  await tools.getByText("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles({ name: "filled-rings.molsketch", mimeType: "application/json", buffer: saved });
+  await countBonds(22);
+  assert.deepEqual(await lineGeometry(canvas), copied);
+  assert.deepEqual(await colours(), ["#E1ECF3", "#E1ECF3", "#F4E4E8", "#F4E4E8"]);
 });
 
 test("build, adjust, export and reopen a bridged alcohol with the pointer", async t => {

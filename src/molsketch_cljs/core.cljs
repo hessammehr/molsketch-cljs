@@ -1279,6 +1279,7 @@
      ["Boron, sodium, silicon" "Shift + B N S"]
      ["Chlorine, nitrogen, oxygen aliases" "L W Q"]
      ["Add a bond to an atom" "0 / 1"] ["Double bond left / right / centre" "L / R / C"]
+     ["Reshape an atom / duplicate a selection" "Option/Alt + drag"]
      ["Undo / redo" "⌘/Ctrl + Z / Shift + Z"] ["Copy as SMILES" "⌘/Ctrl + Shift + C"]
      ["Pan canvas" "Space + drag"] ["Fit drawing away from an atom / fit selection" "F / Shift + F"]
      ["Cancel or return to Select" "Esc"]]]])
@@ -1546,7 +1547,7 @@
           [active-tool-controls session state])
         [:span {:role "status"}
          (or (editor/join-status state) (editor/transform-status state)
-             (get-in state [:gesture :atom-move-hint])
+             (get-in state [:gesture :drag-hint])
              (when (get-in state [:gesture :connect-to]) "Release to connect to this atom")
              (when (= :template (:tool state)) (get-in state [:template-preview :error]))
              (when (= :bridge (:tool state)) (:error (editor/bridge-preview state)))
