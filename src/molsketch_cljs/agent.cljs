@@ -511,9 +511,14 @@
                        (map-indexed vector (:commands plan)))))
       (.then #(update % :document m/retain-warnings))))
 
+(defn ready? [state]
+  (not-any? state [:gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit
+                   :text-edit :repeat-edit :transform-edit :reaction-extension :reaction-edit
+                   :template-panel :template-preview :bridge :condense-edit :structure-input :import-request]))
+
 (defn apply-result [state base result]
-  (require! (not-any? state [:gesture :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit :transform-edit :reaction-extension])
+  (require! (ready? state)
             "Finish or cancel the current edit before applying commands")
-  (require! (= base (revision (editor/document state) (:selection state)))
+  (require! (= base (revision (get-in state [:history :present]) (:selection state)))
             "The drawing or selection changed after preview. Read a fresh snapshot and revise the plan.")
   (-> state (editor/commit (:document result)) (assoc :selection (:selection result) :hover nil)))

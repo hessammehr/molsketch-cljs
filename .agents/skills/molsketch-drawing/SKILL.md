@@ -26,8 +26,8 @@ Run [the executable example](scripts/draw-example.mjs) with `node .agents/skills
 Use the available browser/computer tools through their documented APIs. Attach to the user's molsketch tab, or open the development editor when requested. Do not replace their document to establish a session.
 
 1. Open **Commands…** (Cmd/Ctrl-Shift-K). Finish an active atom/caption/drag edit first. Read the **Drawing snapshot** textarea; it contains ids, coordinates in points, selection, styles, warnings, and revision. DOM reads of this visible field are sufficient; no application globals or hidden-state evaluation is needed.
-2. Fill **Command plan** with a version 1 plan based on that revision. **Preview commands** renders the proposed complete drawing without changing the canvas, history, or selection.
-3. Inspect the preview and errors. **Apply commands** performs the batch as one undoable edit and leaves its final selection available for manual drawing. The panel checks again for intervening edits before applying. Selection-only plans do not add history.
+2. Fill **Command plan** with a version 1 plan based on that revision, then choose **Preview commands**. Toggle **Before** and **After** to compare the same area. Use **Whole drawing** when you need to check surrounding artwork.
+3. Open **Preview snapshot** to check the proposed chemistry, reaction roles, atom maps, and final selection. **Apply commands** performs the batch as one undoable edit and leaves its final selection available for manual drawing. The panel checks again for intervening edits before applying. Selection-only plans do not add history.
 4. Verify the resulting canvas, status, and refreshed snapshot. Use normal Undo/Redo, Save, Copy SVG, or Copy SMILES controls as appropriate. Close the panel to continue manual drawing.
 
 For larger imported artwork, use `insert` with chemical text or the normal Open/drop controls. Prefer SVG for vector destinations and CDX/CDXML for chemically editable ChemDraw transfer. Follow the current format warnings and actual target-app round-trip evidence; especially do not assume every radical or unsupported source annotation converts without loss.

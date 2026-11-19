@@ -1,6 +1,7 @@
 (ns molsketch-cljs.agent-test
   (:require [cljs.test :refer-macros [deftest is async]]
             [molsketch-cljs.agent :as agent]
+            [molsketch-cljs.agent-preview :as preview]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.model :as m]
@@ -18,6 +19,24 @@
 
 (defn plan [document selection commands]
   {:version 1 :base (agent/revision document selection) :commands commands})
+
+(deftest command-comparison-frames-follow-edits-and-reaction-metadata
+  (let [before (-> ethanol
+                   (assoc-in [:objects 10] {:kind :text :text "Unrelated caption" :pos [700 700]})
+                   (assoc-in [:schemes 12] [{:id 11 :reactants [[1 2 3]]}]))
+        after (assoc-in before [:schemes 12 0 :manual-map] [[1 3]])
+        frames (preview/frames before after #{})
+        distant (assoc-in after [:nodes 1 :pos] [600 70])
+        moved (preview/frames after distant #{})]
+    (is (= 1 (:changed-steps frames)))
+    (is (= (drawing/bounds before) (:whole frames)))
+    (is (= (drawing/bounds before [1 2 3] []) (:focus frames)))
+    (is (= (:focus frames) (:focus (preview/frames after before #{}))))
+    (is (= frames (preview/frames (dissoc before :schemes) after #{})))
+    (is (= frames (preview/frames after (dissoc before :schemes) #{})))
+    (is (<= 600 (nth (:focus moved) 2) 699))
+    (is (not (agent/ready? (assoc (editor/create before) :nudge {:preview after}))))
+    (is (not (agent/ready? (assoc (editor/create before) :reaction-edit {:layout-preview after}))))))
 
 (deftest document-style-can-switch-from-point-to-percentage-spacing
   (let [base (assoc-in ethanol [:style :bond-spacing-abs] 5.5)

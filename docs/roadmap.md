@@ -178,6 +178,7 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 - [x] Inspect/edit secondary bond displays, explicit sides and absolute-spacing overrides through shared command plans; document their demonstrated native transfer limitations.
 - [x] Create editable circular mechanism arrows with the shared `bend` command, using the same construction as the manual bend handle.
 - [x] Target inserted atoms and bonds by alias and anchor captions precisely. The specimen uses those commands for label clearance and movable figure groups in both browser and Node.
+- [x] Compare pending command edits in the same focused frame and inspect proposed reaction roles, atom maps and selections. Replay an ecdysteroid edit in Node and Labo, continue on the selected bond with a number key, and verify separate Undo steps and the exported stereochemistry.
 - [ ] Extend commands alongside remaining drawing features and verify collaborative workflows against complex reference structures. Full goal completion remains subject to the drawing, fidelity and destination checks above.
 
 ## Palette, specimen and aromatic depiction
