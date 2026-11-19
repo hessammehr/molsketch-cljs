@@ -462,7 +462,9 @@
                             ((v/xform-from-to (v/normalize old-axis 1) (v/normalize new-axis 1)) offset)
                             offset))))
 
-(defn- fit-arrow-ends [{:keys [from to] :as arrow} [start end]]
+(defn fit-arrow-ends
+  "Rotate and scale a path to fit new endpoints, preserving its shape."
+  [{:keys [from to] :as arrow} [start end]]
   (let [old-axis (v/displacement from to)
         new-axis (v/displacement start end)]
     (cond

@@ -64,27 +64,34 @@
                      :when (and point (> (v/distance (object end) point) 1e-8))]
                  {:key [:outer-controls end] :point point}))))
 
+(defn- set-endpoint [object end point]
+  (if (= point (object end))
+    object
+    (let [{:keys [from to] :as changed} (assoc object end point)
+          changed (cond
+                    (:arc object) (m/fit-arrow-ends object [from to])
+                    (:beziers object)
+                    (let [tail? (= end :from)
+                          index (if tail? 0 (dec (count (:beziers object))))
+                          endpoint (if tail? 0 3)
+                          control (if tail? 1 2)
+                          move #(v/translate % (v/displacement (object end) point))]
+                      (cond-> (-> changed (assoc-in [:beziers index endpoint] point)
+                                  (update-in [:beziers index control] move))
+                        (get-in object [:outer-controls end]) (update-in [:outer-controls end] move)))
+                    :else changed)]
+      (if (get-in object [:anchors end])
+        (m/with-arrow-anchors changed (dissoc (:anchors object) end))
+        changed))))
+
 (defn set-handle [object key point]
   (cond
     (vector? key) (assoc-in object key point)
-    (#{:from :to :bend} key)
-    (let [bend (if (= key :bend) point (curves/point (path object) 0.5))
-          changed (cond-> object
-                    (#{:from :to} key) (assoc key point)
-                    (and (get-in object [:anchors key]) (not= (get object key) point))
-                    (m/with-arrow-anchors (dissoc (:anchors object) key)))
-          changed (if (and (#{:from :to} key) (:beziers object))
-                    (let [index (if (= key :from) 0 (dec (count (:beziers object))))
-                          anchor (if (= key :from) 0 3) control (if (= key :from) 1 2)
-                          delta (v/displacement (get object key) point)]
-                      (cond-> (-> changed (assoc-in [:beziers index anchor] point)
-                                  (update-in [:beziers index control] #(v/translate % delta)))
-                        (get-in object [:outer-controls key])
-                        (update-in [:outer-controls key] #(v/translate % delta)))) changed)]
-      (if (or (:arc object) (= key :bend))
-        (if-let [arc (arc-through (:from changed) bend (:to changed))]
-          (assoc (dissoc changed :control :control2 :beziers :outer-controls) :arc arc)
-          (dissoc changed :arc :control :control2 :beziers :outer-controls)) changed))
+    (#{:from :to} key) (set-endpoint object key point)
+    (= :bend key) (let [changed (dissoc object :arc :control :control2 :beziers :outer-controls)]
+                    (if-let [arc (arc-through (:from object) point (:to object))]
+                      (assoc changed :arc arc)
+                      changed))
     :else (assoc object key point)))
 
 (defn head-contour [tip rear shape style]

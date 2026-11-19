@@ -1153,10 +1153,11 @@
         arrow (get-in base [:objects id])
         point (v/translate grip delta)
         opposite (arrow (if (= end :from) :to :from))
-        contact (when (and (#{:from :to} end)
-                           (or (:anchors arrow) (= :curve (:tool state)))
-                           (#{:normal :fishhook :both} (:arrow-type arrow))
-                           (not (or (:shift modifiers) (:align modifiers))))
+        curve-end? (and (#{:from :to} end)
+                        (or (:anchors arrow) (:arc arrow) (:beziers arrow) (:control arrow)
+                            (= :curve (:tool state)))
+                        (#{:normal :fishhook :both} (:arrow-type arrow)))
+        contact (when (and curve-end? (not (or (:shift modifiers) (:align modifiers))))
                   (curve-contact base point (:zoom view)))
         style (drawing/style base arrow)
         clear (when (and contact (> (v/distance opposite (:point contact)) (:line-width style)))
@@ -1172,7 +1173,10 @@
 
                   :else (arrows/set-handle arrow end point))
         preview (reaction-geometry/update-arrow base id updated (not (:alt modifiers)))]
-    (update state :gesture assoc :preview preview :curve-contacts (when clear [(:point contact)]))))
+    (update state :gesture assoc :preview preview :curve-contacts (when clear [(:point contact)])
+            :drag-hint (when curve-end?
+                         (if clear "Release to attach this arrow end · ⌘/Ctrl moves freely"
+                             "Drag onto an atom or bond to attach this arrow end")))))
 
 (defn graft-ring [state size alternating? flip?]
   (let [base (document state) [kind id] (:hover state)]
@@ -1368,7 +1372,12 @@
                  :else (cond-> (commit state doc)
                          (= :curve (:tool state))
                          (assoc :selection #{[:objects id]} :hover nil :message nil))))
-      :arrow-handle (if moved? (commit state doc) (cancel state))
+      :arrow-handle (let [[id end] (:handle gesture)
+                          {:keys [from to] :as arrow} (get-in doc [:objects id])]
+                      (if (and moved? (or (not (#{:from :to} end))
+                                          (> (v/distance from to) (:line-width (drawing/style doc arrow)))))
+                        (commit state doc)
+                        (cancel state)))
       :transform (if (and moved? (not= base doc))
                    (assoc (commit state doc) :message (transform-status state))
                    (cancel state))

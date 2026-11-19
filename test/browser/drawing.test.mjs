@@ -2259,6 +2259,130 @@ test("reshape a short carbonyl arrow through overlapping grips and across the bo
   near(await shaft.evaluate(path => path.getTotalLength()), length, 0.2);
 });
 
+test("shorten, reverse the span, and retarget a curved arrow by its head", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const oxygen = [570, 249];
+  const carbon = [570, 285];
+  await tool("Double bond");
+  await drag(carbon, oxygen);
+  await countBonds(1);
+  await tool("Bond");
+  await drag(carbon, [539, 303]);
+  await drag(carbon, [601, 303]);
+  await countBonds(3);
+  await tool("Select");
+  await page.mouse.move(...await point(oxygen));
+  await canvas.press("o");
+  const label = canvas.getByText("O", { exact: true });
+  await label.waitFor();
+
+  await tool("Curved arrow");
+  await drag([380, 220], [630, 220]);
+  await tool("Select");
+  const shaft = canvas.locator('path[fill="none"][stroke-width]');
+  const shape = () => canvas.locator("[data-arrow-handle]").evaluateAll(handles => {
+    const positions = Object.fromEntries(handles.map(handle => [
+      handle.getAttribute("data-arrow-handle"),
+      [handle.cx.baseVal.value, handle.cy.baseVal.value],
+    ]));
+    const { ":from": tail, ":to": head, ":bend": bend } = positions;
+    const [x, y] = head.map((value, i) => value - tail[i]);
+    const rise = (x * (bend[1] - tail[1]) - y * (bend[0] - tail[0])) / (x * x + y * y);
+    return { tail, head, rise };
+  });
+  const screen = name => canvas.locator(`[data-arrow-handle=":${name}"]`).evaluate(handle => {
+    const p = new DOMPoint(handle.cx.baseVal.value, handle.cy.baseVal.value).matrixTransform(handle.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const path = () => shaft.getAttribute("d");
+  const length = () => shaft.evaluate(p => p.getTotalLength());
+  const waitPath = value => page.waitForFunction(d =>
+    document.querySelector('svg.canvas path[fill="none"][stroke-width]')?.getAttribute("d") === d, value);
+  const startHeadDrag = async () => {
+    await page.mouse.move(...await screen("to"));
+    await page.mouse.down();
+  };
+  const original = await shape();
+  const originalPath = await path();
+  near(original.rise, 0.2, 1e-4);
+
+  await startHeadDrag();
+  await page.mouse.move(...await point([440, 235]), { steps: 9 });
+  const shortened = await shape();
+  assert.deepEqual(shortened.tail, original.tail);
+  near(shortened.rise, original.rise, 1e-4);
+  assert.ok(await length() < 30);
+  await page.mouse.move(...await point([320, 221]), { steps: 10 });
+  const crossed = await shape();
+  assert.deepEqual(crossed.tail, original.tail);
+  near(crossed.rise, original.rise, 1e-4);
+  assert.ok(crossed.head[0] < crossed.tail[0]);
+  assert.ok(await length() < 30);
+  await page.mouse.move(...await screen("from"), { steps: 5 });
+  await page.mouse.up();
+  await waitPath(originalPath);
+
+  const contact = canvas.locator("[data-curve-contact]");
+  await startHeadDrag();
+  await page.mouse.move(...await point(oxygen), { steps: 10 });
+  await contact.waitFor();
+  const pending = await path();
+  await page.keyboard.down("Control");
+  await contact.waitFor({ state: "detached" });
+  assert.notEqual(await path(), pending);
+  await page.keyboard.up("Control");
+  await contact.waitFor();
+  assert.equal(await path(), pending);
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await waitPath(originalPath);
+
+  await startHeadDrag();
+  await page.mouse.move(...await point(oxygen), { steps: 10 });
+  await contact.waitFor();
+  await page.mouse.up();
+  await contact.waitFor({ state: "detached" });
+  const fitted = await shape();
+  near(fitted.rise, original.rise, 1e-4);
+  assert.deepEqual(fitted.tail, original.tail);
+  const labelBox = await label.boundingBox();
+  const [hx, hy] = await screen("to");
+  assert.ok(hx < labelBox.x - 1 || hy < labelBox.y - 1 || hy > labelBox.y + labelBox.height + 1);
+  const fittedPath = await path();
+  await canvas.press("Control+z");
+  await waitPath(originalPath);
+  await canvas.press("Control+Shift+z");
+  await waitPath(fittedPath);
+
+  await click(800, 450);
+  await screenshot(page, "retargeted-mechanism-arrow.png");
+  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("Export format").selectOption("cdxml");
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    tools.getByRole("button", { name: "Save CDXML", exact: true }).click(),
+  ]);
+  const name = "retargeted-mechanism-arrow.cdxml";
+  const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+  if (folder) await download.saveAs(resolve(folder, name));
+  const buffer = await readFile(await download.path());
+  const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+  const exportedArrow = xml.getElementsByTagName("arrow").item(0);
+  const exportedOxygen = Array.from(xml.getElementsByTagName("n")).find(node => node.getAttribute("Element") === "8");
+  assert.equal(exportedOxygen.getElementsByTagName("objecttag").item(0).getAttribute("Name"),
+    "/molsketch/arrow-anchor/to/" + exportedArrow.getAttribute("id"));
+  near(Number(exportedArrow.getAttribute("AngularSize")), 87.2, 0.2);
+  const beforeReopen = await length();
+  await tools.getByText("File", { exact: true }).click();
+  await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+  await shaft.waitFor({ state: "detached" });
+  await tools.getByText("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/xml", buffer });
+  await countBonds(3);
+  await shaft.waitFor();
+  near(await length(), beforeReopen, 0.14);
+});
+
 test("preview geometry cleanup from a bond and keep its mechanism arrow attached", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const carbon = [570, 285], oxygen = [570, 215], piStroke = [576, 250];

@@ -530,6 +530,21 @@
         native (native-cubic-paths "test/fixtures/native/short-carbonyl-arc.svg")]
     (verify-arc-comparisons (arc-comparisons document native [[8 4 5]]) 0.01 0.15)))
 
+(deftest retargeted-arc-keeps-its-profile-and-oxygen-attachment-through-a-native-resave
+  (let [file "retargeted-mechanism-arrow"
+        source (cdxml/read (fs/readFileSync (str "test/fixtures/transfer/" file ".cdxml") "utf8"))
+        native (-> (fs/readFileSync (str "test/fixtures/native/" file ".cdx")) cdx/read chemdraw/read)
+        vector-paths (native-cubic-paths (str "test/fixtures/native/" file ".svg"))
+        original (get-in source [:objects 8])
+        [id roundtrip] (first (filter (comp :arc second) (:objects native)))]
+    (is (= 3 (count (:bonds source)) (count (:bonds native))))
+    (is (= :O (:elem (get-in native (get-in roundtrip [:anchors :to :item])))))
+    (is (nil? (get-in roundtrip [:anchors :from])))
+    (is (near? (get-in original [:arc :angle]) (get-in roundtrip [:arc :angle])))
+    (doseq [end [:from :to]]
+      (is (< (v/distance (original end) (roundtrip end)) 0.01)))
+    (verify-arc-comparisons (arc-comparisons native vector-paths [[id 4 5]]) 0.015 0.05)))
+
 (deftest native-reference-arc-shafts-and-heads
   (when-let [source (.-MOLSKETCH_REFERENCE_CDX js/process.env)]
     (when-let [target (.-MOLSKETCH_REFERENCE_SVG js/process.env)]
