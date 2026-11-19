@@ -8,7 +8,7 @@
             [molsketch-cljs.formats.native :as native]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.ring-fills :as fills]
-            [molsketch-cljs.ring-fills-test :refer [square-with-branch]]
+            [molsketch-cljs.ring-fills-test :refer [blue square-with-branch]]
             [molsketch-cljs.util :as v]
             ["fs" :as fs]))
 
@@ -20,6 +20,9 @@
 
 (defn fill-curves [document]
   (filter #(= [129 0] (get-in % [:properties 0xa08])) (source/objects (chemdraw/write document))))
+
+(defn depth [object]
+  (some-> (get-in object [:properties 0xa]) (cdx/integer true)))
 
 (deftest authored-fills-survive-cdx-and-cdxml-edits
   (let [face [1 2 3 4]
@@ -45,11 +48,37 @@
         (is (= (count (:bonds original)) (count (:bonds opened))))
         (is (= {face pink} (:ring-fills readback)))
         (is (= (fills/points moved face) (fills/points readback face)))
-        (is (= [graphic 0x8008 -32768]
-               [(:id patch-layer) (:tag patch-layer) (cdx/integer (get-in patch-layer [:properties 0xa]) true)]))
+        (is (= [graphic 0x8008 1] [(:id patch-layer) (:tag patch-layer) (depth patch-layer)]))
         (is (= {face pink duplicate-face pink} (:ring-fills copied)))
         (is (= 2 (count (fill-curves copied))))
         (is (every? empty? [(:ring-fills cleared) (:ring-fills broken) (fill-curves cleared) (fill-curves broken)]))))))
+
+(deftest filled-pages-explicitly-layer-bonds-and-labels-above-the-curves
+  (let [document (-> square-with-branch
+                     (assoc-in [:nodes 2 :elem] :O)
+                     (assoc-in [:bonds 6 :z-order] 120)
+                     (assoc-in [:bonds 9 :z-order] 3)
+                     (fills/set-fill [1 2 3 4] blue))]
+    (doseq [reopen [binary-reopen xml-reopen]
+            :let [reopened (reopen document)
+                  objects (source/objects (chemdraw/write reopened))
+                  indexed (into {} (map (juxt :id identity)) objects)]]
+      (let [fill (first (fill-curves reopened))]
+        (is (= 1 (depth fill)))
+        (is (not (contains? (:properties fill) 0xa38))))
+      (is (every? #(> (depth %) 1) (filter #(#{0x8003 0x8004 0x8005 0x8006} (:tag %)) objects)))
+      (is (< (depth (indexed 9)) (depth (indexed 8)) (depth (indexed 6)))))))
+
+(deftest old-generated-fill-depth-is-repaired-even-on-an-unchanged-reopen
+  (let [document (fills/set-fill square-with-branch [1 2 3 4] blue)
+        old-file (-> (cdxml/write document)
+                     (str/replace-first "Z=\"1\"" "Z=\"-32768\" Closed=\"yes\""))
+        loaded (cdxml/read old-file)
+        reopened (xml-reopen loaded)]
+    (is (str/includes? old-file "Z=\"-32768\""))
+    (is (= 1 (depth (first (fill-curves loaded))) (depth (first (fill-curves reopened)))))
+    (is (not (contains? (:properties (first (fill-curves loaded))) 0xa38)))
+    (is (= (:ring-fills loaded) (:ring-fills reopened)))))
 
 (deftest filled-curve-is-matched-to-the-ring-on-its-page
   (let [source (fs/readFileSync "test/fixtures/transfer/closed-ring-curves.cdxml" "utf8")

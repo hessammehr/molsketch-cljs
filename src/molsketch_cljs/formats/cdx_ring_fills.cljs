@@ -95,10 +95,40 @@
         bounds [[(apply min x) (apply min y)] [(apply max x) (apply max y)]]
         colour (cdx/bytes colour-id 2)]
     (-> (or original {:tag 0x8008 :id id :children []})
-        (update :properties merge {0xa (cdx/bytes -32768 2) 0x204 (into [] (mapcat cdx/point) bounds)
+        (update :properties merge {0xa [1 0] 0x204 (into [] (mapcat cdx/point) bounds)
                                    0x301 colour 0x302 colour 0xa08 [129 0] 0xa23 (curve-points points)
-                                   0xa37 [2 0] 0xa38 [1]})
+                                   0xa37 [2 0]})
         (dissoc :xml-index))))
+
+(defn legacy-depth? [tree graphics]
+  (when (seq graphics)
+    (let [ids (set (vals graphics))]
+      (some #(and (ids (:id %)) (= [0 128] (get-in % [:properties 0xa]))) (source/objects tree)))))
+
+(def drawable-tags
+  #{0x8002 0x8003 0x8004 0x8005 0x8006 0x8007 0x8008 0x8009 0x8020 0x8021 0x8027})
+
+(defn layer-page [page fill-ids]
+  ;; ChemDraw 18 needs explicit positive depth on both the fills and the
+  ;; artwork above them, including bonds and labels inside a fragment.
+  (let [objects (rest (source/objects page))
+        artwork (filter #(or (drawable-tags (:tag %)) (get-in % [:properties 0xa])) objects)
+        foreground (remove (comp fill-ids :id) artwork)
+        depth (fn [{:keys [id properties]}] [(if-let [z (get properties 0xa)] (cdx/integer z true) id) id])
+        divisor (max 32766 (count foreground))
+        ranks (into (zipmap fill-ids (repeat 1))
+                    (map-indexed (fn [index object] [(:id object) (+ 2 (quot (* index 32766) divisor))]))
+                    (sort-by depth foreground))]
+    (letfn [(apply-depth [{:keys [id children] :as object}]
+              (cond-> object
+                (seq children) (assoc :children (mapv apply-depth children))
+                (ranks id) (assoc-in [:properties 0xa] (cdx/bytes (ranks id) 2))
+                ;; The binary reader sees the one-byte Closed property as
+                ;; CurveSpacing. Use the Closed bit on the outline instead.
+                (and (fill-ids id) (= [1] (get-in object [:properties 0xa38])))
+                (update :properties #(-> % (dissoc 0xa38)
+                                         (assoc 0xa08 (cdx/bytes (bit-or 1 (cdx/integer (get % 0xa08) false)) 2))))))]
+      (apply-depth page))))
 
 (defn atom-pages [tree]
   (letfn [(visit [object page ids]
@@ -126,10 +156,13 @@
                                      (if-let [page (when-not (kept old-id) (pages (first face)))]
                                        (update by-page page (fnil conj [])
                                                (fill-curve (or old-id (vswap! id inc)) points (color-id colour) (sources old-id)))
-                                       by-page))) {} fills)]
+                                       by-page))) {} fills)
+            active (into kept (map :id) (mapcat val replacements))
+            filled-pages (into #{} (keep #(pages (first (:face %)))) fills)]
         (letfn [(visit [object]
                   (let [children (into (get replacements (:id object) [])
                                        (comp (remove #(and (old-ids (:id %)) (not (kept (:id %))))) (map visit))
                                        (:children object))]
-                    (assoc object :children children)))]
+                    (cond-> (assoc object :children children)
+                      (and (= 0x8001 (:tag object)) (filled-pages (:id object))) (layer-page active))))]
           (visit tree))))))

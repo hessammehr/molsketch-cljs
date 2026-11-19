@@ -24,10 +24,10 @@
 (deftest ring-fill-follows-editor-history-and-geometry
   (let [face [1 2 3 4]
         blank (editor/create square-with-branch)
-        unpainted (-> blank (editor/arm-ring-fill blue) (editor/pointer-down [40 40] {}))
-        painted (editor/pointer-down unpainted [6 6] {})
+        unpainted (-> blank (editor/arm-ring-fill blue) (editor/pointer-down [40 40] {}) (editor/pointer-up [40 40] {}))
+        painted (-> unpainted (editor/pointer-down [6 6] {}) (editor/pointer-up [6 6] {}))
         doc (editor/document painted)
-        cleared (-> painted (editor/arm-ring-fill nil) (editor/pointer-down [6 6] {}))
+        cleared (-> painted (editor/arm-ring-fill nil) (editor/pointer-down [6 6] {}) (editor/pointer-up [6 6] {}))
         moved (m/transform-selection doc #{} (fn [p] (v/translate (v/rotate-degrees p 70) [20 30])))
         selected (m/selected-document doc #{[:nodes 1] [:nodes 2] [:nodes 3] [:nodes 4]})
         [copied _ ids] (m/append-document doc selected [50 0])
@@ -48,6 +48,16 @@
            (first (for [[tag view] (records (emf/write doc)) :when (= tag 39)] (.getUint32 view 16 true)))))
     (is (seq (chemdraw/export-warnings doc)))
     (is (seq (cdxml/export-warnings doc)))))
+
+(deftest sweeping-across-rings-collects-intermediate-faces-in-one-edit
+  (let [[two] (m/append-document square-with-branch square-with-branch [25 0])
+        state (editor/arm-ring-fill (editor/create two) blue)
+        stroke (-> state (editor/pointer-down [-16 6] {}) (editor/pointer-move [52 6] {}))
+        saved (editor/pointer-up stroke [52 6] {})]
+    (is (= 2 (count (:ring-fills (editor/document stroke)))))
+    (is (= two (editor/document (editor/cancel stroke)) (editor/document (editor/undo saved))))
+    (is (= [two] (get-in saved [:history :past])))
+    (is (= (editor/document stroke) (editor/document saved)))))
 
 (deftest ring-fill-faces-in-fused-macrocyclic-and-spiro-structures
   (async done

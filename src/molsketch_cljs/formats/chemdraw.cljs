@@ -1350,8 +1350,9 @@
         (fills/write-fills document baseline #(color-id resources (str/lower-case %)) ring-fill-graphics))))
 
 (defn write [document]
-  (let [{:keys [tree baseline]} (:cdx-source document)]
+  (let [{:keys [tree baseline ring-fill-graphics]} (:cdx-source document)]
     (if (and tree (not (get-in document [:cdx-source :partial?]))
+             (not (fills/legacy-depth? tree ring-fill-graphics))
              (= baseline (dissoc document :cdx-source))) tree (write-edited document))))
 
 (defn compact-source

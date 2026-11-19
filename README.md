@@ -30,7 +30,7 @@ Build the full editor as a local React package with `npm run build:react`. The [
 
 ## Drawing
 
-Click **Ring fill**, pick a pastel, and click the highlighted ring interior. Fused rings can be filled individually. Pick **Clear fill** to remove a colour or press **Esc** to return to selection. Each click is an undoable edit. Fills move with their rings and are retained in molsketch, editable SVG, EMF, and vector PDF. CDX and CDXML carry fills as separate closed curves, and molsketch restores the editable fill when the curve still matches its ring.
+Click **Ring fill**, pick a pastel, and click or drag through ring interiors. Each stroke is one undoable edit. Fused rings can be filled individually. Pick **Clear fill** to remove a colour or press **Esc** to return to selection. Fills move with their rings and are retained in molsketch, editable SVG, EMF, and vector PDF. CDX and CDXML place separate closed curves behind the artwork. Molsketch restores the editable fill when the curve still matches its ring.
 
 - Click **Bond** or press **B** for a single bond. **Double** and **Wedge** have their own buttons. The chevron beside **Bond** opens the other types and shows their shortcuts. Click an atom to add a bond at an open angle, click a bond to apply the chosen type, or drag to choose its direction. Endpoints snap to atoms and 30° angles. Hold **Alt** for a free endpoint.
 - **J** draws a regular zigzag chain from empty space or an atom. Length follows the drag. **Shift** flips the zigzag and **Alt** frees its direction. With Bond or Chain, drag onto an existing atom and release when it is highlighted. A chain fits the two endpoints with equal bond lengths. **Escape** cancels the preview.

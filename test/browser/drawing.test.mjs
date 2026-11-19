@@ -292,6 +292,16 @@ test("Option duplicates a filled fused molecule before or during the drag", asyn
   const fills = canvas.locator("[data-ring-fill]");
   const target = canvas.locator("[data-ring-fill-target]");
   const colours = () => fills.evaluateAll(polygons => polygons.map(polygon => polygon.getAttribute("fill")).sort());
+  await page.getByRole("button", { name: "Mist blue" }).click();
+  await page.mouse.move(...await point([300, 250]));
+  await page.mouse.down();
+  await page.mouse.move(...await point([300, 187]));
+  await fills.nth(1).waitFor();
+  await screenshot(page, "ring-fill-stroke-preview.png");
+  await page.mouse.up();
+  assert.deepEqual(await colours(), ["#E1ECF3", "#E1ECF3"]);
+  await canvas.press("Control+z");
+  await fills.first().waitFor({ state: "detached" });
   for (const [y, label] of [[250, "Mist blue"], [187, "Shell pink"]]) {
     await page.getByRole("button", { name: label }).click();
     await page.mouse.move(...await point([300, y]));

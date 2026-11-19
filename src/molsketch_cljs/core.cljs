@@ -564,7 +564,7 @@
 
 (defn overlay [document state]
   (let [bridge? (= :bridge (:tool state))
-        selected (when-not (or bridge? (= :ring (:tool state)))
+        selected (when-not (or bridge? (#{:ring :ring-fill} (:tool state)))
                    (or (get-in state [:gesture :selection-preview]) (:selection state)))
         frame (editor/selection-frame state)
         zoom (get-in state [:view :zoom])

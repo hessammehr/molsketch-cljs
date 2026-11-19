@@ -600,15 +600,23 @@
 
 (defn arm-ring-fill [state colour]
   (assoc (cancel state) :tool :ring-fill :ring-fill-colour colour :hover nil
-         :message (if colour "Click a ring interior to colour it · Esc to finish"
-                      "Click a ring interior to clear its fill · Esc to finish")))
+         :message (if colour "Click or drag through ring interiors to colour them · Esc to finish"
+                      "Click or drag through ring interiors to clear their fills · Esc to finish")))
 
-(defn paint-ring-at [state point]
-  (let [doc (document state) colour (ring-fill-colour state)]
-    (if-let [face (ring-fills/at doc point)]
-      (-> state (commit (ring-fills/set-fill doc face colour))
-          (assoc :message (if colour "Ring coloured" "Ring fill cleared")))
-      (assoc state :message "Click inside a bounded ring"))))
+(defn- paint-rings [state points]
+  (let [{:keys [base painted]} (:gesture state)
+        new-faces (into #{} (comp (keep #(ring-fills/at base %)) (remove painted)) points)
+        colour (ring-fill-colour state)]
+    (if (seq new-faces)
+      (update state :gesture assoc :painted (into painted new-faces)
+              :preview (reduce #(ring-fills/set-fill %1 %2 colour) (document state) new-faces))
+      state)))
+
+(defn- begin-ring-fill [state point modifiers]
+  (-> state (track-pointer point modifiers)
+      (assoc :gesture {:mode :ring-fill :base (document state) :start point :last point :painted #{}}
+             :message nil)
+      (paint-rings [point])))
 
 (defn place-element [state point]
   (let [[kind :as item] (target state point)
@@ -629,7 +637,7 @@
     (:reaction-extension state) (place-extension (preview-extension state point modifiers))
     (:reaction-edit state) (update state :reaction-edit reaction-edit/change reaction-edit/pick (target state point))
     (= :plus (:tool state)) (place-plus state point)
-    (= :ring-fill (:tool state)) (paint-ring-at state point)
+    (= :ring-fill (:tool state)) (begin-ring-fill state point modifiers)
     (= :element (:tool state)) (place-element (assoc state :message nil) point)
     (= :text (:tool state)) (begin-text-at state point modifiers)
     :else (begin-gesture state point modifiers)))
@@ -860,7 +868,7 @@
     (update state :gesture assoc :bridge-result result :preview (:document result))))
 
 (defn pointer-move [state point modifiers]
-  (if-let [{:keys [mode start base selection view] :as gesture} (:gesture state)]
+  (if-let [{:keys [mode start last base selection view] :as gesture} (:gesture state)]
     (let [delta (movement start point modifiers)
           state (assoc-in (track-pointer state point modifiers) [:gesture :last] point)]
       (case mode
@@ -877,6 +885,9 @@
         :bond (preview-construction state #(bond-preview gesture point modifiers))
         :chain (preview-construction state #(chain-preview gesture point modifiers))
         :ring (preview-construction state #(construction/ring base (ring-options state gesture point modifiers)))
+        :ring-fill (let [pixels (* (get-in state [:view :zoom]) (v/distance last point))
+                         steps (max 1 (js/Math.ceil (/ pixels 4)))]
+                     (paint-rings state (map #(curves/interpolate last point (/ % steps)) (range 1 (inc steps)))))
         :bridge (drag-bridge state gesture point modifiers)
         :template (preview-construction state #(template-drag state gesture point modifiers))
         :arrow (let [id (m/next-id base)
@@ -987,6 +998,9 @@
       :bridge (finish-bridge-drag state point modifiers moved?)
       :ring (if (get-in state [:gesture :error]) (cancel state)
               (assoc (commit state doc) :selection (get-in state [:gesture :selection])))
+      :ring-fill (if (seq (get-in state [:gesture :painted]))
+                   (assoc (commit state doc) :message (if (ring-fill-colour state) "Ring colours applied" "Ring fills cleared"))
+                   (assoc (cancel state) :message "Click or drag through a bounded ring"))
       :template (if (get-in state [:gesture :error])
                   (cancel state)
                   (commit-template state (assoc (:gesture state) :document doc)))
