@@ -528,13 +528,36 @@
         (max 0 (- (or (first (filter #(>= % order) targets)) order)
                   order (radical-valence node))))))
 
+(defn sprout-position [document id order]
+  (let [position (get-in document [:nodes id :pos])
+        length (get-in document [:style :bond-length] (:bond-length default-style))
+        incident (for [bond (vals (:bonds document)) :when ((:nodes bond) id)
+                       :let [other (first (disj (:nodes bond) id))
+                             offset (v/displacement position (get-in document [:nodes other :pos]))]
+                       :when (> (v/len offset) 1e-8)]
+                   {:angle (mod (v/angle offset) 360) :order (:order bond 1)})
+        angles (sort (map :angle incident))
+        candidates (case (count angles)
+                     0 [[360 -30]]
+                     1 (let [angle (first angles) existing (:order (first incident))
+                             linear? (or (= 3 existing) (= 3 order) (and (= 2 existing) (= 2 order)))]
+                         (if linear? [[360 (+ angle 180)]]
+                           [[240 (+ angle 120)] [240 (- angle 120)]]))
+                     (map (fn [a b] [(- b a) (/ (+ a b) 2)]) angles
+                          (concat (rest angles) [(+ (first angles) 360)])))
+        away (vals (apply dissoc (:nodes document) id (neighbours document id)))
+        endpoint #(v/translate position (v/rotate-degrees [length 0] %))
+        rank (fn [[gap angle]]
+               (let [[dx dy] (v/rotate-degrees [1 0] angle)
+                     end (endpoint angle)
+                     clearance (reduce min (* length length)
+                                       (map #(v/distance-squared end (:pos %)) away))]
+                 [(- (js/Math.round (* 1000 gap))) (- clearance)
+                  (js/Math.round (* 1000 (abs dy))) (- dx) dy]))]
+    (endpoint (second (first (sort-by rank candidates))))))
+
 (defn sprout [document id]
-  (let [pos (get-in document [:nodes id :pos])
-        neighbours (neighbours document id)
-        directions (map #(v/displacement pos (get-in document [:nodes % :pos])) neighbours)
-        candidates (for [angle (range -30 330 30)] (v/rotate-degrees [1 0] angle))
-        direction (apply max-key (fn [d] (reduce min 2 (map #(- 1 (v/inner-product d (v/normalize % 1))) directions))) candidates)
-        [document new-id] (add-atom document (v/translate pos (v/scale direction (get-in document [:style :bond-length]))))]
+  (let [[document new-id] (add-atom document (sprout-position document id 1))]
     (connect document id new-id)))
 
 (defn insert-fragment [document fragment pos]

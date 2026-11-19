@@ -51,6 +51,25 @@
 (defn edge-id [document a b]
   (first (keep (fn [[id bond]] (when (= #{a b} (set (:nodes bond))) id)) (:bonds document))))
 
+(defn consume-hydrogens [document id order]
+  (let [{:keys [hydrogen-count] :as node} (get-in document [:nodes id])]
+    (if (and (pos? order) (pos? (or hydrogen-count 0)) (atoms/simple-label? node))
+      (m/edit-atom document id
+                   (atoms/update-node node {:hydrogen-count (max 0 (- hydrogen-count order))}))
+      document)))
+
+(defn draw-bond [document a b properties]
+  (let [connected (m/connect document a b properties)]
+    (if (= connected document)
+      document
+      (reduce #(consume-hydrogens %1 %2 (:order properties 1)) connected [a b]))))
+
+(defn change-bond [document id properties]
+  (let [before (get-in document [:bonds id])
+        changed (m/edit-bond document id properties)
+        increase (- (:order properties (:order before 1)) (:order before 1))]
+    (reduce #(consume-hydrogens %1 %2 increase) changed (m/ends before))))
+
 (defn join-identity [node]
   (assoc (select-keys node [:isotope :hydrogen-count :valence :mass-difference :atom-map])
          :elem (:elem node :C) :charge (:charge node 0) :radical (:radical node 0)))

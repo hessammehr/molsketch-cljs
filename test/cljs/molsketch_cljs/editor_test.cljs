@@ -119,6 +119,47 @@
     (is (= 10 (count (:nodes fused))))
     (is (= 11 (count (:bonds fused))))))
 
+(deftest click-and-shortcuts-add-visible-heteroatom-bonds
+  (doseq [[elem label hydrogens] [[:O "OH" 1] [:N "NH2" 2]]]
+    (let [length (:bond-length m/reference-style)
+          base (assoc m/blank :nodes {1 {:pos [(- length) 0]} 2 {:pos [0 0] :elem elem :label label
+                                                               :hydrogen-count hydrogens}}
+                      :bonds {3 {:nodes #{1 2}}})
+          props {:order 1 :display :solid}
+          state (assoc (e/create base) :tool :bond :hover [:nodes 2])
+          click (-> state (e/pointer-down [0 0] {:alt true}) (e/pointer-up [0 0] {:alt true}))
+          key-0 (e/sprout-bond state 2)
+          key-1 (e/bond-shortcut state props)
+          drawn (e/document click)
+          [[left top] [_ bottom]] (:box (drawing/label-layout base 2))
+          [x y] (get-in drawn [:nodes 4 :pos])]
+      (is (= [:nodes 2] (e/hit base [(+ left 0.5) (/ (+ top bottom) 2)] 0.1)))
+      (is (= drawn (e/document key-0) (e/document key-1)))
+      (is (< (abs (- (mod (v/angle [x y]) 360) 60)) 1e-8)
+          "a new bond leaves a horizontal incoming bond at 120 degrees")
+      (is (= (dec hydrogens) (m/hydrogens drawn 2)))
+      (is (= #{2 4} (get-in drawn [:bonds 5 :nodes])))
+      (is (= base (e/document (e/undo click))))
+      (is (= [0 0] (get-in drawn [:nodes 2 :pos])))
+      (doseq [angle (range -150 180 30)
+              :let [end (v/rotate-degrees [length 0] angle)
+                    dragged (-> state (e/pointer-down [0 0] {}) (e/pointer-up end {}))
+                    [a b] (drawing/visible-bond-axis (e/document dragged) 2 4)]]
+        (is (and a b (>= (v/distance a b) (- (* 0.55 length) 1e-6))))))))
+
+(deftest number-keys-arm-the-tool-and-change-an-existing-bond
+  (let [state (e/create ethanol)
+        properties {:order 2 :display :solid}
+        armed (e/bond-shortcut state properties)
+        id (first (sort (keys (:bonds ethanol))))
+        [a b] (m/ends (get-in ethanol [:bonds id]))
+        midpoint (v/scale (v/translate (get-in ethanol [:nodes a :pos]) (get-in ethanol [:nodes b :pos])) 0.5)
+        drawn (-> armed (e/pointer-down midpoint {}) (e/pointer-up midpoint {}))]
+    (is (= :bond (:tool armed)))
+    (is (= properties (:bond-properties armed)))
+    (is (= (:nodes ethanol) (:nodes (e/document drawn))))
+    (is (= 2 (get-in (e/document drawn) [:bonds id :order])))))
+
 (deftest a-whole-ring-can-preview-a-shared-atom-with-another-ring
   (let [left (construction/ring m/blank {:at [95 80] :size 5 :angle 180})
         right (construction/ring (:document left) {:at [165 80] :size 6})

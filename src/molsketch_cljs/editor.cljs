@@ -22,7 +22,7 @@
 
 (defn create [document]
   {:history (h/create document) :selection #{} :tool :select :hover nil
-   :view {:x -20 :y -20 :zoom 2.5} :size [900 600] :message "Ready"})
+   :view {:x -20 :y -20 :zoom 2.5} :size [900 600]})
 
 (defn fitted-view [[left top right bottom] [width height]]
   (let [zoom (min 5 (/ (max 1 (- width 80)) (max 40 (- right left)))
@@ -223,6 +223,13 @@
 (defn hit [document point radius]
   (or (first (sort-by #(v/distance point (get-in document (conj % :pos)))
                      (for [[id node] (:nodes document) :when (< (v/distance point (:pos node)) radius)] [:nodes id])))
+      (first (sort-by #(v/distance point (get-in document (conj % :pos)))
+                      (for [[id {:keys [elem label label-runs label-visibility charge isotope radical]}] (:nodes document)
+                            :when (or (and elem (not= :C elem)) label (seq label-runs)
+                                      (= :show label-visibility) charge isotope radical)
+                            :let [[a b] (:box (drawing/label-layout document id))]
+                            :when (selection/inside-box? (into a b) point)]
+                        [:nodes id])))
       (first (for [[id object] (:objects document)
                    :when (case (:kind object)
                            (:text :plus :bracket)
@@ -400,6 +407,7 @@
                                   (#{:move :duplicate} mode) (assoc :alignment (delay (arrange/alignment-geometry working selection)))
                                   (= mode :move) (assoc :join-anchor (movable-join-anchor doc selection target))
                                   (= mode :bridge) (assoc :bridge-start (or (get-in state [:bridge :start]) (bridge-atom target)))
+                                  (= mode :bond) (assoc :bond-properties (:bond-properties state {:order 1 :display :solid}))
                                   grip (assoc :frame frame :grip grip)))]
       (if (#{:ring :template :bridge} mode) (pointer-move (dissoc state :template-preview) point modifiers) state))))
 
@@ -470,17 +478,32 @@
 (defn space-around-atom [document id]
   (reduce drawing/space-abbreviation document (cons id (sort (m/neighbours document id)))))
 
+(defn extend-bond [document a endpoint properties space?]
+  (let [[extended b] (m/add-atom document endpoint)
+        connected (construction/draw-bond extended a b properties)
+        extended (drawing/reflow-imported-labels document connected [a])]
+    (cond-> extended space? (drawing/space-new-bond a b))))
+
+(defn add-bond-to [document a b properties]
+  (if (<= (v/distance (get-in document [:nodes a :pos]) (get-in document [:nodes b :pos])) 1e-8)
+    (throw (ex-info "Move overlapping atoms apart before connecting them" {}))
+    (drawing/reflow-imported-labels document (construction/draw-bond document a b properties) [a b])))
+
 (defn bond-preview [gesture point modifiers]
-  (let [{:keys [base target start]} gesture
+  (let [{:keys [base target start view bond-properties]} gesture
         [kind id] target
-        [doc a] (if (= kind :nodes) [base id] (m/add-atom base start))
-        start (get-in doc [:nodes a :pos])
-        hovered (hit base point 3)
-        b (when (= :nodes (first hovered)) (second hovered))
-        end (if b (get-in base [:nodes b :pos]) (snapped-end doc start point (:alt modifiers)))
-        [doc b] (if (and b (not= a b)) [doc b] (m/add-atom doc end))]
-    (cond-> (m/connect doc a b)
-      (not (:alt modifiers)) (space-around-atom b))))
+        click? (<= (* (v/distance start point) (:zoom view)) 3)]
+    (if (= kind :bonds)
+      (if click? (construction/change-bond base id bond-properties) base)
+      (let [[doc a] (if (= kind :nodes) [base id] (m/add-atom base start))
+            origin (get-in doc [:nodes a :pos])
+            [end-kind b] (when-not click? (hit base point 3))
+            automatic? (or click? (< (v/distance origin point) 1e-8))
+            end (if automatic? (m/sprout-position doc a (:order bond-properties))
+                                (snapped-end doc origin point (:alt modifiers)))]
+        (if (and (= :nodes end-kind) (not= a b))
+          (add-bond-to doc a b bond-properties)
+          (extend-bond doc a end bond-properties (or automatic? (not (:alt modifiers)))))))))
 
 (defn chain-preview [gesture point modifiers]
   (let [{:keys [base target start]} gesture
@@ -750,22 +773,38 @@
 (defn begin-caption [state position id]
   (let [state (cancel state)
         base (document state)
-        caption (get-in base [:objects id] {:kind :text :pos position :text ""})
-        runs (captions/editing-runs caption)]
+        caption (get-in base [:objects id] {:kind :text :pos position :text "" :style {:font-size 13}})
+        runs (captions/editing-runs caption)
+        size (or (some :size runs) (:font-size (drawing/style base caption)))]
     (assoc state :text-edit {:base base :caption caption :id (or id (m/next-id base)) :existing? (some? id)
-                             :runs runs :initial-runs runs :anchor (:text-anchor caption "start")})))
+                             :runs runs :initial-runs runs :anchor (:text-anchor caption "start")
+                             :initial-size size :size-input (str size)})))
 
 (defn preview-caption [state runs anchor]
-  (let [{:keys [base caption id existing? initial-runs]} (:text-edit state)
+  (let [{:keys [base caption id existing? initial-runs initial-size size-input]} (:text-edit state)
+        size (js/Number size-input)
+        valid? (and (js/Number.isFinite size) (pos? size))
+        resized? (and valid? (not= initial-size size))
         value (captions/text runs)
         caption (cond-> caption
                   (not= runs initial-runs) (captions/with-runs runs)
-                  (not= anchor (:text-anchor caption "start")) (assoc :text-anchor anchor))
+                  (not= anchor (:text-anchor caption "start")) (assoc :text-anchor anchor)
+                  resized? (assoc-in [:style :font-size] (* (:font-size (drawing/style base caption)) (/ size initial-size)))
+                  (and resized? (some :size runs))
+                  (captions/with-runs (mapv #(cond-> % (:size %) (update :size * (/ size initial-size))) runs)))
         object (if (and (not existing?) (nil? (:runs caption)) (= "start" anchor) (= "+" (str/trim value)))
                  (m/plus-mark base (:pos caption))
                  caption)]
     (update state :text-edit assoc :runs runs :anchor anchor
+            :error (when-not valid? "Enter a positive text size")
             :preview (when-not (str/blank? value) (assoc-in base [:objects id] object)))))
+
+(defn change-caption-size [state value]
+  (let [{:keys [runs anchor]} (:text-edit state)]
+    (preview-caption (assoc-in state [:text-edit :size-input] value) runs anchor)))
+
+(defn change-caption-anchor [state anchor]
+  (preview-caption state (get-in state [:text-edit :runs]) anchor))
 
 (defn change-caption-text [state value]
   (let [{:keys [runs anchor]} (:text-edit state)]
@@ -776,8 +815,8 @@
     (preview-caption state (captions/toggle-face runs start end face) anchor)))
 
 (defn apply-caption [state]
-  (let [{:keys [base id preview existing? runs]} (:text-edit state)]
-    (if (str/blank? (captions/text runs)) state
+  (let [{:keys [base id preview existing? runs error]} (:text-edit state)]
+    (if (or error (str/blank? (captions/text runs))) state
       (let [updated (or preview base)]
         (-> state (commit updated)
             (assoc :selection (m/expand-selection updated #{[:objects id]}) :hover nil
@@ -884,8 +923,11 @@
       (commit state (m/retain-warnings (reduce (fn [doc id] (m/edit-atom doc id (f (get-in doc [:nodes id])))) doc ids)))
       (catch :default error (assoc state :message (.-message error))))))
 
-(defn set-element [state element]
-  (change-atoms state #(atoms/update-node % {:elem element :label nil :hydrogen-count nil})))
+(defn set-element [state element & [position]]
+  (if (and position (empty? (m/selection-nodes (document state) (active-selection state))))
+    (let [[document id] (m/add-atom (document state) position {:elem element})]
+      (-> state (commit document) (assoc :selection #{[:nodes id]} :hover nil)))
+    (change-atoms state #(atoms/update-node % {:elem element :label nil :hydrogen-count nil}))))
 
 (defn adjust-charge [state delta]
   (change-atoms state #(atoms/update-node % {:charge (max -128 (min 127 (+ (:charge % 0) delta)))})))
@@ -936,7 +978,7 @@
   (let [doc (document state)]
     (try
       (commit state (reduce (fn [doc [kind id]]
-                              (if (= kind :bonds) (m/edit-bond doc id properties) doc))
+                              (if (= kind :bonds) (construction/change-bond doc id properties) doc))
                             doc (active-selection state)))
       (catch :default error (assoc state :message (.-message error))))))
 
@@ -1051,7 +1093,17 @@
       :else (-> state (commit preview)
                 (assoc :selection (m/expand-selection preview #{[:bonds id]}) :hover nil :message "Bond updated")))))
 
-(defn sprout-bond [state id]
+(defn sprout-bond [state id & [properties]]
   (try
-    (commit state (m/sprout (document state) id))
+    (let [document (document state)
+          properties (or properties {:order 1 :display :solid})]
+      (commit state (extend-bond document id (m/sprout-position document id (:order properties)) properties true)))
     (catch :default error (assoc state :message (.-message error)))))
+
+(defn bond-shortcut [state properties]
+  (let [selection (active-selection state)
+        [kind id] (when (= 1 (count selection)) (first selection))]
+    (cond
+      (some #(= :bonds (first %)) selection) (set-bond state properties)
+      (= :nodes kind) (sprout-bond state id properties)
+      :else (assoc state :tool :bond :bond-properties properties :message nil))))

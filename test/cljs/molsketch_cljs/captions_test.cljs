@@ -19,6 +19,23 @@
     (is (= {:text "2" :face 64} (second script)))
     (is (= {:text "2"} (second (captions/toggle-face script 1 2 64))))))
 
+(deftest caption-size-is-editable-without-resizing-an-existing-drawing
+  (let [base (assoc-in m/blank [:objects 1]
+                       {:kind :text :pos [20 50] :text "H2O"
+                        :runs [{:text "H" :size 10} {:text "2" :size 8 :face 32} {:text "O" :size 10}]})
+        initial (editor/create base)
+        created (-> initial (editor/begin-caption [40 70] nil)
+                    (editor/change-caption-text "Conditions") editor/apply-caption editor/document)
+        draft (editor/begin-caption initial nil 1)
+        revised (-> draft (editor/change-caption-size "15") editor/apply-caption editor/document)
+        invalid (editor/change-caption-size draft "")]
+    (is (= 13 (get-in created [:objects 2 :style :font-size])))
+    (is (= (get-in base [:objects 1]) (get-in created [:objects 1])))
+    (is (= [15 12 15] (mapv :size (get-in revised [:objects 1 :runs]))))
+    (is (= [nil 32 nil] (mapv :face (get-in revised [:objects 1 :runs]))))
+    (is (= invalid (editor/apply-caption invalid)))
+    (is (= base (editor/document (editor/cancel invalid))))))
+
 (deftest linked-conditions-edit-in-place-and-undo-once
   (let [document (assoc m/blank
                         :nodes {5 {:pos [10 75] :elem :N} 6 {:pos [118 75] :elem :O}}

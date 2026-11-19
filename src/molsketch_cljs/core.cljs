@@ -44,6 +44,18 @@
 (defn point [{:keys [svg-element]} event]
   (events/svg-point @svg-element event))
 
+(defn zoom-at! [{:keys [app-state]} position factor]
+  (swap! app-state
+         (fn [{:keys [view size] :as state}]
+           (let [{:keys [x y zoom]} view
+                 [width height] size
+                 [px py] (or position [(+ x (/ width (* 2 zoom))) (+ y (/ height (* 2 zoom)))])
+                 next-zoom (max 0.2 (min 20 (* zoom factor)))
+                 ratio (/ zoom next-zoom)]
+             (assoc state :view {:zoom next-zoom
+                                 :x (+ px (* (- x px) ratio))
+                                 :y (+ py (* (- y py) ratio))})))))
+
 (defn drawing-modifiers [event]
   {:shift (.-shiftKey event) :alt (.-altKey event) :align (or (.-metaKey event) (.-ctrlKey event))})
 
@@ -231,6 +243,16 @@
 (defn edit-atom! [{:keys [app-state] :as session}]
   (swap! app-state editor/begin-atom-edit (insert-position session)))
 
+(defn edit-item! [{:keys [app-state] :as session}]
+  (let [state @app-state
+        caption (editor/selected-caption state)
+        bond (editor/selected-bond state)]
+    (cond
+      (editor/selected-arrow state) (swap! app-state editor/begin-arrow-edit)
+      caption (swap! app-state editor/begin-caption nil caption)
+      bond (swap! app-state editor/begin-bond-edit bond)
+      :else (edit-atom! session))))
+
 (defn finish-atom-edit! [{:keys [app-state svg-element]} apply?]
   (if apply? (swap! app-state editor/apply-atom-edit) (swap! app-state dissoc :atom-edit))
   (when-not (:atom-edit @app-state) (some-> @svg-element .focus)))
@@ -286,14 +308,15 @@
                 (:bond-edit @app-state) (:style-edit @app-state) (:arrow-edit @app-state) (:stereo-edit @app-state)
                 (:text-edit @app-state) (:repeat-edit @app-state) (:transform-edit @app-state))
     (let [key (.-key event) lower (str/lower-case key) command (or (.-metaKey event) (.-ctrlKey event))
+          ring-key (or (when (#{"4" "5" "6" "7" "8"} key) key)
+                       (when (or (.-altKey event) (.-shiftKey event))
+                         (second (re-matches #"(?:Digit|Numpad)([4-8])" (or (.-code event) "")))))
           direction (nudge-directions key)
           nudge? (and direction (not command) (not (.-altKey event)) (canvas-key? session event)
                       (editor/nudge-ready? @app-state))
           _ (when (and (:nudge @app-state) (not (or nudge? (modifier-keys key) (= key "Escape"))))
               (swap! app-state editor/finish-nudge))
           state @app-state selection (editor/active-selection state)
-          caption-id (when (= key "Enter") (editor/selected-caption state))
-          bond-id (when (= key "Enter") (editor/selected-bond state))
           handled?
           (cond
             (:reaction-edit state) (reaction-key session event state key lower command)
@@ -319,6 +342,8 @@
             (and command (= lower "p")) (do (print! session) true)
             (and command (= lower "d")) (do (swap! app-state editor/arrange-selection :duplicate nil) true)
             (and command (= lower "g")) (do (swap! app-state editor/arrange-selection (if (.-shiftKey event) :ungroup :group) nil) true)
+            (and command (#{"+" "=" "-"} key))
+            (do (zoom-at! session nil (if (= "-" key) (/ 1 1.25) 1.25)) true)
             (#{"Backspace" "Delete"} key)
             (do (swap! app-state #(-> % (editor/commit (m/delete-selection (current session) (m/expand-selection (current session) selection)))
                                      (assoc :selection #{} :hover nil))) true)
@@ -329,11 +354,7 @@
             (do (swap! app-state editor/place-bridge) true)
             (and (= key "Enter") (= :template (:tool state)))
             (do (swap! app-state editor/place-template (insert-position session)) true)
-            (and (= key "Enter") (editor/selected-arrow state))
-            (do (swap! app-state editor/begin-arrow-edit) true)
-            caption-id (do (swap! app-state editor/begin-caption nil caption-id) true)
-            bond-id (do (swap! app-state editor/begin-bond-edit bond-id) true)
-            (= key "Enter") (do (edit-atom! session) true)
+            (= key "Enter") (do (edit-item! session) true)
             (and (= lower "s") (.-shiftKey event)) (do (swap! app-state editor/begin-stereo-edit) true)
             (and (= lower "e") (.-shiftKey event)) (do (swap! app-state editor/begin-condensation) true)
             (and (= lower "p") (.-shiftKey event)) (do (swap! app-state editor/begin-repeat) true)
@@ -345,7 +366,7 @@
             (= lower "v") (do (swap! app-state assoc :tool :select) true)
             (= lower "u") (do (swap! app-state assoc :tool :lasso) true)
             (and (= lower "b") (.-shiftKey event)) (do (swap! app-state editor/arm-bridge) true)
-            (= lower "b") (do (swap! app-state assoc :tool :bond) true)
+            (= lower "b") (do (swap! app-state assoc :tool :bond :bond-properties {:order 1 :display :solid}) true)
             (= lower "j") (do (swap! app-state assoc :tool :chain :message "Drag to grow a chain · Shift flips · Alt frees the angle") true)
             (= lower "a") (do (swap! app-state assoc :tool :arrow :arrow-style (cond (.-shiftKey event) :equilibrium
                                                                                   (.-altKey event) :wavy :else :normal)) true)
@@ -365,16 +386,27 @@
             (= lower "y") (do (swap! app-state editor/arrange-selection :reflect :y) true)
             (= key "<") (do (swap! app-state editor/arrange-selection :scale (/ 1 1.1)) true)
             (= key ">") (do (swap! app-state editor/arrange-selection :scale 1.1) true)
-            (= key "0") (do (when (= :nodes (ffirst selection))
-                               (swap! app-state editor/sprout-bond (second (first selection)))) true)
-            (#{"1" "2" "3"} key) (do (swap! app-state editor/set-bond {:order (js/parseInt key) :display :solid}) true)
-            (= lower "w") (do (swap! app-state editor/set-bond {:display (if (.-shiftKey event) :wedge-end :wedge) :order 1}) true)
-            (= lower "h") (do (swap! app-state editor/set-bond {:display (if (.-shiftKey event) :hash-end :hash) :order 1}) true)
-            (#{"4" "5" "6" "7" "8"} key)
-            (do (if (#{:nodes :bonds} (first (:hover state)))
-                  (swap! app-state editor/graft-ring (js/parseInt key) (.-shiftKey event) (.-altKey event))
-                  (swap! app-state assoc :tool :ring :ring-size (js/parseInt key) :alternating (.-shiftKey event))) true)
-            (#{"c" "n" "o" "s" "p"} lower) (do (swap! app-state editor/set-element (keyword (str/upper-case lower))) true)
+            (= key "0") (do (when-not (.-repeat event)
+                              (if (and (= 1 (count selection)) (= :nodes (ffirst selection)))
+                                (swap! app-state editor/sprout-bond (second (first selection)))
+                                (message! session "Point at an atom to add a single bond")))
+                           true)
+            (#{"1" "2" "3"} key)
+            (do (when-not (.-repeat event)
+                  (swap! app-state editor/bond-shortcut {:order (js/parseInt key) :display :solid})) true)
+            (#{"w" "h"} lower)
+            (do (when-not (.-repeat event)
+                  (let [display (if (= lower "w") (if (.-shiftKey event) :wedge-end :wedge)
+                                                  (if (.-shiftKey event) :hash-end :hash))]
+                    (swap! app-state editor/bond-shortcut {:display display :order 1}))) true)
+            ring-key
+            (do (when-not (.-repeat event)
+                  (let [size (js/parseInt ring-key)]
+                    (if (#{:nodes :bonds} (first (:hover state)))
+                      (swap! app-state editor/graft-ring size (.-shiftKey event) (.-altKey event))
+                      (swap! app-state assoc :tool :ring :ring-size size :alternating (.-shiftKey event) :message nil)))) true)
+            (#{"c" "n" "o" "s" "p"} lower)
+            (do (swap! app-state editor/set-element (keyword (str/upper-case lower)) (insert-position session)) true)
             :else false)]
       (when handled?
         (.preventDefault event)
@@ -479,14 +511,18 @@
    ["top" "Align top" :align :top] ["middle" "Align middles" :align :middle] ["bottom" "Align bottom" :align :bottom]
    ["space-x" "Space horizontally" :distribute :x] ["space-y" "Space vertically" :distribute :y]])
 
-(defn tool-button [{:keys [app-state]} tool label shortcut]
-  [:button {:class (when (= tool (:tool @app-state)) "active") :title (str label " (" shortcut ")")
-            :aria-pressed (= tool (:tool @app-state))
-            :on-click #(swap! app-state (fn [state]
-                                          (if (= tool :bridge) (editor/arm-bridge state)
-                                            (cond-> (assoc state :tool tool)
-                                              (= tool :chain) (assoc :message "Drag to grow a chain · Shift flips · Alt frees the angle")))))}
-   label [:kbd shortcut]])
+(defn select-tool [state tool]
+  (if (= tool :bridge)
+    (editor/arm-bridge state)
+    (cond-> (assoc state :tool tool :message nil)
+      (= tool :bond) (assoc :bond-properties {:order 1 :display :solid})
+      (#{:arrow :curve} tool) (assoc :arrow-style :normal))))
+
+(defn tool-button [{:keys [app-state svg-element]} tool label shortcut]
+  [:button {:type "button" :class (when (= tool (:tool @app-state)) "active")
+            :title (str label " (" shortcut ")") :aria-pressed (= tool (:tool @app-state))
+            :on-click #(do (swap! app-state select-tool tool) (some-> @svg-element .focus))}
+   label])
 
 (defn atom-field [{:keys [app-state]} key label options]
   [:label [:span label]
@@ -531,17 +567,18 @@
      [:div.atom-editor-heading [:strong (if id "Edit atom" "Place atom")] [:span "Enter to apply · Esc to cancel"]]
      [:div.atom-definition
       [atom-field session :label "Atom or label" {:auto-focus true :on-focus #(.select (.-target %)) :placeholder "Cl, NH2, Boc, Ph"}]]
-     [:div.atom-properties
-      [atom-field session :charge "Charge" {:input-mode "numeric"}]
-      [atom-field session :isotope "Isotope mass" {:input-mode "numeric" :placeholder "Natural"}]
-      [atom-choices session :radical "Radical" [["0" "None"] ["2" "Doublet (1 electron)"] ["1" "Singlet (2 electrons)"] ["3" "Triplet (2 electrons)"]]]
-      [atom-field session :hydrogens "Hydrogen count" {:input-mode "numeric" :placeholder "Auto"}]
-      [atom-choices session :visibility "Carbon label" [["auto" "Automatic"] ["show" "Show carbon and H"]]]
-      [atom-choices session :alignment "Label position" [["auto" "Automatic"] ["left" "Left aligned"] ["right" "Right aligned"] ["above" "Above atom"] ["below" "Below atom"]]]]
-     [:label.atom-hydrogens
-      [:input {:type "checkbox" :checked (:show-hydrogens fields)
-               :on-change #(swap! app-state editor/change-atom-field :show-hydrogens (.-checked (.-target %)))}]
-      "Show attached hydrogens"]
+     [:details.atom-typography
+      [:summary "Atom properties"]
+      [:div.atom-properties
+       [atom-field session :charge "Charge" {:input-mode "numeric"}]
+       [atom-field session :isotope "Isotope mass" {:input-mode "numeric" :placeholder "Natural"}]
+       [atom-choices session :radical "Radical" [["0" "None"] ["2" "Doublet (1 electron)"] ["1" "Singlet (2 electrons)"] ["3" "Triplet (2 electrons)"]]]
+       [atom-field session :hydrogens "Hydrogen count" {:input-mode "numeric" :placeholder "Auto"}]
+       [atom-choices session :visibility "Carbon label" [["auto" "Automatic"] ["show" "Show carbon and H"]]]
+       [atom-choices session :alignment "Label position" [["auto" "Automatic"] ["left" "Left aligned"] ["right" "Right aligned"] ["above" "Above atom"] ["below" "Below atom"]]]]
+      [:button.atom-hydrogens {:type "button" :role "switch" :aria-checked (:show-hydrogens fields)
+                               :on-click #(swap! app-state editor/change-atom-field :show-hydrogens (not (:show-hydrogens fields)))}
+       "Show attached hydrogens"]]
      [:details.atom-typography
       [:summary "Label typography"]
       [:div.atom-properties
@@ -584,7 +621,7 @@
      [:button {:type "button" :on-click #(close-stereo! session)} "Cancel"]
      [:button {:type "submit" :disabled (boolean pending)} (if pending "Checking…" "Apply")]]]])
 
-(defn caption-editor [{:keys [app-state caption-element] :as session} {:keys [runs anchor existing? caption]}]
+(defn caption-editor [{:keys [app-state caption-element] :as session} {:keys [runs anchor existing? caption size-input error]}]
   (let [value (captions/text runs)
         {:keys [x zoom]} (:view @app-state)
         left? (< (first (:pos caption)) (+ x (/ (first (:size @app-state)) (* 2 zoom))))]
@@ -608,13 +645,17 @@
         [:button {:type "button" :aria-label label :title label
                   :on-mouse-down #(.preventDefault %) :on-click #(format-caption! session face)} example])
       [:select {:aria-label "Caption alignment" :value anchor
-                :on-change #(swap! app-state editor/preview-caption runs (.-value (.-target %)))}
+                :on-change #(swap! app-state editor/change-caption-anchor (.-value (.-target %)))}
        [:option {:value "start"} "Left"]
        [:option {:value "middle"} "Centre"]
-       [:option {:value "end"} "Right"]]]
+       [:option {:value "end"} "Right"]]
+      [:label.caption-size "Size"
+       [:input {:type "number" :min "1" :step "any" :aria-label "Caption size in points" :value size-input
+                :on-change #(swap! app-state editor/change-caption-size (.-value (.-target %)))}]]]
+     (when error [:p.atom-error {:role "alert"} error])
      [:div.atom-actions
       [:button {:type "button" :on-click #(finish-caption! session false)} "Cancel"]
-      [:button {:type "submit" :disabled (str/blank? value)} (if existing? "Apply" "Place")]]]))
+      [:button {:type "submit" :disabled (or (str/blank? value) (boolean error))} (if existing? "Apply" "Place")]]]))
 
 (def bond-display-options
   [[:solid "Solid"] [:bold "Bold"] [:dash "Dashed"]
@@ -820,156 +861,237 @@
                    (assoc :message (str "Applied " colour-name " to selection")))
                state)))))
 
-(defn close-colours! [menu]
+(defn close-menu! [menu]
   (set! (.-open menu) false)
   (some-> (.querySelector menu "summary") .focus))
 
-(defn colour-menu [title swatches disabled? choose!]
-  [:details.drawing-colours
-   {:on-key-down (fn [event]
-                   (case (.-key event)
-                     "Escape" (when (.-open (.-currentTarget event))
-                                (.stopPropagation event)
-                                (close-colours! (.-currentTarget event)))
-                     ("Enter" " ") (.stopPropagation event)
-                     nil))
-    :on-blur (fn [event]
-               (let [menu (.-currentTarget event)]
-                 (when-not (.contains menu (.-relatedTarget event))
-                   (set! (.-open menu) false))))}
+(defn toolbox-menu [label class content]
+  [:details.toolbox-menu {:class class
+                          :on-key-down (fn [event]
+                                         (when (= "Escape" (.-key event))
+                                           (.preventDefault event)
+                                           (.stopPropagation event)
+                                           (close-menu! (.-currentTarget event))))}
+   [:summary label] content])
+
+(defn dismiss-menus! [editor target]
+  (doseq [menu (array-seq (.querySelectorAll editor "details.toolbox-menu[open]"))]
+    (when-not (and target (.contains menu target))
+      (set! (.-open menu) false))))
+
+(defn menu-action [{:keys [svg-element]} label run & [{:keys [disabled title dialog?]}]]
+  [:button {:type "button" :disabled disabled :title title
+            :on-click (fn [event]
+                        (close-menu! (.closest (.-currentTarget event) "details.toolbox-menu"))
+                        (run)
+                        (when-not dialog? (some-> @svg-element .focus)))} label])
+
+(defn menu-choice [label value choices change!]
+  [:label.toolbox-choice [:span label]
+   [:select {:value (str value) :on-change #(change! (.-value (.-target %)))}
+    (for [[id label] choices]
+      ^{:key (str id)} [:option {:value (str id)} label])]])
+
+(defn palette-menu [session title colours apply!]
+  [:details.toolbox-palette
    [:summary title]
-   [:div.colour-options
-    (when disabled? [:p "Select artwork to apply a colour."])
-    (for [[label colour] swatches]
+   [:div.toolbox-swatches
+    (for [[label colour] colours]
       ^{:key label}
-      [:button {:type "button" :disabled disabled? :title colour
-                :on-click (fn [event]
-                            (close-colours! (.closest (.-currentTarget event) "details"))
-                            (choose! label colour))}
-       [:span.colour-swatch {:style {:background-color colour} :aria-hidden true}] label])]])
+      [menu-action session
+       [:<> [:span.swatch {:aria-hidden true :style {:background-color colour}}] label]
+       #(apply! label colour) {:title colour}])]])
+
+(defn file-menu [{:keys [app-state] :as session}]
+  (let [format (:export-format @app-state :svg)]
+    [toolbox-menu "File" "file-menu"
+     [:div.toolbox-popover
+      [menu-action session "New drawing" #(new-drawing! session)]
+      [:button {:type "button" :on-click #(some-> (.closest (.-currentTarget %) "details")
+                                                   (.querySelector "input[type=file]") .click)} "Open…"]
+      [:input {:type "file" :hidden true :accept ".cdx,.cdxml,.molsketch,.edn,.svg,.mol,.sdf,.smi,.smiles"
+               :on-change #(let [input (.-target %)]
+                             (when-let [file (aget (.-files input) 0)]
+                               (close-menu! (.closest input "details"))
+                               (load-file! session file)
+                               (set! (.-value input) "")))}]
+      [menu-action session "Save editable drawing" #(save! session :native) {:title "⌘/Ctrl-S"}]
+      [menu-action session "Copy vector artwork" #(copy! session) {:title "⌘/Ctrl-C"}]
+      [menu-action session "Copy SMILES" #(copy-smiles! session) {:title "⌘/Ctrl-Shift-C"}]
+      [:div.toolbox-rule]
+      [menu-choice "Export format" (name format)
+       [["svg" "SVG"] ["emf" "EMF"] ["pdf" "PDF"] ["cdx" "CDX"] ["cdxml" "CDXML"]
+        ["mol" "MOL"] ["sdf" "SDF"] ["smiles" "SMILES"]]
+       #(swap! app-state assoc :export-format (keyword %))]
+      [menu-action session (if (= format :pdf) "Print / PDF" (str "Save " (str/upper-case (name format))))
+       #(if (= format :pdf) (print! session) (save! session format))]]]))
+
+(defn select-molecule [state target extend?]
+  (let [document (editor/document state)
+        atoms (m/component document (second target))
+        selected (m/expand-selection document (into #{} (map #(vector :nodes %)) atoms))]
+    (assoc state :selection (if extend? (into (:selection state) selected) selected))))
+
+(defn delete-items [state items]
+  (let [document (editor/document state)]
+    (-> state (editor/commit (m/delete-selection document (m/expand-selection document items)))
+        (assoc :selection #{} :hover nil))))
+
+(defn edit-menu [{:keys [app-state svg-element] :as session} state document]
+  (let [selected? (seq (:selection state))
+        atoms? (seq (m/selection-nodes document (:selection state)))
+        expandable? (seq (abbreviations/expandable-ids document (:selection state)))]
+    [toolbox-menu "Edit" "edit-menu"
+     [:div.toolbox-popover
+      [menu-action session "Undo" #(swap! app-state editor/undo) {:disabled (empty? (get-in state [:history :past])) :title "⌘/Ctrl-Z"}]
+      [menu-action session "Redo" #(swap! app-state editor/redo) {:disabled (empty? (get-in state [:history :future])) :title "⌘/Ctrl-Shift-Z"}]
+      [menu-action session (if selected? "Edit item…" "Place atom…") #(edit-item! session) {:dialog? true :title "Enter"}]
+      [menu-action session "Select all" #(swap! app-state assoc :selection (m/all-items document)) {:title "⌘/Ctrl-A"}]
+      [menu-action session "Delete selection" #(swap! app-state delete-items (:selection state)) {:disabled (not selected?) :title "Delete"}]
+      [:div.toolbox-rule]
+      [:label.toolbox-choice [:span "Arrange selection"]
+       [:select {:value "" :disabled (not selected?)
+                 :on-change (fn [event]
+                              (let [input (.-target event)
+                                    value (.-value input)
+                                    [_ _ operation argument] (first (filter (fn [[key]] (= key value)) arrangement-options))]
+                                (close-menu! (.closest input "details"))
+                                (when operation (swap! app-state editor/arrange-selection operation argument))
+                                (when-not (= :transform operation) (some-> @svg-element .focus))))}
+        [:option {:value ""} "Choose…"]
+        (for [[key text] arrangement-options] ^{:key key} [:option {:value key} text])]]
+      (when atoms?
+        [:<>
+         [menu-action session "Repeat unit…" #(swap! app-state editor/begin-repeat) {:dialog? true :title "Shift-P"}]
+         [menu-action session "Condense fragment…" #(swap! app-state editor/begin-condensation) {:dialog? true :title "Shift-E"}]
+         (when (seq (editor/stereo-selection state))
+           [menu-action session "Stereo groups…" #(swap! app-state editor/begin-stereo-edit) {:dialog? true :title "Shift-S"}])
+         (when expandable?
+           [menu-action session "Expand abbreviations" #(swap! app-state editor/expand-abbreviations) {:title "E"}])])]]))
+
+(def brush-options
+  [["single" "Single" {:order 1 :display :solid}]
+   ["double" "Double" {:order 2 :display :solid}]
+   ["triple" "Triple" {:order 3 :display :solid}]
+   ["wedge" "Wedge" {:order 1 :display :wedge}]
+   ["hash" "Hashed wedge" {:order 1 :display :hash}]
+   ["wedge-end" "Reverse wedge" {:order 1 :display :wedge-end}]
+   ["hash-end" "Reverse hashed wedge" {:order 1 :display :hash-end}]])
+
+(def arrow-options
+  [["normal" "Reaction"] ["both" "Resonance"] ["equilibrium" "Equilibrium"]
+   ["fishhook" "Fishhook"] ["wavy" "Wavy line"] ["no-go" "No reaction"]])
+
+(defn tool-options [{:keys [app-state] :as session} state]
+  (case (:tool state)
+    :bond (let [[active] (first (filter #(= (:bond-properties state) (nth % 2)) brush-options))]
+            [menu-choice "Bond type" (or active "single") (map #(take 2 %) brush-options)
+             #(when-let [[_ _ properties] (first (filter (fn [[id]] (= id %)) brush-options))]
+                (swap! app-state assoc :bond-properties properties))])
+    :ring [:<>
+           [menu-choice "Ring size" (:ring-size state 6) (map #(vector % (str % " atoms")) (range 3 13))
+            #(swap! app-state assoc :ring-size (js/parseInt %))]
+           [:button.toolbox-check {:type "button" :role "switch" :aria-checked (boolean (:alternating state))
+                                   :on-click #(swap! app-state update :alternating not)}
+            "Alternating double bonds"]]
+    :bridge [:<>
+             [menu-choice "Bridge length" (:bridge-length state 1) (map #(vector % %) (range 1 (inc bridges/max-atoms)))
+              #(swap! app-state editor/bridge-option :bridge-length (js/parseInt %))]
+             [menu-choice "Bridge element" (name (:bridge-element state :C)) (map #(vector % %) ["C" "N" "O" "S"])
+              #(swap! app-state editor/bridge-option :bridge-element (keyword %))]
+             [menu-action session "Place bridge" #(swap! app-state editor/place-bridge)
+              {:disabled (or (:gesture state) (not (get-in state [:bridge :result :document])))}]]
+    (:arrow :curve) [:<>
+                     [menu-choice "Arrow style" (name (:arrow-style state :normal)) arrow-options
+                      #(swap! app-state assoc :arrow-style (keyword %))]
+                     (when (= :curve (:tool state))
+                       [menu-choice "Curve shape" (name (:curve-shape state :circular))
+                        [["circular" "Circular"] ["bezier" "Bézier"]]
+                        #(swap! app-state assoc :curve-shape (keyword %))])]
+    :template (when (editor/import-placement? state)
+                [menu-action session "Match drawing style" #(swap! app-state editor/toggle-import-style) {:title "Shift-M"}])
+    nil))
+
+(defn tools-menu [{:keys [app-state] :as session} state document]
+  (let [options (tool-options session state)
+        arrow-selected? (some (fn [[kind id]] (and (= kind :objects) (= :arrow (get-in document [:objects id :kind]))))
+                              (:selection state))]
+    [toolbox-menu "Tools" "tools-menu"
+     [:div.toolbox-popover.toolbox-columns
+      [:div.toolbox-section
+       (when options [:<> [:h3 "Current tool"] options [:div.toolbox-rule]])
+       [:h3 "Draw"]
+       [menu-action session "Lasso selection" #(swap! app-state select-tool :lasso) {:title "U"}]
+       [menu-action session "Chain" #(swap! app-state select-tool :chain) {:title "J"}]
+       [menu-action session "Bridge" #(swap! app-state select-tool :bridge) {:title "Shift-B"}]
+       [menu-action session "Curved arrow" #(swap! app-state select-tool :curve) {:title "Q"}]
+       [menu-action session "Templates…" #(template-panel/open! app-state) {:title "Shift-T" :dialog? true}]
+       [menu-action session "Insert structure…" #(swap! app-state assoc :structure-input {:value "" :position (insert-position session)})
+        {:title "⌘/Ctrl-K" :dialog? true}]
+       [:div.toolbox-rule]
+       [:h3 "Reactions"]
+       [menu-action session "Reaction steps…" #(begin-reaction! session) {:title "R"}]
+       (when arrow-selected?
+         [menu-action session "Link selected reaction" #(swap! app-state editor/link-reaction) {:title "Shift-R"}])]
+      [:div.toolbox-section
+       [:h3 "Appearance"]
+       [menu-action session "Fit drawing" #(fit! session) {:title "F"}]
+       [:div.toolbox-pair
+        [menu-action session "Zoom in" #(zoom-at! session nil 1.25) {:title "⌘/Ctrl-+"}]
+        [menu-action session "Zoom out" #(zoom-at! session nil (/ 1 1.25)) {:title "⌘/Ctrl--"}]]
+       [menu-action session "Clean geometry" #(clean! session) {:title "L"}]
+       [menu-action session "Drawing style…" #(swap! app-state editor/begin-style-edit) {:title "Shift-M" :dialog? true}]
+       [menu-choice "Aromatic bonds" "" [["" "Choose…"] ["circle" "Delocalised rings"] ["bonds" "Bond lines"]]
+        #(when (seq %) (depict-aromatic! session (keyword %)))]
+       (when (seq (:selection state))
+         [palette-menu session "Selection colour" m/drawing-colours #(apply-colour! session %1 %2)])
+       [palette-menu session "Ring fill" (conj ring-fills/palette ["Clear fill" nil])
+        (fn [_ colour] (swap! app-state editor/arm-ring-fill colour))]
+       [:div.toolbox-rule]
+       [menu-action session "Commands…" #(agent-panel/open! app-state) {:title "⌘/Ctrl-Shift-K" :dialog? true}]]]]))
+
+(defn toolbox [session state document inert?]
+  [:nav.toolbox {:aria-label "Drawing tools" :inert (when inert? "")}
+   [file-menu session]
+   [tool-button session :select "Select" "V"]
+   [tool-button session :bond "Bond" "B"]
+   [tool-button session :ring "Ring" "6"]
+   [tool-button session :arrow "Arrow" "A"]
+   [tool-button session :text "Text" "T"]
+   [edit-menu session state document]
+   [tools-menu session state document]])
+
+(defn tool-hint [state]
+  (case (:tool state)
+    :select "Double-click to edit an item"
+    :lasso "Drag around artwork to select"
+    :bond (let [[_ label] (first (filter #(= (:bond-properties state) (nth % 2)) brush-options))]
+            (str (or label "Single") " bond · Click an atom or drag"))
+    :ring (str (:ring-size state 6) "-membered ring · Click to place or drag to attach")
+    :arrow "Drag an arrow from tail to head"
+    :text "Click to place or edit text"
+    :chain "Drag to draw a chain"
+    :curve "Drag to draw a curved arrow"
+    nil))
 
 (defn editor-view [{:keys [app-state svg-element attach-canvas id-prefix] :as session} label]
   (let [state @app-state document (editor/document state)
         inspector? (or (:style-edit state) (:repeat-edit state) (:transform-edit state))
-        export-format (:export-format state :svg)
         {:keys [x y zoom]} (:view state) [width height] (:size state)]
     [:div.molsketch-editor {:on-key-down #(key-down! session %)
                            :on-key-up #(key-up! session %)
                            :on-paste #(paste! session %)
                            :on-blur #(when-not (and (some-> (.-relatedTarget %) .-nodeType)
                                                       (.contains (.-currentTarget %) (.-relatedTarget %)))
+                                       (when (.-relatedTarget %) (dismiss-menus! (.-currentTarget %) nil))
                                        (leave-editor! app-state))
-                           :on-pointer-down-capture #(when (:nudge @app-state) (swap! app-state editor/finish-nudge))}
-     [:header [:div.brand "molsketch" [:span "a chemical drawing workspace"]]
-      [:nav {:aria-label "Drawing files" :inert (when inspector? "")}
-       [:button {:on-click #(new-drawing! session)} "New"]
-       [:label.button "Open" [:input {:type "file" :accept ".cdx,.cdxml,.molsketch,.edn,.svg,.mol,.sdf,.smi,.smiles" :style {:display "none"}
-                                      :on-change #(let [input (.-target %)]
-                                                    (load-file! session (aget (.-files input) 0))
-                                                    (set! (.-value input) ""))}]]
-       [:button {:on-click #(copy! session)} "Copy SVG"]
-       [:button {:on-click #(copy-smiles! session) :title "Copy SMILES (⌘/Ctrl-Shift-C)"} "Copy SMILES"]
-       [:select {:aria-label "Export format" :value (name export-format)
-                 :on-change #(swap! app-state assoc :export-format (keyword (.-value (.-target %))))}
-        (for [[value label] [[:svg "SVG"] [:emf "EMF"] [:pdf "PDF"] [:cdx "CDX"] [:cdxml "CDXML"] [:mol "MOL"] [:sdf "SDF"] [:smiles "SMILES"]]]
-          ^{:key value} [:option {:value (name value)} label])]
-       (if (= :pdf export-format)
-         [:button {:on-click #(print! session) :title "Print or save a vector PDF (⌘/Ctrl-P)"} "Print / PDF"]
-         [:button {:on-click #(save! session export-format)} (str "Save " (str/upper-case (name export-format)))])
-       [:button {:on-click #(save! session :native)} "Save drawing"]
-       [:button {:on-click #(template-panel/open! app-state) :title "Drawing templates (Shift-T)"} "Templates…"]]]
+                           :on-pointer-down-capture #(do (dismiss-menus! (.-currentTarget %) (.-target %))
+                                                        (when (:nudge @app-state) (swap! app-state editor/finish-nudge)))}
      (if-let [draft (:reaction-edit state)]
        [reaction-panel/panel draft
         (fn [f & args] (apply swap! app-state update :reaction-edit f args))
         #(finish-reaction! session %) #(fit! session)]
-       [:div.toolbar {:role "toolbar" :aria-label "Drawing tools" :inert (when inspector? "")}
-      [tool-button session :select "Select" "V"] [tool-button session :lasso "Lasso" "U"] [tool-button session :bond "Bond" "B"]
-      [tool-button session :chain "Chain" "J"]
-      [tool-button session :ring "Ring" "6"] [tool-button session :bridge "Bridge" "Shift-B"] [tool-button session :arrow "Arrow" "A"]
-      [tool-button session :curve "Curve" "Q"] [tool-button session :text "Text" "T"]
-      (when (= :ring (:tool state))
-        [:<> [:select {:aria-label "Ring size" :value (:ring-size state 6)
-                       :on-change #(swap! app-state assoc :ring-size (js/parseInt (.-value (.-target %))))}
-              (for [n (range 3 13)] ^{:key n} [:option {:value n} (str n " atoms")])]
-         [:label.ring-alternating [:input {:type "checkbox" :checked (boolean (:alternating state))
-                                          :on-change #(swap! app-state assoc :alternating (.-checked (.-target %)))}]
-          "Alternating"]])
-      (when (= :bridge (:tool state))
-        [:<>
-         [:select {:aria-label "Bridge length" :value (:bridge-length state 1)
-                   :on-change #(swap! app-state editor/bridge-option :bridge-length (js/parseInt (.-value (.-target %))))}
-          (for [n (range 1 (inc bridges/max-atoms))]
-            ^{:key n} [:option {:value n} (str n (if (= 1 n) " bridge atom" " bridge atoms"))])]
-         [:select {:aria-label "Bridge element" :value (name (:bridge-element state :C))
-                   :on-change #(swap! app-state editor/bridge-option :bridge-element (keyword (.-value (.-target %))))}
-          (for [element ["C" "N" "O" "S"]]
-            ^{:key element} [:option {:value element} element])]
-         [:button {:on-click #(swap! app-state editor/place-bridge)
-                   :disabled (or (:gesture state) (not (get-in state [:bridge :result :document])))}
-          "Place bridge"]])
-      [:button {:on-click #(edit-atom! session) :title "Edit atom or label (Enter)"} "Atom…"]
-      (when-let [id (editor/selected-bond (assoc state :hover nil))]
-        [:button {:on-click #(swap! app-state editor/begin-bond-edit id)
-                  :title "Edit the selected bond (Enter)"} "Bond…"])
-      (when (and (seq (:selection state)) (seq (editor/stereo-selection state)))
-        [:button {:on-click #(swap! app-state editor/begin-stereo-edit) :title "Edit stereo groups (Shift-S)"} "Stereo…"])
-      (when-let [id (editor/selected-arrow (assoc state :hover nil))]
-        [:button {:on-click #(swap! app-state editor/begin-arrow-edit)
-                  :title "Edit the selected arrow (Enter)"}
-         (if (= :equilibrium (get-in document [:objects id :arrow-type])) "Equilibrium…" "Arrow…")])
-      (when (and (not (:atom-edit state)) (seq (m/selection-nodes document (:selection state))))
-        [:<>
-         [:button {:on-click #(swap! app-state editor/begin-condensation) :title "Condense selected fragment (Shift-E)"} "Condense…"]
-         [:button {:on-click #(swap! app-state editor/begin-repeat) :title "Create or edit selected repeat unit (Shift-P)"} "Repeat unit…"]])
-      (when (and (not (:atom-edit state)) (seq (abbreviations/expandable-ids document (:selection state))))
-        [:button {:on-click #(swap! app-state editor/expand-abbreviations) :title "Expand selected abbreviations (E)"} "Expand"])
-      [:select {:aria-label "Arrange selection" :value "" :disabled (empty? (:selection state))
-                :on-change #(let [value (.-value (.-target %))
-                                  [_ _ operation argument] (first (filter (fn [[key]] (= key value)) arrangement-options))]
-                              (when operation (swap! app-state editor/arrange-selection operation argument)))}
-       [:option {:value ""} "Arrange…"]
-       (for [[key text] arrangement-options] ^{:key key} [:option {:value key} text])]
-      (when (= :curve (:tool state))
-        [:select {:aria-label "Curve shape" :value (name (:curve-shape state :circular))
-                  :on-change #(swap! app-state assoc :curve-shape (keyword (.-value (.-target %))))}
-         [:option {:value "circular"} "Circular"]
-         [:option {:value "bezier"} "Bézier"]])
-      (when (#{:arrow :curve} (:tool state))
-        [:select {:aria-label "Arrow style" :value (name (:arrow-style state :normal))
-                  :on-change #(swap! app-state assoc :arrow-style (keyword (.-value (.-target %))))}
-         (for [[value label] [[:normal "Reaction"] [:both "Resonance"] [:equilibrium "Equilibrium"]
-                              [:fishhook "Fishhook"] [:wavy "Wavy line"] [:no-go "No reaction"]]]
-           ^{:key value} [:option {:value (name value)} label])])
-      [:span.separator]
-      [:button {:on-click #(swap! app-state editor/undo) :disabled (empty? (get-in state [:history :past]))} "Undo"]
-      [:button {:on-click #(swap! app-state editor/redo) :disabled (empty? (get-in state [:history :future]))} "Redo"]
-      [:button {:on-click #(fit! session)} "Fit"]
-      [:button {:on-click #(swap! app-state editor/begin-style-edit)
-                :disabled (boolean (:style-edit state)) :title "Drawing style (Shift-M)"} "Drawing style…"]
-      [colour-menu "Colour…" m/drawing-colours (empty? (:selection state)) #(apply-colour! session %1 %2)]
-      [colour-menu "Ring fill…" (conj ring-fills/palette ["Clear fill" nil]) false
-       (fn [_ colour]
-         (swap! app-state editor/arm-ring-fill colour)
-         (some-> @svg-element .focus))]
-      [:button {:on-click #(clean! session) :title "Clean up geometry (L)"} "Clean"]
-      [:select {:aria-label "Aromatic depiction" :value ""
-                :on-change #(depict-aromatic! session (keyword (.-value (.-target %))))}
-       [:option {:value "" :disabled true} "Aromatic…"]
-       [:option {:value "circle"} "Delocalised rings"]
-       [:option {:value "bonds"} "Bond lines"]]
-      [:button {:on-click #(swap! app-state assoc :structure-input {:value "" :position (insert-position session)})
-                :title "Insert SMILES or chemical text (⌘/Ctrl-K)"} "Insert…"]
-      (when (some (fn [[kind id]] (and (= kind :objects) (= :arrow (get-in document [:objects id :kind])))) (:selection state))
-        [:button {:on-click #(swap! app-state editor/link-reaction) :title "Link selected reaction artwork (Shift-R)"} "Link reaction"])
-      [:button {:on-click #(begin-reaction! session) :title "Edit reaction schemes (R)"} "Reaction…"]
-      [:button {:on-click #(agent-panel/open! app-state) :title "Drawing commands (⌘/Ctrl-Shift-K)"} "Commands…"]
-      (when (editor/import-placement? state)
-        [:button {:aria-pressed (boolean (get-in state [:template :matched?]))
-                  :class (when (get-in state [:template :matched?]) "active")
-                  :title "Match bond dimensions and typography to this drawing (Shift-M)"
-                  :on-click #(do (swap! app-state editor/toggle-import-style) (some-> @svg-element .focus))}
-         "Match drawing style"])
-      [:span.zoom (str (js/Math.round (* zoom 100)) "%")]])
+       [toolbox session state document inspector?])
      [:div.canvas-wrap
       [:svg.canvas {:ref attach-canvas :role "application" :aria-label (or label "Chemical structure editor")
                     :class (cond (= :transform (get-in state [:gesture :mode])) "transforming"
@@ -995,21 +1117,16 @@
                                                               (dissoc :template-point :template-preview)))))
                     :on-pointer-up #(when (:gesture @app-state) (swap! app-state editor/pointer-up (point session %) (modifiers session %)))
                     :on-pointer-cancel #(swap! app-state editor/cancel)
-                    :on-double-click #(let [target (editor/target @app-state (point session %))]
-                                        (when (and (not (:reaction-edit @app-state)) (= :nodes (first target)))
-                                          (let [document (current session)
-                                                atoms (map (fn [id] [:nodes id]) (m/component document (second target)))
-                                                component (m/expand-selection document (set atoms))]
-                                            (swap! app-state update :selection (fn [selection]
-                                                                                (if (.-shiftKey %) (into selection component) component))))))
-                    :on-wheel #(let [p (point session %) factor (js/Math.exp (* -0.001 (.-deltaY %)))
-                                     old-zoom (get-in @app-state [:view :zoom]) new-zoom (max 0.2 (min 20 (* old-zoom factor)))
-                                     ratio (/ old-zoom new-zoom)]
-                                 (.preventDefault %)
-                                 (swap! app-state update :view
-                                        (fn [{:keys [x y] :as view}]
-                                          (assoc view :zoom new-zoom :x (+ (first p) (* (- x (first p)) ratio))
-                                                 :y (+ (second p) (* (- y (second p)) ratio))))))
+                    :on-double-click #(when (and (#{:select :lasso} (:tool @app-state)) (nil? (:reaction-edit @app-state)))
+                                        (when-let [target (editor/target @app-state (point session %))]
+                                          (if (and (= :nodes (first target)) (or (.-altKey %) (.-shiftKey %)))
+                                            (swap! app-state select-molecule target (.-shiftKey %))
+                                            (when (or (#{:nodes :bonds} (first target))
+                                                      (#{:text :arrow} (get-in (current session) (conj target :kind))))
+                                              (swap! app-state assoc :selection #{target} :hover target)
+                                              (edit-item! session)))))
+                    :on-wheel #(do (.preventDefault %)
+                                   (zoom-at! session (point session %) (js/Math.exp (* -0.001 (.-deltaY %)))))
                     :on-drag-over #(.preventDefault %)
                     :on-drop #(drop! session %)}
        (let [preview (case (:tool state)
@@ -1054,16 +1171,9 @@
           [:button {:type "button" :disabled (str/blank? value)
                     :on-click #(submit-structure! session value position true)} "Preview placement"]
           [:button {:type "submit" :disabled (str/blank? value)} "Insert"]]]])
-     [:footer [:span {:role "status"} (or (editor/join-status state) (editor/transform-status state)
-                                              (when (= :template (:tool state))
-                                                (get-in state [:template-preview :error]))
-                                              (when (= :bridge (:tool state))
-                                                (or (get-in state [:gesture :bridge-result :error])
-                                                    (get-in state [:bridge :result :error])))
-                                              (:message state))]
-      [:span (str (count (:nodes document)) (if (= 1 (count (:nodes document))) " atom · " " atoms · ")
-                  (count (:bonds document)) (if (= 1 (count (:bonds document))) " bond" " bonds")
-                  (when (seq (:objects document)) (str " · " (count (:objects document))
-                                                       (if (= 1 (count (:objects document))) " object" " objects")))
-                  (when-let [steps (seq (mapcat val (:schemes document)))]
-                    (str " · " (count steps) (if (= 1 (count steps)) " reaction step" " reaction steps"))))]]]))
+     [:footer {:role "status"}
+      (or (editor/join-status state) (editor/transform-status state)
+          (when (= :template (:tool state)) (get-in state [:template-preview :error]))
+          (when (= :bridge (:tool state))
+            (or (get-in state [:gesture :bridge-result :error]) (get-in state [:bridge :result :error])))
+          (:message state) (tool-hint state))]]))

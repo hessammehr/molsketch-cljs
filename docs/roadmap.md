@@ -17,6 +17,10 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 
 ## Drawing and interaction
 
+- [x] Use the same sprouting geometry for Bond clicks and number shortcuts. Verified 120° placement, explicit hydrogen substitution, label hit testing, and minimum visible stroke length on OH and NH₂ throughout snapped drag directions.
+- [x] Keep eight controls in the default toolbox and group secondary actions under File, Edit, and Tools. Verify a pointer and keyboard workflow in the React host for a two-step drawing with three edited molecules, two captions, reaction roles, atom mapping, CDXML export, and save to an entry.
+- [ ] Compare common editing and multistep drawing workflows directly with the installed ChemDraw for interaction count, layout quality, and chemical round-trip fidelity.
+
 - [x] Bond creation, angle snapping, atom joining, moving, rectangular selection, and connected-component selection.
 - [x] Preview joining a whole selected molecule at a shared atom. Keep the target position and the moving fragment’s internal geometry. Verify cancellation, valence and isotope checks, and one-step undo. Recombine plain sibling CDX/CDXML connection tables after joining and preserve annotated tables with a warning.
 - [x] Regular rings, alternating bonds, and bond fusion.

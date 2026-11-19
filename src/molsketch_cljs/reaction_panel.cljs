@@ -26,29 +26,36 @@
                  :else (nth (first (filter #(= role (first %)) role-controls)) 3 nil))]
     [:section.reaction-panel {:aria-label "Reaction scheme editor"}
      [:div.reaction-row
-      [:strong "Reaction scheme"]
-      [:div.reaction-steps {:role "group" :aria-label "Steps"}
+      [:select {:aria-label "Reaction step" :value (if step (str active) "") :disabled (empty? steps)
+                :on-change #(change! edit/choose-step (js/parseInt (.-value (.-target %))))}
+       (when-not step [:option {:value ""} "No step"])
        (for [i (range (count steps))]
-         ^{:key i} [:button (merge (pressed (= active i)) {:on-click #(change! edit/choose-step i)})
-                     (str "Step " (inc i))])]
+         ^{:key i} [:option {:value (str i)} (str "Step " (inc i))])]
       [:button (merge (pressed (= role :new-step)) {:on-click #(change! edit/choose-role :new-step)}) "Add step"]
       (when step
         [:<>
-         [:button {:disabled (zero? active) :on-click #(change! edit/move-step -1)} "Move earlier"]
-         [:button {:disabled (= active (dec (count steps))) :on-click #(change! edit/move-step 1)} "Move later"]
-         [:button {:on-click #(change! edit/remove-step)} "Remove step"]])
+         [:select {:aria-label "Pick reaction role" :value (if (= role :new-step) "" (name role))
+                   :title "Press 1–7 on the canvas to change the role"
+                   :on-change #(change! edit/choose-role (keyword (.-value (.-target %))))}
+          (when (= role :new-step) [:option {:value ""} "Choose role"])
+          (for [[slot label] role-controls
+                :let [n (count (if (= slot :atom-map) (reactions/mapped-pairs step) (get step slot)))]]
+            ^{:key slot} [:option {:value (name slot)} (str label " · " n)])]
+         [:select {:aria-label "Reaction step actions" :value ""
+                   :on-change #(case (.-value (.-target %))
+                                 "earlier" (change! edit/move-step -1)
+                                 "later" (change! edit/move-step 1)
+                                 "remove" (change! edit/remove-step)
+                                 "fit" (fit!)
+                                 nil)}
+          [:option {:value ""} "Step actions…"]
+          [:option {:value "earlier" :disabled (zero? active)} "Move earlier"]
+          [:option {:value "later" :disabled (= active (dec (count steps)))} "Move later"]
+          [:option {:value "remove"} "Remove step"]
+          [:option {:value "fit"} "Fit drawing"]]])
       [:div.reaction-actions
-       [:button {:on-click fit!} "Fit"]
        [:button {:on-click #(finish! false)} "Cancel"]
        [:button {:disabled (and (empty? steps) (nil? scheme)) :on-click #(finish! true)} "Apply scheme"]]]
-     (when step
-       [:div.reaction-row {:role "group" :aria-label "Step roles"}
-        (for [[i [slot label]] (map-indexed vector role-controls)
-              :let [n (count (if (= slot :atom-map) (reactions/mapped-pairs step) (get step slot)))]]
-          ^{:key slot} [:button (merge (pressed (= role slot)) {:title (str label " (" (inc i) ")")
-                                                               :aria-label (str label ", " n)
-                                                               :on-click #(change! edit/choose-role slot)})
-                         label [:span.reaction-count n]])])
      (when prompt [:p {:role "status"} prompt])]))
 
 (defn role-items [step role]
