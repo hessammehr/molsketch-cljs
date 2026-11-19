@@ -56,6 +56,7 @@
 
 (defn document [state]
   (or (when-not (get-in state [:cleanup-edit :before?]) (get-in state [:cleanup-edit :preview]))
+      (get-in state [:branch-edit :preview])
       (get-in state [:atom-edit :preview]) (get-in state [:arrow-edit :preview]) (get-in state [:bond-edit :preview])
       (get-in state [:style-edit :preview]) (get-in state [:text-edit :preview]) (get-in state [:repeat-edit :preview])
       (get-in state [:transform-edit :preview]) (get-in state [:reaction-edit :layout-preview])
@@ -74,18 +75,19 @@
         items (m/all-items document)]
     (-> state (update :history h/commit document)
         (assoc :reaction-spacing-message (or (reaction-spacing-message reflow)
-                                             (:reaction-spacing-message (or (:gesture state) (:atom-edit state)
+                                             (:reaction-spacing-message (or (:gesture state) (:atom-edit state) (:branch-edit state)
                                                                            (:cleanup-edit state)))))
         (dissoc :gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
-                :transform-edit :alignment :reaction-edit :reaction-extension :bridge :cleanup-edit)
+                :transform-edit :alignment :branch-edit :reaction-edit :reaction-extension :bridge :cleanup-edit)
         (update :selection #(m/expand-selection document (set/intersection % items)))
         (update :hover #(when (items %) %)))))
 
 (defn cancel [state]
   (cond-> (dissoc state :gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
-                  :transform-edit :alignment :template-preview :reaction-extension :bridge :cleanup-edit)
+                  :transform-edit :alignment :branch-edit :template-preview :reaction-extension :bridge :cleanup-edit)
     (:nudge state) (assoc :message "Move cancelled")
     (:alignment state) (assoc :message "Alignment cancelled")
+    (:branch-edit state) (assoc :message "Branch rotation cancelled")
     (:reaction-extension state) (assoc :message "Step placement cancelled")
     (#{:bond :chain :ring :template :box :lasso} (get-in state [:gesture :mode]))
     (assoc :selection (get-in state [:gesture :before-selection]))))
@@ -93,11 +95,12 @@
 (defn nudge-ready? [state]
   (and (seq (:selection state)) (#{:select :lasso} (:tool state))
        (not-any? state [:gesture :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :reaction-edit :reaction-extension :template-panel
-                        :condense-edit :text-edit :repeat-edit :transform-edit :alignment :structure-input :cleanup-edit])))
+                        :condense-edit :text-edit :repeat-edit :transform-edit :alignment :branch-edit
+                        :structure-input :cleanup-edit])))
 
 (defn editing? [state]
   (some state [:gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit
-               :text-edit :repeat-edit :transform-edit :alignment :reaction-extension :reaction-edit
+               :text-edit :repeat-edit :transform-edit :alignment :branch-edit :reaction-extension :reaction-edit
                :template-panel :template-preview :bridge :condense-edit :structure-input :cleanup-edit]))
 
 (defn preview-cleanup [state document summary]
@@ -473,6 +476,59 @@
       preview (assoc (commit state (:document preview)) :message "Selection aligned")
       :else state)))
 
+(defn begin-branch-edit [state id]
+  (let [state (cancel state)
+        base (document state)]
+    (if-let [sides (seq (arrange/branch-sides base id))]
+      (assoc state :branch-edit {:base base :sides (vec sides) :side (first sides) :angle 0}
+             :tool :select :hover nil :message nil)
+      (assoc state :message "Choose a single bond that can pivot"))))
+
+(defn switch-branch-end [state]
+  (let [{:keys [sides side]} (:branch-edit state)]
+    (if (= 2 (count sides))
+      (update state :branch-edit #(-> % (assoc :side (first (remove #{side} sides)) :angle 0)
+                                      (dissoc :preview :pointing? :limited? :reaction-spacing-message)))
+      state)))
+
+(defn- set-branch-angle [state requested]
+  (let [{:keys [base side angle limited?]} (:branch-edit state)
+        adjusted (arrange/branch-rotation-angle requested (:limits side))
+        constrained? (> (abs (- (mod (+ (- adjusted requested) 180) 360) 180)) 1e-6)]
+    (cond
+      (not= angle adjusted)
+      (let [rotated (arrange/rotate-branch base side adjusted)
+            {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base rotated)]
+        (update state :branch-edit assoc :angle adjusted :preview document :limited? constrained?
+                :reaction-spacing-message (reaction-spacing-message reflow)))
+      (not= limited? constrained?) (assoc-in state [:branch-edit :limited?] constrained?)
+      :else state)))
+
+(defn- preview-branch [state point {:keys [alt]}]
+  (let [{:keys [base side]} (:branch-edit state)
+        {:keys [fixed moving]} side
+        pivot (get-in base [:nodes fixed :pos])
+        offset (when point (v/displacement pivot point))]
+    (if (and offset (> (v/len offset) (/ 4 (get-in state [:view :zoom]))))
+      (let [initial (v/displacement pivot (get-in base [:nodes moving :pos]))
+            delta (- (mod (+ (- (v/angle offset) (v/angle initial)) 180) 360) 180)]
+        (set-branch-angle (assoc-in state [:branch-edit :pointing?] true)
+                          (if alt delta (* 30 (js/Math.round (/ delta 30))))))
+      state)))
+
+(defn step-branch-angle [state delta]
+  (let [angle (get-in state [:branch-edit :angle])
+        requested (- (mod (+ angle delta 180) 360) 180)]
+    (set-branch-angle (update state :branch-edit dissoc :pointing?) requested)))
+
+(defn place-branch [state]
+  (let [{:keys [base preview angle]} (:branch-edit state)]
+    (cond
+      (not= base (get-in state [:history :present]))
+      (assoc (cancel state) :message "The drawing changed. Start branch rotation again.")
+      (zero? angle) (dissoc state :branch-edit)
+      :else (assoc (commit state preview) :message "Branch rotated"))))
+
 (defn ring-target [state point]
   (let [doc (document state)
         radius (pointer-radius (:view state))
@@ -808,6 +864,7 @@
     (:alignment state)
     (let [state (preview-alignment (track-pointer state point modifiers) point)]
       (if (get-in state [:alignment :target]) (place-alignment state) (cancel state)))
+    (:branch-edit state) (place-branch (preview-branch (track-pointer state point modifiers) point modifiers))
     (:reaction-extension state) (place-extension (preview-extension state point modifiers))
     (:reaction-edit state) (update state :reaction-edit reaction-edit/change reaction-edit/pick (target state point))
     (= :plus (:tool state)) (place-plus state point)
@@ -1321,6 +1378,7 @@
     (let [state (track-pointer state point modifiers)]
       (cond
         (:alignment state) (preview-alignment state point)
+        (:branch-edit state) (preview-branch state point modifiers)
         (:reaction-extension state) (preview-extension state point modifiers)
         :else (case (:tool state)
           :template (hover-template state point modifiers)
@@ -1356,6 +1414,11 @@
            (or (not= start last) (#{:ring :template :bridge :box :lasso} mode)))
       (pointer-move state last modifiers)
       mode state
+      (:branch-edit state)
+      (if (and (get-in state [:branch-edit :pointing?])
+               (not= (:alt modifiers) (get-in state [:pointer-modifiers :alt])))
+        (if-let [point (pointer-position state)] (pointer-move state point modifiers) state)
+        state)
       (:reaction-extension state) (preview-extension state (get-in state [:reaction-extension :point]) modifiers)
       (and (= :template (:tool state)) (:template-point state))
       (hover-template state (:template-point state) modifiers)
@@ -1390,7 +1453,7 @@
         doc (document state)
         moved? (> (v/distance start point) (/ 3 (get-in state [:view :zoom])))]
     (case mode
-      :pan (repoint (if (or (:reaction-extension state) (:alignment state) (:cleanup-edit state))
+      :pan (repoint (if (some state [:reaction-extension :alignment :cleanup-edit :branch-edit])
                       (dissoc state :gesture) (cancel state)))
       :move (let [{:keys [target error selection]} (get-in state [:gesture :join-preview])]
               (cond
@@ -1517,7 +1580,8 @@
       (assoc state :message "Point at an atom or bond to select its molecule"))))
 
 (defn release-space [state]
-  (let [select? (and (:space state) (not-any? state [:space-panned? :gesture :alignment :reaction-edit :reaction-extension]))
+  (let [select? (and (:space state)
+                     (not-any? state [:space-panned? :gesture :alignment :branch-edit :reaction-edit :reaction-extension]))
         state (dissoc state :space :space-panned?)]
     (if select?
       (let [pointed (when-let [point (pointer-position state)] (target state point))

@@ -23,6 +23,35 @@
                           6 {:kind :text :text "Unicode αβ" :pos [30 50]}}))
 (def concave [[-5 -5] [15 -5] [15 4] [4 4] [4 15] [-5 15]])
 
+(deftest branch-rotation-keeps-the-painted-stereochemistry
+  (let [source (-> m/blank
+                   (assoc :nodes {1 {:pos [-10 0] :elem :O} 2 {:pos [0 0]}
+                                  3 {:pos [10 0]} 4 {:pos [16 -8]} 5 {:pos [0 -10] :elem :N}})
+                   (m/connect 2 1 {:display :wedge}) (m/connect 2 5) (m/connect 3 4) (m/connect 2 3))
+        bond-id (fn [ends] (some (fn [[id bond]] (when (= ends (:nodes bond)) id)) (:bonds source)))
+        attachment (bond-id #{2 3})
+        branch (editor/begin-branch-edit (editor/create source) attachment)
+        preview (editor/step-branch-angle branch 120)
+        rotated (editor/document preview)
+        placed (editor/place-branch preview)
+        position #(get-in %1 [:nodes %2 :pos])
+        length (fn [document [a b]] (v/distance (position document a) (position document b)))]
+    (is (= #{3 4} (get-in branch [:branch-edit :side :atoms])))
+    (is (= [-174 84] (get-in branch [:branch-edit :side :limits])))
+    (is (= 84 (get-in preview [:branch-edit :angle])))
+    (is (get-in preview [:branch-edit :limited?]))
+    (is (= (:bonds source) (:bonds rotated)))
+    (is (= (select-keys (:nodes source) [1 2 5]) (select-keys (:nodes rotated) [1 2 5])))
+    (doseq [bond (vals (:bonds source)) :let [ends (m/ends bond)]]
+      (is (close? (length source ends) (length rotated ends))))
+    (is (= source (editor/document (editor/cancel preview)) (editor/document (editor/undo placed))))
+    (is (= rotated (editor/document placed)))
+    (let [alkene (-> source (update :bonds dissoc (bond-id #{1 2}))
+                     (assoc-in [:bonds (bond-id #{2 5}) :order] 2))
+          side (first (filter #(= 2 (:fixed %)) (arrange/branch-sides alkene attachment)))]
+      (is (= [-84 84] (:limits side)))
+      (is (= -84 (arrange/branch-rotation-angle -120 (:limits side)))))))
+
 (deftest selection-follows-the-lasso-rather-than-its-bounding-box
   (is (= #{[:nodes 1] [:nodes 2] [:nodes 3]} (selection/lasso area-document concave)))
   (is (selection/inside-polygon? concave [4 4]) "Boundary points are included")

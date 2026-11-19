@@ -1,5 +1,6 @@
 (ns molsketch-cljs.item-menu
-  (:require [molsketch-cljs.editor :as editor]
+  (:require [molsketch-cljs.arrange :as arrange]
+            [molsketch-cljs.editor :as editor]
             [molsketch-cljs.events :as events]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.util :as v]))
@@ -31,7 +32,7 @@
 
 (defn open! [state canvas target client-point]
   (when (and canvas (not (#{:bridge :template} (:tool @state)))
-             (not-any? @state [:gesture :alignment :reaction-edit :reaction-extension :atom-edit :bond-edit :arrow-edit
+             (not-any? @state [:gesture :alignment :branch-edit :reaction-edit :reaction-extension :atom-edit :bond-edit :arrow-edit
                                :style-edit :text-edit :stereo-edit :repeat-edit :transform-edit :condense-edit
                                :template-panel :structure-input :import-request :cleanup-edit]))
     (when-let [[x y] (target-position (editor/document @state) target)]
@@ -112,6 +113,10 @@
      (when (or (not atom?) (seq (m/incident-bonds document (second target))))
        [:button {:type "button" :role "menuitem" :on-click #(choose clean! false)}
         "Clean up molecule…"])
+     (when (and (not atom?) (seq (arrange/branch-sides document (second target))))
+       [:button {:type "button" :role "menuitem"
+                 :on-click #(choose (fn [] (swap! app-state editor/begin-branch-edit (second target))) false)}
+        "Rotate branch…"])
      [:button {:type "button" :role "menuitem"
                :on-click #(choose edit! true)}
       (if atom? "Edit atom…" "Edit bond…")]]))

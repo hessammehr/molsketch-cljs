@@ -109,6 +109,62 @@
           ids (m/selection-nodes document (if (seq selection) selection (m/all-items document)))]
       (drawing/reflow-imported-labels document rotated ids))))
 
+(defn- rotation-limits [document attachment fixed moving]
+  (let [pivot (get-in document [:nodes fixed :pos])
+        direction #(v/angle (v/displacement pivot (get-in document [:nodes % :pos])))
+        start (direction moving)
+        incident (m/incident-bonds document fixed)
+        atom (get-in document [:nodes fixed])
+        tetrahedral? (and (<= 3 (count incident))
+                          (or (:mol-parity atom) (:stereo-group atom)
+                              (some #(= fixed (m/wedged-atom %)) incident)))
+        barriers (mapcat (fn [bond]
+                           (when-not (= bond attachment)
+                             (let [[a b] (m/ends bond)
+                                   angle (direction (if (= fixed a) b a))]
+                               (if (= 2 (:order bond))
+                                 [angle (+ angle 180)]
+                                 (when tetrahedral? [angle])))))
+                         incident)
+        offsets (map #(mod (- % start) 360) barriers)]
+    (when (seq offsets)
+      ;; Keep the order of the spokes at a stereocentre and the side of a double bond.
+      (if (some #(or (< % 1e-6) (> % (- 360 1e-6))) offsets) [0 0]
+        [(min 0 (+ (- (apply max offsets) 360) 6))
+         (max 0 (- (apply min offsets) 6))]))))
+
+(defn branch-sides [document id]
+  (let [bond (get-in document [:bonds id])
+        [a b] (m/ends bond)
+        position #(get-in document [:nodes % :pos])]
+    (when (and a b (= 1 (:order bond 1)) (not (some some? (:abbreviation-ports bond)))
+               (position a) (position b) (> (v/distance (position a) (position b)) 1e-6))
+      (let [cut (update document :bonds dissoc id)
+            side-a (m/component cut a)]
+        (when-not (side-a b)
+          (let [side-b (m/component cut b)]
+            (->> [[a b side-b] [b a side-a]]
+                 (map (fn [[fixed moving atoms]]
+                        {:fixed fixed :moving moving :atoms atoms
+                         :limits (rotation-limits document bond fixed moving)}))
+                 (remove #(= [0 0] (:limits %)))
+                 (sort-by (comp count :atoms))
+                 vec)))))))
+
+(defn branch-rotation-angle [requested [low high :as limits]]
+  (if limits
+    (let [equivalent [requested (- requested 360) (+ requested 360)]]
+      (or (some #(when (<= low % high) %) equivalent)
+          (apply min-key #(abs (- (mod (+ (- % requested) 180) 360) 180)) limits)))
+    requested))
+
+(defn rotate-branch [document {:keys [fixed atoms]} angle]
+  (if (zero? angle) document
+    (let [selection (into #{} (map #(vector :nodes %)) atoms)
+          origin (get-in document [:nodes fixed :pos])
+          rotated (rotate document selection angle origin)]
+      (drawing/reflow-imported-labels document rotated #{fixed}))))
+
 (defn scale [document selection factor origin]
   (if (= 1 factor) document
     (let [origin (or origin (center (bounds document selection)))]

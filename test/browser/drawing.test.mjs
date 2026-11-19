@@ -151,6 +151,93 @@ test("a terminal atom pivots and an internal atom moves the molecule", async t =
   await canvas.locator("[data-transform-frame]").waitFor();
 });
 
+test("rotate an ethyl branch without moving the ring or stretching a bond", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(365, 250);
+  await countBonds(6);
+  await tool("Bond");
+  await drag([401, 250], [437, 250]);
+  await drag([437, 250], [468, 232]);
+  await countBonds(8);
+  await tool("Select");
+  const before = await lineGeometry(canvas);
+  const options = page.getByRole("menu", { name: "Bond options" });
+  const rotate = options.getByRole("menuitem", { name: "Rotate branch…" });
+  const controls = page.getByRole("group", { name: "Rotate branch" });
+  const pivot = canvas.locator("[data-branch-pivot]");
+  const waitForAngle = (angle, tolerance = 0.001) => page.waitForFunction(([angle, tolerance]) => {
+    const line = document.querySelectorAll("svg.canvas [data-bond] line")[6];
+    const dx = line.x2.baseVal.value - line.x1.baseVal.value;
+    const dy = line.y2.baseVal.value - line.y1.baseVal.value;
+    return Math.abs(Math.atan2(dy, dx) * 180 / Math.PI - angle) < tolerance;
+  }, [angle, tolerance], { timeout: 2500 });
+  const open = (x, y) => canvas.click({ button: "right", position: { x, y } });
+  await open(365, 281);
+  await options.waitFor();
+  assert.equal(await rotate.count(), 0);
+  await page.keyboard.press("Escape");
+  await open(419, 250);
+  await rotate.click();
+  await controls.waitFor();
+  const initialPivot = await pivot.getAttribute("data-branch-pivot");
+  const aim = await point([481, 308]);
+  await page.mouse.move(...aim);
+  await waitForAngle(30);
+  await page.keyboard.down("Alt");
+  await waitForAngle(Math.atan2(58, 80) * 180 / Math.PI, 0.05);
+  await page.keyboard.up("Alt");
+  await waitForAngle(30);
+  await screenshot(page, "rotate-ethyl-branch-preview.png");
+  await controls.getByRole("button", { name: "Switch end" }).click();
+  await canvas.locator(`[data-branch-moving="${initialPivot}"]`).waitFor();
+  await canvas.press("ArrowLeft");
+  await canvas.press("Alt+ArrowLeft");
+  await waitForAngle(-31);
+  await canvas.press("Escape");
+  await controls.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), before);
+
+  await open(419, 250);
+  await rotate.click();
+  await controls.waitFor();
+  await page.mouse.move(...aim);
+  await waitForAngle(30);
+  await page.mouse.click(...aim);
+  await controls.waitFor({ state: "detached" });
+  await waitForAngle(30);
+  const after = await lineGeometry(canvas);
+  assert.deepEqual(after.slice(0, 6), before.slice(0, 6));
+  assert.deepEqual(after[6].slice(0, 2), before[6].slice(0, 2));
+  after.forEach((line, index) => near(bondLength(line), bondLength(before[index])));
+  await canvas.press("Control+z");
+  await waitForAngle(0);
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await canvas.press("Control+Shift+z");
+  await waitForAngle(30);
+  assert.deepEqual(await lineGeometry(canvas), after);
+
+  for (const format of ["cdxml", "cdx"]) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const name = `rotated-ethylcyclohexane.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    const buffer = await readFile(await download.path());
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
+    await countBonds(8);
+    (await lineGeometry(canvas)).forEach((line, i) => line.forEach((value, j) => near(value, after[i][j], 0.006)));
+  }
+});
+
 test("text opens at the drawing and selection follows the connected molecule", async t => {
   const { page, canvas, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Ring");
@@ -2948,7 +3035,7 @@ test("drag directly between molecules to create one linked route", async t => {
   await screenshot(page, "direct-reaction-preview.png");
   await canvas.press("Escape");
   await page.mouse.up();
-  assert.equal(await arrows.count(), 0);
+  await arrows.first().waitFor({ state: "detached" });
 
   for (const [from, to] of [[190, 495], [530, 765]]) {
     await startDrag(from, to);
@@ -3059,7 +3146,7 @@ test("link and move the molecules on both plus-separated sides of a reaction", a
   await canvas.press("Escape");
   await page.mouse.up();
   const shafts = canvas.locator('path[fill="none"][stroke-width]');
-  assert.equal(await shafts.count(), 0);
+  await shafts.first().waitFor({ state: "detached" });
 
   await drag([306, 270], [675, 270]);
   await page.getByText("Reaction step linked", { exact: true }).waitFor();

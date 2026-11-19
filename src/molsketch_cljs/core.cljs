@@ -333,6 +333,10 @@
   (swap! app-state (if apply? editor/place-alignment editor/cancel))
   (some-> @svg-element .focus))
 
+(defn finish-branch! [{:keys [app-state svg-element]} apply?]
+  (swap! app-state (if apply? editor/place-branch editor/cancel))
+  (some-> @svg-element .focus))
+
 (defn placement-key [{:keys [app-state] :as session} event key lower command finish!]
   (cond
     (= key "Escape") (do (finish! session false) true)
@@ -398,6 +402,10 @@
             (:reaction-edit state) (reaction-key session event state key lower command)
             (:reaction-extension state) (placement-key session event key lower command finish-extension!)
             (:alignment state) (placement-key session event key lower command finish-alignment!)
+            (:branch-edit state)
+            (if-let [direction (when-not command ({"ArrowLeft" 1 "ArrowRight" -1} key))]
+              (do (swap! app-state editor/step-branch-angle (* direction (if (.-altKey event) 1 30))) true)
+              (placement-key session event key lower command finish-branch!))
             (and (= key "?") (not command))
             (when-let [help (some-> @(:svg-element session) (.closest ".molsketch-editor")
                                    (.querySelector ".shortcuts-menu > summary"))]
@@ -526,7 +534,7 @@
 
 (defn leave-editor! [app-state]
   (swap! app-state (fn [state]
-                     (cond-> (dissoc state :item-menu :cleanup-edit)
+                     (cond-> (dissoc state :item-menu :cleanup-edit :branch-edit)
                        (:nudge state) editor/finish-nudge
                        (:gesture state) editor/cancel
                        (:space state) (dissoc :space :space-panned?)))))
@@ -1464,6 +1472,24 @@
     #(swap! app-state editor/set-alignment-mode (keyword %))]
    [:button {:type "button" :title "Esc" :on-click #(finish-alignment! session false)} "Cancel"]])
 
+(defn branch-controls [{:keys [app-state svg-element] :as session} {:keys [sides angle]}]
+  [:div.tool-controls {:role "group" :aria-label "Rotate branch"}
+   (when (= 2 (count sides))
+     [:button {:type "button" :title "Rotate the other side of the bond"
+               :on-click #(do (swap! app-state editor/switch-branch-end)
+                              (some-> @svg-element .focus))}
+      "Switch end"])
+   [:button {:type "button" :title "Enter" :disabled (zero? angle)
+             :on-click #(finish-branch! session true)} "Apply"]
+   [:button {:type "button" :title "Esc" :on-click #(finish-branch! session false)} "Cancel"]])
+
+(defn branch-overlay [document {{:keys [fixed moving]} :side} zoom]
+  (let [[x y] (get-in document [:nodes fixed :pos])
+        [end-x end-y] (get-in document [:nodes moving :pos])]
+    [:g {:pointer-events "none" :fill "none" :stroke "#178478" :stroke-width (/ 1.4 zoom)}
+     [:circle {:data-branch-pivot fixed :cx x :cy y :r (/ 7 zoom)}]
+     [:circle {:data-branch-moving moving :cx end-x :cy end-y :r (/ 5 zoom) :opacity 0.65}]]))
+
 (defn active-tool-controls [{:keys [app-state svg-element] :as session} state]
   (case (:tool state)
     :template
@@ -1616,7 +1642,7 @@
 (defn canvas-double-click! [{:keys [app-state] :as session} event]
   (let [state @app-state]
     (when (and (#{:select :lasso} (:tool state))
-               (not-any? state [:reaction-edit :reaction-extension :alignment :cleanup-edit]))
+               (not-any? state [:reaction-edit :reaction-extension :alignment :cleanup-edit :branch-edit]))
       (when-let [[kind id :as item] (editor/target state (point session event))]
         (let [object-kind (when (= kind :objects) (get-in (editor/document state) [:objects id :kind]))
               extend? (.-shiftKey event)
@@ -1646,6 +1672,7 @@
         document (editor/document state)
         alignment (:alignment state)
         aligned (:preview alignment)
+        branch (:branch-edit state)
         inspector? (or (:style-edit state) (:repeat-edit state) (:transform-edit state))
         {:keys [x y zoom]} (:view state)]
     [:div.molsketch-editor {:on-key-down #(key-down! session %)
@@ -1671,12 +1698,12 @@
          [:button {:type "button" :on-click #(finish-extension! session false)} "Cancel"]
          [:button {:type "button" :on-click #(finish-extension! session true) :title "Enter"
                    :disabled (nil? (get-in state [:reaction-extension :preview]))} "Place step"]]]
-       :else [toolbox session state document (or inspector? alignment)])
+       :else [toolbox session state document (or inspector? alignment branch)])
      [:div.canvas-wrap
       [:svg.canvas {:ref attach-canvas :role "application" :aria-label (or label "Chemical structure editor")
                     :class (cond (= :transform (get-in state [:gesture :mode])) "transforming"
                                  (= :arrow-handle (get-in state [:gesture :mode])) "reshaping-arrow"
-                                 (or (:reaction-edit state) (:reaction-extension state) alignment) "reaction-pick"
+                                 (or (:reaction-edit state) (:reaction-extension state) alignment branch) "reaction-pick"
                                  (= :lasso (:tool state)) "lasso"
                                  (= :erase (:tool state)) "erase"
                                  (= :ring-fill (:tool state)) "ring-fill"
@@ -1704,7 +1731,7 @@
          [:g {:data-canvas-layer true
               :transform (str "scale(" zoom ") translate(" (- x) " " (- y) ")")}
           [drawing/structure (or (:document aligned) (:document preview) document)
-           (or (:base alignment) (get-in state [:gesture :base]))]
+           (or (:base alignment) (:base branch) (get-in state [:gesture :base]))]
           (when (and (= :template (:tool state)) (:template-point state) (nil? (:gesture state)) (nil? preview))
             (let [{:keys [fragment angle import-source]} (:template state)
                   positioned (if import-source templates/positioned-import templates/positioned)]
@@ -1712,6 +1739,7 @@
                (drawing/structure (positioned fragment (:template-point state) angle))]))
           (cond
             alignment (when aligned [alignment-overlay aligned zoom])
+            branch [branch-overlay document branch zoom]
             (:reaction-edit state) [reaction-panel/overlay document (:reaction-edit state) zoom]
             (:reaction-extension state)
             (when-let [artwork (get-in state [:reaction-extension :preview :artwork])]
@@ -1755,11 +1783,17 @@
      (when-not (:reaction-edit state)
        [:footer
         (when-not (or inspector? (:reaction-extension state) (:cleanup-edit state))
-          (if alignment [alignment-controls session alignment] [active-tool-controls session state]))
+          (cond alignment [alignment-controls session alignment]
+                branch [branch-controls session branch]
+                :else [active-tool-controls session state]))
         [:span {:role "status"}
          (or (:error alignment)
              (when alignment (if aligned "Click or press Enter to align · Esc cancels"
                                  "Point at stationary artwork to preview alignment"))
+             (:reaction-spacing-message branch)
+             (when branch
+               (if (:limited? branch) "Limited by stereochemistry · Click or press Enter to apply"
+                 "Move pointer or use ← → · Alt/Option for fine adjustment · Click or Enter to apply"))
              (when (and (:reaction-extension state) (nil? (get-in state [:reaction-extension :preview])))
                "Move the pointer to choose a position for the product · Esc cancels")
              (editor/join-status state) (editor/transform-status state)
