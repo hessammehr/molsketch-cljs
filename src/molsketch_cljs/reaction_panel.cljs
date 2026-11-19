@@ -17,10 +17,10 @@
 
 (defn pressed [value] {:aria-pressed value :class (when value "active")})
 
-(defn panel [{:keys [steps active role error map-start scheme] :as draft} change! finish! fit!]
+(defn panel [{:keys [steps active role error map-start scheme layout? layout-error] :as draft} change! finish! fit!]
   (let [step (edit/current-step draft)
         prompt (cond
-                 error error
+                 (or error layout-error) (or error layout-error)
                  (= role :new-step) "Click an arrow to add a step"
                  map-start "Click the corresponding product atom"
                  :else (nth (first (filter #(= role (first %)) role-controls)) 3 nil))]
@@ -54,8 +54,13 @@
           [:option {:value "remove"} "Remove step"]
           [:option {:value "fit"} "Fit drawing"]]])
       [:div.reaction-actions
+       (when (seq steps)
+         [:button (merge (pressed (boolean layout?))
+                         {:title "Preview horizontal arrangement (L)"
+                          :on-click #(change! edit/toggle-layout)}) "Arrange sequence"])
        [:button {:on-click #(finish! false)} "Cancel"]
-       [:button {:disabled (and (empty? steps) (nil? scheme)) :on-click #(finish! true)} "Apply scheme"]]]
+       [:button {:disabled (or (some? layout-error) (and (empty? steps) (nil? scheme)))
+                 :on-click #(finish! true)} "Apply scheme"]]]
      (when prompt [:p {:role "status"} prompt])]))
 
 (defn role-items [step role]

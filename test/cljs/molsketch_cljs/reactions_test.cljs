@@ -1,5 +1,6 @@
 (ns molsketch-cljs.reactions-test
   (:require [cljs.test :refer-macros [async deftest is]]
+            [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-source :as source]
@@ -7,10 +8,89 @@
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.reaction-edit :as edit]
+            [molsketch-cljs.reaction-layout :as layout]
             [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.visual-fixtures :as fixtures]
             ["fs" :as fs]))
+
+(def layout-document
+  (assoc m/blank
+         :nodes {1 {:pos [20 25] :elem :O} 2 {:pos [34 18]} 3 {:pos [66 33] :elem :N}
+                 4 {:pos [135 53] :elem :S} 5 {:pos [148 45]} 6 {:pos [235 30] :elem :Br}
+                 7 {:pos [55 111] :elem :Cl}}
+         :bonds {8 {:nodes #{1 2}} 9 {:nodes #{4 5}}}
+         :objects {10 {:kind :arrow :from [78 27] :to [122 52] :head-type :open}
+                   11 {:kind :arrow :from [166 47] :to [213 29] :arrow-type :equilibrium}
+                   12 (m/plus-mark m/blank [46 30])
+                   13 {:kind :text :text "Long reaction conditions with H₂O" :pos [108 16] :text-anchor "middle"}
+                   14 {:kind :text :text "Cold" :pos [118 77]}
+                   15 {:kind :text :text "Off-route note" :pos [12 130]}}
+         :schemes {16 [{:id 17 :reactants [[1 2] [3]] :products [[4 5]] :arrows [10]
+                        :pluses [12] :above [{:object 13}] :below [{:object 14}] :manual-map [[2 5]]}
+                       {:id 18 :reactants [[4 5]] :products [[6]] :arrows [11]}]}))
+
+(deftest a-horizontal-preview-preserves-chemistry-and-spacing
+  (let [document layout-document
+        editor (-> (editor/create document) (assoc :selection #{[:objects 10]}) editor/begin-reaction)
+        draft (update editor :reaction-edit edit/change edit/toggle-layout)
+        drawing (editor/document draft)
+        applied (editor/finish-reaction draft true)
+        box #(arrange/bounds drawing %)
+        node-box #(box (into #{} (map (fn [id] [:nodes id])) %))
+        object-box #(box #{[:objects %]})
+        left first
+        top second
+        right #(nth % 2)
+        bottom last
+        arrow (object-box 10)
+        next-arrow (object-box 11)
+        intermediate (node-box [4 5])
+        [start end] ((juxt :from :to) (get-in drawing [:objects 10]))
+        restored (cdxml/read (cdxml/write (editor/document applied)))]
+    (is (nil? (get-in draft [:reaction-edit :layout-error])))
+    (is (empty? (get-in draft [:history :past])))
+    (is (= document (editor/document (editor/finish-reaction draft false))))
+    (is (= document (editor/document (editor/undo applied))))
+    (is (= 1 (count (get-in applied [:history :past]))))
+    (is (= (:bonds document) (:bonds drawing)))
+    (is (= (get-in document [:nodes 7]) (get-in drawing [:nodes 7])))
+    (is (= (get-in document [:objects 15]) (get-in drawing [:objects 15])))
+    (is (< (right (node-box [1 2])) (left (object-box 12)) (right (object-box 12))
+           (left (node-box [3])) (right (node-box [3])) (left arrow)))
+    (is (< (right arrow) (left intermediate) (right intermediate) (left next-arrow)))
+    (is (< (right next-arrow) (left (node-box [6]))))
+    (is (< (bottom (object-box 13)) (top arrow) (bottom arrow) (top (object-box 14))))
+    (is (<= (first start) (left (object-box 13)) (right (object-box 13)) (first end)))
+    (is (= (second start) (second end)))
+    (is (= :open (get-in drawing [:objects 10 :head-type])))
+    (is (= :equilibrium (get-in restored [:objects 11 :arrow-type])))
+    (is (= [[4 5]] (get-in restored [:schemes 16 0 :products]) (get-in restored [:schemes 16 1 :reactants])))
+    (is (= [[2 5]] (get-in restored [:schemes 16 0 :manual-map])))))
+
+(deftest a-preview-is-recomputed-or-removed-after-a-role-change
+  (let [draft (edit/start layout-document #{[:objects 10]})
+        preview (edit/change draft edit/toggle-layout)
+        branched (edit/change preview update-in [:steps 1 :reactants] conj [7])
+        reset (edit/change branched edit/toggle-layout)]
+    (is (some? (:layout-preview preview)))
+    (is (nil? (:layout-preview branched)))
+    (is (re-find #"products to match" (:layout-error branched)))
+    (is (nil? (:layout-error reset)))
+    (is (= layout-document (:base reset)))
+    (is (thrown-with-msg? js/Error #"products to match"
+                          (layout/arrange-horizontal layout-document (:steps branched))))))
+
+(deftest arranging-parallel-arrows-twice-preserves-the-baseline
+  (let [original (-> layout-document
+                     (assoc-in [:objects 19] {:kind :arrow :from [82 43] :to [124 64] :line-type :dash})
+                     (update-in [:schemes 16 0 :arrows] conj 19))
+        steps (get-in original [:schemes 16])
+        once (layout/arrange-horizontal original steps)
+        twice (layout/arrange-horizontal once steps)]
+    (is (not= (get-in once [:objects 10 :from]) (get-in once [:objects 19 :from])))
+    (is (= (:nodes once) (:nodes twice)))
+    (is (= (:objects once) (:objects twice)))))
 
 (defn native-steps [tree]
   (filter #(= 0x800e (:tag %)) (source/objects tree)))

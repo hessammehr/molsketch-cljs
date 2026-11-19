@@ -1,6 +1,7 @@
 (ns molsketch-cljs.reaction-edit
   "Draft operations for editing a reaction scheme by picking existing artwork."
   (:require [molsketch-cljs.model :as m]
+            [molsketch-cljs.reaction-layout :as layout]
             [molsketch-cljs.reactions :as reactions]))
 
 (defn current-step [{:keys [steps active]}] (get steps active))
@@ -135,3 +136,16 @@
 (defn step-items [step]
   (into (set (map #(vector :nodes %) (m/step-atoms step)))
         (map #(vector :objects %)) (m/step-objects step)))
+
+(defn toggle-layout [draft]
+  (update draft :layout? not))
+
+(defn change [draft f & args]
+  (let [next (apply f draft args)]
+    (if (and (= (:layout? draft) (:layout? next)) (= (:steps draft) (:steps next)))
+      next
+      (let [next (dissoc next :layout-preview :layout-error)]
+        (if (:layout? next)
+          (try (assoc next :layout-preview (layout/arrange-horizontal (:base next) (:steps next)))
+               (catch :default error (assoc next :layout-error (.-message error))))
+          next)))))

@@ -296,6 +296,7 @@
       (and (= key "Enter") (not button?)) (do (finish-reaction! session true) true)
       (and (= key " ") (not button?)) (do (swap! app-state assoc :space true) true)
       (= lower "f") (do (fit! session) true)
+      (= lower "l") (do (swap! app-state update :reaction-edit reaction-edit/change reaction-edit/toggle-layout) true)
       (and role (reaction-edit/current-step draft))
       (do (swap! app-state update :reaction-edit reaction-edit/choose-role role) true)
       :else false)))
@@ -1089,7 +1090,7 @@
                                                         (when (:nudge @app-state) (swap! app-state editor/finish-nudge)))}
      (if-let [draft (:reaction-edit state)]
        [reaction-panel/panel draft
-        (fn [f & args] (apply swap! app-state update :reaction-edit f args))
+        (fn [f & args] (apply swap! app-state update :reaction-edit reaction-edit/change f args))
         #(finish-reaction! session %) #(fit! session)]
        [toolbox session state document inspector?])
      [:div.canvas-wrap

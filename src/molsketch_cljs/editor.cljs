@@ -33,7 +33,7 @@
 (defn document [state]
   (or (get-in state [:atom-edit :preview]) (get-in state [:arrow-edit :preview]) (get-in state [:bond-edit :preview])
       (get-in state [:style-edit :preview]) (get-in state [:text-edit :preview]) (get-in state [:repeat-edit :preview])
-      (get-in state [:transform-edit :preview])
+      (get-in state [:transform-edit :preview]) (get-in state [:reaction-edit :layout-preview])
       (get-in state [:gesture :preview]) (get-in state [:nudge :preview]) (get-in state [:history :present])))
 
 (defn commit [state document]
@@ -113,16 +113,17 @@
            :tool :select :hover nil)))
 
 (defn finish-reaction [state apply?]
-  (let [{:keys [base scheme steps] :as draft} (:reaction-edit state)]
+  (let [{:keys [base scheme steps layout-preview layout-error] :as draft} (:reaction-edit state)]
     (cond
       (not draft) state
       (not apply?) (-> state (dissoc :reaction-edit) (assoc :hover nil :message "Scheme edit cancelled"))
       (not= base (get-in state [:history :present]))
       (-> state (dissoc :reaction-edit) (assoc :message "The drawing changed. Open the scheme again."))
+      layout-error state
       :else
       (if-let [error (reaction-edit/validation-error draft)]
         (assoc-in state [:reaction-edit :error] error)
-        (let [document (reactions/apply-draft base scheme steps)]
+        (let [document (reactions/apply-draft (or layout-preview base) scheme steps)]
           (-> state (commit document)
               (assoc :selection (into #{} (mapcat reaction-edit/step-items) steps) :hover nil
                      :message (if (seq steps) "Reaction scheme saved" "Reaction scheme removed"))))))))
@@ -426,7 +427,7 @@
 (defn pointer-down [state point modifiers]
   (cond
     (:pan modifiers) (begin-gesture state point modifiers)
-    (:reaction-edit state) (update state :reaction-edit reaction-edit/pick (target state point))
+    (:reaction-edit state) (update state :reaction-edit reaction-edit/change reaction-edit/pick (target state point))
     (= :ring-fill (:tool state)) (paint-ring-at state point)
     :else (begin-gesture state point modifiers)))
 
