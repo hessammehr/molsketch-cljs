@@ -146,6 +146,26 @@
                    (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest chem-draw-resave-keeps-the-edited-intermediate-and-arrow-clearances
+  (async done
+    (let [source (cdxml/read (fs/readFileSync "test/fixtures/transfer/intermediate-edit.cdxml" "utf8"))
+          restored (-> (fs/readFileSync "test/fixtures/native/intermediate-edit.cdx") cdx/read chemdraw/read)
+          artwork (fn [document]
+                    (let [[incoming outgoing] (first (vals (:schemes document)))
+                          objects (:objects document)
+                          arrows (map objects (concat (:arrows incoming) (:arrows outgoing)))
+                          caption (objects (get-in incoming [:above 0 :object]))]
+                      (is (= (:products incoming) (:reactants outgoing)))
+                      (is (= [true true] (mapv :follow-participants? [incoming outgoing])))
+                      (is (= "Heat" (:text caption)))
+                      (conj (vec (mapcat (juxt :from :to) arrows)) (:pos caption))))]
+      (is (every? #(< % 0.01) (map v/distance (artwork source) (artwork restored))))
+      (-> (js/Promise.all #js [(reaction-smiles/write source) (reaction-smiles/write restored)])
+          (.then (fn [values]
+                   (is (= "c1ccccc1>>Oc1ccccc1\nOc1ccccc1>>c1ccccc1" (aget values 0) (aget values 1)))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
 (deftest native-resaves-preserve-directly-placed-conditions
   (async done
     (let [fixture "test/fixtures/native/condition-linked-route"

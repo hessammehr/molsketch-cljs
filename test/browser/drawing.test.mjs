@@ -2814,6 +2814,130 @@ test("keep neighbouring arrows and conditions with a moved reaction intermediate
   }
 });
 
+test("edit an intermediate without drawing through its linked arrow", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  await tool("Benzene");
+  for (const x of [180, 470, 760]) await click(x, 280);
+  await countBonds(18);
+  await tool("Arrow");
+  await drag([180, 280], [470, 280]);
+  await page.getByText("Reaction step linked", { exact: true }).waitFor();
+  await drag([470, 280], [760, 280]);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  await shafts.nth(1).waitFor({ state: "attached" });
+  await tool("Text");
+  const atArrow = await shafts.first().evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.click(...atArrow);
+  const dialog = page.getByRole("dialog", { name: "Add reaction condition" });
+  await dialog.getByRole("textbox", { name: "Reaction condition" }).fill("Heat");
+  await dialog.getByRole("button", { name: "Place", exact: true }).click();
+  const caption = canvas.getByText("Heat", { exact: true });
+  await caption.waitFor();
+
+  const geometry = () => shafts.evaluateAll(paths => paths.map(path => {
+    const endpoints = [0, path.getTotalLength()].map(length => path.getPointAtLength(length));
+    const head = path.nextElementSibling.getPointAtLength(0);
+    return [...endpoints, head].flatMap(p => [p.x, p.y]);
+  }));
+  const conditionX = () => caption.evaluate(node => Number(node.closest("text").getAttribute("x")));
+  const original = await geometry();
+  const originalCondition = await conditionX();
+  const edge = [434, 280], terminal = [398, 280];
+  const extend = async () => {
+    await page.mouse.move(...await point(edge));
+    await page.mouse.down();
+    await page.mouse.move(...await point(terminal), { steps: 5 });
+    await countBonds(19);
+  };
+  await tool("Bond");
+  await extend();
+  const preview = await geometry();
+  near(original[0][4] - preview[0][4], 14.3984, 0.1);
+  near(preview[0][5], original[0][5], 0.01);
+  preview[1].forEach((value, i) => near(value, original[1][i], 0.01));
+  assert.ok(await conditionX() < originalCondition - 4);
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await countBonds(18);
+  assert.deepEqual(await geometry(), original);
+  near(await conditionX(), originalCondition);
+
+  await extend();
+  await page.mouse.up();
+  assert.deepEqual(await geometry(), preview);
+  await tool("Select");
+  await page.mouse.move(...await point(terminal));
+  await canvas.press("o");
+  const oxygen = canvas.locator("text").filter({ hasText: /^(HO|OH)$/ });
+  await oxygen.waitFor();
+  const labelled = await geometry();
+  assert.ok(labelled[0][4] < preview[0][4] - 2);
+  near(labelled[0][5], original[0][5], 0.01);
+  labelled[1].forEach((value, i) => near(value, original[1][i], 0.01));
+  const label = await oxygen.boundingBox();
+  const headX = await shafts.first().evaluate(path => {
+    const head = path.nextElementSibling;
+    return head.getPointAtLength(0).matrixTransform(head.getScreenCTM()).x;
+  });
+  assert.ok(label.x - headX > 12);
+  await canvas.press("Control+z");
+  await oxygen.waitFor({ state: "detached" });
+  assert.deepEqual(await geometry(), preview);
+  await canvas.press("Control+z");
+  await countBonds(18);
+  assert.deepEqual(await geometry(), original);
+  await canvas.press("Control+Shift+z");
+  await countBonds(19);
+  await canvas.press("Control+Shift+z");
+  await oxygen.waitFor();
+  assert.deepEqual(await geometry(), labelled);
+  await click(970, 470);
+  await screenshot(page, "standalone-intermediate-edit.png");
+
+  async function save(format, retain = false) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (retain && folder) await download.saveAs(resolve(folder, `standalone-intermediate-edit.${format}`));
+    return readFile(await download.path());
+  }
+  const identity = ["c1ccccc1>>Oc1ccccc1", "Oc1ccccc1>>c1ccccc1"];
+  assert.deepEqual((await save("smiles")).toString().trim().split(/\r?\n/), identity);
+  const files = [];
+  for (const format of ["cdxml", "cdx"]) files.push({
+    name: `standalone-intermediate-edit.${format}`, mimeType: "application/octet-stream", buffer: await save(format, true),
+  });
+  for (const file of files) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await countBonds(19);
+    await oxygen.waitFor();
+    assert.deepEqual((await save("smiles")).toString().trim().split(/\r?\n/), identity);
+    const restored = await geometry();
+    restored.forEach((coords, i) => {
+      near(coords[4] - coords[0], labelled[i][4] - labelled[i][0], 0.02);
+      near(coords[5] - coords[1], labelled[i][5] - labelled[i][1], 0.02);
+    });
+  }
+  await tool("Select");
+  await oxygen.click();
+  await canvas.press("Delete");
+  await countBonds(18);
+  (await geometry()).forEach((coords, i) => {
+    near(coords[4] - coords[0], original[i][4] - original[i][0], 0.02);
+  });
+});
+
 test("start and branch a linked route without overlapping the existing product", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const extension = page.getByRole("region", { name: "Extend reaction" });

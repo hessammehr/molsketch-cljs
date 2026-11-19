@@ -16,19 +16,25 @@
 (defn participant-boxes [document]
   (into {} (map (fn [atoms] [atoms (drawing/bounds document atoms [])])) (m/components document)))
 
+(defn- padded-box [[l t r b] margin]
+  (v/segment-box [[l t] [r b]] margin))
+
+(defn- obstructed? [boxes source product from to margin]
+  (some (fn [[atoms box]]
+          (and (not (#{source product} atoms))
+               (v/segment-intersects-box? from to (padded-box box margin))))
+        boxes))
+
 (defn arrow-between [document boxes source product {:keys [from to] :as arrow}]
   (let [unit (get-in document [:style :bond-length])
         gap (* 0.5 unit)
-        padded (fn [[l t r b] margin] (v/segment-box [[l t] [r b]] margin))
         source-box (boxes source) product-box (boxes product)
-        start (or (second (v/segment-box-interval from to (padded source-box gap))) 0)
-        end (or (first (v/segment-box-interval from to (padded product-box gap))) 1)
+        start (or (second (v/segment-box-interval from to (padded-box source-box gap))) 0)
+        end (or (first (v/segment-box-interval from to (padded-box product-box gap))) 1)
         tail (curves/interpolate from to start) head (curves/interpolate from to end)
         error (cond (< (* (- end start) (v/distance from to)) unit)
                     "Leave more space between the molecules"
-                    (some (fn [[atoms box]]
-                            (and (not (#{source product} atoms))
-                                 (v/segment-intersects-box? tail head (padded box (/ gap 2))))) boxes)
+                    (obstructed? boxes source product tail head (/ gap 2))
                     "Another molecule is between the arrow ends")]
     {:error error :arrow (when-not error (assoc arrow :from tail :to head))}))
 
@@ -177,6 +183,78 @@
 
 (defn follow-participants [before document selection]
   (:document (reflow-participants before document selection)))
+
+(defn- remaining-participant [document ids]
+  (when-let [ids (seq (filter (:nodes document) ids))]
+    (let [molecule (m/component document (first ids))]
+      (when (every? molecule ids) molecule))))
+
+(defn- edge-on-axis [origin axis box gap interval-end]
+  (let [box (padded-box box gap)
+        center (v/inner-product axis (v/displacement origin (v/box-center box)))
+        radius (box-radius box axis)
+        start (v/translate origin (v/scale axis (- center radius)))
+        end (v/translate origin (v/scale axis (+ center radius)))]
+    (when-let [interval (v/segment-box-interval start end box)]
+      (curves/interpolate start end (interval-end interval)))))
+
+(defn- resized-arrow [document boxes source product previous-boxes {:keys [from to] :as arrow}]
+  (let [unit (get-in document [:style :bond-length])
+        gap (* 0.5 unit)
+        axis (v/normalize (v/displacement from to) 1)
+        a (boxes source)
+        b (boxes product)
+        edge #(edge-on-axis from axis %1 gap %2)]
+    (if-let [[old-a new-a old-b new-b]
+             (when (every? some? previous-boxes)
+               (let [edges [(edge (first previous-boxes) second) (edge a second)
+                            (edge (second previous-boxes) first) (edge b first)]]
+                 (when (every? some? edges) edges)))]
+      ;; Each end follows the movement of the corresponding edge along the existing shaft.
+      (let [start (v/translate from (v/displacement old-a new-a))
+            end (v/translate to (v/displacement old-b new-b))]
+        (when (and (>= (v/inner-product axis (v/displacement start end)) unit)
+                   (not (obstructed? boxes source product start end (/ gap 2))))
+          (assoc arrow :from start :to end)))
+      (:arrow (arrow-between document boxes source product
+                             (assoc arrow :from (v/box-center a) :to (v/box-center b)))))))
+
+(defn reflow-edited-participants [before document]
+  (if (and (seq (:schemes before))
+           (not (every? #(identical? (before %) (document %)) [:nodes :bonds :style])))
+    (let [previous-boxes (delay (participant-boxes before))
+          boxes (delay (participant-boxes document))
+          changes (for [[scheme steps] (:schemes document)
+                        step steps :when (:follow-participants? step)
+                        :let [id (reactions/single-straight-arrow document step)
+                              old (some #(when (= (:id step) (:id %)) %) (get-in before [:schemes scheme]))
+                              arrow (get-in before [:objects id])]
+                        :when (and id (:follow-participants? old)
+                                   (= id (reactions/single-straight-arrow before old))
+                                   (= arrow (get-in document [:objects id])))
+                        :let [old-source (set (first (:reactants old)))
+                              old-product (set (first (:products old)))
+                              source (remaining-participant document (first (:reactants step)))
+                              product (remaining-participant document (first (:products step)))
+                              a (@boxes source)
+                              b (@boxes product)
+                              old-boxes [(@previous-boxes old-source) (@previous-boxes old-product)]]
+                        :when (and a b (not= source product)
+                                   (= source (remaining-participant document old-source))
+                                   (= product (remaining-participant document old-product))
+                                   (not= [a b] old-boxes))
+                        :let [resized (resized-arrow document @boxes source product old-boxes arrow)]
+                        :when resized
+                        :let [updated (reduce (fn [result end]
+                                                (if (< (v/distance-squared (arrow end) (result end)) 1e-16)
+                                                  (assoc result end (arrow end)) result))
+                                              resized [:from :to])]
+                        :when (not= arrow updated)]
+                    [id updated])]
+      (reduce (fn [drawing [id arrow]]
+                (move-arrow before drawing id arrow (condition-rows before #{id} #{})))
+              document changes))
+    document))
 
 (defn update-arrow [document id updated follow?]
   (let [arrow (get-in document [:objects id])

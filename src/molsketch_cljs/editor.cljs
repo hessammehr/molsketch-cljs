@@ -65,6 +65,7 @@
         document (reactions/retain-compatible-auto-maps document previous)
         document (if (identical? (:bonds document) (:bonds previous)) document
                     (-> document m/retain-brackets m/synchronize-groups m/reconcile-schemes ring-fills/retain))
+        document (reaction-geometry/reflow-edited-participants previous document)
         items (m/all-items document)]
     (-> state (update :history h/commit document)
         (dissoc :gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
@@ -1166,7 +1167,8 @@
 
 (defn preview-construction [state build]
   (try
-    (let [{:keys [document selection attachment fusion connect-to]} (build)]
+    (let [{:keys [document selection attachment fusion connect-to]} (build)
+          document (reaction-geometry/reflow-edited-participants (get-in state [:gesture :base]) document)]
       (cond-> (-> state (assoc-in [:gesture :preview] document) (update :gesture dissoc :error :attachment :fusion :connect-to))
         selection (assoc-in [:gesture :selection] selection)
         attachment (assoc-in [:gesture :attachment] attachment)
@@ -1736,7 +1738,7 @@
             properties (merge properties (atoms/typography-properties fields))
             node (atoms/update-node (get-in base [:nodes id] {}) properties (get-in base [:style :font]))
             [preview id] (if id [(m/edit-atom base id node) id] (m/add-atom base position node))
-            preview (reflow-atom-label preview id properties)]
+            preview (reaction-geometry/reflow-edited-participants base (reflow-atom-label preview id properties))]
         (-> state (assoc-in [:atom-edit :fields] fields)
             (assoc-in [:atom-edit :preview] (m/retain-warnings preview)) (assoc-in [:atom-edit :result-id] id)
             (update :atom-edit dissoc :error)))
