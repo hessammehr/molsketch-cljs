@@ -361,11 +361,20 @@
       preview (assoc (commit state preview) :message "Arrow updated")
       :else (cancel state))))
 
-(defn atom-at [document point radius]
+(defn- atom-pick-radius [document id position radius]
+  ;; Keep the centre of each incident bond available to its own hit test.
+  (reduce (fn [limit neighbour]
+            (let [length (v/distance position (get-in document [:nodes neighbour :pos]))]
+              (if (> length 1e-8) (min limit (/ length 3)) limit)))
+          radius (m/neighbours document id)))
+
+(defn atom-at [document point radius & [mode]]
   (let [nodes (:nodes document)
         closest (fn [candidates] (second (first (sort candidates))))]
     (or (closest (for [[id node] nodes :let [distance (v/distance point (:pos node))]
-                        :when (< distance radius)]
+                        :when (and (< distance radius)
+                                   (or (not= :pick mode)
+                                       (< distance (atom-pick-radius document id (:pos node) radius))))]
                     [distance id]))
         (closest (for [[id {:keys [elem label label-runs label-visibility charge isotope radical pos]}] nodes
                         :when (or (and elem (not= :C elem)) label (seq label-runs)
@@ -374,22 +383,34 @@
                         :when (selection/inside-box? (into a b) point)]
                     [(v/distance point pos) id])))))
 
+(defn- object-hit [document [x y :as point] radius]
+  (reduce (fn [[nearest _ :as best] [id object]]
+            (let [distance (case (:kind object)
+                             (:text :plus :bracket)
+                             (when-not (:bracket-members object)
+                               (let [[left top right bottom] (selection/object-box document id)]
+                                 (v/len [(max 0 (- left x) (- x right)) (max 0 (- top y) (- y bottom))])))
+                             :arrow (let [style (drawing/style document object)
+                                          width ((if (= :bold (:line-type object)) :bold-width :line-width) style)]
+                                      (max 0 (- (arrows/distance object style point) (/ width 2))))
+                             nil)]
+              (cond
+                (= 0 distance) (reduced [0 id])
+                (and distance (< distance nearest)) [distance id]
+                :else best)))
+          [radius nil] (:objects document)))
+
 (defn hit [document point radius]
-  (or (when-let [id (atom-at document point radius)] [:nodes id])
-      (first (for [[id object] (:objects document)
-                   :when (case (:kind object)
-                           (:text :plus :bracket)
-                           (when-not (:bracket-members object)
-                             (let [[l t r b] (selection/object-box document id)]
-                               (selection/inside-box? [(- l radius) (- t radius) (+ r radius) (+ b radius)] point)))
-                           :arrow (< (arrows/distance object (merge (:style document) (:style object)) point) radius)
-                           false)] [:objects id]))
-      (when-let [id (selection/bond-at document point radius)] [:bonds id])))
+  (or (when-let [id (atom-at document point radius :pick)] [:nodes id])
+      (let [[distance object] (object-hit document point radius)]
+        (or (when (pos? distance)
+              (when-let [bond (selection/bond-at document point distance)] [:bonds bond]))
+            (when object [:objects object])))))
 
 (defn pointer-radius [view] (/ 10 (:zoom view)))
 
 (defn- curve-target [document point zoom]
-  (or (when-let [id (atom-at document point (/ 7 zoom))] [:nodes id])
+  (or (when-let [id (atom-at document point (/ 7 zoom) :pick)] [:nodes id])
       (when-let [id (selection/bond-at document point (/ 5 zoom))] [:bonds id])))
 
 (defn- reaction-target [document point zoom]
@@ -439,7 +460,7 @@
   (let [doc (document state)
         radius (pointer-radius (:view state))
         atom-radius (min (* 0.6 radius) (* 0.22 (get-in doc [:style :bond-length])))]
-    (or (when-let [id (atom-at doc point atom-radius)] [:nodes id])
+    (or (when-let [id (atom-at doc point atom-radius :pick)] [:nodes id])
         (when-let [id (selection/bond-at doc point radius)] [:bonds id]))))
 
 (defn template-target [template hit modifiers]

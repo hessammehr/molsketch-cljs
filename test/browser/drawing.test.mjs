@@ -1485,6 +1485,77 @@ test("size picker uses its own bond pattern and previews new double strokes", as
   await countBonds(21);
 });
 
+test("pick and edit the shared double bond of a zoomed-out fused ring", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  await tool("Benzene");
+  await click(340, 255);
+  await tool("5-ring");
+  await click(340, 224);
+  await countBonds(10);
+  await tool("Select");
+  await canvas.press("Escape");
+  const seam = canvas.locator('[data-bond="11"] line');
+  const midpoint = index => seam.nth(index).evaluate(line => {
+    const start = new DOMPoint(line.x1.baseVal.value, line.y1.baseVal.value).matrixTransform(line.getScreenCTM());
+    const end = new DOMPoint(line.x2.baseVal.value, line.y2.baseVal.value).matrixTransform(line.getScreenCTM());
+    return [(start.x + end.x) / 2, (start.y + end.y) / 2, Math.hypot(end.x - start.x, end.y - start.y)];
+  });
+  let [x, y] = await midpoint(0);
+  await page.mouse.move(x, y);
+  await page.mouse.wheel(0, 1400);
+  await page.waitForFunction(() => document.querySelector('[data-canvas-layer]')?.getScreenCTM().a < 0.7);
+  const [innerX, innerY] = await midpoint(1);
+  const [, , scale] = await midpoint(0);
+  assert.ok(scale < 10);
+  await page.mouse.move(innerX, innerY);
+  await canvas.locator('[data-bond-highlight="11"]').waitFor();
+  await page.mouse.click(innerX, innerY, { button: "right" });
+  const menu = page.getByRole("menu", { name: "Bond options", exact: true });
+  await menu.getByRole("menuitem", { name: "Single", exact: true }).click();
+  await seam.nth(1).waitFor({ state: "detached" });
+  await countBonds(10);
+
+  await canvas.press("Control+z");
+  await seam.nth(1).waitFor({ state: "attached" });
+  const axisY = await seam.first().evaluate(line => line.y1.baseVal.value);
+  [x, y] = await midpoint(0);
+  await page.mouse.move(x, y);
+  await canvas.locator('[data-bond-highlight="11"]').waitFor();
+  await canvas.press("c");
+  const centre = () => seam.evaluateAll(lines => lines.map(line => line.y1.baseVal.value));
+  const waitForCentred = () => page.waitForFunction(axis => {
+    const [above, below] = document.querySelectorAll('[data-bond="11"] line');
+    return above && below && Math.abs(above.y1.baseVal.value + below.y1.baseVal.value - 2 * axis) < 0.0001;
+  }, axisY);
+  await waitForCentred();
+  const authored = await centre();
+  assert.notEqual(authored[0], authored[1]);
+  await countBonds(10);
+  await canvas.press("Escape");
+  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("Export format").selectOption("cdxml");
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    tools.getByRole("button", { name: "Save CDXML", exact: true }).click(),
+  ]);
+  const buffer = await readFile(await download.path());
+  const saved = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+  const fused = Array.from(saved.getElementsByTagName("b")).find(bond => bond.getAttribute("id") === "11");
+  assert.equal(fused.getAttribute("DoublePosition"), "Center");
+  assert.equal(saved.getElementsByTagName("n").length, 9);
+  const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+  if (folder) await download.saveAs(resolve(folder, "zoomed-fusion.cdxml"));
+  await tools.getByText("File", { exact: true }).click();
+  await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+  await countBonds(0);
+  await tools.getByText("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles({ name: "zoomed-fusion.cdxml", mimeType: "application/xml", buffer });
+  await countBonds(10);
+  await waitForCentred();
+  (await centre()).forEach((stroke, index) => near(stroke, authored[index], 0.00002));
+  await screenshot(page, "zoomed-fusion-reopened.png");
+});
+
 test("keep separate aromatic circles through CDX and CDXML", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const marks = canvas.locator("circle[data-delocalized], [data-delocalized] circle");
@@ -2475,8 +2546,13 @@ test("place a condition directly on each step of a drawn route", async t => {
   await canvas.press("t");
   await entry.fill("K₂CO₃");
   await dialog.getByRole("combobox", { name: "Condition position" }).selectOption("below");
-  const second = canvas.getByText("K₂CO₃", { exact: true });
-  assert.ok((await second.boundingBox()).y > (await onShaft(1))[1] + 6);
+  await page.waitForFunction(() => {
+    const canvas = document.querySelector("svg.canvas");
+    const second = [...canvas.querySelectorAll("text")].find(node => node.textContent === "K₂CO₃");
+    const shaft = canvas.querySelectorAll('path[fill="none"][stroke-width]')[1];
+    const mid = shaft.getPointAtLength(shaft.getTotalLength() / 2).matrixTransform(shaft.getScreenCTM());
+    return second && second.getBoundingClientRect().y > mid.y + 6;
+  });
   await entry.press("Enter");
   await dialog.waitFor({ state: "detached" });
   await tool("Select");

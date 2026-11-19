@@ -37,6 +37,27 @@
     (is (= [:bonds 3] (e/hit wedge [24 4] 1)))
     (is (= [:bonds 3] (e/hit dashed [7 0] 1)))))
 
+(deftest direct-picking-keeps-short-bonds-and-their-endpoints-distinct
+  (let [base (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [6 0]} 3 {:pos [6 12]}})
+                 (m/connect 1 2 {:order 2 :double-side 1}) (m/connect 2 3))
+        base (assoc-in base [:objects 6] {:kind :arrow :from [-4 -7] :to [20 -7]})
+        state (assoc-in (e/create base) [:view :zoom] 0.5)
+        [[_ {:keys [x1 y1 x2 y2]}] [_ inset]] (drawing/bond-primitives (drawing/bond base 4))
+        midpoint [(/ (+ x1 x2) 2) (/ (+ y1 y2) 2)]
+        inset-midpoint [(/ (+ (:x1 inset) (:x2 inset)) 2) (:y1 inset)]
+        label-doc (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [12 0] :elem :O}}) (m/connect 1 2))
+        [[_ top] [right bottom]] (:box (drawing/label-layout label-doc 2))]
+    (doseq [point [midpoint inset-midpoint]]
+      (is (= [:bonds 4] (e/target state point)))
+      (is (= [:bonds 4] (e/ring-target state point)))
+      (is (= [:bonds 4] (e/target (assoc state :tool :curve) point))))
+    (is (= [:nodes 1] (e/target state [1.5 0])))
+    (is (= [:nodes 2] (e/target state [6 0])))
+    (is (= [:objects 6] (e/target state [3 -7])))
+    (is (= [:objects 6] (e/target state [3 -5])))
+    (is (= [:nodes 2] (e/hit label-doc [(- right 0.1) (/ (+ top bottom) 2)] 0.5)))
+    (is (some? (e/atom-at base midpoint 20)))))
+
 (deftest drawing-dimensions-preview-and-commit-with-local-overrides
   (let [base (-> ethanol
                  (assoc-in [:style :bond-spacing-abs] 5.5)

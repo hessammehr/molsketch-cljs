@@ -441,6 +441,21 @@
     (let [[axial inner] (rendered-lines manual 11)]
       (is (< (second (first inner)) (second (first axial)))))))
 
+(deftest zoomed-fusion-centred-strokes-match-the-native-save
+  (let [xml #(cdxml/read (fs/readFileSync % "utf8"))
+        original (xml "test/fixtures/transfer/zoomed-fusion.cdxml")
+        saved (xml "test/fixtures/native/zoomed-fusion.cdxml")
+        native (native-bond-strokes "test/fixtures/native/zoomed-fusion.svg")]
+    (doseq [document [original saved]]
+      (is (= 9 (count (:nodes document))))
+      (is (= 10 (count (:bonds document))))
+      (is (= 0 (get-in document [:bonds 11 :double-side])))
+      (let [strokes (rendered-lines document 11)]
+        (is (= 2 (count strokes)))
+        (doseq [line strokes]
+          (let [error (endpoint-error line (:ends (closest-stroke native line)))]
+            (is (< error 0.004) (str "Centred fusion endpoint difference: " error "pt"))))))))
+
 (deftest regular-ring-insets-follow-the-interior-angle
   (let [hexagon (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [30 0]} 3 {:pos [45 26]}
                                                4 {:pos [30 52]} 5 {:pos [0 52]} 6 {:pos [-15 26]}}
