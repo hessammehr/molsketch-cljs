@@ -249,39 +249,49 @@
                       (when (= draft (:stereo-edit @app-state))
                         (swap! app-state update :stereo-edit #(-> % (dissoc :pending) (assoc :error (.-message error))))))))))))
 
-(defn save! [session format & [selection?]]
+(defn- download-drawing! [document format]
+  (case format
+    :svg (transfer/download (svg/write document) "image/svg+xml" "structure.svg")
+    :emf (transfer/download (emf/write document) "image/emf" "structure.emf")
+    :cdx (transfer/download (chemdraw/write-binary document) "chemical/x-cdx" "structure.cdx")
+    :cdxml (transfer/download (cdxml/write-for-transfer document) "chemical/x-cdxml" "structure.cdxml")
+    (:mol :sdf)
+    (-> (chemistry/export-ctfile document format)
+        (.then (fn [{:keys [text warnings]}]
+                 (if (= format :mol)
+                   (transfer/download text "chemical/x-mdl-molfile" "structure.mol")
+                   (transfer/download text "chemical/x-mdl-sdfile" "structures.sdf"))
+                 warnings)))
+    :smiles (-> (reaction-smiles/write document)
+                (.then #(transfer/download (str % "\n") "chemical/x-daylight-smiles" "structure.smi")))
+    :native (transfer/download (native/write document) "application/edn" "drawing.molsketch")))
+
+(defn- export-message [document format format-warnings]
+  (let [warnings (seq (case format
+                        (:svg :emf) (drawing/artwork-warnings document)
+                        :cdx (chemdraw/export-warnings document)
+                        :cdxml (cdxml/export-warnings document)
+                        (:mol :sdf) (concat (chemdraw/radical-warnings document) format-warnings)
+                        :smiles (reaction-smiles/warnings document) nil))]
+    (cond
+      warnings (str/join " " warnings)
+      (and (#{:mol :sdf} format) (some #(not= :bracket (:kind %)) (vals (:objects document))))
+      "Chemical structure exported. Captions and arrows remain in the drawing."
+      :else "Drawing exported")))
+
+(defn save! [session format & [selection? chemdraw-stereobonds?]]
   (let [document (cond
                    (not selection?) (current session)
                    (= format :smiles) (exported-smiles session)
                    :else (exported session))]
     (-> (js/Promise.resolve document)
         (.then (fn [document]
-                 (case format
-                   :svg (transfer/download (svg/write document) "image/svg+xml" "structure.svg")
-                   :emf (transfer/download (emf/write document) "image/emf" "structure.emf")
-                   :cdx (transfer/download (chemdraw/write-binary document) "chemical/x-cdx" "structure.cdx")
-                   :cdxml (transfer/download (cdxml/write-for-transfer document) "chemical/x-cdxml" "structure.cdxml")
-                   (:mol :sdf)
-                   (-> (chemistry/export-ctfile document format)
-                       (.then (fn [{:keys [text warnings]}]
-                                (if (= format :mol)
-                                  (transfer/download text "chemical/x-mdl-molfile" "structure.mol")
-                                  (transfer/download text "chemical/x-mdl-sdfile" "structures.sdf"))
-                                warnings)))
-                   :smiles (-> (reaction-smiles/write document)
-                               (.then #(transfer/download (str % "\n") "chemical/x-daylight-smiles" "structure.smi")))
-                   :native (transfer/download (native/write document) "application/edn" "drawing.molsketch"))))
-        (.then (fn [format-warnings] (message! session (or (when-let [warnings (seq (case format
-                                                                         (:svg :emf) (drawing/artwork-warnings document)
-                                                                         :cdx (chemdraw/export-warnings document)
-                                                                         :cdxml (cdxml/export-warnings document)
-                                                                         (:mol :sdf) (concat (chemdraw/radical-warnings document)
-                                                                                             format-warnings)
-                                                                         :smiles (reaction-smiles/warnings document) nil))]
-                                           (str/join " " warnings))
-                                    (when (and (#{:mol :sdf} format) (some #(not= :bracket (:kind %)) (vals (:objects document))))
-                                      "Chemical structure exported. Captions and arrows remain in the drawing.")
-                                    "Drawing exported"))))
+                 (if (and chemdraw-stereobonds? (#{:cdx :cdxml} format))
+                   (chemistry/prepare-chemdraw-stereo document)
+                   document)))
+        (.then (fn [document]
+                 (-> (js/Promise.resolve (download-drawing! document format))
+                     (.then #(message! session (export-message document format %))))))
         (.catch #(message! session (str "Export failed: " (.-message %)))))))
 
 (defn print! [session & [selection?]]
@@ -1475,11 +1485,11 @@
                                                           custom? (assoc :custom-fill-colour colour)))))}]]))
 
 (defn file-menu [{:keys [app-state] :as session}]
-  (let [{:keys [selection export-format] :or {export-format :svg}} @app-state
+  (let [{:keys [selection export-format chemdraw-stereobonds?] :or {export-format :svg}} @app-state
         format-name (str/upper-case (name export-format))
         pdf? (= :pdf export-format)
         save (fn [selection?]
-               (if pdf? (print! session selection?) (save! session export-format selection?)))]
+               (if pdf? (print! session selection?) (save! session export-format selection? chemdraw-stereobonds?)))]
     [toolbox-menu "File" "file-menu"
      [:div.toolbox-popover
       [menu-action session "New drawing" #(new-drawing! session)]
@@ -1499,6 +1509,11 @@
        [["svg" "SVG"] ["emf" "EMF"] ["pdf" "PDF"] ["cdx" "CDX"] ["cdxml" "CDXML"]
         ["mol" "MOL"] ["sdf" "SDF"] ["smiles" "SMILES"]]
        #(swap! app-state assoc :export-format (keyword %))]
+      (when (and (#{:cdx :cdxml} export-format) (some :tetrahedral-order (vals (:nodes (current session)))))
+        [:label.toolbox-check {:title "Draw stored stereochemistry as wedges or hashes in this export copy"}
+         [:input {:type "checkbox" :checked (boolean chemdraw-stereobonds?)
+                  :on-change #(swap! app-state assoc :chemdraw-stereobonds? (.. % -target -checked))}]
+         "Add stereobonds for ChemDraw"])
       [menu-action session (if pdf? "Print / PDF" (str "Save " format-name)) #(save false)]
       (when (seq selection)
         [menu-action session (if pdf? "Print selection / PDF" (str "Save selection as " format-name)) #(save true)])]]))

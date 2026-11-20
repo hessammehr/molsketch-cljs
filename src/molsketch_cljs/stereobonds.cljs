@@ -1,6 +1,7 @@
 (ns molsketch-cljs.stereobonds
   "Project an ordered tetrahedron onto an export bond without changing the canvas."
   (:require [molsketch-cljs.crossings :as crossings]
+            [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.util :as v]))
 
@@ -22,36 +23,51 @@
                            ;; The other three directions lie in the page. Their
                            ;; signed area and ligand permutation determine the depth.
                            sign (* (if (odd? index) -1 1)
-                                   (crossings/cross (v/displacement a b) (v/displacement a c)))]
+                                   (crossings/cross (v/displacement a b) (v/displacement a c)))
+                           face (if (pos? sign) :wedge :hash)]
                      :when (> (abs sign) 1e-6)]
-                 {:bond bond-id :area (abs sign) :atom id
-                  :display (let [face (if (pos? sign) :wedge :hash)]
-                             (if (= id (first (m/ends bond))) face (m/opposite-wedge-end face)))})))))
+                 {:bond bond-id :area (abs sign) :face face
+                  :display (if (= id (first (m/ends bond))) face (m/opposite-wedge-end face))})))))
+
+(defn- chemdraw-mark-rank [document {:keys [bond area]}]
+  (let [{:keys [display] :as entity} (get-in document [:bonds bond])
+        [from to] (m/ends entity)]
+    [(if (= :bold display) 1 0) (if (drawing/ring-path document from to) 1 0) (- area) bond]))
 
 (defn- assign-marks [choices]
   ;; Adjacent centres can compete for a bond. Reassign an earlier candidate
   ;; when needed rather than sacrificing one of the configurations.
-  (letfn [(assign [assigned tried atom]
+  (letfn [(assign [assigned tried site]
             (some (fn [{:keys [bond] :as mark}]
                     (when-not (tried bond)
-                      (let [previous (get-in assigned [bond :atom])
+                      (let [previous (get-in assigned [bond :site])
                             result (if previous (assign assigned (conj tried bond) previous) assigned)]
-                        (when result (assoc result bond mark))))) (choices atom)))]
-    (reduce (fn [assigned atom]
-              (or (assign assigned #{} atom)
-                  (throw (ex-info "This stereocentre needs clearer bond directions for chemical export" {:atom atom}))))
+                        (when result (assoc result bond (assoc mark :site site)))))) (choices site)))]
+    (reduce (fn [assigned site]
+              (or (assign assigned #{} site)
+                  (throw (ex-info "This stereocentre needs clearer bond directions for chemical export" {:atom (first site)}))))
             {} (sort-by #(vector (count (choices %)) %) (keys choices)))))
+
+(defn- project [document atoms chemdraw?]
+  (let [choices (into {} (mapcat (fn [id]
+                                  (when-let [order (m/tetrahedral-order document id)]
+                                    (let [marks (possible-marks document id order)
+                                          marks (if chemdraw? (sort-by #(chemdraw-mark-rank document %) marks) marks)]
+                                      ;; With four explicit ligands, give ChemDraw both depth directions.
+                                      (if (and chemdraw? (not-any? zero? order))
+                                        (for [face [:wedge :hash]] [[id face] (filter #(= face (:face %)) marks)])
+                                        [[[id] marks]]))))) atoms)]
+    (reduce-kv (fn [graph bond {:keys [display]}]
+                 (update-in graph [:bonds bond] #(assoc (dissoc % :mol-stereo) :display display)))
+               document (assign-marks choices))))
 
 (defn materialize
   "Return a graph with explicit stereo bonds for the requested centres."
   ([document] (materialize document (keys (:nodes document))))
-  ([document atoms]
-   (let [choices (into {} (keep (fn [id]
-                                 (when-let [order (m/tetrahedral-order document id)]
-                                   [id (possible-marks document id order)]))) atoms)]
-     (reduce-kv (fn [graph bond {:keys [display]}]
-                  (update-in graph [:bonds bond] #(assoc (dissoc % :mol-stereo) :display display)))
-                document (assign-marks choices)))))
+  ([document atoms] (project document atoms false)))
+
+(defn materialize-for-chemdraw [document atoms]
+  (project document atoms true))
 
 (defn toolkit-order [order]
   ;; MOL writes bonds by ID, with the implicit neighbour last for RDKit.

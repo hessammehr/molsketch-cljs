@@ -108,6 +108,8 @@ The Kanamycin A drawing comes from three chair templates placed on a blank canva
 
 The ordered-stereocentres control takes two assignments from a ChemDraw 18 save and removes their visible wedge and hash strokes. The expected SVG has plain bond lines. Tests check the two absolute configurations through SMILES, MOL/SDF, editable SVG and native formats. ChemDraw's own editing and re-save step clears both assignments in the control. [ChemDraw bond ordering](https://chemapps.stolaf.edu/iupac/cdx/sdk/properties/Atom_BondOrdering.htm)
 
+The ordered-chemdraw control is the browser’s opt-in CDXML export of the same structures. The expected SVG shows one wedge at the centre with implicit hydrogen and a wedge and hash at the four-ligand centre. Each native fixture comes from centring one of the actual browser downloads on the page in ChemDraw 18 and saving it. Both assignments and all relative atom positions survive.
+
 The bridge sheet fits shallow carbon, oxygen and nitrogen bridges to fixed six- and seven-membered rings. It checks one- and two-atom paths, printed label clearance and the chemical identity of all four molecules.
 
 The template sheet captures cyclohexane and oxane chairs, a symmetric norbornane bridge inside a regular hexagon, and decalin with an upright shared edge. It checks reusable placement and all four molecular identities. The generated-bicyclics sheet checks the regular outer rings and symmetric bridges for norbornane, 7-oxanorbornane, bicyclo[2.2.2]octane and nortropane from SMILES.

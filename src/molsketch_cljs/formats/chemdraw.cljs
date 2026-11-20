@@ -1101,7 +1101,7 @@
     (:split-stereo-groups tree)
     (conj "An enhanced stereo group spans separate ChemDraw fragments or abbreviations. Use V3000 MOL/SDF or CXSMILES to retain the relationship.")
     (some :tetrahedral-order (vals (:nodes document)))
-    (conj "ChemDraw 18 can clear stereochemistry stored without drawn wedges after editing and saving. MOL/SDF encode these assignments as explicit stereobonds.")))
+    (conj "ChemDraw 18 can clear stereochemistry stored without drawn wedges after editing and saving. Enable Add stereobonds for ChemDraw when exporting a copy for editing.")))
 
 (defn bracket-warnings [document tree]
   (let [expected (frequencies (map :items (filter #(= :bracketed-group (:feature %)) (:warnings document))))

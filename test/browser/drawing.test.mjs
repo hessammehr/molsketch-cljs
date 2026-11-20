@@ -4221,6 +4221,83 @@ test("copy and edit ChemDraw stereocentres stored without drawn wedges", async t
   }
 });
 
+test("optionally draw stored stereobonds for ChemDraw in an export copy", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  const option = tools.getByRole("checkbox", { name: "Add stereobonds for ChemDraw", exact: true });
+  const source = await readFile(new URL("../fixtures/transfer/ordered-stereocentres.cdxml", import.meta.url));
+  async function open(name, buffer) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles({ name, buffer, mimeType: "application/octet-stream" });
+    await countBonds(7);
+  }
+  async function download(label, name) {
+    const [download] = await Promise.all([page.waitForEvent("download"), tool(label)]);
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder && name) await download.saveAs(resolve(folder, name));
+    return await readFile(await download.path());
+  }
+  const xml = buffer => new DOMParser().parseFromString(buffer.toString(), "application/xml");
+  const marked = document => Array.from(document.getElementsByTagName("b"))
+    .filter(bond => /Wedge|WedgedHash/.test(bond.getAttribute("Display") ?? ""));
+  const showFormat = async format => {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+  };
+
+  await open("ordered-stereocentres.cdxml", source);
+  const original = await lineGeometry(canvas);
+  await showFormat("cdxml");
+  assert.equal(await option.isChecked(), false);
+  const plain = xml(await download("Save CDXML"));
+  assert.equal(marked(plain).length, 0);
+
+  await showFormat("cdxml");
+  await option.click();
+  await tools.locator('input[type="checkbox"]:checked').waitFor();
+  await screenshot(page, "chemdraw-stereobonds-option.png");
+  const cdxml = await download("Save CDXML", "ordered-chemdraw.cdxml");
+  const prepared = xml(cdxml);
+  assert.equal(marked(prepared).length, 3);
+  const fourLigands = marked(prepared).filter(bond => {
+    const end = bond.getAttribute("Display").endsWith("End") ? "E" : "B";
+    return bond.getAttribute(end) === "9";
+  });
+  assert.deepEqual(fourLigands.map(bond => bond.getAttribute("Display").replace(/Begin|End/, "")).sort(),
+    ["Wedge", "WedgedHash"]);
+  const coordinates = document => Array.from(document.getElementsByTagName("n"), node => node.getAttribute("p"));
+  assert.deepEqual(coordinates(prepared), coordinates(plain));
+  await showFormat("cdx");
+  assert.ok(await option.isChecked());
+  const cdx = await download("Save CDX", "ordered-chemdraw.cdx");
+  assert.deepEqual(await lineGeometry(canvas), original);
+  assert.equal(await canvas.locator("[data-bond] polygon").count(), 0);
+
+  const centre = await canvas.locator("[data-canvas-layer]").evaluate(layer => {
+    const p = new DOMPoint(65, 75).matrixTransform(layer.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.dblclick(...centre);
+  await showFormat("cdxml");
+  const selected = xml(await download("Save selection as CDXML"));
+  assert.equal(selected.getElementsByTagName("n").length, 4);
+  assert.equal(marked(selected).length, 1);
+  await click(950, 500);
+  await showFormat("svg");
+  await option.waitFor({ state: "detached" });
+  assert.equal(xml(await download("Save SVG")).getElementsByTagName("polygon").length, 0);
+
+  for (const [name, data] of [["prepared.cdx", cdx], ["prepared.cdxml", cdxml]]) {
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await open(name, data);
+    assert.ok(await canvas.locator("[data-bond] polygon").count() >= 3);
+    await showFormat("smiles");
+    assert.equal((await download("Save SMILES")).toString().trim(), "F[C@@](Cl)(Br)I.F[C@H](Cl)Br");
+  }
+});
+
 test("build, adjust, export and reopen a bridged alcohol with the pointer", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   assert.ok((await tools.boundingBox()).height <= 46);

@@ -59,6 +59,44 @@
           (.then (fn [identities] (is (= (repeat 5 identity) (seq identities))) (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest optional-chemdraw-stereobonds-survive-native-coordinate-edits
+  (async done
+    (let [read-xml #(cdxml/read (fs/readFileSync % "utf8"))
+          original (read-xml "test/fixtures/transfer/ordered-stereocentres.cdxml")
+          authored (read-xml "test/fixtures/transfer/ordered-chemdraw.cdxml")
+          saved [(read-xml "test/fixtures/native/ordered-chemdraw-resaved.cdxml")
+                 (-> (fs/readFileSync "test/fixtures/native/ordered-chemdraw-resaved.cdx")
+                     cdx/read chemdraw/read)]
+          positions (fn [document] (update-vals (:nodes document) :pos))
+          marks (fn [document] (into {} (keep (fn [[id bond]]
+                                               (when-let [centre (m/wedged-atom bond)]
+                                                 [id [centre (:display bond)]])))
+                                     (:bonds document)))]
+      (-> (chemistry/prepare-chemdraw-stereo original)
+          (.then (fn [prepared]
+                   (is (empty? (marks original)))
+                   (is (= (positions original) (positions prepared) (positions authored)))
+                   (is (= {6 [2 :wedge] 15 [9 :hash] 16 [9 :wedge]} (marks prepared) (marks authored)))
+                   (is (not-any? :tetrahedral-order (vals (:nodes prepared))))
+                   (doseq [native saved]
+                     (let [shift (v/displacement (get-in authored [:nodes 1 :pos]) (get-in native [:nodes 1 :pos]))]
+                       (is (> (v/len shift) 3))
+                       (is (= (marks authored) (marks native)))
+                       (is (= (set (keys (:nodes authored))) (set (keys (:nodes native)))))
+                       (is (= {2 2, 9 2}
+                              (into {} (keep (fn [{:keys [id] :as object}]
+                                               (when (#{2 9} id)
+                                                 [id (chemdraw/number-prop object 0x437 0)])))
+                                    (source/objects (get-in native [:cdx-source :tree])))))
+                       (is (every? (fn [[id pos]]
+                                     (< (v/distance (v/translate pos shift) (get-in native [:nodes id :pos])) 0.008))
+                                   (positions authored)))))
+                   (js/Promise.all (into-array (map chemistry/write-smiles (into [original prepared authored] saved))))))
+          (.then (fn [identities]
+                   (is (= (repeat 5 "F[C@@](Cl)(Br)I.F[C@H](Cl)Br") (seq identities)))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
 (deftest an-imported-group-can-be-renumbered-hidden-and-cleared
   (async done
     (let [document (cdxml/read (fs/readFileSync "test/fixtures/native/lactic-acid.cdxml" "utf8"))

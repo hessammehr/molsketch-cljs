@@ -158,6 +158,8 @@ MOL and SDF retain absolute, relative and mixture stereo groups in V3000. **Copy
 
 **Copy SMILES** also reads configurations stored as bond ordering in CDX or CDXML. The canvas and SVG keep the imported strokes, while MOL and SDF add explicit stereobonds in the exported file. ChemDraw 18 can clear these assignments after editing and re-saving a native file. [ChemDraw tetrahedral geometry](https://chemapps.stolaf.edu/iupac/cdx/sdk/properties/Atom_Geometry.htm)
 
+In File, enable **Add stereobonds for ChemDraw** to make these assignments editable in CDX and CDXML. The option draws wedges or hashes on the exported copy. The canvas and SVG keep their original appearance.
+
 SDF export keeps the ions or fragments of each imported record together with its title and data fields. Joining two records by a bond combines their fields. The first record supplies the title and any conflicting values, and the export reports the merge.
 
 When an export combines V2000 records into one table, molsketch can promote their assigned centres to V3000 stereo groups. Absolute centres stay absolute, and each legacy mixture keeps its own correlated group. Separate SDF records keep their individual chiral flags. [RDKit chiral flag conversion](https://rdkit.org/docs/cppapi/MolFileStereochem_8h_source.html)

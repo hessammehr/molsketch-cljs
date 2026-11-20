@@ -374,6 +374,24 @@
 (defn geometry-smiles [document]
   (write-graph-smiles (checked-graph document :geometry)))
 
+(defn prepare-chemdraw-stereo
+  "Add verified native stereobonds to an export copy."
+  [document]
+  (let [centres (into #{} (filter #(m/tetrahedral-order document %)) (keys (:nodes document)))]
+    (if (empty? centres)
+      (js/Promise.resolve document)
+      (let [prepared (m/retain-tetrahedral-orders (stereobonds/materialize-for-chemdraw document centres) centres)
+            verify (fn [atoms]
+                     (let [items (m/molecular-items document atoms)]
+                       (-> (js/Promise.all #js [(geometry-smiles (m/selected-document document items))
+                                               (geometry-smiles (m/selected-document prepared items))])
+                           (.then (fn [[before after]]
+                                    (when (not= before after)
+                                      (throw (ex-info "The added stereobonds would change molecular identity or stereochemistry"
+                                                      {:atoms atoms}))))))))]
+        (-> (js/Promise.all (into-array (map verify (filter #(some centres %) (m/components document)))))
+            (.then (constantly prepared)))))))
+
 (defn canonical-smiles [text]
   (with-molecule text (if (or (str/includes? text " |") (str/includes? text "BEGIN COLLECTION"))
                         #(enhanced-smiles-of % nil) smiles-of)))

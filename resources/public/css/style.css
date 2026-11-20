@@ -60,6 +60,7 @@
 :where(.molsketch-editor) .toolbox-rule { height: 1px; margin: 4px 3px; background: #dce2de; }
 :where(.molsketch-editor) .toolbox-choice { display: grid; grid-template-columns: 1fr; gap: 4px; padding: 5px 8px; font-size: 13px; }
 :where(.molsketch-editor) .toolbox-check { padding: 4px 7px; }
+:where(.molsketch-editor) label.toolbox-check { display: flex; align-items: center; gap: 6px; font-size: 13px; }
 :where(.molsketch-editor) button[role=switch]::before { content: '○'; display: inline-block; width: 1.2em; color: #52605c; }
 :where(.molsketch-editor) button[role=switch][aria-checked=true]::before { content: '✓'; color: #21773f; }
 :where(.molsketch-editor) .toolbox-choice select { min-width: 0; width: 100%; color: inherit; font: inherit; padding: 4px; border: 1px solid #cdd6d2; border-radius: 4px; background: white; }

@@ -161,4 +161,6 @@ Use `{"op":"stereo-group","items":[["nodes",3]],"group":"&17","show-label":false
 
 Imported stereocentres without a drawn wedge can report `tetrahedral-order`. It lists the four ordered bond IDs, with `0` for an implicit hydrogen. SMILES, MOL and SDF use the stored configuration. `invert-stereocentre` and `mark-stereo-unknown` also accept those atoms and make the change visible.
 
+Use `--chemdraw-stereobonds` to draw those configurations as stereobonds in CDX and CDXML outputs. In the live editor, choose **Add stereobonds for ChemDraw** in File. Inspection and SVG exports continue to use the original artwork.
+
 Inspection includes full visible entities, bounds, styles, selection, source conversion warnings, and revision. It intentionally omits large opaque source trees; those remain in the editable document. The CLI result also includes `exports` with warnings for each output. Keep a native drawing or SVG alongside chemical-only exports when the drawing contains captions or arrows.
