@@ -1,4 +1,6 @@
 [
+  {"id":"terminal-functional-groups","cdxml":"transfer/terminal-functional-groups.cdxml","identity":"CS(C)(=O)=O.[N-]=[N+]=Nc1ccc([N+](=O)[O-])cc1","covers":["left-facing nitro label with attached nitrogen","typed azido and methylsulfonyl labels","retained chemistry after in-place group replacement"]},
+  {"id":"terminal-functional-groups-expanded","cdxml":"transfer/terminal-functional-groups-expanded.cdxml","identity":"CS(C)(=O)=O.[N-]=[N+]=Nc1ccc([N+](=O)[O-])cc1","covers":["expanded positions through CDXML","azide double strokes between charged nitrogens","separate nitro and sulfone oxygen labels"]},
   {"id":"dragged-reagent","cdxml":"transfer/dragged-reagent.cdxml","covers":["reagent dragged from one reaction step to another","upright pyridine below the destination arrow","shared intermediate and open reagent clearance"]},
   {"id":"named-r-group","cdxml":"native/named-r-group.cdxml","covers":["native named alternative group with two substituents","numbered substitution sites and attached R1 query label","separate artwork outside the definition"]},
   {"id":"authored-r-group","cdxml":"transfer/authored-r-group.cdxml","covers":["phenyl query drawn from blank","numbered fluoro and methoxy alternatives","generated R-group frame and formula lettering"]},

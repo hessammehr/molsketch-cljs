@@ -8,7 +8,8 @@
   "A one-ended group in bond-length units, with its connection at the first atom."
   [atoms bonds]
   {:attachment 1 :direction [1 0]
-   :nodes (into {} (map-indexed (fn [index [element x y]] [(inc index) {:elem element :pos [x y]}]) atoms))
+   :nodes (into {} (map-indexed (fn [index [atom x y]]
+                                [(inc index) (assoc (if (map? atom) atom {:elem atom}) :pos [x y])]) atoms))
    :bonds (into {} (map-indexed (fn [index [a b order]] [(inc index) {:nodes #{a b} :ends [a b] :order (or order 1)}]) bonds))})
 
 (def r-group {:label "R" :generic-nickname "R"})
@@ -21,7 +22,18 @@
         ring [[1 2 2] [2 3] [3 4 2] [4 5] [5 6 2] [6 1]]
         tert-butyl [[:C 0 0] [:C 0.5 h] [:C 1 0] [:C 0.5 (- h)]]
         methylamine (assoc-in (fragment [[:N 0 0] [:C 0.5 h]] [[1 2]]) [:nodes 1 :hydrogen-count] 1)
-        methoxy (fragment [[:O 0 0] [:C 0.5 h]] [[1 2]])]
+        methoxy (fragment [[:O 0 0] [:C 0.5 h]] [[1 2]])
+        carbonyl (fn [ligand] (fragment [[:C 0 0] [:O 0.5 (- h)] [ligand 0.5 h]] [[1 2 2] [1 3]]))
+        sulfonyl (fn [ligand] (fragment [[:S 0 0] [:O 0.5 (- h)] [:O 0.5 h] [ligand 1 0]] [[1 2 2] [1 3 2] [1 4]]))
+        linked-cyano (fn [atom] (fragment [[atom 0 0] [:C 0.5 h] [:N 1 (* 2 h)]] [[1 2] [2 3 3]]))
+        cumulene (fn [center tail span]
+                   (fragment [[:N 0 0] [center (* span 0.5) (* span h)] [tail span (* span 2 h)]]
+                             [[1 2 2] [2 3 2]]))
+        trihalomethyl (fn [element] (fragment [[:C 0 0] [element 0.5 h] [element 1 0] [element 0.5 (- h)]]
+                                             [[1 2] [1 3] [1 4]]))
+        acyl-methyl (carbonyl :C)
+        methylsulfonyl (sulfonyl :C)
+        positive-n {:elem :N :charge 1}]
     {"Me" (fragment [[:C 0 0]] [])
      "Et" (fragment [[:C 0 0] [:C 0.5 h]] [[1 2]])
      "iPr" (fragment (subvec tert-butyl 0 3) [[1 2] [1 3]])
@@ -35,10 +47,33 @@
      "NHMe" methylamine
      "NHCH3" methylamine
      "OEt" (fragment [[:O 0 0] [:C 0.5 h] [:C 1.5 h]] [[1 2] [2 3]])
+     "CN" (fragment [[:C 0 0] [:N 1 0]] [[1 2 3]])
+     "NC" (fragment [[positive-n 0 0] [{:elem :C :charge -1 :hydrogen-count 0} 1 0]] [[1 2 3]])
+     "NO2" (fragment [[positive-n 0 0] [:O 0.5 (- h)] [{:elem :O :charge -1} 0.5 h]] [[1 2 2] [1 3]])
+     ;; Give both strokes room beside the nitrogen charge marks after expansion.
+     "N3" (cumulene positive-n {:elem :N :charge -1} 1.25)
+     "NCO" (cumulene :C :O 1)
+     "NCS" (cumulene :C :S 1)
+     "OCN" (linked-cyano :O)
+     "SCN" (linked-cyano :S)
+     "CF3" (trihalomethyl :F)
+     "CCl3" (trihalomethyl :Cl)
+     "CHO" (fragment [[:C 0 0] [:O 0.5 (- h)]] [[1 2 2]])
+     "COMe" acyl-methyl
+     "COCH3" acyl-methyl
+     "CONH2" (carbonyl :N)
      "Boc" (fragment [[:C 0 0] [:O 0.5 (- h)] [:O 0.5 h] [:C 1.5 h]
                        [:C 2 0] [:C 2 (* 2 h)] [:C 2.5 h]] [[1 2 2] [1 3] [3 4] [4 5] [4 6] [4 7]])
+     "Cbz" (fragment (into [[:C 0 0] [:O 0.5 (- h)] [:O 0.5 h] [:C 1.5 h]]
+                           (map (fn [[elem x y]] [elem (+ 2 x) y]) phenyl))
+                     (into [[1 2 2] [1 3] [3 4] [4 5]] (map (fn [[a b order]] [(+ 4 a) (+ 4 b) order]) ring)))
      "CO2H" (fragment [[:C 0 0] [:O 0.5 (- h)] [:O 0.5 h]] [[1 2 2] [1 3]])
      "CO2Me" (fragment [[:C 0 0] [:O 0.5 (- h)] [:O 0.5 h] [:C 1.5 h]] [[1 2 2] [1 3] [3 4]])
+     "CO2Et" (fragment [[:C 0 0] [:O 0.5 (- h)] [:O 0.5 h] [:C 1.5 h] [:C 2 0]] [[1 2 2] [1 3] [3 4] [4 5]])
+     "SO2Me" methylsulfonyl
+     "SO2CH3" methylsulfonyl
+     "SO2NH2" (sulfonyl :N)
+     "SO3H" (sulfonyl :O)
      "TMS" (fragment (assoc-in tert-butyl [0 0] :Si) [[1 2] [1 3] [1 4]])}))
 
 (defn condense-label [label]
@@ -145,6 +180,12 @@
 
 (defn external-bonds [document id]
   (sort-by key (filter (fn [[_ bond]] (contains? (:nodes bond) id)) (:bonds document))))
+
+(defn replaceable? [document id]
+  (let [abbreviation (get-in document [:nodes id :abbreviation])
+        bonds (m/incident-bonds document id)]
+    (and abbreviation (nil? (:ports abbreviation)) (<= (count bonds) 1)
+         (every? #(and (= 1 (:order % 1)) (not (m/dative-bond? %))) bonds))))
 
 (defn bound-ports [external id ports]
   (let [indices (mapv (fn [[_ bond]] (m/bond-port bond id)) external)]

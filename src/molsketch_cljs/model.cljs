@@ -743,6 +743,10 @@
                         index])]
         (ffirst (sort-by distance (remove (comp used first) (map-indexed vector ports))))))))
 
+(defn- one-ended-abbreviation? [document id]
+  (when-let [group (get-in document [:nodes id :abbreviation])]
+    (nil? (:ports group))))
+
 (defn connect [document a b & [properties]]
   (if (or (= a b) (some (fn [[_ bond]] (= #{a b} (set (:nodes bond)))) (:bonds document)))
     document
@@ -752,9 +756,11 @@
                       properties)]
       (check-dative-order bond)
       (when (or (and (nil? (first ports)) (get-in document [:nodes a :abbreviation :ports]))
-                (and (nil? (second ports)) (get-in document [:nodes b :abbreviation :ports])))
+                (and (nil? (second ports)) (get-in document [:nodes b :abbreviation :ports]))
+                (some #(and (one-ended-abbreviation? document %) (seq (incident-bonds document %))) [a b]))
         (throw (ex-info "Expand the abbreviation to add another attachment bond" {})))
-      (when (and (:abbreviation-ports bond) (not (plain-single-bond? bond)))
+      (when (or (and (:abbreviation-ports bond) (not (plain-single-bond? bond)))
+                (and (not= 1 (:order bond)) (some #(one-ended-abbreviation? document %) [a b])))
         (throw (ex-info "Expand the abbreviation to draw this attachment bond type" {})))
       (assoc-in document [:bonds (next-id document)] bond))))
 
@@ -767,7 +773,9 @@
                (and (contains? properties :double-side) (nil? (:double-side properties))) (dissoc :double-side)
                (and (contains? properties :display2) (nil? (:display2 properties))) (dissoc :display2))]
     (check-dative-order bond)
-    (when (and (:abbreviation-ports bond) (not (plain-single-bond? bond)))
+    (when (or (and (:abbreviation-ports bond) (not (plain-single-bond? bond)))
+              (and (not= (:order before 1) (:order bond 1)) (not= 1 (:order bond 1))
+                   (some #(one-ended-abbreviation? document %) (:nodes bond))))
       (throw (ex-info "Expand the abbreviation to change this attachment bond type" {:bond id})))
     (assoc-in document [:bonds id] bond)))
 

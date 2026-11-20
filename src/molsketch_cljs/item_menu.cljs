@@ -1,5 +1,6 @@
 (ns molsketch-cljs.item-menu
   (:require [molsketch-cljs.arrange :as arrange]
+            [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.alternative-groups :as alternatives]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.editor :as editor]
@@ -163,7 +164,11 @@
          "Expand abbreviation"]
         [:button {:type "button" :role "menuitem" :title "T"
                   :on-click #(choose edit! true)}
-         "Rename abbreviation…"]])
+         "Rename abbreviation…"]
+        (when (abbreviations/replaceable? document (second target))
+          [:button {:type "button" :role "menuitem"
+                    :on-click #(choose (fn [] (swap! app-state editor/begin-group-replacement (second target))) true)}
+           "Replace group…"])])
      [:button {:type "button" :role "menuitem" :class "item-inspector"
                :title "Shift+V" :on-click #(choose (fn [] (swap! app-state editor/select-molecule target false)) false)}
       "Select molecule"]

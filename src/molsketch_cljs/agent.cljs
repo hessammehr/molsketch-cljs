@@ -237,7 +237,7 @@
    "invert-stereocentre" [:id]
    "mark-stereo-unknown" [:id]
    "stereo-group" [:items :group :show-label]
-   "condense" [:id :items :label :atom] "expand" [:items]
+   "condense" [:id :items :label :atom] "expand" [:items] "replace-group" [:id :label]
    "define-r-group" [:id :query :ports :name]
    "caption" [:id :pos :text :runs :style :text-anchor] "set-caption" [:id :text :runs :style :text-anchor]
    "plus" [:id :pos :style]
@@ -343,9 +343,12 @@
                        (bind-id id :bonds bond-id)))
       "set-atom" (let [properties (atom-properties properties)
                        atom-id (reference context :nodes id)
-                       node (atoms/update-atom document atom-id properties)
-                       edited (m/edit-atom document atom-id node)]
-                   (assoc context :document (editor/reflow-atom-label edited atom-id properties)))
+                       node (atoms/update-atom document atom-id properties)]
+                   (assoc context :document (editor/edit-atom-label document atom-id node properties)))
+      "replace-group" (let [atom-id (reference context :nodes id)
+                            label (:label command)]
+                        (require! (string? label) "Enter a replacement group or element")
+                        (assoc context :document (editor/replace-group document atom-id (atom-properties {:label label}))))
       "adjust-charge" (let [atom-id (reference context :nodes id)
                             delta (:delta command)]
                         (require! (#{-1 1} delta) "Charge delta must be -1 or 1")

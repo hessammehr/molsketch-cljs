@@ -1230,6 +1230,21 @@
     (-> document (space-around-atom id) (drawing/space-terminal-label id))
     document))
 
+(defn edit-atom-label [document id node properties]
+  (let [before (get-in document [:nodes id])
+        updated (m/edit-atom document id node)]
+    (when (and (:abbreviation node)
+               (not= (select-keys before (conj atoms/chemical-keys :abbreviation))
+                     (select-keys node (conj atoms/chemical-keys :abbreviation))))
+      (abbreviations/placement updated id))
+    (reflow-atom-label updated id properties)))
+
+(defn replace-group [document id properties]
+  (when-not (abbreviations/replaceable? document id)
+    (throw (ex-info "Choose an abbreviation with a single attachment" {:atom id})))
+  (let [node (atoms/replace-abbreviation (get-in document [:nodes id]) properties (get-in document [:style :font]))]
+    (edit-atom-label document id node properties)))
+
 (defn extend-bond [document a endpoint properties space?]
   (let [[extended b] (m/add-atom document endpoint)
         connected (construction/draw-bond extended a b properties)
@@ -2249,6 +2264,15 @@
       (assoc (cancel state) :atom-edit {:base base :id id :position position :fields fields :initial fields
                                       :preview preview :result-id result-id :abbreviation? abbreviation?}))))
 
+(defn begin-group-replacement [state id]
+  (let [base (document state)]
+    (if (abbreviations/replaceable? base id)
+      (-> state
+          (assoc :hover [:nodes id])
+          (begin-atom-edit (get-in base [:nodes id :pos]))
+          (update :atom-edit assoc :replacement? true :abbreviation? false))
+      (assoc state :message "Choose an abbreviation with a single attachment"))))
+
 (defn begin-text-at [state point modifiers]
   (let [[kind :as item] (target state point)
         doc (document state)]
@@ -2268,7 +2292,7 @@
       :else armed)))
 
 (def atom-field-properties
-  {:label [:elem :label :charge :isotope :hydrogen-count :radical]
+  {:label [:elem :label :charge :isotope :hydrogen-count :radical :generic-nickname]
    :charge [:charge] :isotope [:isotope] :radical [:radical] :hydrogens [:hydrogen-count]
    :visibility [:label-visibility] :alignment [:label-alignment] :show-hydrogens [:hide-hydrogens?]})
 
@@ -2289,7 +2313,7 @@
       properties)))
 
 (defn change-atom-field [state field value]
-  (let [{:keys [base id position fields abbreviation? edited-fields] :as draft} (:atom-edit state)
+  (let [{:keys [base id position fields abbreviation? replacement? edited-fields] :as draft} (:atom-edit state)
         fields (assoc fields field value)
         edited-fields (cond-> (conj (or edited-fields #{}) field)
                         (= field :label) (disj :charge :hydrogens))
@@ -2299,28 +2323,37 @@
       (let [fields (if (and (= field :label) (not abbreviation?)) (atoms/label-fields fields value) fields)
             properties (when-not abbreviation? (atom-draft-properties (assoc draft :fields fields)))
             properties (merge properties (atoms/typography-properties fields))
-            node (atoms/update-node (get-in base [:nodes id] {}) properties (get-in base [:style :font]))
-            [preview id] (if id [(m/edit-atom base id node) id] (m/add-atom base position (with-drawing-colour state node)))
+            current (get-in base [:nodes id] {})
+            font (get-in base [:style :font])
+            node (when-not replacement? (atoms/update-node current properties font))
+            [preview id] (cond replacement? [(replace-group base id properties) id]
+                               id [(edit-atom-label base id node properties) id]
+                               :else (let [[doc id] (m/add-atom base position (with-drawing-colour state node))]
+                                       (when (:abbreviation node) (abbreviations/placement doc id))
+                                       [(reflow-atom-label doc id properties) id]))
             preview (if abbreviation?
                       (first (condense-selection preview #{[:nodes id]} (:label fields) id))
-                      (reflow-atom-label preview id properties))
+                      preview)
             preview (mechanism-arrows/reflow-edited-ink base preview)
             {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base preview)]
         (-> state (assoc-in [:atom-edit :fields] fields)
             (update :atom-edit assoc :preview (m/retain-warnings document) :result-id id
-                    :preview-hydrogens (str (:hydrogen-count node ""))
+                    :preview-hydrogens (str (get-in document [:nodes id :hydrogen-count] ""))
                     :reaction-spacing-message (reaction-spacing-message reflow))
             (update :atom-edit dissoc :error)))
       (catch :default error (-> state (assoc-in [:atom-edit :error] (.-message error))
                                (update :atom-edit dissoc :preview :preview-hydrogens :reaction-spacing-message))))))
 
 (defn apply-atom-edit [state]
-  (let [{:keys [base preview error result-id id abbreviation?]} (:atom-edit state)]
-    (if error state
-      (-> state (dissoc :atom-edit) (commit (or preview base))
-          (assoc :selection (if-let [id (or result-id id)] #{[:nodes id]} #{}) :hover nil
-                 :tool (if (= :text (:tool state)) :text :select)
-                 :message (cond abbreviation? "Abbreviation updated" id "Atom updated" :else "Atom placed"))))))
+  (let [{:keys [base preview error result-id id abbreviation? replacement? edited-fields]} (:atom-edit state)]
+    (cond
+      error state
+      (and replacement? (not (contains? edited-fields :label))) (dissoc state :atom-edit)
+      :else (-> state (dissoc :atom-edit) (commit (or preview base))
+                (assoc :selection (if-let [id (or result-id id)] #{[:nodes id]} #{}) :hover nil
+                       :tool (if (= :text (:tool state)) :text :select)
+                       :message (cond replacement? "Group replaced" abbreviation? "Abbreviation updated"
+                                      id "Atom updated" :else "Atom placed"))))))
 
 (defn set-bond [state properties]
   (let [doc (document state)]

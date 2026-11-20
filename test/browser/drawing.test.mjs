@@ -5017,6 +5017,139 @@ test("draw, condense and reopen a chiral linker and a terminal abbreviation", as
   }
 });
 
+test("type, replace and expand terminal functional groups from a blank canvas", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  const label = text => canvas.locator("text").filter({ hasText: new RegExp(`^${text}$`) });
+  const atom = page.getByRole("textbox", { name: "Atom or label", exact: true });
+  const menu = page.getByRole("menu", { name: "Atom options", exact: true });
+  const replacement = page.getByRole("textbox", { name: "New group", exact: true });
+  const status = page.getByRole("status");
+  async function end(index, number) {
+    return canvas.locator("[data-bond]").nth(index).locator("line").first().evaluate((line, end) => {
+      const {x, y} = new DOMPoint(line[`x${end}`].baseVal.value, line[`y${end}`].baseVal.value)
+        .matrixTransform(line.getScreenCTM());
+      return [x, y];
+    }, number);
+  }
+  async function enterLabel(position, value) {
+    await page.mouse.move(...position);
+    await canvas.press("t");
+    await atom.fill(value);
+    await atom.press("Enter");
+    await atom.waitFor({state: "detached"});
+  }
+  async function download(format, artifact) {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [saved] = await Promise.all([page.waitForEvent("download"),
+      tools.getByRole("button", {name: `Save ${format.toUpperCase()}`, exact: true}).click()]);
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (artifact && folder) await saved.saveAs(resolve(folder, `${artifact}.${format}`));
+    return readFile(await saved.path());
+  }
+  async function deselect() {
+    await tool("Select");
+    await click(16, 16);
+    await canvas.locator("[data-transform-frame]").waitFor({state: "detached"});
+  }
+  const smiles = async () => (await download("smiles")).toString().trim();
+
+  await tool("Benzene");
+  await click(465, 290);
+  await countBonds(6);
+  const vertices = (await Promise.all(Array.from({length: 6}, (_, i) => end(i, 1)))).sort(([a], [b]) => a - b);
+  await tool("Bond");
+  await page.mouse.click(...vertices[0]);
+  await countBonds(7);
+  await page.mouse.click(...vertices[5]);
+  await countBonds(8);
+  await drag([650, 290], [686, 290]);
+  await countBonds(9);
+
+  await enterLabel(await end(6, 2), "NO₂");
+  await enterLabel(await end(7, 2), "CN");
+  await enterLabel(await end(8, 2), "SO₂Me");
+  const nitro = label("O2N");
+  await nitro.waitFor();
+  const runs = await nitro.locator("tspan").evaluateAll(spans => spans.map(span =>
+    ({text: span.textContent, size: +span.getAttribute("font-size"), x: +span.getAttribute("x"), y: +span.getAttribute("y")})));
+  assert.deepEqual(runs.map(({text}) => text), ["O", "2", "N"]);
+  assert.ok(runs[1].size < runs[0].size && runs[1].y > runs[0].y && runs[2].x > runs[1].x);
+  const nitrile = "CS(C)(=O)=O.N#Cc1ccc([N+](=O)[O-])cc1";
+  await deselect();
+  assert.equal(await smiles(), nitrile);
+
+  await label("CN").click({button: "right"});
+  await menu.getByRole("menuitem", {name: "Rename abbreviation…", exact: true}).click();
+  const nickname = page.getByRole("textbox", {name: "Abbreviation name", exact: true});
+  await nickname.fill("Tail");
+  await nickname.press("Enter");
+  await label("Tail").waitFor();
+  await deselect();
+  assert.equal(await smiles(), nitrile);
+
+  async function beginReplacement(text) {
+    await label(text).click({button: "right"});
+    await menu.getByRole("menuitem", {name: "Replace group…", exact: true}).click();
+    await replacement.waitFor();
+  }
+  await beginReplacement("Tail");
+  await replacement.fill("Unknown");
+  await page.getByRole("alert").getByText("Enter an element or a supported group", {exact: false}).waitFor();
+  await page.mouse.click(...await point([940, 450]));
+  await replacement.waitFor({state: "detached"});
+  await label("Tail").waitFor();
+  await beginReplacement("Tail");
+  await replacement.fill("N₃");
+  await label("N3").waitFor();
+  await replacement.press("Enter");
+  await status.getByText("Group replaced", {exact: true}).waitFor();
+  await countBonds(9);
+  await canvas.press("Control+z");
+  await label("Tail").waitFor();
+  await canvas.press("Control+Shift+z");
+  await label("N3").waitFor();
+  await tool("Bond");
+  await label("N3").click();
+  await status.getByText("Expand the abbreviation to add another attachment bond", {exact: true}).waitFor();
+  await countBonds(9);
+  await deselect();
+  const azide = "CS(C)(=O)=O.[N-]=[N+]=Nc1ccc([N+](=O)[O-])cc1";
+  assert.equal(await smiles(), azide);
+
+  await page.mouse.move(...vertices[2]);
+  await canvas.press("t");
+  await atom.fill("CN");
+  await page.getByRole("alert").getByText("supports a single attachment bond", {exact: false}).waitFor();
+  assert.ok(await page.getByRole("button", {name: "Apply", exact: true}).isDisabled());
+  await atom.press("Escape");
+  await deselect();
+  await screenshot(page, "terminal-functional-groups.png");
+
+  const exports = new Map();
+  for (const format of ["cdxml", "cdx", "svg"]) exports.set(format, await download(format, "terminal-functional-groups"));
+  for (const [format, buffer] of exports) {
+    await file.click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles({ name: `terminal-functional-groups.${format}`,
+      mimeType: "application/octet-stream", buffer });
+    await countBonds(9);
+    assert.equal(await smiles(), azide);
+    await canvas.press("Control+a");
+    await canvas.press("e");
+    await countBonds(16);
+    await deselect();
+    await screenshot(page, `terminal-functional-groups-expanded-${format}.png`);
+    assert.equal(await smiles(), azide);
+    if (format === "cdxml") await download("cdxml", "terminal-functional-groups-expanded");
+    await canvas.press("Control+z");
+    await countBonds(9);
+  }
+});
+
 test("draw a Boc-protected chiral bromopyrrolidine with a labelled nitrogen", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   await page.setViewportSize({ width: 1204, height: 850 });

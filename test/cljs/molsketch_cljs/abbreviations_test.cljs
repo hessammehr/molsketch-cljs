@@ -41,13 +41,70 @@
     (is (= result (editor/document (editor/redo (editor/undo edited)))))))
 
 (deftest invalid-attachment-does-not-silently-export-or-edit
-  (let [original (assoc-in (collapsed "Ph") [:bonds 5 :order] 2)
+  (let [valid (collapsed "Ph")
+        original (assoc-in valid [:bonds 5 :order] 2)
         edited (-> (editor/create original) (assoc :selection #{[:nodes 3]}) editor/expand-abbreviations)]
     (is (= original (editor/document edited)))
     (is (empty? (get-in edited [:history :past])))
     (is (thrown-with-msg? js/Error #"single attachment" (chemistry/write-mol original)))
     (is (thrown-with-msg? js/Error #"single attachment" (cdxml/write original)))
-    (is (thrown-with-msg? js/Error #"Expand these labels" (chemistry/write-mol (collapsed "R1"))))))
+    (is (thrown-with-msg? js/Error #"Expand these labels" (chemistry/write-mol (collapsed "R1"))))
+    (let [[document id] (m/add-atom valid [0 -10])]
+      (is (thrown-with-msg? js/Error #"another attachment bond" (m/connect document 3 id))))
+    (is (thrown-with-msg? js/Error #"change this attachment bond type" (m/edit-bond valid 5 {:order 2})))))
+
+(deftest terminal-formulas-have-real-chemistry-through-editable-formats
+  (async done
+    (let [scaffold (-> m/blank
+                       (assoc :nodes {1 {:pos [54 75]} 2 {:pos [68.4 75]}})
+                       (m/connect 1 2))
+          formulas [["CN" "CC#N"] ["NC" "C[N+]#[C-]"] ["NO₂" "C[N+](=O)[O-]"] ["N₃" "CN=[N+]=[N-]"]
+                    ["NCO" "CN=C=O"] ["NCS" "CN=C=S"] ["OCN" "COC#N"] ["SCN" "CSC#N"]
+                    ["CF₃" "CC(F)(F)F"] ["CCl3" "CC(Cl)(Cl)Cl"] ["CHO" "CC=O"]
+                    ["COMe" "CC(C)=O"] ["COCH3" "CC(C)=O"] ["CONH₂" "CC(N)=O"]
+                    ["Cbz" "CC(=O)OCc1ccccc1"] ["CO₂Et" "CC(=O)OCC"] ["SO₂Me" "CS(C)(=O)=O"]
+                    ["SO2CH3" "CS(C)(=O)=O"] ["SO₂NH₂" "CS(N)(=O)=O"] ["SO3H" "CS(=O)(=O)O"]]]
+      (-> (js/Promise.all
+           (into-array
+            (for [[label smiles] formulas
+                  :let [document (-> scaffold (update-in [:nodes 2] atoms/update-node (atoms/parse-label label)))
+                        editable [(svg/read (svg/write document))
+                                  (cdxml/read (cdxml/write document))
+                                  (chemdraw/read (cdx/read (chemdraw/write-binary document)))]
+                        expanded (abbreviations/expand document 2)]]
+              (do
+                (is (> (count (:nodes expanded)) (count (:nodes document))) label)
+                (doseq [reopened editable]
+                  (is (= (count (:nodes expanded)) (count (:nodes (abbreviations/expand reopened 2)))) label))
+                (when (= label "N₃")
+                  (doseq [bond (filter #(= 2 (:order %)) (vals (:bonds expanded)))]
+                    (let [[a b] (m/ends bond)]
+                      (is (> (apply v/distance (drawing/visible-bond-axis expanded a b)) 5.4)))))
+                (-> (js/Promise.all
+                     (into-array (concat [(chemistry/with-molecule smiles chemistry/smiles-of)]
+                                         (map chemistry/write-smiles (concat [document expanded] editable)))))
+                    (.then (fn [results] (is (apply = results) (str label ": " (str/join ", " results))))))))))
+          (.then (fn [_] (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest replace-a-native-abbreviation-with-the-same-name
+  (let [original (-> (collapsed "Et")
+                     (assoc-in [:nodes 3 :label] "CN")
+                     (assoc-in [:nodes 3 :label-runs] [{:text "CN" :face 1 :font "Arial" :size 14}])
+                     cdxml/write cdxml/read)
+        editing (-> (editor/create original)
+                    (editor/begin-group-replacement 3)
+                    (editor/change-atom-field :label "CN"))
+        applied (editor/apply-atom-edit editing)
+        document (editor/document applied)
+        expanded (abbreviations/expand document 3)
+        reopened (cdxml/read (cdxml/write document))]
+    (is (= "CN" (get-in original [:nodes 3 :label]) (get-in reopened [:nodes 3 :label])))
+    (is (= {:C 2} (frequencies (map :elem (vals (get-in original [:nodes 3 :abbreviation :nodes]))))))
+    (is (= {:C 1 :N 1} (frequencies (map :elem (vals (get-in reopened [:nodes 3 :abbreviation :nodes]))))))
+    (is (= 3 (m/bond-order expanded (first (remove #{2} (m/neighbours expanded 3))))))
+    (is (= {:font "Arial" :size 14} (select-keys (first (get-in reopened [:nodes 3 :label-runs])) [:font :size])))
+    (is (= original (editor/document (editor/undo applied))))))
 
 (deftest editing-boc-leaves-a-visible-shaft-between-labels
   (let [original (-> (collapsed "C")

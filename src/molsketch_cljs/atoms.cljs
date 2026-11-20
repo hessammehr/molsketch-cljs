@@ -196,6 +196,17 @@
     node
     (update-node node {:elem element :label nil :generic-nickname nil})))
 
+(defn replace-abbreviation [node {:keys [label generic-nickname] :as properties} inherited-font]
+  (when (and label (not generic-nickname) (not (abbreviations/standard label)))
+    (throw (ex-info "Enter an element or a supported group such as CN, NO2, OMe, Boc or Cbz" {:label label})))
+  (let [atom (-> node
+                 (dissoc :abbreviation :abbreviation-axis :generic-nickname :valence :mass-difference
+                         :mol-parity :stereo-group :stereo-label :stereo-label-hidden?)
+                 ;; Force a new layout even when the replacement uses the same name.
+                 (assoc :label "")
+                 (update-node (assoc properties :label label) inherited-font))]
+    (assoc atom :replace-source-atom? true :clear-source-stereo? true)))
+
 (defn- ordinary-charge-hydrogens [node order]
   (let [{:keys [elem charge] :or {elem :C charge 0}} node]
     (when (or (zero? charge) (contains? m/charged-valences [elem charge]))

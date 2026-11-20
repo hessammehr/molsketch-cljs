@@ -1004,22 +1004,23 @@
 
 (defn atom-editor [{:keys [app-state] :as session}]
   (let [state @app-state
-        {:keys [error fields id position base abbreviation?]} (:atom-edit state)
+        {:keys [error fields id position base abbreviation? replacement? edited-fields]} (:atom-edit state)
         layout (when id (drawing/label-layout base id))
         [x y] (or (get-in base [:nodes id :pos]) position)
         style (or (:style layout) (drawing/style base {}))
         anchor (if (seq (:runs layout)) (first (:box layout)) [x (- y (/ (:font-size style) 2))])
         {:keys [entry controls]} (inline-text-layout state anchor style (:label fields) :left 65)]
-    [:form.inline-text-editor {:role "dialog" :aria-label (cond abbreviation? "Edit abbreviation" id "Edit atom" :else "Place atom")
+    [:form.inline-text-editor {:role "dialog" :aria-label (cond replacement? "Replace group" abbreviation? "Edit abbreviation"
+                                                               id "Edit atom" :else "Place atom")
                         :on-submit #(do (.preventDefault %) (finish-atom-edit! session true))
                         :on-key-down #(do (.stopPropagation %)
                                           (when (= "Escape" (.-key %)) (.preventDefault %) (finish-atom-edit! session false)))}
-     [:input.inline-entry {:type "text" :aria-label (if abbreviation? "Abbreviation name" "Atom or label") :style entry
+     [:input.inline-entry {:type "text" :aria-label (cond replacement? "New group" abbreviation? "Abbreviation name" :else "Atom or label") :style entry
                            :value (:label fields) :auto-focus true :on-focus #(.select (.-target %))
                            :placeholder (if abbreviation? "Abbreviation" "Atom label")
                            :on-change #(swap! app-state editor/change-atom-field :label (.-value (.-target %)))}]
      [:div.atom-editor.inline-controls {:style controls}
-      (when-not abbreviation?
+      (when-not (or abbreviation? replacement?)
         [:details.atom-typography
          [:summary "Atom properties"]
          [:div.atom-properties
@@ -1032,15 +1033,17 @@
          [:button.atom-hydrogens {:type "button" :role "switch" :aria-checked (:show-hydrogens fields)
                                   :on-click #(swap! app-state editor/change-atom-field :show-hydrogens (not (:show-hydrogens fields)))}
           "Show attached hydrogens"]])
-      [:details.atom-typography
-       [:summary "Label typography"]
-       [:div.atom-properties
-        [atom-choices session :label-font "Label font" [["" "Keep current"] ["Helvetica" "Helvetica"] ["Arial" "Arial"]]]
-        [atom-field session :label-size "Label size (pt)" {:input-mode "decimal" :placeholder "Keep current"}]
-        [atom-choices session :typeface "Typeface" [["" "Keep current"] ["0" "Regular"] ["1" "Bold"] ["2" "Italic"] ["3" "Bold italic"]]]]]
+      (when-not replacement?
+        [:details.atom-typography
+         [:summary "Label typography"]
+         [:div.atom-properties
+          [atom-choices session :label-font "Label font" [["" "Keep current"] ["Helvetica" "Helvetica"] ["Arial" "Arial"]]]
+          [atom-field session :label-size "Label size (pt)" {:input-mode "decimal" :placeholder "Keep current"}]
+          [atom-choices session :typeface "Typeface" [["" "Keep current"] ["0" "Regular"] ["1" "Bold"] ["2" "Italic"] ["3" "Bold italic"]]]]])
       (when error [:p.atom-error {:role "alert"} error])
       [:div.atom-actions [:button {:type "button" :on-click #(finish-atom-edit! session false)} "Cancel"]
-       [:button {:type "submit" :disabled (boolean error)} (if id "Apply" "Place")]]]]))
+       [:button {:type "submit" :disabled (or (boolean error) (and replacement? (not (contains? edited-fields :label))))}
+        (if id "Apply" "Place")]]]]))
 
 (defn stereo-editor [{:keys [app-state] :as session} {:keys [ids kind number visibility pending error]}]
   [:div.dialog-shade
