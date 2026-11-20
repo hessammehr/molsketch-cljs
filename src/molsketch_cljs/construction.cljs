@@ -168,12 +168,22 @@
       (clear-planar-carbon-stereo document changed endpoints) changed)))
 
 (defn join-identity [node]
-  (assoc (select-keys node [:isotope :hydrogen-count :valence :mass-difference :atom-map])
+  (assoc (select-keys node [:isotope :valence :mass-difference :atom-map])
          :elem (:elem node :C) :charge (:charge node 0) :radical (:radical node 0)))
 
 (defn incident-bonds [document id]
   (into {} (map (fn [bond] [(first (disj (:nodes bond) id)) bond]))
         (m/incident-bonds document id)))
+
+(defn- inferred-hydrogens [document id]
+  (m/hydrogens (update-in document [:nodes id] dissoc :hydrogen-count) id))
+
+(defn- compatible-join-hydrogens? [document from to]
+  (let [counts (map #(get-in document [:nodes % :hydrogen-count]) [from to])]
+    (or (apply = counts)
+        (every? true? (map (fn [id count]
+                             (or (nil? count) (= count (inferred-hydrogens document id))))
+                           [from to] counts)))))
 
 (defn join-atoms
   "Share one atom between two pieces of artwork. The target keeps its ID and position."
@@ -187,10 +197,12 @@
     (let [outgoing (incident-bonds document from)
           incoming (incident-bonds document to)
           identity (join-identity source)
-          placeholder? (and (= (join-identity {}) identity) (<= (count outgoing) 1)
+          placeholder? (and (= (join-identity {}) identity) (nil? (:hydrogen-count source))
+                            (<= (count outgoing) 1)
                             (every? m/plain-single-bond? (vals outgoing)))
           touched #{[:nodes from] [:nodes to]}]
-      (when-not (or placeholder? (= identity (join-identity target)))
+      (when-not (or placeholder? (and (= identity (join-identity target))
+                                     (compatible-join-hydrogens? document from to)))
         (throw (ex-info "The atoms have different chemical properties" {})))
       (when (or (some :mol-parity [source target])
                 (some #(#{from to} (m/wedged-atom %)) (concat (vals outgoing) (vals incoming))))
@@ -208,14 +220,19 @@
             moving (or moving (if (component to) #{[:nodes from]} (m/molecular-items document component)))
             offset (v/displacement (:pos source) (:pos target))
             joined (-> (m/transform-selection document moving #(v/translate % offset)) (m/join-atoms from to))
-            order (+ (m/bond-order joined to) (:hydrogen-count target 0) (m/radical-valence target))
-            valences (or (m/allowed-valences target) (when (= :H (:elem target)) [1]))]
-        (when (and (seq valences) (> order (apply max valences)))
+            valences (or (m/allowed-valences target) (when (= :H (:elem target)) [1]))
+            joined-order (m/bond-order joined to)
+            added (- joined-order (m/bond-order document to))
+            hydrogens (or (:hydrogen-count target) 0)
+            limit (when (seq valences) (apply max valences))
+            replaced (when (and (pos? hydrogens) (pos? added) (not placeholder?))
+                       (let [room (max 0 (- (inferred-hydrogens document to) hydrogens))]
+                         (min hydrogens (- added room))))
+            joined (consume-hydrogens joined to (or replaced 0))
+            order (+ joined-order (get-in joined [:nodes to :hydrogen-count] 0) (m/radical-valence target))]
+        (when (and limit (> order limit))
           (throw (ex-info "The join would exceed the target atom’s valence" {:atom to})))
         joined))))
-
-(defn- inferred-hydrogens [document id]
-  (m/hydrogens (update-in document [:nodes id] dissoc :hydrogen-count) id))
 
 (defn available-hydrogens [document id]
   (let [fixed (get-in document [:nodes id :hydrogen-count])]

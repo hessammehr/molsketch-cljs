@@ -4017,6 +4017,123 @@ test("assemble three chairs without overlapping neighbouring rings", async t => 
   }
 });
 
+test("assemble Kanamycin A from chair templates and share two glycosidic oxygens", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  const library = page.getByRole("dialog", { name: "Drawing templates" });
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const status = page.getByRole("status");
+  async function snapshot() {
+    await tools.getByText("Tools", { exact: true }).click();
+    await tool("Commands…");
+    const result = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+    await commands.getByRole("button", { name: "Close drawing commands" }).click();
+    await commands.waitFor({ state: "detached" });
+    return result;
+  }
+  for (const [query, name, x, y, bonds] of [
+    ["2-deoxystreptamine", "2-Deoxystreptamine", 460, 340, 11],
+    ["3-amino", "3-Amino-3-deoxy-α-D-glucopyranose", 225, 150, 23],
+    ["6-amino", "6-Amino-6-deoxy-α-D-glucopyranose", 725, 150, 35],
+  ]) {
+    await canvas.press("Shift+t");
+    await library.getByRole("searchbox").fill(query);
+    await library.getByRole("button", { name, exact: true }).click();
+    await library.waitFor({ state: "detached" });
+    await click(x, y);
+    await countBonds(bonds);
+  }
+  const placed = await snapshot();
+  const ports = new Map();
+  for (const id of [7, 9, 29, 53]) {
+    const { pos, elem } = placed.nodes.find(node => node.id === id);
+    assert.equal(elem, "O");
+    ports.set(id, await canvas.locator("[data-canvas-layer]").evaluate((layer, pos) => {
+      const p = new DOMPoint(...pos).matrixTransform(layer.getScreenCTM());
+      return [p.x, p.y];
+    }, pos));
+  }
+  // Cover both a written OH pair and a written OH facing an inferred hydroxyl.
+  for (const id of [7, 29, 53]) {
+    await page.mouse.move(...ports.get(id));
+    await canvas.press("t");
+    const field = page.getByRole("textbox", { name: "Atom or label" });
+    await field.fill("OH");
+    await field.press("Enter");
+    await field.waitFor({ state: "detached" });
+  }
+  await tool("Select");
+  async function dragToJoin(from, to) {
+    await page.mouse.dblclick(...ports.get(from));
+    await page.mouse.move(...ports.get(from));
+    await page.mouse.down();
+    await page.mouse.move(...ports.get(to), { steps: 8 });
+    await status.getByText("Release to join atoms", { exact: false }).waitFor();
+  }
+  const before = await snapshot();
+  await dragToJoin(29, 7);
+  await screenshot(page, "kanamycin-first-glycosidic-join.png");
+  await canvas.press("Escape");
+  await page.mouse.up();
+  assert.deepEqual((await snapshot()).nodes, before.nodes);
+
+  await dragToJoin(29, 7);
+  await page.mouse.up();
+  await status.getByText("Atoms joined", { exact: true }).waitFor();
+  const firstJoin = await snapshot();
+  assert.equal(firstJoin.nodes.length, 34);
+  assert.equal(firstJoin.nodes.find(node => node.id === 7)["hydrogen-count"], 0);
+  await dragToJoin(53, 9);
+  await page.mouse.up();
+  await status.getByText("Atoms joined", { exact: true }).waitFor();
+  const assembled = await snapshot();
+  assert.equal(assembled.nodes.length, 33);
+  assert.equal(assembled.bonds.length, 35);
+  assert.equal(assembled.bonds.filter(bond => /wedge|hash/.test(bond.display)).length, 15);
+  assert.equal(assembled.bonds.filter(bond => bond.display === "bold").length, 3);
+  for (const id of [7, 9]) {
+    assert.deepEqual(assembled.nodes.find(node => node.id === id).pos, before.nodes.find(node => node.id === id).pos);
+    assert.equal(assembled.bonds.filter(bond => bond.ends.includes(id)).length, 2);
+  }
+  await canvas.press("Control+z");
+  const undone = await snapshot();
+  assert.deepEqual(undone.nodes, firstJoin.nodes);
+  assert.deepEqual(undone.bonds, firstJoin.bonds);
+  await canvas.press("Control+Shift+z");
+  assert.deepEqual((await snapshot()).nodes, assembled.nodes);
+  await click(980, 570);
+  await canvas.locator("[data-transform-frame]").waitFor({ state: "detached" });
+  await screenshot(page, "kanamycin-assembled.png");
+
+  const name = "browser-kanamycin";
+  const fileMenu = tools.getByText("File", { exact: true });
+  async function save(format) {
+    await fileMenu.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tool(`Save ${format.toUpperCase()}`),
+    ]);
+    const filename = `${name}.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, filename));
+    return { name: filename, buffer: await readFile(await download.path()), mimeType: "application/octet-stream" };
+  }
+  // ChEBI:17630, independently assigned stereochemistry for the neutral compound.
+  const identity = "NC[C@H]1O[C@H](O[C@H]2[C@H](O)[C@@H](O[C@H]3O[C@H](CO)[C@@H](O)[C@H](N)[C@H]3O)[C@H](N)C[C@@H]2N)[C@H](O)[C@@H](O)[C@@H]1O";
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  const files = [];
+  for (const format of ["cdx", "cdxml", "svg", "sdf"]) files.push(await save(format));
+  for (const file of files) {
+    await fileMenu.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await fileMenu.click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await countBonds(35);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("build, adjust, export and reopen a bridged alcohol with the pointer", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   assert.ok((await tools.boundingBox()).height <= 46);

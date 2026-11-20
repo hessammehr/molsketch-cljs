@@ -2,6 +2,7 @@
   (:require [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.bridges :as bridges]
+            [molsketch-cljs.chair-templates :as chair-templates]
             [molsketch-cljs.constants :as const]
             [molsketch-cljs.construction :as construction]
             [molsketch-cljs.crossings :as crossings]
@@ -99,6 +100,7 @@
    :elements {0 top 3 :N} :anchor 4 :bonds (ring-edges (range 6))})
 
 (def catalog
+  (into
   [{:id :cyclohexane-chair :name "Cyclohexane chair" :points chair-points :bonds chair-bonds}
    {:id :oxane-chair :name "Oxane chair" :points chair-points :bonds chair-bonds :elements {2 :O}}
    norbornane
@@ -113,19 +115,25 @@
    (fused-aromatic :isoquinoline "Isoquinoline" 6 {8 :N})
    (fused-aromatic :naphthalene "Naphthalene" 6 {})
    (saturated-heterocycle :morpholine "Morpholine" :O)
-   (saturated-heterocycle :piperazine "Piperazine" :N)])
+   (saturated-heterocycle :piperazine "Piperazine" :N)
+   chair-templates/deoxystreptamine]
+  chair-templates/amino-pyranoses))
 
-(defn build [{:keys [points bonds elements mol-chiral]} style]
+(defn build [{:keys [points bonds elements label-alignments mol-chiral point-units]} style]
   (let [[fragment ids] (reduce (fn [[document ids] [index point]]
-                                (let [elem (get elements index :C)
-                                      [document id] (m/add-atom document point {:elem elem})]
+                                (let [label-alignment (get label-alignments index)
+                                      node (cond-> {:elem (get elements index :C)}
+                                             label-alignment (assoc :label-alignment label-alignment))
+                                      [document id] (m/add-atom document point node)]
                                   [document (conj ids id)]))
                               [(cond-> (assoc m/blank :style style) mol-chiral (assoc :mol-chiral mol-chiral)) []]
                               (map-indexed vector points))
         fragment (reduce (fn [doc [a b display order]]
                            (m/connect doc (ids a) (ids b) {:display (or display :solid) :order (or order 1)}))
                          fragment bonds)]
-    (m/normalize-bonds fragment (:bond-length style))))
+    (if (= :bond-length point-units)
+      (m/transform-selection fragment #{} #(v/scale % (:bond-length style)) false)
+      (m/normalize-bonds fragment (:bond-length style)))))
 
 (defn catalog-entry [definition style]
   (assoc (select-keys definition [:name :anchor]) :fragment (build definition style)))

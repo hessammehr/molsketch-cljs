@@ -616,6 +616,44 @@
           (.then (fn [identities] (is (= [expected expected expected] (vec identities))) (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest assembling-amino-sugar-chairs-keeps-all-stereocentres
+  (async done
+    (let [label (fn [id] {:op "set-atom" :id id :properties {:label "OH"}})
+          place (fn [name at size sites]
+                  {:op "template" :name name :at at :atoms (mapv sites (range 1 (inc size)))})
+          request (plan m/blank #{} (into
+                    [(place "2-deoxystreptamine" [146 114] 11 {7 "left-O" 9 "right-O"})
+                     (place "3-amino-3-deoxy-alpha-d-glucopyranose" [53 56] 12 {7 "left-donor"})
+                     (place "6-amino-6-deoxy-alpha-d-glucopyranose" [252 56] 12 {7 "right-donor"})]
+                    (concat (map label ["left-O" "left-donor" "right-donor"])
+                            [{:op "join" :from "left-donor" :to "left-O"}
+                             {:op "join" :from "right-donor" :to "right-O"}])))
+          authored (cdxml/read (fs/readFileSync "test/fixtures/transfer/kanamycin-chair-assembly.cdxml" "utf8"))
+          native-base "test/fixtures/native/kanamycin-chair-assembly-resaved"
+          binary (-> (fs/readFileSync (str native-base ".cdx")) cdx/read chemdraw/read)
+          xml (cdxml/read (fs/readFileSync (str native-base ".cdxml") "utf8"))
+          coordinates #(update-vals (:nodes %) :pos)
+          bond-data #(update-vals (:bonds %) (fn [bond] [(m/ends bond) (:order bond 1) (:display bond :solid)]))
+          ;; ChEBI:17630 has the complete absolute configuration.
+          expected "NC[C@H]1O[C@H](O[C@H]2[C@H](O)[C@@H](O[C@H]3O[C@H](CO)[C@@H](O)[C@H](N)[C@H]3O)[C@H](N)C[C@@H]2N)[C@H](O)[C@@H](O)[C@@H]1O"]
+      (doseq [[saved tolerance] [[binary 0] [xml 0.008]]]
+        (is (= (bond-data authored) (bond-data saved)))
+        (is (every? (fn [[id position]] (<= (v/distance position (get-in saved [:nodes id :pos])) tolerance))
+                    (coordinates authored))))
+      (-> (agent/apply-plan m/blank #{} request)
+          (.then (fn [{:keys [document ids]}]
+                   (let [drawn (coordinates document)
+                         existing (coordinates authored)
+                         delta (v/displacement (drawn 1) (existing 1))]
+                     (is (= 33 (count drawn)))
+                     (is (= 35 (count (:bonds document))))
+                     (is (= 15 (count (keep m/wedged-atom (vals (:bonds document))))))
+                     (is (every? (fn [[id pos]] (< (v/distance (v/translate pos delta) (existing id)) 0.0001)) drawn))
+                     (is (every? #(zero? (m/hydrogens document (second (ids %)))) ["left-O" "right-O"])))
+                   (js/Promise.all (into-array (map chemistry/write-smiles [document authored binary xml])))))
+          (.then (fn [identities] (is (= (repeat 4 expected) (seq identities))) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
 (deftest stereochemical-template-identities
   (async done
     (let [style (assoc m/default-style :bond-length 22)

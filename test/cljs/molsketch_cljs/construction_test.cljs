@@ -391,6 +391,22 @@
       (is (= :O (get-in result [:nodes 2 :elem])))
       (is (= #{2 3} (:nodes (first (vals (:bonds result)))))))))
 
+(deftest joining-hydroxyls-shares-oxygen-and-replaces-written-hydrogen
+  (let [base (-> (assoc m/blank :nodes {1 {:pos [55 44] :elem :O :hydrogen-count 1}
+                                       2 {:pos [100 58] :elem :O :hydrogen-count 1}
+                                       3 {:pos [43 50]} 4 {:pos [88 58]}})
+                 (m/connect 1 3)
+                 (m/connect 2 4))]
+    (doseq [document [base (update-in base [:nodes 1] dissoc :hydrogen-count)]]
+      (let [joined (construction/join-atoms document 1 2)]
+        (is (= #{2 3 4} (set (keys (:nodes joined)))))
+        (is (= #{3 4} (set (m/neighbours joined 2))))
+        (is (= [100 58] (get-in joined [:nodes 2 :pos])))
+        (is (= 0 (get-in joined [:nodes 2 :hydrogen-count])))))
+    (let [document (assoc-in base [:nodes 1 :hydrogen-count] 0)]
+      (is (thrown-with-msg? js/Error #"different chemical properties"
+                            (construction/join-atoms document 1 2))))))
+
 (deftest a-native-join-writes-one-connection-table
   (async done
     (let [moving (construction/ring m/blank {:at [96 84] :size 5 :angle 180})

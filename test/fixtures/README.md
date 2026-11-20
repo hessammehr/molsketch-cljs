@@ -104,6 +104,8 @@ The attached-template sheet checks a chair joined through a labelled oxygen and 
 
 The three-chair attachment sheet comes from the standalone walkthrough. It captures the automatic template angle beside two fixed rings and a second attachment aimed by dragging. The tests replay the first join headlessly and compare both ChemDraw 18 re-saves against the authored coordinates, bond displays, and chemical identity.
 
+The Kanamycin A drawing comes from three chair templates placed on a blank canvas and joined at two shared oxygens. The tests compare the command-plan geometry, check 15 assigned centres against ChEBI, and re-open both ChemDraw re-saves. The expected SVG retains the bold chair edges, all drawn stereo marks and the clearance of the left-facing hydroxyl beside the glycosidic oxygen. [ChEBI:17630](https://www.ebi.ac.uk/chebi/CHEBI:17630)
+
 The bridge sheet fits shallow carbon, oxygen and nitrogen bridges to fixed six- and seven-membered rings. It checks one- and two-atom paths, printed label clearance and the chemical identity of all four molecules.
 
 The template sheet captures cyclohexane and oxane chairs, a symmetric norbornane bridge inside a regular hexagon, and decalin with an upright shared edge. It checks reusable placement and all four molecular identities. The generated-bicyclics sheet checks the regular outer rings and symmetric bridges for norbornane, 7-oxanorbornane, bicyclo[2.2.2]octane and nortropane from SMILES.
