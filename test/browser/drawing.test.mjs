@@ -2267,6 +2267,18 @@ test("choose a pictured arrow style and bend through straight with a live snap o
   assert.equal(await drawer.locator("button svg").count(), 8);
   assert.equal(await tools.getByRole("button", { name: "Curved arrow", exact: true }).count(), 1);
   await screenshot(page, "arrow-style-drawer.png");
+  const focusedStyle = () => drawer.locator("button:focus .brush-type").innerText();
+  assert.equal(await focusedStyle(), "Straight arrow");
+  await page.keyboard.press("End");
+  assert.equal(await focusedStyle(), "Fishhook arrow");
+  await page.keyboard.press("ArrowUp");
+  assert.equal(await focusedStyle(), "Bézier arrow");
+  await page.keyboard.press("ArrowUp");
+  assert.equal(await focusedStyle(), "Curved arrow");
+  await page.keyboard.press("Enter");
+  await drawer.waitFor({ state: "hidden" });
+  await arrow.press("ArrowDown");
+  assert.equal(await focusedStyle(), "Curved arrow");
   await page.keyboard.press("Escape");
   await drawer.waitFor({ state: "hidden" });
   assert.equal(await tools.getByRole("button", { name: "Curved arrow", exact: true }).count(), 0);
@@ -2290,6 +2302,8 @@ test("choose a pictured arrow style and bend through straight with a live snap o
   const centre = (tail[0] + head[0]) / 2;
   const flat = page.getByText("Straight · ⌘/Ctrl frees the bend", { exact: true });
   assert.ok(bend[1] > axis + 20);
+  assert.equal(await handle("bend").locator("title").textContent(),
+    "Drag to change the bend · Hold ⌘/Ctrl to bypass snap");
 
   await page.mouse.move(...bend);
   await page.mouse.down();
@@ -2304,6 +2318,11 @@ test("choose a pictured arrow style and bend through straight with a live snap o
   await page.keyboard.up("Control");
   await flat.waitFor();
   assert.equal(await path.getAttribute("d"), straight);
+  await page.keyboard.down("Meta");
+  await flat.waitFor({ state: "detached" });
+  near((await position("bend"))[1], axis + 2, 0.1);
+  await page.keyboard.up("Meta");
+  await flat.waitFor();
   await page.mouse.move(centre, axis - 14);
   await flat.waitFor({ state: "detached" });
   near((await position("bend"))[1], axis - 14, 0.1);

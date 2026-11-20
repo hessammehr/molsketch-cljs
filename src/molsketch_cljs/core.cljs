@@ -718,7 +718,7 @@
       [:title (case key
                 :from "Drag to move the tail"
                 :to "Drag to move the head"
-                "Drag to change the bend")]])
+                "Drag to change the bend · Hold ⌘/Ctrl to bypass snap")]])
    (when (= :box (get-in state [:gesture :mode]))
      (let [[x1 y1] (get-in state [:gesture :start]) [x2 y2] (get-in state [:gesture :last])]
        [:rect {:x (min x1 x2) :y (min y1 y2) :width (abs (- x2 x1)) :height (abs (- y2 y1))
@@ -745,6 +745,13 @@
 (defn adaptive-label [label compact]
   (if compact [:<> [:span.tool-label label] [:span.tool-compact {:aria-hidden true} compact]] label))
 
+(defn open-tool-variants! [event menu]
+  (when (= "ArrowDown" (.-key event))
+    (.preventDefault event)
+    (.stopPropagation event)
+    (set! (.-open menu) true)
+    (some-> (or (.querySelector menu "button[aria-pressed='true']") (.querySelector menu "button")) .focus)))
+
 (defn toolbar-button [{:keys [app-state svg-element]} label shortcut active? arm
                       & [{:keys [options? description icon compact]}]]
   (let [name (or description label)]
@@ -752,13 +759,7 @@
               :title (if shortcut (str name " (" shortcut ")") name)
               :aria-label name :aria-pressed (boolean active?)
               :on-key-down (when options?
-                             (fn [event]
-                               (when (= "ArrowDown" (.-key event))
-                                 (.preventDefault event)
-                                 (.stopPropagation event)
-                                 (let [menu (.-nextElementSibling (.-currentTarget event))]
-                                   (set! (.-open menu) true)
-                                   (some-> (.querySelector menu "button") .focus)))))
+                             #(open-tool-variants! % (.-nextElementSibling (.-currentTarget %))))
               :on-click #(do (swap! app-state arm) (some-> @svg-element .focus))}
      (adaptive-label label (or compact (when icon [tool-icons/icon icon])))
      (when shortcut [:kbd {:aria-hidden true} shortcut])]))
@@ -1348,12 +1349,26 @@
                              :let [[x y] point]]
                          ^{:key key} [:circle {:cx x :cy y :r 1.8 :fill "currentColor"}]))]])))
 
+(defn arrow-picker-keys! [event]
+  (let [step ({"ArrowUp" -1 "ArrowDown" 1 "Home" :first "End" :last} (.-key event))]
+    (when step
+      (.preventDefault event)
+      (.stopPropagation event)
+      (let [choices (.querySelectorAll (.-currentTarget event) "button")
+            total (.-length choices)
+            current (.indexOf (js/Array.from choices) (.-target event))
+            next (case step
+                   :first 0
+                   :last (dec total)
+                   (mod (+ current step) total))]
+        (.focus (.item choices next))))))
+
 (defn arrow-tool [{:keys [app-state] :as session} state]
   [:div.toolbox-split {:role "group" :aria-label "Arrow tool"}
    [toolbar-button session "Arrow" "A" (#{:arrow :plus} (:tool state)) #(select-tool % :arrow)
     {:options? true :icon (if (:curve-shape state) :curve :arrow)}]
    [toolbox-menu nil "tool-variants"
-    [:div.toolbox-popover.arrow-picker
+    [:div.toolbox-popover.arrow-picker {:on-key-down arrow-picker-keys!}
      (for [[heading presets] arrow-presets]
        ^{:key heading}
        [:section
@@ -1364,7 +1379,8 @@
            #(swap! app-state editor/arm-arrow type shape)
            {:shortcut shortcut :pressed (and (= type (:arrow-style state :normal))
                                              (= shape (:curve-shape state)))}])])]
-    {:aria-label "Arrow styles" :title "Arrow styles"}]])
+    {:aria-label "Arrow styles" :title "Arrow styles (↓)"
+     :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}]])
 
 (defn tool-options [{:keys [app-state] :as session} state]
   (case (:tool state)
@@ -1595,7 +1611,7 @@
 (defn tool-hint [state]
   (case (:tool state)
     :select (if (and (seq (:selection state)) (editor/selected-arrow state))
-              "Drag a handle · Enter edits the arrow"
+              "Drag a handle · ⌘/Ctrl bypasses bend snap · Enter edits the arrow"
               "Double-click an atom or bond to select its molecule · Enter to edit")
     :lasso "Drag around artwork to select"
     :erase (if (seq (get-in state [:gesture :erased]))
@@ -1627,8 +1643,8 @@
     :arrow (let [{:keys [reaction-source reaction-link]} (:gesture state)]
              (cond
                (seq (get-in state [:gesture :curve-contacts])) "Release to place the arrow · ⌘/Ctrl frees the ends"
-               (editor/arc-under-arrow-tool state (:hover state)) "Drag the shaft to change the bend"
-               (and (seq (:selection state)) (editor/selected-arrow state)) "Drag a teal handle to reshape the arrow"
+               (editor/arc-under-arrow-tool state (:hover state)) "Drag the shaft to bend · ⌘/Ctrl bypasses snap"
+               (and (seq (:selection state)) (editor/selected-arrow state)) "Drag a teal handle · ⌘/Ctrl bypasses bend snap"
                (:error reaction-link) (str (:error reaction-link) " · Alt draws freely")
                (seq (get-in reaction-link [:roles :pluses])) "Release to link the molecules and plus signs · Alt draws freely"
                reaction-link "Release to link this reaction step · Alt draws freely"
