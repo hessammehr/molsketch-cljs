@@ -8,7 +8,9 @@
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.svg :as svg]
+            [molsketch-cljs.formats.xml :as xml]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.symbols :as symbols]
             [molsketch-cljs.util :as v]
             [reagent.dom.server :as server]
             ["fs" :as fs]
@@ -48,6 +50,42 @@
       (is (every? #(< % 0.015) (map v/distance (offsets input) (offsets document))))
       (is (= 2 (count (filter #(= :round (:bracket-type %)) (vals (:objects document))))))
       (is (= 1 (count (filter #(= 2 (:radical %)) (vals (:nodes document)))))))))
+
+(defn fixture-lone-pairs [document]
+  (for [id (sort (keys (:nodes document)))
+        mark (drawing/atom-symbols document id)
+        :when (= :lone-pair (:symbol mark))]
+    mark))
+
+(defn native-svg-dots [source]
+  (for [path (array-seq (js/Array.from (.getElementsByTagName (xml/parse source) "path")))
+        :let [arc (re-find #"^M ([-.0-9]+),([-.0-9]+) A ([.0-9]+),[.0-9]+ 0 1 0" (.getAttribute path "d"))]
+        :when arc
+        :let [[x y radius] (map js/Number (rest arc))
+              [scale _ _ _ tx ty] (map js/Number (re-seq #"[-.0-9]+" (.getAttribute path "transform")))]]
+    {:pos [(+ tx (* scale (+ x radius))) (+ ty (* scale y))]
+     :radius (* scale radius)}))
+
+(deftest native-lone-pair-artwork-matches-both-formats
+  (let [input (cdxml/read (fs/readFileSync "test/fixtures/transfer/lone-pair-directions.cdxml" "utf8"))
+        native "test/fixtures/native/lone-pair-directions"
+        binary (-> (fs/readFileSync (str native ".cdx")) cdx/read chemdraw/read)
+        cdxml (cdxml/read (fs/readFileSync (str native ".cdxml") "utf8"))
+        pairs (fixture-lone-pairs input)
+        dots (mapcat symbols/dot-centres pairs)
+        actual (native-svg-dots (fs/readFileSync (str native ".svg") "utf8"))
+        shift (v/displacement (first dots) (:pos (first actual)))]
+    (is (= 3 (count pairs)))
+    (is (= 6 (count dots) (count actual)))
+    (doseq [document [binary cdxml]
+            :let [imported (fixture-lone-pairs document)]]
+      (is (= 3 (count imported)))
+      (doseq [[authored saved] (map vector pairs imported)]
+        (is (< (v/distance (:offset authored) (:offset saved)) 0.015))
+        (is (< (v/distance (:separation authored) (:separation saved)) 0.015))))
+    (doseq [[point native-dot] (map vector dots actual)]
+      (is (< (v/distance (v/translate point shift) (:pos native-dot)) 0.002))
+      (is (< (abs (- (/ 3 4.5) (:radius native-dot))) 0.0001)))))
 
 (deftest edited-crossing-keeps-its-independent-items-in-native-saves
   (let [input (cdxml/read (fs/readFileSync "test/fixtures/transfer/edited-crossing.cdxml" "utf8"))

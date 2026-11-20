@@ -28,17 +28,23 @@
    :overall-charge? true :text-anchor "middle"
    :text (str (when (> (abs charge) 1) (abs charge)) (if (pos? charge) "+" "-"))})
 
-(defn- lone-pair-offset [document id point]
+(defn- lone-pair-placement [document id point moving]
   (let [node (get-in document [:nodes id])
         pos (:pos node)
         box (or (:box (drawing/label-layout document id)) [pos pos])
+        {:keys [font-size line-width]} (drawing/style document node)
         direction (v/displacement pos point)
-        axis (if (> (v/len direction) 1.25) (v/normalize direction 1) [0 -1])
-        reach (+ 1 (reduce max (map #(v/distance pos %) box)) (v/distance (first box) (second box)))
-        end (v/translate pos (v/scale axis reach))
-        exit (or (second (v/segment-box-interval pos end (vec (mapcat identity box)))) 0)
-        gap (* 2.2 (:line-width (drawing/style document node)))]
-    (v/scale axis (+ (* reach exit) gap))))
+        [x y :as axis] (if (> (v/len direction) 1.25) (v/normalize direction 1) [0 -1])
+        spacing (if (or (:separation moving) (:span moving)) (v/len (symbols/lone-pair-separation moving))
+                    (* 0.3 font-size))
+        separation (v/scale [(- y) x] spacing)
+        padding (+ (symbols/lone-pair-radius separation) (* 1.4 line-width))
+        padded (v/segment-box box padding)
+        reach (+ 1 spacing padding (reduce max (map #(v/distance pos %) (v/box-corners padded))))
+        ray (v/scale axis reach)
+        exit (fn [start] (or (second (v/segment-box-interval start (v/translate start ray) padded)) 0))
+        distance (reduce max padding (map #(* reach (exit %)) (symbols/dot-centres {:pos pos :separation separation})))]
+    {:offset (v/scale axis distance) :separation separation}))
 
 (defn pair-at [node point radius]
   (->> (for [{:keys [symbol offset] :as mark} (:chemical-symbols node)
@@ -52,15 +58,16 @@
   "Set the pair toward a point, toggle it when enabled is nil, or move an existing mark."
   [document id point enabled & [moving]]
   (let [node (get-in document [:nodes id])
-        offset (lone-pair-offset document id point)
+        {:keys [offset] :as placement} (lone-pair-placement document id point moving)
+        mark (assoc placement :symbol :lone-pair)
         found (or (pair-at node point 2.8) (pair-at node (v/translate (:pos node) offset) 2.8))
         marks (vec (:chemical-symbols node))
         updated (cond
                   moving (if (and found (not= moving found)) marks
-                           (mapv #(if (= moving %) (assoc % :offset offset) %) marks))
+                           (mapv #(if (= moving %) (merge % placement) %) marks))
                   (nil? enabled) (if found (filterv #(not= found %) marks)
-                                     (conj marks {:symbol :lone-pair :offset offset}))
-                  (and enabled (nil? found)) (conj marks {:symbol :lone-pair :offset offset})
+                                     (conj marks mark))
+                  (and enabled (nil? found)) (conj marks mark)
                   (and (not enabled) found) (filterv #(not= found %) marks)
                   :else marks)]
     (m/edit-atom document id (assoc node :chemical-symbols updated))))

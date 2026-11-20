@@ -6,6 +6,7 @@
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.svg :as svg]
+            [molsketch-cljs.symbols :as symbols]
             ["fs" :as fs]))
 
 (def ethanol
@@ -19,6 +20,19 @@
           :bond-spacing 0.18 :margin 1.6015625 :hash-spacing 1.92755126953125
           :font "Helvetica" :font-size 10 :color "#000000"}
          (:style m/blank))))
+
+(deftest lone-pair-directions-follow-the-atom-transform
+  (let [pair {:symbol :lone-pair :offset [0 -6] :separation [3 0]}
+        doc (assoc-in ethanol [:nodes 3 :chemical-symbols] [pair])
+        direction (fn [f]
+                    (-> (get-in doc [:nodes 3]) (m/transform-node f) :chemical-symbols first :separation))]
+    (is (< (v/distance [0 -3] (direction #(v/rotate-degrees % 90))) 1e-9))
+    (is (= [-3 0] (direction (fn [[x y]] [(- x) y]))))
+    (is (= [3 0] (direction #(v/scale % 2))))
+    (let [legacy (assoc-in doc [:nodes 3 :chemical-symbols] [(dissoc pair :separation)])
+          [left right] (symbols/dot-centres (first (drawing/atom-symbols legacy 3)))]
+      (is (= (second left) (second right)))
+      (is (< (abs (- 2.53 (- (first right) (first left)))) 1e-9)))))
 
 (deftest history-boundaries
   (let [h (-> (history/create ethanol)

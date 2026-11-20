@@ -72,14 +72,17 @@
                     [a b] (when (and symbol (= 16 (count box)))
                             (mapv #(cdx/read-point (vec %)) (partition 8 box)))
                     pos (when a (v/scale (v/translate a b) 0.5))
-                    span (when a (mapv abs (v/displacement a b)))
-                    target (when (and pos (every? pos? span))
+                    displacement (when a (v/displacement a b))
+                    pair? (= :lone-pair symbol)
+                    span (mapv abs displacement)
+                    target (when (and pos (if pair? (> (v/len displacement) 1e-8) (every? pos? span)))
                              (case symbol
                                :lone-pair (or (representation object 0x422) (closest-atom fragment pos))
                                :electron (representation object 0x422)
                                (representation object 0x421)))
                     mark (when-let [anchor (nodes target)]
-                           {:symbol symbol :offset (v/displacement anchor pos) :span span})]
+                           (assoc {:symbol symbol :offset (v/displacement anchor pos)}
+                                  (if pair? :separation :span) (if pair? displacement span)))]
                 (reduce (fn [out child] (visit child fragment out))
                         (cond-> out mark (assoc id {:atom target :mark mark :object object})) children)))]
       (visit tree nil {}))))
@@ -92,10 +95,12 @@
 
 (defn- graphic [document colour-id id atom {:keys [symbol] :as mark}]
   (let [style (drawing/style document mark)
-        property (if (#{:lone-pair :electron} symbol) 0x422 0x421)]
+        property (if (#{:lone-pair :electron} symbol) 0x422 0x421)
+        ;; Native lone-pair graphics store the two dot centres in this field.
+        points (if (= :lone-pair symbol) (symbols/dot-centres mark) (symbols/bounds mark))]
     {:tag 0x8007 :id id :children []
      :properties {0xa00 [7 0] 0xa07 (cdx/bytes (codes symbol) 2)
-                  0x204 (into [] (mapcat cdx/point) (symbols/bounds mark))
+                  0x204 (into [] (mapcat cdx/point) points)
                   0x807 (cdx/coordinate (:line-width style))
                   0x301 (cdx/bytes (colour-id (:color style)) 2)
                   0xe (into (cdx/bytes atom 4) (cdx/bytes property 2))}}))

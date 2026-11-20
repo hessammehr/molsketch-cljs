@@ -6730,6 +6730,65 @@ test("drag a lone pair around an atom and continue with a command plan", async t
   }
 });
 
+test("lone pairs stay tangent to the atom and keep their dot directions in native files", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  const pairs = canvas.locator('[data-chemical-symbol="lone-pair"]');
+  const geometry = () => pairs.evaluateAll(marks => marks.map(mark => Array.from(mark.querySelectorAll("circle"), dot =>
+    [dot.cx.baseVal.value, dot.cy.baseVal.value, dot.r.baseVal.value])));
+  const displacement = ([a, b]) => [b[0] - a[0], b[1] - a[1]];
+  await tool("Bond");
+  await drag([240, 255], [276, 255]);
+  await drag([530, 255], [566, 255]);
+  await countBonds(2);
+  await tool("Oxygen (O)");
+  await click(276, 255);
+  await click(566, 255);
+  await tools.getByLabel("Charges, radicals and lone pairs", { exact: true }).click();
+  await tools.getByRole("button", { name: "Add or remove a lone pair on atom", exact: true }).click();
+  await click(276, 255);
+  await pairs.first().waitFor();
+  const horizontal = displacement((await geometry())[0]);
+  near(horizontal[0], 3, 0.001);
+  near(horizontal[1], 0, 0.001);
+  await drag([566, 255], [606, 255]);
+  await pairs.nth(1).waitFor();
+  const vertical = displacement((await geometry())[1]);
+  near(vertical[0], 0, 0.001);
+  near(Math.abs(vertical[1]), 3, 0.001);
+  await drag([566, 255], [532, 287]);
+  await pairs.nth(2).waitFor();
+  const authored = await geometry();
+  const diagonal = displacement(authored[2]);
+  assert.ok(Math.abs(diagonal[0]) > 1 && Math.abs(diagonal[1]) > 1);
+  near(Math.hypot(...diagonal), 3, 0.001);
+  for (const dots of authored) for (const dot of dots) near(dot[2], 3 / 4.5, 0.0001);
+  await screenshot(page, "lone-pair-directions.png");
+
+  const outputs = [];
+  for (const format of ["cdxml", "cdx"]) {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
+    const name = `lone-pair-directions.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    outputs.push({ name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) });
+  }
+  for (const output of outputs) {
+    await file.click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(output);
+    await countBonds(2);
+    await pairs.nth(2).waitFor();
+    (await geometry()).forEach((dots, i) => dots.forEach((dot, j) =>
+      dot.forEach((value, k) => near(value, authored[i][j][k], 0.001))));
+  }
+});
+
 test("keep the fishhook barb flush with its shaft after reshaping", async t => {
   const { page, canvas, tools, drag } = await drawing(t);
   await arrowStyle(tools, "Fishhook arrow");

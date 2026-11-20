@@ -564,13 +564,15 @@
 (defn transform-node [node f]
   (let [position (:pos node)
         transformed (f position)
+        local #(v/displacement transformed (f (v/translate position %)))
         node (cond-> (assoc node :pos transformed)
                (:abbreviation-axis node) (update :abbreviation-axis f)
                (seq (:chemical-symbols node))
                (update :chemical-symbols
                        (fn [marks]
-                         (mapv #(cond-> % (:offset %)
-                                         (update :offset (fn [offset] (v/displacement transformed (f (v/translate position offset))))))
+                         (mapv #(cond-> %
+                                  (:offset %) (update :offset local)
+                                  (:separation %) (update :separation (fn [axis] (v/normalize (local axis) (v/len axis)))))
                                marks))))]
     (if (translation? f)
       (cond-> node
