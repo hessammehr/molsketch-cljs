@@ -1852,6 +1852,7 @@
         alignment (:alignment state)
         aligned (:preview alignment)
         branch (:branch-edit state)
+        placement (:reaction-extension state)
         inspector? (or (:style-edit state) (:repeat-edit state) (:transform-edit state))
         {:keys [x y zoom]} (:view state)]
     [:div.molsketch-editor {:on-key-down #(key-down! session %)
@@ -1871,12 +1872,21 @@
        [reaction-panel/panel (:reaction-edit state)
         (fn [f & args] (apply swap! app-state update :reaction-edit reaction-edit/change f args))
         #(finish-reaction! session %) #(fit! session)]
-       (:reaction-extension state)
+       placement
        [:section.reaction-panel {:aria-label "Extend reaction"}
-        [:div.reaction-actions
-         [:button {:type "button" :on-click #(finish-extension! session false)} "Cancel"]
-         [:button {:type "button" :on-click #(finish-extension! session true) :title "Enter"
-                   :disabled (nil? (get-in state [:reaction-extension :preview]))} "Place step"]]]
+        [:div.reaction-row
+         (when (> (count (:sides placement)) 1)
+           [:div.reaction-roles {:role "group" :aria-label "Add to route"}
+            (for [side (:sides placement)]
+              ^{:key side}
+              [:button {:type "button" :aria-pressed (= side (:side placement))
+                        :on-click #(do (swap! app-state editor/choose-extension-side side)
+                                       (some-> @svg-element .focus))}
+               ({:product "Product" :precursor "Precursor"} side)])])
+         [:div.reaction-actions
+          [:button {:type "button" :on-click #(finish-extension! session false)} "Cancel"]
+          [:button {:type "button" :on-click #(finish-extension! session true) :title "Enter" :aria-label "Place step"
+                    :disabled (or (:error placement) (not (extension/placeable? (:preview placement))))} "Place"]]]]
        :else [toolbox session state document (or inspector? alignment branch)])
      [:div.canvas-wrap
       [:svg.canvas {:ref attach-canvas :role "application" :aria-label (or label "Chemical structure editor")
@@ -1924,9 +1934,14 @@
             branch (when (:side branch) [branch-overlay document branch zoom])
             (:reaction-edit state) [reaction-panel/overlay document (:reaction-edit state) zoom]
             (:reaction-extension state)
-            (when-let [artwork (get-in state [:reaction-extension :preview :artwork])]
-              [:g {:opacity 0.55 :pointer-events "none" :data-reaction-placement true}
-               (drawing/structure artwork)])
+            (when-let [{:keys [artwork blocked? molecule-box]} (get-in state [:reaction-extension :preview])]
+              [:g {:opacity 0.55 :pointer-events "none" :data-reaction-placement (if blocked? "blocked" "ready")}
+               (drawing/structure artwork)
+               (when blocked?
+                 (let [[l t r b] molecule-box pad (/ 6 zoom)]
+                   [:rect {:x (- l pad) :y (- t pad) :width (+ (- r l) (* 2 pad))
+                           :height (+ (- b t) (* 2 pad)) :rx pad :fill "none" :stroke "#a86b00"
+                           :stroke-width (/ 2 zoom) :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))}]))])
             (:bond-edit state) [bond-end-labels document (get-in state [:bond-edit :id]) zoom]
             :else [:<>
                    [overlay (or ring-document document)
@@ -1983,8 +1998,7 @@
                                            "Checking alkene geometry…")
                  (:limited? branch) "Limited by stereochemistry · Click or press Enter to apply"
                  :else "Move pointer or use ← → · Alt/Option for fine adjustment · Click or Enter to apply"))
-             (when (and (:reaction-extension state) (nil? (get-in state [:reaction-extension :preview])))
-               "Move the pointer to choose a position for the product · Esc cancels")
+             (when-let [placement (:reaction-extension state)] (editor/extension-status placement))
              (editor/join-status state) (editor/transform-status state)
              (get-in state [:gesture :drag-hint])
              (:reaction-spacing-message (or (:gesture state) (:atom-edit state) (:cleanup-edit state) state))

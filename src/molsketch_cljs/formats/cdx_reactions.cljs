@@ -274,6 +274,18 @@
                                (merge step roles)
                                step)))))))
 
+(defn- orient-maps [step]
+  (let [roles (reactions/atom-roles step)]
+    (reactions/update-maps step
+      (fn [pairs]
+        (mapv (fn [[a b :as pair]]
+                ;; ChemDraw can write the smaller ID first, even when it belongs to the product.
+                (if (and (not (reactions/valid-pair? roles pair))
+                         (reactions/valid-pair? roles [b a]))
+                  [b a]
+                  pair))
+              pairs)))))
+
 (defn read-schemes [tree document]
   (when-let [schemes (seq (filter #(= 0x800d (:tag %)) (source/objects tree)))]
     (let [index (project tree document)
@@ -284,8 +296,24 @@
                         (restore-participants tree document index) (restore-following tree document index))
           raw (into {} (map (juxt :id identity)) (mapcat val models))
           corrected (into #{} (comp (remove #(covered-roles? (raw (:id %)) %)) (mapcat :arrows))
-                          (mapcat val restored))]
-      {:schemes restored :corrected-arrows corrected})))
+                          (mapcat val restored))
+          oriented (update-vals restored #(mapv orient-maps %))]
+      {:schemes oriented :corrected-arrows corrected :reoriented-maps? (not= oriented restored)})))
+
+(defn- id-bytes [ids]
+  (into [] (mapcat #(cdx/bytes % 4)) ids))
+
+(defn write-map-order [tree schemes]
+  (let [steps (into {} (map (juxt :id identity)) (mapcat val schemes))]
+    (letfn [(visit [{:keys [id tag children] :as object}]
+              (if-let [step (when (= 0x800e tag) (steps id))]
+                (reduce (fn [object role]
+                          (let [ids (mapcat identity (get step role))]
+                            (if (= ids (native-ids object role)) object
+                              (assoc-in object [:properties (role-tags role)] (id-bytes ids)))))
+                        object m/reaction-map-roles)
+                (cond-> object (seq children) (update :children #(mapv visit %)))))]
+      (visit tree))))
 
 (defn participant-ids [index atoms]
   (let [molecules (:molecules index)
@@ -307,7 +335,7 @@
                    [m/reaction-object-roles identity] [m/reaction-condition-roles #(mapcat condition %)]
                    [m/reaction-map-roles #(mapcat identity %)]]
           properties (into {} (for [[roles encode] writers role roles :let [ids (seq (encode (get step role)))] :when ids]
-                                [(role-tags role) (vec (mapcat #(cdx/bytes % 4) ids))]))]
+                                [(role-tags role) (id-bytes ids)]))]
       (update (or original {:tag 0x800e :id (:id step) :children []}) :properties
               #(merge (apply dissoc % (vals role-tags)) properties)))))
 

@@ -542,7 +542,7 @@
             document (cond-> document (seq groups) (assoc :groups groups))
             {:keys [document graphics]} (circular/read-circles tree document colors)
             document (anchors/restore tree (attach-brackets document tree fonts))
-            {:keys [schemes corrected-arrows]} (reactions/read-schemes tree document)
+            {:keys [schemes corrected-arrows reoriented-maps?]} (reactions/read-schemes tree document)
             document (cond-> document
                        (seq schemes) (assoc :schemes schemes)
                        (seq corrected-arrows)
@@ -552,6 +552,7 @@
                                 :message "Restored saved reaction roles after ChemDraw assigned separate molecules to a step."}))]
         (assoc document :cdx-source (cond-> {:tree tree :baseline document}
                                       (seq corrected-arrows) (assoc :restored-reaction-roles? true)
+                                      reoriented-maps? (assoc :reoriented-reaction-maps? true)
                                       (seq graphics) (assoc :aromatic-graphics graphics)
                                       (seq fill-graphics) (assoc :ring-fill-graphics fill-graphics)))))))
 
@@ -1444,10 +1445,13 @@
         (fills/write-fills document baseline #(color-id resources (str/lower-case %)) ring-fill-graphics))))
 
 (defn write [document]
-  (let [{:keys [tree baseline ring-fill-graphics]} (:cdx-source document)]
+  (let [{:keys [tree baseline ring-fill-graphics reoriented-reaction-maps?]} (:cdx-source document)]
     (if (and tree (not-any? (:cdx-source document) [:partial? :restored-reaction-roles?])
              (not (fills/legacy-depth? tree ring-fill-graphics))
-             (= baseline (dissoc document :cdx-source))) (stereo/normalize-tree tree) (write-edited document))))
+             (= baseline (dissoc document :cdx-source)))
+      (cond-> (stereo/normalize-tree tree)
+        reoriented-reaction-maps? (reactions/write-map-order (:schemes document)))
+      (write-edited document))))
 
 (defn compact-source
   "Resolve copy records before portable serialization. Selected artwork must not

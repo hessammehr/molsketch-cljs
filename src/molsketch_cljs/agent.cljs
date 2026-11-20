@@ -240,7 +240,7 @@
    "transform" [:items :at :angle :factor]
    "group" [:id :items] "ungroup" [:items] "reaction" [:id :scheme :steps]
    "infer-reaction" [:id :items] "layout-reaction" [:scheme] "map-reaction" [:scheme :step]
-   "extend-reaction" [:id :items :at :arrow :atoms :bonds]
+   "extend-reaction" [:id :items :at :arrow :atoms :bonds :side :allow-overlap]
    "repeat-unit" [:items :shape :label :connectivity]
    "aromatic" [:mode :items] "template" [:name :at :atom :bond :anchor :edge :side :angle :atoms :bonds :attachment]
    "duplicate" [:items :offset] "reflect" [:items :axis] "align" [:items :mode :to] "distribute" [:items :axis]
@@ -491,13 +491,18 @@
                          (-> context (assoc :document document) (bind-id id :schemes scheme-id)))
       "layout-reaction" (let [id (reference context :schemes (:scheme command))]
                           (assoc context :document (reaction-layout/arrange-reaction document (get-in document [:schemes id]))))
-      "extend-reaction" (let [plan (reaction-extension/prepare document (targets context command))
-                              {:keys [document selection scheme arrow product bonds]}
-                              (reaction-extension/place plan (reaction-extension/preview plan (point (:at command)) false))]
+      "extend-reaction" (let [side (when (contains? command :side)
+                                    (choice (:side command) #{:precursor :product} "extension side"))
+                              overlap? (:allow-overlap command false)
+                              _ (require! (boolean? overlap?) "allow-overlap must be true or false")
+                              plan (reaction-extension/prepare document (targets context command) side)
+                              position (when (contains? command :at) (point (:at command)))
+                              {:keys [document selection scheme arrow copy bonds]}
+                              (reaction-extension/place plan (reaction-extension/preview plan position false overlap?))]
                           (-> context (assoc :document document :selection selection)
                               (bind-id id :schemes scheme)
                               (bind-id (:arrow command) :objects arrow)
-                              (bind-ids (:atoms command) :nodes product)
+                              (bind-ids (:atoms command) :nodes copy)
                               (bind-ids (:bonds command) :bonds bonds)))
       "map-reaction" (let [id (reference context :schemes (:scheme command))
                            steps (get-in document [:schemes id])

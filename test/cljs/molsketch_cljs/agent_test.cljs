@@ -152,6 +152,33 @@
     (is (thrown-with-msg? js/Error #"individually linked"
           (agent/execute (update-in context [:document :schemes 10 1 :below] conj {:object 6}) operation)))))
 
+(deftest prepend-a-mapped-precursor-and-bind-the-step-artwork
+  (let [step {:id 8 :reactants [[1 2]] :products [[3 4]] :arrows [7]
+              :atom-map [[1 3]] :manual-map [[1 3]] :above [{:object 10}]}
+        document (assoc m/blank
+                        :nodes {1 {:pos [60 90]} 2 {:pos [74 90]}
+                                3 {:pos [150 90]} 4 {:pos [164 90]}}
+                        :bonds {5 {:nodes #{1 2}} 6 {:nodes #{3 4}}}
+                        :objects {7 {:kind :arrow :from [84 90] :to [140 90]}
+                                  10 {:kind :text :text "Heat" :pos [110 74]}}
+                        :schemes {9 [step]})
+        context {:document document :selection #{[:objects 7]}}
+        operation {:op "extend-reaction" :side "precursor" :id "route" :arrow "first"
+                   :atoms ["a" "b"] :bonds ["bond"]}
+        {result :document :keys [ids selection]} (agent/execute context operation)
+        [a b] (mapv (comp second ids) ["a" "b"])
+        [incoming previous] (get-in result [:schemes 9])
+        {:keys [from to]} (get-in result (ids "first"))]
+    (is (= [:schemes 9] (ids "route")))
+    (is (= [a b] (first (:reactants incoming))))
+    (is (= [[1 2]] (:products incoming) (:reactants previous)))
+    (is (= [[a 1] [b 2]] (:auto-map incoming) (:atom-map incoming)))
+    (is (= step (select-keys previous (keys step))))
+    (is (= #{[:nodes a] [:nodes b] (ids "bond")} selection))
+    (is (< (first from) (first to) 60))
+    (is (thrown-with-msg? js/Error #"clear position"
+          (agent/execute context (assoc operation :at [157 90]))))))
+
 (deftest command-comparison-frames-follow-edits-and-reaction-metadata
   (let [before (-> ethanol
                    (assoc-in [:objects 10] {:kind :text :text "Unrelated caption" :pos [700 700]})

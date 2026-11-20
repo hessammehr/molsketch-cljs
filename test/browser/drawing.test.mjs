@@ -6292,6 +6292,24 @@ test("start and branch a linked route without overlapping the existing product",
   assert.deepEqual(await previewGeometry(), branch);
   assert.equal(await previewEnds(), shaft);
   await screenshot(page, "branch-preview.png");
+  const existingProduct = [
+    (Math.max(...first.flatMap(([x1, , x2]) => [x1, x2])) + Math.min(...first.flatMap(([x1, , x2]) => [x1, x2]))) / 2,
+    (Math.max(...ys(first)) + Math.min(...ys(first))) / 2,
+  ];
+  await page.mouse.move(...await screenPoint(existingProduct));
+  const blocked = canvas.locator('[data-reaction-placement="blocked"]');
+  const place = extension.getByRole("button", { name: "Place step", exact: true });
+  await blocked.waitFor();
+  assert.equal(await place.isDisabled(), true, "the preview cannot place the new product over the existing one");
+  await screenshot(page, "blocked-branch-preview.png");
+  await page.mouse.click(...await screenPoint(existingProduct));
+  await canvas.press("Enter");
+  await blocked.waitFor();
+  await page.keyboard.down("Alt");
+  await blocked.waitFor({ state: "detached" });
+  assert.equal(await place.isEnabled(), true);
+  await page.keyboard.up("Alt");
+  await blocked.waitFor();
   await canvas.press("Escape");
   await extension.waitFor({ state: "detached" });
   await countBonds(13);
@@ -6347,6 +6365,127 @@ test("start and branch a linked route without overlapping the existing product",
     await scheme.waitFor();
     assert.equal(await scheme.getByLabel("Reaction step", { exact: true }).locator("option").count(), 2);
     await scheme.getByRole("button", { name: "Cancel", exact: true }).click();
+  }
+});
+
+test("add a precursor to a linked route and reopen all its steps", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  await tool("Benzene");
+  for (const x of [350, 680, 1010]) await click(x, 360);
+  await tool("Bond");
+  for (const x of [716, 1046]) await drag([x, 360], [x + 36, 360]);
+  await drag([1082, 360], [1100, 329]);
+  await tool("Oxygen (O)");
+  for (const x of [752, 1082]) await click(x, 360);
+  await countBonds(21);
+  await canvas.locator("text").filter({ hasText: "O" }).nth(1).waitFor();
+  const original = await lineGeometry(canvas);
+  await tool("Arrow");
+  for (const x of [350, 680]) await drag([x, 360], [x + 330, 360]);
+  await tool("Select");
+  const firstArrow = canvas.locator('path[fill="none"][stroke-width]').first();
+  const midpoint = await firstArrow.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.click(...midpoint);
+
+  const panel = page.getByRole("region", { name: "Extend reaction" });
+  const precursorChoice = panel.getByRole("button", { name: "Precursor", exact: true });
+  const preview = canvas.locator('[data-reaction-placement="ready"]');
+  const begin = async () => {
+    await page.getByRole("button", { name: "Extend reaction…", exact: true }).click();
+    await precursorChoice.click();
+    await panel.getByRole("button", { name: "Precursor", exact: true, pressed: true }).waitFor();
+    await preview.waitFor();
+  };
+  await begin();
+  const endpoints = pathPoints(await preview.locator('path[fill="none"][stroke-width]').getAttribute("d"));
+  assert.ok(endpoints[1][0] > endpoints[0][0], "the new arrow points from the copy towards the old reactant");
+  assert.ok(endpoints[1][0] < original[0][0], "the arrow and new molecule are upstream of the original drawing");
+  const top = await preview.locator("[data-bond] line").evaluateAll(lines => {
+    const ends = lines.flatMap(line => [1, 2].map(i => ({
+      x: line[`x${i}`].baseVal.value, y: line[`y${i}`].baseVal.value,
+    })));
+    const p = ends.reduce((highest, candidate) => candidate.y < highest.y ? candidate : highest);
+    return [p.x, p.y];
+  });
+  assert.equal(await preview.getByText("OH", { exact: true }).count(), 0);
+  assert.ok((await panel.boundingBox()).height <= 48);
+  await screenshot(page, "precursor-preview.png");
+  await page.setViewportSize({ width: 360, height: 650 });
+  assert.ok((await panel.boundingBox()).height <= 48, "the placement controls fit on one row at 360 px");
+  await page.setViewportSize({ width: 1280, height: 850 });
+  await canvas.press("Escape");
+  await panel.waitFor({ state: "detached" });
+  await countBonds(21);
+
+  await begin();
+  await panel.getByRole("button", { name: "Place step", exact: true }).click();
+  await countBonds(27);
+  await canvas.press("Control+z");
+  await countBonds(21);
+  await canvas.press("Control+Shift+z");
+  await countBonds(27);
+  assert.deepEqual((await lineGeometry(canvas)).slice(0, original.length), original);
+  const [x, y] = await canvas.locator("[data-canvas-layer]").evaluate((layer, [x, y]) => {
+    const p = new DOMPoint(x, y).matrixTransform(layer.getScreenCTM());
+    return [p.x, p.y];
+  }, top);
+  await tool("Bond");
+  await page.mouse.click(x, y);
+  await countBonds(28);
+  await page.mouse.move(...await lineEnd(canvas, (await lineGeometry(canvas)).length - 1, 2));
+  await canvas.press("Shift+c");
+  await canvas.getByText("Cl", { exact: true }).waitFor();
+  await tool("Select");
+  await click(1250, 580);
+  await screenshot(page, "precursor-route.png");
+
+  const save = async (format, artifact = false) => {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder && artifact) await download.saveAs(resolve(folder, `precursor-route.${format}`));
+    return readFile(await download.path());
+  };
+  const checkSteps = buffer => {
+    const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+    const entries = Array.from(xml.getElementsByTagName("step")).filter(step => step.parentNode.nodeName === "scheme");
+    const [incoming, first, second, extra] = entries;
+    assert.ok(incoming && first && second && !extra);
+    assert.equal(incoming.getAttribute("ReactionStepProducts"), first.getAttribute("ReactionStepReactants"));
+    assert.equal(first.getAttribute("ReactionStepProducts"), second.getAttribute("ReactionStepReactants"));
+    const precursor = Array.from(xml.getElementsByTagName("fragment"))
+      .find(fragment => fragment.getAttribute("id") === incoming.getAttribute("ReactionStepReactants"));
+    assert.ok(precursor, "the incoming step links its own fragment");
+    const atoms = Array.from(precursor.getElementsByTagName("n"));
+    assert.equal(atoms.filter(n => n.getAttribute("Element") === "17").length, 1);
+    const reactants = new Set(atoms.map(atom => atom.getAttribute("id")));
+    const pairs = incoming.getAttribute("ReactionStepAtomMap").trim().split(/\s+/);
+    assert.equal(pairs.length, 12);
+    assert.ok(pairs.every((id, index) => reactants.has(id) === (index % 2 === 0)));
+  };
+  const xml = await save("cdxml", true);
+  checkSteps(xml);
+  const smiles = (await save("smiles")).toString().trim().split(/\r?\n/);
+  assert.equal(smiles.length, 3);
+  assert.match(smiles[0], /^Cl.*>>/);
+  assert.deepEqual(smiles.slice(1), ["c1ccccc1>>Oc1ccccc1", "Oc1ccccc1>>COc1ccccc1"]);
+  const native = await readFile(resolve(import.meta.dirname, "../fixtures/native/precursor-route.cdx"));
+  const files = [["precursor-route.cdxml", xml], ["precursor-route.cdx", await save("cdx", true)],
+    ["precursor-native-resave.cdx", native]];
+  for (const [name, buffer] of files) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
+    await countBonds(28);
+    checkSteps(await save("cdxml"));
+    assert.deepEqual((await save("smiles")).toString().trim().split(/\r?\n/), smiles);
   }
 });
 

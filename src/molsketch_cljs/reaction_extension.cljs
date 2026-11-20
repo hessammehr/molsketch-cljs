@@ -1,5 +1,5 @@
 (ns molsketch-cljs.reaction-extension
-  "Place an editable product copy and extend its linked reaction."
+  "Preview an editable molecule copy and extend its linked reaction."
   (:require [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.atom-mapping :as mapping]
@@ -34,46 +34,61 @@
                       [(padded (arrange/bounds document #{[:objects id]}))])))
           (:objects document))))
 
-(defn- source-for-selection [document selection]
+(defn- source-for-selection [document selection side]
   (let [selection (m/expand-selection document selection)
         touched (m/selection-nodes document selection)
         arrows (edit/selected-arrows document selection)
         linked (when (= 1 (count arrows)) (reactions/linked-step document (first arrows)))
         previous (edit/current-step linked)
-        products (:products previous)
-        seeds (if (seq touched) touched (when (= 1 (count products)) (first products)))
+        sides (if (seq touched)
+                [:product :precursor]
+                (cond-> []
+                  (= 1 (count (:products previous))) (conj :product)
+                  (= 1 (count (:reactants previous))) (conj :precursor)))
+        side (or side (first sides) :product)
+        participants ((if (= side :precursor) :reactants :products) previous)
+        seeds (if (seq touched) touched (when (= 1 (count participants)) (first participants)))
         source (when (seq seeds) (m/component document (first seeds)))
         candidates (related-steps document source)
         explicit? (and previous (some #(uses-source? previous % source) m/reaction-molecule-roles))]
     (when-not (and (seq source) (every? source seeds) (<= (count arrows) 1))
-      (throw (ex-info "Choose one molecule or a linked arrow with a single product" {})))
+      (throw (ex-info (if (= side :precursor)
+                        "Choose one molecule or a linked arrow with a single reactant"
+                        "Choose one molecule or a linked arrow with a single product") {})))
     (when (and (not explicit?) (> (count candidates) 1))
       (throw (ex-info "This molecule belongs to several schemes. Select one of its linked arrows too." {})))
     (let [[scheme step] (if explicit? [(:scheme linked) previous] (first candidates))]
-      {:scheme scheme :step step :source source})))
+      {:scheme scheme :step step :source source :side side :sides sides})))
 
 (defn linked-selection? [document selection]
   (when (and (seq (:schemes document)) (seq selection))
-    (try (some? (:scheme (source-for-selection document selection)))
+    (try (some? (:scheme (source-for-selection document selection nil)))
          (catch :default _ false))))
 
-(defn prepare [document selection]
-  (let [{:keys [scheme step source]} (source-for-selection document selection)
-        fragment (m/separate-stereo-groups document (m/selected-document document (m/molecular-items document source)))
-        [l t r b :as box] (arrange/bounds fragment (m/all-items fragment))
-        arrow (get-in document [:objects (first (:arrows step))])
-        unit (get-in document [:style :bond-length])
-        direction (if (and (:from arrow) (:to arrow) (> (v/distance (:from arrow) (:to arrow)) 1e-8))
-                    (v/normalize (v/displacement (:from arrow) (:to arrow)) 1) [1 0])]
-    {:base document :scheme scheme :source (vec (sort source)) :fragment fragment
-     :center (arrange/center box) :box box :radius [(/ (- r l) 2) (/ (- b t) 2)]
-     :unit unit :direction direction :style (:style arrow) :obstacles (delay (obstacles document unit))}))
+(defn prepare
+  ([document selection] (prepare document selection nil))
+  ([document selection side]
+   (let [{:keys [scheme step source side sides]} (source-for-selection document selection side)
+         fragment (m/separate-stereo-groups document (m/selected-document document (m/molecular-items document source)))
+         [l t r b :as box] (arrange/bounds fragment (m/all-items fragment))
+         arrow (get-in document [:objects (first (:arrows step))])
+         unit (get-in document [:style :bond-length])
+         forward (if (and (:from arrow) (:to arrow) (> (v/distance (:from arrow) (:to arrow)) 1e-8))
+                   (v/normalize (v/displacement (:from arrow) (:to arrow)) 1) [1 0])]
+     {:base document :scheme scheme :source (vec (sort source)) :fragment fragment
+      :selection selection :side side :sides sides :center (arrange/center box)
+      :box box :radius [(/ (- r l) 2) (/ (- b t) 2)]
+      :unit unit :direction (if (= :precursor side) (v/invert forward) forward)
+      :style (:style arrow) :obstacles (delay (obstacles document unit))})))
 
-(defn- geometry [{:keys [center radius unit style]} axis length extra]
+(defn- geometry [{:keys [center radius unit style side]} axis length extra]
   (let [clearance (+ (v/inner-product radius (mapv abs axis)) (* 0.85 unit))
         length (+ (max length (+ (* 2 clearance) (* 3 unit))) extra)
         at #(v/translate center (v/scale axis %))
-        arrow (cond-> {:kind :arrow :from (at clearance) :to (at (- length clearance))}
+        near (at clearance)
+        far (at (- length clearance))
+        [from to] (if (= :precursor side) [far near] [near far])
+        arrow (cond-> {:kind :arrow :from from :to to}
                 (seq style) (assoc :style style))]
     {:offset (v/scale axis length) :arrow arrow}))
 
@@ -90,28 +105,52 @@
                          turn [0 30 -30 60 -60 90 -90 120 -120 150 -150 180]]
                      (geometry plan (v/rotate-degrees direction turn) 0 (* extra unit)))))))
 
-(defn preview [{:keys [fragment center] :as plan} point snap?]
-  (let [[x y :as raw] (when point (v/displacement center point))
-        length (if raw (v/len raw) 0)
-        placement (if (< length 1e-8) (automatic-placement plan)
-                    (let [angle (* (/ js/Math.PI 6) (js/Math.round (/ (js/Math.atan2 y x) (/ js/Math.PI 6))))
-                          axis (if snap? [(js/Math.cos angle) (js/Math.sin angle)] (v/normalize raw 1))]
-                      (geometry plan axis length 0)))]
-    (when-let [{:keys [offset arrow]} placement]
-      (let [artwork (m/transform-selection fragment (m/all-items fragment) #(v/translate % offset))]
-        (assoc placement :artwork (assoc-in artwork [:objects (m/next-id artwork)] arrow))))))
+(defn preview
+  ([plan point snap?] (preview plan point snap? false))
+  ([{:keys [fragment center box obstacles] :as plan} point snap? allow-overlap?]
+   (let [[x y :as raw] (when point (v/displacement center point))
+         length (if raw (v/len raw) 0)
+         placement (if (< length 1e-8)
+                     (automatic-placement plan)
+                     (let [angle (* (/ js/Math.PI 6) (js/Math.round (/ (js/Math.atan2 y x) (/ js/Math.PI 6))))
+                           axis (if snap? [(js/Math.cos angle) (js/Math.sin angle)] (v/normalize raw 1))
+                           candidate (geometry plan axis length 0)]
+                       (cond-> candidate
+                         (and (not allow-overlap?) (not (clear-placement? box @obstacles candidate)))
+                         (assoc :blocked? true))))]
+     (when-let [{:keys [offset arrow]} placement]
+       (let [artwork (m/transform-selection fragment (m/all-items fragment) #(v/translate % offset))]
+         (assoc placement :artwork (assoc-in artwork [:objects (m/next-id artwork)] arrow)
+                          :molecule-box (arrange/translated-box box offset)))))))
 
-(defn place [{:keys [base scheme source fragment]} {:keys [offset arrow]}]
-  (when-not arrow
-    (throw (ex-info "Choose a clear position for the product" {})))
+(defn placeable? [preview] (and (:arrow preview) (not (:blocked? preview))))
+
+(defn- insert-step [steps step source side]
+  (let [steps (vec steps)]
+    (if (= :precursor side)
+      (let [index (or (first (keep-indexed (fn [i step]
+                                           (when (some #(uses-source? step % source) m/reaction-molecule-roles) i))
+                                         steps))
+                      (count steps))]
+        (into (conj (subvec steps 0 index) step) (subvec steps index)))
+      (conj steps step))))
+
+(defn place [{:keys [base scheme source fragment side]} {:keys [offset arrow] :as preview}]
+  (when-not (placeable? preview)
+    (throw (ex-info "Choose a clear position for the molecule and its arrow" {})))
   (let [[document selection ids] (m/append-document base fragment offset)
-        product (mapv #(ids [:nodes %]) source)
-        pairs (into [] (keep (fn [[a b]] (when (mapping/atom-kind (get-in base [:nodes a])) [a b])))
-                    (map vector source product))
+        copy (mapv #(ids [:nodes %]) source)
+        incoming? (= :precursor side)
+        [reactant product] (if incoming? [copy source] [source copy])
+        pairs (into [] (keep (fn [[a b]]
+                              (when (mapping/atom-kind (get-in base [:nodes a]))
+                                (if incoming? [b a] [a b]))))
+                    (map vector source copy))
         arrow-id (m/next-id document)
         document (assoc-in document [:objects arrow-id] arrow)
-        step {:reactants [source] :products [product] :arrows [arrow-id] :atom-map pairs :auto-map pairs
+        step {:reactants [reactant] :products [product] :arrows [arrow-id] :atom-map pairs :auto-map pairs
               :follow-participants? true}
-        [document scheme] (reactions/save-scheme document scheme (conj (vec (get-in document [:schemes scheme])) step))]
-    {:document document :selection selection :scheme scheme :arrow arrow-id :product product
+        [document scheme] (reactions/save-scheme document scheme
+                                               (insert-step (get-in document [:schemes scheme]) step (set source) side))]
+    {:document document :selection selection :scheme scheme :arrow arrow-id :copy copy
      :bonds (mapv #(ids [:bonds %]) (sort (keys (:bonds fragment))))}))

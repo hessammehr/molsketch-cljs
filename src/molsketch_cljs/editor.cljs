@@ -200,26 +200,41 @@
 (defn preview-extension [state point modifiers]
   (let [plan (:reaction-extension state)]
     (-> state (assoc :cursor point)
-        (update :reaction-extension assoc :point point :preview (extension/preview plan point (:shift modifiers))))))
+        (update :reaction-extension assoc :point point :error nil
+                :preview (extension/preview plan point (:shift modifiers) (:alt modifiers))))))
+
+(defn- prepare-extension [state selection side]
+  (try
+    (let [plan (cond-> (extension/prepare (document state) selection side)
+                 (:drawing-colour state) (assoc-in [:style :color] (:drawing-colour state)))]
+      (-> state (dissoc :reaction-edit :template :template-point)
+          (assoc :reaction-extension plan :tool :select :hover nil :message nil)
+          (preview-extension nil {})))
+    (catch :default error
+      (if (:reaction-extension state)
+        (assoc-in state [:reaction-extension :error] (.-message error))
+        (assoc state :message (.-message error))))))
 
 (defn begin-extension [state]
   (let [state (cancel state)
         selection (or (seq (:selection state)) (when-let [item (:hover state)] [item]))]
-    (try
-      (let [plan (cond-> (extension/prepare (document state) (set selection))
-                   (:drawing-colour state) (assoc-in [:style :color] (:drawing-colour state)))]
-        (-> state (dissoc :reaction-edit :template :template-point)
-            (assoc :reaction-extension plan :tool :select :hover nil
-                   :message "Click or press Enter to place the product · Shift snaps the arrow · Esc cancels")
-            (preview-extension nil {})))
-      (catch :default error (assoc state :message (.-message error))))))
+    (prepare-extension state (set selection) nil)))
+
+(defn choose-extension-side [state side]
+  (prepare-extension state (get-in state [:reaction-extension :selection]) side))
+
+(defn extension-status [{:keys [side preview error]}]
+  (or error
+      (cond (:blocked? preview) "Leave room for the molecule and arrow · Alt places freely"
+            preview (str "Click or press Enter to place the " (name side) " · Shift snaps the arrow · Esc cancels")
+            :else (str "Move the pointer to choose a position for the " (name side) " · Esc cancels"))))
 
 (defn place-extension [state]
-  (let [{:keys [base preview] :as plan} (:reaction-extension state)]
+  (let [{:keys [base error preview] :as plan} (:reaction-extension state)]
     (cond
       (not= base (get-in state [:history :present]))
       (assoc (cancel state) :message "The drawing changed. Start the reaction step again.")
-      preview
+      (and (not error) (extension/placeable? preview))
       (let [{:keys [document selection]} (extension/place plan preview)]
         (-> state (commit document) (assoc :selection selection :hover nil :message "Reaction step placed")))
       :else state)))

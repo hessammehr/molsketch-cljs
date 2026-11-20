@@ -825,8 +825,12 @@
         step (reactions/normalize-step {:reactants [[1]] :products [[3]] :arrows [8]})
         [base id] (reactions/save-scheme document nil [step])
         plan (extension/prepare base #{[:nodes 1]})
-        {:keys [document scheme]} (extension/place plan (extension/preview plan [50 190] false))
+        blocked (extension/preview plan [50 190] false)
+        {:keys [document scheme]} (extension/place plan (extension/preview plan [0 190] false))
         [multiple other] (reactions/save-scheme base nil [{:reactants [[1]] :products [[2]] :arrows [7]}])]
+    (is (:blocked? blocked) "The earlier direction would draw the shaft through phosphorus")
+    (is (thrown-with-msg? js/Error #"clear position" (extension/place plan blocked)))
+    (is (extension/placeable? (extension/preview plan [50 190] false true)))
     (is (= id scheme))
     (is (= [[1]] (get-in document [:schemes id 1 :reactants])))
     (is (thrown-with-msg? js/Error #"several schemes" (extension/prepare multiple #{[:nodes 1]})))
@@ -890,6 +894,34 @@
           (.then (fn [smiles]
                    (is (= ["C1CCCCC1>>c1ccccc1\nc1ccccc1>>C1CCCC1\nC1CCCCC1"
                            "C1CCCCC1>>c1ccccc1\nc1ccccc1>>C1CCCC1\nC1CCCCC1"] (vec smiles)))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest native-resave-orients-the-atom-pairs-of-a-prepended-step
+  (async done
+    (let [source (cdxml/read (fs/readFileSync "test/fixtures/transfer/precursor-route.cdxml" "utf8"))
+          tree (cdx/read (fs/readFileSync "test/fixtures/native/precursor-route.cdx"))
+          native (chemdraw/read tree)
+          roles (fn [document]
+                  (mapv #(select-keys % [:reactants :products :atom-map :auto-map :manual-map :follow-participants?])
+                        (reaction-smiles/steps document)))
+          pairs (:atom-map (first (roles source)))
+          arrow-ends (fn [document]
+                       (mapv (fn [{[arrow] :arrows}]
+                               ((juxt :from :to) (get-in document [:objects arrow])))
+                             (reaction-smiles/steps document)))]
+      (is (= 6 (count pairs)))
+      (is (= (vec (mapcat reverse pairs))
+             (native-reactions/native-ids (first (native-steps tree)) :atom-map)))
+      (is (= (vec (mapcat identity pairs))
+             (native-reactions/native-ids (first (native-steps (chemdraw/write native))) :atom-map)))
+      (is (= (roles source) (roles native)))
+      (is (= (mapv (comp :pos val) (sort-by key (:nodes source)))
+             (mapv (comp :pos val) (sort-by key (:nodes native)))))
+      (is (= (arrow-ends source) (arrow-ends native)))
+      (-> (js/Promise.all #js [(reaction-smiles/write source) (reaction-smiles/write native)])
+          (.then (fn [values]
+                   (is (= (aget values 0) (aget values 1)))
                    (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
