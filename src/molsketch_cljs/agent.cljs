@@ -227,6 +227,7 @@
    "ring" [:at :atom :bond :attach-to :size :angle :side :alternating :allow-crossings :allow-overlap :atoms :bonds :attachment]
    "fill-ring" [:at :color]
    "set-atom" [:id :properties] "adjust-charge" [:id :delta] "set-bond" [:id :properties]
+   "invert-stereocentre" [:id]
    "stereo-group" [:items :group :show-label]
    "condense" [:id :items :label :atom] "expand" [:items]
    "caption" [:id :pos :text :runs :style :text-anchor] "set-caption" [:id :text :runs :style :text-anchor]
@@ -341,6 +342,8 @@
                         (require! (#{-1 1} delta) "Charge delta must be -1 or 1")
                         (assoc context :document (m/edit-atom document atom-id (atoms/adjust-charge document atom-id delta))))
       "set-bond" (assoc context :document (construction/change-bond document (reference context :bonds id) (bond-properties properties)))
+      "invert-stereocentre" (-> (chemistry/invert-stereocentre document (reference context :nodes id))
+                               (.then #(assoc context :document %)))
       "stereo-group" (let [changes (select-keys command [:group :show-label])
                            ids (m/stereo-targets document (targets context command))]
                        (require! (seq changes) "Supply a group or label visibility")

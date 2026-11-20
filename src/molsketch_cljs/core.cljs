@@ -368,6 +368,27 @@
         (.then #(swap! app-state editor/finish-alkene-preview request % nil))
         (.catch #(swap! app-state editor/finish-alkene-preview request nil (.-message %))))))
 
+(defn invert-stereocentre! [{:keys [app-state]} id]
+  (let [{:keys [history selection] :as start} @app-state
+        request (js-obj)
+        finish! (fn [document error]
+                  (swap! app-state
+                         (fn [state]
+                           (if (identical? request (:stereo-inversion state))
+                             (let [state (dissoc state :stereo-inversion)]
+                               (if (and (identical? history (:history state)) (= selection (:selection state))
+                                        (not (editor/editing? state)))
+                                 (if error
+                                   (assoc state :message error)
+                                   (assoc (editor/commit state document) :message "Stereocentre inverted"))
+                                 (assoc state :message "Stereocentre inversion cancelled")))
+                             state))))]
+    (swap! app-state assoc :stereo-inversion request :message "Checking stereochemistry…")
+    (-> (js/Promise.resolve)
+        (.then #(chemistry/invert-stereocentre (editor/document start) id))
+        (.then #(finish! % nil))
+        (.catch #(finish! nil (.-message %))))))
+
 (defn placement-key [{:keys [app-state] :as session} event key lower command finish!]
   (cond
     (= key "Escape") (do (finish! session false) true)
@@ -529,6 +550,14 @@
             (and (= key "Enter") (= :template (:tool state)))
             (do (swap! app-state editor/place-template (insert-position session)) true)
             (= key "Enter") (do (edit-item! session) true)
+            (and (= lower "i") (.-shiftKey event) (not (.-altKey event)))
+            (do (when-not (.-repeat event)
+                  (let [item (or (some->> (editor/pointer-position state) (editor/target state))
+                                 (item-menu/keyboard-target state))]
+                    (if-let [center (editor/inversion-target (editor/document state) item)]
+                      (invert-stereocentre! session center)
+                      (message! session "Choose a stereocentre with a wedge or hashed wedge"))))
+                true)
             (and (= lower "s") (.-shiftKey event)) (do (swap! app-state editor/begin-stereo-edit) true)
             (and (= lower "e") (.-shiftKey event)) (do (swap! app-state editor/begin-condensation) true)
             (and (= lower "p") (.-shiftKey event)) (do (swap! app-state editor/begin-repeat) true)
@@ -1674,6 +1703,7 @@
      ["Boron, sodium, silicon" "Shift + B N S"]
      ["Chlorine, nitrogen, oxygen aliases" "L W Q"]
      ["Add a bond to an atom" "0 / 1"] ["Double bond left / right / centre" "L / R / C"]
+     ["Invert a stereocentre" "Shift + I"]
      ["Reshape an atom / duplicate a selection" "Option/Alt + drag"]
      ["Undo / redo" "⌘/Ctrl + Z / Shift + Z"] ["Copy as SMILES" "⌘/Ctrl + Shift + C"]
      ["Pan canvas" "Space + drag"] ["Fit drawing away from an atom / fit selection" "F / Shift + F"]
@@ -2089,7 +2119,8 @@
       (when-let [edit (:text-edit state)] [caption-editor session edit])
       (when-let [menu (:item-menu state)]
         ^{:key (:target menu)} [item-menu/panel session menu brush-options brush-previews
-                               #(edit-item! session) #(clean! session true) #(begin-alkene-flip! session %)])
+                               #(edit-item! session) #(clean! session true) #(begin-alkene-flip! session %)
+                               #(invert-stereocentre! session %)])
       (when (and (empty? (:nodes document)) (empty? (:objects document)) (not (editor/import-placement? state)))
         [:div.empty-hint "Choose Bond or Ring to start drawing. You can also paste SMILES or drop a file."])]
      (when (:template-panel state) [template-panel/panel session])

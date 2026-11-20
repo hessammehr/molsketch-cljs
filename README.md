@@ -73,6 +73,7 @@ Click **Ring fill**, then click or drag through ring interiors. The chevron open
 - Use **+ / −**, the atom menu or **Atom properties** to change formal charge. The usual hydrogen count adjusts with the charge, so a carboxylic **OH** becomes **O⁻**. Enter a **Hydrogen count** in Atom properties to override it. **.** cycles radical types. Imported label styling is retained.
 - Hover a bond and press **1–3** for its order, **W** for a wedge, or **H** for a hashed wedge. Add **Shift** to start the wedge at the other end.
 - With the matching wedge brush active, click an existing wedge to reverse its narrow and wide ends.
+- Right-click a stereocentre or its wedge and choose **Invert stereocentre**. **Shift-I** does the same at the pointer. Molsketch verifies the new configuration and the other stereocentres before applying the edit. An inverted hollow wedge uses a hashed wedge.
 - Choose **Coordinate bond** from the **Bond** chevron and drag from donor to acceptor. Click an existing coordinate bond with that brush to reverse its direction. CDX, CDXML, V3000 MOL/SDF, and SMILES preserve the bond and its direction.
 - Hover a bond and press **Enter** for a live preview of bond order, stroke, and double-bond placement. The numbered ends show where each wedge starts and the direction used for left and right. **Enter** applies the edit and **Escape** cancels.
 - Point at a double bond or select it and press **L**, **R**, or **C** to place its second stroke on the left or right of the bond direction, or centre both strokes.

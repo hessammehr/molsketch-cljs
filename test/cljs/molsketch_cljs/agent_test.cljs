@@ -373,6 +373,28 @@
           (.then (fn [_] (is (= 3 (count (:nodes ethanol)))) (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest invert-one-member-of-an-enhanced-stereo-group
+  (async done
+    (let [commands [{:op "insert" :text "F[C@H](Cl)[C@H](Br)O" :atoms [nil "left" nil "right" nil nil]}
+                    {:op "stereo-group" :group "or14" :items [["nodes" "left"] ["nodes" "right"]]}
+                    {:op "invert-stereocentre" :id "left"}]]
+      (-> (agent/apply-plan m/blank #{} (plan m/blank #{} commands))
+          (.then (fn [{:keys [document ids]}]
+                   (is (= {[:or 14] #{(second (ids "left")) (second (ids "right"))}} (m/stereo-groups document)))
+                   (js/Promise.all #js [(chemistry/write-smiles document)
+                                        (chemistry/canonical-smiles "F[C@@H](Cl)[C@H](Br)O |o1:1,3|")])))
+          (.then (fn [smiles] (is (apply = (array-seq smiles))) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest inversion-rejects-a-wedge-on-an-achiral-atom
+  (async done
+    (let [commands [{:op "insert" :text "CC" :atoms ["carbon" nil] :bonds ["bond"]}
+                    {:op "set-bond" :id "bond" :properties {:display "wedge"}}
+                    {:op "invert-stereocentre" :id "carbon"}]]
+      (-> (agent/apply-plan m/blank #{} (plan m/blank #{} commands))
+          (.then (fn [_] (is false "Inverted an unassigned centre") (done)))
+          (.catch (fn [error] (is (re-find #"^Command 3: .*no assigned tetrahedral configuration" (.-message error))) (done)))))))
+
 (deftest assigning-one-relative-group-to-two-stereocentres
   (async done
     (let [commands [{:op "insert" :text "F[C@H](Cl)[C@H](Br)O" :atoms [nil "left" nil "right" nil nil]}

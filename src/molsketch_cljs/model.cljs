@@ -45,6 +45,10 @@
    :hash :hash-end :hash-end :hash
    :hollow :hollow-end :hollow-end :hollow})
 
+(def opposite-wedge-face
+  {:wedge :hash :hash :wedge :wedge-end :hash-end :hash-end :wedge-end
+   :hollow :hash :hollow-end :hash-end})
+
 (defn wedged-atom [bond]
   (when (= 1 (:order bond 1))
     (case (:display bond)
@@ -92,8 +96,7 @@
     (v/translate pos [(- (* x dx) (* y dy)) (+ (* x dy) (* y dx))])))
 
 (defn reflect-bond [bond]
-  (let [display (get {:wedge :hash :hash :wedge :wedge-end :hash-end :hash-end :wedge-end
-                      :hollow :hash :hollow-end :hash-end} (:display bond))]
+  (let [display (opposite-wedge-face (:display bond))]
     (cond-> bond
       display (assoc :display display)
       (some? (:double-side bond)) (update :double-side -))))
@@ -280,6 +283,12 @@
 
 (defn expand-selection [document selection]
   (groups/expand (:groups document) selection))
+
+(defn stereocentre-bonds [document id]
+  (let [node (get-in document [:nodes id])]
+    (when (and node (not-any? node [:abbreviation :generic-nickname]))
+      (let [bonds (filter #(= id (wedged-atom (val %))) (:bonds document))]
+        (when-not (some (comp :abbreviation-ports val) bonds) bonds)))))
 
 (defn stereo-targets [document selection]
   (let [wedged (into #{} (keep wedged-atom) (vals (:bonds document)))]

@@ -95,13 +95,14 @@
                                              (:reaction-spacing-message (or (:gesture state) (:atom-edit state) (:branch-edit state)
                                                                            (:cleanup-edit state)))))
         (dissoc :gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
-                :transform-edit :alignment :branch-edit :reaction-edit :reaction-extension :bridge :cleanup-edit)
+                :transform-edit :alignment :branch-edit :reaction-edit :reaction-extension :bridge :cleanup-edit :stereo-inversion)
         (update :selection #(m/expand-selection document (set/intersection % items)))
         (update :hover #(when (items %) %)))))
 
 (defn cancel [state]
   (cond-> (dissoc state :gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
-                  :transform-edit :alignment :branch-edit :template-preview :reaction-extension :bridge :cleanup-edit)
+                  :transform-edit :alignment :branch-edit :template-preview :reaction-extension :bridge :cleanup-edit :stereo-inversion)
+    (:stereo-inversion state) (assoc :message "Stereocentre inversion cancelled")
     (:nudge state) (assoc :message "Move cancelled")
     (:alignment state) (assoc :message "Alignment cancelled")
     (:branch-edit state) (assoc :message (if (get-in state [:branch-edit :flip-alkene?])
@@ -2023,6 +2024,13 @@
             (assoc :selection (if remove? #{} (m/expand-selection updated #{[:objects id]})) :hover nil
                    :message (cond remove? "Caption removed" existing? "Caption updated"
                                   condition "Reaction condition placed" :else "Caption placed")))))))
+
+(defn inversion-target [document [kind id]]
+  (let [center (case kind
+                 :nodes id
+                 :bonds (m/wedged-atom (get-in document [:bonds id]))
+                 nil)]
+    (when (and center (seq (m/stereocentre-bonds document center))) center)))
 
 (defn stereo-selection [state]
   (m/stereo-targets (document state) (or (seq (:selection state)) (active-selection state))))
