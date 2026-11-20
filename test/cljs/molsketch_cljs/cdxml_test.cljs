@@ -41,6 +41,29 @@
     (is (seq (chemdraw/export-warnings document)))
     (is (empty? (cdxml/export-warnings document)))))
 
+(deftest edited-native-captions-are-literal-text
+  (let [runs [{:text "H"} {:text "2" :face 32} {:text "O"}]]
+    (doseq [interpretation [nil "yes" "no"]]
+      (let [source (str/replace source "<t id='7' p='0 40'>"
+                                (str "<t id='7' p='0 40' VendorNote='condition'"
+                                     (when interpretation (str " InterpretChemically='" interpretation "'")) ">"))
+            document (cdxml/read source)
+            layout (assoc-in document [:objects 7 :text-anchor] "middle")
+            edited (update-in document [:objects 7] assoc :text "H2O" :runs runs)
+            xml (parsed (cdxml/write edited))
+            binary (-> edited chemdraw/write cdx/write cdx/read chemdraw/read)
+            from-binary (parsed (cdxml/write binary))
+            caption #(find-element % "t" 7)]
+        (is (= source (cdxml/write document)))
+        (is (= interpretation (get-in (caption (parsed (cdxml/write layout))) [:attrs "InterpretChemically"])))
+        (is (= "condition" (get-in (caption xml) [:attrs "VendorNote"])))
+        (doseq [tree [xml from-binary]]
+          (let [text (caption tree)]
+            (is (= "no" (get-in text [:attrs "InterpretChemically"])))
+            (is (= "H2O" (cdxml/contents text)))
+            (is (= "32" (get-in (second (cdxml/children text "s")) [:attrs "face"])))
+            (is (= "OH" (cdxml/contents (find-element tree "t" 5))))))))))
+
 (deftest removing-a-condition-retains-the-surviving-native-step
   (let [source (str "<CDXML><page id='1'><fragment id='2'><n id='3' p='10 40' Element='7'/></fragment>"
                     "<fragment id='4'><n id='5' p='90 40' Element='8'/></fragment>"

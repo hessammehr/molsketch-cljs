@@ -227,8 +227,11 @@
                       (when (= draft (:stereo-edit @app-state))
                         (swap! app-state update :stereo-edit #(-> % (dissoc :pending) (assoc :error (.-message error))))))))))))
 
-(defn save! [session format]
-  (let [document (case format :native (current session) :smiles (exported-smiles session) (exported session))]
+(defn save! [session format & [selection?]]
+  (let [document (cond
+                   (not selection?) (current session)
+                   (= format :smiles) (exported-smiles session)
+                   :else (exported session))]
     (-> (js/Promise.resolve document)
         (.then (fn [document]
                  (case format
@@ -259,8 +262,8 @@
                                     "Drawing exported"))))
         (.catch #(message! session (str "Export failed: " (.-message %)))))))
 
-(defn print! [session]
-  (let [document (exported session)]
+(defn print! [session & [selection?]]
+  (let [document (if selection? (exported session) (current session))]
     (message! session (str/join " · " (cons "Choose Save as PDF in the print dialog" (drawing/artwork-warnings document))))
     (-> (printing/print-drawing document)
         (.catch #(message! session (str "Could not prepare the print preview: " (.-message %)))))))
@@ -441,7 +444,7 @@
             (and command (= lower "k") (.-shiftKey event)) (do (agent-panel/open! app-state) true)
             (and command (= lower "k")) (do (swap! app-state assoc :structure-input {:value "" :position (insert-position session)}) true)
             (and command (= lower "s")) (do (save! session :native) true)
-            (and command (= lower "p")) (do (print! session) true)
+            (and command (= lower "p")) (do (print! session true) true)
             (and command (= lower "d")) (do (swap! app-state editor/arrange-selection :duplicate nil) true)
             (and command (= lower "g")) (do (swap! app-state editor/arrange-selection (if (.-shiftKey event) :ungroup :group) nil) true)
             (and command (#{"+" "=" "-"} key))
@@ -1202,7 +1205,11 @@
        #(apply! label colour) {:title colour}])]])
 
 (defn file-menu [{:keys [app-state] :as session}]
-  (let [format (:export-format @app-state :svg)]
+  (let [{:keys [selection export-format] :or {export-format :svg}} @app-state
+        format-name (str/upper-case (name export-format))
+        pdf? (= :pdf export-format)
+        save (fn [selection?]
+               (if pdf? (print! session selection?) (save! session export-format selection?)))]
     [toolbox-menu "File" "file-menu"
      [:div.toolbox-popover
       [menu-action session "New drawing" #(new-drawing! session)]
@@ -1218,12 +1225,13 @@
       [menu-action session "Copy vector artwork" #(copy! session) {:title "⌘/Ctrl-C"}]
       [menu-action session "Copy SMILES" #(copy-smiles! session) {:title "⌘/Ctrl-Shift-C"}]
       [:div.toolbox-rule]
-      [menu-choice "Export format" (name format)
+      [menu-choice "Export format" (name export-format)
        [["svg" "SVG"] ["emf" "EMF"] ["pdf" "PDF"] ["cdx" "CDX"] ["cdxml" "CDXML"]
         ["mol" "MOL"] ["sdf" "SDF"] ["smiles" "SMILES"]]
        #(swap! app-state assoc :export-format (keyword %))]
-      [menu-action session (if (= format :pdf) "Print / PDF" (str "Save " (str/upper-case (name format))))
-       #(if (= format :pdf) (print! session) (save! session format))]]]))
+      [menu-action session (if pdf? "Print / PDF" (str "Save " format-name)) #(save false)]
+      (when (seq selection)
+        [menu-action session (if pdf? "Print selection / PDF" (str "Save selection as " format-name)) #(save true)])]]))
 
 (defn edit-menu [{:keys [app-state svg-element] :as session} state document]
   (let [selected? (seq (:selection state))

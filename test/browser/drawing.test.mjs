@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, resolve, sep } from "node:path";
 import { after, before, test } from "node:test";
-import { DOMParser } from "@xmldom/xmldom";
+import { DOMParser, XMLSerializer } from "@xmldom/xmldom";
 import { chromium } from "playwright";
 
 const publicRoot = resolve(import.meta.dirname, "../../resources/public");
@@ -898,7 +898,7 @@ test("pick and export a native charged atom by its visible label", async t => {
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
-      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+      tools.getByRole("button", { name: `Save selection as ${format.toUpperCase()}`, exact: true }).click(),
     ]);
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
     if (folder) await download.saveAs(resolve(folder, `script-label.${format}`));
@@ -2061,12 +2061,12 @@ test("choose an imported atom and ring bond to attach and fuse native drawings",
     await choose.click();
     await picker.waitFor();
   }
-  async function save(format) {
+  async function save(format, selection = false) {
     await tools.getByText("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
-      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+      tools.getByRole("button", { name: `Save ${selection ? "selection as " : ""}${format.toUpperCase()}`, exact: true }).click(),
     ]);
     return download;
   }
@@ -2088,7 +2088,7 @@ test("choose an imported atom and ring bond to attach and fuse native drawings",
   await page.mouse.click(...host);
   await choose.waitFor({ state: "detached" });
   await canvas.getByText("O", { exact: true }).waitFor();
-  assert.equal((await readFile(await (await save("smiles")).path(), "utf8")).trim(), "COc1ccccc1");
+  assert.equal((await readFile(await (await save("smiles", true)).path(), "utf8")).trim(), "COc1ccccc1");
 
   await canvas.press("Control+z");
   await countBonds(12);
@@ -2114,7 +2114,7 @@ test("choose an imported atom and ring bond to attach and fuse native drawings",
   await page.mouse.click(...hostEdge);
   await choose.waitFor({ state: "detached" });
   await canvas.getByText("N", { exact: true }).waitFor();
-  assert.equal((await readFile(await (await save("smiles")).path(), "utf8")).trim(), "c1ccc2cnccc2c1");
+  assert.equal((await readFile(await (await save("smiles", true)).path(), "utf8")).trim(), "c1ccc2cnccc2c1");
 
   await canvas.press("Escape");
   await canvas.locator("[data-transform-frame]").waitFor({ state: "detached" });
@@ -4446,12 +4446,12 @@ test("place a condition directly on each step of a drawn route", async t => {
   await page.mouse.click(...await point([1120, 440]));
   await screenshot(page, "condition-linked-route.png");
 
-  async function save(format, artifact = false) {
+  async function save(format, artifact = false, selection = false) {
     await tools.getByText("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
-      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+      tools.getByRole("button", { name: `Save ${selection ? "selection as " : ""}${format.toUpperCase()}`, exact: true }).click(),
     ]);
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
     if (artifact && folder) await download.saveAs(resolve(folder, `condition-linked-route.${format}`));
@@ -4504,6 +4504,39 @@ test("place a condition directly on each step of a drawn route", async t => {
   await canvas.press("Control+z");
   await first.waitFor();
   checkLinks(await save("cdxml"), "K2CO3");
+
+  const imported = new DOMParser().parseFromString(xml.toString(), "application/xml");
+  const oldCaption = Array.from(imported.getElementsByTagName("t")).find(t => t.textContent === "Oxidation");
+  oldCaption.removeAttribute("InterpretChemically");
+  await tools.getByText("File", { exact: true }).click();
+  await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+  await countBonds(0);
+  await tools.getByText("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles({
+    name: "native-condition.cdxml", mimeType: "application/xml", buffer: Buffer.from(new XMLSerializer().serializeToString(imported)),
+  });
+  await countBonds(21);
+  await first.hover();
+  await canvas.press("t");
+  await caption.fill("H2O");
+  const preview = canvas.locator("text").filter({ hasText: /^H2O$/ });
+  await preview.waitFor({ state: "attached" });
+  await caption.evaluate(input => input.setSelectionRange(1, 2));
+  await edit.getByRole("button", { name: "Subscript", exact: true }).click();
+  await preview.getByText("2", { exact: true }).waitFor({ state: "attached" });
+  await caption.press("Control+Enter");
+  await edit.waitFor({ state: "detached" });
+  const edited = await save("cdxml");
+  checkLinks(edited, "K₂CO₃", "H2O");
+  const saved = new DOMParser().parseFromString(edited.toString(), "application/xml");
+  const water = Array.from(saved.getElementsByTagName("t")).find(t => t.textContent === "H2O");
+  assert.equal(water.getAttribute("InterpretChemically"), "no");
+  assert.ok(Array.from(water.getElementsByTagName("s")).some(run => run.textContent === "2" && (Number(run.getAttribute("face")) & 32)));
+  assert.deepEqual((await save("smiles")).toString().trim().split(/\r?\n/), expected);
+  const selected = new DOMParser().parseFromString((await save("cdxml", false, true)).toString(), "application/xml");
+  assert.equal(selected.getElementsByTagName("n").length, 0);
+  assert.equal(selected.getElementsByTagName("step").length, 0);
+  assert.deepEqual(Array.from(selected.getElementsByTagName("t"), t => t.textContent), ["H2O"]);
 });
 
 test("keep neighbouring arrows and conditions with a moved reaction intermediate", async t => {

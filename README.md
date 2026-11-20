@@ -107,9 +107,9 @@ A completed drawing gesture is one undo step. Edits autosave in browser storage;
 
 ## Transfer
 
-**Save SVG** exports the selection, or the complete drawing when nothing is selected. Geometry and text have explicit styles and point dimensions; selection markers are excluded. **Copy SVG** writes native SVG artwork where the browser supports it and a self-contained SVG URL for draw.io and editable paste back into molsketch.
+**Save SVG** exports the whole drawing. Use **Save selection as SVG** for selected artwork. The other export formats offer the same scope choices. SVG includes explicit styles and point dimensions. **Copy vector artwork** writes native SVG where the browser supports it and a self-contained SVG URL for draw.io and editable paste back into molsketch.
 
-Choose **PDF** and click **Print / PDF**, or press **⌘/Ctrl-P**, for a vector print preview of the selection or drawing. Choose **Save as PDF** in the browser’s print dialog.
+Choose **PDF**, then **Print / PDF** for the drawing or **Print selection / PDF** for selected artwork. **⌘/Ctrl-P** prints the selection or the whole drawing when nothing is selected. Choose **Save as PDF** in the browser’s print dialog.
 
 In VectorCraft, use **Copy SVG** and paste for an editable group. In Inkscape for Mac, use **Save SVG**, then **File → Import** and choose **Include SVG image as editable object(s) in the current file**. You can also open the saved SVG as its own document.
 

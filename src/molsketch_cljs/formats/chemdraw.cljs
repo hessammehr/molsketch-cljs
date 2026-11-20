@@ -1045,6 +1045,16 @@
                                (fn [box] (vec (concat (cdx/point (mapv + (cdx/read-point (subvec box 0 8)) delta))
                                                        (cdx/point (mapv + (cdx/read-point (subvec box 8 16)) delta))))))))
 
+(defn- patch-caption [document resources id original before after]
+  (let [moved (move-text original (mapv - (:pos after) (:pos before)))]
+    (if (= (select-keys after caption-keys) (select-keys before caption-keys))
+      moved
+      (let [revised? (not= (select-keys after [:text :runs]) (select-keys before [:text :runs]))
+            properties (:properties (object-tree document resources id after))
+            ;; A rewritten caption is literal text, just like a new caption.
+            properties (cond-> properties (not revised?) (dissoc 0x708))]
+        (update moved :properties #(merge (dissoc % 0x704) properties))))))
+
 (defn patch-node [document resources id original before after]
   (let [replace-fragment? (and (:abbreviation after)
                                (or (not= (:abbreviation before) (:abbreviation after))
@@ -1399,11 +1409,7 @@
                                                  :nodes (patch-node document resources id original before after)
                                                  :bonds (patch-bond resources id original before after)
                                                  :objects (case (:kind after)
-                                                            :text (cond-> (move-text original (mapv - (:pos after) (:pos before)))
-                                                              (not= (select-keys after caption-keys) (select-keys before caption-keys))
-                                                              (update :properties
-                                                                      #(merge (dissoc % 0x704)
-                                                                              (dissoc (:properties (object-tree document resources id after)) 0x708))))
+                                                            :text (patch-caption document resources id original before after)
                                                             :plus (update original :properties merge (plus-symbol-properties document resources after))
                                                             :bracket (patch-bracket document resources original before after)
                                                             :arrow (patch-arrow document resources id original after))) :id id))))
