@@ -42,6 +42,7 @@
 
 (defn plus-symbol? [{:keys [tag properties]}]
   (and (= tag 0x8007) (not (contains? properties 0x13))
+       (not (seq (get properties 0xe)))
        (= 7 (cdx/integer (get properties 0xa00 [0]) false))
        (= 8 (cdx/integer (get properties 0xa07 [0]) false))))
 

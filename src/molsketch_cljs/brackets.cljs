@@ -2,6 +2,15 @@
   (:require [molsketch-cljs.curves :as curves]
             [molsketch-cljs.util :as v]))
 
+(def shapes #{:square :round :curly})
+
+(defn pair [shape [ax ay] [bx by]]
+  (let [left (min ax bx) right (max ax bx) top (min ay by) bottom (max ay by)
+        lip (/ (- bottom top) (if (= shape :square) 12 6))
+        base {:kind :bracket :bracket-type shape}]
+    [(assoc base :from [left bottom] :to [left top] :lip [lip 0])
+     (assoc base :from [right top] :to [right bottom] :lip [(- lip) 0])]))
+
 (defn geometry [{:keys [from to bracket-type lip]}]
   (let [axis (v/displacement from to)
         point (fn [along across] (v/translate from (v/translate (v/scale axis along) (v/scale lip across))))

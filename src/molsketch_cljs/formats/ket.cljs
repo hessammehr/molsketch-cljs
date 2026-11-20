@@ -60,20 +60,21 @@
 
 (def text-faces {"BOLD" 1 "ITALIC" 2 "UNDERLINE" 4 "SUPERSCRIPT" 64 "SUBSCRIPT" 32})
 
-(defn text-appearance [scale style]
+(defn text-appearance [font-size style]
   (if-let [face (text-faces style)]
     {:face face}
     (let [[_ px] (re-matches #"CUSTOM_FONT_SIZE_(\d+(?:\.\d+)?)px" style)]
       (require! (some? px) "Unsupported caption formatting")
-      {:size (* scale (/ (js/Number px) 40))})))
+      ;; Preserve explicit sizes relative to Ketcher's unstyled 14 px text.
+      {:size (* font-size (/ (js/Number px) 14))})))
 
-(defn line-runs [scale {:keys [text type depth inlineStyleRanges entityRanges data]}]
+(defn line-runs [font-size {:keys [text type depth inlineStyleRanges entityRanges data]}]
   (require! (and (string? text) (= "unstyled" type) (zero? (or depth 0))
                  (empty? entityRanges) (empty? data)) "Unsupported caption block")
   (let [styles (mapv (fn [{:keys [offset length style]}]
                        (require! (and (int? offset) (int? length) (<= 0 offset (+ offset length) (count text)))
                                  "Invalid caption range")
-                       [offset (+ offset length) (text-appearance scale style)])
+                       [offset (+ offset length) (text-appearance font-size style)])
                      inlineStyleRanges)
         points (sort (into #{0 (count text)} (mapcat #(take 2 %) styles)))]
     (for [[start end] (partition 2 1 points)]
@@ -86,12 +87,12 @@
 (defn caption [scale {:keys [content position]}]
   (let [{:keys [blocks entityMap]} (parse-json content)
         _ (require! (and (vector? blocks) (empty? entityMap)) "Unsupported caption content")
-        font-size (* scale 0.35)
-        runs (captions/compact (apply concat (interpose [{:text "\n"}] (map #(line-runs scale %) blocks))))
+        font-size (:font-size m/default-style)
+        runs (captions/compact (apply concat (interpose [{:text "\n"}] (map #(line-runs font-size %) blocks))))
         first-line (take-while #(not (str/includes? (:text %) "\n")) runs)
         ascent (* 0.74 (reduce max font-size (keep :size first-line)))
         [x y] (point scale position)]
-    (captions/with-runs {:kind :text :pos [x (+ y ascent)] :style {:font-size font-size}} runs)))
+    (captions/with-runs {:kind :text :pos [x (+ y ascent)]} runs)))
 
 (defn drawing-object [scale {:keys [type data location prop] :as object}]
   (case type

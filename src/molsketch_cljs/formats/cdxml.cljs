@@ -10,6 +10,7 @@
             [molsketch-cljs.formats.cdx-reactions :as reactions]
             [molsketch-cljs.formats.cdx-spacing :as spacing]
             [molsketch-cljs.formats.cdx-stereo :as stereo]
+            [molsketch-cljs.formats.cdx-symbols :as symbols]
             [molsketch-cljs.formats.cdx-text :as text]
             [molsketch-cljs.formats.cdxml-schema :as schema]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
@@ -60,6 +61,21 @@
   {"s" #{"font" "face" "size" "color"} "fonttable" #{} "font" #{"id" "name" "charset"}
    "colortable" #{} "color" #{"r" "g" "b"}})
 
+(defn- represented-properties [node]
+  (into [] (mapcat (fn [mark]
+                     (let [attrs (:attrs mark)]
+                       (when-let [[tag] (get schema/by-name (attrs "attribute"))]
+                         (concat (cdx/bytes (schema/integer (attrs "object") 4 false) 4)
+                                 (cdx/bytes tag 2))))))
+        (children node "represent")))
+
+(defn- represent-elements [data]
+  (for [entry (partition 6 data)
+        :let [id (cdx/integer (vec (take 4 entry)) false)
+              tag (cdx/integer (vec (drop 4 entry)) false)]
+        :when (get schema/by-tag tag)]
+    (element "represent" {"object" (str id) "attribute" (second (get schema/by-tag tag))} [])))
+
 (def chemical-properties #{"NodeType" "Element" "ElementList" "GenericList" "Charge" "Isotope" "Radical" "NumHydrogens" "Order" "B" "E" "AS" "BS"
                            "EnhancedStereoType" "EnhancedStereoGroupNum" "Geometry" "BondOrdering" "Attachments"})
 
@@ -87,6 +103,7 @@
                                     (try (if-let [encoded (if (and (= "objecttag" (:name node)) (= "Name" name)
                                                                   (or (= "enhancedstereo" value)
                                                                       (chemdraw/native-repeat-tag-names value)
+                                                                      (= symbols/overall-charge-name value)
                                                                       (anchors/tag-name? value)
                                                                       (arc/tag-name? value)
                                                                       (equilibrium/tag-name? value)
@@ -106,7 +123,9 @@
                                                                              :items (case (:name node) "n" #{[:nodes id]} "b" #{[:bonds id]} nil)
                                                                              :message "An unsupported CDXML property value is retained in the source."})) props)
                                              (throw error)))) props)) {} attrs)
+                    represented (represented-properties node)
                     properties (cond-> properties
+                                 (seq represented) (assoc 0xe represented)
                                  (= "CDXML" (:name node)) (assoc 0x100 (font-data node) 0x300 (color-data node)
                                                                  0x80a (style-data attrs "Label") 0x80b (style-data attrs "Caption"))
                                  (= "t" (:name node)) (assoc 0x700 (text-data node defaults (= parent "n"))))
@@ -116,7 +135,7 @@
                     unknown (remove #(or (= % "id") (contains? schema/by-name %) (style-attributes %)) (keys attrs))]
                 (doseq [child (:children node)
                         :when (and (:name child) (not (contains? schema/object-tags (:name child)))
-                                   (not (#{"fonttable" "colortable" "s"} (:name child))))]
+                                   (not (#{"fonttable" "colortable" "s" "represent"} (:name child))))]
                   (swap! warnings conj {:kind :unsupported-cdxml :element (:name child)
                                         :message "An unsupported CDXML object is retained in the source but is not yet editable."}))
                 (when (seq unknown)
@@ -196,6 +215,7 @@
                                                 (and (= 0x8 tag) (= 0x8011 (:tag object))
                                                      (or (stereo/marker? object)
                                                          (= data chemdraw/bracket-tag-name) (= data chemdraw/repeat-pattern-tag-name)
+                                                         (= data symbols/overall-charge-bytes)
                                                          (anchors/tag-bytes? data)
                                                          (arc/tag-bytes? data)
                                                          (equilibrium/tag-bytes? data)
@@ -216,6 +236,9 @@
                                       (if (and (map? child) (contains? child :object))
                                         (when-let [object (get by-index (:object child))] (tree-element tree object)) child)) (:children source))
                               (map #(tree-element tree %) (remove #(some? (:xml-index %)) (:children object)))))
+        children (if (changed 0xe)
+                   (into (filterv #(not= "represent" (:name %)) children) (represent-elements (get properties 0xe)))
+                   children)
         children (reduce (fn [children [tag name replacement]]
                            (if (and (changed tag) (get properties tag))
                              (let [original (first (filter #(= name (:name %)) children))]
@@ -246,7 +269,7 @@
   (let [document (chemdraw/place-on-page document)]
     (serialize document (chemdraw/write-for-transfer document))))
 
-(def special-properties #{0x100 0x300 0x700 0x80a 0x80b})
+(def special-properties #{0xe 0x100 0x300 0x700 0x80a 0x80b})
 
 (defn changed-run-metadata? [object]
   (let [source (:xml object) original (get-in source [:properties 0x700]) current (get-in object [:properties 0x700])

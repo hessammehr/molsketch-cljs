@@ -2,6 +2,7 @@
   (:require [clojure.set :as set]
             [molsketch-cljs.groups :as groups]
             [molsketch-cljs.ring-fills :as ring-fills]
+            [molsketch-cljs.symbols :as symbols]
             [molsketch-cljs.util :as v]))
 
 ;; Coordinates and drawing dimensions are points, as in the reference CDX.
@@ -561,7 +562,16 @@
                     (map - (v/displacement origin (f [0 1])) [0 1])))))
 
 (defn transform-node [node f]
-  (let [node (cond-> (update node :pos f) (:abbreviation-axis node) (update :abbreviation-axis f))]
+  (let [position (:pos node)
+        transformed (f position)
+        node (cond-> (assoc node :pos transformed)
+               (:abbreviation-axis node) (update :abbreviation-axis f)
+               (seq (:chemical-symbols node))
+               (update :chemical-symbols
+                       (fn [marks]
+                         (mapv #(cond-> % (:offset %)
+                                         (update :offset (fn [offset] (v/displacement transformed (f (v/translate position offset))))))
+                               marks))))]
     (if (translation? f)
       (cond-> node
         (:label-pos node) (update :label-pos f)
@@ -760,7 +770,10 @@
                (not= (select-keys original chemical-keys) (select-keys node chemical-keys)))
       (throw (ex-info "Expand the abbreviation before editing its atoms. Use Text to change its name." {:atom id})))
     (let [node (if (and (:tetrahedral-order node) (not= (:elem original :C) (:elem node :C)))
-                 (assoc (dissoc node :tetrahedral-order) :clear-source-stereo? true) node)]
+                 (assoc (dissoc node :tetrahedral-order) :clear-source-stereo? true) node)
+          node (if-let [marks (seq (symbols/marks node))]
+                 (assoc node :chemical-symbols (vec marks))
+                 (dissoc node :chemical-symbols))]
       (retain-tetrahedral-orders (assoc-in document [:nodes id] node) [id]))))
 
 (defn nearest-free-port [document id other]

@@ -2,6 +2,7 @@
   (:require [cljs.test :refer-macros [deftest is]]
             [clojure.string :as str]
             [molsketch-cljs.captions :as captions]
+            [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdxml :as cdxml]
@@ -29,7 +30,7 @@
         draft (editor/begin-caption initial nil 1)
         revised (-> draft (editor/change-caption-size "15") editor/apply-caption editor/document)
         invalid (editor/change-caption-size draft "")]
-    (is (= 13 (get-in created [:objects 2 :style :font-size])))
+    (is (= (get-in base [:style :font-size]) (:font-size (drawing/style created (get-in created [:objects 2])))))
     (is (= (get-in base [:objects 1]) (get-in created [:objects 1])))
     (is (= [15 12 15] (mapv :size (get-in revised [:objects 1 :runs]))))
     (is (= [nil 32 nil] (mapv :face (get-in revised [:objects 1 :runs]))))

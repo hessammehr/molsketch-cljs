@@ -18,9 +18,11 @@
             [molsketch-cljs.formats.cdx-text :as text]
             [molsketch-cljs.formats.cdx-source :as source]
             [molsketch-cljs.formats.cdx-stereo :as stereo]
+            [molsketch-cljs.formats.cdx-symbols :as decorations]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.groups :as groups]
             [molsketch-cljs.ring-fills :as ring-fills]
+            [molsketch-cljs.symbols :as symbols]
             [molsketch-cljs.typography :as typography]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.util :as v]))
@@ -384,6 +386,18 @@
     (when (and (<= (count patterns) 1) (every? #(zero? (number-prop % 0xa26 0)) (cons group graphics)))
       (repeat-patterns (or (first patterns) (number-prop group 0xa25 0))))))
 
+(defn- face-bracket-toward [{:keys [from to lip] :as mark} center]
+  (cond-> mark
+    (and center (neg? (v/inner-product (v/displacement (v/scale (v/translate from to) 0.5) center) lip)))
+    (update :lip v/invert)))
+
+(defn- group-plain-brackets [document marks center]
+  (let [items (set (map #(vector :objects %) marks))
+        placed (reduce #(update-in %1 [:objects %2] face-bracket-toward center) document marks)]
+    (if (every? (m/expand-selection placed #{(first items)}) items)
+      placed
+      (first (m/group-items placed items)))))
+
 (defn attach-brackets [document tree fonts]
   (reduce
    (fn [document [group items]]
@@ -402,22 +416,28 @@
            members (if attachments complete members)
            points (keep #(get-in document [:nodes % :pos]) (m/selection-nodes document items))
            center (when (seq points) (v/scale (reduce v/translate points) (/ 1 (count points))))
+           plain-pair? (and (= 2 (count marks) (count graphics)) (nil? label)
+                            (not-any? #(= 0x8019 (:tag %)) (source/objects group))
+                            (every? #(and (zero? (number-prop % 0xa24 0))
+                                          (not-any? (partial prop %) [0xa25 0xa26 0xa28 0xa29 0xa2a]))
+                                    (cons group source-marks)))
            warning {:kind :unsupported-chemistry :feature :bracketed-group :object (:id group) :items items
                     :unrendered-brackets? (or (empty? marks) (not= (count graphics) (count marks)))
                     :message (if attachments
                                "The source includes bracketed chemistry. Keep the repeat in a drawing or connection-table file."
                                "The source includes bracketed chemistry with unsupported annotations. Use CDX or CDXML to retain the original group.")}]
-       (reduce (fn [document id]
-                 (update-in document [:objects id]
-                            (fn [{:keys [from to lip] :as mark}]
-                              (cond-> (-> mark (update :bracket-members (fnil into #{}) members)
-                                             (update :bracket-peers (fnil into #{}) marks))
-                                (and center (neg? (v/inner-product (v/displacement (v/scale (v/translate from to) 0.5) center) lip)))
-                                (update :lip v/invert)
-                                label (assoc :repeat-label label)
-                                (get attachments id) (assoc :bracket-crossings (attachments id)
-                                                            :repeat-connectivity connectivity)))))
-               (update document :warnings (fnil conj []) warning) marks)))
+       (if plain-pair?
+         (group-plain-brackets document marks center)
+         (reduce (fn [document id]
+                   (update-in document [:objects id]
+                              (fn [mark]
+                                (cond-> (-> mark (face-bracket-toward center)
+                                                 (update :bracket-members (fnil into #{}) members)
+                                                 (update :bracket-peers (fnil into #{}) marks))
+                                  label (assoc :repeat-label label)
+                                  (get attachments id) (assoc :bracket-crossings (attachments id)
+                                                              :repeat-connectivity connectivity)))))
+                 (update document :warnings (fnil conj []) warning) marks))))
    document (bracketed-items tree)))
 
 (defn move-bracket-graphics [tree baseline document]
@@ -479,6 +499,8 @@
         source-id (atom (reduce max 0 (map :id (tree-seq #(seq (:children %)) :children tree))))
         fresh-id #(swap! source-id inc)
         style (document-style tree fonts colors)
+        symbol-attachments (decorations/attachments tree)
+        atom-marks (decorations/groups symbol-attachments #(object-style % colors))
         objects (source/objects tree)
         bonds (filter #(= 0x8005 (:tag %)) objects)
         incident (reduce (fn [index bond]
@@ -528,6 +550,7 @@
                                      :abbreviation-axis (v/translate p (v/normalize (:direction group) (:bond-length style)))})
                                   (when (or (prop object 0x442) (prop object 0x443)) {:label-visibility :show})
                                   (when (prop object 0x444) {:hide-hydrogens? true})
+                                  (when-let [marks (atom-marks id)] {:chemical-symbols marks})
                                   (when (seq runs) {:label-runs runs :label (apply str (map :text runs))
                                                    :label-anchor (get {-1 :end 1 :middle} justification :start)
                                                    :label-reverse? (= 3 alignment)
@@ -541,8 +564,9 @@
                   0x8006
                   (let [runs (text-runs object fonts colors)]
                     (swap! result assoc-in [:objects id]
-                           (merge common {:kind :text :pos p :runs runs :text (apply str (map :text runs))}
-                                  (case (signed-prop object 0x701 0) -1 {:text-anchor "end"} 1 {:text-anchor "middle"} {}))))
+                           (cond-> (merge common {:kind :text :pos p :runs runs :text (apply str (map :text runs))}
+                                          (case (signed-prop object 0x701 0) -1 {:text-anchor "end"} 1 {:text-anchor "middle"} {}))
+                             (decorations/overall-charge? object) (assoc :overall-charge? true))))
                   0x8007
                   (cond
                     (source/shape-type object)
@@ -625,16 +649,21 @@
 
 (def label-keys [:elem :element-list :label :generic-nickname :label-runs :label-face :label-visibility :label-alignment :hide-hydrogens?
                  :style :charge :isotope :radical :hydrogen-count :attachment-point])
+
+(defn- drawn-charge? [node]
+  (some (comp symbols/charge-signs :symbol) (symbols/marks node)))
 (def caption-keys [:text :runs :style :text-anchor])
 
 (defn regenerate-label? [before after]
   (or (not= (select-keys before label-keys) (select-keys after label-keys))
+      (not= (boolean (drawn-charge? before)) (boolean (drawn-charge? after)))
       (some #(and (contains? before %) (not (contains? after %))) [:label-pos :label-box])))
 
 (defn export-resources [document tree annotations]
   (let [baseline (get-in document [:cdx-source :baseline])
         hidden (keep :abbreviation (vals (:nodes document)))
         all-entities (concat (vals annotations) (vals (:nodes document)) (vals (:bonds document)) (vals (:objects document))
+                             (mapcat :chemical-symbols (vals (:nodes document)))
                              (mapcat #(concat (vals (:nodes %)) (vals (:bonds %))) hidden))
         entities (concat (vals annotations)
                          (for [[id node] (:nodes document)
@@ -735,9 +764,10 @@
       (let [runs (drawing/atom-runs document id)
             isotope (when (and (:isotope node) (not (and (= :H (:elem node)) (#{2 3} (:isotope node))))) (first runs))
             runs (vec (if isotope (rest runs) runs))
-            radical (when (pos? (:radical node 0)) (peek runs))
+            radical (when (and (pos? (:radical node 0))
+                               (not-any? #(= :electron (:symbol %)) (symbols/marks node))) (peek runs))
             runs (if radical (pop runs) runs)
-            charge (:charge node 0)
+            charge (if (drawn-charge? node) 0 (:charge node 0))
             charge-run (when-not (zero? charge) (peek runs))
             formula (if charge-run (pop runs) runs)
             sign (when charge-run (if (pos? charge) "+" "-"))
@@ -964,7 +994,7 @@
   (case (:kind object)
     :text (let [runs (or (:runs object) [{:text (:text object)}])
                 box (typography/bounds (drawing/style document object) object runs (:pos object))]
-            {:tag 0x8006 :id id :children []
+            {:tag 0x8006 :id id :children (if (:overall-charge? object) [decorations/overall-charge-tag] [])
              :properties (cond-> {0x200 (cdx/point (:pos object))
                                    0x701 (cdx/bytes (get {"end" -1 "middle" 1} (:text-anchor object) 0) 1)
                                    0x700 (styled-string document resources object runs)
@@ -1537,6 +1567,7 @@
                    (get-in document [:cdx-source :tree]) (update-in [:cdx-source :tree] stereo/normalize-tree))
         document (imported-sources document)
         {:keys [tree baseline partial? aromatic-graphics ring-fill-graphics]} (:cdx-source document)
+        previous-symbols (set (keys (decorations/attachments tree)))
         annotations (drawing/stereo-label-layouts document)
         resources (export-resources document (or tree (empty-tree document)) annotations)
         tree (:tree resources)
@@ -1590,6 +1621,7 @@
         (write-automatic-double-centres document)
         (spacing/write-bonds document)
         (anchors/write-tags document baseline)
+        (decorations/write-marks document previous-symbols #(color-id resources %))
         (fills/write-fills document baseline #(color-id resources (str/lower-case %)) ring-fill-graphics))))
 
 (defn write [document]

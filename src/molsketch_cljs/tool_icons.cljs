@@ -10,7 +10,17 @@
    :ring "M5 2.8h6l3 5.2-3 5.2H5L2 8Z"
    :five-ring "m8 2 5.7 4.2-2.2 6.8h-7L2.3 6.2Z"
    :benzene "M5 2.8h6l3 5.2-3 5.2H5L2 8ZM6 4.8h4m1.7 3.6-2 3.5m-4.2-.5-2-3.5"
-   :text "M3.5 3.6h9M8 3.6v9"})
+   :text "M3.5 3.6h9M8 3.6v9"
+   :square-brackets "M5.5 2.5H3v11h2.5m5-11H13v11h-2.5"
+   :round-brackets "M5.5 2.5C2 5 2 11 5.5 13.5m5-11C14 5 14 11 10.5 13.5"
+   :curly-brackets "M6 2.5c-3 0-1 5.5-4.3 5.5C5 8 3 13.5 6 13.5m4-11c3 0 1 5.5 4.3 5.5L14.3 8C11 8 13 13.5 10 13.5"
+   :flip-barb "M2 8h12M11 5l3 3m-3 3 3-3M5 5l-2 3 2 3"
+   :formal-plus "M3.5 8h9M8 3.5v9"
+   :formal-minus "M3.5 8h9"
+   :circle-plus "M5 8h6M8 5v6M14 8a6 6 0 1 1-12 0 6 6 0 1 1 12 0Z"
+   :circle-minus "M5 8h6M14 8a6 6 0 1 1-12 0 6 6 0 1 1 12 0Z"
+   :overall-plus "M4 2.5H2v11h2m8-11h2v11h-2M5.5 8h5M8 5.5v5"
+   :overall-minus "M4 2.5H2v11h2m8-11h2v11h-2M5.5 8h5"})
 
 (defn icon [kind]
   [:svg.tool-icon {:viewBox "0 0 16 16" :aria-hidden true :focusable "false"
@@ -19,4 +29,7 @@
    (case kind
      :wedge [:path {:d "m2 12 11-9 1.5 3.2Z" :fill "currentColor" :stroke "none"}]
      :ring-fill [:path {:d (outlines :ring) :fill "currentColor" :fill-opacity 0.30}]
+     :radical [:circle {:cx 8 :cy 8 :r 2.25 :fill "currentColor" :stroke "none"}]
+     :lone-pair [:g {:fill "currentColor" :stroke "none"}
+                 [:circle {:cx 5 :cy 8 :r 1.8}] [:circle {:cx 11 :cy 8 :r 1.8}]]
      [:path {:d (outlines kind)}])])

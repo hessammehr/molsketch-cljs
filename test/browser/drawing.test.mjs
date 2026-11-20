@@ -2107,12 +2107,13 @@ test("compact toolbar draws and reopens a filled fused ring reaction", async t =
     await tools.getByRole("button", { name: "Select", exact: true }).getByText("Select").waitFor();
   }
   await page.setViewportSize({ width: 720, height: 540 });
-  await checkToolbar(720, 43);
+  await checkToolbar(720, 75);
   for (const name of ["Select", "Lasso", "Eraser", "Bond", "Double bond", "Wedge bond", "Chain", "Nitrogen (N)",
-    "Oxygen (O)", "Ring", "5-ring", "Benzene", "Ring fill", "Arrow", "Text"]) {
+    "Oxygen (O)", "Chemical symbols", "Ring", "5-ring", "Benzene", "Ring fill", "Arrow", "Brackets", "Text"]) {
     const button = tools.getByRole("button", { name, exact: true });
     const box = await button.boundingBox();
-    assert.ok(box && box.width >= 28 && box.x >= 0 && box.x + box.width <= 720, `${name} stays in the toolbar`);
+    assert.ok(box && box.width >= 28 && box.x >= 0 && box.x + box.width <= 720 && box.y < 43,
+      `${name} stays in the first toolbar row`);
   }
   assert.equal(await tools.getByRole("button", { name: "Double bond", exact: true }).getAttribute("title"), "Double bond (2)");
 
@@ -2155,7 +2156,7 @@ test("compact toolbar draws and reopens a filled fused ring reaction", async t =
   await addCondition.waitFor();
 
   await page.setViewportSize({ width: 360, height: 700 });
-  await checkToolbar(360, 76);
+  await checkToolbar(360, 108);
   const reaction = page.locator(".reaction-controls > button");
   const rows = await reaction.evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().y));
   assert.equal(rows.length, 5);
@@ -6300,25 +6301,28 @@ test("choose a pictured arrow style and bend through straight with a live snap o
   await arrow.press("ArrowDown");
   const choices = drawer.getByRole("button");
   await choices.first().waitFor();
-  assert.equal(await choices.count(), 8);
-  assert.equal(await drawer.locator("button svg").count(), 8);
+  assert.equal(await choices.count(), 9);
+  assert.equal(await drawer.locator("button svg").count(), 9);
+  assert.equal((await drawer.innerText()).trim(), "");
   assert.equal(await tools.getByRole("button", { name: "Curved arrow", exact: true }).count(), 1);
-  await drawer.getByText("Drag the middle handle to bend. Hold ⌘/Ctrl to bypass snap.", { exact: true }).waitFor();
+  assert.equal(await choices.first().getAttribute("title"), "Straight arrow (A)");
   assert.equal(await arrow.getAttribute("title"), "Arrow · Straight arrow");
   const icon = locator => locator.locator("svg:visible").innerHTML();
   assert.equal(await icon(arrow), await icon(choices.first()));
   await screenshot(page, "arrow-style-drawer.png");
-  const focusedStyle = () => drawer.locator("button:focus .arrow-style-name").innerText();
+  const focusedStyle = () => drawer.locator("button:focus").getAttribute("aria-label");
   assert.equal(await focusedStyle(), "Straight arrow");
   await page.keyboard.press("ArrowRight");
-  assert.equal(await focusedStyle(), "Curved arrow");
+  assert.equal(await focusedStyle(), "Equilibrium arrows");
   await page.keyboard.press("ArrowLeft");
   assert.equal(await focusedStyle(), "Straight arrow");
   await page.keyboard.press("End");
+  assert.equal(await focusedStyle(), "Fishhook arrow, opposite barb");
+  await page.keyboard.press("ArrowLeft");
   assert.equal(await focusedStyle(), "Fishhook arrow");
-  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowLeft");
   assert.equal(await focusedStyle(), "Bézier arrow");
-  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowLeft");
   assert.equal(await focusedStyle(), "Curved arrow");
   await page.keyboard.press("Enter");
   await drawer.waitFor({ state: "hidden" });
@@ -6327,13 +6331,13 @@ test("choose a pictured arrow style and bend through straight with a live snap o
   assert.equal(await arrow.getAttribute("title"), "Arrow · Curved arrow");
   await arrow.press("ArrowDown");
   assert.equal(await focusedStyle(), "Curved arrow");
-  assert.equal(await icon(arrow), await icon(choices.filter({ hasText: "Curved arrow" })));
+  assert.equal(await icon(arrow), await icon(drawer.getByRole("button", { name: "Curved arrow", exact: true })));
   await page.setViewportSize({ width: 390, height: 670 });
   await choices.first().waitFor();
   const box = await drawer.boundingBox();
   assert.ok(box.x >= 0 && box.x + box.width <= 390);
   assert.ok(box.height < 280, `the drawer should leave room to draw, got ${box.height}px tall`);
-  assert.equal(await icon(arrow), await icon(choices.filter({ hasText: "Curved arrow" })));
+  assert.equal(await icon(arrow), await icon(drawer.getByRole("button", { name: "Curved arrow", exact: true })));
   await screenshot(page, "arrow-style-drawer-compact.png");
   await page.setViewportSize({ width: 576, height: 670 });
   const wrapped = await drawer.boundingBox();
@@ -6453,6 +6457,126 @@ test("choose a pictured arrow style and bend through straight with a live snap o
   await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/xml", buffer });
   await path.waitFor({ state: "attached" });
   near(await path.evaluate(p => p.getTotalLength()), length, 0.14);
+});
+
+test("choose either fishhook barb and flip it without bending the arrow", async t => {
+  const { page, canvas, tools, tool, drag } = await drawing(t);
+  const shaft = canvas.locator('path[fill="none"][stroke-width]');
+  const head = canvas.locator('path[fill="#000000"]');
+  const main = tools.getByRole("button", { name: "Arrow", exact: true });
+  await arrowStyle(tools, "Fishhook arrow, opposite barb");
+  await main.and(tools.locator('[title="Arrow · Fishhook arrow, opposite barb"]')).waitFor();
+  await drag([265, 300], [505, 300]);
+  await head.waitFor();
+  const geometry = await shaft.getAttribute("d");
+  const shape = await head.getAttribute("d");
+  await tool("Select");
+  await page.mouse.click(...await shaft.evaluate(path => {
+    const point = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [point.x, point.y];
+  }));
+  await page.getByRole("button", { name: "Flip fishhook barb", exact: true }).click();
+  await page.waitForFunction(previous => document.querySelector('svg.canvas path[fill="#000000"]').getAttribute("d") !== previous, shape);
+  assert.deepEqual(pathPoints(await shaft.getAttribute("d")).slice(0, 4), pathPoints(geometry).slice(0, 4));
+  assert.notEqual(await head.getAttribute("d"), shape);
+  await canvas.press("Control+z");
+  await page.waitForFunction(previous => document.querySelector('svg.canvas path[fill="#000000"]').getAttribute("d") === previous, shape);
+  assert.equal(await head.getAttribute("d"), shape);
+});
+
+test("new caption sizes follow the drawing's atom labels", async t => {
+  const { page, canvas, tools, tool, click } = await drawing(t);
+  const size = page.getByRole("spinbutton", { name: "Caption size in points" });
+  await tool("Text");
+  await click(200, 180);
+  await size.waitFor();
+  assert.equal(await size.inputValue(), "10");
+  await page.keyboard.press("Escape");
+  const source = Buffer.from('<CDXML LabelSize="11"><page id="1"><fragment id="2"><n id="3" p="40 40" Element="7"/></fragment></page></CDXML>');
+  await tools.getByText("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles({ name: "label-size.cdxml", mimeType: "application/xml", buffer: source });
+  await canvas.locator("text").first().waitFor();
+  await tool("Text");
+  await click(200, 180);
+  await size.waitFor();
+  assert.equal(await size.inputValue(), "11");
+});
+
+test("draw a bracketed charged radical annotation from icon drawers", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  const marked = canvas.locator('[data-chemical-symbol="circle-plus"]');
+  const lonePair = canvas.locator('[data-chemical-symbol="lone-pair"]');
+  const radical = canvas.locator('[data-chemical-symbol="electron"]');
+  const brackets = canvas.locator('[data-repeat-bracket="square"]');
+  const overall = canvas.locator("text").filter({ hasText: /^\+$/ });
+  const choose = async (drawer, name) => {
+    await tools.getByLabel(drawer, { exact: true }).click();
+    const entry = tools.getByRole("button", { name, exact: true });
+    assert.equal((await entry.innerText()).trim(), "");
+    assert.equal(await entry.getAttribute("title"), name);
+    await entry.click();
+  };
+  const symbol = name => choose("Charges, radicals and lone pairs", name);
+  const save = async format => {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
+    const name = `chemical-toolbar.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder && format !== "smiles") await download.saveAs(resolve(folder, name));
+    return { name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) };
+  };
+
+  await tool("Bond");
+  await drag([220, 270], [256, 270]);
+  await drag([540, 270], [576, 270]);
+  await countBonds(2);
+  await tool("Oxygen (O)");
+  await click(256, 270);
+  await symbol("Increase formal charge with circled plus");
+  await click(256, 270);
+  await marked.waitFor();
+  await symbol("Add or remove a lone pair on atom");
+  await click(256, 270);
+  await lonePair.waitFor();
+  await symbol("Toggle free radical on atom");
+  await click(576, 270);
+  await radical.waitFor();
+  await symbol("Place overall positive charge");
+  await click(409, 222);
+  await overall.waitFor();
+  await choose("Bracket styles", "Square brackets");
+  await drag([187, 222], [329, 311]);
+  await brackets.nth(1).waitFor();
+  assert.equal(await brackets.count(), 2);
+  await canvas.press("Control+z");
+  await brackets.first().waitFor({ state: "detached" });
+  await canvas.press("Control+Shift+z");
+  await brackets.nth(1).waitFor();
+  await tool("Select");
+  await screenshot(page, "chemical-toolbar-artwork.png");
+  const expected = "C[OH2+].[CH2]C";
+  assert.equal((await save("smiles")).buffer.toString().trim(), expected);
+  const payloads = [await save("cdxml"), await save("cdx")];
+  const xml = new DOMParser().parseFromString(payloads[0].buffer.toString("utf8"), "application/xml");
+  const circle = Array.from(xml.getElementsByTagName("graphic")).find(graphic => graphic.getAttribute("SymbolType") === "CirclePlus");
+  assert.equal(circle.getElementsByTagName("represent")[0].getAttribute("attribute"), "Charge");
+  for (const payload of payloads) {
+    await file.click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(payload);
+    await countBonds(2);
+    await brackets.nth(1).waitFor();
+    await marked.waitFor();
+    await lonePair.waitFor();
+    await radical.waitFor();
+    await overall.waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(), expected);
+  }
 });
 
 test("keep the fishhook barb flush with its shaft after reshaping", async t => {
@@ -11212,7 +11336,7 @@ test("arrange a two-step route around neighbouring artwork", async t => {
   await click(413,267);
   await countBonds(26);
   await tool("Text");
-  await click(637,269);
+  await canvas.click({position:{x:637,y:269},modifiers:["Alt"]});
   const caption = page.getByRole("dialog",{name:"Place caption"});
   await caption.getByRole("textbox",{name:"Caption"}).fill("Comparison standard");
   await caption.getByRole("button",{name:"Place",exact:true}).click();

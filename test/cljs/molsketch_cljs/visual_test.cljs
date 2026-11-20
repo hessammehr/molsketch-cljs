@@ -16,6 +16,24 @@
 
 (defn digest [source] (.digest (.update (crypto/createHash "sha256") source) "hex"))
 
+(deftest native-saves-keep-chemical-symbols-and-plain-brackets-editable
+  (let [input (cdxml/read (fs/readFileSync "test/fixtures/transfer/chemical-toolbar.cdxml" "utf8"))
+        binary (-> (fs/readFileSync "test/fixtures/native/chemical-toolbar.cdx") cdx/read chemdraw/read)
+        xml (cdxml/read (fs/readFileSync "test/fixtures/native/chemical-toolbar.cdxml" "utf8"))]
+    (doseq [document [input binary xml]
+            :let [oxygen (ffirst (filter #(= :O (:elem (val %))) (:nodes document)))
+                  radical (ffirst (filter #(= 2 (:radical (val %))) (:nodes document)))
+                  brackets (into #{} (keep (fn [[id object]]
+                                             (when (= :square (:bracket-type object)) [:objects id])))
+                                 (:objects document))]]
+      (is (= 1 (get-in document [:nodes oxygen :charge])))
+      (is (= #{:circle-plus :lone-pair} (set (map :symbol (drawing/atom-symbols document oxygen)))))
+      (is (= [:electron] (mapv :symbol (drawing/atom-symbols document radical))))
+      (is (= 1 (count (filter :overall-charge? (vals (:objects document))))))
+      (is (= 2 (count brackets)))
+      (is (= brackets (m/expand-selection document #{(first brackets)})))
+      (is (not-any? #(= :bracketed-group (:feature %)) (:warnings document))))))
+
 (deftest edited-crossing-keeps-its-independent-items-in-native-saves
   (let [input (cdxml/read (fs/readFileSync "test/fixtures/transfer/edited-crossing.cdxml" "utf8"))
         binary (-> (fs/readFileSync "test/fixtures/native/edited-crossing-resaved.cdx") cdx/read chemdraw/read)

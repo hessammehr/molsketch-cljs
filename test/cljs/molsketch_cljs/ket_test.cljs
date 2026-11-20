@@ -18,7 +18,8 @@
   (let [text (.stringify js/JSON (clj->js {:blocks [{:type "unstyled" :text "H2O"
                                                     :inlineStyleRanges [{:offset 1 :length 1 :style "SUBSCRIPT"}]}
                                                    {:type "unstyled" :text "Na+"
-                                                    :inlineStyleRanges [{:offset 2 :length 1 :style "SUPERSCRIPT"}]}]}))
+                                                    :inlineStyleRanges [{:offset 0 :length 2 :style "CUSTOM_FONT_SIZE_20px"}
+                                                                        {:offset 2 :length 1 :style "SUPERSCRIPT"}]}]}))
         document (ket/read (source [{:type "arrow" :data {:mode "open-angle" :pos [[2 0 0] [4 0 0]]}}
                                     {:type "plus" :location [1.5 0 0]}
                                     {:type "text" :data {:position {:x 3 :y 1 :z 0} :content text}}]
@@ -35,6 +36,8 @@
     (is (= {:text "2" :face 32} (second (:runs caption))))
     (is (= {:text "+" :face 64} (last (:runs caption))))
     (let [[h two _ sodium charge] (:runs (typography/layout (merge m/reference-style (:style caption)) (:runs caption)))]
+      (is (= (get-in m/blank [:style :font-size]) (:size h)))
+      (is (= (* (get-in m/blank [:style :font-size]) (/ 20 14)) (:size sodium)))
       (is (> (:y two) (:y h)))
       (is (< (:y charge) (:y sodium))))
     (is (= document (svg/read (svg/write document))))))

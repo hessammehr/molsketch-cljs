@@ -5,6 +5,7 @@
             [molsketch-cljs.alternative-groups :as alternatives]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.arrows :as arrows]
+            [molsketch-cljs.brackets :as brackets]
             [molsketch-cljs.bridges :as bridges]
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.captions :as captions]
@@ -23,6 +24,7 @@
             [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.selection :as selection]
             [molsketch-cljs.shapes :as shapes]
+            [molsketch-cljs.symbols :as symbols]
             [molsketch-cljs.templates :as templates]
             [molsketch-cljs.util :as v]))
 
@@ -383,8 +385,22 @@
                                                             {:equilibrium-ratio ratio}) true))))
     state))
 
-(defn arm-arrow [state type shape]
-  (assoc state :tool :arrow :arrow-style type :curve-shape shape :message nil))
+(defn arm-arrow
+  ([state type shape] (arm-arrow state type shape nil))
+  ([state type shape head]
+   (assoc state :tool :arrow :arrow-style type :curve-shape shape :arrow-head head :message nil)))
+
+(defn selected-fishhook [state]
+  (let [id (selected-arrow state)]
+    (when (= :fishhook (get-in (document state) [:objects id :arrow-type])) id)))
+
+(defn flip-fishhook [state]
+  (if-let [id (selected-fishhook state)]
+    (let [base (document state)
+          arrow (get-in base [:objects id])
+          head (if (= :half-right (arrows/head-shape arrow)) :half-left :half-right)]
+      (commit state (reaction-geometry/update-arrow base id (assoc arrow :head head) true)))
+    state))
 
 (defn curved-arrow-tool? [state]
   (and (= :arrow (:tool state)) (some? (:curve-shape state))))
@@ -1065,6 +1081,84 @@
       :bonds (assoc state :message "Click a bond end to change its atom")
       (set-element (assoc state :hover nil :selection #{}) element point))))
 
+(def formal-charge-tools
+  {:formal-plus [1 false] :formal-minus [-1 false] :circle-plus [1 true] :circle-minus [-1 true]})
+
+(defn arm-annotation [state brush]
+  (assoc (cancel state) :tool :annotation :annotation-brush brush :selection #{} :hover nil :message nil))
+
+(defn- set-charge-mark [document id [delta circled?]]
+  (let [updated (atoms/adjust-charge document id delta)
+        marks (filterv (complement (comp symbols/charge-signs :symbol)) (:chemical-symbols updated))
+        charge (:charge updated 0)]
+    (m/edit-atom document id
+                 (assoc updated :chemical-symbols
+                        (cond-> marks
+                          (and circled? (= 1 (abs charge)))
+                          (conj {:symbol (if (pos? charge) :circle-plus :circle-minus)}))))))
+
+(defn- lone-pair-site [document id point]
+  (let [node (get-in document [:nodes id])
+        pos (:pos node)
+        box (or (:box (drawing/label-layout document id)) [pos pos])
+        direction (v/displacement pos point)
+        axis (if (> (v/len direction) 1.25) (v/normalize direction 1) [0 -1])
+        reach (+ 1 (reduce max (map #(v/distance pos %) box)) (v/distance (first box) (second box)))
+        end (v/translate pos (v/scale axis reach))
+        exit (or (second (v/segment-box-interval pos end (vec (mapcat identity box)))) 0)
+        gap (* 2.2 (:line-width (drawing/style document node)))]
+    (v/scale axis (+ (* reach exit) gap))))
+
+(defn- toggle-lone-pair [document id point]
+  (let [node (get-in document [:nodes id])
+        pos (:pos node)
+        marks (vec (:chemical-symbols node))
+        next-mark {:symbol :lone-pair :offset (lone-pair-site document id point)}
+        clicked (first (filter #(and (= :lone-pair (:symbol %))
+                                    (or (< (v/distance point (v/translate pos (:offset %))) 2.8)
+                                        (< (v/distance (:offset next-mark) (:offset %)) 2.8))) marks))]
+    (m/edit-atom document id
+                 (assoc node :chemical-symbols
+                        (if clicked (filterv (partial not= clicked) marks) (conj marks next-mark))))))
+
+(defn- annotation-target [state point]
+  (let [doc (document state)
+        radius (pointer-radius (:view state))]
+    (or (atom-at doc point radius)
+        (when (= :lone-pair (:annotation-brush state))
+          (first (for [[id node] (:nodes doc)
+                       :when (some #(and (= :lone-pair (:symbol %))
+                                         (< (v/distance point (v/translate (:pos node) (:offset %))) (+ radius 1)))
+                                   (:chemical-symbols node))]
+                   id))))))
+
+(defn- toggle-free-radical [document id]
+  (let [before (get-in document [:nodes id])
+        radical (if (= 2 (:radical before)) 0 2)
+        marks (filterv #(not= :electron (:symbol %)) (:chemical-symbols before))
+        after (assoc (atoms/update-atom document id {:radical radical}) :chemical-symbols
+                     (cond-> marks (= 2 radical) (conj {:symbol :electron})))]
+    (m/edit-atom document id after)))
+
+(defn- place-annotation [state point]
+  (let [brush (:annotation-brush state)
+        doc (document state)]
+    (if (#{:overall-plus :overall-minus} brush)
+      (let [size (get-in doc [:style :font-size])
+            caption (with-drawing-colour state {:kind :text :pos (v/translate point [0 (/ size 4)])
+                                               :overall-charge? true :text-anchor "middle"
+                                               :text (if (= brush :overall-plus) "+" "-")})]
+        (commit state (assoc-in doc [:objects (m/next-id doc)] caption)))
+      (if-let [id (annotation-target state point)]
+        (try
+          (let [updated (case brush
+                          :lone-pair (toggle-lone-pair doc id point)
+                          :radical (toggle-free-radical doc id)
+                          (set-charge-mark doc id (formal-charge-tools brush)))]
+            (commit state updated))
+          (catch :default error (assoc state :message (.-message error))))
+        (assoc state :message "Click an atom to place this symbol")))))
+
 (defn- centered-separator [mark box link]
   (if-let [center (when link (apply reaction-geometry/gap-center (:gap link)))]
     (update mark :pos v/translate (v/displacement (v/box-center box) center))
@@ -1175,6 +1269,7 @@
     (= :ring-fill (:tool state)) (begin-ring-fill state point modifiers)
     (= :erase (:tool state)) (begin-erase state point modifiers)
     (= :element (:tool state)) (place-element (assoc state :message nil) point)
+    (= :annotation (:tool state)) (place-annotation (assoc state :message nil) point)
     (= :text (:tool state)) (begin-text-at state point modifiers)
     :else (begin-gesture state point modifiers)))
 
@@ -1511,8 +1606,8 @@
            :wavy {:head :none :line-type :wavy}
            :no-go {:head :full :no-go :cross} {})))
 
-(defn arrow-sample [type shape]
-  (let [arrow (arrow-draft type [3 7] [49 7])]
+(defn arrow-sample [type shape head]
+  (let [arrow (cond-> (arrow-draft type [3 7] [49 7]) head (assoc :head head))]
     (if shape (shape-curve arrow 20 (= :bezier shape)) arrow)))
 
 (def ^:private crowded-curve "Leave more space between the arrow ends")
@@ -1573,7 +1668,8 @@
 (defn- preview-arrow-drag [state base start end modifiers view]
   (let [id (m/next-id base)
         type (:arrow-style state :normal)
-        arrow (with-drawing-colour state (arrow-draft type start end))
+        arrow (cond-> (with-drawing-colour state (arrow-draft type start end))
+                (:arrow-head state) (assoc :head (:arrow-head state)))
         curved? (curved-arrow-tool? state)
         bezier? (or (:alt modifiers) (= :bezier (:curve-shape state)))
         bend (curve-bend state)
@@ -1742,8 +1838,15 @@
         from (if alt (v/translate start (v/invert delta)) start)
         to (v/translate start delta)
         visible? (every? #(> (* (:zoom view) (abs %)) 3) delta)
-        object (when visible? (shapes/from-corners (:shape-brush state) from to))
-        preview (when object (assoc-in base [:objects (m/next-id base)] (with-drawing-colour state object)))]
+        kind (:shape-brush state)
+        id (m/next-id base)
+        preview (when visible?
+                  (if (brackets/shapes kind)
+                    (let [items #{[:objects id] [:objects (inc id)]}
+                          objects (map #(with-drawing-colour state %) (brackets/pair kind from to))]
+                      (first (m/group-items (update base :objects into (map vector [id (inc id)] objects)) items)))
+                    (when-let [object (shapes/from-corners kind from to)]
+                      (assoc-in base [:objects id] (with-drawing-colour state object)))))]
     (assoc-in state [:gesture :preview] preview)))
 
 (defn- swept-points [last point view]
@@ -1789,6 +1892,7 @@
           :template (hover-template state point modifiers)
           :bridge (preview-bridge state point modifiers)
           :ring-fill (assoc state :cursor point :hover nil)
+          :annotation (assoc state :cursor point :hover (when-let [id (annotation-target state point)] [:nodes id]))
           (:plus :shape) (assoc state :cursor point :hover nil)
           :ring (cond-> (assoc state :cursor point :hover (ring-target state point))
                   (not (:ring-preview-paused? state)) (dissoc :message))
@@ -2130,8 +2234,8 @@
    (let [state (cancel state)
          base (document state)
          condition (or condition (when id (reaction-geometry/editable-condition base id)))
-         fresh (cond-> {:kind :text :pos position :text "" :style {:font-size 13}}
-                 condition (assoc :text-anchor "middle" :style {:font-size 9}))
+         fresh (cond-> {:kind :text :pos position :text ""}
+                 condition (assoc :text-anchor "middle"))
          caption (get-in base [:objects id] (with-drawing-colour state fresh))
          runs (captions/editing-runs caption)
          size (or (some :size runs) (:font-size (drawing/style base caption)))]
@@ -2365,11 +2469,13 @@
       (assoc state :message "Choose an abbreviation with a single attachment"))))
 
 (defn begin-text-at [state point modifiers]
-  (let [[kind :as item] (target state point)
-        doc (document state)]
-    (if (and (= kind :nodes) (not (:alt modifiers)))
-      (begin-atom-edit (assoc state :hover item) point)
-      (begin-caption state point (caption-id doc item) (when-not (:alt modifiers) (condition-target doc item))))))
+  (if (:alt modifiers)
+    (begin-caption state point nil)
+    (let [[kind :as item] (target state point)
+          doc (document state)]
+      (if (= kind :nodes)
+        (begin-atom-edit (assoc state :hover item) point)
+        (begin-caption state point (caption-id doc item) (condition-target doc item))))))
 
 (defn text-shortcut [state]
   (let [point (pointer-position state)

@@ -9,8 +9,8 @@
   (concat m/reaction-molecule-roles m/reaction-object-roles
           m/reaction-condition-roles m/reaction-map-roles))
 
-(defn plus-sign? [{:keys [kind text]}]
-  (or (= :plus kind) (and (= :text kind) (= "+" text))))
+(defn plus-sign? [{:keys [kind text overall-charge?]}]
+  (or (= :plus kind) (and (= :text kind) (not overall-charge?) (= "+" text))))
 
 (defn normalize-step [step] (merge (zipmap roles (repeat [])) step))
 

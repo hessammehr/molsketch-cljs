@@ -74,7 +74,9 @@
    [0xa03 "RectangleType" :flags {0 "Plain" 1 "RoundEdge" 2 "Shadow" 4 "Shaded" 8 "Filled" 16 "Dashed" 32 "Bold"}]
    [0xa04 "OvalType" :flags {0 "Plain" 1 "Circle" 2 "Shaded" 4 "Filled" 8 "Dashed" 16 "Bold" 32 "Shadowed"}]
    [0xa06 "BracketType" :enum {0 "RoundPair" 1 "SquarePair" 2 "CurlyPair" 3 "Square" 4 "Curly" 5 "Round"}]
-   [0xa07 "SymbolType" :enum {8 "Plus"}]
+   [0xa07 "SymbolType" :enum {0 "LonePair" 1 "Electron" 2 "RadicalCation" 3 "RadicalAnion"
+                              4 "CirclePlus" 5 "CircleMinus" 6 "Dagger" 7 "DoubleDagger"
+                              8 "Plus" 9 "Minus" 10 "Racemic" 11 "Absolute" 12 "Relative"}]
    [0xa08 "CurveType" :u16] [0xa20 "HeadSize" :head-size] [0xa21 "AngularSize" :decidegrees]
    [0xa22 "LipSize" :i16] [0xa23 "CurvePoints" :curve-points]
    [0xa24 "BracketUsage" :enum8 bracket-uses]

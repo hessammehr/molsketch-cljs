@@ -1658,23 +1658,21 @@
       {:aria-label title :title title}]]))
 
 (def arrow-presets
-  [["Straight"
-    [["Straight arrow" :normal nil "A"]
-     ["Equilibrium arrows" :equilibrium nil "Shift+A"]
-     ["Resonance arrow" :both nil]
-     ["Wavy line" :wavy nil "Alt+A"]
-     ["No reaction" :no-go nil]]]
-   ["Curved"
-    [["Curved arrow" :normal :circular "Q"]
-     ["Bézier arrow" :normal :bezier]
-     ["Fishhook arrow" :fishhook :circular "Shift+Q"]]]])
+  [["Straight arrow" :normal nil nil "A"]
+   ["Equilibrium arrows" :equilibrium nil nil "Shift+A"]
+   ["Resonance arrow" :both]
+   ["Wavy line" :wavy nil nil "Alt+A"]
+   ["No reaction" :no-go]
+   ["Curved arrow" :normal :circular nil "Q"]
+   ["Bézier arrow" :normal :bezier]
+   ["Fishhook arrow" :fishhook :circular nil "Shift+Q"]
+   ["Fishhook arrow, opposite barb" :fishhook :circular :half-right]])
 
 (def arrow-previews
   (let [icon-style (assoc m/reference-style :color "currentColor" :line-width 1.3
                          :head-width 4.6 :head-length 8.2 :head-center 7.1)]
-    (into {} (for [[_ presets] arrow-presets
-                   [label type shape] presets
-                   :let [arrow (editor/arrow-sample type shape)
+    (into {} (for [[label type shape head] arrow-presets
+                   :let [arrow (editor/arrow-sample type shape head)
                          [[from control1 control2 to]] (:beziers arrow)]]
                [label [:svg.arrow-preview {:viewBox "0 -5 52 28" :aria-hidden true :focusable "false"}
                        (when (= shape :bezier)
@@ -1685,46 +1683,91 @@
                             ^{:key x} [:rect {:x (- x 1.6) :y (- y 1.6) :width 3.2 :height 3.2}])])
                        (arrows/render arrow icon-style)]]))))
 
-(defn arrow-picker-keys! [event]
-  (let [step ({"ArrowUp" -1 "ArrowDown" 1 "Home" :first "End" :last
-               "ArrowLeft" :left "ArrowRight" :right} (.-key event))]
+(defn icon-drawer-keys! [columns event]
+  (let [step ({"ArrowUp" (- columns) "ArrowDown" columns "Home" :first "End" :last
+               "ArrowLeft" -1 "ArrowRight" 1} (.-key event))]
     (when step
       (.preventDefault event)
       (.stopPropagation event)
-      (let [target (.-target event)
-            section (.closest target "section")
-            choices (.querySelectorAll (.-currentTarget event) "button")
+      (let [choices (.querySelectorAll (.-currentTarget event) "button")
             total (.-length choices)
-            current (.indexOf (js/Array.from choices) target)
+            current (.indexOf (js/Array.from choices) (.-target event))
             next (case step
-                   :left (some-> section .-previousElementSibling (.querySelector "button"))
-                   :right (some-> section .-nextElementSibling (.querySelector "button"))
                    :first (.item choices 0)
                    :last (.item choices (dec total))
                    (.item choices (mod (+ current step) total)))]
         (some-> next .focus)))))
 
+(defn icon-drawer [label class content columns]
+  [:div.toolbox-popover.icon-drawer
+   {:class class :role "group" :aria-label label
+    :style {:grid-template-columns (str "repeat(" columns ", minmax(0, 1fr))")}
+    :on-key-down (partial icon-drawer-keys! columns)}
+   content])
+
 (defn arrow-tool [{:keys [app-state] :as session} state]
-  (let [active? (fn [[_ type shape]]
-                  (and (= type (:arrow-style state :normal)) (= shape (:curve-shape state))))
-        [label] (first (filter active? (mapcat second arrow-presets)))
+  (let [active? (fn [[_ type shape head]]
+                  (and (= type (:arrow-style state :normal)) (= shape (:curve-shape state))
+                       (= head (:arrow-head state))))
+        [label] (first (filter active? arrow-presets))
         icon (arrow-previews label)]
     [:div.toolbox-split.arrow-tool {:role "group" :aria-label "Arrow tool"}
-     [toolbar-button session [:span.arrow-tool-label icon "Arrow"] nil (#{:arrow :plus} (:tool state)) #(select-tool % :arrow)
-      {:options? true :description "Arrow" :compact icon :title (str "Arrow · " label)}]
+     [toolbar-button session icon nil (#{:arrow :plus} (:tool state)) #(select-tool % :arrow)
+      {:options? true :description "Arrow" :title (str "Arrow · " label)}]
      [toolbox-menu nil "tool-variants"
-      [:div.toolbox-popover.arrow-picker {:on-key-down arrow-picker-keys!}
-       (for [[heading presets] arrow-presets]
-         ^{:key heading}
-         [:section
-          [:h3 heading]
-          (for [[label type shape shortcut :as preset] presets]
-            ^{:key label}
-            [menu-action session [:<> (arrow-previews label) [:span.arrow-style-name label]]
-             #(swap! app-state editor/arm-arrow type shape)
-             {:shortcut shortcut :pressed (active? preset)}])])
-       [:p.arrow-picker-tip "Drag the middle handle to bend. Hold " [:kbd "⌘/Ctrl"] " to bypass snap."]]
+      [icon-drawer "Arrow presets" "arrow-picker"
+       (for [[name type shape head shortcut :as preset] arrow-presets]
+         ^{:key name}
+         [menu-action session (arrow-previews name)
+          #(swap! app-state editor/arm-arrow type shape head)
+          {:aria-label name :title (if shortcut (str name " (" shortcut ")") name) :pressed (active? preset)}])
+       3]
       {:aria-label "Arrow styles" :title "Arrow styles (↓)"
+       :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}]]))
+
+(def bracket-presets
+  [[:square :square-brackets "Square brackets"]
+   [:round :round-brackets "Round brackets"]
+   [:curly :curly-brackets "Curly brackets"]])
+
+(defn bracket-tool [{:keys [app-state] :as session} state]
+  (let [active? (fn [[shape]] (and (= :shape (:tool state)) (= shape (:shape-brush state))))
+        [shape icon title] (or (some #(when (= (first %) (:bracket-shape state)) %) bracket-presets)
+                               (first bracket-presets))
+        arm (fn [state shape] (-> (editor/arm-shape state shape) (assoc :bracket-shape shape)))]
+    [:div.toolbox-split {:role "group" :aria-label "Brackets tool"}
+     [toolbar-button session [tool-icons/icon icon] nil (active? [shape]) #(arm % shape)
+      {:options? true :description "Brackets" :title title}]
+     [toolbox-menu nil "tool-variants"
+      [icon-drawer "Bracket presets" "bracket-picker"
+       (for [[shape icon title :as preset] bracket-presets]
+         ^{:key shape}
+         [menu-action session [tool-icons/icon icon] #(swap! app-state arm shape)
+          {:aria-label title :title title :pressed (active? preset)}])
+       3]
+      {:aria-label "Bracket styles" :title "Bracket styles (↓)"
+       :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}]]))
+
+(def annotation-presets
+  [[:formal-plus "Increase formal charge"] [:formal-minus "Decrease formal charge"]
+   [:circle-plus "Increase formal charge with circled plus"] [:circle-minus "Decrease formal charge with circled minus"]
+   [:overall-plus "Place overall positive charge"] [:overall-minus "Place overall negative charge"]
+   [:radical "Toggle free radical on atom"] [:lone-pair "Add or remove a lone pair on atom"]])
+
+(defn annotation-tool [{:keys [app-state] :as session} state]
+  (let [brush (:annotation-brush state :circle-plus)
+        active? #(and (= :annotation (:tool state)) (= brush %))]
+    [:div.toolbox-split {:role "group" :aria-label "Chemical symbols tool"}
+     [toolbar-button session [tool-icons/icon brush] nil (active? brush) #(editor/arm-annotation % brush)
+      {:options? true :description "Chemical symbols" :title (str "Chemical symbols · " (get (into {} annotation-presets) brush))}]
+     [toolbox-menu nil "tool-variants"
+      [icon-drawer "Chemical symbol presets" "symbol-picker"
+       (for [[symbol title] annotation-presets]
+         ^{:key symbol}
+         [menu-action session [tool-icons/icon symbol] #(swap! app-state editor/arm-annotation symbol)
+          {:aria-label title :title title :pressed (active? symbol)}])
+       4]
+      {:aria-label "Charges, radicals and lone pairs" :title "Charges, radicals and lone pairs (↓)"
        :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}]]))
 
 (defn tool-options [{:keys [app-state] :as session} state]
@@ -1825,14 +1868,16 @@
     [tool-button session :chain "Chain" "J"]]
    [:div.toolbox-group {:role "group" :aria-label "Atoms"}
     [element-tool session state :N "Nitrogen (N)"]
-    [element-picker session state]]
+    [element-picker session state]
+    [annotation-tool session state]]
    [:div.toolbox-group {:role "group" :aria-label "Rings"}
     [drawing-tool session state :ring "Ring" "6"]
     [ring-tool session state "5-ring" "5" 5 false {:icon :five-ring}]
     [ring-tool session state "Benzene" nil 6 true {:icon :benzene}]
     [ring-fill-tool session state]]
-   [:div.toolbox-group {:role "group" :aria-label "Arrows and text"}
+   [:div.toolbox-group {:role "group" :aria-label "Arrows, brackets and text"}
     [arrow-tool session state]
+    [bracket-tool session state]
     [tool-button session :text "Text" "T"]]
    [:div.toolbox-group.toolbox-more
     [edit-menu session state document]
@@ -1929,6 +1974,11 @@
     [toolbar-button session "Follow molecules" nil following? editor/toggle-following-step
      {:compact "Follow" :title (if following? "Switch to manual arrow placement" "Refit the arrow and follow its molecules")}]))
 
+(defn fishhook-controls [session state]
+  (when (editor/selected-fishhook state)
+    [toolbar-button session [tool-icons/icon :flip-barb] nil false editor/flip-fishhook
+     {:description "Flip fishhook barb"}]))
+
 (defn active-tool-controls [{:keys [app-state svg-element] :as session} state]
   (case (:tool state)
     :template
@@ -1952,6 +2002,7 @@
           [:div.tool-controls.reaction-controls
            (when (and arrow? (editor/reversible-arrow state))
              [toolbar-button session "Reverse arrow" nil false editor/reverse-arrow {:compact "Reverse"}])
+           [fishhook-controls session state]
            [equilibrium-balance session state]
            [follow-molecules session state]
            (when condition?
@@ -1997,6 +2048,7 @@
          "Reaction steps…"]])
      (when (editor/reversible-arrow state)
        [toolbar-button session "Reverse arrow" nil false editor/reverse-arrow {:compact "Reverse"}])
+     [fishhook-controls session state]
      [equilibrium-balance session state]
      [follow-molecules session state]
      (when (editor/curved-arrow-tool? state)
@@ -2216,6 +2268,7 @@
                                  (= :erase (:tool state)) "erase"
                                  (= :ring-fill (:tool state)) "ring-fill"
                                  (= :plus (:tool state)) "plus-placement"
+                                 (= :annotation (:tool state)) "plus-placement"
                                  (= :shape (:tool state)) "shape-placement"
                                  (and (#{:select :lasso} (:tool state))
                                       (m/alternative-definition document (:hover state))) "alternative-frame"

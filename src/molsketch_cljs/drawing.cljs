@@ -4,6 +4,7 @@
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.brackets :as brackets]
+            [molsketch-cljs.symbols :as symbols]
             [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.groups :as groups]
@@ -24,7 +25,8 @@
 (defn atom-runs [document id]
   (let [{:keys [elem label label-runs label-face label-visibility hide-hydrogens? charge isotope radical element-list]
          :or {elem :C charge 0 label-face 0} :as node} (get-in document [:nodes id])
-        hydrogen-isotope (when (= elem :H) (get {2 "D" 3 "T"} isotope))]
+        hydrogen-isotope (when (= elem :H) (get {2 "D" 3 "T"} isotope))
+        marks (into #{} (map :symbol) (symbols/marks node))]
     (cond
       (m/attachment-point? node) []
       (seq label-runs) label-runs
@@ -38,9 +40,10 @@
                                   :else [{:text (or hydrogen-isotope (name elem))}])
                             (when (and (not label) (not element-list) (not hide-hydrogens?) (pos? h))
                               (cond-> [{:text "H"}] (> h 1) (conj {:text (str h) :face 32})))
-                            (when-not (zero? charge)
+                            (when (and (not (zero? charge)) (not-any? symbols/charge-signs marks))
                               [{:text (str (when (> (abs charge) 1) (abs charge)) (if (pos? charge) "+" "-")) :face 64}])
-                            (when (pos? (or radical 0)) [{:text (if (= radical 2) "•" ":") :face (if (= radical 2) 65 1)}])))))))
+                            (when (and (pos? (or radical 0)) (not (marks :electron)))
+                              [{:text (if (= radical 2) "•" ":") :face (if (= radical 2) 65 1)}])))))))
 
 (defn formula-groups [runs]
   (let [radical (when (#{":" "•"} (:text (last runs))) (last runs))
@@ -141,6 +144,22 @@
 
 (defn label-layout [document id]
   (layout-label document id (atom-runs document id)))
+
+(defn atom-symbols [document id]
+  (let [node (get-in document [:nodes id])
+        marks (seq (symbols/marks node))]
+    (when marks
+      (let [s (style document node)
+            [[_ top] [right _]] (or (:box (label-layout document id)) [(:pos node) (:pos node)])
+            size (* 0.46 (:font-size s))
+            charge-position [(+ right size) (- top (* 0.12 size))]
+            electron-position [(+ right (* 1.6 (:line-width s))) (+ top (* 0.12 (:font-size s)))]]
+        (mapv (fn [{:keys [offset span symbol] :as mark}]
+                (assoc mark :pos (cond
+                                   offset (v/translate (:pos node) offset)
+                                   (= symbol :electron) electron-position
+                                   :else charge-position)
+                            :span (or span [size size]))) marks)))))
 
 (defn rich-text [document entity runs [x y]]
   (typography/text (style document entity) entity runs [x y]))
@@ -787,7 +806,8 @@
 (defn- atom-artwork [document previous changed]
   (into (sorted-map)
         (map (fn [id] [id (or (when-not (changed id) (previous id))
-                              [(outside-bond-join document id) (or (attachment-marker document id) (atom-label document id))])]))
+                              (into [(outside-bond-join document id) (or (attachment-marker document id) (atom-label document id))]
+                                    (map #(symbols/artwork % (style document %))) (atom-symbols document id)))]))
         (keys (:nodes document))))
 
 (defn- bond-layout [document & [base]]
@@ -858,6 +878,9 @@
                   [[:bonds id] (with-meta shape {:key (str "aromatic" id)})])
                 (for [[id [_ label]] atoms :when label]
                   [[:nodes id] (with-meta label {:key (str "n" id)})])
+                (for [[id [_ _ & marks]] atoms
+                      [index mark] (map-indexed vector marks)]
+                  [[:nodes id] (with-meta mark {:key (str "symbol" id "-" index)})])
                 (for [[id {:keys [style runs pos]}] annotations]
                   [[:nodes id] (with-meta (assoc-in (typography/text style {} runs pos) [1 :data-stereo-label] id)
                                  {:key (str "stereo" id)})])
@@ -901,6 +924,7 @@
                           :let [pad (/ (:line-width (style document definition)) 2)]
                           point (v/box-corners (mapv + box [(- pad) (- pad) pad pad]))] point)
                     (mapcat :box query-ranks)
+                    (mapcat #(mapcat symbols/bounds (atom-symbols document %)) atom-ids)
                     (mapcat #(:box (annotations %)) (when annotations atom-ids))
                     (mapcat (fn [id]
                               (let [object (get-in document [:objects id])
