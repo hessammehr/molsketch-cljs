@@ -4,6 +4,7 @@
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-anchors :as anchors]
             [molsketch-cljs.formats.cdx-arc :as arc]
+            [molsketch-cljs.formats.cdx-equilibrium :as equilibrium]
             [molsketch-cljs.formats.cdx-aromatic :as aromatic]
             [molsketch-cljs.formats.cdx-bond-display :as bond-display]
             [molsketch-cljs.formats.cdx-reactions :as reactions]
@@ -88,6 +89,7 @@
                                                                       (chemdraw/native-repeat-tag-names value)
                                                                       (anchors/tag-name? value)
                                                                       (arc/tag-name? value)
+                                                                      (equilibrium/tag-name? value)
                                                                       (aromatic/tag-name? value)
                                                                       (bond-display/tag-name? value)
                                                                       (spacing/tag-name? value)
@@ -196,6 +198,7 @@
                                                          (= data chemdraw/bracket-tag-name) (= data chemdraw/repeat-pattern-tag-name)
                                                          (anchors/tag-bytes? data)
                                                          (arc/tag-bytes? data)
+                                                         (equilibrium/tag-bytes? data)
                                                          (aromatic/tag-bytes? data)
                                                          (bond-display/tag-bytes? data)
                                                          (spacing/tag-bytes? data)

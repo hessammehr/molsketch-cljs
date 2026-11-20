@@ -16,8 +16,10 @@
 (defn visible-items [object present]
   (let [kind (source/visible-kind object)
         item [kind (:id object)]]
-    (if kind (when (present item) [item])
-      (mapcat #(visible-items % present) (:children object)))))
+    (cond
+      kind (when (present item) [item])
+      (and (= 0x8002 (:tag object)) (present [:objects (:id object)])) [[:objects (:id object)]]
+      :else (mapcat #(visible-items % present) (:children object)))))
 
 (defn page-contents [page known]
   (letfn [(collect [contents object lineage]

@@ -420,6 +420,15 @@
                       (m/map-scheme-steps #(if (some #{id} (:arrows %)) (reactions/reverse-step %) %))))
     state))
 
+(defn- arrow-path-kind [object]
+  (if (or (:control object) (seq (:beziers object))) :bezier :bend))
+
+(defn- edit-arrow-path [object kind]
+  (cond
+    (= kind (arrow-path-kind object)) object
+    (= kind :bezier) (arrows/editable-bezier object false)
+    :else (arrows/set-handle object :bend (curves/point (arrows/path object) 0.5))))
+
 (defn begin-arrow-edit [state]
   (if-let [id (selected-arrow state)]
     (let [state (cancel state)
@@ -427,12 +436,14 @@
           object (get-in base [:objects id])
           style (drawing/style base object)
           equilibrium? (= :equilibrium (:arrow-type object))
-          dimensions (if (:outer-controls object) [:line-width] (conj arrows/head-dimensions :line-width))
+          dimensions (if (and (:outer-controls object) (not equilibrium?))
+                       [:line-width] (conj arrows/head-dimensions :line-width))
           fields (merge {:head (arrows/head-shape object) :tail (arrows/tail-shape object)
                          :head-type (:head-type object :solid) :line-type (:line-type object :solid)
                          :no-go (:no-go object :none)}
                         (update-vals (select-keys (arrows/head-style style) dimensions) str)
-                        (when equilibrium? {:equilibrium-ratio (str (:equilibrium-ratio object 1))
+                        (when equilibrium? {:path-kind (arrow-path-kind object)
+                                            :equilibrium-ratio (str (:equilibrium-ratio object 1))
                                             :shaft-spacing (str (arrows/shaft-spacing object style))}))]
       (assoc state :arrow-edit
              {:id id :base base :fields fields :initial fields}))
@@ -446,8 +457,10 @@
     (try
       (let [settings (into {} (keep (fn [[key value]]
                                       (when (not= value (initial key))
-                                        [key (if (arrows/appearance-options key) value (js/Number value))]))) fields)
-            preview (assoc-in base [:objects id] (arrows/edit-appearance object (drawing/style base object) settings))]
+                                        [key (if (arrows/appearance-options key) value (js/Number value))])))
+                           (dissoc fields :path-kind))
+            shape (if-let [kind (:path-kind fields)] (edit-arrow-path object kind) object)
+            preview (assoc-in base [:objects id] (arrows/edit-appearance shape (drawing/style base shape) settings))]
         (update state :arrow-edit #(-> % (assoc :preview preview) (dissoc :error))))
       (catch :default error
         (update state :arrow-edit #(-> % (dissoc :preview) (assoc :error (.-message error))))))))

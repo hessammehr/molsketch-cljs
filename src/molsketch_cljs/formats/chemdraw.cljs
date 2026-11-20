@@ -7,6 +7,7 @@
             [molsketch-cljs.formats.cdx-alternatives :as alternatives]
             [molsketch-cljs.formats.cdx-anchors :as anchors]
             [molsketch-cljs.formats.cdx-arc :as arc]
+            [molsketch-cljs.formats.cdx-equilibrium :as equilibrium]
             [molsketch-cljs.formats.cdx-aromatic :as circular]
             [molsketch-cljs.formats.cdx-bond-display :as bond-display]
             [molsketch-cljs.formats.cdx-groups :as layout]
@@ -501,6 +502,7 @@
     (letfn [(visit [object path]
               (let [id (if (pos? (:id object)) (:id object) (fresh-id))
                     p (some-> (prop object 0x200) cdx/read-point)
+                    pair (equilibrium/restore object colors (:line-width style))
                     common (cond-> {:cdx-path path :style (object-style object colors)}
                              (prop object 0xa) (assoc :z-order (signed-prop object 0xa 0)))]
                 (case (:tag object)
@@ -575,10 +577,17 @@
                              (if-let [shape (shapes/read-closed-curve (:properties object) arrow)]
                                (merge common shape)
                                (merge common arrow {:style (merge (:style common) (:style arrow))})))))
-                  ;; Old graphics shadowed by a modern arrow are deliberately not drawn twice.
-                  (doseq [[i child] (map-indexed vector (:children object))
-                          :when (not (and (= (:tag child) 0x8007) (prop child 0x13)))]
-                    (visit child (conj path :children i))))))]
+                  (if pair
+                    (swap! result assoc-in [:objects id] (merge common pair))
+                    (do
+                      (when (equilibrium/group? object)
+                        (swap! result update :warnings (fnil conj [])
+                               {:kind :edited-equilibrium-curves
+                                :message "A modified equilibrium arrow is retained as individual curves."}))
+                      ;; Old graphics shadowed by a modern arrow are deliberately not drawn twice.
+                      (doseq [[i child] (map-indexed vector (:children object))
+                              :when (not (and (= (:tag child) 0x8007) (prop child 0x13)))]
+                        (visit child (conj path :children i))))))))]
       (visit tree [])
       (let [{document :document fill-graphics :graphics} (fills/read-fills tree @result colors)
             document (assoc document :last-id @source-id)
@@ -1006,23 +1015,37 @@
         properties (cond-> properties
                      (and (= (:tag generated) 0x8008) (pos? other-flags))
                      (assoc 0xa08 (cdx/bytes (bit-or other-flags (curve-flags object)) 2)))]
-    (-> original (assoc :tag (:tag generated))
-        (update :children #(into (filterv (complement arc/tagged?) %) (:children generated)))
-        (update :properties #(merge (apply dissoc % managed) properties)))))
+    (if (equilibrium/group? original)
+      (cond-> generated
+        (some? (:xml-index original)) (assoc :xml-index (:xml-index original))
+        (prop original 0xa) (assoc-in [:properties 0xa] (prop original 0xa)))
+      (-> original (assoc :tag (:tag generated))
+          (update :children #(into (filterv (complement arc/tagged?) %) (:children generated)))
+          (update :properties #(merge (apply dissoc % managed) properties))))))
+
+(defn- transferable-equilibrium-pairs [document]
+  (let [linked (into #{} (mapcat :arrows) (mapcat val (:schemes document)))]
+    (into {} (filter (fn [[id arrow]] (and (equilibrium/bezier-pair? arrow) (not (linked id)))))
+          (:objects document))))
 
 (defn arrow-warnings [document]
-  (let [objects (vals (:objects document))]
+  (let [objects (vals (:objects document))
+        pairs (set (vals (transferable-equilibrium-pairs document)))]
     (cond-> []
       (some (fn [object]
               (let [shapes [(arrows/head-shape object) (arrows/tail-shape object)]]
-                (and (= :arrow (:kind object)) (or (:control object) (:beziers object))
+                (and (= :arrow (:kind object)) (not (pairs object)) (or (:control object) (:beziers object))
                      (some #(not= :none %) shapes)
                      (or (nil? (:outer-controls object))
                          (not= :solid (:head-type object :solid))
                          (some #{:half-right} shapes))))) objects)
       (conj "ChemDraw uses a different endpoint or head profile for some Bézier arrows. Use SVG for exact artwork.")
-      (some #(and (= :equilibrium (:arrow-type %)) (or (:arc %) (:control %) (seq (:beziers %)))) objects)
+      (seq pairs)
+      (conj "Bézier equilibrium arrows open in ChemDraw as grouped curves.")
+      (some #(and (= :equilibrium (:arrow-type %)) (:arc %)) objects)
       (conj "ChemDraw may reposition the shorter shaft of a curved equilibrium arrow. Use SVG to preserve the visible alignment.")
+      (some #(and (equilibrium/bezier-pair? %) (not (pairs %))) objects)
+      (conj "ChemDraw uses a single curve for a Bézier equilibrium arrow assigned to a reaction step.")
       (some #(and (some-> % :arc :angle abs pos?) (nil? (arc/native-arc %))) objects)
       (conj "Some arrows use a fitted curve within ChemDraw's coordinate range. Molsketch restores the original curve on reopen."))))
 
@@ -1576,10 +1599,25 @@
                  (write-edited document))]
     (reactions/without-inferred-mechanism-steps output ignored-mechanism-steps)))
 
+(defn- project-equilibrium-pairs [tree document]
+  (let [pairs (transferable-equilibrium-pairs document)]
+    (if (empty? pairs) tree
+      (let [last-id (volatile! (source/maximum-id tree))
+            colors {:colors (color-table tree)}]
+        (letfn [(visit [object]
+                  (if-let [arrow (when (= 0x8008 (:tag object)) (pairs (:id object)))]
+                    (equilibrium/project object arrow (drawing/style document arrow)
+                                         #(color-id colors (str/lower-case %)) #(vswap! last-id inc))
+                    (cond-> object (seq (:children object)) (update :children #(mapv visit %)))))]
+          (visit tree))))))
+
 (defn write-for-transfer
   "Encode editable chemistry with the native drawing program's display conventions."
   [document]
-  (let [tree (bond-display/project (circular/write-order-review (write document) document))
+  (let [tree (-> (write document)
+                 (circular/write-order-review document)
+                 bond-display/project
+                 (project-equilibrium-pairs document))
         ids (near-chemistry-ovals document)]
     (if (empty? ids) tree
       (let [resources {:colors (color-table tree)}]

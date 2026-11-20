@@ -6680,6 +6680,89 @@ test("draw and edit a curved equilibrium arrow with two editable shafts", async 
   }
 });
 
+test("shape a Bézier equilibrium pair from blank and reopen both native exports", async t => {
+  const { page, canvas, tools, tool, click, drag } = await drawing(t);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const controls = canvas.locator('[data-arrow-handle^="[:beziers"]');
+  const inspector = page.getByRole("dialog", { name: "Edit arrow", exact: true });
+  const file = tools.getByText("File", { exact: true });
+  const lengths = () => shafts.evaluateAll(paths => paths.map(path => path.getTotalLength()));
+
+  await arrowStyle(tools, "Equilibrium arrows");
+  await drag([300, 310], [582, 310]);
+  await tool("Select");
+  await click(440, 308);
+  await canvas.press("Enter");
+  await inspector.waitFor();
+  await inspector.getByLabel("Curve controls").selectOption("bezier");
+  await inspector.getByLabel("Forward to reverse ratio").fill("0.6");
+  await inspector.getByLabel("Shaft gap (pt)").fill("3.6");
+  await inspector.getByRole("button", { name: "Apply" }).click();
+  await inspector.waitFor({ state: "detached" });
+  await controls.nth(1).waitFor();
+
+  const handlePosition = control => control.evaluate(element => {
+    const p = new DOMPoint(element.cx.baseVal.value, element.cy.baseVal.value).matrixTransform(element.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const moveHandle = async (index, rise) => {
+    const [x, y] = await handlePosition(controls.nth(index));
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y + rise, { steps: 5 });
+    await page.mouse.up();
+  };
+  await moveHandle(0, -128);
+  const oneBent = await lengths();
+  await moveHandle(1, 107);
+  const applied = await lengths();
+  assert.equal(applied.length, 2);
+  assert.ok(applied[0] < applied[1] && Math.abs(applied[1] - oneBent[1]) > 2);
+  await canvas.press("Control+z");
+  await page.waitForFunction(before => {
+    const path = document.querySelectorAll('svg.canvas path[fill="none"][stroke-width]')[1];
+    return Math.abs(path.getTotalLength() - before) < 0.001;
+  }, oneBent[1]);
+  await canvas.press("Control+Shift+z");
+  await click(740, 470);
+  await screenshot(page, "bezier-equilibrium.png");
+
+  for (const format of ["cdxml", "cdx"]) {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
+    const name = `bezier-equilibrium.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    const buffer = await readFile(await download.path());
+    if (format === "cdxml") {
+      const xml = new DOMParser().parseFromString(buffer.toString("utf8"), "application/xml");
+      const group = xml.getElementsByTagName("group")[0];
+      assert.equal(group.getElementsByTagName("curve").length, 4);
+      assert.ok(group.getElementsByTagName("objecttag")[0].getAttribute("Name").startsWith("/molsketch/equilibrium/1/"));
+    }
+    await file.click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await shafts.first().waitFor({ state: "detached" });
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
+    await shafts.nth(1).waitFor();
+    (await lengths()).forEach((length, i) => near(length, applied[i], 0.02));
+    const [x, y] = await shafts.last().evaluate(path => {
+      const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+      return [p.x, p.y];
+    });
+    await page.mouse.click(x, y);
+    await controls.nth(1).waitFor();
+    await canvas.press("Enter");
+    await inspector.waitFor();
+    assert.equal(await inspector.getByLabel("Curve controls").inputValue(), "bezier");
+    near(Number(await inspector.getByLabel("Forward to reverse ratio").inputValue()), 0.6);
+    await inspector.getByRole("button", { name: "Cancel" }).click();
+  }
+});
+
 test("bend an imported elliptical equilibrium arrow through straight without losing its shape", async t => {
   const { page, canvas, tools, click } = await drawing(t);
   const radians = Math.PI / 180;

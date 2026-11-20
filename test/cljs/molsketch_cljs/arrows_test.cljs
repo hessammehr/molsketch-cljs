@@ -648,6 +648,63 @@
     (is (< (abs (- (:shaft-spacing before) (:shaft-spacing after))) 0.012))
     (is (every? #(< % 0.01) (map v/distance (points before) (points after))))))
 
+(deftest a-browser-authored-bezier-pair-survives-native-moves-and-resaves
+  (let [before (cdxml/read (fs/readFileSync "test/fixtures/transfer/bezier-equilibrium-pair.cdxml" "utf8"))
+        xml (cdxml/read (fs/readFileSync "test/fixtures/native/bezier-equilibrium-pair-resaved.cdxml" "utf8"))
+        binary (-> (fs/readFileSync "test/fixtures/native/bezier-equilibrium-pair-resaved.cdx") cdx/read chemdraw/read)
+        arrow #(first (vals (:objects %)))
+        paths #(arrows/painted-paths (arrow %) (drawing/style % (arrow %)))]
+    (doseq [[document suffix] [[xml ""] [binary "-cdx"]]
+            :let [native (native-cubic-paths (str "test/fixtures/native/bezier-equilibrium-pair" suffix ".svg"))]]
+      (is (= 6 (count native)))
+      (is (every? #(< % 0.015)
+                  (map path-difference (paths document) (map native [0 1 2 4])))))
+    (is (= :equilibrium (:arrow-type (arrow before))))
+    (is (= 0.6 (:equilibrium-ratio (arrow before))))
+    (is (= 4 (count (paths before))))
+    (doseq [saved [xml binary]
+            :let [result (arrow saved)
+                  shift (v/displacement (:from (arrow before)) (:from result))]]
+      (is (> (v/len shift) 3))
+      (is (= 1 (count (:objects saved))))
+      (is (empty? (:groups saved)))
+      (is (= (select-keys (arrow before) [:arrow-type :equilibrium-ratio :head :tail])
+             (select-keys result [:arrow-type :equilibrium-ratio :head :tail])))
+      (is (< (abs (- (:shaft-spacing (arrow before)) (:shaft-spacing result))) 0.01))
+      (is (every? #(< % 0.02)
+                  (map (fn [a b] (path-difference (mapv #(mapv (fn [p] (v/translate p shift)) %) a) b))
+                       (paths before) (paths saved)))))))
+
+(deftest grouped-bezier-parts-retain-independent-native-edits
+  (let [arrow (assoc (editor/arrow-draft :equilibrium [85 75] [195 75])
+                     :control [115 20] :control2 [165 105] :equilibrium-ratio 1.4
+                     :head-type :hollow :style {:color "#E54438"})
+        drawing (assoc-in m/blank [:objects 1] arrow)
+        tree (chemdraw/write-for-transfer drawing)
+        first-group (first (filter #(= 0x8002 (:tag %)) (source/objects tree)))
+        part (first (:children first-group))
+        restored (chemdraw/read tree)
+        amended (letfn [(shift [node]
+                          (if (= (:id part) (:id node))
+                            (source/translate-tree node [2 6])
+                            (update node :children #(mapv shift %))))]
+                  (chemdraw/read (shift tree)))
+        [copied _ ids] (m/append-document m/blank restored [25 15])
+        copied (assoc-in copied [:objects (m/next-id copied)] {:kind :text :pos [132 140] :text "Equilibrium"})
+        [grouped] (m/group-items copied (m/all-items copied))
+        wrapped (-> grouped chemdraw/write-binary cdx/read chemdraw/read)
+        reedited (m/transform-selection restored #{[:objects 1]} #(v/translate % [70 15]))
+        reopened (-> reedited cdxml/write-for-transfer cdxml/read)]
+    (is (= 6 (count (filter #(= 0x8008 (:tag %)) (:children first-group)))))
+    (is (= [:equilibrium :hollow "#e54438"]
+           (let [pair (get-in restored [:objects 1])]
+             [(:arrow-type pair) (:head-type pair) (get-in pair [:style :color])])))
+    (is (contains? (:objects wrapped) (ids [:objects 1])))
+    (is (near-point? [155 90] (get-in reopened [:objects 1 :from])))
+    (is (= 6 (count (:objects amended))))
+    (is (not-any? #(= :equilibrium (:arrow-type %)) (vals (:objects amended))))
+    (is (some #(= :edited-equilibrium-curves (:kind %)) (:warnings amended)))))
+
 (deftest native-resave-preserves-the-browser-edited-equilibrium-ellipse
   (let [arrow (fn [folder suffix]
                 (-> (str "test/fixtures/" folder "/elliptical-equilibrium-" suffix ".cdxml")

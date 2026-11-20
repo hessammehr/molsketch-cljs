@@ -76,7 +76,8 @@
                                    index (sort-by key anchors))))
                        {} (sort-by key (:objects (m/retain-arrow-anchors document))))]
       (letfn [(visit [{:keys [tag id children] :as object}]
-                (let [new (tags [(entity-kinds tag) id])]
+                (let [kind (if (and (= 0x8002 tag) (get-in document [:objects id])) :objects (entity-kinds tag))
+                      new (tags [kind id])]
                   (cond-> object
                     (or (seq children) (seq new))
                     (assoc :children (into (into [] (comp (remove anchor-tag?) (map visit)) children)

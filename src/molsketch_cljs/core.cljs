@@ -1347,6 +1347,9 @@
       [arrow-choice session :line-type "Shaft" (:line-type fields) [[:solid "Solid"] [:dash "Dashed"] [:bold "Bold"] [:wavy "Wavy"]]]
       [arrow-dimension session :line-width (if (= :bold (:line-type fields)) "Head scale (pt)" "Line width (pt)") (:line-width fields)]
       [arrow-choice session :no-go "No-reaction mark" (:no-go fields) [[:none "None"] [:cross "Cross"]]]
+      (when (:path-kind fields)
+        [arrow-choice session :path-kind "Curve controls" (:path-kind fields)
+         [[:bend "Bend handle"] [:bezier "Bézier handles"]]])
       (when (:equilibrium-ratio fields) [arrow-dimension session :equilibrium-ratio "Forward to reverse ratio" (:equilibrium-ratio fields)])
       (when (:shaft-spacing fields) [arrow-dimension session :shaft-spacing "Shaft gap (pt)" (:shaft-spacing fields)])]
      (when (:head-length fields)

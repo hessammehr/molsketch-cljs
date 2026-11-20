@@ -24,7 +24,7 @@
     :else [(curves/line from to)]))
 
 (defn editable-bezier [{:keys [from to] :as object} chemdraw-heads?]
-  (cond-> (assoc (dissoc object :control :control2) :beziers (path object))
+  (cond-> (assoc (dissoc object :arc :control :control2) :beziers (path object))
     chemdraw-heads? (assoc :outer-controls {:from from :to to})))
 
 (defn reverse-direction [{:keys [from to control control2] :as object}]
