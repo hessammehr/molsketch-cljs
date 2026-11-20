@@ -99,7 +99,7 @@
         items (m/all-items document)]
     (-> state (update :history h/commit document)
         (assoc :reaction-spacing-message (or (reaction-spacing-message reflow)
-                                             (:reaction-spacing-message (or (:gesture state) (:atom-edit state) (:branch-edit state)
+                                             (:reaction-spacing-message (or (:gesture state) (:atom-edit state) (:bond-edit state) (:branch-edit state)
                                                                            (:cleanup-edit state)))))
         (dissoc :gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
                 :transform-edit :alignment :branch-edit :reaction-edit :reaction-extension :bridge :cleanup-edit
@@ -2600,7 +2600,9 @@
                      (<= (if (= key :margin) 0 (/ 1 65536)) size (/ 2147483647 65536))))
       (throw (ex-info (if relative?
                         "Enter a stroke spacing between 0.1% and 3276.7%."
-                        (str "Enter a valid value for " (str/lower-case (get (into {} drawing-dimensions) key)) "."))
+                        (str "Enter a valid value for "
+                             (if (= key :length) "bond length (pt)"
+                               (str/lower-case (get (into {} drawing-dimensions) key))) "."))
                       {:field key})))
     [field size]))
 
@@ -2642,9 +2644,12 @@
   (let [state (cancel state)
         base (document state)
         bond (get-in base [:bonds id])
-        fields (merge {:order 1 :display :solid :display2 nil :double-side nil
-                       :dimensions (dimension-fields bond-dimensions (:style bond))}
-                      (select-keys bond [:order :display :display2 :double-side]))]
+        {:keys [length sides]} (arrange/bond-resize-options base id)
+        fields (cond-> (merge {:order 1 :display :solid :display2 nil :double-side nil
+                               :dimensions (dimension-fields bond-dimensions (:style bond))}
+                              (select-keys bond [:order :display :display2 :double-side]))
+                 length (assoc :length (str (js/Number (.toPrecision length 8))))
+                 (seq sides) (assoc :fixed (:fixed (first sides))))]
     (assoc state :bond-edit {:id id :base base :initial fields :fields fields})))
 
 (defn preview-bond [state field value]
@@ -2652,14 +2657,19 @@
         fields (cond-> (assoc fields field value)
                  (and (= field :order) (not= value 1) (not ((multiple-bond-displays value) (:display fields))))
                  (assoc :display :solid))
-        properties (into {} (remove (fn [[key value]] (= value (initial key)))) (dissoc fields :dimensions))
+        properties (into {} (remove (fn [[key value]] (= value (initial key))))
+                         (select-keys fields [:order :display :display2 :double-side]))
         edit {:id id :base base :initial initial :fields fields}]
     (try
-      (let [before (get-in base [:bonds id :style])
+      (let [resized (if (= (:length fields) (:length initial)) base
+                      (arrange/resize-bond base id (second (read-dimension :length (:length fields))) (:fixed fields)))
+            before (get-in resized [:bonds id :style])
             style (patch-dimensions before (:dimensions initial) (:dimensions fields))
-            properties (cond-> properties (not= before style) (assoc :style style))]
-        (assoc state :bond-edit (assoc edit :preview (mechanism-arrows/reflow-edited-ink
-                                                     base (construction/change-bond base id properties)))))
+            properties (cond-> properties (not= before style) (assoc :style style))
+            changed (if (seq properties) (construction/change-bond resized id properties) resized)
+            changed (mechanism-arrows/reflow-edited-ink base changed)
+            {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base changed)]
+        (assoc state :bond-edit (assoc edit :preview document :reaction-spacing-message (reaction-spacing-message reflow))))
       (catch :default error
         (assoc state :bond-edit (assoc edit :error (.-message error) :error-field (:field (ex-data error))))))))
 

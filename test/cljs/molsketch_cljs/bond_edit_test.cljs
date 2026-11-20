@@ -1,6 +1,8 @@
 (ns molsketch-cljs.bond-edit-test
   (:require [cljs.test :refer-macros [async deftest is]]
             [clojure.string :as str]
+            [molsketch-cljs.agent :as agent]
+            [molsketch-cljs.bonds-test :refer [native-bond-strokes]]
             [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.construction :as construction]
             [molsketch-cljs.drawing :as drawing]
@@ -9,7 +11,10 @@
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.molfile :as molfile]
-            [molsketch-cljs.model :as m]))
+            [molsketch-cljs.model :as m]
+            [molsketch-cljs.reaction-smiles :as reaction-smiles]
+            [molsketch-cljs.util :as v]
+            ["fs" :as fs]))
 
 (deftest carbonyl-edits-update-hydrogens-and-clear-only-the-new-planar-centre
   (let [source (str "<CDXML><page id='1'><fragment id='15'>"
@@ -125,6 +130,97 @@
       (is (= {:hash-spacing 3} (style (cdxml/read (cdxml/write cleared)))))
       (is (= 3.5 (separation cleared)))
       (is (= 0.75 (:stroke-width (line cleared)))))))
+
+(deftest editing-a-bond-length-moves-one-side-and-keeps-its-stroke-spacing
+  (let [base (-> m/blank
+                 (assoc :nodes {1 {:pos [24 40]} 2 {:pos [40 40]} 3 {:pos [16 32]}
+                                4 {:pos [48 48]} 5 {:pos [56 40]} 6 {:pos [48 63] :elem :F}})
+                 (m/connect 1 2 {:order 2})
+                 (m/connect 1 3) (m/connect 2 4) (m/connect 4 5)
+                 (m/connect 4 6 {:display :wedge}))
+        opened (editor/begin-bond-edit (editor/create base) 7)
+        invalid (editor/preview-bond opened :length "0")
+        smaller (editor/preview-bond opened :length "24")
+        larger (editor/preview-bond smaller :fixed 1)
+        held (editor/document larger)
+        preview (-> larger (editor/preview-bond-dimension :line-width "1.25"))
+        applied (editor/apply-bond-edit preview)
+        edited (editor/document applied)
+        pos (fn [doc ids] (mapv #(get-in doc [:nodes % :pos]) ids))
+        gap #(drawing/bond-separation % (get-in % [:bonds 7]))]
+    (is (= "16" (get-in opened [:bond-edit :fields :length])))
+    (is (= 2 (get-in opened [:bond-edit :fields :fixed])))
+    (is (= :length (get-in invalid [:bond-edit :error-field])))
+    (is (= base (editor/document invalid)))
+    (is (= [[16 40] [8 32]] (pos (editor/document smaller) [1 3])))
+    (is (= (pos base [2 4 5 6]) (pos (editor/document smaller) [2 4 5 6])))
+    (is (= [[24 40] [48 40] [16 32] [56 48] [64 40] [56 63]] (pos held (range 1 7))))
+    (is (= (mapv #(get-in base [:bonds %]) (range 8 12))
+           (mapv #(get-in edited [:bonds %]) (range 8 12))))
+    (is (= (gap base) (gap held) (gap edited)))
+    (is (= (pos held (range 1 7)) (pos edited (range 1 7))))
+    (is (= 2 (get-in edited [:bonds 7 :order])))
+    (is (= 4 (m/wedged-atom (get-in edited [:bonds 11]))))
+    (is (= 1.25 (get-in edited [:bonds 7 :style :line-width])))
+    (is (= 6 (gap (editor/document (editor/preview-bond-dimension preview :spacing "25%")))))
+    (is (= base (editor/document (editor/cancel preview)) (editor/document (editor/undo applied))))
+    (is (= 1 (count (get-in applied [:history :past]))))))
+
+(deftest a-ring-bond-scales-its-molecule-around-the-bond-midpoint
+  (let [base (-> m/blank
+                 (assoc :nodes {1 {:pos [20 30]} 2 {:pos [36 30]} 3 {:pos [28 46]}
+                                4 {:pos [28 62]} 5 {:pos [80 80] :elem :O}}
+                        :objects {10 {:kind :text :pos [36 72] :text "Caption"}})
+                 (m/connect 1 2 {:order 2}) (m/connect 2 3) (m/connect 3 1) (m/connect 3 4))
+        opened (editor/begin-bond-edit (editor/create base) 11)
+        preview (editor/preview-bond opened :length "24")
+        scaled (editor/document preview)
+        coordinates #(mapv (comp :pos val) (sort-by key (:nodes %)))]
+    (is (nil? (get-in opened [:bond-edit :fields :fixed])))
+    (is (= [[16 30] [40 30] [28 54] [28 78] [80 80]] (coordinates scaled)))
+    (is (= (:objects base) (:objects scaled)))
+    (is (= (drawing/bond-separation base (get-in base [:bonds 11]))
+           (drawing/bond-separation scaled (get-in scaled [:bonds 11]))))
+    (doseq [bond (vals (:bonds base)) :let [ends (m/ends bond)
+                                           length (fn [doc] (apply v/distance (map #(get-in doc [:nodes % :pos]) ends)))]]
+      (is (< (abs (- (* 1.5 (length base)) (length scaled))) 1e-8)))
+    (is (= base (editor/document (editor/undo (editor/apply-bond-edit preview)))))))
+
+(deftest native-saves-preserve-exact-bond-length-and-paint-spacing
+  (async done
+    (let [read-xml #(cdxml/read (fs/readFileSync % "utf8"))
+          before (read-xml "test/fixtures/transfer/before-exact-bond-length.cdxml")
+          browser (read-xml "test/fixtures/transfer/exact-bond-length.cdxml")
+          xml (read-xml "test/fixtures/native/exact-bond-length.cdxml")
+          binary (-> (fs/readFileSync "test/fixtures/native/exact-bond-length.cdx") cdx/read chemdraw/read)
+          positions #(update-vals (:nodes %) :pos)
+          pos #(get-in %1 [:nodes %2 :pos])
+          gap #(drawing/bond-separation % (get-in % [:bonds 3]))
+          strokes (take 2 (native-bond-strokes "test/fixtures/native/exact-bond-length.svg"))
+          paint-y (mapv (comp second first :ends) strokes)
+          selection #{[:bonds 3]}
+          plan {:version 1 :base (agent/revision before selection)
+                :commands [{:op "resize-bond" :bond 3 :fixed 1 :length 27}]}]
+      (is (= 2 (count strokes)))
+      (is (< (abs (- (gap before) (abs (apply - paint-y)))) 0.001))
+      ;; ChemDraw's CDXML rounds each coordinate to 0.01 pt.
+      (doseq [[saved tolerance] [[browser 0.002] [binary 0.002] [xml 0.015]]
+              :let [shift (v/displacement (pos browser 1) (pos saved 1))]]
+        (is (< (abs (- 27 (v/distance (pos saved 1) (pos saved 2)))) 0.001))
+        (is (< (abs (- (gap before) (gap saved))) 0.001))
+        (is (= 6 (m/wedged-atom (get-in saved [:bonds 11]))))
+        (is (every? (fn [[id point]] (< (v/distance (v/translate point shift) (pos saved id)) tolerance))
+                    (positions browser))))
+      (-> (agent/apply-plan before selection plan)
+          (.then (fn [{edited :document selected :selection}]
+                   (is (= selection selected))
+                   (is (= (positions edited) (positions browser)))
+                   (is (= (gap before) (gap edited)))
+                   (js/Promise.all (into-array (map reaction-smiles/write [before edited browser binary xml])))))
+          (.then (fn [results]
+                   (is (= (repeat 5 "C/C=C/[C@H](C)F>>C1CCCC1") (seq results)))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
 
 (deftest clearing-an-imported-wedge-removes-its-mol-stereo-code
   (async done

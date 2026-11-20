@@ -6,6 +6,8 @@ Coverage includes twelve label directions; OH/NH2/Cl attachment; isotope, charge
 
 The carbonyl addition fixture comes from the standalone pointer walkthrough. ChemDraw 18 re-saved its CDX and CDXML, renumbering both arrows and adding legacy graphics. The reimport tests check all four attachments, the bond contact fraction, and motion of the attacking arrow when the methoxide moves.
 
+The exact bond length fixture comes from a blank-canvas walkthrough. Extending the alkene to 27 pt moves its fluorinated branch and refits the linked arrow. The checks compare the hand and command edits, keep the E/Z and tetrahedral configuration through both ChemDraw 18 re-saves, and measure the double-stroke gap in the native SVG.
+
 The aryl ether fixture comes from a blank-canvas walkthrough of three independently drawn benzene rings. The two oxygen links follow the ether pattern in the vancomycin reference. The browser verifies both preview sides, cancellation, Undo and Redo, and editable reopens. The native SVG comes from ChemDraw 18. Both native saves retain the molecular graph and the relative atom positions.
 
 The edited crossing fixture comes from a standalone walkthrough with two overlaid bonds and a caption. The context menu previews each target in full. The walkthrough edits the lower bond order and the caption separately, checks one-step Undo and Redo, then reopens CDX, CDXML and editable SVG. The ChemDraw 18 re-saves retain the two separate molecules and the changed caption.

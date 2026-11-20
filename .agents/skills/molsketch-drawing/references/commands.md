@@ -61,6 +61,7 @@ New documents follow the supplied reference's style (14.3984pt bonds and 10pt He
 | `translate` | `delta:[dx,dy]`, optional `items`. With Follow molecules, the arrow ends track the nearest participants and linked plus signs track their neighbouring pairs. Set `follow-conditions:true` to carry exclusive conditions when moving the arrow itself. |
 | `rotate` | `angle`, optional `items`, `center` (default selected bounds center) |
 | `rotate-branch` | Attachment `bond` ID or alias, `angle`, and optional `fixed` atom ID or alias. Rotates one side of a non-ring single bond around its stationary end. |
+| `resize-bond` | `bond` ID or alias and `length` in points. Moves the smaller branch along the bond axis. Pass a `fixed` atom ID or alias to choose its stationary end. For a ring bond, omit `fixed` to scale the molecule about the bond midpoint. Multiple strokes keep their spacing in points. |
 | `flip-alkene` | Double `bond` ID or alias and optional `fixed` atom ID or alias. Flips assigned E/Z geometry on a non-ring carbon double bond with substituents on both ends. |
 | `scale` | positive `factor`, optional `items`, `center` |
 | `transform` | optional `at:[x,y]`, `angle`, positive `factor`, and `items`. Uses the selection centre as the pivot for scaling and rotation, then places the resulting artwork centre at `at`. Omit `at` to keep the original centre. |

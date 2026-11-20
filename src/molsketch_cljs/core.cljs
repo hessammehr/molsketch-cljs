@@ -696,18 +696,20 @@
                          (drawing/line (v/displacement tick a) (v/translate a tick) {})
                          (drawing/line (v/displacement tick b) (v/translate b tick) {})])]))
 
-(defn bond-end-labels [document id zoom]
-  (let [[a b] (map #(get-in document [:nodes % :pos]) (m/ends (get-in document [:bonds id])))
+(defn bond-end-labels [document id fixed zoom]
+  (let [ends (m/ends (get-in document [:bonds id]))
+        [a b] (map #(get-in document [:nodes % :pos]) ends)
         [dx dy] (v/displacement a b)
         offset (v/normalize [dy (- dx)] (/ 12 zoom))]
     [:g {:pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.5 zoom)}
      (for [[i position] (map-indexed vector [a b])
-           :let [[x y] (v/translate position offset)]]
+           :let [[x y] (v/translate position offset)
+                 fixed? (= fixed (get ends i))]]
        ^{:key i}
-       [:g {:data-bond-end (inc i)}
-        [:circle {:cx x :cy y :r (/ 7 zoom) :fill "white"}]
+       [:g {:data-bond-end (inc i) :data-fixed-bond-end (when fixed? true)}
+        [:circle {:cx x :cy y :r (/ 7 zoom) :fill (if fixed? "#367d80" "white")}]
         [:text {:x x :y (+ y (/ 3.4 zoom)) :font-size (/ 10 zoom) :text-anchor "middle"
-                :fill "#345e5c" :stroke "none"} (inc i)]])]))
+                :fill (if fixed? "white" "#345e5c") :stroke "none"} (inc i)]])]))
 
 (defn bond-highlight [document id colour & [reveal?]]
   (when-let [shape (get (drawing/bond-artwork document (not reveal?)) id)]
@@ -1312,10 +1314,12 @@
     [:button {:type "button" :on-click #(finish-style! session false)} "Cancel"]
     [:button {:type "submit" :disabled (boolean error)} "Apply"]]])
 
-(defn bond-editor [{:keys [app-state] :as session} {:keys [id base fields error error-field]}]
-  (let [{:keys [order display display2 double-side dimensions]} fields
+(defn bond-editor [{:keys [app-state id-prefix] :as session} {:keys [id base fields error error-field]}]
+  (let [{:keys [order display display2 double-side dimensions length fixed]} fields
         {:keys [x zoom]} (:view @app-state)
-        [a b] (map #(get-in base [:nodes % :pos]) (m/ends (get-in base [:bonds id])))
+        [a-id b-id] (m/ends (get-in base [:bonds id]))
+        [a b] (map #(get-in base [:nodes % :pos]) [a-id b-id])
+        ring-length-help (str id-prefix "-ring-length-help")
         left? (< (/ (+ (first a) (first b)) 2) (+ x (/ (first (:size @app-state)) (* 2 zoom))))
         displays (if (= 1 order) bond-display-options
                    (for [[type label] bond-display-options
@@ -1338,7 +1342,16 @@
         [bond-choice session :double-side "Second stroke position" double-side
          [[nil "Automatic"] [-1 "Left of 1 → 2"] [0 "Centred"] [1 "Right of 1 → 2"]]])
       (when (and (= 2 order) (not crossed?))
-        [bond-choice session :display2 "Second stroke" display2 [[nil "Inherit"] [:solid "Solid"] [:dash "Dashed"]]])]
+        [bond-choice session :display2 "Second stroke" display2 [[nil "Inherit"] [:solid "Solid"] [:dash "Dashed"]]])
+      (when (some? length)
+        [:<>
+         [:label [:span "Length (pt)"]
+          [:input {:type "text" :auto-complete "off" :input-mode "decimal" :value length
+                   :aria-invalid (= :length error-field) :aria-describedby (when-not fixed ring-length-help)
+                   :on-change #(swap! app-state editor/preview-bond :length (.-value (.-target %)))}]]
+         (if fixed
+           [bond-choice session :fixed "Keep fixed" fixed [[a-id "End 1"] [b-id "End 2"]]]
+           [:small.dimension-help {:id ring-length-help} "Scales the whole molecule around this bond."])])]
      [bond-dimension-controls session base dimensions error-field]
      (when error [:p.atom-error {:role "alert"} error])
      [:div.atom-actions
@@ -2345,7 +2358,8 @@
                    [:rect {:x (- l pad) :y (- t pad) :width (+ (- r l) (* 2 pad))
                            :height (+ (- b t) (* 2 pad)) :rx pad :fill "none" :stroke "#a86b00"
                            :stroke-width (/ 2 zoom) :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))}]))])
-            (:bond-edit state) [bond-end-labels document (get-in state [:bond-edit :id]) zoom]
+            (:bond-edit state) [bond-end-labels document (get-in state [:bond-edit :id])
+                                (get-in state [:bond-edit :fields :fixed]) zoom]
             :else [:<>
                    [overlay (or (:document branch-copy) ring-document document)
                     (cond-> state (:target preview) (assoc :hover (:target preview))
@@ -2417,7 +2431,7 @@
              (when-let [placement (:reaction-extension state)] (editor/extension-status placement))
              (editor/join-status state) (editor/transform-status state)
              (get-in state [:gesture :drag-hint])
-             (:reaction-spacing-message (or (:gesture state) (:atom-edit state) (:cleanup-edit state) state))
+             (:reaction-spacing-message (or (:gesture state) (:atom-edit state) (:bond-edit state) (:cleanup-edit state) state))
              (when-let [cleanup (:cleanup-edit state)]
                (if (:preview cleanup) (:summary cleanup) "Checking molecular geometry…"))
              (when (get-in state [:gesture :connect-to]) "Release to connect to this atom")

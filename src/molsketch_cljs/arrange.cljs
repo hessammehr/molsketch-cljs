@@ -126,10 +126,11 @@
 (defn- bond-frame [document id]
   (when-let [bond (get-in document [:bonds id])]
     (let [[a b] (mapv #(get-in document [:nodes % :pos]) (m/ends bond))
-          axis (v/displacement a b)]
-      (when (> (v/len axis) 1e-6)
+          axis (v/displacement a b)
+          length (v/len axis)]
+      (when (> length 1e-6)
         {:midpoint (v/scale (v/translate a b) 0.5)
-         :angle (v/angle axis) :ends [a b] :axis axis}))))
+         :angle (v/angle axis) :ends [a b] :axis axis :length length}))))
 
 (defn bond-alignment [document bond mode reference]
   (let [{:keys [midpoint angle axis] :as source} (bond-frame document bond)
@@ -191,6 +192,37 @@
           (vec (sort-by (comp count :atoms)
                         [{:fixed a :moving b :atoms (m/component cut b)}
                          {:fixed b :moving a :atoms side-a}])))))))
+
+(defn bond-resize-options [document id]
+  (let [bond (get-in document [:bonds id])]
+    (when-not (some some? (:abbreviation-ports bond))
+      (when-let [frame (bond-frame document id)]
+        (assoc frame :sides (separable-bond-sides document id))))))
+
+(defn resize-bond [document id length fixed]
+  (let [{:keys [axis midpoint sides] current :length} (bond-resize-options document id)
+        side (if fixed (some #(when (= fixed (:fixed %)) %) sides) (first sides))
+        [a] (m/ends (get-in document [:bonds id]))]
+    (when-not current
+      (throw (ex-info "Choose a bond with a visible length and no custom abbreviation attachment" {:field :length})))
+    (when-not (and (number? length) (<= (/ 1 65536) length (/ 2147483647 65536)))
+      (throw (ex-info "Enter a positive bond length below 32768 pt" {:field :length})))
+    (when (and fixed (not side))
+      (throw (ex-info "Choose a fixed endpoint on a bond outside a ring" {:field :fixed})))
+    (if (< (abs (- length current)) 1e-9) document
+      (let [atoms (or (:atoms side) (m/component document a))
+            selection (into #{} (map #(vector :nodes %)) atoms)
+            factor (/ length current)
+            direction (if (= a (:fixed side)) 1 -1)
+            offset (v/scale axis (* direction (- factor 1)))
+            f (if side #(v/translate % offset)
+                  #(v/transform-with-origin (fn [p] (v/scale p factor)) % midpoint))
+            resized (m/transform-selection document selection f)]
+        (when-not (every? (fn [atom]
+                            (every? #(<= -32768 % (/ 2147483647 65536)) (get-in resized [:nodes atom :pos])))
+                          atoms)
+          (throw (ex-info "The resized molecule exceeds the drawing’s coordinate range" {:field :length})))
+        resized))))
 
 (defn- pivot-sides [document id]
   (when (= 1 (get-in document [:bonds id :order] 1))

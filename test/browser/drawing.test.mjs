@@ -2233,6 +2233,176 @@ test("stretching double and triple bonds keeps the stroke spacing fixed", async 
   await countBonds(2);
 });
 
+test("resize a stereochemical reaction bond without distorting either branch", async t => {
+  const { page, canvas, tools, tool, drag, point, countBonds } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  const bonds = canvas.locator("[data-bond]");
+  const dialogue = page.getByRole("dialog", { name: "Edit bond", exact: true });
+  const length = dialogue.getByRole("textbox", { name: "Length (pt)", exact: true });
+  const fixed = dialogue.getByRole("combobox", { name: "Keep fixed", exact: true });
+  const save = async (format, label) => {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"),
+      tools.getByRole("button", { name: "Save " + format.toUpperCase(), exact: true }).click()]);
+    const name = label + "." + format;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder && format !== "smiles") await download.saveAs(resolve(folder, name));
+    return { name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) };
+  };
+  const reopen = async payload => {
+    await file.click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(payload);
+    await countBonds(10);
+  };
+  const midBond = bond => bond.locator("line").first().evaluate(line => {
+    const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const xmlAtoms = payload => Object.fromEntries(Array.from(new DOMParser()
+    .parseFromString(payload.buffer.toString(), "application/xml").getElementsByTagName("n"),
+  node => [node.getAttribute("id"), node.getAttribute("p").split(/\s+/).map(Number)]));
+  const smiles = async () => (await save("smiles", "identity")).buffer.toString().trim();
+
+  await tool("Bond");
+  await drag([300, 300], [336, 300]);
+  await drag([300, 300], [282, 331]);
+  await drag([336, 300], [354, 269]);
+  await drag([354, 269], [390, 269]);
+  await countBonds(4);
+  await tool("Wedge bond");
+  await page.keyboard.down("Alt");
+  await drag([354, 269], [336, 238]);
+  await page.keyboard.up("Alt");
+  await countBonds(5);
+  await tool("Select");
+  await page.mouse.move(...await point([336, 238]));
+  await canvas.press("f");
+  await canvas.getByText("F", { exact: true }).waitFor();
+  await page.mouse.move(...await point([318, 300]));
+  await canvas.press("2");
+  await tool("5-ring");
+  await drag([727, 300], [756, 267]);
+  await countBonds(10);
+  await tool("Arrow");
+  await drag([315, 300], [727, 300]);
+  await page.getByRole("status").getByText("Reaction step linked", { exact: true }).waitFor();
+  await tool("Select");
+
+  const bondId = await bonds.first().getAttribute("data-bond");
+  const main = canvas.locator('[data-bond="' + bondId + '"]');
+  const mark = end => canvas.locator('[data-bond-end="' + end + '"] circle');
+  const fixedMark = end => canvas.locator('[data-bond-end="' + end + '"][data-fixed-bond-end]');
+  const gap = () => main.locator("line").evaluateAll(lines =>
+    Math.abs(lines[1].y1.baseVal.value - lines[0].y1.baseVal.value));
+  const identity = await smiles();
+  assert.equal(identity, "C/C=C/[C@H](C)F>>C1CCCC1");
+  const before = await save("cdxml", "before-exact-bond-length");
+  const initialAtoms = xmlAtoms(before);
+  const beforeGap = await gap();
+  const shaft = canvas.locator('path[fill="none"][stroke-width]').first();
+  const originalShaft = await shaft.getAttribute("d");
+  const open = async () => {
+    await page.mouse.move(...await midBond(main));
+    await canvas.press("Enter");
+    await length.waitFor();
+  };
+
+  await open();
+  const originalLength = Number(await length.inputValue());
+  near(originalLength, 14.3984375);
+  const [a, b] = await Promise.all([mark(1).getAttribute("cx"), mark(2).getAttribute("cx")]).then(xs => xs.map(Number));
+  await fixedMark(2).waitFor({ state: "attached" });
+  await length.fill("0");
+  await dialogue.getByRole("alert").waitFor();
+  assert.equal(await dialogue.getByRole("button", { name: "Apply", exact: true }).isDisabled(), true);
+  await length.fill("27");
+  await dialogue.getByRole("alert").waitFor({ state: "detached" });
+  near(Number(await mark(2).getAttribute("cx")), b);
+  near(b - Number(await mark(1).getAttribute("cx")), 27);
+  await fixed.selectOption({ label: "End 1" });
+  await fixedMark(1).waitFor({ state: "attached" });
+  near(Number(await mark(1).getAttribute("cx")), a);
+  near(Number(await mark(2).getAttribute("cx")) - a, 27);
+  near(await gap(), beforeGap);
+  await screenshot(page, "exact-bond-length-preview.png");
+  await length.press("Escape");
+  await dialogue.waitFor({ state: "detached" });
+  assert.equal(await shaft.getAttribute("d"), originalShaft);
+
+  await open();
+  await fixed.selectOption({ label: "End 1" });
+  await length.fill("27");
+  await length.press("Enter");
+  await dialogue.waitFor({ state: "detached" });
+  const resizedShaft = await shaft.getAttribute("d");
+  assert.notEqual(resizedShaft, originalShaft);
+  near(await gap(), beforeGap);
+  assert.equal(await smiles(), identity);
+  const xml = await save("cdxml", "exact-bond-length");
+  const cdx = await save("cdx", "exact-bond-length");
+  const after = xmlAtoms(xml);
+  const moved = Object.keys(after).filter(id => Math.abs(after[id][0] - initialAtoms[id][0]) > 0.001);
+  assert.equal(moved.length, 4);
+  for (const id of Object.keys(after)) {
+    near(after[id][0] - initialAtoms[id][0], moved.includes(id) ? 27 - originalLength : 0, 0.003);
+    near(after[id][1], initialAtoms[id][1], 0.003);
+  }
+
+  await canvas.press("Control+z");
+  await page.waitForFunction(d => document.querySelector('svg.canvas path[fill="none"][stroke-width]').getAttribute("d") === d,
+    originalShaft);
+  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByRole("button", { name: "Commands…", exact: true }).click();
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await commands.getByLabel("Drawing snapshot").inputValue());
+  const selectedBond = snapshot.bonds.find(bond => bond.id === Number(bondId));
+  await commands.getByLabel("Command plan").fill(JSON.stringify({ version: 1, base: snapshot.revision, commands: [
+    { op: "resize-bond", bond: selectedBond.id, fixed: selectedBond.ends[0], length: 27 },
+  ] }));
+  await commands.getByRole("button", { name: "Preview commands" }).click();
+  const applyCommands = commands.getByRole("button", { name: "Apply commands" });
+  await applyCommands.click();
+  await page.waitForFunction(d => document.querySelector('svg.canvas path[fill="none"][stroke-width]').getAttribute("d") === d,
+    resizedShaft);
+  const resulting = JSON.parse(await commands.getByLabel("Drawing snapshot").inputValue());
+  assert.deepEqual(resulting.selection, snapshot.selection);
+  resulting.nodes.forEach(node => node.pos.forEach((coord, axis) => near(coord, after[node.id][axis], 0.003)));
+  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+
+  for (const payload of [xml, cdx]) {
+    await reopen(payload);
+    near(await gap(), beforeGap, 0.015);
+    await open();
+    near(Number(await length.inputValue()), 27, 0.001);
+    await length.press("Escape");
+    assert.equal(await smiles(), identity);
+  }
+
+  const ring = bonds.last();
+  const ringLength = async () => ring.locator("line").evaluate(line =>
+    Math.hypot(line.x2.baseVal.value - line.x1.baseVal.value, line.y2.baseVal.value - line.y1.baseVal.value));
+  const beforeRing = await ringLength();
+  await page.mouse.move(...await midBond(ring));
+  await canvas.press("Enter");
+  await dialogue.getByText("Scales the whole molecule around this bond.").waitFor();
+  assert.equal(await fixed.count(), 0);
+  await length.fill("19");
+  await length.press("Enter");
+  await dialogue.waitFor({ state: "detached" });
+  near(await ringLength(), 19);
+  await canvas.press("Control+z");
+  await page.waitForFunction(({id, length}) => {
+    const line = document.querySelector('svg.canvas [data-bond="' + id + '"] line');
+    return line && Math.abs(Math.hypot(line.x2.baseVal.value - line.x1.baseVal.value,
+      line.y2.baseVal.value - line.y1.baseVal.value) - length) < 0.00001;
+  }, {id: await ring.getAttribute("data-bond"), length: beforeRing});
+});
+
 test("an empty selection sets the colour for new strokes", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const preset = "#E54438", selectionColour = "#21773F", custom = "#873D91", customSelection = "#19486F";
