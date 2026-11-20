@@ -34,8 +34,9 @@
 
 (deftest fused-and-spiro-rings-preserve-existing-chemistry
   (let [{base :document atoms :atoms bonds :bonds} (construction/ring m/blank {:at [0 0] :alternating? true})]
-    (doseq [bond (take 2 bonds) side [:left :right]]
-      (let [{fused :document} (construction/ring base {:bond bond :side side :alternating? true})]
+    (doseq [bond (take 2 bonds)]
+      (let [side (construction/preferred-side base bond 6)
+            {fused :document} (construction/ring base {:bond bond :side side :alternating? true})]
         (is (= 10 (count (:nodes fused))))
         (is (= 11 (count (:bonds fused))))
         (is (= (get-in base [:bonds bond]) (get-in fused [:bonds bond])))
@@ -48,6 +49,19 @@
     (is (= 11 (count (:bonds spiro))))
     (is (= 4 (m/bond-order spiro (first atoms))))
     (is (= 2 (count (filter #(= 2 (:order %)) (vals (:bonds spiro))))))))
+
+(deftest ring-layout-refuses-an-existing-outline
+  (let [options {:at [20 55] :angle 37}
+        {base :document [bond] :bonds} (construction/ring m/blank options)
+        side (construction/preferred-side base bond 6)
+        inward {:bond bond :side (if (= :left side) :right :left)}
+        jittered (update options :at v/translate [0.31 -0.34])]
+    (doseq [candidate [options jittered inward]]
+      (is (thrown-with-msg? js/Error #"already occupies" (construction/ring-layout base candidate)))
+      (is (thrown-with-msg? js/Error #"already occupies" (construction/ring base candidate))))
+    (is (= 2 (count (m/components (:document (construction/ring base (update options :at v/translate [32 0])))))))
+    (let [open (update base :bonds dissoc bond)]
+      (is (seq (:points (construction/ring-layout open options)))))))
 
 (deftest alternating-rings-honour-explicit-hydrogens
   (let [before (assoc m/blank :nodes {1 {:elem :N :hydrogen-count 1 :pos [0 0]}})

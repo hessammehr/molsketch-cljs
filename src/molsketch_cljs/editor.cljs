@@ -1468,11 +1468,12 @@
 (defn preview-construction [state build]
   (try
     (let [{:keys [document selection attachment fusion connect-to replaced-hydrogens]} (build)
-          {:keys [mode base]} (:gesture state)
+          {:keys [mode base error]} (:gesture state)
           document (if (#{:bond :chain :ring} mode) (colour-new-items state base document) document)
           {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base document)]
       (cond-> (update state :gesture #(-> % (assoc :preview document :reaction-spacing-message (reaction-spacing-message reflow))
                                          (dissoc :error :attachment :fusion :connect-to :replaced-hydrogens)))
+        (and error (= error (:message state))) (dissoc :message)
         selection (assoc-in [:gesture :selection] selection)
         attachment (assoc-in [:gesture :attachment] attachment)
         connect-to (assoc-in [:gesture :connect-to] connect-to)

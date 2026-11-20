@@ -3442,6 +3442,77 @@ test("link aromatic rings or share a spiro atom from the same tool", async t => 
   await countBonds(24);
 });
 
+test("keep one ring at an occupied outline and fuse on the clear side", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const occupied = status.getByText("A ring already occupies this position", { exact: true });
+  const ghost = canvas.locator("[data-ring-preview]");
+  await tool("Ring");
+  await page.mouse.dblclick(...await point([420, 240]));
+  await occupied.waitFor();
+  assert.equal(await canvas.locator("[data-bond]").count(), 6);
+  await ghost.waitFor({ state: "detached" });
+  await screenshot(page, "occupied-ring-footprint.png");
+
+  await click(421, 240);
+  await occupied.waitFor();
+  await countBonds(6);
+  await page.mouse.move(...await point([580, 240]));
+  await ghost.waitFor();
+  await drag([420, 209], [420, 233]);
+  await occupied.waitFor();
+  await countBonds(6);
+  await page.mouse.move(...await point([420, 209]));
+  await canvas.press("Alt+6");
+  await occupied.waitFor();
+  await countBonds(6);
+
+  await canvas.press("Control+z");
+  await countBonds(0);
+  await canvas.press("Control+Shift+z");
+  await countBonds(6);
+  await page.mouse.move(...await point([420, 209]));
+  await page.mouse.down();
+  await page.mouse.move(...await point([420, 233]));
+  await occupied.waitFor();
+  await page.mouse.move(...await point([420, 176]));
+  await occupied.waitFor({ state: "hidden" });
+  await countBonds(11);
+  await page.mouse.up();
+  await countBonds(11);
+  await tool("Select");
+  await click(720, 450);
+  await canvas.locator("[data-transform-frame]").waitFor({ state: "detached" });
+  await screenshot(page, "fused-after-occupied-ring.png");
+
+  async function save(format) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, `fused-after-occupied-ring.${format}`));
+    return readFile(await download.path());
+  }
+  const verifyIdentity = async () =>
+    assert.equal((await save("smiles")).toString().trim(), "C1CCC2CCCCC2C1");
+  await verifyIdentity();
+  for (const format of ["cdx", "cdxml"]) {
+    const buffer = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles({
+      name: `fused-after-occupied-ring.${format}`, mimeType: "application/octet-stream", buffer,
+    });
+    await countBonds(11);
+    await verifyIdentity();
+  }
+});
+
 test("size picker uses its own bond pattern and previews new double strokes", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const buffer = await readFile(new URL("../fixtures/native/condition-linked-route.cdxml", import.meta.url));

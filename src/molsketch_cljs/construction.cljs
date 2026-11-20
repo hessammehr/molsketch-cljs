@@ -244,6 +244,17 @@
 (defn ring-link-angle [document atom]
   (v/angle (v/displacement (get-in document [:nodes atom :pos]) (m/sprout-position document atom 1))))
 
+(defn- occupied-ring? [{:keys [nodes] :as document} [start next-point :as points]]
+  (let [tolerance (* 0.05 (v/distance start next-point))
+        tolerance-squared (* tolerance tolerance)
+        matches-vertex? (fn [id point] (<= (v/distance-squared (get-in nodes [id :pos]) point) tolerance-squared))]
+    (letfn [(follows-outline? [start-id id remaining]
+              (let [neighbours (m/neighbours document id)]
+                (if-let [vertex (first remaining)]
+                  (some #(and (matches-vertex? % vertex) (follows-outline? start-id % (next remaining))) neighbours)
+                  (contains? neighbours start-id))))]
+      (some #(and (matches-vertex? % start) (follows-outline? % % (next points))) (keys nodes)))))
+
 (defn ring-layout [document {:keys [at atom bond attach-to size angle side] :or {size 6}}]
   (when-not (and (js/Number.isInteger size) (<= 3 size 12))
     (throw (ex-info "A ring needs between 3 and 12 atoms" {})))
@@ -269,6 +280,8 @@
                          anchor (if attach-to (v/translate origin (v/rotate-degrees [length 0] direction)) origin)]
                      (cond-> {:points (ring-points anchor size length direction)}
                        attach-to (assoc :link [origin anchor]))))]
+      (when (occupied-ring? document (:points layout))
+        (throw (ex-info "A ring already occupies this position" {})))
       (cond-> layout
         (seq replaced) (assoc :replaced-hydrogens replaced)
         (seq charges) (assoc :inferred-charges charges)))))
