@@ -353,6 +353,20 @@
         (is (= (:selection initial) (:selection (e/cancel attached))))
         (is (= base (e/document (e/cancel attached)) (e/document (e/undo committed))))))))
 
+(deftest a-snapped-bond-drag-does-not-duplicate-an-existing-neighbour
+  (let [length (get-in m/blank [:style :bond-length])
+        neighbour (v/rotate-degrees [length 0] 17)
+        beyond (v/scale neighbour 2.4)
+        document (-> m/blank (assoc :nodes {1 {:pos [0 0]} 2 {:pos neighbour}}) (m/connect 1 2))
+        initial (assoc (e/create document) :tool :bond)
+        start (e/pointer-down initial [0 0] {})
+        normal (e/pointer-move start beyond {})
+        free (e/refresh-modifiers normal {:alt true})
+        resnapped (e/refresh-modifiers free {})]
+    (is (= document (e/document normal) (e/document resnapped)))
+    (is (= beyond (get-in (e/document free) [:nodes 4 :pos])))
+    (is (= (:history initial) (:history (e/pointer-up resnapped beyond {}))))))
+
 (deftest a-chain-drag-onto-an-atom-uses-both-fixed-endpoints
   (let [position [46 17]
         base (-> (assoc m/blank :nodes {1 {:pos [0 0] :elem :O :label "OH" :hydrogen-count 1}

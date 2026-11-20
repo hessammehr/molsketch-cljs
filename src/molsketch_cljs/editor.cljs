@@ -433,9 +433,10 @@
                                    (or (not= :pick mode)
                                        (< distance (atom-pick-radius document id (:pos node) radius))))]
                     [distance id]))
-        (closest (for [[id pos box] (label-pick-boxes document)
-                        :when (selection/inside-box? box point)]
-                    [(v/distance point pos) id])))))
+        (when-not (= :centre mode)
+          (closest (for [[id pos box] (label-pick-boxes document)
+                         :when (selection/inside-box? box point)]
+                     [(v/distance point pos) id]))))))
 
 (defn hit [document point radius]
   (or (when-let [id (atom-at document point radius :pick)] [:nodes id])
@@ -953,12 +954,18 @@
   (when-let [{:keys [error]} (get-in state [:gesture :join-preview])]
     (or error "Release to join atoms · Alt for free placement")))
 
-(defn snapped-end [document start point free?]
-  (let [delta (v/displacement start point)
-        angle (* (/ js/Math.PI 6) (js/Math.round (/ (js/Math.atan2 (second delta) (first delta)) (/ js/Math.PI 6))))
-        length (get-in document [:style :bond-length])]
-    (if free? point
-        (v/translate start [(* length (js/Math.cos angle)) (* length (js/Math.sin angle))]))))
+(defn- snapped-end [document start atom point free?]
+  (if free? point
+    (let [[peer & others] (when atom (seq (m/neighbours document atom)))
+          angle-of (fn [[x y]] (js/Math.atan2 y x))
+          ;; A single incident bond sets the angle grid for its continuation.
+          phase (if (and peer (empty? others))
+                  (angle-of (v/displacement start (get-in document [:nodes peer :pos]))) 0)
+          step (/ js/Math.PI 6)
+          aim (angle-of (v/displacement start point))
+          angle (+ phase (* step (js/Math.round (/ (- aim phase) step))))
+          length (get-in document [:style :bond-length])]
+      (v/translate start [(* length (js/Math.cos angle)) (* length (js/Math.sin angle))]))))
 
 (defn space-around-atom [document id]
   (reduce drawing/space-abbreviation document (cons id (sort (m/neighbours document id)))))
@@ -1000,10 +1007,14 @@
                    base)}
       (let [[doc a] (if (= kind :nodes) [base id] (m/add-atom base start))
             origin (get-in doc [:nodes a :pos])
-            b (when-not click? (atom-at base point (pointer-radius view)))
+            pointed (when-not click? (atom-at base point (pointer-radius view)))
             automatic? (or click? (< (v/distance origin point) 1e-8))
             end (if automatic? (m/sprout-position doc a (:order bond-properties))
-                                (snapped-end doc origin point (:alt modifiers)))]
+                                (snapped-end base origin (when (= kind :nodes) id) point (:alt modifiers)))
+            b (or (when (not= a pointed) pointed)
+                  (when-not (or automatic? (:alt modifiers))
+                    (let [radius (min (/ 4 (:zoom view)) (* 0.15 (get-in base [:style :bond-length])))]
+                      (atom-at base end radius :centre))))]
         (if (and b (not= a b))
           (let [connected (add-bond-to doc a b bond-properties)]
             (cond-> {:document connected} (not= doc connected) (assoc :connect-to b)))

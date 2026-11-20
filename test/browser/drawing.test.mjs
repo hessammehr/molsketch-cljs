@@ -1352,6 +1352,98 @@ test("terminal ethyl bonds follow the drawn axis with both clicks and shortcuts"
   assert.deepEqual(await lineGeometry(canvas), original);
 });
 
+test("a rotated terminal bond snaps to the local zigzag and joins the snapped atom", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  await tool("Benzene");
+  await click(300, 260);
+  await countBonds(6);
+  await tool("5-ring");
+  await drag([300, 229], [300, 185]);
+  await countBonds(10);
+  const branchIndex = await canvas.locator("[data-bond] line").count();
+
+  await tool("Bond");
+  await page.keyboard.down("Alt");
+  await drag([336, 260], [370, 250]);
+  await page.keyboard.up("Alt");
+  await countBonds(11);
+  const first = (await lineGeometry(canvas))[branchIndex];
+  const root = await lineEnd(canvas, branchIndex, 1);
+  const terminal = await lineEnd(canvas, branchIndex, 2);
+  const localDirection = Math.atan2(root[1] - terminal[1], root[0] - terminal[0]) - 2 * Math.PI / 3;
+  const along = distance => [
+    terminal[0] + Math.cos(localDirection) * distance,
+    terminal[1] + Math.sin(localDirection) * distance,
+  ];
+  const pull = async distance => {
+    await page.mouse.move(...terminal);
+    await page.mouse.down();
+    await page.mouse.move(...along(distance), { steps: 4 });
+  };
+  await pull(51);
+  await page.mouse.up();
+  await countBonds(12);
+  const second = (await lineGeometry(canvas))[branchIndex + 1];
+  const fromJunction = [first[0] - first[2], first[1] - first[3]];
+  const toNext = [second[2] - second[0], second[3] - second[1]];
+  const cosine = (fromJunction[0] * toNext[0] + fromJunction[1] * toNext[1]) /
+    (Math.hypot(...fromJunction) * Math.hypot(...toNext));
+  near(cosine, -0.5, 1e-4);
+  const snapSite = await lineEnd(canvas, branchIndex + 1, 2);
+  await canvas.press("Control+z");
+  await countBonds(11);
+
+  await tool("Oxygen (O)");
+  await page.mouse.click(...snapSite);
+  await canvas.locator("text").filter({ hasText: /^H2O$/ }).waitFor();
+  await tool("Bond");
+  await pull(78);
+  const contact = canvas.locator("[data-connect-to]");
+  await contact.waitFor();
+  await page.keyboard.down("Alt");
+  await contact.waitFor({ state: "detached" });
+  await page.keyboard.up("Alt");
+  await contact.waitFor();
+  await screenshot(page, "local-bond-snap-preview.png");
+  await page.mouse.up();
+  await countBonds(12);
+  await canvas.locator("text").filter({ hasText: /^(OH|HO)$/ }).waitFor();
+  await canvas.press("Control+z");
+  await countBonds(11);
+  await canvas.locator("text").filter({ hasText: /^H2O$/ }).waitFor();
+  await canvas.press("Control+Shift+z");
+  await countBonds(12);
+  await tool("Select");
+  await click(750, 350);
+  await screenshot(page, "local-bond-snap.png");
+
+  const fileMenu = tools.getByText("File", { exact: true });
+  async function save(format) {
+    await fileMenu.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const filename = `local-bond-snap.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, filename));
+    return { name: filename, buffer: await readFile(await download.path()) };
+  }
+  const identity = "OCc1cccc2c1CCC2";
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  for (const format of ["cdxml", "cdx"]) {
+    const { name, buffer } = await save(format);
+    await fileMenu.click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await fileMenu.click();
+    await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
+    await countBonds(12);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("a terminal double bond continues the zigzag through its only junction", async t => {
   const { page, canvas, tool, drag, countBonds } = await drawing(t);
   await tool("Chain");

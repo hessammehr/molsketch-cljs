@@ -48,6 +48,13 @@
 
 (defn rendered-polygons [document id] (shape-polygons (drawing/bond document id)))
 
+(deftest snapped-indane-side-chain-matches-the-native-hydroxyl-bond
+  (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/local-bond-snap.cdxml" "utf8"))
+        [native-tip native-start] (:ends (last (native-bond-strokes "test/fixtures/native/local-bond-snap.svg")))
+        [start tip] (drawing/visible-bond-axis document 20 22)]
+    (is (< (v/distance start native-start) 0.001))
+    (is (< (v/distance tip native-tip) 0.055))))
+
 (deftest dative-bond-vector-head-and-shaft-match-native-artwork
   (let [root "test/fixtures/native/coordinate-controls"
         document (cdxml/read (fs/readFileSync (str root ".cdxml") "utf8"))
