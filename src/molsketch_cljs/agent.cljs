@@ -509,7 +509,7 @@
                                     end (choice (:end command) #{:from :to} "arrow end")
                                     atom (reference context :nodes (:atom command))
                                     target (reaction-geometry/reaction-end document id end)
-                                    _ (require! target "Choose a step with one straight reaction arrow")
+                                    _ (require! target "Choose a step with one reaction arrow")
                                     {:keys [document error]} (reaction-geometry/retarget-end document target (m/component document atom))]
                                 (require! (nil? error) error)
                                 (assoc context :document document))
@@ -521,7 +521,7 @@
                                        arrow (reference context :objects (:arrow command))
                                        side (choice (:side command) #{:above :below} "condition side")
                                        moved (reaction-geometry/move-condition document entry arrow side)]
-                                   (require! moved "Choose standalone or individually linked condition artwork and one straight reaction arrow")
+                                   (require! moved "Choose standalone or individually linked condition artwork and one reaction arrow")
                                    (assoc context :document moved))
       "translate" (let [selection (targets context command) delta (point (:delta command))
                         follow? (:follow-conditions command false)

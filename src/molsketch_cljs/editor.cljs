@@ -1004,7 +1004,9 @@
                                    (#{:normal :equilibrium} (:arrow-style state :normal)))
                           (reaction-geometry/participant doc (reaction-target doc point (get-in state [:view :zoom]))))
         reaction-end (when (= mode :arrow-handle)
-                       (reaction-geometry/reaction-end doc (first handle) (second handle)))]
+                       (reaction-geometry/reaction-end doc (first handle) (second handle)))
+        carries-conditions? (and (= mode :arrow-handle)
+                                 (not= #{target} (reaction-geometry/with-conditions doc #{target})))]
     (let [state (cond-> (assoc state :selection selection
                        :gesture (cond-> {:mode mode :start point :last point :base doc :target target :points [point]
                                          :selection moving :target-items target-items :before-selection (:selection state)
@@ -1027,6 +1029,7 @@
                                                          :reaction-context (delay (let [boxes (reaction-geometry/participant-boxes doc)]
                                                                                     {:boxes boxes :reading (reaction-suggestions/direct-context doc boxes)})))
                                   reaction-end (assoc :reaction-end reaction-end)
+                                  carries-conditions? (assoc :carries-conditions? true)
                                   grip (assoc :frame frame :grip grip)))
                   (#{:arrow :shape} (:tool state)) (assoc :hover nil :message nil)
                   (and (= mode :pan) (:space state)) (assoc :space-panned? true))]
@@ -1675,7 +1678,7 @@
         (v/translate point (v/scale normal (- (snap rise) rise))))
       point)))
 
-(defn- preview-arrow-handle [state {:keys [base handle view reaction-end reaction-link]} delta modifiers]
+(defn- preview-arrow-handle [state {:keys [base handle view reaction-end reaction-link carries-conditions?]} delta modifiers]
   (let [[id end grip] handle
         arrow (get-in base [:objects id])
         point (v/translate grip delta)
@@ -1705,7 +1708,9 @@
                   :else (arrows/set-handle arrow end (snap-control arrow end point snap)))
         preview (or (:document linked) (reaction-geometry/update-arrow base id updated (not (:alt modifiers))))]
     (update state :gesture assoc :preview preview :curve-contacts (when clear [(:point contact)]) :reaction-link linked
-            :drag-hint (cond (:error linked) (str (:error linked) " · Alt places the endpoint freely")
+            :drag-hint (cond (and (:alt modifiers) carries-conditions?) "Conditions stay in place · Release Alt to carry them"
+                             (and (:alt modifiers) reaction-end) "Free endpoint · Release Alt to reconnect"
+                             (:error linked) (str (:error linked) " · Alt places the endpoint freely")
                              (:unchanged? linked) "Release to keep this link · Alt places the endpoint freely"
                              (:rejoining? linked) "Release to refit the arrow · Alt places the endpoint freely"
                              linked (str "Release to replace the " (if (= end :from) "reactant" "product") " · Alt places the endpoint freely")
@@ -1713,7 +1718,8 @@
                              (and (not (#{:from :to} end)) (:align modifiers)) "Free bend · Release ⌘/Ctrl to restore snap"
                              (and (= end :bend) (nil? (:arc updated))) "Straight · ⌘/Ctrl frees the bend"
                              clear "Release to attach this arrow end · ⌘/Ctrl moves freely"
-                             curve-end? "Drag onto an atom or bond to attach this arrow end"))))
+                             curve-end? "Drag onto an atom or bond to attach this arrow end"
+                             carries-conditions? "Conditions move with the arrow · Alt keeps them in place"))))
 
 (defn graft-ring [state size alternating? flip?]
   (if-let [[kind id] (some->> (pointer-position state) (ring-target state))]
@@ -2182,10 +2188,14 @@
 (defn condition-target [document [kind id]]
   (when (= kind :objects) (reaction-geometry/condition-target document id)))
 
-(defn unlink-reagent [state item]
-  (let [doc (document state)]
-    (if-let [link (reaction-geometry/linked-reagent doc item)]
-      (assoc (commit state (reaction-geometry/remove-condition doc link)) :message "Reaction reagent unlinked")
+(defn unlink-condition [state item]
+  (let [doc (document state)
+        caption (caption-id doc item)
+        link (if caption (reaction-geometry/linked-caption doc caption)
+                 (reaction-geometry/linked-reagent doc item))]
+    (if link
+      (assoc (commit state (reaction-geometry/remove-condition doc link))
+             :message (if caption "Reaction condition unlinked" "Reaction reagent unlinked"))
       state)))
 
 (defn- position-caption [base id caption {:keys [arrow side original-side] :as condition}]

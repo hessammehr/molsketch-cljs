@@ -348,22 +348,43 @@
 (defn- movable-condition [document steps {:keys [object atoms]}]
   (if object (condition-source document steps object) (reagent-source document steps atoms)))
 
+(defn- shaft-slices [arrow {:keys [origin axis normal]}]
+  (when (some arrow [:arc :control :control2 :beziers])
+    (->> (curves/samples (arrows/path arrow))
+         (map (fn [point]
+                (let [delta (v/displacement origin point)]
+                  [(v/inner-product axis delta) (v/inner-product normal delta)])))
+         (partition 2 1)
+         vec)))
+
+(defn- shaft-offset [slices along height]
+  (if (seq slices)
+    (let [offsets (for [[[a h] [b k]] slices
+                        :when (and (not= a b) (<= (min a b) along (max a b)))]
+                    (- height (+ h (* (- k h) (/ (- along a) (- b a))))))]
+      (when (seq offsets) (apply min-key abs offsets)))
+    height))
+
 (defn- condition-destinations [document steps]
   (let [uses (frequencies (mapcat (comp :arrows second) steps))]
     (for [[path step] steps
-          :let [arrow (reactions/single-straight-arrow document step)]
-          :when (= 1 (uses arrow))
-          :let [frame (arrow-frame document (get-in document [:objects arrow]))]
+          :let [id (reactions/single-participant-arrow document step)]
+          :when (= 1 (uses id))
+          :let [arrow (get-in document [:objects id])
+                frame (arrow-frame document arrow)]
           :when frame]
-      {:path path :arrow arrow :frame frame})))
+      {:path path :arrow id :frame frame :slices (shaft-slices arrow frame)})))
+
+(defn linked-caption [document id]
+  (let [source (condition-source document (condition-steps document) id)]
+    (when (:path source) source)))
 
 (defn editable-condition [document id]
-  (let [{:keys [path role entry]} (condition-source document (condition-steps document) id)]
-    (when path
-      (let [arrow (first (get-in document (conj path :arrows)))]
-        (when-let [target (condition-target document arrow)]
-          (assoc target :frame (arrow-frame document (get-in document [:objects arrow]))
-                 :side role :original-side role :entry entry))))))
+  (when-let [{:keys [path role entry]} (linked-caption document id)]
+    (let [arrow (first (get-in document (conj path :arrows)))]
+      (when-let [target (condition-target document arrow)]
+        (assoc target :frame (arrow-frame document (get-in document [:objects arrow]))
+               :side role :original-side role :entry entry)))))
 
 (defn remove-condition [document {:keys [path role entry]}]
   (cond-> document path (update-in (conj path role) #(filterv (partial not= entry) %))))
@@ -396,16 +417,17 @@
         unit (get-in document [:style :bond-length])
         margin (* 0.2 unit)
         link? (nil? (:path source))
-        nearby (for [{:keys [frame] :as target} @destinations
+        nearby (for [{:keys [frame slices] :as target} @destinations
                      :let [{:keys [origin length axis normal above-side]} frame
                            delta (v/displacement origin point)
-                           along (v/inner-product axis delta)
-                           height (v/inner-product normal delta)
-                           distance (abs height)]
-                     :when (and (< 0 along length) (<= distance (* 1.8 unit))
-                                (or link? (<= margin distance)))]
+                           along (v/inner-product axis delta)]
+                     :when (< 0 along length)
+                     :let [outward (shaft-offset slices along (v/inner-product normal delta))]
+                     :when (some? outward)
+                     :let [distance (abs outward)]
+                     :when (and (<= distance (* 1.8 unit)) (or link? (<= margin distance)))]
                  (assoc target :distance distance
-                        :role (if (or (< distance margin) (pos? (* above-side height))) :above :below)))
+                        :role (if (or (< distance margin) (pos? (* above-side outward))) :above :below)))
         [{:keys [path role arrow distance] :as target} other] (sort-by :distance nearby)]
     (when (and target (not= [path role] ((juxt :path :role) source))
                (or (nil? other) (> (- (:distance other) distance) margin)))

@@ -9656,6 +9656,166 @@ test("attach a caption by dragging, move its step or side, and reopen its role",
   assert.deepEqual(roles(await save("cdxml")), updated);
 });
 
+test("link and unlink a caption along a curved reaction shaft", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const heat = canvas.locator("text").filter({ hasText: /^Heat$/ });
+  const marker = canvas.locator("[data-condition-drop]");
+  const bend = canvas.locator('[data-arrow-handle=":bend"]');
+  const midpoint = (index = 0) => shafts.nth(index).evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const bendPoint = () => bend.evaluate(circle => {
+    const p = new DOMPoint(circle.cx.baseVal.value, circle.cy.baseVal.value).matrixTransform(circle.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const heatOrigin = () => heat.evaluate(text => [text.getAttribute("x"), text.getAttribute("y")]);
+  const waitForCurve = data => page.waitForFunction(path =>
+    document.querySelector('svg.canvas [data-canvas-layer] path[fill="none"][stroke-width]')?.getAttribute("d") === path, data);
+  const waitForHeat = position => page.waitForFunction(([x, y]) =>
+    [...document.querySelectorAll("svg.canvas text")].some(text =>
+      text.textContent === "Heat" && text.getAttribute("x") === x && text.getAttribute("y") === y), position);
+  const dragHeatTo = async (x, y) => {
+    const box = await heat.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x, y, { steps: 7 });
+  };
+  const save = async format => {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
+    const name = `curved-reaction-condition.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder && format !== "smiles") await download.saveAs(resolve(folder, name));
+    return { name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) };
+  };
+  const stepRoles = buffer => {
+    const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+    const text = new Map(Array.from(xml.getElementsByTagName("t"), node => [node.getAttribute("id"), node.textContent]));
+    return Array.from(xml.getElementsByTagName("step"), step =>
+      ["Above", "Below"].map(side => (step.getAttribute(`ReactionStepObjects${side}Arrow`) ?? "")
+        .split(/\s+/).filter(Boolean).map(id => text.get(id))));
+  };
+
+  for (const [name, x] of [["Benzene", 125], ["Ring", 535], ["5-ring", 945]]) {
+    await tool(name);
+    await click(x, 350);
+  }
+  await countBonds(17);
+  await tool("Arrow");
+  for (const x of [125, 535]) await drag([x, 350], [x + 410, 350]);
+  await shafts.nth(1).waitFor({ state: "attached" });
+  const originalBonds = await lineGeometry(canvas);
+  const uncurved = await midpoint();
+  await tool("Select");
+  await page.mouse.click(...uncurved);
+  const [bx, by] = await bendPoint();
+  await page.mouse.move(bx, by);
+  await page.mouse.down();
+  await page.mouse.move(bx, by - 108, { steps: 6 });
+  await page.mouse.up();
+  const bow = await midpoint();
+  assert.ok(uncurved[1] - bow[1] > 95);
+  const curvedPath = await shafts.first().getAttribute("d");
+  const secondArrow = await shafts.nth(1).getAttribute("d");
+
+  await tool("Text");
+  await click(190, 490);
+  const free = page.getByRole("dialog", { name: "Place caption", exact: true });
+  await free.getByRole("textbox", { name: "Caption" }).fill("Heat");
+  await free.getByRole("button", { name: "Place", exact: true }).click();
+  await free.waitFor({ state: "detached" });
+  await tool("Select");
+  const freePosition = await heatOrigin();
+  await dragHeatTo(bow[0], bow[1] - 25);
+  await marker.and(canvas.locator('[data-condition-drop="above"]')).waitFor();
+  await screenshot(page, "curved-condition-drop-preview.png");
+  await page.mouse.up();
+  await marker.waitFor({ state: "detached" });
+  const abovePosition = await heatOrigin();
+  assert.ok((await heat.boundingBox()).y + (await heat.boundingBox()).height < bow[1]);
+  await canvas.press("Control+z");
+  await waitForHeat(freePosition);
+  await canvas.press("Control+Shift+z");
+  await waitForHeat(abovePosition);
+
+  await page.mouse.click(...bow);
+  const grip = await bendPoint();
+  const finish = [grip[0], grip[1] + 30];
+  const previewBend = async () => {
+    await page.mouse.move(...grip);
+    await page.mouse.down();
+    await page.mouse.move(...finish, { steps: 5 });
+  };
+  const pinned = page.getByRole("status").getByText("Conditions stay in place", { exact: false });
+  const carried = page.getByRole("status").getByText("Conditions move with the arrow", { exact: false });
+  await previewBend();
+  await carried.waitFor();
+  assert.notDeepEqual(await heatOrigin(), abovePosition);
+  await page.keyboard.down("Alt");
+  await pinned.waitFor();
+  assert.deepEqual(await heatOrigin(), abovePosition);
+  const fixedPath = await shafts.first().getAttribute("d");
+  assert.notEqual(fixedPath, curvedPath);
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  await waitForCurve(curvedPath);
+
+  await page.mouse.click(...bow);
+  await page.keyboard.down("Alt");
+  await previewBend();
+  await pinned.waitFor();
+  assert.deepEqual(await heatOrigin(), abovePosition);
+  assert.equal(await shafts.first().getAttribute("d"), fixedPath);
+  await page.keyboard.up("Alt");
+  await carried.waitFor();
+  assert.notDeepEqual(await heatOrigin(), abovePosition);
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await waitForHeat(abovePosition);
+  await waitForCurve(curvedPath);
+
+  await dragHeatTo(bow[0], bow[1] + 27);
+  await marker.and(canvas.locator('[data-condition-drop="below"]')).waitFor();
+  await page.mouse.up();
+  await marker.waitFor({ state: "detached" });
+  const belowPosition = await heatOrigin();
+  assert.ok((await heat.boundingBox()).y > uncurved[1]);
+  const linked = [[[], ["Heat"]], [[], []]];
+  assert.deepEqual(stepRoles((await save("cdxml")).buffer), linked);
+  assert.deepEqual(await lineGeometry(canvas), originalBonds);
+  assert.deepEqual(await shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d"))), [curvedPath, secondArrow]);
+
+  await heat.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Unlink reaction condition", exact: true }).click();
+  await page.getByRole("status").getByText("Reaction condition unlinked", { exact: true }).waitFor();
+  assert.deepEqual(await heatOrigin(), belowPosition);
+  assert.deepEqual(stepRoles((await save("cdxml")).buffer), [[[], []], [[], []]]);
+  await canvas.press("Control+z");
+  const exports = [await save("cdxml"), await save("cdx")];
+  assert.deepEqual(stepRoles(exports[0].buffer), linked);
+  assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1");
+
+  const nativeSaves = ["cdxml", "cdx"].map(format =>
+    resolve(import.meta.dirname, `../fixtures/native/curved-reaction-condition.${format}`));
+  for (const payload of [...exports, ...nativeSaves]) {
+    await file.click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(payload);
+    await countBonds(17);
+    await heat.waitFor();
+    assert.ok((await heat.boundingBox()).y > (await midpoint())[1]);
+    assert.deepEqual(stepRoles((await save("cdxml")).buffer), linked);
+  }
+});
+
 test("drag a drawn reagent onto a reaction step and transfer it to the next step", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   for (const [name, x, y] of [["Benzene", 180, 310], ["Ring", 510, 310], ["5-ring", 840, 310], ["Benzene", 540, 148]]) {

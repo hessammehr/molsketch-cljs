@@ -197,7 +197,7 @@
       "Select molecule"]
      (when (reaction-geometry/linked-reagent document target)
        [:button {:type "button" :role "menuitem"
-                 :on-click #(choose (fn [] (swap! app-state editor/unlink-reagent target)) false)}
+                 :on-click #(choose (fn [] (swap! app-state editor/unlink-condition target)) false)}
         "Unlink reaction reagent"])
      (when (or (not atom?) (seq (m/incident-bonds document (second target))))
        [:button {:type "button" :role "menuitem" :on-click #(choose clean! false)}
@@ -279,8 +279,13 @@
      (case kind
        (:atom :bond) [atom-bond-actions session target multiple? options previews edit! clean! flip! stereo!]
        :arrow [arrow-actions session target (not multiple?) edit!]
-       :text [:button {:type "button" :role "menuitem" :auto-focus (not multiple?)
-                       :on-click #(choose! session #{target} edit! true)} "Edit caption…"]
+       :text [:<>
+              [:button {:type "button" :role "menuitem" :auto-focus (not multiple?)
+                        :on-click #(choose! session #{target} edit! true)} "Edit caption…"]
+              (when (reaction-geometry/linked-caption document (second target))
+                [:button {:type "button" :role "menuitem"
+                          :on-click #(choose! session #{target} (fn [] (swap! app-state editor/unlink-condition target)) false)}
+                 "Unlink reaction condition"])]
        nil)
      (when (or multiple? (not basic?))
        [:button {:type "button" :role "menuitem" :auto-focus (not (or multiple? basic? (= :text kind)))

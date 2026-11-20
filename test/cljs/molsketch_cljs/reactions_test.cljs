@@ -1200,6 +1200,34 @@
     (is (not (re-find #"/molsketch/reaction-separator/" (cdxml/write unlinked))))
     (is (= (:schemes copy) (:schemes reopened)))))
 
+(deftest restore-a-curved-arrow-caption-after-native-page-translation
+  (let [original (cdxml/read (fs/readFileSync "test/fixtures/transfer/curved-reaction-condition.cdxml" "utf8"))
+        path "test/fixtures/native/curved-reaction-condition"
+        native [(chemdraw/read (cdx/read (fs/readFileSync (str path ".cdx"))))
+                (cdxml/read (fs/readFileSync (str path ".cdxml") "utf8"))]
+        art (fn [document]
+              (let [[step _] (reaction-smiles/steps document)
+                    arrow (get-in document [:objects (first (:arrows step))])
+                    caption (get-in document [:objects (get-in step [:below 0 :object])])]
+                [arrow caption]))
+        [expected-arrow expected-caption] (art original)]
+    (is (= "Heat" (:text expected-caption)))
+    (doseq [document native
+            :let [[arrow caption] (art document)
+                  shift (v/displacement (:from expected-arrow) (:from arrow))
+                  relative-error #(v/distance (v/translate %1 shift) %2)]]
+      (is (> (v/len shift) 100))
+      (is (= 2 (count (reaction-smiles/steps document))))
+      (is (= 17 (count (:bonds document))))
+      (is (= "Heat" (:text caption)))
+      (is (= (get-in expected-arrow [:arc :angle]) (get-in arrow [:arc :angle])))
+      (is (< (relative-error (:to expected-arrow) (:to arrow)) 0.012))
+      (is (< (relative-error (:pos expected-caption) (:pos caption)) 0.012))
+      (is (every? #(< % 0.012)
+                  (map relative-error (map (:arc expected-arrow) [:center :major :minor])
+                                      (map (:arc arrow) [:center :major :minor]))))
+      (is (some #(= :restored-reaction-conditions (:kind %)) (:warnings document))))))
+
 (deftest restore-a-dropped-caption-when-the-saved-artwork-still-matches
   (let [tree (cdx/read (fs/readFileSync "test/fixtures/transfer/grown-intermediate-condition.cdx"))
         control (chemdraw/read (cdx/read (fs/readFileSync "test/fixtures/native/grown-intermediate-condition.cdx")))

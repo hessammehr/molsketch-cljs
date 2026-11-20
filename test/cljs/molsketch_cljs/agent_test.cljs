@@ -244,6 +244,27 @@
     (is (> (second (from-after 15)) (+ 10 (second (from-before 15)))))
     (is (thrown-with-msg? js/Error #"already has a role" (agent/execute context (assoc operation :atom 1))))))
 
+(deftest place-a-condition-clear-of-either-side-of-a-curved-reaction
+  (let [arrow {:kind :arrow :from [28 60] :to [128 60] :control [78 -80]}
+        document (assoc m/blank :nodes {1 {:pos [0 60]} 2 {:pos [154 60]}}
+                        :objects {3 arrow 4 {:kind :text :text "Heat" :pos [88 135]}}
+                        :schemes {5 [{:id 6 :arrows [3] :reactants [[1]] :products [[2]]}]})
+        selection #{[:objects 4]}
+        context {:document document :selection selection}
+        command {:op "move-reaction-condition" :id 4 :arrow 3 :side "above"}
+        above (agent/execute context command)
+        below (agent/execute above (assoc command :side "below"))
+        step #(get-in % [:document :schemes 5 0])
+        [_ top _ bottom] (drawing/bounds document [] [3])]
+    (is (= [{:object 4}] (:above (step above))))
+    (is (empty? (:above (step below))))
+    (is (= [{:object 4}] (:below (step below))))
+    (is (< (last (drawing/bounds (:document above) [] [4])) top))
+    (is (> (second (drawing/bounds (:document below) [] [4])) bottom))
+    (is (= (:nodes document) (get-in below [:document :nodes])))
+    (is (= arrow (get-in below [:document :objects 3])))
+    (is (= selection (:selection above) (:selection below)))))
+
 (deftest move-a-condition-past-an-existing-caption-on-a-reversed-arrow
   (let [caption {:kind :text :text "Heat" :pos [46 55] :text-anchor "middle"
                  :style {:font-size 9 :color "#21773F"} :runs [{:text "Heat" :face 1}]}

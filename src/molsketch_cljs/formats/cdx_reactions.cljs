@@ -185,6 +185,14 @@
                                     (apply distinct? (map second matches)))
                                (assoc :pluses (mapv second (sort-by first matches))))))))))
 
+(defn- condition-shift [values points]
+  (let [current (coordinate-mark points)]
+    (when (and (= (count values) (count current))
+               (every? #(re-matches #"-?[0-9]{1,9}" %) values))
+      (let [[shift & others] (partition 2 (map - current (map js/Number values)))]
+        (when (every? #(matching-coordinates? shift %) others)
+          shift)))))
+
 (defn- condition-marks [tree document index]
   (for [{:keys [id children]} (source/objects tree)
         child children
@@ -194,16 +202,15 @@
               object (get-in index [:objects id])
               {kind-in-drawing :kind :keys [pos from to]} (get-in document [:objects object])]
         :when (and step (re-matches #"[1-9][0-9]{0,9}" step))
-        :let [coordinates? #(every? (partial re-matches #"-?[0-9]{1,9}") %)
-              mark (case kind
-                     "a" (when (and (= :arrow kind-in-drawing) from to (coordinates? values)
-                                    (matching-coordinates? (mapv js/Number values) (coordinate-mark [from to])))
-                           {:arrow object})
+        :let [mark (case kind
+                     "a" (when (and (= :arrow kind-in-drawing) from to)
+                           (when-let [shift (condition-shift values [from to])]
+                             {:arrow object :shift shift}))
                      ("u" "d") (let [[rank & coordinates] values]
-                                 (when (and (= :text kind-in-drawing) pos rank (re-matches #"[0-9]{1,10}" rank)
-                                            (coordinates? coordinates)
-                                            (matching-coordinates? (mapv js/Number coordinates) (coordinate-mark [pos])))
-                                   {:object object :rank (js/Number rank) :role (if (= kind "u") :above :below)}))
+                                 (when (and (= :text kind-in-drawing) pos rank (re-matches #"[0-9]{1,10}" rank))
+                                   (when-let [shift (condition-shift coordinates [pos])]
+                                     {:object object :rank (js/Number rank) :role (if (= kind "u") :above :below)
+                                      :shift shift})))
                      nil)]
         :when mark]
     (assoc mark :key [(get-in index [:pages id]) step])))
@@ -213,10 +220,12 @@
         used (into #{} (mapcat m/step-objects) steps)
         by-arrow (group-by (comp first :arrows) (filter #(= 1 (count (:arrows %))) steps))
         candidates (for [marks (vals (group-by :key (distinct (condition-marks tree document index))))
-                         :let [[owner & others] (keep :arrow marks)
+                         :let [[{owner :arrow shift :shift} & others] (filter :arrow marks)
                                [step & rest-steps] (by-arrow owner)]
                          :when (and owner (empty? others) step (empty? rest-steps))
-                         {:keys [object] :as mark} marks :when (and object (not (used object)))]
+                         ;; A native page translation moves the arrow and its caption together.
+                         {:keys [object] :as mark} marks
+                         :when (and object (not (used object)) (matching-coordinates? shift (:shift mark)))]
                      (assoc mark :step (:id step)))
         slot (juxt :step :role :rank)
         objects (frequencies (map :object candidates))
