@@ -71,6 +71,11 @@
         entity (get-in document target)
         abbreviation (when atom? (:abbreviation entity))
         selection (:selection state)
+        stereocentre (when-not atom? (m/wedged-atom entity))
+        stereo-items (cond
+                       (and (selection target) (< 1 (count selection))) selection
+                       stereocentre #{[:nodes stereocentre]}
+                       :else #{target})
         condense? (and (selection target) (< 1 (count (m/selection-nodes document selection))))
         choose #(choose! session #{target} %1 %2)]
     [:div.item-menu {:role "menu" :aria-label (if atom? "Atom options" "Bond options")
@@ -103,6 +108,10 @@
           [:button {:type "button" :role "menuitem" :aria-label action :title (str action " (" sign ")")
                     :on-click #(choose (fn [] (swap! app-state editor/adjust-charge delta)) false)}
            (str "Charge " sign)])])
+     (when (seq (m/stereo-targets document stereo-items))
+       [:button {:type "button" :role "menuitem" :title "Shift+S"
+                 :on-click #(choose! session stereo-items (fn [] (swap! app-state editor/begin-stereo-edit)) true)}
+        "Stereo groups…"])
      (when condense?
        [:button {:type "button" :role "menuitem" :title "Shift+E"
                  :on-click #(choose! session selection (fn [] (swap! app-state editor/begin-condensation)) true)}

@@ -215,7 +215,9 @@ The standalone Chromium route walkthrough measured main toolbar heights of 43, 4
 - [x] Assign, renumber and clear enhanced stereo groups as one undoable edit. Toggle marker visibility independently. Verify two-centre assignment and CXSMILES copying in the browser, and authored group membership through CDX, CDXML, MOL and SDF readback.
 - [x] Keep legacy V2000 stereochemical scopes when several records become one MOL or a joined SDF table. Verify explicit absolute and independent mixture groups, relative isotope mass, unchanged unassigned centres and retained separate SDF record flags.
 - [x] Use the same legacy stereo scopes for Copy SMILES and SMILES file export. Verify CXSMILES readback for the combined drawing and a single selected mixture, and plain SMILES for a standalone absolute or unassigned record.
-- [ ] Re-save the labelled enhanced-stereo export in ChemDraw and extend MOL query/Sgroup/alias support.
+- [x] Open stereo groups from the context menu on stereocentres and wedges. Double-click a visible marker to edit its centre. An all-pointer walkthrough draws three centres from blank, assigns a correlated pair and a separate mixture, then hides and restores one marker with Undo.
+- [x] Verify both ChemDraw re-saves of the labelled stereo export. Use the native binary type codes and unstyled marker tag names. Preserve the authored group numbers, three wedges and CXSMILES. ChemDraw moves the marker origins by up to 1.53 pt on re-save, and atom coordinates remain within 0.005 pt. [Enhanced stereo type specification](https://iupac.github.io/IUPAC-FAIRSpec/cdx_sdk/properties/Atom_EnhancedStereoType.htm)
+- [ ] Extend MOL query/Sgroup/alias support.
 - [ ] Exact bond-to-label clipping, wedges, hashes, and double-bond junctions, with native vector comparisons.
 - [x] Transparent crossing gaps in the renderer and vector exports. Retain native bond drawing order and compare ten outlines in independent native controls.
 - [x] Join the two axial bond outlines at unlabelled corners and extend centred carbonyl strokes into the adjacent bonds. Compare all three positions at the compact lactic-acid junction with the native SVG within 0.001pt.

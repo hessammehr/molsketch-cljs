@@ -200,13 +200,8 @@
                  (not-any? #(prop atom %) [0x403 0x404 0x42e 0x42f 0x432])
                  (some #(= id (m/wedged-atom (read-bond-data %))) (incident id)))))))
 
-(def stereo-tag-name (into [0 0] (text/utf8 "enhancedstereo")))
-
-(defn stereo-tag? [object]
-  (and (= 0x8011 (:tag object)) (= stereo-tag-name (prop object 0x8))))
-
 (defn stereo-label-data [object tree position fonts colors]
-  (let [tag (first (filter stereo-tag? (:children object)))
+  (let [tag (first (filter stereo/marker? (:children object)))
         text (first (filter #(= 0x8006 (:tag %)) (:children tag)))
         baseline (some-> (prop text 0x200) cdx/read-point)
         run (first (text-runs text fonts colors))
@@ -288,7 +283,7 @@
                                 (get elements (number-prop atom 0x402 6))
                                 (not-any? #(prop atom %) [0x403 0x404 0x42e 0x42f 0x432])
                                 (or (< (number-prop atom 0x437 0) 2) (explicit-centers (:id atom)))
-                                (or (zero? (number-prop atom 0x446 0))
+                                (or (<= (number-prop atom 0x446 0) 1)
                                     (stereo-groups (:id atom)))
                                 (every? #(= 0x8006 (:tag %)) (:children atom)))) atoms)
                  (every? #(and (bond-orders (number-prop % 0x600 1)) (displays (number-prop % 0x601 0))
@@ -432,7 +427,7 @@
                           (conj [:atom-type "a query or unexpanded fragment node"])
                           (some #(prop object %) [0x403 0x404 0x432]) (conj [:atom-query "an unsupported atom/query annotation"])
                           (some #(prop object %) [0x42e 0x42f]) (conj [:implicit-stereo "implicit hydrogen stereochemistry"])
-                          (and (pos? (number-prop object 0x446 0)) (not (stereo-groups (:id object))))
+                          (and (< 1 (number-prop object 0x446 0)) (not (stereo-groups (:id object))))
                           (conj [:enhanced-stereo "enhanced stereochemistry without a supported tetrahedral bond configuration"]))
                  0x8005 (when-not (bond-orders (number-prop object 0x600 1)) [[:bond-order "an unsupported bond order"]])
                  0x8003 (when (or (pos? (number-prop object 0x500 0)) (pos? (number-prop object 0x502 0)))
@@ -447,7 +442,8 @@
       :message (str "The source contains " description ". CDX/CDXML retain it; MOL/SMILES conversion is not yet supported.")})))
 
 (defn read [tree]
-  (let [fonts (font-table tree) colors (color-table tree)
+  (let [tree (stereo/normalize-tree tree)
+        fonts (font-table tree) colors (color-table tree)
         source-id (atom (reduce max 0 (map :id (tree-seq #(seq (:children %)) :children tree))))
         fresh-id #(swap! source-id inc)
         style (document-style tree fonts colors)
@@ -630,7 +626,7 @@
                                       0x204 (vec (mapcat cdx/point box))
                                       0x700 (styled-string document resources {:style style} runs)
                                       0x707 [0 0]}]
-                      (patch-child object stereo-tag? #(patch-tag-text % stereo-tag-name properties)))))
+                      (patch-child object stereo/marker? #(patch-tag-text % stereo/marker-name properties)))))
                 (update object :children #(mapv visit %))))]
       (visit tree))))
 
@@ -1092,7 +1088,7 @@
       (or (not= (:stereo-group before) (:stereo-group after))
           (and (:clear-source-stereo? after) (nil? (:stereo-group after))))
       (-> (update :properties dissoc 0x445 0x446 0x447)
-          (update :children #(filterv (complement stereo-tag?) %)))
+          (update :children #(filterv (complement stereo/marker?) %)))
       (and changed-label? (not (:hide-hydrogens? after))) (update :properties dissoc 0x444))))
 
 (defn page-path [tree]
@@ -1382,6 +1378,8 @@
   "Patch source objects in place; retain unrelated properties and document objects."
   [document]
   (let [single-source? (empty? (:cdx-imports document))
+        document (cond-> document
+                   (get-in document [:cdx-source :tree]) (update-in [:cdx-source :tree] stereo/normalize-tree))
         document (imported-sources document)
         {:keys [tree baseline partial? aromatic-graphics ring-fill-graphics]} (:cdx-source document)
         annotations (drawing/stereo-label-layouts document)
@@ -1441,7 +1439,7 @@
   (let [{:keys [tree baseline ring-fill-graphics]} (:cdx-source document)]
     (if (and tree (not (get-in document [:cdx-source :partial?]))
              (not (fills/legacy-depth? tree ring-fill-graphics))
-             (= baseline (dissoc document :cdx-source))) tree (write-edited document))))
+             (= baseline (dissoc document :cdx-source))) (stereo/normalize-tree tree) (write-edited document))))
 
 (defn compact-source
   "Resolve copy records before portable serialization. Selected artwork must not

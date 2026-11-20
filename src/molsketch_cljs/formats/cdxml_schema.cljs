@@ -2,6 +2,7 @@
   (:require [clojure.string :as str]
             [clojure.set :as set]
             [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.cdx-stereo :as stereo]
             [molsketch-cljs.formats.cdx-text :as text]))
 
 (def object-tags
@@ -48,7 +49,7 @@
    [0x439 "AtomNumber" :string] [0x43a "ShowAtomQuery" :bool] [0x43b "ShowAtomStereo" :bool] [0x43c "ShowAtomNumber" :bool]
    [0x442 "ShowTerminalCarbonLabels" :implied] [0x443 "ShowNonTerminalCarbonLabels" :implied]
    [0x444 "HideImplicitHydrogens" :implied] [0x445 "ShowAtomEnhancedStereo" :bool]
-   [0x446 "EnhancedStereoType" :enum8 {0 "Unspecified" 1 "Absolute" 2 "Or" 3 "And"}] [0x447 "EnhancedStereoGroupNum" :u16]
+   [0x446 "EnhancedStereoType" :enum8 stereo/xml-names] [0x447 "EnhancedStereoGroupNum" :u16]
    [0x500 "Racemic" :bool] [0x501 "Absolute" :bool] [0x502 "Relative" :bool] [0x505 "ConnectionOrder" :ids]
    [0x600 "Order" :enum {1 "1" 2 "2" 4 "3" 8 "4" 16 "5" 32 "6" 64 "0.5" 128 "1.5" 256 "2.5" 512 "3.5"
                              1024 "4.5" 2048 "5.5" 4096 "dative" 8192 "ionic" 16384 "hydrogen" 32768 "threecenter"}]

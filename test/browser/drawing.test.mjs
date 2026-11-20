@@ -258,6 +258,107 @@ test("pivot terminal substituents without losing alkene or wedge stereochemistry
   }
 });
 
+test("edit stereochemical groups directly from wedges and their visible labels", async t => {
+  const { page, canvas, tools, tool, point, drag, click, countBonds } = await drawing(t);
+  const chooseAt = async (coordinate, name) => {
+    await page.mouse.click(...await point(coordinate), { button: "right" });
+    await page.getByRole("menuitem", { name, exact: true }).click();
+  };
+  await tool("Bond");
+  await drag([260, 245], [296, 245]);
+  await drag([296, 245], [314, 214]);
+  await drag([314, 214], [350, 214]);
+  await drag([350, 214], [368, 183]);
+  await drag([296, 245], [314, 276]);
+  await drag([314, 214], [296, 183]);
+  await drag([530, 251], [566, 251]);
+  await drag([566, 251], [584, 220]);
+  await drag([566, 251], [584, 282]);
+  await countBonds(9);
+  await tool("Select");
+  await chooseAt([314, 276], "Bromine");
+  await chooseAt([296, 183], "Chlorine");
+  await chooseAt([584, 220], "Oxygen");
+  await chooseAt([584, 282], "Chlorine");
+  await chooseAt([305, 261], "Wedge");
+  await chooseAt([305, 199], "Hashed wedge");
+  await chooseAt([575, 267], "Wedge");
+  await click(700, 320);
+  const dialog = page.getByRole("dialog", { name: "Stereo groups" });
+  const chooseGroup = async (type, number, centres) => {
+    await dialog.getByText(centres, { exact: true }).waitFor();
+    await dialog.getByLabel("Group", { exact: true }).selectOption(type);
+    await dialog.getByLabel("Group number", { exact: true }).fill(number);
+    await dialog.getByLabel("Label visibility", { exact: true }).selectOption("show");
+    await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+    await dialog.waitFor({ state: "detached" });
+  };
+  await click(296, 245);
+  await page.keyboard.down("Shift");
+  await click(314, 214);
+  await page.keyboard.up("Shift");
+  await chooseAt([314, 214], "Stereo groups…");
+  await chooseGroup("or", "7", "2 centres");
+  await click(700, 320);
+  await chooseAt([575, 267], "Stereo groups…");
+  await chooseGroup("and", "4", "1 centre");
+  const markers = canvas.locator("[data-stereo-label]");
+  const relative = markers.filter({ hasText: /^or7$/ });
+  const mixture = markers.filter({ hasText: /^&4$/ });
+  await relative.nth(1).waitFor();
+  await mixture.waitFor();
+  const markerPoint = locator => locator.evaluate(text => {
+    const box = text.getBBox();
+    const p = new DOMPoint(box.x + box.width / 2, box.y + box.height / 2).matrixTransform(text.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await click(700, 320);
+  const where = await markerPoint(relative.first());
+  await page.mouse.move(...where);
+  await canvas.locator("[data-stereo-highlight]").waitFor();
+  await page.mouse.dblclick(...where);
+  await dialog.getByText("1 centre", { exact: true }).waitFor();
+  assert.equal(await dialog.getByLabel("Group number").inputValue(), "7");
+  await dialog.getByLabel("Label visibility", { exact: true }).selectOption("hide");
+  await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+  await relative.nth(1).waitFor({ state: "detached" });
+  await mixture.waitFor();
+  await tools.getByText("Edit", { exact: true }).click();
+  await tools.getByRole("button", { name: "Undo", exact: true }).click();
+  await relative.nth(1).waitFor();
+  await click(700, 320);
+  await screenshot(page, "authored-stereo-groups.png");
+  const save = async (format, name) => {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder && name) await download.saveAs(resolve(folder, name));
+    return readFile(await download.path());
+  };
+  const identity = (await save("smiles")).toString().trim();
+  assert.equal(identity, "CC[C@@H](Cl)[C@H](C)Br.C[C@H](O)Cl |o1:2,4,&1:8|");
+  const files = [];
+  for (const format of ["cdx", "cdxml", "svg"]) {
+    const name = `authored-stereo-groups.${format}`;
+    files.push({ name, mimeType: "application/octet-stream", buffer: await save(format, name) });
+  }
+  for (const file of files) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await countBonds(9);
+    await relative.nth(1).waitFor();
+    await mixture.waitFor();
+    assert.equal((await save("smiles")).toString().trim(), identity);
+  }
+});
+
 test("drag a selected ethyl branch without stretching its attachment", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Ring");

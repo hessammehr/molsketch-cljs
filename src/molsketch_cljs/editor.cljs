@@ -451,9 +451,17 @@
   (or (curve-target document point zoom)
       (when-let [id (first (ring-fills/at document point))] [:nodes id])))
 
+(defn stereo-label-at [document [x y]]
+  (some (fn [[id {:keys [box]}]]
+          (let [[[left top] [right bottom]] box]
+            (when (and (<= left x right) (<= top y bottom)) id)))
+        (drawing/stereo-label-layouts document)))
+
 (defn target [state point]
   (let [doc (document state) view (:view state)]
-    (or (when (curved-arrow-tool? state) (curve-target doc point (:zoom view)))
+    (or (when (#{:select :lasso} (:tool state))
+          (when-let [id (stereo-label-at doc point)] [:nodes id]))
+        (when (curved-arrow-tool? state) (curve-target doc point (:zoom view)))
         (hit doc point (pointer-radius view)))))
 
 (defn- begin-alignment [state]

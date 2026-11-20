@@ -2,17 +2,30 @@
   "Translate enhanced stereo between document-wide groups and native connection tables."
   (:require [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-source :as source]
+            [molsketch-cljs.formats.cdx-text :as text]
             [molsketch-cljs.model :as m]))
 
-(def codes {:absolute 1 :or 2 :and 3})
+(def codes {:absolute 2 :or 3 :and 4})
+(def xml-names {0 "Unspecified" 1 "None" 2 "Absolute" 3 "Or" 4 "And"})
+(def marker-name (text/utf8 "enhancedstereo"))
+(def ^:private legacy-marker-name (into [0 0] marker-name))
+
+(defn marker? [object]
+  (and (= 0x8011 (:tag object))
+       (#{marker-name legacy-marker-name} (get-in object [:properties 0x8]))))
+
+(defn- type-code [atom]
+  (cdx/integer (get-in atom [:properties 0x446] [0]) false))
+
+(defn- group-number [atom]
+  (cdx/integer (get-in atom [:properties 0x447] [0]) false))
 
 (defn native-group [atom]
-  (let [type (cdx/integer (get-in atom [:properties 0x446] [0]) false)
-        number (cdx/integer (get-in atom [:properties 0x447] [0]) false)]
-    (case type
-      1 [:absolute]
-      2 (when (pos? number) [:or number])
-      3 (when (pos? number) [:and number])
+  (let [number (group-number atom)]
+    (case (type-code atom)
+      2 [:absolute]
+      3 (when (pos? number) [:or number])
+      4 (when (pos? number) [:and number])
       nil)))
 
 (defn fragments [tree]
@@ -20,6 +33,51 @@
 
 (defn atom-children [fragment]
   (filter #(= 0x8004 (:tag %)) (:children fragment)))
+
+(defn- legacy-binary-atom? [atom]
+  (let [code (type-code atom)
+        number (group-number atom)
+        old-label (m/stereo-group-label (case code
+                                        1 [:absolute]
+                                        2 [:or number]
+                                        3 [:and number]
+                                        nil))]
+    (or (and (= 2 code) (pos? number))
+        (and old-label
+             (some (fn [tag]
+                     (and (= legacy-marker-name (get-in tag [:properties 0x8]))
+                          (some (fn [child]
+                                  (let [data (get-in child [:properties 0x700])
+                                        label (text/utf8 old-label)]
+                                    (and (<= (count label) (count data))
+                                         (= label (subvec data (- (count data) (count label)))))))
+                                (:children tag))))
+                   (:children atom))))))
+
+(defn- update-stereo-property [object tag value]
+  (cond-> (assoc-in object [:properties tag] value)
+    (= (get-in object [:properties tag]) (get-in object [:xml :properties tag]))
+    (assoc-in [:xml :properties tag] value)))
+
+(defn normalize-tree [tree]
+  ;; Older Molsketch files used shifted values and styled marker names.
+  ;; A named CDXML attribute or an old binary marker identifies the old encoding.
+  (letfn [(visit [object legacy?]
+            (let [legacy? (if (= 0x8003 (:tag object))
+                            (some #(and (nil? (:xml %)) (legacy-binary-atom? %)) (atom-children object))
+                            legacy?)
+                  named-type (get-in object [:xml :attrs "EnhancedStereoType"])
+                  code (type-code object)
+                  object (cond
+                           (and (= 0x8004 (:tag object)) (<= 1 code 3)
+                                (or legacy? (= named-type (xml-names (inc code)))))
+                           (update-stereo-property object 0x446 [(inc code)])
+                           (and (marker? object) (= legacy-marker-name (get-in object [:properties 0x8])))
+                           (update-stereo-property object 0x8 marker-name)
+                           :else object)
+                  children (mapv #(visit % legacy?) (:children object))]
+              (if (= children (:children object)) object (assoc object :children children))))]
+    (when tree (visit tree false))))
 
 (defn unique-groups [preferences reserved]
   (let [preferred (into reserved (map second) preferences)]

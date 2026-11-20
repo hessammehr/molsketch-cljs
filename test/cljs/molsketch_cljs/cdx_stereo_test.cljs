@@ -164,13 +164,53 @@
     (is (= conflicting (cdxml/write document)))))
 
 (deftest wire-numbers-reserve-opaque-memberships-and-stay-in-range
-  (let [opaque {:id 1 :tag 0x8004 :properties {0x446 [3] 0x447 [255 255] 0x42e []}}
+  (let [opaque {:id 1 :tag 0x8004 :properties {0x446 [4] 0x447 [255 255] 0x42e []}}
         fragment {:tag 0x8003 :id 10 :children [opaque {:id 2 :tag 0x8004} {:id 3 :tag 0x8004}]}
         generated (stereo/write-fragment fragment {2 [:and 65535] 3 [:and 70001]})
         imported {:tag 0x8003 :id 20 :children [(assoc opaque :id 4)]}]
     (is (= opaque (first (:children generated))))
     (is (= [[:and 65535] [:and 1] [:and 2]] (mapv stereo/native-group (:children generated))))
-    (is (= {[3 65535] 1} (source/stereo-group-map fragment imported)))))
+    (is (= {[4 65535] 1} (source/stereo-group-map fragment imported)))))
+
+(deftest enhanced-stereo-wire-encoding-agrees-with-chemdraw
+  (let [load #(cdx/read (fs/readFileSync (str "test/fixtures/" %)))
+        native (load "native/authored-stereo-groups.cdx")
+        legacy (load "transfer/authored-stereo-groups-legacy.cdx")
+        expected {[:or 7] #{2 4} [:and 4] #{15}}
+        marked-atoms (fn [tree] (filter stereo/native-group (source/objects tree)))
+        wire (fn [tree] (into {} (map (fn [atom] [(:id atom) (get-in atom [:properties 0x446])])) (marked-atoms tree)))]
+    (is (nil? (stereo/native-group {:properties {0x446 [1]}})))
+    (is (= [:absolute] (stereo/native-group {:properties {0x446 [2]}})))
+    (doseq [tree [native legacy]]
+      (let [document (chemdraw/read tree)
+            written (cdx/read (chemdraw/write-binary document))]
+        (is (= expected (m/stereo-groups document) (m/stereo-groups (chemdraw/read written))))
+        (is (= {2 [3] 4 [3] 15 [4]} (wire native) (wire written)))
+        (is (= {"or7" 2 "&4" 1} (frequencies (map #(get-in % [:runs 0 :text]) (vals (drawing/stereo-label-layouts document))))))
+        (is (= [stereo/marker-name stereo/marker-name stereo/marker-name]
+               (mapv #(get-in % [:properties 0x8]) (filter stereo/marker? (source/objects written)))))))))
+
+(deftest labelled-stereo-groups-survive-both-native-resaves
+  (async done
+    (let [load-xml #(cdxml/read (fs/readFileSync (str "test/fixtures/" % "/authored-stereo-groups.cdxml") "utf8"))
+          browser (load-xml "transfer")
+          xml (load-xml "native")
+          binary (-> (fs/readFileSync "test/fixtures/native/authored-stereo-groups.cdx") cdx/read chemdraw/read)
+          group {[:or 7] #{2 4} [:and 4] #{15}}
+          markers (fn [document] (into {} (map (fn [[id label]] [id (get-in label [:runs 0 :text])]))
+                                       (drawing/stereo-label-layouts document)))]
+      (doseq [document [browser binary xml]]
+        (is (= group (m/stereo-groups document)))
+        (is (= {2 "or7" 4 "or7" 15 "&4"} (markers document)))
+        (is (= #{2 4 15} (set (keep m/wedged-atom (vals (:bonds document))))))
+        (is (empty? (:objects document))))
+      (doseq [id (keys (:nodes browser))]
+        (is (< (v/distance (get-in browser [:nodes id :pos]) (get-in xml [:nodes id :pos])) 0.005)))
+      (-> (js/Promise.all (into-array (map chemistry/write-smiles [browser binary xml])))
+          (.then (fn [smiles]
+                   (is (every? #{"CC[C@@H](Cl)[C@H](C)Br.C[C@H](O)Cl |o1:2,4,&1:8|"} (array-seq smiles)))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
 
 (deftest linked-disconnected-centres-share-a-native-fragment
   (async done

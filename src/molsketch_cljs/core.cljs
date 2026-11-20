@@ -586,11 +586,12 @@
          (with-meta [tag (-> attributes (update :stroke highlight) (update :fill highlight))]
            (meta primitive)))])))
 
-(defn text-highlight [[left top right bottom] zoom id colour]
+(defn text-highlight [[left top right bottom] zoom id colour & [marker?]]
   (let [padding (/ 3 zoom)]
     [:rect {:x (- left padding) :y (- top padding) :rx (/ 2 zoom)
             :width (+ (- right left) (* 2 padding)) :height (+ (- bottom top) (* 2 padding))
-            :fill colour :fill-opacity 0.08 :stroke-opacity 0.7 :data-text-highlight id}]))
+            :fill colour :fill-opacity 0.08 :stroke-opacity 0.7
+            (if marker? :data-stereo-highlight :data-text-highlight) id}]))
 
 (defn bridge-overlay [document state zoom]
   (let [{:keys [start end]} (:bridge state)
@@ -616,9 +617,12 @@
   (let [colour (if erase? "#B53D36" "#367d80")]
     (case kind
       :nodes (when-let [[x y] (get-in document [:nodes id :pos])]
-               (let [{:keys [runs box]} (drawing/label-layout document id)]
-                 (if (seq runs) (text-highlight (into (first box) (second box)) zoom id colour)
-                     [:circle {:cx x :cy y :r 4.5 :opacity 0.65 :data-atom-highlight id}])))
+               (let [{:keys [runs box]} (drawing/label-layout document id)
+                     atom (if (seq runs) (text-highlight (into (first box) (second box)) zoom id colour)
+                            [:circle {:cx x :cy y :r 4.5 :opacity 0.65 :data-atom-highlight id}])]
+                 (if-let [[a b] (get-in (drawing/stereo-label-layouts document) [id :box])]
+                   [:g atom (text-highlight (into a b) zoom id colour true)]
+                   atom)))
       :bonds (bond-highlight document id colour)
       :objects (let [object (get-in document [:objects id])]
                  (case (:kind object)
@@ -885,7 +889,7 @@
      [:span (count ids) (if (= 1 (count ids)) " centre" " centres")]]
     [:div.atom-properties
      [:label [:span "Group"]
-      [:select {:auto-focus true :disabled (boolean pending) :value (name kind)
+      [:select {:aria-label "Group" :auto-focus true :disabled (boolean pending) :value (name kind)
                 :on-change #(swap! app-state editor/change-stereo-kind (keyword (.-value (.-target %))))}
        [:option {:value "keep"} "Keep current"]
        [:option {:value "none"} "No group"]
@@ -896,8 +900,8 @@
        [:label [:span "Group number"]
         [:input {:type "text" :input-mode "numeric" :disabled (boolean pending) :value number :placeholder "Next available"
                  :on-change #(swap! app-state assoc-in [:stereo-edit :number] (.-value (.-target %)))}]])
-     [:label [:span "Label"]
-      [:select {:disabled (boolean pending) :value (name visibility)
+     [:label [:span "Label visibility"]
+      [:select {:aria-label "Label visibility" :disabled (boolean pending) :value (name visibility)
                 :on-change #(swap! app-state assoc-in [:stereo-edit :visibility] (keyword (.-value (.-target %))))}
        [:option {:value "keep"} "Keep current"]
        [:option {:value "show"} "Show"]
@@ -1741,16 +1745,20 @@
   (let [state @app-state]
     (when (and (#{:select :lasso} (:tool state))
                (not-any? state [:reaction-edit :reaction-extension :alignment :cleanup-edit :branch-edit]))
-      (when-let [[kind id :as item] (editor/target state (point session event))]
-        (let [object-kind (when (= kind :objects) (get-in (editor/document state) [:objects id :kind]))
-              extend? (.-shiftKey event)
-              step (when (= :arrow object-kind) (editor/select-reaction-step state id extend?))]
-          (cond
-            (#{:nodes :bonds} kind) (swap! app-state editor/select-molecule item extend?)
-            step (reset! app-state step)
-            (#{:text :arrow} object-kind)
-            (do (swap! app-state assoc :selection #{item} :hover item)
-                (edit-item! session))))))))
+      (let [point (point session event)
+            document (editor/document state)]
+        (when-let [[kind id :as item] (editor/target state point)]
+          (let [object-kind (when (= kind :objects) (get-in document [:objects id :kind]))
+                extend? (.-shiftKey event)
+                marker (when-not extend? (editor/stereo-label-at document point))
+                step (when (= :arrow object-kind) (editor/select-reaction-step state id extend?))]
+            (cond
+              marker (swap! app-state #(editor/begin-stereo-edit (assoc % :selection #{[:nodes marker]})))
+              (#{:nodes :bonds} kind) (swap! app-state editor/select-molecule item extend?)
+              step (reset! app-state step)
+              (#{:text :arrow} object-kind)
+              (do (swap! app-state assoc :selection #{item} :hover item)
+                  (edit-item! session)))))))))
 
 (defn cleanup-controls [{:keys [app-state] :as session} {:keys [preview before?]}]
   [:section.reaction-panel.reaction-row {:aria-label "Geometry cleanup preview"}

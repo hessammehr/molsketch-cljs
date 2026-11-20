@@ -7,6 +7,7 @@
             [molsketch-cljs.formats.cdx-aromatic :as aromatic]
             [molsketch-cljs.formats.cdx-reactions :as reactions]
             [molsketch-cljs.formats.cdx-spacing :as spacing]
+            [molsketch-cljs.formats.cdx-stereo :as stereo]
             [molsketch-cljs.formats.cdx-text :as text]
             [molsketch-cljs.formats.cdxml-schema :as schema]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
@@ -82,7 +83,8 @@
                                 (fn [props name value]
                                   (if-let [entry (get schema/by-name name)]
                                     (try (if-let [encoded (if (and (= "objecttag" (:name node)) (= "Name" name)
-                                                                  (or (chemdraw/native-repeat-tag-names value)
+                                                                  (or (= "enhancedstereo" value)
+                                                                      (chemdraw/native-repeat-tag-names value)
                                                                       (anchors/tag-name? value)
                                                                       (arc/tag-name? value)
                                                                       (aromatic/tag-name? value)
@@ -185,7 +187,8 @@
                             (assoc attrs name (cond
                                                 (= 0xa2a tag) (chemdraw/repeat-label object (chemdraw/font-table tree))
                                                 (and (= 0x8 tag) (= 0x8011 (:tag object))
-                                                     (or (= data chemdraw/bracket-tag-name) (= data chemdraw/repeat-pattern-tag-name)
+                                                     (or (stereo/marker? object)
+                                                         (= data chemdraw/bracket-tag-name) (= data chemdraw/repeat-pattern-tag-name)
                                                          (anchors/tag-bytes? data)
                                                          (arc/tag-bytes? data)
                                                          (aromatic/tag-bytes? data)

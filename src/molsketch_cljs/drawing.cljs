@@ -741,7 +741,7 @@
 (defn bond-artwork [document]
   (:bonds (bond-layout document)))
 
-(defn stereo-label-layouts [document]
+(defn- place-stereo-labels [document]
   (let [nodes (:nodes document)
         visible (sort (keep (fn [[id node]]
                               (when (and (not (:stereo-label-hidden? node))
@@ -764,6 +764,15 @@
                          label (stereo-labels/place (:pos node) neighbours (assoc cached :style s :run run) boxes polygons)]
                      [(conj boxes (:box label)) (assoc labels id label)]))
                  [boxes (sorted-map)] visible))))))
+
+(defonce ^:private stereo-label-cache (js/WeakMap.))
+
+(defn stereo-label-layouts [document]
+  (if (.has stereo-label-cache document)
+    (.get stereo-label-cache document)
+    (let [labels (place-stereo-labels document)]
+      (.set stereo-label-cache document labels)
+      labels)))
 
 (defn structure [document & [base]]
   (let [annotations (stereo-label-layouts document)

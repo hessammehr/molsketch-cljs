@@ -224,7 +224,7 @@
   (let [groups (fn [tree] (set (for [o (objects tree)
                                     :let [kind (cdx/integer (get-in o [:properties 0x446] [0]) false)
                                           group (cdx/integer (get-in o [:properties 0x447] [0]) false)]
-                                    :when (and (#{2 3} kind) (pos? group))] [kind group])))
+                                    :when (and (#{3 4} kind) (pos? group))] [kind group])))
         used (groups target)]
     (first (reduce (fn [[mapping used] [kind _ :as key]]
                      (let [new-group (first (remove #(used [kind %]) (range 1 65536)))]
