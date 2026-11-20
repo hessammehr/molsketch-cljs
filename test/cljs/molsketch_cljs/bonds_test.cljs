@@ -8,6 +8,7 @@
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.cdx-bond-display :as bond-display]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.emf :as emf]
             [molsketch-cljs.formats.molfile :as molfile]
@@ -327,7 +328,35 @@
         (is (= 1.25 (chemdraw/coord-prop object 0x807 -1)))))
     (is (= :dash (get-in document [:bonds 125 :display2])))
     (is (= 2 (get-in document [:bonds 125 :order])))
-    (is (some #(.includes % "order 1.5") (cdxml/export-warnings document)))))
+    (is (some #(.includes % "preserve their bond orders") (cdxml/export-warnings document)))))
+
+(deftest dashed-double-transfer-preserves-order-and-respects-native-edits
+  (doseq [[primary secondary] [[:solid :dash] [:bold :dash] [:dash nil] [:dash :solid] [:dash :dash]]]
+    (let [document (-> m/blank (m/add-atom [40 60]) first (m/add-atom [60 60]) first
+                       (m/connect 1 2 (cond-> {:order 2 :display primary} secondary (assoc :display2 secondary))))
+          properties #(select-keys (get-in % [:bonds 3]) [:order :display :display2])
+          tree (chemdraw/write-for-transfer document)
+          restored (chemdraw/read (cdx/read (cdx/write tree)))
+          path (get-in restored [:bonds 3 :cdx-path])
+          native (get-in tree path)
+          changed-in-native (assoc-in tree (into path [:properties 0x600]) (cdx/bytes 128 2))
+          cleared (update-in restored [:bonds 3] #(-> % (assoc :display :solid) (dissoc :display2)))]
+      (is (bond-display/projected? tree))
+      (is (= 2 (chemdraw/number-prop native 0x600 1)))
+      (is (not-any? #{1} (map #(chemdraw/number-prop native % 0) [0x601 0x602])))
+      (is (= (properties document) (properties restored)
+             (properties (cdxml/read (cdxml/write-for-transfer document)))))
+      (is (= 1.5 (:order (properties (chemdraw/read changed-in-native)))))
+      (is (not-any? #{:dash} (vals (properties (chemdraw/read changed-in-native)))))
+      (is (not (bond-display/projected? (chemdraw/write-for-transfer cleared))))
+      (is (= {:order 2 :display :solid}
+             (properties (cdxml/read (cdxml/write-for-transfer cleared)))))))
+  (let [document (-> m/blank (m/add-atom [40 60]) first (m/add-atom [60 60]) first
+                     (m/connect 1 2 {:order 1.5 :display2 :dash}))
+        tree (chemdraw/write-for-transfer document)]
+    (is (not (bond-display/projected? tree)))
+    (is (= {:order 1.5 :display2 :dash}
+           (select-keys (get-in (chemdraw/read tree) [:bonds 3]) [:order :display2])))))
 
 (deftest stretched-multiple-bond-spacing-survives-chemical-export
   (let [document (-> m/blank (m/add-atom [20 20]) first (m/add-atom [40 20]) first

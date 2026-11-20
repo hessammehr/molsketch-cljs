@@ -5,6 +5,7 @@
             [molsketch-cljs.formats.cdx-anchors :as anchors]
             [molsketch-cljs.formats.cdx-arc :as arc]
             [molsketch-cljs.formats.cdx-aromatic :as aromatic]
+            [molsketch-cljs.formats.cdx-bond-display :as bond-display]
             [molsketch-cljs.formats.cdx-reactions :as reactions]
             [molsketch-cljs.formats.cdx-spacing :as spacing]
             [molsketch-cljs.formats.cdx-stereo :as stereo]
@@ -88,6 +89,7 @@
                                                                       (anchors/tag-name? value)
                                                                       (arc/tag-name? value)
                                                                       (aromatic/tag-name? value)
+                                                                      (bond-display/tag-name? value)
                                                                       (spacing/tag-name? value)
                                                                       (reactions/tag-name? value)))
                                                            (text/utf8 value)
@@ -192,6 +194,7 @@
                                                          (anchors/tag-bytes? data)
                                                          (arc/tag-bytes? data)
                                                          (aromatic/tag-bytes? data)
+                                                         (bond-display/tag-bytes? data)
                                                          (spacing/tag-bytes? data)
                                                          (reactions/tag-bytes? data)))
                                                 (text/decode data charset)

@@ -2032,6 +2032,61 @@ test("set point gaps in the inspectors and retain them in both ChemDraw download
   }
 });
 
+test("keep dashed-double artwork and double-bond chemistry through native export", async t => {
+  const { page, canvas, tools, tool, drag, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const inspector = page.getByRole("dialog", { name: "Edit bond" });
+  const dashed = canvas.locator("[data-bond] [stroke-dasharray]");
+  for (const [y, field] of [[225, "Second stroke"], [345, "Stroke"]]) {
+    await tool("Double bond");
+    await drag([300, y], [336, y]);
+    await tool("Select");
+    await page.mouse.move(...await point([318, y]));
+    await canvas.press("Enter");
+    await inspector.getByLabel(field, { exact: true }).selectOption({ label: "Dashed" });
+    await inspector.getByRole("button", { name: "Apply", exact: true }).click();
+    await inspector.waitFor({ state: "detached" });
+  }
+  await countBonds(2);
+  assert.equal(await dashed.count(), 3);
+  await screenshot(page, "dashed-double-drawing.png");
+  async function save(format) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const name = `dashed-doubles.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    return { name, buffer: await readFile(await download.path()) };
+  }
+  const svg = (await save("svg")).buffer.toString();
+  assert.equal((svg.match(/stroke-dasharray=/g) ?? []).length, 3);
+  const xml = await save("cdxml");
+  await status.getByText(/solid strokes in ChemDraw to preserve their bond orders/).waitFor();
+  const tree = new DOMParser().parseFromString(xml.buffer.toString(), "application/xml");
+  const bonds = Array.from(tree.getElementsByTagName("b"));
+  assert.equal(bonds.length, 2);
+  for (const bond of bonds) {
+    assert.equal(bond.getAttribute("Order"), "2");
+    assert.notEqual(bond.getAttribute("Display"), "Dash");
+    assert.notEqual(bond.getAttribute("Display2"), "Dash");
+    assert.match(bond.getElementsByTagName("objecttag")[0].getAttribute("Name"), /^\/molsketch\/dashed-double\//);
+  }
+  const nativeName = "dashed-double-transfer.cdx";
+  const native = await readFile(new URL(`../fixtures/native/${nativeName}`, import.meta.url));
+  for (const { name, buffer } of [xml, await save("cdx"), { name: nativeName, buffer: native }]) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles({ name, buffer, mimeType: "application/octet-stream" });
+    await status.getByText(`Opened ${name}`, { exact: false }).waitFor();
+    await countBonds(2);
+    assert.equal(await dashed.count(), 3);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "C=C.C=C");
+  }
+});
+
 test("compact toolbar draws and reopens a filled fused ring reaction", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const checkToolbar = async (width, height) => {

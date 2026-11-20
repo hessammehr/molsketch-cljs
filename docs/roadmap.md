@@ -279,6 +279,7 @@ The standalone Chromium route walkthrough measured main toolbar heights of 43, 4
 - [x] Concise skill instructions, command reference, and executed construction/export example; permanent command-driven expected render.
 - [x] Extend a manually dragged chain through the live Commands panel, preview/apply as one edit, verify Undo/Redo and both chemical identities, and export the shared headless chain example.
 - [x] Inspect/edit secondary bond displays, explicit sides and absolute-spacing overrides through shared command plans; document their demonstrated native transfer limitations.
+- [x] Preserve order-2 chemistry when transferring dashed double bonds. ChemDraw receives solid strokes and preserves both bond orders and every coordinate on re-save to CDX. Molsketch restores the dashes on reopen, and SVG retains the original artwork. Verify both editable browser exports, the re-saved CDX and a separate ChemDraw CDXML control.
 - [x] Create editable circular mechanism arrows with the shared `bend` command, using the same construction as the manual bend handle.
 - [x] Target inserted atoms and bonds by alias and anchor captions precisely. The specimen uses those commands for label clearance and movable figure groups in both browser and Node.
 - [x] Compare pending command edits in the same focused frame and inspect proposed reaction roles, atom maps and selections. Replay an ecdysteroid edit in Node and Labo, continue on the selected bond with a number key, and verify separate Undo steps and the exported stereochemistry.

@@ -7,6 +7,7 @@
             [molsketch-cljs.formats.cdx-anchors :as anchors]
             [molsketch-cljs.formats.cdx-arc :as arc]
             [molsketch-cljs.formats.cdx-aromatic :as circular]
+            [molsketch-cljs.formats.cdx-bond-display :as bond-display]
             [molsketch-cljs.formats.cdx-groups :as layout]
             [molsketch-cljs.formats.cdx-reactions :as reactions]
             [molsketch-cljs.formats.cdx-ring-fills :as fills]
@@ -183,7 +184,8 @@
   [(number-prop object 0x604 0) (number-prop object 0x605 0)])
 
 (defn read-bond-data [object]
-  (let [[a b :as ends] (bond-end-ids object)
+  (let [object (bond-display/restore object)
+        [a b :as ends] (bond-end-ids object)
         order (number-prop object 0x600 1)]
     (cond-> {:nodes #{a b} :ends ends :order (get bond-orders order 1)
              :display (if (= order 4096) :dative (get displays (number-prop object 0x601 0) :solid))}
@@ -810,7 +812,8 @@
                   (:clear-source-stereo? after) (conj 0x60a)
                   (not= (m/dative-bond? before) (m/dative-bond? after)) (conj 0x600)
                   (not= (= :dative-end (:display before)) (= :dative-end (:display after))) (conj 0x604 0x605)
-                  (not= (get-in before [:style :color]) (get-in after [:style :color])) (conj 0x301))]
+                  (not= (get-in before [:style :color]) (get-in after [:style :color])) (conj 0x301))
+        original (if (some changed [0x600 0x601 0x602]) (bond-display/detach original) original)]
     (-> (reduce (fn [object tag]
                   (update object :properties #(if-let [value (get properties tag)] (assoc % tag value) (dissoc % tag)))) original changed)
         (patch-geometry-style (:style before) (:style after)))))
@@ -995,7 +998,9 @@
 (defn bond-warnings
   ([document] (bond-warnings document (when (or (:cdx-source document) (seq (:cdx-imports document))
                                                (seq (m/current-aromatic document)) (seq (spacing/point-bonds document))
-                                               (seq (near-chemistry-ovals document)))
+                                               (seq (near-chemistry-ovals document))
+                                               (some #(and (= 2 (:order %)) (some #{:dash} [(:display %) (:display2 %)]))
+                                                     (abbreviations/chemical-bonds document)))
                                        (write-for-transfer document))))
   ([document tree]
    (cond-> (into (spacing/warnings document tree) (m/native-aromatic-warnings document))
@@ -1012,8 +1017,8 @@
                   (< 1 (count (m/neighbours document id)))
                   (= "middle" (:anchor (drawing/label-layout document id))))) (:nodes document))
      (conj "ChemDraw 18 can shift centred abbreviations with multiple attachments. SVG preserves their placement.")
-     (some #(and (= 2 (:order %)) (= :dash (:display2 %))) (abbreviations/chemical-bonds document))
-     (conj "ChemDraw 18 saves a double bond with a dashed secondary stroke as bond order 1.5 in the tested import. Verify the intended bond type after transfer.")
+     (bond-display/projected? tree)
+     (conj "Dashed double bonds use solid strokes in ChemDraw to preserve their bond orders. Molsketch restores the dashes on reopen. SVG retains the exact artwork.")
      (:nonchemical-ovals? tree)
      (conj "Nearby circles and ovals use editable ChemDraw curves to preserve bond orders."))))
 
@@ -1502,9 +1507,9 @@
       (write-edited document))))
 
 (defn write-for-transfer
-  "Encode native artwork without letting free ovals be interpreted as chemistry."
+  "Encode editable chemistry with the native drawing program's display conventions."
   [document]
-  (let [tree (circular/write-order-review (write document) document)
+  (let [tree (bond-display/project (circular/write-order-review (write document) document))
         ids (near-chemistry-ovals document)]
     (if (empty? ids) tree
       (let [resources {:colors (color-table tree)}]
