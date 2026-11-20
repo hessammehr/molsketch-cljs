@@ -814,7 +814,8 @@
 
 (defn atom-field [{:keys [app-state]} key label options]
   [:label [:span label]
-   [:input (merge {:type "text" :value (get-in @app-state [:atom-edit :fields key])
+   [:input (merge {:type "text" :value (or (when (= key :hydrogens) (get-in @app-state [:atom-edit :preview-hydrogens]))
+                                          (get-in @app-state [:atom-edit :fields key]))
                    :on-change #(swap! app-state editor/change-atom-field key (.-value (.-target %)))} options)]])
 
 (defn atom-choices [{:keys [app-state]} key label choices]

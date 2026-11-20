@@ -282,6 +282,27 @@
     (is (= [1 3 2] ((juxt :charge :hydrogen-count :radical) (atoms/adjust-charge radical 1 1))))
     (is (= [2 4] ((juxt :charge :hydrogen-count) (atoms/adjust-charge (assoc-in ammonia [:nodes 1] ion) 1 1))))))
 
+(deftest inspector-charge-previews-valence-and-preserves-label-placement
+  (let [source (update-in ethanol [:nodes 3] assoc :hydrogen-count 1 :isotope 18 :label-alignment :above)
+        start (assoc (editor/create source) :selection #{[:nodes 3]})
+        draft (editor/begin-atom-edit start [0 0])
+        anion (editor/change-atom-field draft :charge "-1")
+        neutral (editor/change-atom-field anion :charge "0")
+        explicit (-> anion (editor/change-atom-field :hydrogens "1") editor/apply-atom-edit)
+        properties (juxt :charge :hydrogen-count :isotope :label-alignment)]
+    (is (= [-1 0 18 :above] (properties (get-in anion [:atom-edit :preview :nodes 3]))))
+    (is (= (properties (atoms/adjust-charge source 3 -1)) (properties (get-in anion [:atom-edit :preview :nodes 3]))))
+    (is (= [nil 1 18 :above] (properties (get-in neutral [:atom-edit :preview :nodes 3]))))
+    (is (= "1" (get-in neutral [:atom-edit :preview-hydrogens])))
+    (is (= (:history start) (:history (editor/apply-atom-edit neutral))))
+    (is (= [-1 1 18 :above] (properties (get-in (editor/document explicit) [:nodes 3])))))
+  (let [draft (-> (editor/create ethanol) (assoc :selection #{[:nodes 1]})
+                  (editor/begin-atom-edit [0 0])
+                  (editor/change-atom-field :label "OH")
+                  (editor/change-atom-field :charge "-1"))
+        edited (editor/document (editor/apply-atom-edit draft))]
+    (is (= [:O -1 0] ((juxt :elem :charge :hydrogen-count) (get-in edited [:nodes 1]))))))
+
 (deftest benzoate-retains-its-charge-when-resaved-in-chemdraw
   (async done
     (let [authored (cdxml/read (fs/readFileSync "test/fixtures/transfer/charged-benzoate.cdxml" "utf8"))

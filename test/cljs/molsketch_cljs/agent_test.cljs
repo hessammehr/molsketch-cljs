@@ -247,6 +247,17 @@
           (.then (fn [smiles] (is (= "C[15NH3+]" smiles)) (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest setting-charge-on-a-formula-respects-explicit-agent-hydrogen-counts
+  (let [source (assoc-in ethanol [:nodes 3 :hydrogen-count] 1)
+        context {:document source}
+        set-atom (fn [context properties] (agent/execute context {:op "set-atom" :id 3 :properties properties}))
+        negative (set-atom context {:charge -1})
+        relative (agent/execute context {:op "adjust-charge" :id 3 :delta -1})
+        properties (fn [result] ((juxt :charge :hydrogen-count) (get-in result [:document :nodes 3])))]
+    (is (= [-1 0] (properties relative) (properties negative)))
+    (is (= [nil 1] (properties (set-atom negative {:charge nil}))))
+    (is (= [-1 1] (properties (set-atom context {:charge -1 :hydrogen-count 1}))))))
+
 (deftest ecdysteroid-branch-and-charge-work-in-one-atomic-plan
   (async done
     (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/standalone-ecdysteroid.cdxml" "utf8"))

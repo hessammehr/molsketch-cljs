@@ -1447,6 +1447,39 @@ test("charge a typed OH label and reopen the editable benzoate", async t => {
   const baseline = (await lineGeometry(canvas)).slice(0, 6);
   await tool("Select");
   await page.mouse.move(...site);
+  await canvas.press("t");
+  const inspector = page.getByRole("dialog", { name: "Edit atom", exact: true });
+  await inspector.getByText("Atom properties", { exact: true }).click();
+  const charge = inspector.getByRole("textbox", { name: "Charge", exact: true });
+  const hydrogens = inspector.getByRole("textbox", { name: "Hydrogen count", exact: true });
+  await charge.fill("-1");
+  await ion.waitFor();
+  assert.equal(await hydrogens.inputValue(), "0");
+  await charge.fill("0");
+  await acid.waitFor();
+  assert.equal(await hydrogens.inputValue(), "1");
+  await hydrogens.fill("2");
+  await hydrogens.fill("1");
+  await charge.fill("-1");
+  await canvas.locator("text").filter({ hasText: /^OH-$/ }).waitFor();
+  await charge.press("Escape");
+  await acid.waitFor();
+
+  await page.mouse.move(...site);
+  await canvas.press("t");
+  await inspector.getByText("Atom properties", { exact: true }).click();
+  await charge.fill("-1");
+  await ion.waitFor();
+  await inspector.getByRole("button", { name: "Apply", exact: true }).click();
+  await inspector.waitFor({ state: "detached" });
+  await canvas.press("Control+z");
+  await acid.waitFor();
+  await canvas.press("Control+Shift+z");
+  await ion.waitFor();
+  await canvas.press("Control+z");
+  await acid.waitFor();
+  await tool("Select");
+  await page.mouse.move(...site);
   await canvas.press("-");
   await ion.waitFor();
   const [oxygenBaseline, minusBaseline] = await ion.locator("tspan").evaluateAll(runs =>
@@ -1465,6 +1498,16 @@ test("charge a typed OH label and reopen the editable benzoate", async t => {
   await acid.waitFor();
   await canvas.press("Control+Shift+z");
   await ion.waitFor();
+  await canvas.press("Control+z");
+  await acid.waitFor();
+  await page.mouse.move(...site);
+  await canvas.press("t");
+  await inspector.getByText("Atom properties", { exact: true }).click();
+  await charge.fill("-1");
+  await inspector.getByRole("button", { name: "Apply", exact: true }).click();
+  await inspector.waitFor({ state: "detached" });
+  await ion.waitFor();
+  await tool("Select");
   await click(700, 420);
   await screenshot(page, "charged-benzoate.png");
   async function save(format) {

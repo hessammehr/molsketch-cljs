@@ -319,7 +319,7 @@
                        (bind-id id :bonds bond-id)))
       "set-atom" (let [properties (atom-properties properties)
                        atom-id (reference context :nodes id)
-                       node (atoms/update-node (get-in document [:nodes atom-id]) properties (get-in document [:style :font]))
+                       node (atoms/update-atom document atom-id properties)
                        edited (m/edit-atom document atom-id node)]
                    (assoc context :document (editor/reflow-atom-label edited atom-id properties)))
       "adjust-charge" (let [atom-id (reference context :nodes id)

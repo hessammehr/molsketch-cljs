@@ -16,7 +16,7 @@
 (def atomic-numbers (into {} (keep-indexed #(when %2 [%2 %1]) elements)))
 
 (def chemical-keys [:elem :charge :isotope :radical :hydrogen-count])
-(def label-cache [:label-runs :label-pos :label-box :label-anchor :label-reverse? :label-alignment])
+(def label-cache [:label-runs :label-pos :label-box :label-anchor :label-reverse?])
 
 (def ^:private subscript-digits "₀₁₂₃₄₅₆₇₈₉")
 (def ^:private superscript-digits "⁰¹²³⁴⁵⁶⁷⁸⁹")
@@ -202,15 +202,26 @@
       (when-let [valence (first (filter #(>= % order) (m/allowed-valences node)))]
         (- valence order)))))
 
-(defn adjust-charge [document id delta]
-  (let [{:keys [charge hydrogen-count valence radical abbreviation] :or {charge 0} :as node}
-        (get-in document [:nodes id])
-        charge-after (max -128 (min 127 (+ charge delta)))
+(defn charge-properties
+  "Adjust an ordinary explicit hydrogen count when changing formal charge."
+  [{:keys [charge hydrogen-count valence radical abbreviation] :or {charge 0} :as node} order charge-after]
+  (let [target (or charge-after 0)
         changed {:charge charge-after}
-        hydrogens (when (and (some? hydrogen-count) (nil? valence) (nil? abbreviation)
+        hydrogens (when (and (not= charge target) (some? hydrogen-count) (nil? valence) (nil? abbreviation)
                              (zero? (or radical 0)) (simple-label? node))
-                    (let [order (m/bond-order document id)
-                          before (ordinary-charge-hydrogens node order)
-                          after (ordinary-charge-hydrogens (assoc node :charge charge-after) order)]
+                    (let [before (ordinary-charge-hydrogens node order)
+                          after (ordinary-charge-hydrogens (assoc node :charge target) order)]
                       (when (and (= before hydrogen-count) (int? after)) after)))]
-    (update-node node (cond-> changed (some? hydrogens) (assoc :hydrogen-count hydrogens)))))
+    (cond-> changed (some? hydrogens) (assoc :hydrogen-count hydrogens))))
+
+(defn update-atom [document id properties]
+  (let [node (get-in document [:nodes id])
+        adjust-hydrogens? (and (contains? properties :charge)
+                               (not-any? #(contains? properties %) [:elem :label :radical :hydrogen-count]))
+        properties (cond-> properties
+                     adjust-hydrogens? (merge (charge-properties node (m/bond-order document id) (:charge properties))))]
+    (update-node node properties (get-in document [:style :font]))))
+
+(defn adjust-charge [document id delta]
+  (let [charge (get-in document [:nodes id :charge] 0)]
+    (update-atom document id {:charge (max -128 (min 127 (+ charge delta)))})))

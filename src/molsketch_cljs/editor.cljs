@@ -2096,16 +2096,32 @@
    :charge [:charge] :isotope [:isotope] :radical [:radical] :hydrogens [:hydrogen-count]
    :visibility [:label-visibility] :alignment [:label-alignment] :show-hydrogens [:hide-hydrogens?]})
 
+(defn- atom-draft-properties [{:keys [base id fields initial edited-fields]}]
+  (let [parsed (atoms/properties fields)
+        changed (into (set/intersection edited-fields #{:label :hydrogens})
+                      (filter #(not= (get fields %) (get initial %))) (keys fields))
+        properties (if id (select-keys parsed (mapcat atom-field-properties changed)) parsed)]
+    (if (and (edited-fields :charge) (not (edited-fields :hydrogens)))
+      (let [node (get-in base [:nodes id] {})
+            ;; Rebuild the formula before the separate Charge field was changed.
+            seed (cond-> (dissoc properties :charge)
+                   (edited-fields :label) (assoc :charge (:charge (atoms/parse-label (:label fields)))))
+            seed (atoms/update-node node seed)
+            charge (when (not= (:charge seed 0) (:charge parsed))
+                     (atoms/charge-properties seed (if id (m/bond-order base id) 0) (:charge parsed)))]
+        (merge properties charge))
+      properties)))
+
 (defn change-atom-field [state field value]
-  (let [{:keys [base id position fields initial abbreviation?]} (:atom-edit state)
+  (let [{:keys [base id position fields abbreviation? edited-fields] :as draft} (:atom-edit state)
         fields (assoc fields field value)
-        state (assoc-in state [:atom-edit :fields] fields)]
+        edited-fields (cond-> (conj (or edited-fields #{}) field)
+                        (= field :label) (disj :charge :hydrogens))
+        draft (assoc draft :fields fields :edited-fields edited-fields)
+        state (assoc state :atom-edit draft)]
     (try
       (let [fields (if (and (= field :label) (not abbreviation?)) (atoms/label-fields fields value) fields)
-            properties (when-not abbreviation?
-                         (let [parsed (atoms/properties fields)
-                               changed (filter #(not= (get fields %) (get initial %)) (keys fields))]
-                           (if id (select-keys parsed (mapcat atom-field-properties changed)) parsed)))
+            properties (when-not abbreviation? (atom-draft-properties (assoc draft :fields fields)))
             properties (merge properties (atoms/typography-properties fields))
             node (atoms/update-node (get-in base [:nodes id] {}) properties (get-in base [:style :font]))
             [preview id] (if id [(m/edit-atom base id node) id] (m/add-atom base position (with-drawing-colour state node)))
@@ -2115,10 +2131,11 @@
             {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base preview)]
         (-> state (assoc-in [:atom-edit :fields] fields)
             (update :atom-edit assoc :preview (m/retain-warnings document) :result-id id
+                    :preview-hydrogens (str (:hydrogen-count node ""))
                     :reaction-spacing-message (reaction-spacing-message reflow))
             (update :atom-edit dissoc :error)))
       (catch :default error (-> state (assoc-in [:atom-edit :error] (.-message error))
-                               (update :atom-edit dissoc :preview :reaction-spacing-message))))))
+                               (update :atom-edit dissoc :preview :preview-hydrogens :reaction-spacing-message))))))
 
 (defn apply-atom-edit [state]
   (let [{:keys [base preview error result-id id abbreviation?]} (:atom-edit state)]
