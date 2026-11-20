@@ -2696,8 +2696,16 @@ test("choose a pictured arrow style and bend through straight with a live snap o
   assert.equal(await choices.count(), 8);
   assert.equal(await drawer.locator("button svg").count(), 8);
   assert.equal(await tools.getByRole("button", { name: "Curved arrow", exact: true }).count(), 1);
+  await drawer.getByText("Hold ⌘/Ctrl while dragging a bend to bypass snap.", { exact: true }).waitFor();
+  assert.equal(await arrow.getAttribute("title"), "Arrow · Straight arrow");
+  const icon = locator => locator.locator("svg:visible").innerHTML();
+  assert.equal(await icon(arrow), await icon(choices.first()));
   await screenshot(page, "arrow-style-drawer.png");
   const focusedStyle = () => drawer.locator("button:focus .brush-type").innerText();
+  assert.equal(await focusedStyle(), "Straight arrow");
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await focusedStyle(), "Curved arrow");
+  await page.keyboard.press("ArrowLeft");
   assert.equal(await focusedStyle(), "Straight arrow");
   await page.keyboard.press("End");
   assert.equal(await focusedStyle(), "Fishhook arrow");
@@ -2709,8 +2717,17 @@ test("choose a pictured arrow style and bend through straight with a live snap o
   await drawer.waitFor({ state: "hidden" });
   const bendControl = page.getByRole("slider", { name: "New arrow bend" });
   await bendControl.waitFor();
+  assert.equal(await arrow.getAttribute("title"), "Arrow · Curved arrow");
   await arrow.press("ArrowDown");
   assert.equal(await focusedStyle(), "Curved arrow");
+  assert.equal(await icon(arrow), await icon(choices.filter({ hasText: "Curved arrow" })));
+  await page.setViewportSize({ width: 390, height: 670 });
+  await choices.first().waitFor();
+  const box = await drawer.boundingBox();
+  assert.ok(box.x >= 0 && box.x + box.width <= 390);
+  assert.equal(await icon(arrow), await icon(choices.filter({ hasText: "Curved arrow" })));
+  await screenshot(page, "arrow-style-drawer-compact.png");
+  await page.setViewportSize({ width: 1280, height: 850 });
   await page.keyboard.press("Escape");
   await drawer.waitFor({ state: "hidden" });
   assert.equal(await tools.getByRole("button", { name: "Curved arrow", exact: true }).count(), 0);
@@ -2739,6 +2756,9 @@ test("choose a pictured arrow style and bend through straight with a live snap o
 
   await page.mouse.move(...bend);
   await page.mouse.down();
+  await page.mouse.move(centre, axis + 4);
+  const easing = (await position("bend"))[1] - axis;
+  assert.ok(easing > 0 && easing < 4, `expected easing toward straight, got ${easing}px`);
   await page.mouse.move(centre, axis + 2);
   await flat.waitFor();
   const straight = await path.getAttribute("d");
@@ -2769,15 +2789,20 @@ test("choose a pictured arrow style and bend through straight with a live snap o
   await canvas.press("Control+Shift+z");
   await page.waitForFunction(d => document.querySelector('svg.canvas path[fill="none"][stroke-width]').getAttribute("d") === d, straight);
 
-  await click(430, 250);
-  await handle("bend").waitFor();
+  await click(720, 420);
+  await handle("bend").waitFor({ state: "detached" });
+  const onShaft = (3 * tail[0] + head[0]) / 4;
+  await page.mouse.move(onShaft, axis);
+  await page.getByText("Drag the shaft to bend · ⌘/Ctrl bypasses snap", { exact: true }).waitFor();
   await page.keyboard.down("Control");
-  await page.mouse.move(...await position("bend"));
   await page.mouse.down();
-  await page.mouse.move(centre, axis + 2);
+  await page.mouse.move(onShaft, axis + 2);
   await page.mouse.up();
   await page.keyboard.up("Control");
   near((await position("bend"))[1], axis + 2, 0.1);
+  assert.deepEqual(await position("from"), tail);
+  assert.deepEqual(await position("to"), head);
+  assert.equal(await path.count(), 1);
   assert.notEqual(await path.getAttribute("d"), straight);
   await click(720, 420);
   await handle("bend").waitFor({ state: "detached" });
@@ -2794,6 +2819,7 @@ test("choose a pictured arrow style and bend through straight with a live snap o
   if (folder) await download.saveAs(resolve(folder, name));
   const buffer = await readFile(await download.path());
   const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+  assert.equal(xml.getElementsByTagName("arrow").length, 1);
   const arc = Number(xml.getElementsByTagName("arrow").item(0).getAttribute("AngularSize"));
   near(arc, 5.7, 0.11);
   await tools.getByText("File", { exact: true }).click();

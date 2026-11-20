@@ -758,10 +758,10 @@
     (some-> (or (.querySelector menu "button[aria-pressed='true']") (.querySelector menu "button")) .focus)))
 
 (defn toolbar-button [{:keys [app-state svg-element]} label shortcut active? arm
-                      & [{:keys [options? description icon compact]}]]
+                      & [{:keys [options? description icon compact title]}]]
   (let [name (or description label)]
     [:button {:type "button" :class (when active? "active")
-              :title (if shortcut (str name " (" shortcut ")") name)
+              :title (or title (if shortcut (str name " (" shortcut ")") name))
               :aria-label name :aria-pressed (boolean active?)
               :on-key-down (when options?
                              #(open-tool-variants! % (.-nextElementSibling (.-currentTarget %))))
@@ -1357,37 +1357,46 @@
                          ^{:key key} [:circle {:cx x :cy y :r 1.8 :fill "currentColor"}]))]])))
 
 (defn arrow-picker-keys! [event]
-  (let [step ({"ArrowUp" -1 "ArrowDown" 1 "Home" :first "End" :last} (.-key event))]
+  (let [step ({"ArrowUp" -1 "ArrowDown" 1 "Home" :first "End" :last
+               "ArrowLeft" :left "ArrowRight" :right} (.-key event))]
     (when step
       (.preventDefault event)
       (.stopPropagation event)
-      (let [choices (.querySelectorAll (.-currentTarget event) "button")
+      (let [target (.-target event)
+            section (.closest target "section")
+            choices (.querySelectorAll (.-currentTarget event) "button")
             total (.-length choices)
-            current (.indexOf (js/Array.from choices) (.-target event))
+            current (.indexOf (js/Array.from choices) target)
             next (case step
-                   :first 0
-                   :last (dec total)
-                   (mod (+ current step) total))]
-        (.focus (.item choices next))))))
+                   :left (some-> section .-previousElementSibling (.querySelector "button"))
+                   :right (some-> section .-nextElementSibling (.querySelector "button"))
+                   :first (.item choices 0)
+                   :last (.item choices (dec total))
+                   (.item choices (mod (+ current step) total)))]
+        (some-> next .focus)))))
 
 (defn arrow-tool [{:keys [app-state] :as session} state]
-  [:div.toolbox-split {:role "group" :aria-label "Arrow tool"}
-   [toolbar-button session "Arrow" "A" (#{:arrow :plus} (:tool state)) #(select-tool % :arrow)
-    {:options? true :icon (if (:curve-shape state) :curve :arrow)}]
-   [toolbox-menu nil "tool-variants"
-    [:div.toolbox-popover.arrow-picker {:on-key-down arrow-picker-keys!}
-     (for [[heading presets] arrow-presets]
-       ^{:key heading}
-       [:section
-        [:h3 heading]
-        (for [[label type shape shortcut] presets]
-          ^{:key label}
-          [menu-action session [:span.brush-type (arrow-previews label) label]
-           #(swap! app-state editor/arm-arrow type shape)
-           {:shortcut shortcut :pressed (and (= type (:arrow-style state :normal))
-                                             (= shape (:curve-shape state)))}])])]
-    {:aria-label "Arrow styles" :title "Arrow styles (↓)"
-     :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}]])
+  (let [active? (fn [[_ type shape]]
+                  (and (= type (:arrow-style state :normal)) (= shape (:curve-shape state))))
+        [label] (first (filter active? (mapcat second arrow-presets)))
+        icon (arrow-previews label)]
+    [:div.toolbox-split.arrow-tool {:role "group" :aria-label "Arrow tool"}
+     [toolbar-button session [:span.arrow-tool-label icon "Arrow"] nil (#{:arrow :plus} (:tool state)) #(select-tool % :arrow)
+      {:options? true :description "Arrow" :compact icon :title (str "Arrow · " label)}]
+     [toolbox-menu nil "tool-variants"
+      [:div.toolbox-popover.arrow-picker {:on-key-down arrow-picker-keys!}
+       (for [[heading presets] arrow-presets]
+         ^{:key heading}
+         [:section
+          [:h3 heading]
+          (for [[label type shape shortcut :as preset] presets]
+            ^{:key label}
+            [menu-action session [:span.brush-type (arrow-previews label) label]
+             #(swap! app-state editor/arm-arrow type shape)
+             {:shortcut shortcut :pressed (active? preset)}])])
+       [:p.arrow-picker-tip "Hold " [:kbd "⌘/Ctrl"] " while dragging a bend to bypass snap."]]
+      {:aria-label "Arrow styles" :title "Arrow styles (↓)"
+       :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}]]))
 
 (defn tool-options [{:keys [app-state] :as session} state]
   (case (:tool state)
@@ -1662,7 +1671,7 @@
     :arrow (let [{:keys [reaction-source reaction-link]} (:gesture state)]
              (cond
                (seq (get-in state [:gesture :curve-contacts])) "Release to place the arrow · ⌘/Ctrl frees the ends"
-               (editor/arc-under-arrow-tool state (:hover state)) "Drag the shaft to bend · ⌘/Ctrl bypasses snap"
+               (editor/shaft-bend-arrow state (:hover state)) "Drag the shaft to bend · ⌘/Ctrl bypasses snap"
                (and (seq (:selection state)) (editor/selected-arrow state)) "Drag a teal handle · ⌘/Ctrl bypasses bend snap"
                (:error reaction-link) (str (:error reaction-link) " · Alt draws freely")
                (seq (get-in reaction-link [:roles :pluses])) "Release to link the molecules and plus signs · Alt draws freely"
@@ -1768,7 +1777,7 @@
                                  (= :erase (:tool state)) "erase"
                                  (= :ring-fill (:tool state)) "ring-fill"
                                  (= :plus (:tool state)) "plus-placement"
-                                 (editor/arc-under-arrow-tool state (:hover state)) "curve-shaft")
+                                 (editor/shaft-bend-arrow state (:hover state)) "curve-shaft")
                     :style (when (or inspector? (:atom-edit state) (:bond-edit state) (:arrow-edit state) (:text-edit state))
                              {:pointer-events "none"})
                     :tab-index 0

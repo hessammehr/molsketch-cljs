@@ -740,10 +740,10 @@
     (when (= :arrow-handle mode) handle)
     (handle-at state (pointer-position state))))
 
-(defn arc-under-arrow-tool [state [kind id]]
+(defn shaft-bend-arrow [state [kind id]]
   (when (and (= :arrow (:tool state)) (= :objects kind))
     (let [object (get-in (document state) [:objects id])]
-      (when (and (= :arrow (:kind object)) (:arc object)) object))))
+      (when (and (= :arrow (:kind object)) (not (or (:control object) (:beziers object)))) object))))
 
 (declare pointer-move set-element begin-text-at)
 
@@ -779,8 +779,8 @@
         target (cond grip nil handle [:objects (first handle)]
                      (= :ring (:tool state)) (ring-target state point)
                      :else (target state point))
-        handle (or handle (when-let [arc (arc-under-arrow-tool state target)]
-                            [(second target) :bend (curves/point (arrows/path arc) 0.5)]))
+        handle (or handle (when-let [arrow (shaft-bend-arrow state target)]
+                            [(second target) :bend (curves/point (arrows/path arrow) 0.5)]))
         target-items (if target (m/expand-selection doc #{target}) #{})
         selection (cond (or (:pan modifiers) grip (= :bridge (:tool state))) (:selection state)
                         (and (= :arrow (:tool state)) (not= :objects (first target))) #{}
