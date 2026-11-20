@@ -150,31 +150,57 @@
               (if (< (- near pad) position (+ far pad)) (+ far pad) position))
             minimum (sort-by first obstacles))))
 
-(defn place-condition [document arrow-id role caption moving-id]
-  (let [arrow (get-in document [:objects arrow-id])
-        {:keys [origin length axis normal above-side] :as frame} (arrow-frame document arrow)
-        center (v/translate origin (v/scale axis (/ length 2)))
-        side (if (= :above role) above-side (- above-side))
-        outward (v/scale normal side)
-        caption-style (drawing/style document caption)
-        box (vec (mapcat identity (or (typography/bounds caption-style caption (:runs caption [{:text (:text caption)}]) [0 0])
-                                      (typography/bounds caption-style caption [{:text "Ag"}] [0 0]))))
+(defn- caption-box [style caption position]
+  (vec (mapcat identity (or (typography/bounds style caption (:runs caption [{:text (:text caption)}]) position)
+                             (typography/bounds style caption [{:text "Ag"}] position)))))
+
+(defn- condition-offset [{:keys [origin axis normal] :as frame} side boxes box center gap]
+  (let [outward (v/scale normal side)
+        height (v/inner-product outward (v/displacement origin center))
         along-radius (box-radius box axis)
         across-radius (box-radius box outward)
-        gap (condition-gap caption-style)
-        obstacles (for [bounds (condition-obstacles document arrow-id moving-id)
+        obstacles (for [bounds boxes
                         :let [offset (v/displacement center (v/box-center bounds))]
                         :when (< (abs (v/inner-product axis offset)) (+ along-radius (box-radius bounds axis) gap))
-                        :let [across (v/inner-product outward offset) radius (box-radius bounds outward)]]
+                        :let [across (+ height (v/inner-product outward offset)) radius (box-radius bounds outward)]]
                     [(- across radius) (+ across radius)])
-        distance (open-condition-row (+ (shaft-edge frame side) gap across-radius) across-radius gap obstacles)
-        ink-center (v/translate center (v/scale outward distance))]
-    (assoc caption :pos (v/displacement (v/box-center box) ink-center))))
+        minimum (max height (+ (shaft-edge frame side) gap across-radius))
+        distance (open-condition-row minimum across-radius gap obstacles)]
+    (v/scale outward (- distance height))))
+
+(defn place-condition [document arrow-id role caption moving-id]
+  (let [{:keys [origin length axis above-side] :as frame} (arrow-frame document (get-in document [:objects arrow-id]))
+        center (v/translate origin (v/scale axis (/ length 2)))
+        side (if (= :above role) above-side (- above-side))
+        style (drawing/style document caption)
+        box (caption-box style caption [0 0])
+        boxes (condition-obstacles document arrow-id moving-id)
+        offset (condition-offset frame side boxes box center (condition-gap style))]
+    (assoc caption :pos (v/displacement (v/box-center box) (v/translate center offset)))))
+
+(defn refit-caption [document id caption {:keys [arrow frame]}]
+  (let [style (drawing/style document caption)
+        old (drawing/bounds document [] [id])
+        box (caption-box style caption (:pos caption))
+        side (:side (projected-box frame old))
+        boxes (condition-obstacles document arrow id)
+        clearance #(condition-offset frame side boxes % (v/box-center %) 0)]
+    ;; Preserve the anchor when the edit fits, including existing deliberate overlaps.
+    (if (> (v/len (clearance box)) (+ 1e-8 (v/len (clearance old))))
+      (update caption :pos v/translate (condition-offset frame side boxes box (v/box-center box) (condition-gap style)))
+      caption)))
 
 (defn- condition-steps [document]
   (for [[scheme steps] (:schemes document)
         [index step] (map-indexed vector steps)]
     [[:schemes scheme index] step]))
+
+(defn condition-target [document arrow-id]
+  (let [{:keys [from to]} (get-in document [:objects arrow-id])]
+    (when (and from to (> (v/distance from to) 1e-8))
+      (let [[[path step] & others] (filter #(some #{arrow-id} (:arrows (second %))) (condition-steps document))]
+        (when (and (nil? others) (= [arrow-id] (:arrows step)))
+          {:arrow arrow-id :step path :side :above})))))
 
 (defn- project-condition [document frame {:keys [object atoms]}]
   (projected-box frame (drawing/bounds document atoms (when object [object]))))
@@ -267,6 +293,14 @@
           :let [frame (arrow-frame document (get-in document [:objects arrow]))]
           :when frame]
       {:path path :arrow arrow :frame frame})))
+
+(defn editable-condition [document id]
+  (let [steps (condition-steps document)]
+    (when-let [{:keys [path role entry]} (condition-owner document steps id)]
+      (let [arrow (first (get-in document (conj path :arrows)))]
+        (when-let [target (condition-target document arrow)]
+          (assoc target :frame (arrow-frame document (get-in document [:objects arrow]))
+                 :side role :original-side role :entry entry))))))
 
 (defn- place-linked-condition [document {:keys [path role entry]} destination side]
   (if (= [path role] [(:path destination) side])

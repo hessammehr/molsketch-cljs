@@ -1017,15 +1017,15 @@
         style (drawing/style base positioned)
         [x y] (:pos positioned)
         top (cond
-              (and condition preview) (second (picking/object-box preview id))
+              (and condition preview (not remove?)) (second (picking/object-box preview id))
               existing? (second (picking/object-box base id))
               :else (- y (:font-size style)))
         alignment ({"start" :left "middle" :center "end" :right} anchor :left)
         {:keys [entry controls]} (inline-text-layout @app-state [x top] style value alignment 120
                                                        (= :above (:side condition)))
-        label (if condition "Reaction condition" "Caption")]
+        label (if (and condition (not existing?)) "Reaction condition" "Caption")]
     [:form.inline-text-editor.caption-editor
-     {:role "dialog" :aria-label (cond condition "Add reaction condition" existing? "Edit caption" :else "Place caption")
+     {:role "dialog" :aria-label (cond existing? "Edit caption" condition "Add reaction condition" :else "Place caption")
       :on-submit #(do (.preventDefault %) (finish-caption! session true))
       :on-key-down #(cond
                       (= "Escape" (.-key %)) (do (.preventDefault %) (.stopPropagation %) (finish-caption! session false))
@@ -1043,11 +1043,12 @@
          ^{:key face}
          [:button {:type "button" :aria-label label :title label
                    :on-mouse-down #(.preventDefault %) :on-click #(format-caption! session face)} example])
-       (if condition
+       (when condition
          [:select {:aria-label "Condition position" :value (name (:side condition))
                    :on-change #(swap! app-state editor/change-condition-side (keyword (.-value (.-target %))))}
           [:option {:value "above"} "Above arrow"]
-          [:option {:value "below"} "Below arrow"]]
+          [:option {:value "below"} "Below arrow"]])
+       (when (or existing? (not condition))
          [:select {:aria-label "Caption alignment" :value anchor
                    :on-change #(swap! app-state editor/change-caption-anchor (.-value (.-target %)))}
           [:option {:value "start"} "Left"]

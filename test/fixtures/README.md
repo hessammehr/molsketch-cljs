@@ -168,6 +168,8 @@ transfer/constructed-rings-input.cdxml is the actual browser export from manual 
 
 native/long-reaction-condition.cdx is a ChemDraw 18 re-save of a two-step route drawn in the standalone editor. The caption retains its position above the first step, with clear space between the text and both neighbouring molecules. The browser verifies both editable exports and this native re-save.
 
+native/edited-reaction-condition.cdxml is ChemDraw 18’s re-save of a compact two-step route after an inline edit expanded its linked condition. The expected render covers the new caption and its clearance above both neighbouring rings. The browser checks the same artwork and assignment when reopening the file.
+
 ## Reviewing changes
 
 transfer/doublet-resources-input.cdxml records the corrected exporter output for the synthetic atom sheet. transfer/doublet-resources-native.cdxml is ChemDraw 18's saved result from an XML-equivalent control with its resource tables before the page. The doublet remains chemically identified, without an unspecified-node warning. Moving only the tables resolved the CDXML failure; FractionalWidths-only and InterpretChemically-only controls did not. These are interoperability evidence, not additional independent visual targets. The separate binary CDX doublet issue and native triplet normalization remain under investigation.

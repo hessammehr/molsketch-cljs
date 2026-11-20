@@ -1924,25 +1924,21 @@
         ids (keep #(caption-id doc %) (active-selection state))]
     (when (= 1 (count ids)) (first ids))))
 
-(defn condition-target [document [kind arrow-id]]
-  (let [{:keys [from to]} (when (= kind :objects) (get-in document [:objects arrow-id]))]
-    (when (and from to (> (v/distance from to) 1e-8))
-      (let [owners (for [[scheme steps] (:schemes document)
-                         [index step] (map-indexed vector steps)
-                         :when (some #{arrow-id} (:arrows step))]
-                     [[:schemes scheme index] (:arrows step)])
-            [[path arrows] & others] owners]
-        (when (and (nil? others) (= [arrow-id] arrows))
-          {:arrow arrow-id :step path :side :above})))))
+(defn condition-target [document [kind id]]
+  (when (= kind :objects) (reaction-geometry/condition-target document id)))
 
-(defn- position-caption [base caption {:keys [arrow side] :as condition}]
-  (if condition (reaction-geometry/place-condition base arrow side caption nil) caption))
+(defn- position-caption [base id caption {:keys [arrow side original-side] :as condition}]
+  (cond
+    (nil? condition) caption
+    (= side original-side) (reaction-geometry/refit-caption base id caption condition)
+    :else (reaction-geometry/place-condition base arrow side caption id)))
 
 (defn begin-caption
   ([state position id] (begin-caption state position id nil))
   ([state position id condition]
    (let [state (cancel state)
          base (document state)
+         condition (or condition (when id (reaction-geometry/editable-condition base id)))
          fresh (cond-> {:kind :text :pos position :text "" :style {:font-size 13}}
                  condition (assoc :text-anchor "middle" :style {:font-size 9}))
          caption (get-in base [:objects id] (with-drawing-colour state fresh))
@@ -1951,7 +1947,7 @@
      (assoc state :text-edit {:base base :caption caption :id (or id (m/next-id base)) :existing? (some? id)
                               :runs runs :initial-runs runs :anchor (:text-anchor caption "start")
                               :initial-size size :size-input (str size) :condition condition
-                              :positioned (position-caption base caption condition)}))))
+                              :positioned (if id caption (position-caption base nil caption condition))}))))
 
 (defn begin-selected-condition [state]
   (let [[item & other] (:selection state)]
@@ -1973,12 +1969,20 @@
                   resized? (assoc-in [:style :font-size] (* (:font-size (drawing/style base caption)) (/ size initial-size)))
                   (and resized? (some :size runs))
                   (captions/with-runs (mapv #(cond-> % (:size %) (update :size * (/ size initial-size))) runs)))
-        object (if (and (not existing?) (nil? condition) (nil? (:runs caption)) (= "start" anchor) (= "+" (str/trim value)))
+        {:keys [step side original-side entry]} condition
+        object (cond
+                 blank? (if existing? caption (position-caption base nil caption condition))
+                 (and (not existing?) (nil? condition) (nil? (:runs caption)) (= "start" anchor) (= "+" (str/trim value)))
                  (with-drawing-colour state (m/plus-mark base (:pos caption)))
-                 (position-caption base caption condition))
-        preview (cond remove? (m/delete-selection base #{[:objects id]})
-                      (not blank?) (cond-> (assoc-in base [:objects id] object)
-                                     condition (update-in (conj (:step condition) (:side condition)) (fnil conj []) {:object id})))]
+                 :else (position-caption base (when existing? id) caption condition))
+        preview (cond
+                  remove? (m/delete-selection base #{[:objects id]})
+                  (not blank?)
+                  (cond-> (assoc-in base [:objects id] object)
+                    (and condition (not existing?)) (update-in (conj step side) (fnil conj []) {:object id})
+                    (and original-side (not= side original-side))
+                    (-> (update-in (conj step original-side) #(filterv (partial not= entry) %))
+                        (update-in (conj step side) (fnil conj []) entry))))]
     (update state :text-edit assoc :runs runs :anchor anchor :remove? remove?
             :error (when-not valid? "Enter a positive text size")
             :preview preview :positioned (if condition object caption))))
@@ -2013,8 +2017,8 @@
       (let [updated (or preview base)]
         (-> state (commit updated)
             (assoc :selection (if remove? #{} (m/expand-selection updated #{[:objects id]})) :hover nil
-                   :message (cond remove? "Caption removed" condition "Reaction condition placed"
-                                  existing? "Caption updated" :else "Caption placed")))))))
+                   :message (cond remove? "Caption removed" existing? "Caption updated"
+                                  condition "Reaction condition placed" :else "Caption placed")))))))
 
 (defn stereo-selection [state]
   (m/stereo-targets (document state) (or (seq (:selection state)) (active-selection state))))
