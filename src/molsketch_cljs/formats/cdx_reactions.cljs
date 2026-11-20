@@ -16,9 +16,10 @@
 (def follow-participants-tag "/molsketch/reaction-follow-participants")
 (def participant-tag-prefix "/molsketch/reaction-participant/")
 (def unassigned-tag-prefix "/molsketch/reaction-unassigned/")
+(def condition-tag-prefix "/molsketch/reaction-condition/")
 (def tag-prefix-bytes (into {} (map #(vector % (text/utf8 %)))
                             [separator-tag-prefix step-order-tag-prefix follow-participants-tag
-                             participant-tag-prefix unassigned-tag-prefix]))
+                             participant-tag-prefix unassigned-tag-prefix condition-tag-prefix]))
 
 (defn tag-name? [name]
   (some #(str/starts-with? name %) (keys tag-prefix-bytes)))
@@ -57,7 +58,7 @@
   (mapv #(js/Math.round (* 100 %)) (mapcat identity points)))
 
 (defn- matching-coordinates? [recorded current]
-  (and (= 4 (count recorded) (count current))
+  (and (seq current) (= (count recorded) (count current))
        (every? #(<= % 1) (map #(abs (- %1 %2)) recorded current))))
 
 (defn- molecule-mark [document atoms]
@@ -78,12 +79,25 @@
     (for [atoms (m/components document) :when (not-any? assigned atoms)]
       [(apply min atoms) (str unassigned-tag-prefix (count atoms) "/" (str/join "/" (molecule-mark document atoms)))])))
 
+(defn- condition-tags [document {:keys [id arrows] :as step}]
+  (let [[arrow] arrows
+        ends ((juxt :from :to) (get-in document [:objects arrow]))
+        prefix (str condition-tag-prefix id "/")
+        entries (for [[role code] [[:above "u"] [:below "d"]]
+                      [rank {:keys [object]}] (map-indexed vector (get step role))
+                      :let [{:keys [kind pos]} (get-in document [:objects object])]
+                      :when (and (= :text kind) pos)]
+                  [object (str prefix code "/" rank "/" (str/join "/" (coordinate-mark [pos])))])]
+    (when (and (= 1 (count arrows)) (every? some? ends) (seq entries))
+      (cons [arrow (str prefix "a/" (str/join "/" (coordinate-mark ends)))] entries))))
+
 (defn- tags-for-step [document scheme rank ordered? tag-participants? {:keys [id arrows pluses follow-participants?] :as step}]
   (let [separator (str separator-tag-prefix id)
         arrow (reactions/single-straight-arrow document step)]
     (concat (when ordered? (map #(vector % (str step-order-tag-prefix scheme "/" rank)) arrows))
             (when (and arrow follow-participants?) [[arrow follow-participants-tag]])
             (when (and arrow tag-participants?) (participant-tags document arrow step))
+            (condition-tags document step)
             (when (seq pluses)
               (concat (map #(vector % separator) arrows)
                       (map-indexed #(vector %2 (str separator "/" %1)) pluses))))))
@@ -162,6 +176,53 @@
                                     (seq matches) (apply distinct? (map first matches))
                                     (apply distinct? (map second matches)))
                                (assoc :pluses (mapv second (sort-by first matches))))))))))
+
+(defn- condition-marks [tree document index]
+  (for [{:keys [id children]} (source/objects tree)
+        child children
+        :let [suffix (tag-suffix child condition-tag-prefix)]
+        :when suffix
+        :let [[step kind & values] (str/split suffix #"/")
+              object (get-in index [:objects id])
+              {kind-in-drawing :kind :keys [pos from to]} (get-in document [:objects object])]
+        :when (and step (re-matches #"[1-9][0-9]{0,9}" step))
+        :let [coordinates? #(every? (partial re-matches #"-?[0-9]{1,9}") %)
+              mark (case kind
+                     "a" (when (and (= :arrow kind-in-drawing) from to (coordinates? values)
+                                    (matching-coordinates? (mapv js/Number values) (coordinate-mark [from to])))
+                           {:arrow object})
+                     ("u" "d") (let [[rank & coordinates] values]
+                                 (when (and (= :text kind-in-drawing) pos rank (re-matches #"[0-9]{1,10}" rank)
+                                            (coordinates? coordinates)
+                                            (matching-coordinates? (mapv js/Number coordinates) (coordinate-mark [pos])))
+                                   {:object object :rank (js/Number rank) :role (if (= kind "u") :above :below)}))
+                     nil)]
+        :when mark]
+    (assoc mark :key [(get-in index [:pages id]) step])))
+
+(defn- restore-conditions [tree document index schemes]
+  (let [steps (mapcat val schemes)
+        used (into #{} (mapcat m/step-objects) steps)
+        by-arrow (group-by (comp first :arrows) (filter #(= 1 (count (:arrows %))) steps))
+        candidates (for [marks (vals (group-by :key (distinct (condition-marks tree document index))))
+                         :let [[owner & others] (keep :arrow marks)
+                               [step & rest-steps] (by-arrow owner)]
+                         :when (and owner (empty? others) step (empty? rest-steps))
+                         {:keys [object] :as mark} marks :when (and object (not (used object)))]
+                     (assoc mark :step (:id step)))
+        slot (juxt :step :role :rank)
+        objects (frequencies (map :object candidates))
+        slots (frequencies (map slot candidates))
+        matches (filter #(and (= 1 (objects (:object %))) (= 1 (slots (slot %)))) candidates)
+        by-step (group-by :step matches)
+        insert (fn [step {:keys [object rank role]}]
+                 (update step role (fn [entries]
+                                     (let [slot (min (count entries) rank)]
+                                       (into (conj (subvec entries 0 slot) {:object object})
+                                             (subvec entries slot))))))]
+    {:schemes (:schemes (m/map-scheme-steps (assoc document :schemes schemes)
+                                           #(reduce insert % (sort-by :rank (by-step (:id %))))))
+     :restored-captions (into #{} (map :object) matches)}))
 
 (defn- order-tags-by-arrow [tree index]
   (let [marks (for [{:keys [id children]} (source/objects tree)
@@ -294,11 +355,13 @@
                                     (when (and (seq steps) (every? some? steps)) [id steps])))) schemes)
           restored (->> models (restore-step-order tree index) (restore-separators tree document index)
                         (restore-participants tree document index) (restore-following tree document index))
+          {restored :schemes restored-captions :restored-captions} (restore-conditions tree document index restored)
           raw (into {} (map (juxt :id identity)) (mapcat val models))
           corrected (into #{} (comp (remove #(covered-roles? (raw (:id %)) %)) (mapcat :arrows))
                           (mapcat val restored))
           oriented (update-vals restored #(mapv orient-maps %))]
-      {:schemes oriented :corrected-arrows corrected :reoriented-maps? (not= oriented restored)})))
+      {:schemes oriented :corrected-arrows corrected :restored-captions restored-captions
+       :reoriented-maps? (not= oriented restored)})))
 
 (defn- id-bytes [ids]
   (into [] (mapcat #(cdx/bytes % 4)) ids))

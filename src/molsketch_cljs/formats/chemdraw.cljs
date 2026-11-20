@@ -560,16 +560,21 @@
             groups (layout/read-groups tree document)
             document (cond-> document (seq groups) (assoc :groups groups))
             document (anchors/restore tree (attach-brackets document tree fonts))
-            {:keys [schemes corrected-arrows reoriented-maps?]} (reactions/read-schemes tree document)
+            {:keys [schemes corrected-arrows restored-captions reoriented-maps?]} (reactions/read-schemes tree document)
             document (cond-> document
                        (seq schemes) (assoc :schemes schemes)
                        (seq corrected-arrows)
                        (update :warnings (fnil conj [])
                                {:kind :restored-reaction-roles
                                 :items (into #{} (map #(vector :objects %)) corrected-arrows)
-                                :message "Restored saved reaction roles after ChemDraw assigned separate molecules to a step."}))]
+                                :message "Restored saved reaction roles after ChemDraw assigned separate molecules to a step."})
+                       (seq restored-captions)
+                       (update :warnings (fnil conj [])
+                               {:kind :restored-reaction-conditions
+                                :items (into #{} (map #(vector :objects %)) restored-captions)
+                                :message "Restored saved links between reaction captions and their arrows."}))]
         (assoc document :cdx-source (cond-> {:tree tree :baseline document}
-                                      (seq corrected-arrows) (assoc :restored-reaction-roles? true)
+                                      (or (seq corrected-arrows) (seq restored-captions)) (assoc :restored-reaction-roles? true)
                                       reoriented-maps? (assoc :reoriented-reaction-maps? true)
                                       (seq graphics) (assoc :aromatic-graphics graphics)
                                       (seq fill-graphics) (assoc :ring-fill-graphics fill-graphics)))))))

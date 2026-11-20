@@ -7374,6 +7374,123 @@ test("move a selected fused reaction intermediate by its shared bond without str
   }
 });
 
+test("grow a reaction intermediate through the space used by its conditions", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  await tool("Benzene");
+  for (const x of [240, 420, 690]) await click(x, 300);
+  await tool("Bond");
+  await drag([456, 300], [492, 300]);
+  await drag([726, 300], [762, 300]);
+  await drag([762, 300], [780, 269]);
+  await tool("Oxygen (O)");
+  for (const x of [492, 762]) await click(x, 300);
+  await countBonds(21);
+  await tool("Arrow");
+  for (const [a, b] of [[240, 420], [420, 690]]) await drag([a, 300], [b, 300]);
+
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const mid = index => shafts.nth(index).evaluate(path => {
+    const point = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [point.x, point.y];
+  });
+  const title = "Aqueous H2O2, Fe catalyst, MeCN, 0 °C to rt";
+  const caption = canvas.getByText(title, { exact: true });
+  const control = canvas.getByText("MeI", { exact: true });
+  const dialog = page.getByRole("dialog", { name: "Add reaction condition" });
+  await tool("Text");
+  for (const [i, value] of [[0, title], [1, "MeI"]]) {
+    await page.mouse.click(...await mid(i));
+    await dialog.getByRole("textbox", { name: "Reaction condition" }).fill(value);
+    await dialog.getByRole("button", { name: "Place", exact: true }).click();
+    await dialog.waitFor({ state: "detached" });
+  }
+
+  await tool("Bond");
+  const start = await point([438, 269]);
+  const end = await point([438, 232]);
+  const old = await caption.boundingBox();
+  const controlBox = await control.boundingBox();
+  const waitForCaptionY = y => page.waitForFunction(({ title, y }) => {
+    const caption = [...document.querySelectorAll("svg.canvas text")].find(node => node.textContent === title);
+    return caption && Math.abs(caption.getBoundingClientRect().y - y) < 0.1;
+  }, { title, y });
+  await page.mouse.move(...start);
+  await page.mouse.down();
+  await page.mouse.move(...end, { steps: 4 });
+  await countBonds(22);
+  await screenshot(page, "growing-intermediate-condition-preview.png");
+  const preview = await caption.boundingBox();
+  assert.ok(preview.y + preview.height < end[1] - 5, "new bond reaches through the condition");
+  near(preview.x, old.x, 0.1);
+  assert.deepEqual(await control.boundingBox(), controlBox);
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await countBonds(21);
+  await waitForCaptionY(old.y);
+
+  await tool("Select");
+  await canvas.dblclick({ position: { x: 420, y: 269 } });
+  await drag([420, 269], [420, 227]);
+  await canvas.press("Escape");
+  const intermediate = await canvas.locator("[data-bond]").evaluateAll(edges => {
+    const ring = edges.slice(6, 12).map(edge => edge.getBoundingClientRect());
+    return { left: Math.min(...ring.map(box => box.left)), top: Math.min(...ring.map(box => box.top)) };
+  });
+  const moved = await caption.boundingBox();
+  assert.ok(intermediate.top < start[1] - 30, "the intermediate moved as one molecule");
+  assert.ok(moved.y + moved.height < intermediate.top || moved.x + moved.width < intermediate.left,
+    "a moved intermediate reaches through the condition");
+  await screenshot(page, "moved-intermediate-condition.png");
+  await canvas.press("Control+z");
+  await waitForCaptionY(old.y);
+
+  await tool("Bond");
+  await drag([438, 269], [438, 232]);
+  await countBonds(22);
+  await waitForCaptionY(preview.y);
+  await canvas.press("Control+z");
+  await countBonds(21);
+  await waitForCaptionY(old.y);
+  await canvas.press("Control+Shift+z");
+  await countBonds(22);
+  await waitForCaptionY(preview.y);
+  await screenshot(page, "grown-intermediate-condition.png");
+
+  async function save(format, artifact = false) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (artifact && folder) await download.saveAs(resolve(folder, `grown-intermediate-condition.${format}`));
+    return readFile(await download.path());
+  }
+  const verify = async () => {
+    const xml = new DOMParser().parseFromString((await save("cdxml")).toString(), "application/xml");
+    const steps = Array.from(xml.getElementsByTagName("step"));
+    const captions = new Map(Array.from(xml.getElementsByTagName("t"), t => [t.getAttribute("id"), t.textContent]));
+    assert.deepEqual(steps.map(s => captions.get(s.getAttribute("ReactionStepObjectsAboveArrow"))), [title, "MeI"]);
+    assert.equal(steps[0].getAttribute("ReactionStepProducts"), steps[1].getAttribute("ReactionStepReactants"));
+    const smiles = (await save("smiles")).toString().trim().split(/\r?\n/);
+    assert.deepEqual(smiles, ["c1ccccc1>>Cc1ccccc1O", "Cc1ccccc1O>>COc1ccccc1"]);
+  };
+  await verify();
+  for (const [format, buffer] of [["cdx", await save("cdx", true)], ["cdxml", await save("cdxml", true)]]) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles({
+      name: `grown-intermediate-condition.${format}`, mimeType: "application/octet-stream", buffer,
+    });
+    await countBonds(22);
+    await caption.waitFor();
+    await verify();
+  }
+});
+
 test("edit an intermediate without drawing through its linked arrow", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Benzene");

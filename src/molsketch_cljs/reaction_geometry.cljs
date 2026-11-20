@@ -136,10 +136,10 @@
 
 (defn- condition-gap [style] (* 0.3 (:bond-length style)))
 
-(defn- condition-obstacles [document arrow-id moving-id]
+(defn- condition-obstacles [document excluded]
   (let [molecules (vals (participant-boxes document))
         objects (for [[id {:keys [kind]}] (:objects document)
-                      :when (and (not= id arrow-id) (not= id moving-id) (#{:text :plus :arrow} kind))]
+                      :when (and (not (excluded id)) (#{:text :plus :arrow} kind))]
                   (drawing/bounds document [] [id]))]
     (concat molecules objects)))
 
@@ -174,20 +174,25 @@
         side (if (= :above role) above-side (- above-side))
         style (drawing/style document caption)
         box (caption-box style caption [0 0])
-        boxes (condition-obstacles document arrow-id moving-id)
+        boxes (condition-obstacles document (conj #{arrow-id} moving-id))
         offset (condition-offset frame side boxes box center (condition-gap style))]
     (assoc caption :pos (v/displacement (v/box-center box) (v/translate center offset)))))
+
+(defn- avoid-added-overlap [before after gap]
+  (let [offset (fn [{:keys [frame side obstacles box]} gap]
+                 (condition-offset frame side obstacles box (v/box-center box) gap))]
+    ;; Leave authored gaps and existing deliberate overlaps alone.
+    (when (> (v/len (offset after 0)) (+ 1e-8 (v/len (offset before 0))))
+      (offset after gap))))
 
 (defn refit-caption [document id caption {:keys [arrow frame]}]
   (let [style (drawing/style document caption)
         old (drawing/bounds document [] [id])
-        box (caption-box style caption (:pos caption))
-        side (:side (projected-box frame old))
-        boxes (condition-obstacles document arrow id)
-        clearance #(condition-offset frame side boxes % (v/box-center %) 0)]
-    ;; Preserve the anchor when the edit fits, including existing deliberate overlaps.
-    (if (> (v/len (clearance box)) (+ 1e-8 (v/len (clearance old))))
-      (update caption :pos v/translate (condition-offset frame side boxes box (v/box-center box) (condition-gap style)))
+        before {:frame frame :side (:side (projected-box frame old))
+                :obstacles (condition-obstacles document #{arrow id}) :box old}
+        after (assoc before :box (caption-box style caption (:pos caption)))]
+    (if-let [offset (avoid-added-overlap before after (condition-gap style))]
+      (update caption :pos v/translate offset)
       caption)))
 
 (defn- condition-steps [document]
@@ -367,6 +372,41 @@
               changed rows)
       changed)))
 
+(defn- follow-step-arrow [before document id updated rows]
+  (let [original (get-in before [:objects id])
+        rows (keep #(not-empty (into #{} (filter (partial get-in document)) %)) rows)
+        moved (if (= original updated) document (move-arrow before document id updated rows))
+        captions (set (for [row rows
+                            [kind caption :as item] row
+                            :when (and (= :objects kind) (= :text (get-in document (conj item :kind)))
+                                       (= #{item} (m/expand-selection before #{item})))]
+                        caption))
+        old-frame (when (seq captions) (arrow-frame before original))
+        frame (when old-frame (arrow-frame moved updated))]
+    (if frame
+      (let [excluded (conj captions id)
+            old-boxes (into {} (map (fn [caption] [caption (drawing/bounds before [] [caption])])) captions)
+            distance #(:outside (projected-box old-frame (old-boxes %)))]
+        ;; Work outwards so an inner caption can make room in the next row without swapping their order.
+        (:document
+         (reduce (fn [{:keys [document previous current]} caption]
+                   (let [item [:objects caption]
+                         box (drawing/bounds document [] [caption])
+                         old (old-boxes caption)
+                         layout (fn [frame box obstacles]
+                                  {:frame frame :box box :obstacles obstacles
+                                   :side (:side (projected-box frame box))})
+                         gap (condition-gap (drawing/style document (get-in document item)))
+                         offset (avoid-added-overlap (layout old-frame old previous) (layout frame box current) gap)
+                         document (cond-> document offset (update-in (conj item :pos) v/translate offset))]
+                     {:document document :previous (conj previous old)
+                      :current (conj current (if offset (drawing/bounds document [] [caption]) box))}))
+                 {:document moved
+                  :previous (vec (condition-obstacles before excluded))
+                  :current (vec (condition-obstacles moved excluded))}
+                 (sort-by (juxt distance identity) captions))))
+      moved)))
+
 (defn- lane-molecules [step]
   (mapv #(mapv set (% step)) m/reaction-molecule-roles))
 
@@ -473,8 +513,8 @@
           (not= next-ends (end-molecules boxes next-step (:arrow fitted)))
           (assoc result :error "Leave more space from the other molecules in the step")
           :else
-          (let [updated (move-arrow document (assoc-in document path next-step) id (:arrow fitted)
-                                    (condition-rows document #{id} #{}))
+          (let [updated (follow-step-arrow document (assoc-in document path next-step) id (:arrow fitted)
+                                           (condition-rows document #{id} #{}))
                 shifted (when (seq (:pluses step))
                           (follow-separators document {:document updated} step arrow boxes boxes replace #{}))]
             (if (:separator-blocked? shifted)
@@ -516,10 +556,10 @@
                       (let [[source product] (end-molecules @before-boxes step arrow)
                             offsets (mapv moved (set/union source product))
                             result (if (or (selected path) (not (and source product))) result
-                                     (if-let [updated (arrow-for-moved-participants document boxes arrow source product offsets)]
-                                       (if (= arrow updated) result
-                                         (assoc result :document (move-arrow before doc id updated (condition-rows before #{id} selected))))
-                                       (assoc result :blocked? true)))]
+                                     (let [updated (arrow-for-moved-participants document boxes arrow source product offsets)]
+                                       (cond-> (assoc result :document (follow-step-arrow before doc id (or updated arrow)
+                                                                                    (condition-rows before #{id} selected)))
+                                         (nil? updated) (assoc :blocked? true))))]
                         (if (seq (:pluses step))
                           (follow-separators before result step arrow @before-boxes @boxes identity selected)
                           result))
@@ -609,9 +649,9 @@
                                                 resized [:from :to]))]]
                     [id old arrow updated current])]
       (reduce (fn [{drawing :document :as result} [id step arrow updated current]]
-                (let [result (cond (nil? updated) (assoc result :blocked? true)
-                                   (= arrow updated) result
-                                   :else (assoc result :document (move-arrow before drawing id updated (condition-rows before #{id} #{}))))]
+                (let [result (cond-> (assoc result :document (follow-step-arrow before drawing id (or updated arrow)
+                                                                                (condition-rows before #{id} #{})))
+                               (nil? updated) (assoc :blocked? true))]
                   (if (seq (:pluses step))
                     (follow-separators before result step arrow @previous-boxes @boxes current #{})
                     result)))

@@ -170,6 +170,8 @@ native/long-reaction-condition.cdx is a ChemDraw 18 re-save of a two-step route 
 
 native/edited-reaction-condition.cdxml is ChemDraw 18’s re-save of a compact two-step route after an inline edit expanded its linked condition. The expected render covers the new caption and its clearance above both neighbouring rings. The browser checks the same artwork and assignment when reopening the file.
 
+native/grown-intermediate-condition.cdx is ChemDraw 18’s re-save of the standalone bond-growth walkthrough before caption link tags were added. It retains both captions and their positions but drops the distant caption’s link to the first step. The tagged browser export in transfer/grown-intermediate-condition.cdx provides the matching input for binary and XML omission controls, including native reassignment and moved-caption cases.
+
 ## Reviewing changes
 
 transfer/doublet-resources-input.cdxml records the corrected exporter output for the synthetic atom sheet. transfer/doublet-resources-native.cdxml is ChemDraw 18's saved result from an XML-equivalent control with its resource tables before the page. The doublet remains chemically identified, without an unspecified-node warning. Moving only the tables resolved the CDXML failure; FractionalWidths-only and InterpretChemically-only controls did not. These are interoperability evidence, not additional independent visual targets. The separate binary CDX doublet issue and native triplet normalization remain under investigation.

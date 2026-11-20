@@ -976,6 +976,39 @@
     (is (not (re-find #"/molsketch/reaction-separator/" (cdxml/write unlinked))))
     (is (= (:schemes copy) (:schemes reopened)))))
 
+(deftest restore-a-dropped-caption-when-the-saved-artwork-still-matches
+  (let [tree (cdx/read (fs/readFileSync "test/fixtures/transfer/grown-intermediate-condition.cdx"))
+        control (chemdraw/read (cdx/read (fs/readFileSync "test/fixtures/native/grown-intermediate-condition.cdx")))
+        original (chemdraw/read tree)
+        [first-step second-step] (native-steps tree)
+        [caption] (native-reactions/native-ids first-step :above)
+        [arrow] (native-reactions/native-ids first-step :arrows)
+        above (native-reactions/role-tags :above)
+        below (native-reactions/role-tags :below)
+        change (fn change [object target edit]
+                 (cond-> (update object :children #(mapv (fn [child] (change child target edit)) %))
+                   (= target (:id object)) edit))
+        missing (change tree (:id first-step) #(update % :properties dissoc above))
+        repaired (chemdraw/read (cdx/read (cdx/write missing)))
+        native-move (fn [target property point encode]
+                      (chemdraw/read (change missing target #(assoc-in % [:properties property] (encode point)))))
+        reassigned (chemdraw/read (change missing (:id second-step)
+                                          #(assoc-in % [:properties below] (cdx/bytes caption 4))))
+        xml (str/replace (cdxml/write original) (str "ReactionStepObjectsAboveArrow=\"" caption "\"") "")
+        repaired-xml (cdxml/read xml)
+        roles #(mapv (juxt :above :below) (reaction-smiles/steps %))
+        first-role #(get-in (roles %) [0 0])
+        restored #(->> (:warnings %) (filter (comp #{:restored-reaction-conditions} :kind)) first :items)]
+    (is (= [{:object caption}] (first-role original)))
+    (is (empty? (first-role control)))
+    (is (= (roles original) (roles repaired) (roles repaired-xml)))
+    (is (= #{[:objects caption]} (restored repaired) (restored repaired-xml)))
+    (is (= [caption] (native-reactions/native-ids (first (native-steps (chemdraw/write repaired))) :above)))
+    (is (empty? (first-role (native-move caption 0x200 [126 60] cdx/point))))
+    (is (empty? (first-role (native-move arrow 0x208 [111 100] chemdraw/point3))))
+    (is (empty? (first-role reassigned)))
+    (is (= [{:object caption}] (get-in (roles reassigned) [1 1])))))
+
 (deftest linked-reaction-round-trips-and-follows-the-artwork
   (async done
     (-> (fixtures/load-document (first (filter #(= "linked-reaction-scheme" (:id %)) (fixtures/cases))))
