@@ -164,13 +164,20 @@
        (= r-nickname-bytes (prop object 0x433))
        (not-any? #(prop object %) [0x403 0x404 0x432 0x434 0x435 0x436 0x438 0x43d 0x43e 0x441])))
 
+(defn- native-element-list [object]
+  (when (= 2 (number-prop object 0x400 0))
+    (when-let [{:keys [numbers exclude?]} (cdx/read-element-list (prop object 0x403))]
+      (atoms/element-list (map #(get elements %) numbers) exclude?))))
+
 (defn atom-chemistry [object]
-  (cond-> {:elem (get elements (number-prop object 0x402 6) :C)}
-    (native-r-group? object) (merge abbreviations/r-group)
-    (prop object 0x421) (assoc :charge (signed-prop object 0x421 0))
-    (prop object 0x420) (assoc :isotope (number-prop object 0x420 0))
-    (prop object 0x422) (assoc :radical (number-prop object 0x422 0))
-    (prop object 0x42b) (assoc :hydrogen-count (number-prop object 0x42b 0))))
+  (let [query (native-element-list object)]
+    (cond-> {:elem (get elements (number-prop object 0x402 6) :C)}
+      query (assoc :elem :* :element-list query)
+      (native-r-group? object) (merge abbreviations/r-group)
+      (prop object 0x421) (assoc :charge (signed-prop object 0x421 0))
+      (prop object 0x420) (assoc :isotope (number-prop object 0x420 0))
+      (prop object 0x422) (assoc :radical (number-prop object 0x422 0))
+      (prop object 0x42b) (assoc :hydrogen-count (number-prop object 0x42b 0)))))
 
 (def bond-orders {1 1 2 2 4 3 128 1.5 4096 1})
 
@@ -427,9 +434,12 @@
                (case (:tag object)
                  0x8004 (cond-> []
                           (and (not (#{0 1} (number-prop object 0x400 0))) (not (native-r-group? object))
+                               (not (native-element-list object))
                                (not (supported-atom-types (:id object))))
                           (conj [:atom-type "a query or unexpanded fragment node"])
-                          (some #(prop object %) [0x403 0x404 0x432]) (conj [:atom-query "an unsupported atom/query annotation"])
+                          (or (and (prop object 0x403) (not (native-element-list object)))
+                              (some #(prop object %) [0x404 0x432 0x441]))
+                          (conj [:atom-query "an unsupported atom/query annotation"])
                           (some #(prop object %) [0x42e 0x42f]) (conj [:implicit-stereo "implicit hydrogen stereochemistry"])
                           (and (< 1 (number-prop object 0x446 0)) (not (stereo-groups (:id object))))
                           (conj [:enhanced-stereo "enhanced stereochemistry without a supported tetrahedral bond configuration"]))
@@ -584,7 +594,7 @@
                                       (seq graphics) (assoc :aromatic-graphics graphics)
                                       (seq fill-graphics) (assoc :ring-fill-graphics fill-graphics)))))))
 
-(def label-keys [:elem :label :generic-nickname :label-runs :label-face :label-visibility :label-alignment :hide-hydrogens?
+(def label-keys [:elem :element-list :label :generic-nickname :label-runs :label-face :label-visibility :label-alignment :hide-hydrogens?
                  :style :charge :isotope :radical :hydrogen-count :attachment-point])
 (def caption-keys [:text :runs :style :text-anchor])
 
@@ -667,8 +677,13 @@
       (visit tree))))
 
 (defn node-properties [resources node]
-  (cond-> {0x200 (cdx/point (:pos node))
-                        0x402 (cdx/bytes (atoms/atomic-numbers (:elem node :C) 6) 2)}
+  (let [{:keys [elements exclude?]} (:element-list node)]
+    (cond-> {0x200 (cdx/point (:pos node))
+             0x402 (cdx/bytes (atoms/atomic-numbers (:elem node :C) 6) 2)}
+                 (seq elements) (-> (dissoc 0x402)
+                                    (assoc 0x400 (cdx/bytes 2 2)
+                                           0x403 (cdx/element-list {:numbers (mapv atoms/atomic-numbers elements)
+                                                                    :exclude? exclude?})))
                  (abbreviations/r-group? node) (-> (dissoc 0x402) (assoc 0x400 (cdx/bytes 7 2) 0x433 r-nickname-bytes))
                  (m/attachment-point? node) (-> (dissoc 0x402) (assoc 0x400 (cdx/bytes 12 2)))
                  (and (m/attachment-point? node) (pos? (:attachment-point node)))
@@ -679,7 +694,7 @@
                  (contains? node :hydrogen-count) (assoc 0x42b (cdx/bytes (:hydrogen-count node) 2))
                  (= :show (:label-visibility node)) (assoc 0x442 [] 0x443 [])
                  (:hide-hydrogens? node) (assoc 0x444 [])
-                 (get-in node [:style :color]) (assoc 0x301 (cdx/bytes (color-id resources (get-in node [:style :color])) 2))))
+                 (get-in node [:style :color]) (assoc 0x301 (cdx/bytes (color-id resources (get-in node [:style :color])) 2)))))
 
 (defn native-label-runs [document id]
   (let [node (get-in document [:nodes id])]
@@ -701,7 +716,7 @@
         (vec (concat (when isotope [isotope])
                      (when (seq formula)
                        [{:text (str (apply str (map :text formula)) (when (= 1 (abs charge)) sign))
-                         :face (bit-or 96 face)}])
+                         :face (if (:element-list node) face (bit-or 96 face))}])
                      (when (> (abs charge) 1)
                        [{:text (str (abs charge)) :face (bit-or 64 face)} {:text sign :face (bit-or 96 face)}])
                      (when radical [(assoc radical :face (bit-or 97 face))])))))))
@@ -1078,6 +1093,10 @@
         (pos? shapes) (conj "Ring fills are separate filled curves in ChemDraw. Verify their placement after opening.")
         (< shapes (count (:ring-fills document))) (conj "Ring fills with invalid geometry were omitted.")))))
 
+(defn mol-annotation-warnings [document]
+  (when (some #(= :unsupported-mol (:kind %)) (:warnings document))
+    ["Some MOL annotations cannot be transferred into ChemDraw. The original file or editable drawing retains them."]))
+
 (defn export-warnings [document]
   (let [tree (when (or (:cdx-source document) (seq (:cdx-imports document))
                       (seq (m/current-aromatic document)) (seq (m/stereo-group-keys document))
@@ -1086,7 +1105,8 @@
                (write-for-transfer document))]
     (cond-> (vec (concat (arrow-warnings document) (reaction-warnings document) (cdx-radical-warnings document)
                          (cdx-caption-warnings document) (bond-warnings document tree)
-                         (stereo-warnings tree) (bracket-warnings document tree) (ring-fill-warnings document)))
+                         (stereo-warnings tree) (bracket-warnings document tree) (ring-fill-warnings document)
+                         (mol-annotation-warnings document)))
       (some #(seq (get-in % [:cdx-source :tree :xml-losses]))
             (tree-seq #(seq (:cdx-imports %)) #(map :document (:cdx-imports %)) document))
       (conj "CDX conversion omits some CDXML-only properties or objects. Save CDXML or the drawing to retain them."))))
@@ -1126,13 +1146,16 @@
                                         (not= (v/displacement (:pos before) (:abbreviation-axis before))
                                               (v/displacement (:pos after) (:abbreviation-axis after))))))
         original (if (and (:replace-source-atom? after)
-                          (or (and (not (:abbreviation before)) (some #(prop original %) [0x403 0x404 0x432]))
+                          (or (and (not (:abbreviation before)) (some #(prop original %) [0x403 0x404 0x432 0x441]))
                               replace-fragment?
                               (and (nil? (:abbreviation after))
                                    (or (> (number-prop original 0x400 0) 1)
                                        (some #(= 0x8003 (:tag %)) (:children original))))))
                    (-> original
-                       (update :properties #(apply dissoc % [0x400 0x403 0x404 0x431 0x432 0x433 0x434 0x44b]))
+                       (update :properties #(apply dissoc % [0x400 0x403 0x404 0x431 0x432 0x433 0x434 0x441 0x44b]))
+                       (cond-> (get-in original [:xml :attrs "GenericList"]) (update-in [:xml :attrs] dissoc "GenericList")
+                         (and (get-in original [:xml :attrs "ElementList"]) (not (prop original 0x403)))
+                         (update-in [:xml :attrs] dissoc "ElementList"))
                        (update :children #(filterv (fn [child] (not= 0x8003 (:tag child))) %))) original)
         changed-label? (regenerate-label? before after)
         generated (if changed-label? (node-tree document resources id after) {:properties (node-properties resources after)})
@@ -1140,7 +1163,7 @@
     (cond-> (-> original
                 (update :properties merge (:properties generated))
                 (update :children #(mapv (fn [child] (source/translate-tree child delta)) %)))
-      (abbreviations/r-group? after) (update :properties dissoc 0x402)
+      (or (abbreviations/r-group? after) (:element-list after)) (update :properties dissoc 0x402)
       (m/attachment-point? after) (update :properties dissoc 0x402 0x433)
       (and (= 9 (number-prop original 0x400 0)) (nil? (prop original 0x402))) (update :properties dissoc 0x402)
       changed-label? (update :children

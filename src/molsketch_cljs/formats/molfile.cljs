@@ -1,5 +1,6 @@
 (ns molsketch-cljs.formats.molfile
   (:require [clojure.string :as str]
+            [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.formats.mol-sgroups :as sgroups]
             [molsketch-cljs.model :as m]))
 
@@ -27,11 +28,45 @@
       (fail "A bond refers to a missing atom" {:bond id})))
   document)
 
+(defn- query-warning [id]
+  (cond-> {:kind :unsupported-mol :feature :atom-query
+           :message "An atom list in the MOL file contains unsupported entries."}
+    id (assoc :items #{[:nodes id]})))
+
+(defn- read-v2000-lists [document atom-lines legacy-lines property-lines]
+  (let [legacy (map (fn [line]
+                     (let [[_ id flag size entries] (re-matches #"\s*(\d+)\s+([TF])\s+(\d)\s+([\d\s]+)" line)
+                           numbers (when entries (str/split (str/trim entries) #"\s+"))]
+                       [(some-> id number-field)
+                        (when (= (number-field size) (count numbers))
+                          (atoms/element-list (map #(get atoms/elements (number-field %)) numbers) (= flag "T")))]))
+                   legacy-lines)
+        properties (for [line property-lines :when (str/starts-with? line "M  ALS ")]
+                     (let [[_ id size flag entries] (re-matches #"M  ALS ([ \d]{3})([ \d]{3}) ([TF])\s+(.*)" line)
+                           symbols (when entries (str/split (str/trim entries) #"\s+"))]
+                       [(some-> id number-field)
+                        (when (= (number-field size) (count symbols))
+                          (atoms/element-list (map keyword symbols) (= flag "T")))]))
+        placeholders (into {} (for [[id node] (:nodes document) :when (= :L (:elem node))] [id nil]))]
+    ;; An M ALS property supersedes the obsolete atom-list block.
+    (reduce-kv (fn [doc id query]
+                 (if (contains? (:nodes doc) id)
+                   (if query
+                     (cond-> (update-in doc [:nodes id] assoc :elem :* :element-list query)
+                       (pos? (field (nth atom-lines (dec id)) 42 45))
+                       (update :warnings (fnil conj [])
+                               (assoc (query-warning id) :message "A MOL atom list has an unsupported hydrogen-count query.")))
+                     (-> doc (assoc-in [:nodes id :elem] :L)
+                         (update :warnings (fnil conj []) (query-warning id))))
+                   (update doc :warnings (fnil conj []) (query-warning nil))))
+               document (into (into placeholders legacy) properties))))
+
 (defn read-v2000 [lines]
   (let [counts (nth lines 3 "") na (field counts 0 3) nb (field counts 3 6)
         scale (scale-factor m/blank)
+        atom-lines (subvec lines 4 (+ 4 na))
         doc (assoc m/blank :name (first lines) :mol-chiral (field counts 12 15)
-                   :nodes (into {} (for [i (range na) :let [line (nth lines (+ 4 i) "")
+                   :nodes (into {} (for [i (range na) :let [line (nth atom-lines i)
                                                          element (str/trim (subs line (min 31 (count line)) (min 34 (count line))))]]
                                      [(inc i) (cond-> {:pos [(* scale (field line 0 10)) (* (- scale) (field line 10 20))]
                                                       :elem (keyword element)}
@@ -52,7 +87,10 @@
                        property (get {"CHG" :charge "ISO" :isotope "RAD" :radical} kind)]
                    (reduce (fn [doc [id value]] (assoc-in doc [:nodes id property] value)) doc
                            (partition 2 (rest values)))) doc))
-             (assoc doc :mol-sgroups (sgroups/read-v2000 tail na)) tail))))
+             (-> doc
+                 (assoc :mol-sgroups (sgroups/read-v2000 tail na))
+                 (read-v2000-lists atom-lines (take (field counts 6 9) tail) tail))
+             tail))))
 
 (defn v3000-lines [lines]
   (->> lines (filter #(str/starts-with? % "M  V30 "))
@@ -87,7 +125,15 @@
                               (when (not= previous stereo)
                                 (fail "An atom belongs to conflicting V3000 stereo collections" {:atom id})))
                             (assoc-in doc [:nodes id :stereo-group] stereo)) doc ids))
-                (assoc doc :warnings [warning]))) document lines)))
+                (update doc :warnings (fnil conj []) warning))) document lines)))
+
+(defn- v3000-query-atom [line]
+  ;; Both quoted and unquoted NOT lists occur in V3000 files.
+  (when-let [[_ id quoted unquoted fields]
+             (re-matches #"\s*(\d+)\s+(?:\"((?:NOT\s+)?\[[^\]]*\])\"|((?:NOT\s+)?\[[^\]]*\]))\s+(.*)" line)]
+    (let [type (or quoted unquoted)]
+      {:tokens (into [id type] (str/split fields #"\s+"))
+       :query (atoms/parse-element-list type)})))
 
 (defn read-v3000 [lines]
   (let [scale (scale-factor m/blank)
@@ -100,15 +146,22 @@
                     (= "END" (first tokens)) (recur (rest records) nil doc)
                     (= "COUNTS" (first tokens)) (recur (rest records) section (assoc doc :mol-chiral (number-field (nth tokens 5 "0"))))
                     (= section "ATOM")
-                    (let [[id element x y _ mapping & attributes] tokens
+                    (let [query-atom (v3000-query-atom line)
+                          [id element x y _ mapping & attributes] (or (:tokens query-atom) tokens)
+                          id (number-field id)
+                          query (:query query-atom)
                           attrs (v3000-attributes attributes)
                           attrs (cond (zero? (get attrs "VAL" -2)) (dissoc attrs "VAL")
                                       (= -1 (get attrs "VAL")) (assoc attrs "VAL" 0) :else attrs)
-                          node (merge {:elem (keyword element) :pos [(* scale (number-field x)) (* (- scale) (number-field y))]}
+                          node (merge {:elem (cond query :* query-atom :L :else (keyword element))
+                                       :pos [(* scale (number-field x)) (* (- scale) (number-field y))]}
                                       (into {} (for [[name key] {"CHG" :charge "MASS" :isotope "RAD" :radical "CFG" :mol-parity "VAL" :valence}
                                                      :when (contains? attrs name)] [key (get attrs name)]))
-                                      (when (pos? (number-field mapping)) {:atom-map (number-field mapping)}))]
-                      (recur (rest records) section (assoc-in doc [:nodes (number-field id)] node)))
+                                      (when (pos? (number-field mapping)) {:atom-map (number-field mapping)})
+                                      (when query {:element-list query}))]
+                      (recur (rest records) section
+                             (cond-> (assoc-in doc [:nodes id] node)
+                               (and query-atom (not query)) (update :warnings (fnil conj []) (query-warning id)))))
                     (= section "BOND")
                     (let [[id order a b & attributes] tokens
                           order (number-field order)
@@ -133,8 +186,8 @@
     (conj {:kind :unsupported-mol :message "Some MOL Sgroups could not be represented. Their annotations are retained in the original file."})
     (some (comp seq :vectors) groups)
     (conj {:kind :mol-sgroup-display :message "MOL abbreviation bond vectors are retained in the original file. The editor lays out the label using atom coordinates."})
-    (or (re-find #"(?m)^M  (?:ALS|RGP|LOG)\b" text)
-        (re-find #"\b(?:ENDPTS|ATTCHPT|RGROUPS|SUBST|UNSAT|RBCNT)=" text))
+    (or (re-find #"(?m)^M  (?:RGP|LOG|RBC|SUB|UNS|LIN)\b" text)
+        (re-find #"\b(?:ENDPTS|ATTCHPT|RGROUPS|SUBST|UNSAT|RBCNT|HCOUNT)=" text))
     (conj {:kind :unsupported-mol :message "Some query information is not yet represented in the editor."})
     (re-find #"(?m)^A\s+[0-9]+" text)
     (conj {:kind :unsupported-mol :message "MOL atom aliases are not yet editable; their original file data is retained."})))
@@ -175,6 +228,8 @@
 (defn write-v2000 [document]
   (validate document)
   (when (seq (m/stereo-groups document)) (fail "Use V3000 to retain enhanced stereo groups" {}))
+  (when (some #(> (count (get-in % [:element-list :elements])) 16) (vals (:nodes document)))
+    (fail "Use V3000 for atom lists with more than 16 elements" {}))
   (let [nodes (sort-by key (:nodes document)) bonds (sort-by key (:bonds document))
         mapping (into {} (map-indexed (fn [i [id _]] [id (inc i)]) nodes))
         bond-ids (into {} (map-indexed (fn [i [id _]] [id (inc i)]) bonds))
@@ -184,16 +239,19 @@
     (str/join "\n"
               (concat [(str/replace (:name document "molsketch") #"[\r\n]" " ") "  molsketch        2D" ""
                        (str (pad (count nodes) 3) (pad (count bonds) 3) "  0  0" (pad (:mol-chiral document 0) 3) "  0  0  0  0  0999 V2000")]
-                      (for [[id {:keys [pos elem mass-difference mol-parity atom-map]}] nodes
+                      (for [[id {:keys [pos elem mass-difference mol-parity atom-map element-list]}] nodes
                             :let [valence (export-valence document id)]]
                         (str (coordinate (first pos)) (coordinate (- (second pos))) (coordinate 0) " "
-                             (.padEnd (name (or elem :C)) 3 " ") (pad (or mass-difference 0) 2) "  0"
+                             (.padEnd (name (if element-list :L (or elem :C))) 3 " ") (pad (or mass-difference 0) 2) "  0"
                              (pad (or mol-parity 0) 3) "  0  0" (pad (if (= valence 0) 15 (or valence 0)) 3)
                              "  0  0  0" (pad (or atom-map 0) 3) "  0  0"))
                       (for [[_ b] bonds] (str (apply str (map #(pad % 3) (bond-fields mapping b))) "  0  0  0"))
                       (property-lines nodes mapping :charge "CHG")
                       (property-lines nodes mapping :isotope "ISO")
                       (property-lines nodes mapping :radical "RAD")
+                      (for [[id {{:keys [elements exclude?]} :element-list}] nodes :when (seq elements)]
+                        (str "M  ALS " (pad (mapping id) 3) (pad (count elements) 3) (if exclude? " T " " F ")
+                             (apply str (map #(.padEnd (name %) 4 " ") elements))))
                       (sgroups/v2000-lines (:mol-sgroups document) mapping bond-ids)
                       ["M  END" ""]))))
 
@@ -218,14 +276,20 @@
                        "M  V30 BEGIN CTAB" (str "M  V30 COUNTS " (count nodes) " " (count bonds) " "
                                               (count (:mol-sgroups document)) " 0 " (:mol-chiral document 0))
                        "M  V30 BEGIN ATOM"]
-                      (for [[id {:keys [pos elem atom-map] :as node}] nodes
-                            :let [node (cond-> node (some? (export-valence document id))
-                                                  (assoc :valence (export-valence document id)))]]
-                        (str "M  V30 " (mapping id) " " (name (or elem :C)) " " (/ (first pos) scale) " " (/ (- (second pos)) scale)
-                             " 0 " (or atom-map 0)
-                             (apply str (for [[key code] {:charge "CHG" :isotope "MASS" :radical "RAD" :valence "VAL" :mol-parity "CFG"}
-                                              :when (some? (get node key))]
-                                          (str " " code "=" (if (and (= key :valence) (zero? (get node key))) -1 (get node key)))))))
+                      (mapcat sgroups/continued-lines
+                              (for [[id {:keys [pos elem atom-map element-list] :as node}] nodes
+                                    :let [valence (export-valence document id)
+                                          props (assoc node :valence (if (= 0 valence) -1 valence))
+                                          atom-type (if element-list
+                                                      (let [label (atoms/element-list-text element-list)]
+                                                        (if (:exclude? element-list) (str "\"" label "\"") label))
+                                                      (name (or elem :C)))]]
+                                (str (mapping id) " " atom-type " " (/ (first pos) scale) " " (/ (- (second pos)) scale)
+                                     " 0 " (or atom-map 0)
+                                     (apply str (for [[key code] {:charge "CHG" :isotope "MASS" :radical "RAD"
+                                                                 :valence "VAL" :mol-parity "CFG"}
+                                                      :let [value (get props key)] :when (some? value)]
+                                                  (str " " code "=" value))))))
                       ["M  V30 END ATOM" "M  V30 BEGIN BOND"]
                       (map-indexed (fn [i [_ b]]
                                      (let [[a z order stereo] (bond-fields mapping b)]
@@ -244,7 +308,7 @@
        (= (set (keys (:bonds document))) (set (keys (:bonds baseline))))
        (every? (fn [[id node]]
                  (let [before (get-in baseline [:nodes id])
-                       properties [:elem :charge :isotope :radical :valence :hydrogen-count
+                       properties [:elem :element-list :charge :isotope :radical :valence :hydrogen-count
                                    :mol-parity :mass-difference :atom-map :stereo-group]]
                    (and (= (select-keys node properties) (select-keys before properties))
                         (every? #(< (abs %) 1e-10)
@@ -261,6 +325,7 @@
     ((if (or (seq (m/stereo-groups document)) (> (count (:nodes document)) 999) (> (count (:bonds document)) 999)
              (some m/dative-bond? (vals (:bonds document)))
              (some #(> (:atom-map % 0) 999) (vals (:nodes document)))
+             (some #(> (count (get-in % [:element-list :elements])) 16) (vals (:nodes document)))
              (some #(or (seq (:head-bonds %)) (seq (:bond-pairs %))) (:mol-sgroups document)))
        write-v3000 write-v2000) document)))
 

@@ -128,7 +128,8 @@
       edited)))
 
 (defn atom-properties [value]
-  (known-keys! value (concat atoms/chemical-keys [:label :style :label-face :label-visibility :label-alignment :hide-hydrogens?]))
+  (known-keys! value (concat (remove #{:element-list} atoms/chemical-keys)
+                            [:label :style :label-face :label-visibility :label-alignment :hide-hydrogens?]))
   (when (contains? value :label) (require! (or (nil? (:label value)) (string? (:label value))) "Label must be text or null"))
   (when (contains? value :label-face)
     (require! (#{0 1 2 3} (:label-face value)) "Label face must be 0 (regular), 1 (bold), 2 (italic), or 3 (bold italic)"))
@@ -139,7 +140,10 @@
                 (:label-visibility value) (update :label-visibility #(choice % #{:auto :show} "carbon visibility"))
                 (:label-alignment value) (update :label-alignment #(choice % #{:left :right :above :below} "label alignment"))
                 (:style value) (update :style style))]
-    (when (:elem props) (require! (atoms/element-set (:elem props)) "Unknown element"))
+    (when-let [element (:elem props)]
+      (if (:element-list props)
+        (require! (= :* element) "An atom list replaces the element")
+        (require! (atoms/element-set element) "Unknown element")))
     (doseq [[key low high] [[:charge -128 127] [:isotope 1 65535] [:radical 0 3] [:hydrogen-count 0 14]]
             :let [value (get props key)] :when (some? value)]
       (require! (and (js/Number.isInteger value) (<= low value high)) (str (name key) " is out of range")))

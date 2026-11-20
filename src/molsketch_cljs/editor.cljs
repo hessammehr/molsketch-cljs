@@ -2292,7 +2292,7 @@
       :else armed)))
 
 (def atom-field-properties
-  {:label [:elem :label :charge :isotope :hydrogen-count :radical :generic-nickname]
+  {:label (into atoms/chemical-keys [:label :generic-nickname])
    :charge [:charge] :isotope [:isotope] :radical [:radical] :hydrogens [:hydrogen-count]
    :visibility [:label-visibility] :alignment [:label-alignment] :show-hydrogens [:hide-hydrogens?]})
 

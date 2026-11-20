@@ -1,0 +1,109 @@
+(ns molsketch-cljs.element-lists-test
+  (:require [cljs.test :refer-macros [async deftest is]]
+            [clojure.string :as str]
+            [molsketch-cljs.atoms :as atoms]
+            [molsketch-cljs.chemistry :as chemistry]
+            [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.cdxml :as cdxml]
+            [molsketch-cljs.formats.chemdraw :as chemdraw]
+            [molsketch-cljs.formats.molfile :as molfile]
+            [molsketch-cljs.formats.svg :as svg]
+            [molsketch-cljs.model :as m]
+            ["fs" :as fs]))
+
+(defn fixture []
+  (fs/readFileSync "test/fixtures/transfer/atom-lists.mol" "utf8"))
+
+(defn lists [document]
+  (into #{} (keep :element-list) (vals (:nodes document))))
+
+(deftest ctfile-element-lists-have-query-semantics
+  (async done
+    (let [source (fixture)
+          document (chemistry/read-mol source)
+          expected #{{:elements [:F :Cl :Br] :exclude? false} {:elements [:N :O] :exclude? true}}
+          v3000 (molfile/write-v3000 (chemistry/mol-graph document))
+          moved (m/transform-selection document #{} #(mapv + % [10 20]))
+          v2000 (chemistry/write-mol moved)
+          sdf (chemistry/write-sdf (assoc moved :properties {"Purpose" "Aromatic query"}))]
+      (is (empty? (:warnings document)))
+      (is (= source (chemistry/write-mol document)))
+      (is (str/includes? v3000 "\"NOT [N,O]\""))
+      (is (str/includes? v2000 "M  ALS   8  2 T N   O"))
+      (is (every? #(= expected (lists (chemistry/read-mol %))) [source v2000 v3000]))
+      (let [[row] (molfile/sdf-records sdf)]
+        (is (= "Aromatic query" (get-in row [:properties "Purpose"])))
+        (is (= expected (lists row))))
+      (is (thrown-with-msg? js/Error #"export query atom lists" (chemistry/write-smiles document)))
+      (is (thrown-with-msg? js/Error #"Resolve the atom lists" (chemistry/checked-graph document :geometry)))
+      (-> (js/Promise.all (into-array (map #(chemistry/with-molecule % (fn [^js molecule] (.get_smarts molecule)))
+                                          [source v2000 v3000])))
+          (.then (fn [output]
+                   (is (apply = (array-seq output)))
+                   (is (str/includes? (aget output 0) "[#9,#17,#35]"))
+                   (is (str/includes? (aget output 0) "[!#7&!#8]"))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest older-atom-list-blocks-and-unsupported-constraints
+  (let [source (fixture)
+        legacy (-> source
+                   (str/replace "  8  8  0" "  8  8  2")
+                   (str/replace #"(?m)^M  ALS.*\n" "")
+                   (str/replace "M  END" "  7 F    3   9  17  35\n  8 T    2   7   8\nM  END"))
+        unsupported (chemistry/read-mol (str/replace source "Cl  Br" "Cl  Q"))
+        other-query (chemistry/read-mol (str/replace source "M  END" "M  RBC  1   7   2\nM  END"))
+        auto-v3000 (molfile/write
+                    (assoc-in (chemistry/read-mol source) [:nodes 7 :element-list :elements]
+                              (subvec atoms/elements 1 31)))]
+    (is (= (lists (chemistry/read-mol source)) (lists (chemistry/read-mol legacy))))
+    (is (= 30 (count (get-in (molfile/read auto-v3000) [:nodes 7 :element-list :elements]))))
+    (is (every? #(<= (count %) 80) (rest (str/split-lines auto-v3000))))
+    (is (= :v3000 (:mol-version (molfile/read auto-v3000))))
+    (is (= #{[:nodes 7]} (:items (first (:warnings unsupported)))))
+    (is (thrown-with-msg? js/Error #"unsupported MOL" (chemistry/write-mol unsupported)))
+    (is (thrown-with-msg? js/Error #"unsupported MOL" (chemistry/write-mol other-query)))))
+
+(deftest native-atom-list-properties-are-editable
+  (let [source (str "<CDXML><page id=\"1\"><fragment id=\"2\"><n id=\"3\" p=\"40 40\"/>"
+                    "<n id=\"4\" p=\"54.4 40\" NodeType=\"ElementList\" ElementList=\"NOT 9 17 35\"/>"
+                    "<b id=\"5\" B=\"3\" E=\"4\"/></fragment></page></CDXML>")
+        document (cdxml/read source)
+        original (get-in document [:nodes 4])
+        edited (m/edit-atom document 4 (atoms/update-node original (atoms/parse-label "[N,O,S]")))
+        resolved (m/edit-atom edited 4 (atoms/choose-element (get-in edited [:nodes 4]) :F))
+        tree (chemdraw/write edited)
+        bytes (:properties (first (filter #(= 4 (:id %)) (tree-seq :children :children tree))))
+        binary (-> tree cdx/write cdx/read chemdraw/read)
+        mixed-query (cdxml/read (str/replace source "NOT 9 17 35\"" "NOT 9 17 35\" GenericList=\"A\""))
+        malformed-source (str/replace source "NOT 9 17 35" "NOT ???")
+        malformed (cdxml/read malformed-source)
+        corrected (m/edit-atom malformed 4 (atoms/choose-element (get-in malformed [:nodes 4]) :O))]
+    (is (empty? (:warnings document)))
+    (is (= "NOT [F,Cl,Br]" (:label (atoms/fields original)) (:text (first (drawing/atom-runs document 4)))))
+    (is (= [3 0 7 0 8 0 16 0] (bytes 0x403)))
+    (is (= #{(atoms/element-list [:N :O :S] false)}
+           (lists binary) (lists (cdxml/read (cdxml/write edited))) (lists (svg/read (svg/write edited)))))
+    (is (= [253 255 9 0 17 0 35 0] (cdx/element-list {:numbers [9 17 35] :exclude? true})))
+    (is (not (str/includes? (cdxml/write resolved) "ElementList")))
+    (is (= :F (get-in (cdxml/read (cdxml/write resolved)) [:nodes 4 :elem])))
+    (is (some :chemical? (:warnings mixed-query)))
+    (is (thrown-with-msg? js/Error #"discard unsupported source chemistry" (chemistry/write-mol mixed-query)))
+    (is (= malformed-source (cdxml/write malformed)))
+    (is (some :chemical? (:warnings malformed)))
+    (is (not (str/includes? (cdxml/write corrected) "ElementList")))))
+
+(deftest browser-query-survives-both-chemdraw-resaves
+  (let [source (cdxml/read (fs/readFileSync "test/fixtures/transfer/atom-lists-edited.cdxml" "utf8"))
+        xml (cdxml/read (fs/readFileSync "test/fixtures/native/atom-lists-resaved.cdxml" "utf8"))
+        binary (-> (fs/readFileSync "test/fixtures/native/atom-lists-resaved.cdx") cdx/read chemdraw/read)
+        coords #(map :pos (vals (into (sorted-map) (:nodes %))))]
+    (is (= #{{:elements [:F :Cl :Br] :exclude? true} {:elements [:N :O :S] :exclude? false}}
+           (lists source) (lists xml) (lists binary)))
+    (is (= (coords source) (coords binary)))
+    (doseq [reopened [xml binary]]
+      (is (= 8 (count (:nodes reopened)) (count (:bonds reopened))))
+      (is (not-any? :chemical? (:warnings reopened)))
+      (is (every? #(< (abs %) 0.005) (map - (mapcat identity (coords source)) (mapcat identity (coords reopened)))))
+      (is (= (lists reopened) (lists (chemistry/read-mol (chemistry/write-mol reopened))))))))

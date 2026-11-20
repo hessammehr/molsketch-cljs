@@ -1018,7 +1018,12 @@
                                           (when (= "Escape" (.-key %)) (.preventDefault %) (finish-atom-edit! session false)))}
      [:input.inline-entry {:type "text" :aria-label (cond replacement? "New group" abbreviation? "Abbreviation name" :else "Atom or label") :style entry
                            :value (:label fields) :auto-focus true :on-focus #(.select (.-target %))
+                           :title (when-not (or abbreviation? replacement?) "Element, formula, or atom list such as [F,Cl] or NOT [F,Cl]")
                            :placeholder (if abbreviation? "Abbreviation" "Atom label")
+                           :on-key-down (fn [^js event]
+                                          (when (and (= "Enter" (.-key event)) (not (.. event -nativeEvent -isComposing)))
+                                            (.preventDefault event)
+                                            (finish-atom-edit! session true)))
                            :on-change #(swap! app-state editor/change-atom-field :label (.-value (.-target %)))}]
      [:div.atom-editor.inline-controls {:style controls}
       (when-not (or abbreviation? replacement?)
@@ -1739,6 +1744,7 @@
      ["Insert SMILES or MOL" "⌘/Ctrl + K"]]]
    ["Edit and navigate"
     [["Select / lasso" "V / U"] ["Select molecule" "Double-click / Space"] ["Edit item under pointer" "Enter"]
+     ["Edit atom or type an atom list, e.g. [F,Cl]" "T"]
      ["Select step / route over an arrow" "Space / Shift + Space"]
      ["Delete selected or pointed item / eraser" "Delete / Shift + Delete"]
      ["Carbon, nitrogen, oxygen, phosphorus, sulfur" "C N O P S"]

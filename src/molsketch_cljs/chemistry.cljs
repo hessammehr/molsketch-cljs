@@ -156,11 +156,20 @@
                     {:kind :named-r-group})))
   (let [symbols (when (= mode :geometry)
                   (into #{} (keep (fn [[id node]] (when (geometry-r-group? document id node) id))) (:nodes document)))
+        queries (filter (comp :element-list val) (:nodes document))
         unexpanded (keep (fn [[id node]]
-                           (when-not (or (contains? symbols id) (atoms/simple-label? node))
+                           (when-not (or (contains? symbols id) (:element-list node) (atoms/simple-label? node))
                              [id (or (:label node) (:generic-nickname node))])) (:nodes document))]
     (when (some #(= :unsupported-mol (:kind %)) (:warnings document))
       (throw (ex-info "Resolve the unsupported MOL annotations before chemical conversion" {:warnings (:warnings document)})))
+    (when (and (seq queries) (not= :ctfile mode))
+      (throw (ex-info (if (= :geometry mode)
+                       "Resolve the atom lists before geometry cleanup"
+                       "Use MOL, SDF, CDX or CDXML to export query atom lists")
+                      {:kind :element-list :atoms (mapv key queries)})))
+    (when (some (comp :hydrogen-count val) queries)
+      (throw (ex-info "Use CDX or CDXML to retain explicit hydrogen counts on query atoms"
+                      {:kind :element-list})))
     (when (seq unexpanded)
       (throw (ex-info (str (cond
                              (= mode :geometry) "Resolve these labels before geometry cleanup: "
@@ -599,7 +608,7 @@
         _ (when-not (mol-repeats/represented? expanded repeats)
             (throw (ex-info "MOL/SDF cannot retain this bracketed chemistry. Check the repeat's brackets and crossing bonds, or use the drawing format." {})))
         expanded (update expanded :warnings #(filterv (fn [warning] (not= :bracketed-group (:feature warning))) %))
-        graph (check-expanded-graph expanded :chemical)
+        graph (check-expanded-graph expanded :ctfile)
         groups (into (mapv #(assoc % :bonds (sgroups/crossing-bonds graph (:atoms %))) groups) repeats)]
     (cond-> graph
       (seq groups) (assoc :mol-sgroups groups))))

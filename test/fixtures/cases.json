@@ -1,4 +1,5 @@
 [
+  {"id":"edited-atom-lists","cdxml":"transfer/atom-lists-edited.cdxml","covers":["included and excluded elemental query lists","opposite terminal alignments and clear bond ends","editable labels from the standalone CDXML download"]},
   {"id":"linked-smiles-route","cdxml":"transfer/linked-smiles-route.cdxml","covers":["two mapped records linked through one ethanol","spaced separator on the co-reactant lane","water and sulphuric acid above their respective shafts"]},
   {"id":"terminal-functional-groups","cdxml":"transfer/terminal-functional-groups.cdxml","identity":"CS(C)(=O)=O.[N-]=[N+]=Nc1ccc([N+](=O)[O-])cc1","covers":["left-facing nitro label with attached nitrogen","typed azido and methylsulfonyl labels","retained chemistry after in-place group replacement"]},
   {"id":"terminal-functional-groups-expanded","cdxml":"transfer/terminal-functional-groups-expanded.cdxml","identity":"CS(C)(=O)=O.[N-]=[N+]=Nc1ccc([N+](=O)[O-])cc1","covers":["expanded positions through CDXML","azide double strokes between charged nitrogens","separate nitro and sulfone oxygen labels"]},

@@ -15,7 +15,18 @@
 (def element-set (set (rest elements)))
 (def atomic-numbers (into {} (keep-indexed #(when %2 [%2 %1]) elements)))
 
-(def chemical-keys [:elem :charge :isotope :radical :hydrogen-count])
+(defn element-list [elements exclude?]
+  (when (and (seq elements) (every? element-set elements))
+    {:elements (vec (distinct elements)) :exclude? (boolean exclude?)}))
+
+(defn element-list-text [{:keys [elements exclude?]}]
+  (str (when exclude? "NOT ") "[" (str/join "," (map name elements)) "]"))
+
+(defn parse-element-list [text]
+  (when-let [[_ negated symbols] (re-matches #"(?i)(NOT\s+)?\[([^\[\]]*)\]" (str/trim text))]
+    (element-list (map (comp keyword str/trim) (str/split symbols #"," -1)) negated)))
+
+(def chemical-keys [:elem :charge :isotope :radical :hydrogen-count :element-list])
 (def label-cache [:label-runs :label-pos :label-box :label-anchor :label-reverse?])
 
 (def ^:private subscript-digits "₀₁₂₃₄₅₆₇₈₉")
@@ -84,7 +95,13 @@
     (cond-> (parse-body body formula-parts) radical (assoc :radical radical))))
 
 (defn parse-label [text]
-  (parse-text-label text atom-formula-parts))
+  (let [text (str/trim text)]
+    (if-let [query (parse-element-list text)]
+      {:elem :* :element-list query}
+      (if (or (re-find #"(?i)^NOT\s+\[" text)
+              (and (str/starts-with? text "[") (str/includes? text ",")))
+        (throw (ex-info "Enter elements as [F,Cl,Br] or NOT [F,Cl,Br]" {}))
+        (parse-text-label text atom-formula-parts)))))
 
 (defn- hydrogen-first-formula? [{:keys [label elem hydrogen-count label-runs] :or {elem :C}}]
   ;; A native label stored in reading order must agree with the atom's own hydrogen count.
@@ -95,6 +112,7 @@
 
 (defn simple-label? [{:keys [label elem] :or {elem :C} :as node}]
   (and (not (:generic-nickname node))
+       (not (:element-list node))
        (or (str/blank? label)
            (hydrogen-first-formula? node)
            (try (let [parsed (parse-text-label label (partial re-matches atom-formula))]
@@ -102,7 +120,9 @@
                 (catch :default _ false)))))
 
 (defn fields [node]
-  {:label (if (simple-label? node) (name (:elem node :C)) (:label node))
+  {:label (if-let [query (:element-list node)]
+            (element-list-text query)
+            (if (simple-label? node) (name (:elem node :C)) (:label node)))
    :charge (str (:charge node 0)) :isotope (str (:isotope node ""))
    :radical (str (:radical node 0)) :hydrogens (str (:hydrogen-count node ""))
    :visibility (name (or (:label-visibility node) :auto))
@@ -154,7 +174,7 @@
   (if (and (contains? properties :elem)
            (or (not= (:elem node :C) (:elem properties))
                (and (contains? properties :label) (nil? (:label properties)) (not (simple-label? node)))))
-    (merge {:label nil :charge nil :isotope nil :radical nil :hydrogen-count nil} properties)
+    (merge {:label nil :charge nil :isotope nil :radical nil :hydrogen-count nil :element-list nil} properties)
     properties))
 
 (defn update-node
@@ -178,9 +198,9 @@
                             (assoc :label-face (bit-and 31 (:face run (:label-face node 0))))
                             (update :style merge run-style))
                  (and label? (simple-label? node)) (dissoc :label)
-                 (or (changed :elem) (changed :generic-nickname)
+                 (or (changed :elem) (changed :generic-nickname) (changed :element-list)
                      (and (changed :label) (not (simple-label? node)))) (assoc :replace-source-atom? true)
-                 (or (changed :elem) (changed :label)) (dissoc :abbreviation :abbreviation-axis :generic-nickname)
+                 (or (changed :elem) (changed :label) (changed :element-list)) (dissoc :abbreviation :abbreviation-axis :generic-nickname)
                  abbreviation (assoc :abbreviation abbreviation :replace-source-atom? true)
                  placement? (dissoc :label-pos :label-box :label-anchor :label-reverse?)
                  chemical? (dissoc :valence :mass-difference))

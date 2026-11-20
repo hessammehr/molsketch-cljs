@@ -59,7 +59,7 @@
   {"s" #{"font" "face" "size" "color"} "fonttable" #{} "font" #{"id" "name" "charset"}
    "colortable" #{} "color" #{"r" "g" "b"}})
 
-(def chemical-properties #{"NodeType" "Element" "Charge" "Isotope" "Radical" "NumHydrogens" "Order" "B" "E" "AS" "BS"
+(def chemical-properties #{"NodeType" "Element" "ElementList" "GenericList" "Charge" "Isotope" "Radical" "NumHydrogens" "Order" "B" "E" "AS" "BS"
                            "EnhancedStereoType" "EnhancedStereoGroupNum" "Geometry" "BondOrdering" "Attachments"})
 
 (defn special-losses [root]
@@ -100,6 +100,7 @@
                                              (do (swap! warnings conj (merge (ex-data error)
                                                                             {:kind :unsupported-cdxml :element (:name node)
                                                                              :chemical? (contains? chemical-properties name)
+                                                                             :feature (when (= name "ElementList") :atom-query)
                                                                              :items (case (:name node) "n" #{[:nodes id]} "b" #{[:bonds id]} nil)
                                                                              :message "An unsupported CDXML property value is retained in the source."})) props)
                                              (throw error)))) props)) {} attrs)
@@ -117,8 +118,10 @@
                   (swap! warnings conj {:kind :unsupported-cdxml :element (:name child)
                                         :message "An unsupported CDXML object is retained in the source but is not yet editable."}))
                 (when (seq unknown)
-                  (swap! warnings conj {:kind :unsupported-cdxml :element (:name node) :attributes (vec unknown)
-                                        :message "Some CDXML properties are retained in the source but are not yet editable."}))
+                  (swap! warnings conj (cond-> {:kind :unsupported-cdxml :element (:name node) :attributes (vec unknown)
+                                                :message "Some CDXML properties are retained in the source but are not yet editable."}
+                                         (and (= "n" (:name node)) (some #{"GenericList"} unknown))
+                                         (assoc :chemical? true :feature :atom-query :items #{[:nodes id]}))))
                 {:tag (if (= "arrow" (:name node)) 0x8021 (get schema/object-tags (:name node)))
                  :id id :properties properties
                  :children (mapv (fn [[i child]] (visit child i (:name node))) known)
@@ -260,7 +263,8 @@
                       :when (and (nil? (:xml object)) (not (get schema/by-tag tag)) (not (special-properties tag)))] tag)]
     (cond-> (vec (concat (chemdraw/arrow-warnings document) (chemdraw/reaction-warnings document) (chemdraw/radical-warnings document)
                          (chemdraw/bond-warnings document tree) (chemdraw/stereo-warnings tree)
-                         (chemdraw/bracket-warnings document tree) (chemdraw/ring-fill-warnings document)))
+                         (chemdraw/bracket-warnings document tree) (chemdraw/ring-fill-warnings document)
+                         (chemdraw/mol-annotation-warnings document)))
       (some changed-run-metadata? objects)
       (conj "Reformatting this text omits unsupported inline CDXML metadata. The original remains in the saved drawing.")
       (or (seq unknown) (seq unknown-objects))

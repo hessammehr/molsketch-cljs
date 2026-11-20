@@ -1464,7 +1464,9 @@ test("charge a typed OH label and reopen the editable benzoate", async t => {
   await acid.waitFor();
   assert.equal(await hydrogens.inputValue(), "1");
   await hydrogens.fill("2");
+  await canvas.locator("text").filter({ hasText: /^OH2$/ }).waitFor();
   await hydrogens.fill("1");
+  await acid.waitFor();
   await charge.fill("-1");
   await canvas.locator("text").filter({ hasText: /^OH-$/ }).waitFor();
   await charge.press("Escape");
@@ -9814,4 +9816,80 @@ test("edit restored plus-sign roles after ChemDraw re-saves either format", asyn
     await role.waitFor();
     await scheme.getByRole("button", { name: "Cancel", exact: true }).click();
   }
+});
+
+test("edit atom lists from their visible labels and reopen the query exports", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  const source = await readFile(new URL("../fixtures/transfer/atom-lists.mol", import.meta.url));
+  const label = text => canvas.getByText(text, { exact: true });
+  const formula = page.getByRole("textbox", { name: "Atom or label", exact: true });
+  async function open(drawingFile) {
+    await file.click();
+    await tools.locator('input[type="file"]').setInputFiles(drawingFile);
+    await countBonds(8);
+  }
+
+  await open({ name: "atom-lists.mol", mimeType: "chemical/x-mdl-molfile", buffer: source });
+  await label("NOT [N,O]").waitFor();
+  await label("[F,Cl,Br]").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Edit atom list…", exact: true }).click();
+  assert.equal(await formula.inputValue(), "[F,Cl,Br]");
+  await formula.fill("NOT [F,Cl,Br]");
+  await label("NOT [F,Cl,Br]").waitFor();
+  await formula.press("Escape");
+  await label("[F,Cl,Br]").waitFor();
+  await label("[F,Cl,Br]").hover();
+  await canvas.press("t");
+  await formula.fill("[F,Cl,Q]");
+  await page.getByRole("alert").getByText("Enter elements as", { exact: false }).waitFor();
+  await formula.fill("NOT [F,Cl,Br]");
+  await formula.press("Enter");
+  await formula.waitFor({ state: "detached" });
+  await label("NOT [F,Cl,Br]").waitFor();
+  await canvas.press("Control+z");
+  await label("[F,Cl,Br]").waitFor();
+  await canvas.press("Control+Shift+z");
+  await label("NOT [F,Cl,Br]").waitFor();
+
+  await tool("Text");
+  await label("NOT [N,O]").click();
+  assert.equal(await formula.inputValue(), "NOT [N,O]");
+  await formula.fill("[N,O,S]");
+  await formula.press("Enter");
+  await formula.waitFor({ state: "detached" });
+  await label("[N,O,S]").waitFor();
+  await tool("Select");
+  await canvas.press("Control+Shift+c");
+  await page.getByText("Use MOL, SDF, CDX or CDXML to export query atom lists", { exact: false }).waitFor();
+  await screenshot(page, "atom-lists-browser.png");
+
+  const files = [];
+  for (const format of ["mol", "sdf", "cdx", "cdxml", "svg"]) {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
+    const name = `atom-lists-edited.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    files.push({ name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) });
+  }
+  assert.match(files[0].buffer.toString("utf8"), /M  ALS\s+7\s+3 T F\s+Cl\s+Br/);
+  assert.match(files[3].buffer.toString("utf8"), /ElementList="NOT 9 17 35"/);
+  for (const drawingFile of files) {
+    await file.click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await open(drawingFile);
+    await label("[N,O,S]").waitFor();
+    await label("NOT [F,Cl,Br]").waitFor();
+  }
+
+  await label("NOT [F,Cl,Br]").hover();
+  await canvas.press("t");
+  await formula.fill("I");
+  await formula.press("Enter");
+  await label("I").waitFor();
+  await label("NOT [F,Cl,Br]").waitFor({ state: "detached" });
 });

@@ -2,6 +2,7 @@
   (:require [clojure.string :as str]
             [molsketch-cljs.aromatic :as aromatic]
             [molsketch-cljs.arrows :as arrows]
+            [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.brackets :as brackets]
             [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.curves :as curves]
@@ -21,7 +22,7 @@
         (re-seq #"[0-9]+|[^0-9]+" text)))
 
 (defn atom-runs [document id]
-  (let [{:keys [elem label label-runs label-face label-visibility hide-hydrogens? charge isotope radical]
+  (let [{:keys [elem label label-runs label-face label-visibility hide-hydrogens? charge isotope radical element-list]
          :or {elem :C charge 0 label-face 0} :as node} (get-in document [:nodes id])
         hydrogen-isotope (when (= elem :H) (get {2 "D" 3 "T"} isotope))]
     (cond
@@ -32,8 +33,10 @@
       :else (let [h (m/hydrogens document id)]
               (mapv #(update % :face (fn [face] (bit-or label-face (or face 0))))
                     (concat (when (and isotope (not hydrogen-isotope)) [{:text (str isotope) :face 64}])
-                            (if label (formula-runs label) [{:text (or hydrogen-isotope (name elem))}])
-                            (when (and (not label) (not hide-hydrogens?) (pos? h))
+                            (cond element-list [{:text (atoms/element-list-text element-list)}]
+                                  label (formula-runs label)
+                                  :else [{:text (or hydrogen-isotope (name elem))}])
+                            (when (and (not label) (not element-list) (not hide-hydrogens?) (pos? h))
                               (cond-> [{:text "H"}] (> h 1) (conj {:text (str h) :face 32})))
                             (when-not (zero? charge)
                               [{:text (str (when (> (abs charge) 1) (abs charge)) (if (pos? charge) "+" "-")) :face 64}])
@@ -92,7 +95,10 @@
 
 (defn- layout-label [document id canonical-runs]
   (let [node (get-in document [:nodes id])
-        centered? (and (seq (get-in node [:abbreviation :ports])) (nil? (:label-pos node)))
+        centered? (and (nil? (:label-pos node))
+                       (or (seq (get-in node [:abbreviation :ports]))
+                           (and (:element-list node) (not (:label-alignment node))
+                                (not= 1 (count (m/neighbours document id))))))
         alignment (or (:label-alignment node)
                       (when centered? :center)
                       (when (:label-reverse? node) :right)
@@ -111,9 +117,10 @@
         width (:width layout)
         ;; The condensed label is connected at its facing letter. Its hidden
         ;; attachment element need not occur anywhere in the printed name.
-        edge (when (:abbreviation node)
-               (let [letters (filter #(re-matches #"[A-Za-z]" %) (mapcat :text runs))]
-                 ((if right? last first) letters)))
+        edge (cond
+               (:element-list node) (if right? "]" (if (get-in node [:element-list :exclude?]) "N" "["))
+               (:abbreviation node) (let [letters (filter #(re-matches #"[A-Za-z]" %) (mapcat :text runs))]
+                                      ((if right? last first) letters)))
         attachment (typography/attachment s layout (or edge (name (:elem node :C))) right?)
         [x y] (:pos node)
         center-offset (when centered?

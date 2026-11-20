@@ -14,6 +14,17 @@
   (let [value (mod (js/Math.round value) (js/Math.pow 256 size))]
     (mapv #(bit-and 255 (js/Math.floor (/ value (js/Math.pow 256 %)))) (range size))))
 
+(defn element-list [{:keys [numbers exclude?]}]
+  (into (bytes (* (if exclude? -1 1) (count numbers)) 2)
+        (mapcat #(bytes % 2)) numbers))
+
+(defn read-element-list [data]
+  (when (>= (count data) 2)
+    (let [n (integer (subvec data 0 2) true)]
+      (when (and (not (zero? n)) (= (count data) (* 2 (inc (abs n)))))
+        {:numbers (mapv #(integer % false) (partition 2 (subvec data 2)))
+         :exclude? (neg? n)}))))
+
 (defn coordinate [value] (bytes (* value 65536) 4))
 (defn read-coordinate [data] (/ (integer data true) 65536))
 (defn point [[x y]] (into (coordinate y) (coordinate x)))

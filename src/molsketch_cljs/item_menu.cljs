@@ -189,7 +189,7 @@
      (when-not abbreviation
        [:button {:type "button" :role "menuitem"
                  :on-click #(choose edit! true)}
-        (if atom? "Edit atom…" "Edit bond…")])]))
+        (cond (:element-list entity) "Edit atom list…" atom? "Edit atom…" :else "Edit bond…")])]))
 
 (defn panel [session menu options previews edit! clean! flip! stereo!]
   (if (= :objects (first (:target menu)))

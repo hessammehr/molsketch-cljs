@@ -38,7 +38,8 @@
                                 5 "Fragment" 6 "Formula" 7 "GenericNickname" 8 "AnonymousAlternativeGroup"
                                 9 "NamedAlternativeGroup" 10 "MultiAttachment" 11 "VariableAttachment"
                                 12 "ExternalConnectionPoint" 13 "LinkNode"}]
-   [0x401 "LabelDisplay" :enum8 alignment] [0x402 "Element" :u16] [0x420 "Isotope" :u16]
+   [0x401 "LabelDisplay" :enum8 alignment] [0x402 "Element" :u16] [0x403 "ElementList" :element-list]
+   [0x420 "Isotope" :u16]
    [0x421 "Charge" :i8] [0x422 "Radical" :enum8 {0 "None" 1 "Singlet" 2 "Doublet" 3 "Triplet"}]
    [0x429 "AbnormalValence" :implied] [0x42b "NumHydrogens" :u16] [0x42e "HDot" :implied] [0x42f "HDash" :implied]
    [0x430 "Geometry" :enum8 {0 "Unknown" 1 "1Ligand" 2 "Linear" 3 "Bent" 4 "TrigonalPlanar" 5 "TrigonalPyramidal"
@@ -166,6 +167,14 @@
                                                         (mapcat #(cdx/bytes (integer % 4 false) 4) n))))
       :counted16 (let [n (numbers value)] (vec (concat (cdx/bytes (integer (count n) 2 false) 2)
                                                       (mapcat #(cdx/bytes (integer % 2 false) 2) n))))
+      :element-list (let [[first-token & rest-tokens :as tokens] (str/split (str/trim value) #"\s+")
+                          exclude? (= "NOT" first-token)
+                          numbers (if exclude? rest-tokens tokens)]
+                      (when-not (and (<= 1 (count numbers) 32767)
+                                     (every? #(and (re-matches #"\d+" %) (<= 1 (js/Number %) 65535)) numbers))
+                        (throw (ex-info "Invalid CDXML element list"
+                                        {:kind :unsupported-cdxml-value :property name :value value})))
+                      (cdx/element-list {:numbers (mapv js/Number numbers) :exclude? exclude?}))
       :curve-points (let [n (numbers value)]
                       (when (odd? (count n)) (throw (ex-info "CDXML CurvePoints requires coordinate pairs" {:value value})))
                       (vec (concat (cdx/bytes (integer (/ (count n) 2) 2 false) 2)
@@ -198,6 +207,9 @@
     :ids (str/join " " (integers data 4))
     :counted-ids (str/join " " (integers (subvec data 2) 4))
     :counted16 (str/join " " (rest (integers data 2)))
+    :element-list (if-let [{:keys [numbers exclude?]} (cdx/read-element-list data)]
+                    (str (when exclude? "NOT ") (str/join " " numbers))
+                    (throw (ex-info "Invalid CDX element list" {:bytes data})))
     :curve-points (str/join " " (mapcat #(cdx/read-point (vec %)) (partition 8 (subvec data 2))))
     :line-height (let [n (cdx/integer data false)] (get {0 "variable" 1 "auto"} n (str (/ n 20))))
     :hex (apply str (map #(.padStart (.toString % 16) 2 "0") data))
