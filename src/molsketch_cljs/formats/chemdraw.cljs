@@ -560,7 +560,8 @@
             groups (layout/read-groups tree document)
             document (cond-> document (seq groups) (assoc :groups groups))
             document (anchors/restore tree (attach-brackets document tree fonts))
-            {:keys [schemes corrected-arrows restored-captions reoriented-maps? merged-routes?]} (reactions/read-schemes tree document)
+            {:keys [schemes corrected-arrows restored-captions reoriented-maps? merged-routes? ignored-mechanism-steps]}
+            (reactions/read-schemes tree document)
             document (cond-> document
                        (seq schemes) (assoc :schemes schemes)
                        (seq corrected-arrows)
@@ -577,6 +578,7 @@
                                       (or merged-routes? (seq corrected-arrows) (seq restored-captions))
                                       (assoc :restored-reaction-roles? true)
                                       reoriented-maps? (assoc :reoriented-reaction-maps? true)
+                                      (seq ignored-mechanism-steps) (assoc :ignored-mechanism-steps ignored-mechanism-steps)
                                       (seq graphics) (assoc :aromatic-graphics graphics)
                                       (seq fill-graphics) (assoc :ring-fill-graphics fill-graphics)))))))
 
@@ -1504,13 +1506,14 @@
         (fills/write-fills document baseline #(color-id resources (str/lower-case %)) ring-fill-graphics))))
 
 (defn write [document]
-  (let [{:keys [tree baseline ring-fill-graphics reoriented-reaction-maps?]} (:cdx-source document)]
-    (if (and tree (not-any? (:cdx-source document) [:partial? :restored-reaction-roles?])
-             (not (fills/legacy-depth? tree ring-fill-graphics))
-             (= baseline (dissoc document :cdx-source)))
-      (cond-> (stereo/normalize-tree tree)
-        reoriented-reaction-maps? (reactions/write-map-order (:schemes document)))
-      (write-edited document))))
+  (let [{:keys [tree baseline ring-fill-graphics reoriented-reaction-maps? ignored-mechanism-steps]} (:cdx-source document)
+        output (if (and tree (not-any? (:cdx-source document) [:partial? :restored-reaction-roles?])
+                        (not (fills/legacy-depth? tree ring-fill-graphics))
+                        (= baseline (dissoc document :cdx-source)))
+                 (cond-> (stereo/normalize-tree tree)
+                   reoriented-reaction-maps? (reactions/write-map-order (:schemes document)))
+                 (write-edited document))]
+    (reactions/without-inferred-mechanism-steps output ignored-mechanism-steps)))
 
 (defn write-for-transfer
   "Encode editable chemistry with the native drawing program's display conventions."

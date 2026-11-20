@@ -5237,6 +5237,97 @@ test("reopen a long shallow bend from CDX and CDXML", async t => {
   }
 });
 
+test("an attached mechanism arrow clears a label added after drawing", async t => {
+  const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
+  const target = [570, 249];
+  await tool("Double bond");
+  await drag([570, 285], target);
+  await tool("Bond");
+  await drag([570, 285], [539, 303]);
+  await drag([570, 285], [601, 303]);
+  await countBonds(3);
+  const shaft = canvas.locator('path[fill="none"][stroke-width]');
+  const path = () => shaft.getAttribute("d");
+  const waitPath = d => page.waitForFunction(d =>
+    document.querySelector('svg.canvas path[fill="none"][stroke-width]')?.getAttribute("d") === d, d);
+  const tip = () => canvas.locator('[data-arrow-handle=":to"]').evaluate(handle => {
+    const p = new DOMPoint(handle.cx.baseVal.value, handle.cy.baseVal.value).matrixTransform(handle.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const selectArrow = async () => {
+    await tool("Select");
+    await page.mouse.click(...await shaft.evaluate(path => {
+      const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+      return [p.x, p.y];
+    }));
+  };
+
+  await arrowStyle(tools, "Curved arrow");
+  await drag([429, 235], target);
+  await shaft.waitFor({state: "attached"});
+  const original = await path();
+  const before = await tip();
+  await tool("Select");
+  await page.mouse.move(...await point(target));
+  await canvas.press("t");
+  const formula = page.getByRole("textbox", {name: "Atom or label"});
+  await formula.fill("¹⁸O");
+  await canvas.locator("text").filter({hasText: /^18O$/}).waitFor();
+  assert.notEqual(await path(), original);
+  await formula.press("Escape");
+  await waitPath(original);
+
+  await page.mouse.move(...await point(target));
+  await canvas.press("o");
+  const oxygen = canvas.getByText("O", {exact: true});
+  await oxygen.waitFor();
+  await selectArrow();
+  const box = await oxygen.boundingBox();
+  const [x, y] = await tip();
+  assert.ok(x < box.x - 0.5,
+    `arrow endpoint ${x},${y} must clear the new oxygen label ${JSON.stringify(box)}`);
+  assert.notDeepEqual([x, y], before);
+  const fitted = await path();
+  await canvas.press("Control+z");
+  await waitPath(original);
+  await oxygen.waitFor({state: "detached"});
+  await canvas.press("Control+Shift+z");
+  await waitPath(fitted);
+  await oxygen.waitFor();
+  await screenshot(page, "mechanism-label-reflow.png");
+
+  const files = [];
+  const file = tools.getByText("File", {exact: true});
+  for (const format of ["cdx", "cdxml"]) {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"),
+      tools.getByRole("button", {name: `Save ${format.toUpperCase()}`, exact: true}).click()]);
+    const name = `mechanism-label-reflow.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    files.push({name, mimeType: "application/octet-stream", buffer: await readFile(await download.path())});
+  }
+  files.push({name: "mechanism-label-reflow-native.cdx", mimeType: "application/octet-stream",
+    buffer: await readFile(new URL("../fixtures/native/mechanism-label-reflow.cdx", import.meta.url))});
+  for (const drawingFile of files) {
+    await file.click();
+    await tools.getByRole("button", {name: "New drawing", exact: true}).click();
+    await countBonds(0);
+    await file.click();
+    await tools.locator('input[type="file"]').setInputFiles(drawingFile);
+    await countBonds(3);
+    const reopened = await oxygen.boundingBox();
+    await selectArrow();
+    assert.ok((await tip())[0] < reopened.x - 0.5);
+  }
+  await file.click();
+  await tools.getByLabel("Export format").selectOption("smiles");
+  const [download] = await Promise.all([page.waitForEvent("download"),
+    tools.getByRole("button", {name: "Save SMILES", exact: true}).click()]);
+  assert.equal((await readFile(await download.path(), "utf8")).trim(), "CC(C)=O");
+});
+
 test("draw a two-arrow mechanism from atoms and bonds without covering chemical ink", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const oxygen = [570, 249], carbon = [570, 285], donor = [444, 239], piBond = [570, 267];

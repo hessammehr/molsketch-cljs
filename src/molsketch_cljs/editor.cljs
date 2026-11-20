@@ -8,10 +8,10 @@
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.captions :as captions]
             [molsketch-cljs.construction :as construction]
-            [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.history :as h]
+            [molsketch-cljs.mechanism-arrows :as mechanism-arrows]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reaction-edit :as reaction-edit]
             [molsketch-cljs.reaction-extension :as extension]
@@ -90,6 +90,7 @@
         document (reactions/retain-compatible-auto-maps document previous)
         document (if (identical? (:bonds document) (:bonds previous)) document
                     (-> document m/retain-brackets m/synchronize-groups m/reconcile-schemes ring-fills/retain))
+        document (mechanism-arrows/reflow-edited-ink previous document)
         {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants previous document)
         items (m/all-items document)]
     (-> state (update :history h/commit document)
@@ -1309,33 +1310,17 @@
 (defn curve-bend [state]
   (:curve-bend state default-curve-bend))
 
-(defn- bond-contact [document item ends fraction point]
-  (let [[_ id] item
-        [a b] ends
-        contact (curves/interpolate a b fraction)
-        shape (get (drawing/bond-artwork document) id)]
-    (when-let [ink (crossings/band (drawing/bond-primitives shape) ends contact 0)]
-      {:point contact :ink ink :approach (v/displacement contact point)
-       :anchor {:item item :fraction fraction}})))
-
-(defn- atom-contact [document [_ id :as item]]
-  (when-let [point (get-in document [:nodes id :pos])]
-    {:atom id :point point :anchor {:item item}}))
-
-(defn- bond-ends [document id]
-  (mapv #(get-in document [:nodes % :pos]) (m/ends (get-in document [:bonds id]))))
-
 (defn- curve-contact [document point zoom]
   (let [[kind id :as item] (curve-target document point zoom)]
     (case kind
-      :nodes (atom-contact document item)
-      :bonds (let [[a b :as ends] (bond-ends document id)
+      :nodes (mechanism-arrows/atom-contact document item)
+      :bonds (let [[a b :as ends] (mechanism-arrows/bond-ends document id)
                    axis (v/displacement a b)
                    length (v/len-squared axis)]
                (when (> length 1e-8)
                  (let [fraction (/ (v/inner-product axis (v/displacement a point)) length)]
                    (when (< 0 fraction 1)
-                     (bond-contact document item ends fraction point)))))
+                     (mechanism-arrows/bond-contact document item ends fraction point)))))
       nil)))
 
 (defn- snap-curve-ends? [state {:keys [shift align]}]
@@ -1348,37 +1333,6 @@
       (when-let [point (pointer-position state)]
         (when-not (or (arrow-item? doc (:hover state)) (handle-at state point))
           (curve-contact doc point (get-in state [:view :zoom])))))))
-
-(defn- attached-contact [document point {:keys [item fraction]}]
-  (let [[kind id] item]
-    (case kind
-      :nodes (atom-contact document item)
-      :bonds (let [[a b :as ends] (bond-ends document id)]
-               (when (and a b (not= a b) (number? fraction))
-                 (bond-contact document item ends fraction point)))
-      nil)))
-
-(defn- clear-curve-end [document {:keys [atom point ink approach]} tangent {:keys [margin line-width]}]
-  (if atom
-    (let [direction (v/normalize tangent 1)
-          clipped (drawing/clip-label document atom (v/translate point direction) line-width margin)
-          gap (+ margin (/ line-width 2))
-          end (v/translate point (v/scale direction gap))]
-      (if (= clipped point)
-        (if (selection/bond-at document end (/ gap 2))
-          ;; If the approach follows a bond into the atom, find the nearby gap in the ink.
-          (or (some (fn [angle]
-                      (let [candidate (v/translate point (v/rotate-degrees (v/scale direction (* 2 gap)) angle))]
-                        (when-not (selection/bond-at document candidate (/ gap 2)) candidate)))
-                    [0 15 -15 30 -30 45 -45 60 -60])
-              end)
-          end)
-        clipped))
-    (let [{:keys [axis low high]} ink
-          side (v/inner-product tangent axis)
-          side (if (< (abs side) 1e-8) (v/inner-product approach axis) side)
-          offset (if (neg? side) (- low margin) (+ high margin))]
-      (v/translate point (v/scale axis offset)))))
 
 (defn- shape-curve [{:keys [from to arrow-type] :as arrow} bend bezier?]
   (let [midpoint (curves/interpolate from to 0.5)
@@ -1400,14 +1354,6 @@
   (let [arrow (arrow-draft type [3 7] [49 7])]
     (if shape (shape-curve arrow 20 (= :bezier shape)) arrow)))
 
-(defn- inward-tangent [path end]
-  (if (= end :from) (curves/direction (first path) 0)
-    (v/invert (curves/direction (peek path) 1))))
-
-(defn- curve-span? [from to start end width]
-  (let [chord (v/displacement from to)]
-    (> (v/inner-product chord (v/displacement start end)) (* width (v/len chord)))))
-
 (def ^:private crowded-curve "Leave more space between the arrow ends")
 
 (defn- snap-curve [document {:keys [from to] :as arrow} zoom bend bezier?]
@@ -1423,17 +1369,17 @@
           (let [anchored (assoc arrow :from from :to to)
                 path (arrows/path (shape-curve anchored bend bezier?))
                 style (drawing/style document arrow)
-                start (if tail (clear-curve-end document tail (inward-tangent path :from) style) from)
-                end (if head (clear-curve-end document head (inward-tangent path :to) style) to)]
-            (if (curve-span? from to start end (:line-width style))
+                start (if tail (mechanism-arrows/clear-end document tail (mechanism-arrows/inward-tangent path :from) style) from)
+                end (if head (mechanism-arrows/clear-end document head (mechanism-arrows/inward-tangent path :to) style) to)]
+            (if (mechanism-arrows/clear-span? from to start end (:line-width style))
               {:arrow (m/with-arrow-anchors (assoc arrow :from start :to end)
                         (cond-> {} tail (assoc :from (:anchor tail)) head (assoc :to (:anchor head))))
                :contacts (:contacts result)}
               result)))))))
 
 (defn- bend-attached-arc [document {:keys [from to anchors] :as arrow} rise requested style]
-  (let [tail (attached-contact document from (:from anchors))
-        head (attached-contact document to (:to anchors))
+  (let [tail (mechanism-arrows/attached-contact document from (:from anchors))
+        head (mechanism-arrows/attached-contact document to (:to anchors))
         source (:point tail from)
         target (:point head to)
         axis (v/normalize (v/displacement source target) 1)
@@ -1445,11 +1391,11 @@
                    (if (and contact crossed?)
                      (let [offset (v/displacement (:point contact) endpoint)
                            reflected (v/displacement (v/scale across (* 2 (v/inner-product offset across))) offset)]
-                       (clear-curve-end document contact reflected style))
+                       (mechanism-arrows/clear-end document contact reflected style))
                      endpoint))
         start (opposite tail from)
         end (opposite head to)]
-    (when (and (or tail head) (curve-span? source target start end (:line-width style)))
+    (when (and (or tail head) (mechanism-arrows/clear-span? source target start end (:line-width style)))
       (let [arrow (assoc arrow :from start :to end)]
         (arrows/set-handle arrow :bend (arrows/bend-point arrow requested))))))
 
@@ -1529,7 +1475,7 @@
         style (drawing/style base arrow)
         clear (when (and contact (> (v/distance opposite (:point contact)) (:line-width style)))
                 (let [path (arrows/path (arrows/set-handle arrow end (:point contact)))
-                      endpoint (clear-curve-end base contact (inward-tangent path end) style)]
+                      endpoint (mechanism-arrows/clear-end base contact (mechanism-arrows/inward-tangent path end) style)]
                   (when (> (v/distance opposite endpoint) (:line-width style)) endpoint)))
         updated (cond
                   (= end :bend) (bend-arrow base arrow grip point snap style)
@@ -1574,6 +1520,7 @@
     (let [{:keys [document selection attachment fusion connect-to replaced-hydrogens]} (build)
           {:keys [mode base error]} (:gesture state)
           document (if (#{:bond :chain :ring} mode) (colour-new-items state base document) document)
+          document (mechanism-arrows/reflow-edited-ink base document)
           {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base document)]
       (cond-> (update state :gesture #(-> % (assoc :preview document :reaction-spacing-message (reaction-spacing-message reflow))
                                          (dissoc :error :ring-collision :attachment :fusion :connect-to :replaced-hydrogens)))
@@ -2292,6 +2239,7 @@
             preview (if abbreviation?
                       (first (condense-selection preview #{[:nodes id]} (:label fields) id))
                       (reflow-atom-label preview id properties))
+            preview (mechanism-arrows/reflow-edited-ink base preview)
             {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base preview)]
         (-> state (assoc-in [:atom-edit :fields] fields)
             (update :atom-edit assoc :preview (m/retain-warnings document) :result-id id
@@ -2386,7 +2334,7 @@
     (try
       (let [dimensions (patch-dimensions (:style base) initial fields)
             style (merge drawing-dimension-defaults dimensions)]
-        (assoc state :style-edit (assoc edit :preview (assoc base :style style))))
+        (assoc state :style-edit (assoc edit :preview (mechanism-arrows/reflow-edited-ink base (assoc base :style style)))))
       (catch :default error
         (assoc state :style-edit (assoc edit :error (.-message error) :error-field (:field (ex-data error))))))))
 
@@ -2418,7 +2366,8 @@
       (let [before (get-in base [:bonds id :style])
             style (patch-dimensions before (:dimensions initial) (:dimensions fields))
             properties (cond-> properties (not= before style) (assoc :style style))]
-        (assoc state :bond-edit (assoc edit :preview (construction/change-bond base id properties))))
+        (assoc state :bond-edit (assoc edit :preview (mechanism-arrows/reflow-edited-ink
+                                                     base (construction/change-bond base id properties)))))
       (catch :default error
         (assoc state :bond-edit (assoc edit :error (.-message error) :error-field (:field (ex-data error))))))))
 

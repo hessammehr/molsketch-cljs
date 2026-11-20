@@ -7,12 +7,17 @@
 
 (def tag-prefix "/molsketch/arrow-anchor/")
 (def tag-prefix-bytes (text/utf8 tag-prefix))
+(def ^:private standalone-bytes (text/utf8 (str tag-prefix "standalone")))
 
 (defn tag-name? [name] (str/starts-with? name tag-prefix))
 (defn tag-bytes? [data] (= tag-prefix-bytes (vec (take (count tag-prefix-bytes) data))))
 
 (defn- anchor-tag? [object]
   (and (= 0x8011 (:tag object)) (tag-bytes? (get-in object [:properties 0x8]))))
+
+(defn standalone-marked? [object]
+  (some #(and (= 0x8011 (:tag %)) (= standalone-bytes (get-in % [:properties 0x8])))
+        (:children object)))
 
 (defn- tokens [object]
   (into #{} (keep (fn [child]
@@ -59,12 +64,16 @@
 
 (defn write-tags [tree document baseline]
   (if-not (some :anchors (concat (vals (:objects document)) (vals (:objects baseline)))) tree
-    (let [tags (reduce (fn [index [id arrow]]
-                         (reduce (fn [index [end {:keys [item]}]]
-                                   (let [token (str (name end) "/" id)]
-                                     (-> index (update [:objects id] (fnil conj []) token)
-                                         (update item (fnil conj []) token))))
-                                 index (sort-by key (:anchors arrow))))
+    (let [reaction-arrows (into #{} (mapcat :arrows) (mapcat val (:schemes document)))
+          tags (reduce (fn [index [id {:keys [anchors]}]]
+                         (let [index (cond-> index
+                                       (and (seq anchors) (not (reaction-arrows id)))
+                                       (update [:objects id] (fnil conj []) "standalone"))]
+                           (reduce (fn [index [end {:keys [item]}]]
+                                     (let [token (str (name end) "/" id)]
+                                       (-> index (update [:objects id] (fnil conj []) token)
+                                           (update item (fnil conj []) token))))
+                                   index (sort-by key anchors))))
                        {} (sort-by key (:objects (m/retain-arrow-anchors document))))]
       (letfn [(visit [{:keys [tag id children] :as object}]
                 (let [new (tags [(entity-kinds tag) id])]

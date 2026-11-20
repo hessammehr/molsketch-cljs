@@ -8,11 +8,13 @@
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-arc :as arc]
+            [molsketch-cljs.formats.cdx-source :as source]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.native :as native]
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.formats.xml :as xml]
+            [molsketch-cljs.mechanism-arrows :as mechanism-arrows]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.util :as v]
             ["fs" :as fs]))
@@ -67,6 +69,21 @@
       (is (nil? (get-in deleted [:objects 5 :anchors :from])))
       (is (= [:bonds 4] (get-in deleted [:objects 5 :anchors :to :item]))))))
 
+(deftest widening-attached-bond-ink-refits-only-that-arrow-end
+  (let [base attached-arrow-drawing
+        original (get-in base [:objects 5])
+        wide (assoc-in base [:bonds 4 :style :bond-spacing-abs] 6)
+        edited (mechanism-arrows/reflow-edited-ink base wide)
+        refitted (get-in edited [:objects 5])
+        narrowed (mechanism-arrows/reflow-edited-ink edited (assoc edited :bonds (:bonds base)))
+        slim (get-in narrowed [:objects 5])]
+    (is (= (:from original) (:from refitted) (:from slim)))
+    (is (= 18 (first (:to refitted)) (first (:to slim))))
+    (is (< (second (:to refitted)) (second (:to original))))
+    (is (< (second (:to refitted)) (second (:to slim))))
+    (is (= (:anchors original) (:anchors refitted) (:anchors slim)))
+    (is (near? (get-in original [:arc :angle]) (get-in refitted [:arc :angle])))))
+
 (deftest chemdraw-resaved-mechanism-attachments-resolve-renumbered-arrows
   (let [path "test/fixtures/native/mechanism-attachments-roundtrip"]
     (doseq [document [(cdxml/read (fs/readFileSync (str path ".cdxml") "utf8"))
@@ -80,6 +97,21 @@
         (is (= [:nodes 2] (get-in arrows [19 :anchors :to :item])))
         (is (= (v/translate (get-in arrows [18 :from]) [-12 -2]) (get-in moved [18 :from])))
         (is (= (arrows 19) (moved 19)))))))
+
+(deftest native-resave-cannot-turn-an-explicit-standalone-arrow-into-a-reaction
+  (let [tree (cdx/read (fs/readFileSync "test/fixtures/native/mechanism-label-reflow.cdx"))
+        native (chemdraw/read tree)
+        [id arrow] (first (:objects native))
+        product (vec (sort (keys (:nodes native))))
+        authored (assoc native :schemes {30 [{:id 31 :arrows [id] :reactants [] :products [product]}]})
+        authored-roundtrip (chemdraw/read (chemdraw/write authored))]
+    (is (= 1 (count (filter #(= 0x800e (:tag %)) (source/objects tree)))))
+    (is (empty? (:schemes native)))
+    (is (= {:to {:item [:nodes 2]}} (:anchors arrow)))
+    (is (near? 87.2 (get-in arrow [:arc :angle])))
+    (is (not-any? #(#{0x800d 0x800e} (:tag %)) (source/objects (chemdraw/write native))))
+    (is (= [product] (get-in authored-roundtrip [:schemes 30 0 :products])))
+    (is (= (:anchors arrow) (get-in authored-roundtrip [:objects id :anchors])))))
 
 (deftest cubic-geometry-and-bounds
   (let [arch [[0 0] [0 10] [10 10] [10 0]]

@@ -12,6 +12,7 @@
             [molsketch-cljs.construction :as construction]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
+            [molsketch-cljs.mechanism-arrows :as mechanism-arrows]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reaction-edit :as reaction-edit]
             [molsketch-cljs.reaction-extension :as reaction-extension]
@@ -624,6 +625,7 @@
                                                              bonds-changed? (not (identical? (:bonds previous) (:bonds document)))
                                                              document (cond-> document bonds-changed?
                                                                         (-> m/retain-brackets m/synchronize-groups m/reconcile-schemes ring-fills/retain))
+                                                             document (mechanism-arrows/reflow-edited-ink previous document)
                                                              document (reaction-geometry/follow-edited-participants previous document)]
                                                          (cond-> (assoc result :document document)
                                                            bonds-changed?

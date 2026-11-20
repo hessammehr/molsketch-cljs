@@ -2,6 +2,7 @@
   (:require [clojure.set :as set]
             [clojure.string :as str]
             [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.cdx-anchors :as anchors]
             [molsketch-cljs.formats.cdx-source :as source]
             [molsketch-cljs.formats.cdx-text :as text]
             [molsketch-cljs.model :as m]
@@ -435,13 +436,38 @@
                   pair))
               pairs)))))
 
+(defn- inferred-mechanism-step? [tree document {:keys [arrows] :as step}]
+  (when (= 1 (count arrows))
+    (let [{:keys [cdx-path anchors]} (get-in document [:objects (first arrows)])]
+      (and (anchors/standalone-marked? (get-in tree cdx-path))
+           (not-any? (comp seq step) (concat m/reaction-condition-roles m/reaction-map-roles [:pluses]))
+           (some (fn [[end role opposite]]
+                   (when (and (empty? (step opposite)) (= 1 (count (step role))))
+                     (let [[kind id] (get-in anchors [end :item])
+                           atom (case kind :nodes id :bonds (first (m/ends (get-in document [:bonds id]))) nil)]
+                       (and atom (= (set (first (step role))) (m/component document atom))))))
+                 [[:from :reactants :products] [:to :products :reactants]])))))
+
+(defn without-inferred-mechanism-steps [tree ids]
+  (if (empty? ids) tree
+    (letfn [(visit [{:keys [id tag children] :as object}]
+              (when-not (and (= 0x800e tag) (ids id))
+                (let [remaining (into [] (keep visit) children)]
+                  (when-not (and (= 0x800d tag) (seq children) (empty? remaining))
+                    (assoc object :children remaining)))))]
+      (visit tree))))
+
 (defn read-schemes [tree document]
   (when-let [schemes (seq (filter #(= 0x800d (:tag %)) (source/objects tree)))]
     (let [index (project tree document)
           models (into {} (keep (fn [{:keys [id children]}]
                                   (let [steps (mapv #(when (= 0x800e (:tag %)) (read-step index %)) children)]
                                     (when (and (seq steps) (every? some? steps)) [id steps])))) schemes)
-          separated (restore-separators tree document index models)
+          ignored (into #{} (comp (filter (partial inferred-mechanism-step? tree document)) (map :id))
+                        (mapcat val models))
+          retained (:schemes (m/map-scheme-steps (assoc document :schemes models)
+                                                 #(when-not (ignored (:id %)) %)))
+          separated (restore-separators tree document index retained)
           {restored :schemes :keys [maps-moved?]} (restore-participants tree document index separated)
           restored (restore-following tree document index restored)
           {restored :schemes merged-routes? :merged?} (restore-routes tree index restored)
@@ -451,7 +477,7 @@
                           (mapcat val restored))
           oriented (update-vals restored #(mapv orient-maps %))]
       {:schemes oriented :corrected-arrows corrected :restored-captions restored-captions :merged-routes? merged-routes?
-       :reoriented-maps? (or maps-moved? (not= oriented restored))})))
+       :reoriented-maps? (or maps-moved? (not= oriented restored)) :ignored-mechanism-steps ignored})))
 
 (defn- id-bytes [ids]
   (into [] (mapcat #(cdx/bytes % 4)) ids))
