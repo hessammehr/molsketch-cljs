@@ -112,6 +112,11 @@ test("a terminal atom pivots and an internal atom moves the molecule", async t =
   near(bondLength(pivoted), bondLength(first));
   assert.deepEqual(pivoted.slice(0, 2), first.slice(0, 2));
   assert.ok(pivoted[3] > first[3]);
+  await page.keyboard.down("Control");
+  await page.mouse.move(x + 68, y + 60);
+  await page.waitForFunction(y => document.querySelector("svg.canvas [data-bond] line").y2.baseVal.value !== y, pivoted[3]);
+  near(bondLength((await lineGeometry(canvas))[0]), bondLength(first));
+  await page.keyboard.up("Control");
   await page.keyboard.down("Alt");
   await page.waitForFunction(length => {
     const line = document.querySelector("svg.canvas [data-bond] line");
@@ -4719,7 +4724,7 @@ test("place a condition directly on each step of a drawn route", async t => {
   assert.deepEqual(Array.from(selected.getElementsByTagName("t"), t => t.textContent), ["H2O"]);
 });
 
-test("keep neighbouring arrows and conditions with a moved reaction intermediate", async t => {
+test("move a fused reaction intermediate by its shared bond without stretching", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const arrows = canvas.locator('path[fill="none"][stroke-width]');
   const shafts = () => arrows.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
@@ -4733,6 +4738,17 @@ test("keep neighbouring arrows and conditions with a moved reaction intermediate
   const intermediate = async (x, y) => {
     await page.mouse.dblclick(...await point([x, y]));
     await canvas.locator("[data-transform-frame]").waitFor();
+  };
+  const save = async (format, name) => {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder && name) await download.saveAs(resolve(folder, name));
+    return readFile(await download.path());
   };
   const follow = page.getByRole("button", { name: "Follow molecules", exact: true });
 
@@ -4766,8 +4782,26 @@ test("keep neighbouring arrows and conditions with a moved reaction intermediate
   const original = await shafts();
   const originalCaption = await conditions();
   const originalBonds = await lineGeometry(canvas);
-  await intermediate(524, 301);
-  await drag([524, 301], [469, 191]);
+  await click(1010, 490);
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await save("cdxml", "before-intermediate-bond-drag.cdxml");
+  const sharedBond = [495, 254];
+  const destination = [440, 144];
+  await page.keyboard.down("Alt");
+  await drag(sharedBond, destination);
+  await page.keyboard.up("Alt");
+  await countBonds(32);
+  assert.deepEqual(await shafts(), original);
+  await canvas.press("Control+z");
+  await countBonds(22);
+  assert.deepEqual(await lineGeometry(canvas), originalBonds);
+  await click(1010, 490);
+  await page.mouse.move(...await point(sharedBond));
+  await canvas.locator("[data-bond-highlight]").waitFor();
+  await page.mouse.down();
+  await page.mouse.move(...await point(destination), { steps: 6 });
+  await page.waitForFunction(before => Array.from(document.querySelectorAll("svg.canvas [data-bond] line"))
+    .some((line, i) => line.x1.baseVal.value !== before[i][0] || line.y1.baseVal.value !== before[i][1]), originalBonds);
+  await screenshot(page, "reaction-intermediate-bond-drag.png");
   const shifted = await shafts();
   const shiftedCaption = await conditions();
   const shiftedBonds = await lineGeometry(canvas);
@@ -4776,6 +4810,21 @@ test("keep neighbouring arrows and conditions with a moved reaction intermediate
   assert.deepEqual(shiftedBonds.slice(0, 9), originalBonds.slice(0, 9));
   assert.deepEqual(shiftedBonds.slice(18, 27), originalBonds.slice(18, 27));
   assert.equal(shiftedBonds.length, originalBonds.length);
+  const displacement = shiftedBonds[9].slice(0, 2).map((value, axis) => value - originalBonds[9][axis]);
+  assert.ok(displacement.every(value => value < 0), "the fused intermediate moves together");
+  for (const index of [...originalBonds.keys()].filter(i => (9 <= i && i < 18) || i >= 27)) {
+    shiftedBonds[index].forEach((value, axis) => near(value - originalBonds[index][axis], displacement[axis % 2], 0.00005));
+  }
+  await page.getByText("Moving the molecule · Alt to duplicate", { exact: true }).waitFor();
+  await page.keyboard.down("Alt");
+  await countBonds(32);
+  assert.deepEqual(await shafts(), original);
+  assert.deepEqual(await conditions(), originalCaption);
+  assert.deepEqual((await lineGeometry(canvas)).slice(0, originalBonds.length), originalBonds);
+  await page.keyboard.up("Alt");
+  await countBonds(22);
+  assert.deepEqual(await lineGeometry(canvas), shiftedBonds);
+  await page.mouse.up();
 
   await canvas.press("Control+z");
   await page.waitForFunction(d => [...document.querySelectorAll('svg.canvas path[fill="none"][stroke-width]')]
@@ -4803,18 +4852,12 @@ test("keep neighbouring arrows and conditions with a moved reaction intermediate
   assert.deepEqual(await conditions(), shiftedCaption);
   await screenshot(page, "follow-reaction-molecules.png");
 
+  const reaction = "c1ccccc1>>c1ccc2c(c1)CCC2\nc1ccc2c(c1)CCC2>>c1ccccc1";
+  assert.equal((await save("smiles")).toString().trim(), reaction);
   const files = [];
   for (const format of ["cdxml", "cdx"]) {
-    await tools.getByText("File", { exact: true }).click();
-    await tools.getByLabel("Export format").selectOption(format);
-    const [download] = await Promise.all([
-      page.waitForEvent("download"),
-      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
-    ]);
     const name = `follow-reaction-molecules.${format}`;
-    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
-    if (folder) await download.saveAs(resolve(folder, name));
-    files.push({ name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) });
+    files.push({ name, mimeType: "application/octet-stream", buffer: await save(format, name) });
   }
   for (const file of files) {
     await tools.getByText("File", { exact: true }).click();
@@ -4823,6 +4866,7 @@ test("keep neighbouring arrows and conditions with a moved reaction intermediate
     await tools.getByText("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await countBonds(22);
+    assert.equal((await save("smiles")).toString().trim(), reaction);
     for (const index of [0, 1]) {
       await clickArrow(index);
       await follow.waitFor();

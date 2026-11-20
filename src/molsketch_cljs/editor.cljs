@@ -756,6 +756,10 @@
       (and (= kind :bonds)
            (every? #(contains? selection [:nodes %]) (get-in document [:bonds id :nodes])))))
 
+(defn- molecule-drag [document atom]
+  (let [molecule (m/molecular-items document (m/component document atom))]
+    {:molecule molecule :alignment (delay (arrange/alignment-geometry document molecule))}))
+
 (defn- atom-drag [document selection [kind id :as target]]
   (when (and (= kind :nodes) (= selection #{target}))
     (let [neighbours (m/neighbours document id)
@@ -765,8 +769,7 @@
         1 (let [pivot (get-in document [:nodes (first neighbours) :pos])
                 length (v/distance position pivot)]
             (cond-> {:position position} (> length 1e-8) (assoc :pivot pivot :length length)))
-        (let [molecule (m/molecular-items document (m/component document id))]
-          {:molecule molecule :alignment (delay (arrange/alignment-geometry document molecule))})))))
+        (molecule-drag document id)))))
 
 (defn begin-gesture [state point modifiers]
   (let [doc (document state)
@@ -797,6 +800,8 @@
         moving (if (= mode :move) (reaction-geometry/with-conditions doc selection) selection)
         atom (when (= mode :move) (atom-drag doc moving target))
         branch (when (and (= mode :move) (not atom)) (arrange/selected-branch doc moving))
+        bond (when (and (= mode :move) (= :bonds (first target)) (= #{target} moving) (nil? branch))
+               (molecule-drag doc (first (m/ends (get-in doc [:bonds (second target)])))))
         reaction-source (when (and (= :arrow mode (:tool state)) (not (curved-arrow-tool? state))
                                    (#{:normal :equilibrium} (:arrow-style state :normal)))
                           (reaction-geometry/participant doc (reaction-target doc point (get-in state [:view :zoom]))))]
@@ -806,12 +811,12 @@
                                          :view (:view state) :modifiers modifiers :handle handle}
                                   (= mode :move) (assoc :alignment (delay (arrange/alignment-geometry doc moving))
                                                         :join-anchor (movable-join-anchor doc selection target)
-                                                        :atom-drag atom)
+                                                        :atom-drag atom :bond-drag bond)
                                   (and (= mode :move) (= :bonds (first target)) (> (count selection) 1))
                                   (assoc :moving-ring (delay (templates/moving-ring doc (second target) moving)))
                                   branch (assoc :branch-side branch)
                                   (and (= mode :move) (not atom))
-                                  (assoc :duplicate (delay (let [[drawing items] (arrange/duplicate doc selection [0 0])]
+                                  (assoc :duplicate (delay (let [[drawing items] (arrange/duplicate doc (:molecule bond selection) [0 0])]
                                                              {:document drawing :selection items
                                                               :alignment (delay (arrange/alignment-geometry drawing items))})))
                                   (= mode :bridge) (assoc :bridge-start (or (get-in state [:bridge :start]) (bridge-atom target)))
@@ -934,18 +939,18 @@
               (merge joined (reaction-geometry/reflow-edited-participants base (:document joined))))
             (catch :default error {:kind :bonds :target target :error (.-message error)})))))))
 
-(defn preview-translation [state {:keys [base selection alignment join-anchor join-preview atom-drag duplicate moving-ring]} delta modifiers]
+(defn preview-translation [state {:keys [base selection alignment join-anchor join-preview atom-drag bond-drag duplicate moving-ring]} delta modifiers]
   (let [free? (:alt modifiers)
         copy (when (and free? duplicate (not= [0 0] delta)) @duplicate)
         working (:document copy base)
-        whole (when-not free? (:molecule atom-drag))
-        terminal (when (and (:pivot atom-drag) (not (or free? (:align modifiers)))) atom-drag)
-        moving (or (:selection copy) whole selection)
-        alignment (or (:alignment copy) (when whole (:alignment atom-drag)) alignment)
+        whole (or bond-drag (when (and (not free?) (:molecule atom-drag)) atom-drag))
+        terminal (when (and (:pivot atom-drag) (not free?)) atom-drag)
+        moving (or (:selection copy) (:molecule whole) selection)
+        alignment (or (:alignment copy) (:alignment whole) alignment)
         fixed-axis (when (:shift modifiers) (if (zero? (first delta)) 0 1))
         axes (if (some? fixed-axis) [(- 1 fixed-axis)] [0 1])
         zoom (get-in state [:view :zoom])
-        snap (when (and (:align modifiers) (not= [0 0] delta))
+        snap (when (and (:align modifiers) (not terminal) (not= [0 0] delta))
                (arrange/alignment-snap @alignment delta axes (/ 7 zoom)))
         offset (if terminal (pivot-offset terminal delta) (:delta snap delta))
         ring (when (and moving-ring (not (or (:align modifiers) free? (:shift modifiers)))) @moving-ring)
@@ -955,11 +960,12 @@
         motion (or (when (:document join) join) (arrange/translation working moving offset))
         spacing (reaction-spacing-message motion)]
     (update state :gesture assoc :branch-preview nil :guides (:guides snap) :join-preview join
-            :selection-preview (or (:selection join) (:selection copy) whole) :reaction-spacing-message spacing
+            :selection-preview (or (:selection join) (:selection copy) (:molecule whole)) :reaction-spacing-message spacing
             :drag-hint (or spacing
                            (cond copy "Duplicating artwork · Release Alt to move the original"
                                  (and free? atom-drag) "Moving atom freely"
                                  terminal "Bond length locked · Alt to resize"
+                                 bond-drag "Moving the molecule · Alt to duplicate"
                                  whole "Moving the molecule · Alt to reshape one atom"
                                  ring "Drag this edge onto another ring to fuse · Alt duplicates"
                                  duplicate "Moving artwork · Alt to duplicate"))
