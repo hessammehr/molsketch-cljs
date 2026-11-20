@@ -1,5 +1,6 @@
 (ns molsketch-cljs.core
   (:require [clojure.string :as str]
+            [reagent.core :as r]
             [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.arrange :as arrange]
@@ -1164,27 +1165,34 @@
       [:button {:type "button" :on-click #(finish-arrow! session false)} "Cancel"]
       [:button {:type "submit" :disabled (boolean error)} "Apply"]]]))
 
-(defn apply-colour! [{:keys [app-state]} colour-name colour]
+(defn selection-colour-items [document selection]
+  (let [items (m/expand-selection document selection)
+        atoms (into #{} (keep (fn [[kind id]] (when (= kind :nodes) id))) items)]
+    (if (seq atoms) (into items (m/molecular-items document atoms)) items)))
+
+(defn apply-colour! [{:keys [app-state]} colour custom?]
   (swap! app-state
          (fn [state]
            (let [document (editor/document state)
-                 selection (m/expand-selection document (:selection state))]
+                 selection (selection-colour-items document (:selection state))]
              (if (seq selection)
-               (-> state (editor/commit (m/style-items document selection {:color colour}))
-                   (assoc :message (str "Applied " colour-name " to selection")))
+               (cond-> (-> state (editor/commit (m/style-items document selection {:color colour}))
+                           (assoc :message "Colour applied to selection"))
+                 custom? (assoc :custom-drawing-colour colour))
                state)))))
 
 (defn close-menu! [menu]
   (set! (.-open menu) false)
   (some-> (.querySelector menu "summary") .focus))
 
-(defn toolbox-menu [label class content & [summary-attrs]]
-  [:details.toolbox-menu {:class class
-                          :on-key-down (fn [event]
-                                         (when (= "Escape" (.-key event))
-                                           (.preventDefault event)
-                                           (.stopPropagation event)
-                                           (close-menu! (.-currentTarget event))))}
+(defn toolbox-menu [label class content & [summary-attrs details-attrs]]
+  [:details.toolbox-menu (merge {:class class
+                                 :on-key-down (fn [event]
+                                                (when (= "Escape" (.-key event))
+                                                  (.preventDefault event)
+                                                  (.stopPropagation event)
+                                                  (close-menu! (.-currentTarget event))))}
+                                details-attrs)
    [:summary summary-attrs label] content])
 
 (defn dismiss-menus! [editor target]
@@ -1206,15 +1214,74 @@
     (for [[id label] choices]
       ^{:key (str id)} [:option {:value (str id)} label])]])
 
-(defn palette-menu [session title colours apply!]
-  [:details.toolbox-palette
-   [:summary title]
-   [:div.toolbox-swatches
-    (for [[label colour] colours]
-      ^{:key label}
-      [menu-action session
-       [:<> [:span.swatch {:aria-hidden true :style {:background-color colour}}] label]
-       #(apply! label colour) {:title colour}])]])
+(defn colour-chip [colour class]
+  [:span.colour-chip {:aria-hidden true :class class :style {:background-color colour}}])
+
+(defn hex-colour [value]
+  (let [hex (str/upper-case (str "#" (str/replace (str/trim value) #"^#" "")))]
+    (when (ring-fills/colour? hex) hex)))
+
+(defn colour-menu [{:keys [svg-element]}
+                   {:keys [label trigger class colours current recent clear? disabled? apply!]}]
+  (r/with-let [draft (r/atom nil)]
+    (let [value (or @draft (when (ring-fills/colour? current) current) recent (first colours))
+          hex (hex-colour value)
+          choose! (fn [event colour custom?]
+                    (close-menu! (.closest (.-currentTarget event) "details"))
+                    (apply! colour custom?)
+                    (some-> @svg-element .focus))]
+      [toolbox-menu trigger class
+       [:div.toolbox-popover.colour-popover {:role "group" :aria-label label}
+        (if disabled?
+          [:p.colour-help "Select artwork to colour"]
+          [:<>
+           [:div.colour-swatches
+            (for [colour (distinct (cond-> (vec colours) recent (conj recent) clear? (conj nil)))]
+              ^{:key (or colour "clear")}
+              [:button.colour-swatch {:type "button" :aria-label (or colour "Clear fill")
+                                      :aria-pressed (= colour current) :title (or colour "Clear fill")
+                                      :on-click #(choose! % colour false)}
+               [colour-chip colour (when-not colour "clear-colour")]])]
+           [:form.custom-colour {:on-submit (fn [event]
+                                              (.preventDefault event)
+                                              (when-let [colour (hex-colour (.-value (.namedItem (.-elements (.-currentTarget event)) "hex")))]
+                                                (choose! event colour true)))}
+            [:span.custom-colour-label "Custom"]
+            [:input {:type "color" :aria-label "Custom colour" :title "Choose a custom colour"
+                     :value (or hex (first colours))
+                     :on-input #(reset! draft (.-value (.-currentTarget %)))}]
+            [:input {:type "text" :name "hex" :aria-label "Hex colour" :placeholder "#RRGGBB" :spell-check false
+                     :auto-capitalize "none" :auto-complete "off" :value value
+                     :on-change #(reset! draft (.-value (.-currentTarget %)))}]
+            [:button {:type "submit" :disabled (nil? hex)} "Apply"]]])]
+       {:aria-label label :title label}
+       {:on-toggle #(when-not (.-open (.-currentTarget %)) (reset! draft nil))}])))
+
+(defn selection-colour-menu [session state document]
+  (let [items (selection-colour-items document (:selection state))
+        foreground (:color (drawing/style document {}))
+        colours (into #{} (map #(str/upper-case (or (get-in document (into % [:style :color])) foreground))) items)
+        current (when (= 1 (count colours)) (first colours))
+        chip (colour-chip (or current foreground) (when (> (count colours) 1) "mixed-colour"))]
+    [colour-menu session {:label "Selection colour" :class "selection-colour-menu"
+                          :trigger (adaptive-label [:<> chip "Colour"] chip)
+                          :colours (map second m/drawing-colours) :current current :recent (:custom-drawing-colour state)
+                          :disabled? (empty? items) :apply! #(apply-colour! session %1 %2)}]))
+
+(defn ring-fill-tool [{:keys [app-state] :as session} state]
+  (let [current (editor/ring-fill-colour state)
+        chip (colour-chip current (when-not current "clear-colour"))]
+    [:div.toolbox-split.ring-fill-tool
+     [toolbar-button session [:<> chip "Ring fill"] nil (= :ring-fill (:tool state))
+      #(editor/arm-ring-fill % (editor/ring-fill-colour %))
+      {:description "Ring fill" :compact chip :options? true}]
+     [colour-menu session {:label "Ring fill colours" :class "tool-variants ring-fill-menu" :trigger ""
+                           :colours (map second ring-fills/palette) :current current :recent (:custom-fill-colour state)
+                           :clear? true
+                           :apply! (fn [colour custom?]
+                                     (swap! app-state (fn [state]
+                                                        (cond-> (editor/arm-ring-fill state colour)
+                                                          custom? (assoc :custom-fill-colour colour)))))}]]))
 
 (defn file-menu [{:keys [app-state] :as session}]
   (let [{:keys [selection export-format] :or {export-format :svg}} @app-state
@@ -1468,8 +1535,6 @@
        [menu-action session "Drawing style…" #(swap! app-state editor/begin-style-edit) {:title "Shift-M" :dialog? true}]
        [menu-choice "Aromatic bonds" "" [["" "Choose…"] ["circle" "Delocalised rings"] ["bonds" "Bond lines"]]
         #(when (seq %) (depict-aromatic! session (keyword %)))]
-       (when (seq (:selection state))
-         [palette-menu session "Selection colour" m/drawing-colours #(apply-colour! session %1 %2)])
        [:div.toolbox-rule]
        [menu-action session "Commands…" #(agent-panel/open! app-state) {:title "⌘/Ctrl-Shift-K" :dialog? true}]]]]))
 
@@ -1528,13 +1593,13 @@
     [drawing-tool session state :ring "Ring" "6"]
     [ring-tool session state "5-ring" "5" 5 false {:icon :five-ring}]
     [ring-tool session state "Benzene" nil 6 true {:icon :benzene}]
-    [toolbar-button session "Ring fill" nil (= :ring-fill (:tool state))
-     #(editor/arm-ring-fill % (editor/ring-fill-colour %)) {:icon :ring-fill}]]
+    [ring-fill-tool session state]]
    [:div.toolbox-group {:role "group" :aria-label "Arrows and text"}
     [arrow-tool session state]
     [tool-button session :text "Text" "T"]]
    [:div.toolbox-group.toolbox-more
     [edit-menu session state document]
+    [selection-colour-menu session state document]
     [tools-menu session state document]
     [shortcuts-menu]]])
 
@@ -1628,15 +1693,6 @@
                :disabled (or (:gesture state) (nil? (get-in state [:bridge :result :document])))
                :on-click #(do (swap! app-state editor/place-bridge) (some-> @svg-element .focus))}
       "Place bridge"]]
-    :ring-fill
-    [:div.tool-controls {:role "group" :aria-label "Ring fill colours"}
-     (for [[label colour] ring-fills/palette]
-       ^{:key colour}
-       [:button.fill-swatch {:type "button" :title label :aria-label label
-                             :aria-pressed (= colour (editor/ring-fill-colour state))
-                             :style {:--swatch colour}
-                             :on-click #(do (swap! app-state editor/arm-ring-fill colour) (some-> @svg-element .focus))}])
-     [toolbar-button session "Clear fill" nil (nil? (editor/ring-fill-colour state)) #(editor/arm-ring-fill % nil)]]
     (:arrow :plus)
     [:div.tool-controls {:role "group" :aria-label "Arrow drawing options"}
      (when-not (editor/curved-arrow-tool? state)

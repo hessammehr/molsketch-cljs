@@ -71,6 +71,16 @@ async function arrowStyle(tools, name) {
   await tools.locator(".arrow-picker").getByRole("button", { name, exact: true }).click();
 }
 
+async function openColours(tools, label) {
+  await tools.locator(`summary[aria-label="${label}"]`).click();
+  return tools.getByRole("group", { name: label, exact: true });
+}
+
+async function fillColour(tools, value) {
+  const palette = await openColours(tools, "Ring fill colours");
+  await palette.getByRole("button", { name: value, exact: true }).click();
+}
+
 async function screenshot(page, name) {
   const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
   if (folder) await page.screenshot({ path: resolve(folder, name) });
@@ -642,7 +652,7 @@ test("drag a painted pyrrolidine onto a cyclohexane edge to fuse the two rings",
   await canvas.press("n");
   await canvas.getByText("N", { exact: true }).waitFor();
   await tool("Ring fill");
-  await page.getByRole("button", { name: "Mist blue", exact: true }).click();
+  await fillColour(tools, "#E1ECF3");
   await click(565, 263);
   const fill = canvas.locator('[data-ring-fill][fill="#E1ECF3" i]');
   await fill.waitFor();
@@ -1662,7 +1672,7 @@ test("compact toolbar draws and reopens a filled fused ring reaction", async t =
   await countBonds(16);
   await tool("Ring fill");
   const fills = canvas.locator("[data-ring-fill]");
-  await page.getByRole("button", { name: "Mist blue", exact: true }).click();
+  await fillColour(tools, "#E1ECF3");
   await click(140, 195);
   await fills.first().waitFor();
   await tool("Arrow");
@@ -1748,13 +1758,133 @@ test("stretching double and triple bonds keeps the stroke spacing fixed", async 
   await countBonds(2);
 });
 
+test("colour a whole molecule, one bond, and a ring interior from the two palettes", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  const stroke = canvas.locator("[data-bond] line");
+  const colourOf = index => stroke.nth(index).getAttribute("stroke");
+  const paint = async (palette, value) => palette.getByRole("button", { name: value, exact: true }).click();
+  const selectionPalette = () => openColours(tools, "Selection colour");
+  const fillPalette = () => openColours(tools, "Ring fill colours");
+  const hex = palette => palette.getByRole("textbox", { name: "Hex colour", exact: true });
+  const bondsAt = async index => {
+    const [a, b] = await Promise.all([lineEnd(canvas, index, 1), lineEnd(canvas, index, 2)]);
+    return a.map((value, i) => (value + b[i]) / 2);
+  };
+  const colourCount = (colour, count) => page.waitForFunction(([colour, count]) => {
+    return [...document.querySelectorAll("svg.canvas [data-bond] line")]
+      .filter(line => line.getAttribute("stroke")?.toUpperCase() === colour).length === count;
+  }, [colour, count]);
+  const fills = canvas.locator("[data-ring-fill]");
+  const fill = colour => canvas.locator(`[data-ring-fill][fill="${colour}" i]`);
+  const rgb = hex => `rgb(${[1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)).join(", ")})`;
+  const verifySwatches = async palette => {
+    const swatches = await palette.locator(".colour-swatch").evaluateAll(buttons => buttons
+      .filter(button => button.getAttribute("aria-label").startsWith("#"))
+      .map(button => [button.getAttribute("aria-label"), getComputedStyle(button.firstElementChild).backgroundColor]));
+    assert.ok(swatches.length >= 6);
+    for (const [hex, colour] of swatches) assert.equal(colour, rgb(hex));
+  };
+
+  await tool("Ring");
+  await click(320, 240);
+  await click(620, 240);
+  await countBonds(12);
+  await tool("Select");
+  await click(500, 390);
+  const empty = await selectionPalette();
+  await empty.getByText("Select artwork to colour", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.mouse.dblclick(...await bondsAt(0));
+  const palette = await selectionPalette();
+  const swatches = palette.locator(".colour-swatch");
+  assert.equal(await swatches.count(), 8);
+  assert.deepEqual(await swatches.allTextContents(), Array(8).fill(""));
+  await verifySwatches(palette);
+  await screenshot(page, "selection-colour-palette.png");
+  await paint(palette, "#E54438");
+  await colourCount("#E54438", 6);
+  await colourCount("#000000", 6);
+  const strokeChip = tools.locator(".selection-colour-menu > summary .colour-chip:visible");
+  assert.equal(await strokeChip.evaluate(node => getComputedStyle(node).backgroundColor), rgb("#E54438"));
+  await canvas.press("Control+z");
+  await colourCount("#E54438", 0);
+  await canvas.press("Control+Shift+z");
+  await colourCount("#E54438", 6);
+
+  await page.mouse.click(...await bondsAt(6));
+  const oneBond = await selectionPalette();
+  await hex(oneBond).fill("invalid");
+  await oneBond.locator("button[type=submit]:disabled").waitFor();
+  await hex(oneBond).fill("#ABCDE0");
+  await hex(oneBond).press("Escape");
+  await oneBond.waitFor({ state: "hidden" });
+  assert.equal(await colourOf(6), "#000000");
+
+  const customStroke = await selectionPalette();
+  await customStroke.locator('input[type="color"]').fill("#19486f");
+  await customStroke.locator('input[type=text][value="#19486f" i]').waitFor();
+  assert.equal((await hex(customStroke).inputValue()).toLowerCase(), "#19486f");
+  await hex(customStroke).press("Enter");
+  await colourCount("#19486F", 1);
+  assert.equal(await colourOf(6), "#19486F");
+  await colourCount("#E54438", 6);
+  await colourCount("#000000", 5);
+
+  const customFill = await fillPalette();
+  await verifySwatches(customFill);
+  await hex(customFill).fill("dfc9ef");
+  await customFill.locator('input[type=text][value="dfc9ef"]').waitFor();
+  await screenshot(page, "custom-ring-fill-palette.png");
+  await paint(customFill, "Apply");
+  await click(320, 240);
+  await fill("#DFC9EF").waitFor();
+  const fillChip = tools.locator(".ring-fill-tool > button .colour-chip:visible");
+  assert.equal(await fillChip.evaluate(node => getComputedStyle(node).backgroundColor), rgb("#DFC9EF"));
+  assert.equal(await fills.count(), 1);
+  await fillColour(tools, "#E7EEE1");
+  await click(620, 240);
+  await fill("#E7EEE1").waitFor();
+  await fillColour(tools, "Clear fill");
+  await click(620, 240);
+  await fill("#E7EEE1").waitFor({ state: "detached" });
+  await canvas.press("Control+z");
+  await fill("#E7EEE1").waitFor();
+  await tool("Select");
+  await click(500, 390);
+
+  const files = [];
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
+    const name = `coloured-bonds-and-rings.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    files.push({ name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) });
+  }
+  for (const file of files) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await countBonds(12);
+    await colourCount("#E54438", 6);
+    await colourCount("#19486F", 1);
+    await colourCount("#000000", 5);
+    await fill("#DFC9EF").waitFor();
+    await fill("#E7EEE1").waitFor();
+  }
+});
+
 test("a fast ring-fill stroke catches the corners of two rings in one edit", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   await tool("Benzene");
   for (const [x, y] of [[300, 250], [300, 350], [550, 300]]) await click(x, y);
   await countBonds(18);
   await tool("Ring fill");
-  await page.getByRole("button", { name: "Soft sage", exact: true }).click();
+  await fillColour(tools, "#E7EEE1");
   const fills = canvas.locator("[data-ring-fill]");
   const fillHover = canvas.locator("[data-ring-fill-target]");
   const colour = "#e7eee1";
@@ -1785,7 +1915,7 @@ test("a fast ring-fill stroke catches the corners of two rings in one edit", asy
   await fills.nth(1).waitFor();
   assert.deepEqual(await colours(), [colour, colour]);
 
-  await page.getByRole("button", { name: "Clear fill", exact: true }).click();
+  await fillColour(tools, "Clear fill");
   await stroke();
   await page.mouse.up();
   await fills.first().waitFor({ state: "detached" });
@@ -1829,7 +1959,7 @@ test("Option duplicates a filled fused molecule before or during the drag", asyn
   const fills = canvas.locator("[data-ring-fill]");
   const target = canvas.locator("[data-ring-fill-target]");
   const colours = () => fills.evaluateAll(polygons => polygons.map(polygon => polygon.getAttribute("fill")).sort());
-  await page.getByRole("button", { name: "Mist blue" }).click();
+  await fillColour(tools, "#E1ECF3");
   await page.mouse.move(...await point([300, 250]));
   await page.mouse.down();
   await page.mouse.move(...await point([300, 187]));
@@ -1839,8 +1969,8 @@ test("Option duplicates a filled fused molecule before or during the drag", asyn
   assert.deepEqual(await colours(), ["#E1ECF3", "#E1ECF3"]);
   await canvas.press("Control+z");
   await fills.first().waitFor({ state: "detached" });
-  for (const [y, label] of [[250, "Mist blue"], [187, "Shell pink"]]) {
-    await page.getByRole("button", { name: label }).click();
+  for (const [y, colour] of [[250, "#E1ECF3"], [187, "#F4E4E8"]]) {
+    await fillColour(tools, colour);
     await page.mouse.move(...await point([300, y]));
     await target.waitFor();
     await click(300, y);
@@ -4746,7 +4876,7 @@ test("draw, link and reopen a two-step route with a fused ring and a mechanism a
   await countBonds(22);
 
   await tool("Ring fill");
-  await page.getByRole("button", { name: "Soft sage" }).click();
+  await fillColour(tools, "#E7EEE1");
   await page.mouse.move(...await point([490, 255]));
   await canvas.locator("[data-ring-fill-target]").waitFor();
   await click(490, 255);
