@@ -189,8 +189,10 @@
   (let [current (coordinate-mark points)]
     (when (and (= (count values) (count current))
                (every? #(re-matches #"-?[0-9]{1,9}" %) values))
-      (let [[shift & others] (partition 2 (map - current (map js/Number values)))]
-        (when (every? #(matching-coordinates? shift %) others)
+      ;; Native endpoint rounding can fall on either side of the common translation.
+      (let [offsets (mapv vec (partition 2 (map - current (map js/Number values))))
+            shift (mapv #(/ % (count offsets)) (reduce (partial mapv +) offsets))]
+        (when (every? #(matching-coordinates? shift %) offsets)
           shift)))))
 
 (defn- condition-marks [tree document index]
@@ -498,16 +500,29 @@
 (defn- id-bytes [ids]
   (into [] (mapcat #(cdx/bytes % 4)) ids))
 
-(defn redirect-arrows [tree aliases]
+(defn redirect-arrows
+  "Retarget steps to the visible arrows. A nil alias removes a deleted arrow."
+  [tree aliases]
   (if (empty? aliases) tree
     (letfn [(visit [{:keys [tag children] :as object}]
               (let [arrows (when (= 0x800e tag) (native-ids object :arrows))
-                    redirected (mapv #(get aliases % %) arrows)]
-                (cond-> object
-                  (seq children) (update :children #(mapv visit %))
-                  (and (seq arrows) (not= arrows redirected))
-                  (assoc-in [:properties (role-tags :arrows)] (id-bytes redirected)))))]
+                    redirected (into [] (keep #(get aliases % %)) arrows)
+                    remaining (into [] (keep visit) children)]
+                (when-not (or (and (seq arrows) (empty? redirected))
+                              (and (= 0x800d tag) (seq children) (empty? remaining)))
+                  (cond-> object
+                    (seq children) (assoc :children remaining)
+                    (and (seq arrows) (not= arrows redirected))
+                    (assoc-in [:properties (role-tags :arrows)] (id-bytes redirected))))))]
       (visit tree))))
+
+(defn linked-circular-arrows [document]
+  (into #{} (for [steps (vals (:schemes (m/retain-schemes document)))
+                  :when (next steps)
+                  step steps
+                  :let [id (reactions/single-participant-arrow document step)]
+                  :when (get-in document [:objects id :arc])]
+              id)))
 
 (defn write-map-order [tree schemes]
   (let [steps (into {} (map (juxt :id identity)) (mapcat val schemes))]

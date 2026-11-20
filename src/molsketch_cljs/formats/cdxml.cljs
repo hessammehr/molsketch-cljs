@@ -7,6 +7,7 @@
             [molsketch-cljs.formats.cdx-equilibrium :as equilibrium]
             [molsketch-cljs.formats.cdx-aromatic :as aromatic]
             [molsketch-cljs.formats.cdx-bond-display :as bond-display]
+            [molsketch-cljs.formats.cdx-reaction-chords :as chords]
             [molsketch-cljs.formats.cdx-reactions :as reactions]
             [molsketch-cljs.formats.cdx-spacing :as spacing]
             [molsketch-cljs.formats.cdx-stereo :as stereo]
@@ -110,6 +111,7 @@
                                                                       (aromatic/tag-name? value)
                                                                       (bond-display/tag-name? value)
                                                                       (spacing/tag-name? value)
+                                                                      (chords/tag-name? value)
                                                                       (reactions/tag-name? value)))
                                                            (text/utf8 value)
                                                            (schema/encode entry value))]
@@ -222,6 +224,7 @@
                                                          (aromatic/tag-bytes? data)
                                                          (bond-display/tag-bytes? data)
                                                          (spacing/tag-bytes? data)
+                                                         (chords/tag-bytes? data)
                                                          (reactions/tag-bytes? data)))
                                                 (text/decode data charset)
                                                 :else (schema/decode entry data charset)))

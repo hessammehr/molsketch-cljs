@@ -8,6 +8,7 @@
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.cdx-reaction-chords :as chords]
             [molsketch-cljs.formats.cdx-reactions :as native-reactions]
             [molsketch-cljs.formats.cdx-source :as source]
             [molsketch-cljs.formats.cdx-text :as text]
@@ -1199,6 +1200,75 @@
     (is (every? (comp empty? :pluses) (mapcat val (:schemes unlinked))))
     (is (not (re-find #"/molsketch/reaction-separator/" (cdxml/write unlinked))))
     (is (= (:schemes copy) (:schemes reopened)))))
+
+(deftest reaction-transfer-unwraps-the-hidden-chord
+  (let [input (cdxml/read (fs/readFileSync "test/fixtures/transfer/curved-reaction-condition.cdxml" "utf8"))
+        tree (chemdraw/write-for-transfer input)
+        [hidden & others] (filter chords/hidden? (source/objects tree))
+        [first-step] (reaction-smiles/steps input)
+        [arrow-id] (:arrows first-step)
+        original (get-in input [:objects arrow-id])
+        reconnected (native-reactions/redirect-arrows tree {arrow-id (:id hidden)})
+        xml (cdxml/read (cdxml/write-for-transfer input))
+        arc-only (m/copy-document input #{[:objects arrow-id]})]
+    (is (some? hidden))
+    (is (empty? others))
+    (is (not-any? chords/hidden? (source/objects (chemdraw/write-for-transfer arc-only))))
+    (doseq [result [(chemdraw/read tree) (chemdraw/read reconnected) xml]]
+      (is (= (reaction-smiles/steps input) (reaction-smiles/steps result)))
+      (is (= (set (keys (:objects input))) (set (keys (:objects result)))))
+      (is (= (:arc original) (get-in result [:objects arrow-id :arc])))
+      (is (empty? (:groups result))))))
+
+(defn native-ink [path]
+  (sort (filter #(or (str/starts-with? % "<path") (str/starts-with? % "<text"))
+                (str/split-lines (fs/readFileSync path "utf8")))))
+
+(deftest chemdraw-keeps-participants-across-curved-reaction-steps
+  (async done
+    (let [root "test/fixtures/native/"
+          forms (for [[fixture angle formats] [["curved-reaction-chord" 142.3 [:cdx :cdxml]]
+                                            ["curved-reaction-chord-up" -142.3 [:cdx :cdxml]]
+                                            ["curved-reaction-chord-edited" -180 [:cdxml]]]
+                      format formats
+                      :let [path (str root fixture "." (name format))
+                            tree (when (= :cdx format) (cdx/read (fs/readFileSync path)))
+                            document (if tree (chemdraw/read tree) (cdxml/read (fs/readFileSync path "utf8")))]]
+                  [document angle (native-steps (or tree (get-in document [:cdx-source :tree])))])
+          expected "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1"]
+      (is (= (native-ink (str root "curved-reaction-condition.svg"))
+             (native-ink (str root "curved-reaction-chord-up.svg"))))
+      (-> (js/Promise.all
+           (into-array
+            (for [[document angle native] forms
+                  :let [[a b :as steps] (reaction-smiles/steps document)
+                        [arrow] (:arrows a)]]
+              (do
+                (is (= 2 (count steps) (count native)))
+                (is (= [1 1] (mapv #(count (native-reactions/native-ids % :reactants)) native)))
+                (is (= (:products a) (:reactants b)))
+                (is (= 3 (count (:objects document))))
+                (is (empty? (:groups document)))
+                (is (= angle (get-in document [:objects arrow :arc :angle])))
+                (is (= "Heat" (get-in document [:objects (get-in a [:below 0 :object]) :text])))
+                (.then (reaction-smiles/write document) (fn [smiles] (is (= expected (str/trim smiles)))))))))
+          (.catch (fn [error] (is false (str error))))
+          (.finally done)))))
+
+(deftest deleting-the-visible-curve-in-chemdraw-removes-just-its-step
+  (let [document (cdxml/read (fs/readFileSync "test/fixtures/native/curved-reaction-chord-deleted.cdxml" "utf8"))
+        [step & others] (reaction-smiles/steps document)
+        [arrow] (:arrows step)]
+    (is (some? step))
+    (is (empty? others))
+    (is (= 17 (count (:bonds document))))
+    (is (= [6 5] (mapv #(count (first (% step))) [:reactants :products])))
+    (is (= :arrow (get-in document [:objects arrow :kind])))
+    (is (nil? (get-in document [:objects arrow :arc])))
+    (is (= #{"Heat"} (into #{} (keep :text) (vals (:objects document)))))
+    (is (= 2 (count (:objects document))))
+    (is (empty? (:groups document)))
+    (is (not-any? chords/hidden? (source/objects (chemdraw/write-for-transfer document))))))
 
 (deftest restore-a-curved-arrow-caption-after-native-page-translation
   (let [original (cdxml/read (fs/readFileSync "test/fixtures/transfer/curved-reaction-condition.cdxml" "utf8"))

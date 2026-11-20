@@ -11,6 +11,7 @@
             [molsketch-cljs.formats.cdx-aromatic :as circular]
             [molsketch-cljs.formats.cdx-bond-display :as bond-display]
             [molsketch-cljs.formats.cdx-groups :as layout]
+            [molsketch-cljs.formats.cdx-reaction-chords :as chords]
             [molsketch-cljs.formats.cdx-reactions :as reactions]
             [molsketch-cljs.formats.cdx-ring-fills :as fills]
             [molsketch-cljs.formats.cdx-shapes :as shapes]
@@ -494,7 +495,8 @@
       :message (str "The source contains " description ". CDX/CDXML retain it; MOL/SMILES conversion is not yet supported.")})))
 
 (defn read [tree]
-  (let [tree (stereo/normalize-tree tree)
+  (let [{:keys [tree aliases]} (chords/restore tree)
+        tree (stereo/normalize-tree (reactions/redirect-arrows tree aliases))
         fonts (font-table tree) colors (color-table tree)
         source-id (atom (reduce max 0 (map :id (tree-seq #(seq (:children %)) :children tree))))
         fresh-id #(swap! source-id inc)
@@ -590,7 +592,7 @@
                                (cond-> (merge common (m/plus-mark @result center))
                                  (and span (every? pos? span)) (assoc :span span))))))
                   (0x8021 0x8027)
-                  (when-not (equilibrium/carrier? object)
+                  (when-not (or (equilibrium/carrier? object) (chords/hidden? object))
                     (let [arrow (arc/restore object (read-arrow object (:style @result)))]
                       (when (and (:from arrow) (:to arrow))
                         (swap! result assoc-in [:objects id]
@@ -1668,6 +1670,24 @@
                               (source/objects projected))]
             (reactions/redirect-arrows projected aliases)))))))
 
+(defn- project-reaction-chords [tree document]
+  (let [linked (reactions/linked-circular-arrows document)]
+    (if (empty? linked) tree
+      (let [last-id (volatile! (source/maximum-id tree))
+            fresh-id #(vswap! last-id inc)
+            resources {:colors (color-table tree)}]
+        (letfn [(visit [object]
+                  (let [id (:id object)]
+                    (if (and (linked id) (#{0x8021 0x8027} (:tag object))
+                             (pos? (number-prop object 0x11 1)))
+                      (chords/wrap object (fresh-id)
+                                   (object-tree document resources (fresh-id)
+                                                (select-keys (get-in document [:objects id]) [:kind :from :to])))
+                      (if (seq (:children object))
+                        (update object :children #(mapv visit %))
+                        object))))]
+          (visit tree))))))
+
 (defn write-for-transfer
   "Encode editable chemistry with the native drawing program's display conventions."
   [document]
@@ -1675,7 +1695,8 @@
         tree (-> (write document)
                  (circular/write-order-review document)
                  bond-display/project
-                 (project-equilibrium-pairs document))
+                 (project-equilibrium-pairs document)
+                 (project-reaction-chords document))
         ids (near-chemistry-ovals document)]
     (if (empty? ids) tree
       (let [resources {:colors (color-table tree)}]

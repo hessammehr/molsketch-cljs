@@ -9799,10 +9799,11 @@ test("link and unlink a caption along a curved reaction shaft", async t => {
   await canvas.press("Control+z");
   const exports = [await save("cdxml"), await save("cdx")];
   assert.deepEqual(stepRoles(exports[0].buffer), linked);
-  assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1");
+  const identity = "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1";
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
 
-  const nativeSaves = ["cdxml", "cdx"].map(format =>
-    resolve(import.meta.dirname, `../fixtures/native/curved-reaction-condition.${format}`));
+  const nativeSaves = ["curved-reaction-chord", "curved-reaction-chord-up"].flatMap(name =>
+    ["cdxml", "cdx"].map(format => resolve(import.meta.dirname, `../fixtures/native/${name}.${format}`)));
   for (const payload of [...exports, ...nativeSaves]) {
     await file.click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
@@ -9811,8 +9812,10 @@ test("link and unlink a caption along a curved reaction shaft", async t => {
     await tools.locator("input[type=file]").setInputFiles(payload);
     await countBonds(17);
     await heat.waitFor();
+    assert.equal(await shafts.count(), 2);
     assert.ok((await heat.boundingBox()).y > (await midpoint())[1]);
     assert.deepEqual(stepRoles((await save("cdxml")).buffer), linked);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
   }
 });
 
