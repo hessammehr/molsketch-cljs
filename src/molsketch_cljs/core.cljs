@@ -1171,8 +1171,12 @@
           [:option {:value "middle"} "Centre"]
           [:option {:value "end"} "Right"]])
        [:label.caption-size "Size"
-        [:input {:type "number" :min "1" :step "any" :aria-label "Caption size in points" :value size-input
-                 :on-change #(swap! app-state editor/change-caption-size (.-value (.-target %)))}]]]
+        [:input {:type "number" :min "1" :step "any" :aria-label "Caption size in points" :value (or size-input "")
+                 :placeholder (str (:font-size (drawing/style base {})))
+                 :title "Clear to match the drawing's atom label size"
+                 :on-change #(let [field (.-target %)]
+                               (swap! app-state editor/change-caption-size
+                                      (when-not (.. field -validity -badInput) (.-value field))))}]]]
       (when error [:p.atom-error {:role "alert"} error])
       [:div.atom-actions
        [:button {:type "button" :on-click #(finish-caption! session false)} "Cancel"]

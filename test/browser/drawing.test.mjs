@@ -6682,6 +6682,20 @@ test("new caption sizes follow the drawing's atom labels", async t => {
   near(await screenFont(entry), 13 * scale, 0.02);
   await page.keyboard.press("Escape");
   assert.equal(await existing.getAttribute("font-size"), "13");
+
+  await existing.hover();
+  await canvas.press("t");
+  await size.waitFor();
+  assert.equal(await size.getAttribute("placeholder"), "11");
+  await size.fill("");
+  await page.waitForFunction(expected =>
+    Math.abs(parseFloat(getComputedStyle(document.querySelector('textarea[aria-label="Caption"]')).fontSize) - expected) < 0.02,
+    renderedSize * scale);
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
+  await entry.waitFor({ state: "detached" });
+  assert.equal(await existing.getAttribute("font-size"), "11");
+  await canvas.press("Control+z");
+  await canvas.locator('tspan[font-size="13"]').filter({ hasText: /^Existing caption$/ }).waitFor();
 });
 
 test("draw a bracketed charged radical annotation from icon drawers", async t => {

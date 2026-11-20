@@ -2245,9 +2245,10 @@
 
 (defn preview-caption [state runs anchor]
   (let [{:keys [base caption id existing? initial-runs initial-size size-input condition]} (:text-edit state)
+        inherit-size? (= "" size-input)
         size (js/Number size-input)
-        valid? (and (js/Number.isFinite size) (pos? size))
-        resized? (and valid? (not= initial-size size))
+        sized? (and (js/Number.isFinite size) (pos? size))
+        resized? (and sized? (not= initial-size size))
         value (captions/text runs)
         blank? (str/blank? value)
         definition (m/alternative-definition base [:objects id])
@@ -2255,6 +2256,9 @@
         caption (cond-> caption
                   (not= runs initial-runs) (captions/with-runs runs)
                   (not= anchor (:text-anchor caption "start")) (assoc :text-anchor anchor)
+                  (and inherit-size? (contains? (:style caption) :font-size)) (update :style dissoc :font-size)
+                  (and inherit-size? (some :size runs))
+                  (captions/with-runs (captions/compact (map #(dissoc % :size) runs)))
                   resized? (assoc-in [:style :font-size] (* (:font-size (drawing/style base caption)) (/ size initial-size)))
                   (and resized? (some :size runs))
                   (captions/with-runs (mapv #(cond-> % (:size %) (update :size * (/ size initial-size))) runs)))
@@ -2274,7 +2278,7 @@
                         (update-in (conj step side) (fnil conj []) entry))))]
     (update state :text-edit assoc :runs runs :anchor anchor :remove? remove?
             :error (cond (and definition blank?) "Enter a name for the R-group"
-                         (not valid?) "Enter a positive text size")
+                         (not (or inherit-size? sized?)) "Enter a positive text size")
             :preview preview :positioned (if condition object caption))))
 
 (defn change-caption-size [state value]

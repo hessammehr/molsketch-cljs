@@ -29,13 +29,28 @@
                     (editor/change-caption-text "Conditions") editor/apply-caption editor/document)
         draft (editor/begin-caption initial nil 1)
         revised (-> draft (editor/change-caption-size "15") editor/apply-caption editor/document)
-        invalid (editor/change-caption-size draft "")]
+        invalid (editor/change-caption-size draft "0")]
     (is (= (get-in base [:style :font-size]) (:font-size (drawing/style created (get-in created [:objects 2])))))
     (is (= (get-in base [:objects 1]) (get-in created [:objects 1])))
     (is (= [15 12 15] (mapv :size (get-in revised [:objects 1 :runs]))))
     (is (= [nil 32 nil] (mapv :face (get-in revised [:objects 1 :runs]))))
     (is (= invalid (editor/apply-caption invalid)))
     (is (= base (editor/document (editor/cancel invalid))))))
+
+(deftest clearing-caption-size-restores-the-drawing-size-and-keeps-formatting
+  (let [caption {:kind :text :pos [25 30] :text "H2O" :style {:font-size 13 :color "#225566"}
+                 :runs [{:text "H" :size 13 :face 1} {:text "2" :size 13 :face 32} {:text "O" :size 13}]}
+        doc (-> m/blank (assoc-in [:style :font-size] 11) (assoc-in [:objects 1] caption))
+        edit (editor/begin-caption (editor/create doc) (:pos caption) 1)
+        inherited (editor/change-caption-size edit "")
+        placed (editor/apply-caption inherited)
+        result (get-in (editor/document placed) [:objects 1])]
+    (is (= "13" (get-in edit [:text-edit :size-input])))
+    (is (= 11 (:font-size (drawing/style doc result))))
+    (is (= {:color "#225566"} (:style result)))
+    (is (= [{:text "H" :face 1} {:text "2" :face 32} {:text "O"}] (:runs result)))
+    (is (= doc (editor/document (editor/cancel inherited))))
+    (is (= doc (editor/document (editor/undo placed))))))
 
 (deftest linked-conditions-edit-in-place-and-undo-once
   (let [document (assoc m/blank
