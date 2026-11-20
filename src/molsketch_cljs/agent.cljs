@@ -146,7 +146,8 @@
   (when-let [layer (:z-order value)]
     (require! (and (js/Number.isInteger layer) (<= -32768 layer 32767)) "Bond drawing order must be a signed 16-bit integer"))
   (cond-> value
-    (some? (:display value)) (update :display #(choice % #{:solid :wedge :wedge-end :hash :hash-end :bold :dash :wavy :hollow :hollow-end} "bond display"))
+    (some? (:display value)) (update :display #(choice % #{:solid :wedge :wedge-end :hash :hash-end :bold :dash :wavy :hollow :hollow-end
+                                                          :dative :dative-end} "bond display"))
     (some? (:display2 value)) (update :display2 #(choice % #{:solid :dash} "secondary bond display"))
     (:style value) (update :style style)))
 
@@ -299,8 +300,10 @@
                        [a b] (mapv #(reference context :nodes %) ends)
                        _ (require! (and (not= a b) (not-any? #(= #{a b} (set (:nodes %))) (vals (:bonds document))))
                                    "Atoms must be distinct and not already bonded")
-                       bond-id (m/next-id document)]
-                   (-> context (assoc :document (editor/space-around-atom (m/connect document a b (bond-properties (or properties {}))) b))
+                       bond-id (m/next-id document)
+                       properties (bond-properties (or properties {}))
+                       connect (if (m/dative-bond? properties) construction/draw-bond m/connect)]
+                   (-> context (assoc :document (editor/space-around-atom (connect document a b properties) b))
                        (bind-id id :bonds bond-id)))
       "set-atom" (let [properties (atom-properties properties)
                        atom-id (reference context :nodes id)

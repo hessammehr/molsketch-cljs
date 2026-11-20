@@ -328,6 +328,94 @@ test("preview and apply a side-chain command plan to a live ecdysteroid", async 
     "CC(C)([O-])CC[C@@H](O)[C@](C)(O)[C@H]1CC[C@@]2(O)C3=CC(=O)[C@@H]4C[C@@H](O)[C@@H](O)C[C@]4(C)[C@H]3CC[C@]12C");
 });
 
+test("draw and reverse a coordinate bond and preserve the donor through chemistry exports", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const donor = [296, 240];
+  const acceptor = [395, 240];
+  await tool("Bond");
+  await drag([260, 240], donor);
+  await countBonds(1);
+  await tool("Nitrogen (N)");
+  await click(...donor);
+  await click(...acceptor);
+  const setLabel = async (position, label) => {
+    await page.mouse.move(...await point(position));
+    await canvas.press("t");
+    const formula = page.getByRole("textbox", { name: "Atom or label" });
+    await formula.fill(label);
+    await formula.press("Enter");
+    await formula.waitFor({ state: "detached" });
+  };
+  await setLabel(donor, "NH₂");
+  await setLabel(acceptor, "Cu⁺");
+  const amine = canvas.locator("text").filter({ hasText: /^(NH2|H2N)$/ });
+  await amine.waitFor();
+
+  await tools.getByLabel("Bond options", { exact: true }).click();
+  const brush = tools.getByRole("button", { name: "Coordinate bond", exact: true });
+  assert.equal(await brush.locator("svg polygon").count(), 1);
+  await brush.click();
+  await drag(donor, acceptor);
+  await countBonds(2);
+  await amine.waitFor();
+  const head = canvas.locator("[data-bond] polygon");
+  const vertices = () => head.evaluate(p => p.getAttribute("points").split(" ").map(v => v.split(",").map(Number)));
+  const waitForDirection = right => page.waitForFunction(expected => {
+    const arrowhead = document.querySelector("svg.canvas [data-bond] polygon");
+    return arrowhead?.points.numberOfItems === 4 &&
+      (arrowhead.points.getItem(0).x > arrowhead.points.getItem(1).x) === expected;
+  }, right);
+  const forward = await vertices();
+  assert.ok(forward[0][0] > forward[1][0]);
+  await page.mouse.move(...await point([335, 240]));
+  await page.getByRole("status").getByText("Click to reverse the coordinate bond", { exact: true }).waitFor();
+  await click(335, 240);
+  await waitForDirection(false);
+  await canvas.press("Control+z");
+  await amine.waitFor();
+  await waitForDirection(true);
+  assert.deepEqual(await vertices(), forward);
+  await tool("Select");
+  await page.mouse.move(...await point([350, 240]));
+  await canvas.press("Enter");
+  const inspector = page.getByRole("dialog", { name: "Edit bond" });
+  await inspector.waitFor();
+  await inspector.getByLabel("Stroke", { exact: true }).selectOption({ label: "Coordinate 2 → 1" });
+  await waitForDirection(false);
+  await inspector.getByRole("button", { name: "Cancel", exact: true }).click();
+  await waitForDirection(true);
+  await click(660, 350);
+  await screenshot(page, "drawn-coordinate-bond.png");
+
+  async function save(format) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const name = `drawn-coordinate-bond.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    return { name, buffer: await readFile(await download.path()) };
+  }
+  const identity = "C[NH2]->[Cu+]";
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  const files = [];
+  for (const format of ["cdxml", "cdx", "mol", "sdf"]) files.push(await save(format));
+  assert.match(files[0].buffer.toString(), /Order="dative"/);
+  for (const { name, buffer } of files) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
+    await countBonds(2);
+    await waitForDirection(true);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("a ring placed over a drawn NH2 label replaces its hydrogens", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Ring");

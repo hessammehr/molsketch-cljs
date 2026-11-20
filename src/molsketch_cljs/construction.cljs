@@ -87,23 +87,28 @@
     (if (= connected document)
       document
       (let [order (:order properties 1)
-            changed (reduce #(consume-hydrogens %1 %2 order) connected [a b])]
+            bond (get-in connected [:bonds (m/next-id document)])
+            changed (reduce #(consume-hydrogens %1 %2 (m/bond-valence bond %2)) connected [a b])]
         (if (> order 1) (clear-planar-carbon-stereo document changed [a b]) changed)))))
 
 (defn change-bond [document id properties]
   (let [before (get-in document [:bonds id])
         old-order (:order before 1)
         order (:order properties old-order)
-        increase (- order old-order)
         wedge? (m/wedged-atom (assoc (merge before properties) :order 1))
         properties (cond-> properties
-                     (and (not= old-order order) (> order 1) wedge?) (assoc :display :solid))
+                     (and (not= old-order order) (> order 1)
+                          (or wedge? (m/dative-bond? (merge before properties))))
+                     (assoc :display :solid))
         changed (m/edit-bond document id properties)
+        after (get-in changed [:bonds id])
         endpoints (m/ends before)
-        changed (cond
-                  (pos? increase) (reduce #(consume-hydrogens %1 %2 increase) changed endpoints)
-                  (neg? increase) (reduce #(restore-hydrogens document %1 %2 increase) changed endpoints)
-                  :else changed)]
+        changed (reduce (fn [doc atom]
+                          (let [increase (- (m/bond-valence after atom) (m/bond-valence before atom))]
+                            (cond
+                              (pos? increase) (consume-hydrogens doc atom increase)
+                              (neg? increase) (restore-hydrogens document doc atom increase)
+                              :else doc))) changed endpoints)]
     (if (and (= old-order 1) (> order 1))
       (clear-planar-carbon-stereo document changed endpoints) changed)))
 

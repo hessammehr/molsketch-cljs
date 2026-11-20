@@ -69,6 +69,22 @@
 (defn plain-single-bond? [bond]
   (and (= 1 (:order bond 1)) (#{:solid :bold} (:display bond :solid))))
 
+(defn dative-bond? [bond]
+  (contains? #{:dative :dative-end} (:display bond)))
+
+(defn dative-ends [bond]
+  (let [[a b] (ends bond)]
+    (if (= :dative-end (:display bond)) [b a] [a b])))
+
+(defn bond-valence [bond atom]
+  (if (and (dative-bond? bond) (= atom (first (dative-ends bond))))
+    0
+    (:order bond 1)))
+
+(defn- check-dative-order [bond]
+  (when (and (dative-bond? bond) (not= 1 (:order bond 1)))
+    (throw (ex-info "A coordinate bond has order one" {}))))
+
 (defn abbreviation-port-point
   "Convert a coordinate in a multi-ended fragment's local frame into drawing coordinates."
   [{:keys [pos abbreviation-axis]} [x y]]
@@ -224,7 +240,7 @@
       [(mapv (fn [id] (select-keys (get-in document [:nodes id])
                                   [:elem :charge :isotope :radical :hydrogen-count :valence :mass-difference :label :abbreviation])) ids)
        (vec (sort (for [[_ bond] (:bonds document) :when (some index (:nodes bond))]
-                    [(vec (sort (map index (:nodes bond)))) (:order bond 1)])))])))
+                    [(vec (sort (map index (:nodes bond)))) (if (dative-bond? bond) 9 (:order bond 1))])))])))
 
 (defn current-aromatic [document]
   (filterv (fn [{:keys [atoms signature systems]}]
@@ -632,6 +648,7 @@
           bond (merge (cond-> {:nodes #{a b} :ends [a b] :order 1}
                         (some some? ports) (assoc :abbreviation-ports ports))
                       properties)]
+      (check-dative-order bond)
       (when (or (and (nil? (first ports)) (get-in document [:nodes a :abbreviation :ports]))
                 (and (nil? (second ports)) (get-in document [:nodes b :abbreviation :ports])))
         (throw (ex-info "Expand the abbreviation to add another attachment bond" {})))
@@ -647,6 +664,7 @@
                (not= (select-keys before stereo-keys) (select-keys bond stereo-keys)) (dissoc :mol-stereo)
                (and (contains? properties :double-side) (nil? (:double-side properties))) (dissoc :double-side)
                (and (contains? properties :display2) (nil? (:display2 properties))) (dissoc :display2))]
+    (check-dative-order bond)
     (when (and (:abbreviation-ports bond) (not (plain-single-bond? bond)))
       (throw (ex-info "Expand the abbreviation to change this attachment bond type" {:bond id})))
     (assoc-in document [:bonds id] bond)))
@@ -673,7 +691,7 @@
           retain-arrow-anchors retain-brackets synchronize-groups retain-warnings retain-aromatic ring-fills/retain reconcile-schemes))))
 
 (defn bond-order [document id]
-  (reduce + 0 (map #(:order % 1) (incident-bonds document id))))
+  (reduce + 0 (map #(bond-valence % id) (incident-bonds document id))))
 
 (def valences {:C [4] :N [3 5] :O [2] :S [2 4 6] :P [3 5]
                :F [1] :Cl [1] :Br [1] :I [1] :B [3] :Si [4]})

@@ -1,0 +1,31 @@
+<?xml version="1.0" standalone="no" ?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg width="99px" height="76px" viewBox="0 0 99 76" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" >
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 1.23218 13.5864)" style="font:normal normal normal 200px 'Helvetica'" >
+H</text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 8.45386 15.8862)" style="font:normal normal normal 150px 'Helvetica'" >
+3</text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 12.625 13.5864)" style="font:normal normal normal 200px 'Helvetica'" >
+N</text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 39.8188 13.5864)" style="font:normal normal normal 200px 'Helvetica'" >
+Cu</text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 52.6021 10)" style="font:normal normal normal 150px 'Helvetica'" >
++</text>
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -68 -67)" d="M 2123.54,1540 L 1942.13,1586.35 L 1964.8,1540 L 1942.13,1492.65 L 2123.54,1540 L 2123.54,1540 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -68 -67)" d="M 1964.8,1530.93 L 1964.8,1549.07 L 1788.68,1549.07 L 1788.68,1530.93 L 1964.8,1530.93 Z " />
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 40.1533 48.9948)" style="font:normal normal normal 200px 'Helvetica'" >
+H</text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 47.375 51.2946)" style="font:normal normal normal 150px 'Helvetica'" >
+2</text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 40.1533 59.5864)" style="font:normal normal normal 200px 'Helvetica'" >
+N</text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 1.94141 70)" style="font:normal normal normal 150px 'Helvetica'" >
++</text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 6.32129 73.5864)" style="font:normal normal normal 200px 'Helvetica'" >
+Cu</text>
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -68 -67)" d="M 1772.62,2700.9 L 1909.85,2573.95 L 1912.39,2625.64 L 1954.86,2655.82 L 1772.62,2700.9 L 1772.62,2700.9 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -68 -67)" d="M 1916.69,2633.62 L 1908.09,2617.65 L 2111.76,2507.98 L 2120.36,2523.96 L 1916.69,2633.62 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -68 -67)" d="M 2503.05,2551.46 L 2496.95,2568.54 L 2316.72,2504.18 L 2322.82,2487.09 L 2503.05,2551.46 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -68 -67)" d="M 3288,1700 L 3106.59,1746.35 L 3129.26,1700 L 3106.59,1652.65 L 3288,1700 L 3288,1700 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -68 -67)" d="M 3129.26,1690.93 L 3129.26,1709.07 L 3000,1709.07 L 3000,1690.93 L 3129.26,1690.93 Z " />
+</svg>

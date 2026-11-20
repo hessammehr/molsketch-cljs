@@ -12,8 +12,10 @@
 (defn scale-factor [document] (:mol-scale document 20))
 
 (defn bond [a b order stereo]
-  {:nodes #{a b} :ends [a b] :order (if (= order 4) 1.5 order)
-   :display (if (and (= order 2) (= stereo 3)) :wavy (get {1 :wedge 6 :hash 4 :wavy} stereo :solid))
+  {:nodes #{a b} :ends [a b] :order (case order 4 1.5 9 1 order)
+   :display (cond (= order 9) :dative
+                  (and (= order 2) (= stereo 3)) :wavy
+                  :else (get {1 :wedge 6 :hash 4 :wavy} stereo :solid))
    :mol-stereo stereo})
 
 (defn validate [document]
@@ -150,13 +152,15 @@
     (assoc document :mol-source (cond-> {:text text :baseline document} (seq groups) (assoc :groups groups)))))
 
 (defn bond-fields [mapping b]
-  (let [[a z] (m/ends b)
-        reversed? (m/reversed-wedge? b)
-        [a z] (if reversed? [z a] [a z])]
-    [(mapping a) (mapping z) (if (= 1.5 (:order b)) 4 (:order b 1))
-     (if (m/crossed-double? b) 3
-       (get {:wedge 1 :wedge-end 1 :hollow 1 :hollow-end 1 :hash 6 :hash-end 6 :wavy 4}
-            (:display b) (:mol-stereo b 0)))]))
+  (if (m/dative-bond? b)
+    (let [[donor acceptor] (m/dative-ends b)]
+      [(mapping donor) (mapping acceptor) 9 0])
+    (let [[a z] (m/ends b)
+          [a z] (if (m/reversed-wedge? b) [z a] [a z])]
+      [(mapping a) (mapping z) (if (= 1.5 (:order b)) 4 (:order b 1))
+       (if (m/crossed-double? b) 3
+         (get {:wedge 1 :wedge-end 1 :hollow 1 :hollow-end 1 :hash 6 :hash-end 6 :wavy 4}
+              (:display b) (:mol-stereo b 0)))])))
 
 (defn property-lines [nodes mapping property code]
   (for [entries (partition-all 8 (filter (fn [[_ node]] (some? (get node property))) nodes))]
@@ -226,6 +230,7 @@
                       (map-indexed (fn [i [_ b]]
                                      (let [[a z order stereo] (bond-fields mapping b)]
                                        (str "M  V30 " (inc i) " " order " " a " " z
+                                            (when (m/dative-bond? b) " DISP=DATIVE")
                                             (when (pos? stereo) (str " CFG=" (get {1 1 4 2 6 3 3 2} stereo 0)))))) bonds)
                       ["M  V30 END BOND"]
                       (sgroups/v3000-lines (:mol-sgroups document) mapping bond-ids)
@@ -254,6 +259,7 @@
            (source-matches? document (get-in document [:mol-source :baseline])))
     (get-in document [:mol-source :text])
     ((if (or (seq (m/stereo-groups document)) (> (count (:nodes document)) 999) (> (count (:bonds document)) 999)
+             (some m/dative-bond? (vals (:bonds document)))
              (some #(> (:atom-map % 0) 999) (vals (:nodes document)))
              (some #(or (seq (:head-bonds %)) (seq (:bond-pairs %))) (:mol-sgroups document)))
        write-v3000 write-v2000) document)))

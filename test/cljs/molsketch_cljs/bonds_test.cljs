@@ -48,6 +48,69 @@
 
 (defn rendered-polygons [document id] (shape-polygons (drawing/bond document id)))
 
+(deftest dative-bond-vector-head-and-shaft-match-native-artwork
+  (let [root "test/fixtures/native/coordinate-controls"
+        document (cdxml/read (fs/readFileSync (str root ".cdxml") "utf8"))
+        [head shaft] (mapv #(vec (take 4 %)) (drop 5 (native-polygons (str root ".svg"))))
+        [actual] (rendered-polygons document 15)
+        [[_ {:keys [x1 y1 x2 y2]}]] (drawing/bond-primitives (drawing/bond document 15))]
+    ;; The unlabelled control isolates the arrow geometry from label autoposition.
+    (is (= 4 (count head) (count actual)))
+    (is (every? #(< % 0.026) (map v/distance actual head)))
+    (is (< (v/distance [x1 y1] (midpoint (nth shaft 2) (nth shaft 3))) 0.001))
+    (is (< (v/distance [x2 y2] (midpoint (first shaft) (second shaft))) 0.001))
+    (let [reversed (construction/change-bond document 5 {:display :dative-end})
+          reopened (cdxml/read (cdxml/write reversed))]
+      (is (= [4 3] (m/dative-ends (get-in reopened [:bonds 5]))))
+      (is (empty? (filter #(= :unsupported-chemistry (:kind %)) (:warnings reopened))))
+      (is (not (m/dative-bond? (get-in (cdxml/read (cdxml/write (construction/change-bond reversed 5 {:display :solid})))
+                                       [:bonds 5])))))))
+
+(deftest dative-bond-uses-only-acceptor-valence-and-survives-chemical-exports
+  (async done
+    (let [base (-> m/blank
+                   (assoc :nodes {1 {:pos [0 0] :elem :C}
+                                  2 {:pos [14.4 0] :elem :N :hydrogen-count 2}
+                                  3 {:pos [54.4 0] :elem :Cu :charge 1}})
+                   (m/connect 1 2))
+          drawn (construction/draw-bond base 2 3 {:display :dative})
+          reversed (construction/change-bond drawn 5 {:display :dative-end})
+          double (construction/change-bond drawn 5 {:order 2})
+          mol (molfile/write drawn)]
+      (is (= [1 1] (mapv #(m/bond-order drawn %) [2 3])))
+      (is (= 2 (m/hydrogens drawn 2)))
+      (is (= 1 (m/hydrogens reversed 2)))
+      (is (= 2 (m/hydrogens (construction/change-bond reversed 5 {:display :dative}) 2)))
+      (is (= :solid (get-in double [:bonds 5 :display])))
+      (is (str/includes? mol "M  V30 2 9 2 3"))
+      (is (thrown? js/Error (m/connect base 2 3 {:display :dative :order 2})))
+      (-> (chemistry/read-smiles "CN->[Cu+]")
+          (.then (fn [inserted]
+                   (js/Promise.all
+                    (into-array (map chemistry/write-smiles
+                                     [drawn inserted
+                                      (cdxml/read (cdxml/write drawn))
+                                      (chemdraw/read (chemdraw/write drawn))
+                                      (molfile/read mol)])))))
+          (.then (fn [identities]
+                   (is (= (repeat 5 "C[NH2]->[Cu+]") (array-seq identities)))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest standalone-dative-bond-survives-a-native-resave
+  (let [coordinates (fn [filename]
+                      (let [document (cdxml/read (fs/readFileSync filename "utf8"))
+                            dative (filter m/dative-bond? (vals (:bonds document)))
+                            [donor acceptor] (mapv (:nodes document) (m/dative-ends (first dative)))]
+                        (is (= 2 (count (:bonds document))))
+                        (is (= 1 (count dative)))
+                        (is (= [:N 2 :Cu 1]
+                               [(:elem donor) (:hydrogen-count donor) (:elem acceptor) (:charge acceptor)]))
+                        [(:pos donor) (:pos acceptor)]))
+        browser (coordinates "test/fixtures/transfer/drawn-coordinate-bond.cdxml")
+        native (coordinates "test/fixtures/native/drawn-coordinate-native.cdxml")]
+    (is (every? #(< % 0.01) (map v/distance browser native)))))
+
 (deftest compact-bonds-stop-at-both-labels
   (let [document (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [9 0] :elem :O}}
                                :bonds {3 {:nodes #{1 2} :ends [1 2]}})

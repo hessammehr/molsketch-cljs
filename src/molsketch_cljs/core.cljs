@@ -943,11 +943,12 @@
 (def bond-display-options
   [[:solid "Solid"] [:bold "Bold"] [:dash "Dashed"]
    [:wedge "Wedge from 1"] [:wedge-end "Wedge from 2"] [:hash "Hashed wedge from 1"] [:hash-end "Hashed wedge from 2"]
-   [:wavy "Wavy"] [:hollow "Hollow wedge from 1"] [:hollow-end "Hollow wedge from 2"]])
+   [:wavy "Wavy"] [:hollow "Hollow wedge from 1"] [:hollow-end "Hollow wedge from 2"]
+   [:dative "Coordinate 1 → 2"] [:dative-end "Coordinate 2 → 1"]])
 
 (defn bond-choice [{:keys [app-state]} field label value options]
   [:label [:span label]
-   [:select {:value (str value) :auto-focus (= field :order)
+   [:select {:value (str value) :auto-focus (= field :order) :aria-label label
              :on-change #(let [choice (.-value (.-target %))]
                            (swap! app-state editor/preview-bond field
                                   (ffirst (filter (fn [[key]] (= choice (str key))) options))))}
@@ -1250,7 +1251,8 @@
    ["Wedge" {:order 1 :display :wedge} "W"]
    ["Hashed wedge" {:order 1 :display :hash} "H"]
    ["Reverse wedge" {:order 1 :display :wedge-end} "Shift+W"]
-   ["Reverse hashed wedge" {:order 1 :display :hash-end} "Shift+H"]])
+   ["Reverse hashed wedge" {:order 1 :display :hash-end} "Shift+H"]
+   ["Coordinate bond" {:order 1 :display :dative} nil]])
 
 (def brush-previews
   (into {}
@@ -1620,9 +1622,10 @@
     :bond (let [properties (:bond-properties state)
                 [label] (first (filter #(= properties (second %)) brush-options))]
             (cond
-              (editor/wedge-brush-reverses? (editor/document state) (:hover state) (:display properties))
-              "Click to reverse the wedge direction"
+              (editor/brush-reversal (editor/document state) (:hover state) (:display properties))
+              (if (m/dative-bond? properties) "Click to reverse the coordinate bond" "Click to reverse the wedge direction")
               (= :bonds (first (:hover state))) (str "Click to apply " (str/lower-case (or label "single")))
+              (m/dative-bond? properties) "Drag from the donor atom to the acceptor"
               :else (str (or label "Single") " bond · Click an atom or drag")))
     :element (str (name (:element-tool state)) " · Click an atom to replace it, or click blank space to add one")
     :ring (let [{:keys [error link replaced-hydrogens]} (:ring-preview state)

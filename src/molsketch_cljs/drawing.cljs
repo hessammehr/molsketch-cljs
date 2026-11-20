@@ -488,6 +488,20 @@
       [:g {:data-bond id}
        (when (not= p q)
         (cond
+         (m/dative-bond? b)
+         (let [[from tip] (if (= :dative-end display) [q p] [p q])
+               heading (v/normalize (v/displacement from tip) 1)
+               across [(- (second heading)) (first heading)]
+               unit (min width (/ (v/distance from tip) 10))
+               local (fn [along sideways]
+                       (v/translate tip (v/scale (v/translate (v/scale heading along)
+                                                              (v/scale across sideways)) unit)))
+               rear (local -8.75 0)]
+           ;; The native coordinate head has a straight-sided notch.
+           (list (with-meta (line from rear attrs) {:key :shaft})
+                 ^{:key :head} [:polygon {:fill color
+                                          :points (points [tip (local -10 2.5825) rear (local -10 -2.5825)])}]))
+
          stereo?
          (map-indexed (fn [i outline]
                         (with-meta [:polygon {:points (points outline) :fill color}] {:key i}))

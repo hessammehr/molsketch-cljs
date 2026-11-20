@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE CDXML SYSTEM "http://www.cambridgesoft.com/xml/cdxml.dtd">
+<CDXML BondLength="14.3984375" BoldWidth="2" HashSpacing="1.92755126953125" LabelFace="96" LabelFont="3" LabelSize="10" LineWidth="0.907073974609375" MarginWidth="1.6015625">
+<fonttable><font charset="utf-8" id="3" name="Helvetica"/></fonttable>
+<colortable><color r="1" g="1" b="1"/><color r="0" g="0" b="0"/></colortable>
+<page id="1">
+<fragment id="2"><n id="3" p="85 77" Element="7" NumHydrogens="3"/><n id="4" p="111 77" Element="29" Charge="1"/><b id="5" B="3" E="4" Order="dative" Display="Solid"/></fragment>
+<fragment id="6"><n id="7" p="111 123" Element="7" NumHydrogens="2"/><n id="8" p="85 137" Element="29" Charge="1"/><n id="9" p="125 128" Element="6"/><b id="10" B="7" E="8" Order="dative" Display="Solid"/><b id="11" B="7" E="9" Order="1"/></fragment>
+<fragment id="12"><n id="13" p="150 85" Element="6"/><n id="14" p="164.4 85" Element="6"/><b id="15" B="13" E="14" Order="dative" Display="Solid"/></fragment>
+</page></CDXML>

@@ -66,6 +66,7 @@ Click **Ring fill**, pick a pastel, and click or drag through ring interiors. A 
 - **+ / −** or **Charge + / Charge −** in the atom menu adjusts charge. A formula with the usual hydrogen count for its bonds and charge updates with it, so a carboxylic **OH** becomes **O⁻**. Use **Atom properties** to set both fields explicitly. **.** cycles radical types. Imported label styling is retained.
 - Hover a bond and press **1–3** for its order, **W** for a wedge, or **H** for a hashed wedge. Add **Shift** to start the wedge at the other end.
 - With the matching wedge brush active, click an existing wedge to reverse its narrow and wide ends.
+- Choose **Coordinate bond** from the **Bond** chevron and drag from donor to acceptor. Click an existing coordinate bond with that brush to reverse its direction. CDX, CDXML, V3000 MOL/SDF, and SMILES preserve the bond and its direction.
 - Hover a bond and press **Enter** for a live preview of bond order, stroke, and double-bond placement. The numbered ends show where each wedge starts and the direction used for left and right. **Enter** applies the edit and **Escape** cancels.
 - Point at a double bond or select it and press **L**, **R**, or **C** to place its second stroke on the left or right of the bond direction, or centre both strokes.
 - Increasing bond order uses up explicit hydrogens on the bonded atoms. A carbon that becomes planar loses its tetrahedral stereo marks, while wedges assigned to neighbouring centres stay in place.

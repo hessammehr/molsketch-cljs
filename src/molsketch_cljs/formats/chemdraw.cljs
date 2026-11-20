@@ -168,7 +168,7 @@
     (prop object 0x422) (assoc :radical (number-prop object 0x422 0))
     (prop object 0x42b) (assoc :hydrogen-count (number-prop object 0x42b 0))))
 
-(def bond-orders {1 1 2 2 4 3 128 1.5})
+(def bond-orders {1 1 2 2 4 3 128 1.5 4096 1})
 
 (defn object-style [object colors]
   (not-empty
@@ -181,9 +181,10 @@
   [(number-prop object 0x604 0) (number-prop object 0x605 0)])
 
 (defn read-bond-data [object]
-  (let [[a b :as ends] (bond-end-ids object)]
-    (cond-> {:nodes #{a b} :ends ends :order (get bond-orders (number-prop object 0x600 1) 1)
-             :display (get displays (number-prop object 0x601 0) :solid)}
+  (let [[a b :as ends] (bond-end-ids object)
+        order (number-prop object 0x600 1)]
+    (cond-> {:nodes #{a b} :ends ends :order (get bond-orders order 1)
+             :display (if (= order 4096) :dative (get displays (number-prop object 0x601 0) :solid))}
       (prop object 0xa) (assoc :z-order (signed-prop object 0xa 0))
       (prop object 0x602) (assoc :display2 (if (= 1 (number-prop object 0x602 0)) :dash :solid))
       (prop object 0x603)
@@ -432,7 +433,7 @@
                           (some #(prop object %) [0x42e 0x42f]) (conj [:implicit-stereo "implicit hydrogen stereochemistry"])
                           (and (pos? (number-prop object 0x446 0)) (not (stereo-groups (:id object))))
                           (conj [:enhanced-stereo "enhanced stereochemistry without a supported tetrahedral bond configuration"]))
-                 0x8005 (when-not (#{1 2 4 128} (number-prop object 0x600 1)) [[:bond-order "an unsupported bond order"]])
+                 0x8005 (when-not (bond-orders (number-prop object 0x600 1)) [[:bond-order "an unsupported bond order"]])
                  0x8003 (when (or (pos? (number-prop object 0x500 0)) (pos? (number-prop object 0x502 0)))
                           [[:relative-stereo "relative or racemic stereochemistry"]])
                  nil)]
@@ -682,11 +683,13 @@
                                 0x705 (cdx/bytes (get {:right 3 :above 4 :below 5} alignment 1) 1)} :children []}] []))})
 
 (defn bond-tree [resources id bond]
-  (let [[a b] (m/ends bond)]
+  (let [dative? (m/dative-bond? bond)
+        [a b] (if dative? (m/dative-ends bond) (m/ends bond))
+        order (if dative? 4096 (get {1 1 2 2 3 4 1.5 128} (:order bond 1) 1))]
     {:tag 0x8005 :id id :children []
      :properties (cond-> (merge (geometry-style-properties (:style bond))
                                 {0x604 (cdx/bytes a 4) 0x605 (cdx/bytes b 4)
-                  0x600 (cdx/bytes (get {1 1 2 2 3 4 1.5 128} (:order bond 1) 1) 2)
+                                 0x600 (cdx/bytes order 2)
                                  0x601 (cdx/bytes (get display-codes (:display bond :solid) 0) 2)})
                    (some? (:z-order bond)) (assoc 0xa (cdx/bytes (:z-order bond) 2))
                    (some? (:display2 bond)) (assoc 0x602 (cdx/bytes (get {:solid 0 :dash 1} (:display2 bond)) 2))
@@ -782,7 +785,10 @@
         managed {:ends [0x604 0x605] :nodes [0x604 0x605] :order [0x600] :display [0x601]
                  :display2 [0x602] :double-side [0x603] :z-order [0xa]}
         changed (mapcat (fn [[key tags]] (when (not= (get before key) (get after key)) tags)) managed)
-        changed (cond-> (set changed) (not= (get-in before [:style :color]) (get-in after [:style :color])) (conj 0x301))]
+        changed (cond-> (set changed)
+                  (not= (m/dative-bond? before) (m/dative-bond? after)) (conj 0x600)
+                  (not= (= :dative-end (:display before)) (= :dative-end (:display after))) (conj 0x604 0x605)
+                  (not= (get-in before [:style :color]) (get-in after [:style :color])) (conj 0x301))]
     (-> (reduce (fn [object tag]
                   (update object :properties #(if-let [value (get properties tag)] (assoc % tag value) (dissoc % tag)))) original changed)
         (patch-geometry-style (:style before) (:style after)))))
