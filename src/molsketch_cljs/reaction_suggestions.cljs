@@ -92,16 +92,16 @@
   (let [pluses (into {} (keep (fn [[id object]]
                                 (when (reactions/plus-sign? object) [id (drawing/bounds document [] [id])])))
                     (:objects document))]
-    (when (seq pluses)
-      {:unit (:bond-length (drawing/style document {})) :shafts (arrow-shafts document) :plus-boxes pluses
-       :entries (into (mapv (fn [[atoms box]] (positioned {:kind :molecule :atoms (vec (sort atoms))} box))
-                           participant-boxes)
-                      (map (fn [[id box]] (positioned {:kind :plus :object id} box)))
-                      pluses)})))
+    {:unit (:bond-length (drawing/style document {})) :shafts (arrow-shafts document) :plus-boxes pluses
+     :entries (into (mapv (fn [[atoms box]] (positioned {:kind :molecule :atoms (vec (sort atoms))} box))
+                         participant-boxes)
+                    (map (fn [[id box]] (positioned {:kind :plus :object id} box)))
+                    pluses)}))
 
 (defn direct-roles [{:keys [shafts entries unit] :as context} id arrow source product]
   ;; A clear lane can extend an explicit pick. It cannot replace the picked molecule.
-  (let [reading (when (and context arrow) (read-arrow {:arrows [id]} (assoc shafts id (shaft arrow)) entries unit true))
+  (let [reading (when (and (seq (:plus-boxes context)) arrow)
+                  (read-arrow {:arrows [id]} (assoc shafts id (shaft arrow)) entries unit true))
         sides (for [[role atoms] [[:reactants source] [:products product]]
                     :let [chosen (vec (sort atoms))
                           {:keys [molecules pluses]} (get reading role)]]
@@ -110,6 +110,40 @@
                     [role (vec (ordered (map :atoms molecules))) (ordered pluses)])
                   [role [chosen] []]))]
     (reduce (fn [roles [role atoms pluses]] (-> roles (assoc role atoms) (update :pluses into pluses))) {:pluses []} sides)))
+
+(defn separator-context [document boxes]
+  (let [steps (mapcat val (:schemes document))
+        uses (frequencies (mapcat :arrows steps))]
+    (assoc (direct-context document boxes)
+           :boxes boxes :claimed (into #{} (mapcat m/step-atoms) steps)
+           :steps (vec (for [[scheme steps] (:schemes document)
+                             [index step] (map-indexed vector steps)
+                             :let [arrow (reactions/single-straight-arrow document step)]
+                             :when (= 1 (uses arrow))]
+                         [[:schemes scheme index] arrow step])))))
+
+(defn separator-link [{:keys [boxes claimed steps entries unit shafts]} id mark]
+  (let [box (into [] cat (drawing/plus-corners mark))
+        entries (conj entries (positioned {:kind :plus :object id} box))
+        [target other]
+        (take 2
+              (for [[path arrow step] steps
+                    :let [reading (read-arrow step shafts entries unit true)]
+                    role m/reaction-molecule-roles
+                    :let [{:keys [molecules pluses]} (get reading role)
+                          prior (into #{} (map set) (step role))
+                          drawn (mapv :atoms molecules)
+                          additional (remove (comp prior set) drawn)
+                          index (first (keep-indexed #(when (= id %2) %1) pluses))]
+                    :when (and (some? index)
+                               (= #{id} (set/difference (set pluses) (set (:pluses step))))
+                               (set/subset? prior (into #{} (map set) drawn))
+                               (<= (count additional) 1)
+                               (not-any? claimed (first additional)))]
+                {:path path :arrow arrow :role role :molecule (first additional)
+                 :box (boxes (set (first additional)))
+                 :gap (mapv (comp boxes set) (subvec drawn index (+ index 2)))}))]
+    (when-not other target)))
 
 (defn closest [distance unit matches]
   (let [[a b] (sort-by distance matches)]

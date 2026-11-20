@@ -777,10 +777,16 @@
         (for [id crossing-bonds]
           ^{:key id}
           [:g {:data-ring-crossing id} (bond-highlight document id colour)])]))
-   (when (and (= :plus (:tool state)) (nil? (:gesture state)))
-     (when-let [point (editor/pointer-position state)]
-       [:g {:opacity 0.65 :data-plus-preview true}
-        (drawing/plus-artwork (m/plus-mark document point) (assoc (drawing/style document {}) :color "#367d80"))]))
+   (when-let [{:keys [mark link]} (:plus-preview state)]
+     (let [{:keys [arrow role box]} link
+           bounds (when arrow (cond-> [(picking/object-box document arrow)] box (conj box)))]
+       [:g {:opacity 0.65 :data-plus-preview true :data-plus-link (some-> role name)}
+        (drawing/plus-artwork mark (assoc (drawing/style document mark) :color "#367d80"))
+        (for [[l t r b] bounds
+              :let [padding (/ 5 zoom)]]
+          ^{:key l} [:rect {:x (- l padding) :y (- t padding) :width (+ (- r l) (* 2 padding))
+                            :height (+ (- b t) (* 2 padding)) :rx padding
+                            :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))}])]))
    (when (and (= :ring-fill (:tool state)) (nil? (:gesture state)))
      (when-let [point (editor/pointer-position state)]
        (when-let [points (:points (ring-fills/shape-at document point))]
@@ -1948,7 +1954,13 @@
                (#{:normal :equilibrium} (:arrow-style state :normal))
                "Drag between molecules to link them, or drag in blank space for a free arrow"
                :else "Drag an arrow from tail to head"))
-    :plus "Click between molecules to place the plus sign · Esc to cancel"
+    :plus (if-let [{:keys [role molecule]} (get-in state [:plus-preview :link])]
+            (str (cond
+                   (nil? molecule) "Click to link the plus sign"
+                   (= role :reactants) "Click to add this reactant"
+                   :else "Click to add this product")
+                 " · Shift places a free plus sign")
+            "Click between molecules to place the plus sign · Esc to cancel")
     :text (if (and (not (get-in state [:pointer-modifiers :alt]))
                    (editor/condition-target (editor/document state) (:hover state)))
             "Click to add a reaction condition · Alt-click for a free caption"
@@ -2007,7 +2019,8 @@
 
 (defn editor-view [{:keys [app-state svg-element attach-canvas id-prefix] :as session} label]
   (let [state @app-state
-        state (assoc state :ring-preview (editor/ring-preview state) :curve-start (editor/curve-start-contact state))
+        state (assoc state :ring-preview (editor/ring-preview state) :curve-start (editor/curve-start-contact state)
+                     :plus-preview (editor/plus-preview state))
         document (editor/document state)
         ring-document (get-in state [:ring-preview :document])
         alignment (:alignment state)

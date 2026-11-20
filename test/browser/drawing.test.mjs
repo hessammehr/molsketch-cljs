@@ -6522,6 +6522,104 @@ test("drag a linked arrow end to replace the product in a two-step route", async
   }
 });
 
+test("place a plus sign to add a co-reactant to an existing two-step route", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  for (const [name, x] of [["5-ring", 108], ["Ring", 300], ["Benzene", 620], ["5-ring", 940]]) {
+    await tool(name);
+    await click(x, 270);
+  }
+  await countBonds(22);
+  const bonds = await lineGeometry(canvas);
+  await tool("Arrow");
+  await drag([300, 270], [620, 270]);
+  await drag([620, 270], [940, 270]);
+  const plus = page.getByRole("button", { name: "Plus sign", exact: true });
+  const linked = canvas.locator('[data-plus-link="reactants"]');
+  const save = async (format, artifact = false) => {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [file] = await Promise.all([page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
+    const name = `added-co-reactant.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder && artifact) await file.saveAs(resolve(folder, name));
+    return { name, mimeType: "application/octet-stream", buffer: await readFile(await file.path()) };
+  };
+  const identity = async () => (await save("smiles")).buffer.toString().trim().split(/\n/);
+  const before = ["C1CCCCC1>>c1ccccc1", "c1ccccc1>>C1CCCC1", "C1CCCC1"];
+  assert.deepEqual(await identity(), before);
+  const gap = await point([200, 263]);
+  await plus.click();
+  await page.mouse.move(...gap);
+  await linked.waitFor();
+  const sign = await linked.locator("line").first().evaluate(line => {
+    const center = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+    return [center.x, center.y];
+  });
+  near(sign[1], (await point([200, 270]))[1], 0.05);
+  assert.notEqual(sign[0], gap[0]);
+  await screenshot(page, "co-reactant-placement-preview.png");
+  await page.keyboard.down("Shift");
+  await linked.waitFor({ state: "detached" });
+  await page.mouse.click(...gap);
+  await page.keyboard.up("Shift");
+  assert.deepEqual(await identity(), before);
+  await canvas.press("Control+z");
+
+  await plus.click();
+  await page.mouse.move(...gap);
+  await linked.waitFor();
+  await page.mouse.click(...gap);
+  await page.getByRole("status").getByText("Reactant and plus sign linked", { exact: true }).waitFor();
+  const after = await identity();
+  assert.equal(after.length, 2);
+  assert.deepEqual(after[0].split(">>")[0].split(".").sort(), ["C1CCCC1", "C1CCCCC1"].sort());
+  assert.equal(after[0].split(">>")[1], "c1ccccc1");
+  assert.equal(after[1], before[1]);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  await canvas.press("Control+z");
+  assert.deepEqual(await identity(), before);
+  await canvas.press("Control+Shift+z");
+  assert.deepEqual(await identity(), after);
+  await click(1080, 460);
+  await screenshot(page, "co-reactant-linked.png");
+  const files = [await save("cdxml", true), await save("cdx", true)];
+  const xml = new DOMParser().parseFromString(files[0].buffer.toString(), "application/xml");
+  const [first, second] = Array.from(xml.getElementsByTagName("step"));
+  const id = first.getAttribute("ReactionStepPlusses");
+  assert.ok(id);
+  assert.equal(Array.from(xml.getElementsByTagName("t")).find(t => t.getAttribute("id") === id)?.textContent, "+");
+  assert.ok(!second.getAttribute("ReactionStepPlusses"));
+  files.push({ name: "added-co-reactant-native.cdx", mimeType: "application/octet-stream",
+    buffer: await readFile(new URL("../fixtures/native/added-co-reactant.cdx", import.meta.url)) });
+  for (const file of files) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await countBonds(22);
+    assert.deepEqual(await identity(), after);
+    await tool("Select");
+    const shaft = await canvas.locator('path[fill="none"][stroke-width]').first().evaluate(path => {
+      const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+      return [p.x, p.y];
+    });
+    await page.mouse.click(...shaft);
+    await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+    const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+    const step = scheme.getByLabel("Reaction step", { exact: true });
+    const role = canvas.locator('[data-reaction-role="pluses"]');
+    await step.selectOption("0");
+    await role.waitFor();
+    assert.equal(await role.count(), 1);
+    await step.selectOption("1");
+    await role.waitFor({ state: "detached" });
+    await scheme.getByRole("button", { name: "Cancel", exact: true }).click();
+  }
+});
+
 test("link and move the molecules on both plus-separated sides of a reaction", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Bond");

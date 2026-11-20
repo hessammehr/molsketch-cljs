@@ -393,6 +393,31 @@
     (is (= direct (read (assoc-in suggestion-document [:objects 9 :pos] [43 119]) #{2} #{3})))
     (is (= direct (read (assoc-in suggestion-document [:objects 13] {:kind :arrow :from [46 90] :to [60 90]}) #{2} #{3})))))
 
+(deftest placing-a-separator-keeps-existing-reaction-roles
+  (let [step {:id 21 :reactants [[2]] :products [[3]] :arrows [8] :above [{:object 10}]}
+        base (-> suggestion-document
+                 (update :objects dissoc 9)
+                 (assoc :schemes {20 [step]}))
+        link (fn [document point]
+               (suggestions/separator-link (suggestions/separator-context document (geometry/participant-boxes document))
+                                            40 (m/plus-mark document point)))
+        opposite (-> base
+                     (assoc-in [:schemes 20 0] (reactions/reverse-step step))
+                     (assoc-in [:objects 8 :from] [157 90])
+                     (assoc-in [:objects 8 :to] [90 90]))
+        two-shafts (-> base
+                       (assoc-in [:objects 23] (get-in base [:objects 8]))
+                       (update-in [:schemes 20] conj (assoc step :id 22 :arrows [23])))]
+    (is (= {:path [:schemes 20 0] :arrow 8 :role :reactants :molecule [1]}
+           (select-keys (link base [43 90]) [:path :arrow :role :molecule])))
+    (is (= [1] (:molecule (link opposite [43 90]))))
+    (is (= :products (:role (link opposite [43 90]))))
+    (is (= :reactants (:role (link (assoc-in base [:schemes 20 0 :reactants] [[1] [2]]) [43 90]))))
+    (is (nil? (:molecule (link (assoc-in base [:schemes 20 0 :reactants] [[1] [2]]) [43 90]))))
+    (is (nil? (link two-shafts [43 90])))
+    (is (nil? (link (assoc-in base [:schemes 20 0 :below] [{:atoms [1]}]) [43 90])))
+    (is (nil? (link base [43 119])))))
+
 (deftest suggests-a-sequence-in-chemical-order-with-a-shared-intermediate
   (let [document suggestion-document
         initial (assoc (editor/create document) :selection (m/all-items document))

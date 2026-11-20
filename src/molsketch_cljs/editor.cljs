@@ -954,10 +954,38 @@
       :bonds (assoc state :message "Click a bond end to change its atom")
       (set-element (assoc state :hover nil :selection #{}) element point))))
 
-(defn place-plus [state point]
-  (let [doc (document state) id (m/next-id doc)]
-    (-> state (commit (assoc-in doc [:objects id] (with-drawing-colour state (m/plus-mark doc point))))
-        (assoc :tool :arrow :selection #{} :hover nil :message nil))))
+(defonce ^:private separator-contexts (js/WeakMap.))
+
+(defn- separator-context [document]
+  (or (.get separator-contexts document)
+      (let [context (reaction-suggestions/separator-context document (reaction-geometry/participant-boxes document))]
+        (.set separator-contexts document context)
+        context)))
+
+(defn- plus-placement [state point modifiers]
+  (let [doc (document state)
+        id (m/next-id doc)
+        mark (with-drawing-colour state (m/plus-mark doc point))
+        link (when (and (seq (:schemes doc)) (not (:shift modifiers)))
+               (reaction-suggestions/separator-link (separator-context doc) id mark))
+        center (when link (apply reaction-geometry/gap-center (:gap link)))]
+    {:id id :mark (cond-> mark center (assoc :pos center)) :link link}))
+
+(defn plus-preview [state]
+  (when (and (= :plus (:tool state)) (nil? (:gesture state)))
+    (when-let [point (pointer-position state)]
+      (plus-placement state point (:pointer-modifiers state)))))
+
+(defn place-plus [state point modifiers]
+  (let [{:keys [id mark link]} (plus-placement state point modifiers)
+        {:keys [path role molecule]} link
+        doc (cond-> (assoc-in (document state) [:objects id] mark)
+              link (update-in (conj path :pluses) (fnil conj []) id)
+              molecule (update-in (conj path role) conj molecule))
+        message (cond
+                  molecule (if (= role :reactants) "Reactant and plus sign linked" "Product and plus sign linked")
+                  link "Plus sign linked")]
+    (-> state (commit doc) (assoc :tool :arrow :selection #{} :hover nil :message message))))
 
 (defn pointer-down [state point modifiers]
   (cond
@@ -969,7 +997,7 @@
     (:branch-edit state) (place-branch (preview-branch (track-pointer state point modifiers) point modifiers))
     (:reaction-extension state) (place-extension (preview-extension state point modifiers))
     (:reaction-edit state) (update state :reaction-edit reaction-edit/change reaction-edit/pick (target state point))
-    (= :plus (:tool state)) (place-plus state point)
+    (= :plus (:tool state)) (place-plus state point modifiers)
     (= :ring-fill (:tool state)) (begin-ring-fill state point modifiers)
     (= :erase (:tool state)) (begin-erase state point modifiers)
     (= :element (:tool state)) (place-element (assoc state :message nil) point)
@@ -1678,7 +1706,7 @@
       (and (= :template (:tool state)) (:template-point state))
       (hover-template state (:template-point state) modifiers)
       (= :bridge (:tool state)) (refresh-bridge state modifiers)
-      (or (= :ring (:tool state)) (curved-arrow-tool? state)) (update state :pointer-modifiers merge modifiers)
+      (or (#{:ring :plus} (:tool state)) (curved-arrow-tool? state)) (update state :pointer-modifiers merge modifiers)
       :else state)))
 
 (defn finish-bridge-drag [state point modifiers moved?]

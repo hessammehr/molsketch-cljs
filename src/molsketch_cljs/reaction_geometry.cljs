@@ -424,7 +424,7 @@
           (first (sort-by #(distance-to-box end (boxes %)) (filter boxes molecules))))
         (lane-molecules step) [(:from arrow) (:to arrow)]))
 
-(defn- gap-center [a b]
+(defn gap-center [a b]
   (when (and a b)
     (let [start (v/box-center a)
           end (v/box-center b)

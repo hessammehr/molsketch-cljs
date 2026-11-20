@@ -176,6 +176,8 @@ native/ecdysteroid-epimer.cdx and .cdxml are ChemDraw 18 re-saves of the referen
 
 native/ecdysteroid-unknown.cdx and .svg come from ChemDraw 18 after marking that centre unknown in Molsketch. The sample keeps nine oriented stereobonds and one wavy bond. The wavy bond’s Bézier controls agree with the native wave within 0.001 after aligning and scaling along its axis. The oxygen end differs by 0.187 pt along the axis.
 
+native/added-co-reactant.cdx and .svg record the ChemDraw 18 re-save of a standalone route after adding a co-reactant and a centred separator. The re-save retains both step identities, the separator's link and position, and every atom position.
+
 ## Reviewing changes
 
 transfer/doublet-resources-input.cdxml records the corrected exporter output for the synthetic atom sheet. transfer/doublet-resources-native.cdxml is ChemDraw 18's saved result from an XML-equivalent control with its resource tables before the page. The doublet remains chemically identified, without an unspecified-node warning. Moving only the tables resolved the CDXML failure; FractionalWidths-only and InterpretChemically-only controls did not. These are interoperability evidence, not additional independent visual targets. The separate binary CDX doublet issue and native triplet normalization remain under investigation.
