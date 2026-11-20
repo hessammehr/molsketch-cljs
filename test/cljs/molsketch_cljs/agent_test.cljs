@@ -584,6 +584,38 @@
           (.then (fn [smiles] (is (apply = (array-seq smiles))) (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest crowded-template-attachment-matches-the-canvas-and-native-saves
+  (async done
+    (let [authored (cdxml/read (fs/readFileSync "test/fixtures/transfer/three-chair-attachment.cdxml" "utf8"))
+          binary (-> (fs/readFileSync "test/fixtures/native/three-chair-attachment-resaved.cdx") cdx/read chemdraw/read)
+          xml (cdxml/read (fs/readFileSync "test/fixtures/native/three-chair-attachment-resaved.cdxml" "utf8"))
+          attachment-atoms (range 41 47)
+          removed (mapv #(vector :nodes %) attachment-atoms)
+          bonds #(update-vals (:bonds %) (fn [bond] [(m/ends bond) (:order bond 1) (:display bond :solid)]))
+          expected "C1CCC(OC2CCC(OC3CCCOC3)CC2)OC1.C1CCCCC1.C1CCCCC1"
+          request (plan authored #{} [{:op "delete" :items removed}
+                                      {:op "template" :name "oxane-chair" :atom 13 :anchor 1
+                                       :atoms ["ring-1" "ring-2" "ring-3" "ring-4" "ring-5" "ring-6"]
+                                       :attachment "link"}])]
+      (doseq [[document tolerance] [[binary 0] [xml 0.006]]]
+        (is (= (set (keys (:nodes authored))) (set (keys (:nodes document)))))
+        (is (= (bonds authored) (bonds document)))
+        (is (every? (fn [[id {:keys [pos]}]]
+                      (<= (v/distance pos (get-in document [:nodes id :pos])) tolerance))
+                    (:nodes authored))))
+      (-> (agent/apply-plan authored #{} request)
+          (.then (fn [{:keys [document ids]}]
+                   (let [pos #(get-in %1 [:nodes %2 :pos])
+                         atom-ids (map #(second (ids (str "ring-" %))) (range 1 7))]
+                     (is (= [13 (first atom-ids)] (m/ends (get-in document (ids "link")))))
+                     (is (every? (fn [[a b]] (< (v/distance (pos authored a) (pos document b)) 0.0001))
+                                 (map vector attachment-atoms atom-ids)))
+                     (is (= (apply dissoc (:nodes authored) attachment-atoms)
+                            (apply dissoc (:nodes document) atom-ids))))
+                   (js/Promise.all (into-array (map chemistry/write-smiles [document binary xml])))))
+          (.then (fn [identities] (is (= [expected expected expected] (vec identities))) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
 (deftest stereochemical-template-identities
   (async done
     (let [style (assoc m/default-style :bond-length 22)

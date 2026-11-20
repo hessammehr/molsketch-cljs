@@ -3,7 +3,6 @@
             [clojure.string :as str]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
-            [molsketch-cljs.events :as events]
             [molsketch-cljs.formats.native :as native]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.templates :as templates]))
@@ -31,9 +30,8 @@
   (swap! app-state dissoc :template-panel)
   (some-> @svg-element .focus))
 
-(defn select-template! [{:keys [app-state svg-element]} template & [site]]
-  (swap! app-state #(cond-> (-> % (dissoc :template-panel) (editor/arm-template template))
-                      site (editor/choose-template-site site)))
+(defn select-template! [{:keys [app-state svg-element]} template]
+  (swap! app-state #(-> % (dissoc :template-panel) (editor/arm-template template)))
   (some-> @svg-element .focus))
 
 (defn save-selection! [{:keys [app-state library] :as session}]
@@ -99,16 +97,9 @@
        (join-sites template choose!)]
       [:button {:type "button" :on-click #(choose! nil)} "Automatic site"]]]))
 
-(defn clicked-site [fragment event]
-  (when-let [svg (.closest (.-target event) "svg")]
-    (let [point (events/svg-point svg event)
-          [kind id :as site] (editor/hit fragment point (/ 7 (.-a (.getScreenCTM svg))))]
-      (when (case kind :nodes (templates/attachment-site? fragment id) :bonds (templates/fusion-site? fragment id) false)
-        site))))
-
 (defn card [{:keys [library] :as session} {:keys [name fragment] :as template} saved?]
   [:div.template-card
-   [:button.template-shape {:type "button" :on-click #(select-template! session template (clicked-site fragment %))}
+   [:button.template-shape {:type "button" :on-click #(select-template! session template)}
     (thumbnail fragment) [:span name]]
    (when saved?
      [:button.template-remove {:type "button" :aria-label (str "Remove " name)

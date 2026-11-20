@@ -595,7 +595,8 @@
                             (placed context (:document result) (:selection result) command))
                      atom (let [{:keys [document selection attachment]}
                                 (templates/attach document fragment (reference context :nodes atom)
-                                                  {:anchor (or anchor (:anchor template)) :angle angle})]
+                                                  {:anchor (or anchor (:anchor template)) :angle angle
+                                                   :allow-overlap? (some? angle)})]
                             (-> (placed context document selection command) (bind-id (:attachment command) :bonds attachment)))
                      :else (let [[document selection] (templates/place document fragment (point at) (or angle 0))]
                              (placed context document selection command))))

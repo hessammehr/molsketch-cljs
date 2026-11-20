@@ -293,7 +293,7 @@
 
 (defn template-join-hint [kind]
   (case kind
-    :nodes "Click a destination atom · Alt places freely"
+    :nodes "Click an atom to attach · Drag to aim · Alt places freely"
     :bonds "Click a destination bond · [ / ] switch side · Alt places freely"
     "Drop on an atom to attach · drop on a bond to fuse · Alt places freely"))
 
@@ -323,14 +323,14 @@
                :message (import-message (if (seq (:schemes fragment)) "Reaction inserted" "Structure inserted") fragment)))))
 
 (defn template-placement [document {:keys [fragment anchor angle edge side import-source join-kind branch]}
-                          position [kind id] direction & [free?]]
+                          position [kind id] direction & [{:keys [alt align]}]]
   (case kind
     :nodes (templates/attach document fragment id {:anchor anchor :angle direction :turn (if (some? direction) 0 angle)
-                                                  :branch branch})
+                                                  :branch branch :allow-overlap? align})
     :bonds (templates/fuse document fragment id {:edge edge :side (or direction side)})
     (let [place (if import-source templates/place-import templates/place)
           _ (when branch (throw (ex-info "Choose an atom for the copied branch" {})))
-          _ (when (and import-source (not free?) join-kind) (throw (ex-info (template-join-hint join-kind) {})))
+          _ (when (and import-source (not alt) join-kind) (throw (ex-info (template-join-hint join-kind) {})))
           [document selection] (place document fragment position (or direction angle))]
       {:document document :selection selection :position position})))
 
@@ -354,7 +354,7 @@
         (let [position (or (:template-point state) position)]
           (commit-template state (template-placement (document state) (:template state) position
                                                      (get-in state [:template-preview :target]) nil
-                                                     (get-in state [:template-modifiers :alt]))))
+                                                     (:template-modifiers state))))
         (catch :default error (assoc state :message (.-message error))))))
 
 (defn selected-arrow [state]
@@ -646,13 +646,14 @@
         template (:template state)
         target (template-target template (target state point) modifiers)
         preview (:template-preview state)
+        same-clearance? (= (:align modifiers) (get-in state [:template-modifiers :align]))
         state (assoc state :template-point point :template-modifiers modifiers :cursor point :hover nil)]
     (cond
       (nil? target) (dissoc state :template-preview)
-      (and (= target (:target preview)) (identical? drawing (:base preview))
+      (and same-clearance? (= target (:target preview)) (identical? drawing (:base preview))
            (identical? template (:template preview))) state
       :else
-      (let [result (try (template-placement drawing template point target nil)
+      (let [result (try (template-placement drawing template point target nil modifiers)
                         (catch :default error {:error (.-message error)}))]
         (assoc state :template-preview (assoc result :target target :base drawing :template template))))))
 
@@ -1630,7 +1631,7 @@
                       :else (let [origin (if (= kind :nodes) (get-in base [:nodes id :pos]) start)
                                   angle (v/angle (v/displacement origin point))]
                               (if (:alt modifiers) angle (* 15 (js/Math.round (/ angle 15)))))))]
-    (template-placement base template start snap direction (:alt modifiers))))
+    (template-placement base template start snap direction modifiers)))
 
 (defn preview-transform [state gesture point modifiers]
   (let [{:keys [base selection frame grip start]} gesture]

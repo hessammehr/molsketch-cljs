@@ -214,7 +214,7 @@
      :branch {:axis (v/displacement (position moving) (position fixed))
               :bond (select-keys (get-in document [:bonds id]) [:display :style])}}))
 
-(defn- branch-placement-blocked? [points edges occupied bonds start gap]
+(defn- attachment-blocked? [points edges occupied bonds start gap]
   (or (some (fn [point]
               (or (some #(< (v/distance point %) gap) occupied)
                   (some (fn [[a b]] (< (v/distance-line-section a b point) gap)) bonds)))
@@ -224,42 +224,58 @@
                   (some #(and (not= start %) (< (v/distance-line-section a b %) gap)) occupied)))
             edges)))
 
-(defn attachment-transform [document fragment target anchor angle turn axis]
+(defn- attachment-transform [document fragment target anchor {:keys [angle turn axis clear?]}]
   (let [start (get-in document [:nodes target :pos])
         origin (get-in fragment [:nodes anchor :pos])
         length (if axis (v/len axis) (get-in document [:style :bond-length]))
-        occupied (map :pos (vals (:nodes document)))
-        gap (* 0.35 (get-in document [:style :bond-length]))
+        gap (* (if axis 0.35 0.23) (get-in document [:style :bond-length]))
         axes (fn [drawing] (map (fn [b] (mapv #(get-in drawing [:nodes % :pos]) (m/ends b)))
                                (vals (:bonds drawing))))
-        old-bonds (when axis (axes document))
-        fragment-bonds (when axis (axes fragment))
+        fragment-points (mapv :pos (vals (:nodes fragment)))
+        reach (+ length gap (reduce max 0 (map #(v/distance origin %) fragment-points)))
+        occupied (filterv #(< (v/distance start %) reach) (map :pos (vals (:nodes document))))
+        old-bonds (when clear? (filterv #(< (bridges/point-gap % start) reach) (axes document)))
+        fragment-bonds (when clear? (vec (axes fragment)))
+        host-directions (if (some? angle) [angle] (attachment-directions document target))
+        local-directions (if axis [(v/angle axis)] (attachment-directions fragment anchor))
         overlap (fn [point other] (max 0 (- 0.95 (/ (v/distance-squared point other) (* length length)))))]
-    (let [candidates (for [direction (if (some? angle) [angle] (attachment-directions document target))
-                           local (if axis [(v/angle axis)] (attachment-directions fragment anchor))
-                           :let [direction (+ direction turn)
-                                 endpoint (v/translate start (v/rotate-degrees [length 0] direction))
-                                 rotation (- (+ direction 180) local)
-                                 transform #(v/translate endpoint (v/rotate-degrees (v/displacement origin %) rotation))
-                                 points (map (comp transform :pos) (vals (:nodes fragment)))
-                                 edges (when axis (cons [start endpoint] (map #(mapv transform %) fragment-bonds)))]
-                           :when (not (and axis (branch-placement-blocked? points edges occupied old-bonds start gap)))]
-                       {:transform transform
-                        :rank [(reduce + (for [p points q occupied] (overlap p q)))
-                               (abs (v/signed-angle rotation))]})]
-      (:transform (first (sort-by :rank candidates))))))
+    (let [best-pose (fn [directions]
+                      (->> (for [direction directions local local-directions
+                                 :let [direction (+ direction turn)
+                                       endpoint (v/translate start (v/rotate-degrees [length 0] direction))
+                                       rotation (- (+ direction 180) local)
+                                       transform #(v/translate endpoint (v/rotate-degrees (v/displacement origin %) rotation))
+                                       points (mapv transform fragment-points)]
+                                 :when (or (not clear?)
+                                           (let [edges (cons [start endpoint] (map #(mapv transform %) fragment-bonds))]
+                                             (not (attachment-blocked? points edges occupied old-bonds start gap))))]
+                             {:transform transform
+                              :rank [(reduce + (for [p points q occupied] (overlap p q)))
+                                     (abs (v/signed-angle rotation))]})
+                           (sort-by :rank) first :transform))]
+      (or (best-pose host-directions)
+          (when (and (not axis) (nil? angle) (zero? turn))
+            ;; Keep the usual bond angles whenever they fit. Search nearby angles only if blocked.
+            (some (fn [offset]
+                    (best-pose (for [direction host-directions sign [-1 1]]
+                                 (+ direction (* sign offset)))))
+                  [15 30 45 60 75 90]))))))
 
 (defn attach
   "Join a rigid copy to an existing atom with a single bond."
-  [document fragment target {:keys [anchor angle turn branch] :or {turn 0}}]
+  [document fragment target {:keys [anchor angle turn branch allow-overlap?] :or {turn 0}}]
   (let [anchor (or anchor (attachment-anchor fragment))]
     (when-not (or branch (attachment-site? fragment anchor))
       (throw (ex-info "The template needs an attachment atom with room for a single bond" {:atom anchor})))
     (when-not (attachment-site? document target)
       (throw (ex-info (if branch "This atom has no room for a copied branch" "This atom has no room for a template bond")
                       {:atom target})))
-    (let [f (attachment-transform document fragment target anchor angle turn (:axis branch))
-          _ (when-not f (throw (ex-info "The copied branch would overlap existing artwork" {:atom target})))
+    (let [f (attachment-transform document fragment target anchor
+                                  {:angle angle :turn turn :axis (:axis branch) :clear? (or branch (not allow-overlap?))})
+          _ (when-not f
+              (throw (ex-info (if branch "The copied branch would overlap existing artwork"
+                                  "Template overlaps nearby artwork · Drag to aim or hold ⌘/Ctrl to place through")
+                              {:atom target})))
           [added selection ids] (m/append-document document (m/transform-selection fragment #{} f) [0 0])
           id (m/next-id added)
           new-anchor (ids [:nodes anchor])

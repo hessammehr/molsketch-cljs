@@ -147,6 +147,8 @@ Standalone placement uses the template’s visible centre. Catalog templates inh
 
 Template names include `cyclohexane-chair`, `oxane-chair`, `norbornane`, `decalin`, `5alpha-androstane`, `alpha-d-glucose`, `beta-d-glucose`, `indole`, `benzofuran`, `benzothiophene`, `quinoline`, `isoquinoline`, `naphthalene`, `morpholine`, and `piperazine`. Attachment replaces counted hydrogens where a new bond needs the room. The default morpholine and piperazine attachment is a nitrogen. Use quinoline local atom 9 for C2 or indole local atom 7 for C3.
 
+Automatic attachment searches nearby angles when the usual direction would cross a bond or crowd an atom. It leaves the host structure and the template's internal geometry intact. An explicit `angle` can place an intentional crossing. Preview the result against the surrounding artwork.
+
 Glucose local IDs 2–6 are carbons C1–C5, and IDs 7–10 are the hydroxyl oxygens on C1–C4. To join two β-D-glucose units into β-cellobiose, place the acceptor and give C4 and its hydroxyl oxygen aliases. Delete that hydroxyl oxygen, attach a second `beta-d-glucose` at C4, and set the new connecting bond to `hash` from the acceptor C4 toward the donor oxygen. Verify the stereochemical SMILES after joining.
 
 Use `{"op":"fill-ring","at":[52,41],"color":"#E1ECF3"}` to fill the smallest bounded ring containing that point. The snapshot lists each coloured face as its atom IDs and colour. SVG and molsketch retain the editable fill. EMF and PDF include the vector artwork. CDX and CDXML encode closed curves. Molsketch restores the ring attachment when the vertices still match the atom positions.

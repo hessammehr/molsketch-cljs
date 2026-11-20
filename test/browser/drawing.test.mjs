@@ -3883,6 +3883,140 @@ test("find heterocycle templates and join quinoline through a written amine", as
   }
 });
 
+test("assemble three chairs without overlapping neighbouring rings", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  const library = page.getByRole("dialog", { name: "Drawing templates" });
+  const choose = page.getByRole("button", { name: "Choose join site…", exact: true });
+  const status = page.getByRole("status");
+  const attach = status.getByText("Click or press Enter to attach", { exact: true });
+  const blocked = status.getByText("Template overlaps nearby artwork", { exact: false });
+
+  async function chair(name) {
+    await canvas.press("Shift+t");
+    await library.getByRole("searchbox").fill(name);
+    // Click the thumbnail the same way as the name. Neither should choose a join site.
+    await library.getByRole("button", { name, exact: true }).locator("svg").click();
+    await choose.waitFor();
+  }
+
+  await chair("Cyclohexane chair");
+  await click(320, 250);
+  await countBonds(6);
+  const oxygens = [];
+  for (const [edge, label] of [[3, "OH"], [0, "HO"]]) {
+    await page.mouse.move(...await lineEnd(canvas, edge, 1));
+    await canvas.press("0");
+    await countBonds(7 + oxygens.length);
+    const end = await lineEnd(canvas, -1, 2);
+    await page.mouse.move(...end);
+    await canvas.press("o");
+    await canvas.getByText(label, { exact: true }).waitFor();
+    oxygens.push(end);
+  }
+  for (const [x, y] of [[475, 231], [441, 158]]) {
+    await tool("Ring");
+    await click(x, y);
+    await tool("Select");
+  }
+  await countBonds(20);
+  const original = await lineGeometry(canvas);
+  const [right, left] = oxygens;
+  await chair("Oxane chair");
+  await page.mouse.move(...right);
+  await attach.waitFor();
+  await countBonds(27);
+  const automatic = await lineGeometry(canvas);
+  await screenshot(page, "three-chair-attachment-preview.png");
+
+  // Deliberately aim into a stationary ring. Changing the modifier updates the same drag.
+  await page.mouse.down();
+  await page.mouse.move(right[0] + 68, right[1] - 25, { steps: 5 });
+  await blocked.waitFor();
+  await countBonds(20);
+  await page.keyboard.down("Control");
+  await countBonds(27);
+  await page.keyboard.up("Control");
+  await blocked.waitFor();
+  await page.mouse.up();
+  await countBonds(20);
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  await page.mouse.move(...right);
+  await attach.waitFor();
+  await page.mouse.click(...right);
+  await choose.waitFor({ state: "detached" });
+  await countBonds(27);
+  assert.deepEqual(await lineGeometry(canvas), automatic);
+  await canvas.press("Control+z");
+  await countBonds(20);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("Control+Shift+z");
+  await countBonds(27);
+  assert.deepEqual(await lineGeometry(canvas), automatic);
+
+  await chair("Oxane chair");
+  await choose.click();
+  const picker = page.getByRole("dialog", { name: "Template join site" });
+  await picker.getByRole("button", { name: "C atom 4", exact: true }).click();
+  await picker.waitFor({ state: "detached" });
+  await page.mouse.move(...left);
+  await attach.waitFor();
+  await page.mouse.down();
+  await page.mouse.move(left[0] - 60, left[1] + 45, { steps: 5 });
+  await status.getByText("Release to attach", { exact: true }).waitFor();
+  await page.mouse.up();
+  await choose.waitFor({ state: "detached" });
+  await countBonds(34);
+  await click(840, 520);
+  await canvas.locator("[data-transform-frame]").waitFor({ state: "detached" });
+  await screenshot(page, "three-chair-attachment.png");
+
+  const fileMenu = tools.getByText("File", { exact: true });
+  async function save(format) {
+    await fileMenu.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const name = `three-chair-attachment.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    return { name, buffer: await readFile(await download.path()) };
+  }
+  function geometry(buffer) {
+    const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+    return Array.from(xml.getElementsByTagName("fragment")).map(fragment => {
+      const positions = new Map(Array.from(fragment.getElementsByTagName("n"))
+        .map(node => [node.getAttribute("id"), node.getAttribute("p").split(" ").map(Number)]));
+      return Array.from(fragment.getElementsByTagName("b"))
+        .map(bond => ["B", "E"].map(end => positions.get(bond.getAttribute(end))));
+    });
+  }
+  const side = ([x, y], [a, b], [c, d]) => (a - x) * (d - y) - (b - y) * (c - x);
+  const cross = ([a, b], [c, d]) => side(a, b, c) * side(a, b, d) < -1e-6 &&
+    side(c, d, a) * side(c, d, b) < -1e-6;
+  const files = [await save("cdxml"), await save("cdx")];
+  const [connected, ...neighbours] = geometry(files[0].buffer);
+  assert.equal(connected.length, 22);
+  assert.deepEqual(neighbours.map(ring => ring.length), [6, 6]);
+  for (const ring of neighbours) {
+    assert.ok(ring.every(edge => connected.every(bond => !cross(edge, bond))));
+    for (const [a, b] of ring) near(Math.hypot(a[0] - b[0], a[1] - b[1]), 14.3984, 0.001);
+  }
+  const identity = "C1CCC(OC2CCC(OC3CCCOC3)CC2)OC1.C1CCCCC1.C1CCCCC1";
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  for (const file of files) {
+    await fileMenu.click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await fileMenu.click();
+    await tools.locator("input[type=file]").setInputFiles({ ...file, mimeType: "application/octet-stream" });
+    await countBonds(34);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("build, adjust, export and reopen a bridged alcohol with the pointer", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   assert.ok((await tools.boundingBox()).height <= 46);
