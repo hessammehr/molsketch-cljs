@@ -1117,9 +1117,14 @@ test("ring placement on an alcohol and a methyl sprout on pyridine assign the fo
   await countBonds(1);
   await alcohol.waitFor();
   await tool("5-ring");
+  const ink = "#355CAB";
+  await (await openColours(tools, "Drawing colour")).getByRole("button", { name: ink, exact: true }).click();
   await hover(alcohol);
   const ring = canvas.locator("[data-ring-preview]");
   await ring.locator("[data-bond-highlight]").nth(4).waitFor();
+  assert.deepEqual(await ring.locator("line").evaluateAll(lines => lines.map(line => line.getAttribute("stroke"))),
+    Array(5).fill(ink));
+  assert.equal(await canvas.locator(`[data-bond] line[stroke="${ink}"]`).count(), 5);
   await oxygen.waitFor();
   assert.equal(await canvas.locator("[data-ring-link-preview]").count(), 0);
   await page.mouse.down();
@@ -2266,6 +2271,15 @@ test("an empty selection sets the colour for new strokes", async t => {
   await inColour(preset).nth(1).waitFor({ state: "attached" });
 
   await tool("Ring");
+  await page.mouse.move(...await point([570, 240]));
+  const ringPreview = canvas.locator("polygon[data-ring-preview]");
+  await ringPreview.waitFor();
+  assert.equal(await ringPreview.evaluate(node => getComputedStyle(node).stroke), "rgb(229, 68, 56)");
+  await page.keyboard.down("Shift");
+  const innerStroke = canvas.locator("[data-ring-double-preview]").first();
+  await innerStroke.waitFor({ state: "attached" });
+  assert.equal(await innerStroke.evaluate(node => getComputedStyle(node).stroke), "rgb(229, 68, 56)");
+  await page.keyboard.up("Shift");
   await click(570, 240);
   await countBonds(9);
   assert.equal(await inColour(preset).count(), 8);
@@ -2293,6 +2307,14 @@ test("an empty selection sets the colour for new strokes", async t => {
   await drag([430, 340], [535, 340]);
   const shaft = canvas.locator(`path[fill="none"][stroke="${custom}"]`);
   await shaft.waitFor({ state: "attached" });
+  await page.getByRole("button", { name: "Plus sign", exact: true }).click();
+  await page.mouse.move(...await point([565, 340]));
+  const plusPreview = canvas.locator("[data-plus-preview] line");
+  await plusPreview.nth(1).waitFor({ state: "attached" });
+  assert.deepEqual(await plusPreview.evaluateAll(lines => lines.map(line => line.getAttribute("stroke"))), [custom, custom]);
+  await click(565, 340);
+  await plusPreview.first().waitFor({ state: "detached" });
+  assert.equal(await canvas.locator(`g[shape-rendering] line[stroke="${custom}"]`).count(), 2);
   await tool("Text");
   await click(420, 390);
   const caption = page.getByRole("dialog", { name: "Place caption" });

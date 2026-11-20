@@ -1291,7 +1291,7 @@
               (and (:hover state) (or (seq (:replaced-hydrogens result)) (seq (:inferred-charges result))))
               (let [{:keys [document bonds attachment]}
                     (if (:document result) result (construction/ring base options))]
-                (assoc layout :document document :attachment attachment
+                (assoc layout :document (colour-new-items state base document) :attachment attachment
                        :preview-bonds (remove (:bonds base) (cond-> bonds attachment (conj attachment)))))
 
               (:alternating? options)

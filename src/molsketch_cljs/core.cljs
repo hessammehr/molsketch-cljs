@@ -758,21 +758,23 @@
         hover (when-not (or bridge? editing? curve-start) (:hover state))]
    [:g {:pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.5 zoom) :fill "none"}
    (when-let [{:keys [points link double-strokes preview-bonds attachment]} (:ring-preview state)]
-     (if (seq preview-bonds)
-       [:g {:data-ring-preview true}
-        (for [id preview-bonds]
-          ^{:key id}
-          [:g {:data-ring-link-preview (when (= id attachment) true)}
-           (bond-highlight document id "#367d80")])]
-       [:<>
-        (when points
-          [:polygon {:points (drawing/points points) :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))
-                     :fill "#367d80" :fill-opacity 0.07 :data-ring-preview true}])
-        (for [[i [_ attrs]] (map-indexed vector double-strokes)]
-          ^{:key (str "ring-double-" i)}
-          [:line (assoc (dissoc attrs :stroke :stroke-width) :data-ring-double-preview true)])
-        (when-let [[from to] link]
-          (drawing/line from to {:stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom)) :data-ring-link-preview true}))]))
+     (let [colour (editor/drawing-colour state)
+           dash (str (/ 4 zoom) " " (/ 3 zoom))]
+       (if (seq preview-bonds)
+         [:g {:data-ring-preview true}
+          (for [id preview-bonds]
+            ^{:key id}
+            [:g {:data-ring-link-preview (when (= id attachment) true)}
+             (bond-highlight document id colour)])]
+         [:g {:stroke colour}
+          (when points
+            [:polygon {:points (drawing/points points) :stroke-dasharray dash
+                       :fill colour :fill-opacity 0.07 :data-ring-preview true}])
+          (for [[i [_ attrs]] (map-indexed vector double-strokes)]
+            ^{:key (str "ring-double-" i)}
+            [:line (assoc (dissoc attrs :stroke :stroke-width) :data-ring-double-preview true)])
+          (when-let [[from to] link]
+            (drawing/line from to {:stroke-dasharray dash :data-ring-link-preview true}))])))
    (when-let [{:keys [points link crossing-bonds enclosed-atoms occupied-face]}
               (or (get-in state [:gesture :ring-collision]) (get-in state [:ring-preview :ring-collision]))]
      (let [colour "#A86B00"
@@ -797,7 +799,7 @@
              [:circle {:cx x :cy y :r (/ 5 zoom)}])])]))
    (when-let [{:keys [mark link]} (:plus-preview state)]
      [:g {:opacity 0.65 :data-plus-preview true :data-plus-link (some-> link :role name)}
-      (drawing/plus-artwork mark (assoc (drawing/style document mark) :color "#367d80"))
+      (drawing/plus-artwork mark (drawing/style document mark))
       (separator-highlights document link zoom)])
    (when-let [link (get-in state [:gesture :plus-drop])]
      [:g {:opacity 0.65 :data-plus-drop (name (:role link))}
