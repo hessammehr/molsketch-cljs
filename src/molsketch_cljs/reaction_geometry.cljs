@@ -136,7 +136,21 @@
 
 (defn- condition-gap [style] (* 0.3 (:bond-length style)))
 
-(defn place-condition [document arrow-id step role caption]
+(defn- condition-obstacles [document arrow-id moving-id]
+  (let [molecules (vals (participant-boxes document))
+        objects (for [[id {:keys [kind]}] (:objects document)
+                      :when (and (not= id arrow-id) (not= id moving-id) (#{:text :plus :arrow} kind))]
+                  (drawing/bounds document [] [id]))]
+    (concat molecules objects)))
+
+(defn- open-condition-row [minimum radius gap obstacles]
+  ;; Each obstacle forbids an interval of possible caption centres.
+  (let [pad (+ radius gap)]
+    (reduce (fn [position [near far]]
+              (if (< (- near pad) position (+ far pad)) (+ far pad) position))
+            minimum (sort-by first obstacles))))
+
+(defn place-condition [document arrow-id role caption moving-id]
   (let [arrow (get-in document [:objects arrow-id])
         {:keys [origin length axis normal above-side] :as frame} (arrow-frame document arrow)
         center (v/translate origin (v/scale axis (/ length 2)))
@@ -146,14 +160,14 @@
         box (vec (mapcat identity (or (typography/bounds caption-style caption (:runs caption [{:text (:text caption)}]) [0 0])
                                       (typography/bounds caption-style caption [{:text "Ag"}] [0 0]))))
         along-radius (box-radius box axis)
-        obstacle-edges (for [{:keys [atoms object]} (mapcat step m/reaction-condition-roles)
-                             :let [bounds (drawing/bounds document atoms (when object [object]))
-                                   offset (v/displacement center (v/box-center bounds))]
-                             :when (< (abs (v/inner-product axis offset)) (+ along-radius (box-radius bounds axis)))]
-                         (+ (v/inner-product outward offset) (box-radius bounds outward)))
-        edge (shaft-edge frame side)
+        across-radius (box-radius box outward)
         gap (condition-gap caption-style)
-        distance (+ (reduce max edge obstacle-edges) gap (box-radius box outward))
+        obstacles (for [bounds (condition-obstacles document arrow-id moving-id)
+                        :let [offset (v/displacement center (v/box-center bounds))]
+                        :when (< (abs (v/inner-product axis offset)) (+ along-radius (box-radius bounds axis) gap))
+                        :let [across (v/inner-product outward offset) radius (box-radius bounds outward)]]
+                    [(- across radius) (+ across radius)])
+        distance (open-condition-row (+ (shaft-edge frame side) gap across-radius) across-radius gap obstacles)
         ink-center (v/translate center (v/scale outward distance))]
     (assoc caption :pos (v/displacement (v/box-center box) ink-center))))
 
@@ -260,7 +274,7 @@
     (let [id (:object entry)
           document (update-in document (conj path role) #(filterv (partial not= entry) %))
           caption (get-in document [:objects id])
-          placed (place-condition document (:arrow destination) (get-in document (:path destination)) side caption)]
+          placed (place-condition document (:arrow destination) side caption id)]
       (-> document (assoc-in [:objects id] placed)
           (update-in (conj (:path destination) side) (fnil conj []) entry)))))
 

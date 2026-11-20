@@ -17,6 +17,7 @@
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.tool-icons :as tool-icons]
+            [molsketch-cljs.typography :as typography]
             [molsketch-cljs.selection :as picking]
             [molsketch-cljs.events :as events]
             [molsketch-cljs.drawing :as drawing]
@@ -913,14 +914,15 @@
     [:div [:button {:type "button" :on-click #(do (swap! app-state dissoc :condense-edit) (some-> @svg-element .focus))} "Cancel"]
      [:button {:type "submit" :disabled (or (nil? preview) (str/blank? label))} "Condense"]]]])
 
-(defn inline-text-layout [{:keys [view size]} [anchor-x top] style value alignment min-width]
+(defn inline-text-layout [{:keys [view size]} [anchor-x top] style value alignment min-width & [prefer-above?]]
   (let [[canvas-width canvas-height] size
         zoom (:zoom view)
         font-size (max 16 (min 42 (* zoom (:font-size style))))
         lines (str/split (or value "") #"\n" -1)
         line-height (* 1.18 font-size)
-        width (min (max 26 (- canvas-width 12))
-                   (max min-width (+ 18 (* 0.66 font-size (apply max (map count lines))))))
+        input-style (assoc style :font-size font-size)
+        text-width (reduce max 0 (map #(:width (typography/measure-run input-style {:text %})) lines))
+        width (min (max 26 (- canvas-width 12)) (max min-width (+ 18 text-width)))
         height (min (max 26 (- canvas-height 12)) (+ 8 (* line-height (count lines))))
         [screen-x screen-y] (v/scale (v/displacement [(:x view) (:y view)] [anchor-x top]) zoom)
         align-offset (case alignment :center (/ width 2) :right (- width 5) 5)
@@ -928,7 +930,8 @@
         top (max 6 (min (- screen-y 4) (- canvas-height height 6)))
         below (- canvas-height top height 14)
         above (- top 14)
-        below? (or (>= below 165) (>= below above))]
+        below? (and (not (and prefer-above? (>= above 165)))
+                    (or (>= below 165) (>= below above)))]
     {:entry {:left left :top top :width width :height height :line-height (str line-height "px")
              :font-size font-size :font-family (str (:font style) ", Arial, sans-serif") :text-align (name alignment)}
      :controls {:left (max 6 (min left (- canvas-width 336)))
@@ -1018,7 +1021,8 @@
               existing? (second (picking/object-box base id))
               :else (- y (:font-size style)))
         alignment ({"start" :left "middle" :center "end" :right} anchor :left)
-        {:keys [entry controls]} (inline-text-layout @app-state [x top] style value alignment 120)
+        {:keys [entry controls]} (inline-text-layout @app-state [x top] style value alignment 120
+                                                       (= :above (:side condition)))
         label (if condition "Reaction condition" "Caption")]
     [:form.inline-text-editor.caption-editor
      {:role "dialog" :aria-label (cond condition "Add reaction condition" existing? "Edit caption" :else "Place caption")

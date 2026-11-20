@@ -166,6 +166,8 @@ transfer/bond-style-edits-input.cdxml is the actual production browser export af
 
 transfer/constructed-rings-input.cdxml is the actual browser export from manual aromatic-ring fusion followed by command-driven pyrrole construction. native/constructed-rings.cdxml and .svg are ChemDraw 18's saved chemical result and independent render. The native result preserves 15 atoms, 16 bonds, molecular identities and the NH hydrogen count, without unspecified-node warnings. Coordinate comparisons allow only its two-decimal CDXML rounding; geometric and chemical retention do not prove exact native line-join artwork.
 
+native/long-reaction-condition.cdx is a ChemDraw 18 re-save of a two-step route drawn in the standalone editor. The caption retains its position above the first step, with clear space between the text and both neighbouring molecules. The browser verifies both editable exports and this native re-save.
+
 ## Reviewing changes
 
 transfer/doublet-resources-input.cdxml records the corrected exporter output for the synthetic atom sheet. transfer/doublet-resources-native.cdxml is ChemDraw 18's saved result from an XML-equivalent control with its resource tables before the page. The doublet remains chemically identified, without an unspecified-node warning. Moving only the tables resolved the CDXML failure; FractionalWidths-only and InterpretChemically-only controls did not. These are interoperability evidence, not additional independent visual targets. The separate binary CDX doublet issue and native triplet normalization remain under investigation.

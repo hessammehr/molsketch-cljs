@@ -1935,8 +1935,8 @@
         (when (and (nil? others) (= [arrow-id] arrows))
           {:arrow arrow-id :step path :side :above})))))
 
-(defn- position-caption [base caption {:keys [arrow step side] :as condition}]
-  (if condition (reaction-geometry/place-condition base arrow (get-in base step) side caption) caption))
+(defn- position-caption [base caption {:keys [arrow side] :as condition}]
+  (if condition (reaction-geometry/place-condition base arrow side caption nil) caption))
 
 (defn begin-caption
   ([state position id] (begin-caption state position id nil))

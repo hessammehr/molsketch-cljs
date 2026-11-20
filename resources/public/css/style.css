@@ -171,7 +171,7 @@
 :where(.molsketch-editor) .canvas.reshaping-arrow { cursor: grabbing; }
 :where(.molsketch-editor) .empty-hint { position: absolute; pointer-events: none; top: 45%; width: 100%; text-align: center; color: #86918b; font-size: 13px; }
 :where(.molsketch-editor) .inline-text-editor { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
-:where(.molsketch-editor) .inline-entry { position: absolute; display: block; pointer-events: auto; margin: 0; padding: 3px 5px; border: 1px solid #367d80; border-radius: 3px; background: #fff; color: inherit; }
+:where(.molsketch-editor) .inline-entry { position: absolute; display: block; box-sizing: border-box; pointer-events: auto; margin: 0; padding: 3px 5px; border: 1px solid #367d80; border-radius: 3px; background: #fff; color: inherit; }
 :where(.molsketch-editor) textarea.inline-entry { resize: none; }
 :where(.molsketch-editor) .caption-controls { display: flex; gap: 4px; margin: 0 0 8px; align-items: center; }
 :where(.molsketch-editor) .caption-controls button { min-width: 28px; }

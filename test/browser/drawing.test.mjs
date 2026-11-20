@@ -6740,6 +6740,99 @@ test("place a condition directly on each step of a drawn route", async t => {
   assert.deepEqual(Array.from(selected.getElementsByTagName("t"), t => t.textContent), ["H2O"]);
 });
 
+test("place long reaction conditions clear of the neighbouring molecules", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  await tool("Benzene");
+  for (const x of [240, 420, 690]) await click(x, 300);
+  await tool("Bond");
+  await drag([456, 300], [492, 300]);
+  await drag([726, 300], [762, 300]);
+  await drag([762, 300], [780, 269]);
+  await tool("Oxygen (O)");
+  for (const x of [492, 762]) await click(x, 300);
+  await countBonds(21);
+  await tool("Arrow");
+  await drag([240, 300], [420, 300]);
+  await drag([420, 300], [690, 300]);
+
+  const shaft = canvas.locator('path[fill="none"][stroke-width]').first();
+  const [x, y] = await shaft.evaluate(path => {
+    const point = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [point.x, point.y];
+  });
+  const [axisX] = await point([330, 300]);
+  const moleculeTop = Math.min(...await canvas.locator("[data-bond]").evaluateAll(bonds =>
+    bonds.slice(0, 12).map(bond => bond.getBoundingClientRect().top)));
+  await tool("Text");
+  await page.mouse.click(x, y);
+  const dialog = page.getByRole("dialog", { name: "Add reaction condition" });
+  const entry = dialog.getByRole("textbox", { name: "Reaction condition" });
+  await entry.fill("PCC");
+  const shortBox = await canvas.getByText("PCC", { exact: true }).boundingBox();
+  assert.ok(shortBox.y + shortBox.height > moleculeTop);
+  const text = "Aqueous H2O2, Fe catalyst, MeCN, 0 °C to rt";
+  const caption = canvas.getByText(text, { exact: true });
+  await entry.fill(text);
+  const above = await caption.boundingBox();
+  await screenshot(page, "long-condition-preview.png");
+  assert.ok(above.y + above.height < moleculeTop - 4, "long caption overlaps a reactant or product");
+  assert.ok(Math.abs(above.x + above.width / 2 - axisX) < 3);
+  const editorBox = await entry.boundingBox();
+  const controls = await dialog.locator(".inline-controls").boundingBox();
+  assert.ok(Math.abs(editorBox.x + editorBox.width / 2 - axisX) < 3);
+  assert.ok(controls.y + controls.height < editorBox.y);
+  const chooseSide = async (side, boundary) => {
+    await dialog.getByRole("combobox", { name: "Condition position" }).selectOption(side);
+    await page.waitForFunction(({ text, side, boundary }) => {
+      const match = [...document.querySelectorAll("svg.canvas text")].find(node => node.textContent === text);
+      const box = match?.getBoundingClientRect();
+      return box && (side === "above" ? box.bottom < boundary : box.top > boundary);
+    }, { text, side, boundary });
+  };
+  await chooseSide("below", y + (y - moleculeTop));
+  await screenshot(page, "long-condition-below.png");
+  await chooseSide("above", moleculeTop - 4);
+  await entry.press("Enter");
+  await dialog.waitFor({ state: "detached" });
+  await canvas.press("Control+z");
+  await caption.waitFor({ state: "detached" });
+  await canvas.press("Control+Shift+z");
+  await caption.waitFor();
+  await screenshot(page, "long-reaction-condition.png");
+
+  async function save(format) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, `long-reaction-condition.${format}`));
+    return readFile(await download.path());
+  }
+  const expected = ["c1ccccc1>>Oc1ccccc1", "Oc1ccccc1>>COc1ccccc1"];
+  assert.deepEqual((await save("smiles")).toString().trim().split(/\r?\n/), expected);
+  const native = await readFile(new URL("../fixtures/native/long-reaction-condition.cdx", import.meta.url));
+  for (const [name, buffer] of [["browser.cdxml", await save("cdxml")], ["browser.cdx", await save("cdx")], ["native.cdx", native]]) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
+    await countBonds(21);
+    const reopened = await caption.boundingBox();
+    const top = await canvas.locator("[data-bond]").evaluateAll(bonds =>
+      Math.min(...bonds.map(bond => bond.getBoundingClientRect().top)));
+    assert.ok(reopened.y + reopened.height < top, `${name} brought the caption onto the molecules`);
+    const xml = new DOMParser().parseFromString((await save("cdxml")).toString(), "application/xml");
+    const first = xml.getElementsByTagName("step")[0];
+    const linked = first.getAttribute("ReactionStepObjectsAboveArrow");
+    assert.ok(Array.from(xml.getElementsByTagName("t")).some(t => t.getAttribute("id") === linked && t.textContent === text));
+    assert.deepEqual((await save("smiles")).toString().trim().split(/\r?\n/), expected);
+  }
+});
+
 test("drag a linked condition to another side or step and reopen its new role", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   for (const [name, x] of [["Benzene", 180], ["Ring", 500], ["5-ring", 820]]) {
