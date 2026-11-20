@@ -646,6 +646,17 @@
           (.then (fn [values] (is (= (aget values 0) (aget values 1))) (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest ring-command-allows-deliberate-bond-crossings
+  (let [base (-> (assoc m/blank :nodes {1 {:pos [7 -20]} 2 {:pos [7 20]}}) (m/connect 1 2))
+        context {:document base :selection #{} :ids {}}
+        command {:op "ring" :at [0 0]}]
+    (is (thrown-with-msg? js/Error #"Ring would cross existing bonds" (agent/execute context command)))
+    (is (thrown-with-msg? js/Error #"allow-crossings must be true or false"
+                          (agent/execute context (assoc command :allow-crossings "true"))))
+    (let [{:keys [document]} (agent/execute context (assoc command :allow-crossings true))]
+      (is (= 7 (count (:bonds document))))
+      (is (= 2 (count (m/components document)))))))
+
 (deftest linked-ring-commands-bind-the-attachment-separately
   (async done
     (let [commands [{:op "ring" :at [30 55] :alternating true :atoms [nil nil nil "aryl" nil nil]}

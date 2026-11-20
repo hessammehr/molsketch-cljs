@@ -63,6 +63,15 @@
     (let [open (update base :bonds dissoc bond)]
       (is (seq (:points (construction/ring-layout open options)))))))
 
+(deftest adding-a-ring-does-not-count-crossings-on-its-existing-seam
+  (let [base (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [14.4 0]}
+                                        3 {:pos [7.2 -2]} 4 {:pos [7.2 2]}})
+                 (m/connect 1 2)
+                 (m/connect 3 4))
+        bond (construction/edge-id base 1 2)]
+    (doseq [side [:left :right]]
+      (is (= 7 (count (get-in (construction/ring base {:bond bond :side side}) [:document :bonds])))))))
+
 (deftest alternating-rings-honour-explicit-hydrogens
   (let [before (assoc m/blank :nodes {1 {:elem :N :hydrogen-count 1 :pos [0 0]}})
         {document :document} (construction/ring before {:atom 1 :size 5 :alternating? true})]

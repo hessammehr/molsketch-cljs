@@ -3660,6 +3660,91 @@ test("keep one ring at an occupied outline and fuse on the clear side", async t 
   }
 });
 
+test("warn when a ring crosses existing bonds and recover in the same drag", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const blocked = canvas.locator('[data-ring-preview="blocked"]');
+  const crossed = canvas.locator("[data-ring-crossing]");
+  await tool("Bond");
+  await drag([400, 240], [436, 240]);
+  await drag([418, 178], [418, 142]);
+  await countBonds(2);
+  const base = await lineGeometry(canvas);
+  await tools.getByLabel("Ring options", { exact: true }).click();
+  await tools.getByRole("button", { name: "7-membered ring", exact: true }).click();
+
+  await page.mouse.move(...await point([418, 240]));
+  const outline = canvas.locator("polygon[data-ring-preview]");
+  await outline.waitFor();
+  const ys = await outline.evaluate(polygon => Array.from(polygon.points, point => point.y));
+  const seamY = base[0][1];
+  assert.ok(ys.some(y => y > seamY) && ys.every(y => y >= seamY - 0.001));
+
+  const startBlocked = async () => {
+    await page.mouse.move(...await point([418, 240]));
+    await page.mouse.down();
+    await page.mouse.move(...await point([418, 216]), { steps: 5 });
+  };
+  await startBlocked();
+  await countBonds(2);
+  await blocked.waitFor();
+  await crossed.first().waitFor({ state: "attached" });
+  await status.getByText(/Ring would cross existing bonds/).waitFor();
+  await screenshot(page, "ring-crossing-preview.png");
+  await page.mouse.up();
+  await countBonds(2);
+  assert.deepEqual(await lineGeometry(canvas), base);
+
+  await startBlocked();
+  await blocked.waitFor();
+  await page.keyboard.down("Alt");
+  await blocked.waitFor({ state: "detached" });
+  await countBonds(8);
+  await page.keyboard.up("Alt");
+  await blocked.waitFor();
+  await countBonds(2);
+  await page.mouse.move(...await point([418, 276]), { steps: 5 });
+  await blocked.waitFor({ state: "detached" });
+  await crossed.first().waitFor({ state: "detached" });
+  await countBonds(8);
+  await page.mouse.up();
+  const fused = await lineGeometry(canvas);
+  assert.deepEqual(fused.slice(0, 2), base);
+  await canvas.press("Control+z");
+  await countBonds(2);
+  assert.deepEqual(await lineGeometry(canvas), base);
+  await canvas.press("Control+Shift+z");
+  await countBonds(8);
+  assert.deepEqual(await lineGeometry(canvas), fused);
+  await tool("Select");
+  await click(780, 440);
+  await screenshot(page, "ring-crossing-recovered.png");
+
+  const save = async format => {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, `ring-crossing-recovered.${format}`));
+    return readFile(await download.path());
+  };
+  for (const format of ["cdx", "cdxml"]) {
+    const buffer = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles({
+      name: `ring-crossing-recovered.${format}`, mimeType: "application/octet-stream", buffer,
+    });
+    await countBonds(8);
+    assert.equal((await save("smiles")).toString().trim(), "C1CCCCCC1.CC");
+  }
+});
+
 test("resize a ring and change a bond brush during a drag without committing a second edit", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const keys = page.keyboard;

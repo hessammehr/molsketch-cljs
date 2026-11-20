@@ -1181,7 +1181,8 @@
 (defn ring-options [state {:keys [base target start]} point modifiers]
   (let [[kind id] target
         size (:ring-size state 6)
-        options {:size size :alternating? (or (:alternating state) (:shift modifiers))}
+        options {:size size :alternating? (or (:alternating state) (:shift modifiers))
+                 :allow-crossings? (:alt modifiers)}
         origin (if (= kind :nodes) (get-in base [:nodes id :pos]) start)
         moved? (> (v/distance start point) (/ 3 (get-in state [:view :zoom])))
         angle (when moved? (v/angle (v/displacement origin point)))
@@ -1191,6 +1192,12 @@
       :nodes (assoc options (ring-atom-option state base id) id :angle angle)
       (let [radius (construction/ring-radius size (get-in base [:style :bond-length]))]
         (assoc options :at (v/translate start (v/rotate-degrees [(- radius) 0] (or angle 0))) :angle angle)))))
+
+(defn- construction-error [error]
+  (let [message (.-message error)]
+    (if-let [collision (:ring-collision (ex-data error))]
+      {:error (str message " · Hold Alt while dragging to allow it") :ring-collision collision}
+      {:error message})))
 
 (defn ring-preview [state]
   (when (and (= :ring (:tool state)) (nil? (:gesture state)))
@@ -1218,7 +1225,7 @@
                 (assoc layout :double-strokes (vec strokes)))
 
               :else layout))
-          (catch :default error {:error (.-message error)}))))))
+          (catch :default error (select-keys (construction-error error) [:error])))))))
 
 (def default-curve-bend 20)
 
@@ -1480,7 +1487,7 @@
                                               (construction/open-direction base id)))))
               {:keys [document selection]} (construction/ring base options)]
           (-> state (commit (colour-new-items state base document)) (assoc :selection selection :hover nil :message "Ring added")))
-        (catch :default error (assoc state :message (.-message error)))))
+        (catch :default error (assoc state :message (:error (construction-error error))))))
     (arm-ring state size alternating?)))
 
 (defn preview-construction [state build]
@@ -1490,7 +1497,7 @@
           document (if (#{:bond :chain :ring} mode) (colour-new-items state base document) document)
           {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base document)]
       (cond-> (update state :gesture #(-> % (assoc :preview document :reaction-spacing-message (reaction-spacing-message reflow))
-                                         (dissoc :error :attachment :fusion :connect-to :replaced-hydrogens)))
+                                         (dissoc :error :ring-collision :attachment :fusion :connect-to :replaced-hydrogens)))
         (and error (= error (:message state))) (dissoc :message)
         selection (assoc-in [:gesture :selection] selection)
         attachment (assoc-in [:gesture :attachment] attachment)
@@ -1498,9 +1505,11 @@
         fusion (assoc-in [:gesture :fusion] fusion)
         (seq replaced-hydrogens) (assoc-in [:gesture :replaced-hydrogens] replaced-hydrogens)))
     (catch :default error
-      (-> state (update :gesture dissoc :preview :attachment :fusion :connect-to :reaction-spacing-message :replaced-hydrogens)
-          (assoc-in [:gesture :error] (.-message error))
-          (assoc :message (.-message error))))))
+      (let [failure (construction-error error)]
+        (-> state
+            (update :gesture #(merge (dissoc % :preview :ring-collision :attachment :fusion :connect-to
+                                              :reaction-spacing-message :replaced-hydrogens) failure))
+            (assoc :message (:error failure)))))))
 
 (defn template-drag [state gesture point modifiers]
   (let [{:keys [base start target]} gesture
@@ -1723,7 +1732,7 @@
                    (cancel state))
       :bridge (finish-bridge-drag state point modifiers moved?)
       :ring (if (get-in state [:gesture :error]) (cancel state)
-              (assoc (commit state doc) :selection (get-in state [:gesture :selection])))
+              (assoc (commit state doc) :selection (get-in state [:gesture :selection]) :message "Ring added"))
       :ring-fill (if (seq (get-in state [:gesture :painted]))
                    (assoc (commit state doc) :message (if (ring-fill-colour state) "Ring colours applied" "Ring fills cleared"))
                    (assoc (cancel state) :message "Click or drag through a bounded ring"))

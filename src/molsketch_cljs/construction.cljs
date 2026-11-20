@@ -1,6 +1,7 @@
 (ns molsketch-cljs.construction
   (:require [clojure.set :as set]
             [molsketch-cljs.atoms :as atoms]
+            [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.util :as v]))
 
@@ -34,14 +35,32 @@
   (let [[a b] (m/ends (get-in document [:bonds bond]))]
     (polygon-from-edge (get-in document [:nodes a :pos]) (get-in document [:nodes b :pos]) size side)))
 
+(defn- ring-crossings [{:keys [nodes bonds]} {:keys [points link]} shared-bond]
+  (let [edges (partition 2 1 (conj points (first points)))
+        new-edges (cond->> (if shared-bond (rest edges) edges) link (cons link))
+        bounded-edges (mapv #(vector % (v/segment-box % 0)) new-edges)]
+    (into #{}
+          (keep (fn [[id bond]]
+                  (when (not= id shared-bond)
+                    (let [axis (mapv #(get-in nodes [% :pos]) (m/ends bond))
+                          bounds (v/segment-box axis 0)]
+                      (when (some (fn [[edge box]]
+                                    (and (v/boxes-intersect? bounds box)
+                                         (crossings/crossing-point [axis edge])))
+                                  bounded-edges)
+                        id)))))
+          bonds)))
+
 (defn preferred-side [document bond size]
   (let [ends (set (m/ends (get-in document [:bonds bond])))
         length (get-in document [:style :bond-length])
         others (map :pos (vals (apply dissoc (:nodes document) ends)))
-        penalty (fn [side]
-                  (reduce + 0 (for [p (drop 2 (fused-points document bond size side)) q others]
-                                (/ 1 (+ 0.01 (/ (v/distance-squared p q) (* length length)))))))]
-    (if (< (penalty :right) (penalty :left)) :right :left)))
+        rank (fn [side]
+               (let [points (fused-points document bond size side)]
+                 [(count (ring-crossings document {:points points} bond))
+                  (reduce + 0 (for [p (drop 2 points) q others]
+                                (/ 1 (+ 0.01 (/ (v/distance-squared p q) (* length length))))))]))]
+    (if (neg? (compare (rank :right) (rank :left))) :right :left)))
 
 (defn side-toward [document bond point]
   (let [[a b] (m/ends (get-in document [:bonds bond]))
@@ -255,7 +274,7 @@
                   (contains? neighbours start-id))))]
       (some #(and (matches-vertex? % start) (follows-outline? % % (next points))) (keys nodes)))))
 
-(defn ring-layout [document {:keys [at atom bond attach-to size angle side] :or {size 6}}]
+(defn ring-layout [document {:keys [at atom bond attach-to size angle side allow-crossings?] :or {size 6}}]
   (when-not (and (js/Number.isInteger size) (<= 3 size 12))
     (throw (ex-info "A ring needs between 3 and 12 atoms" {})))
   (when-not (= 1 (count (filter some? [at atom bond attach-to])))
@@ -282,6 +301,10 @@
                        attach-to (assoc :link [origin anchor]))))]
       (when (occupied-ring? document (:points layout))
         (throw (ex-info "A ring already occupies this position" {})))
+      (when-not allow-crossings?
+        (let [crossed (ring-crossings document layout bond)]
+          (when (seq crossed)
+            (throw (ex-info "Ring would cross existing bonds" {:ring-collision (assoc layout :crossing-bonds crossed)})))))
       (cond-> layout
         (seq replaced) (assoc :replaced-hydrogens replaced)
         (seq charges) (assoc :inferred-charges charges)))))

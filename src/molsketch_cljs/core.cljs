@@ -730,6 +730,16 @@
           [:line (assoc (dissoc attrs :stroke :stroke-width) :data-ring-double-preview true)])
         (when-let [[from to] link]
           (drawing/line from to {:stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom)) :data-ring-link-preview true}))]))
+   (when-let [{:keys [points link crossing-bonds]} (get-in state [:gesture :ring-collision])]
+     (let [colour "#A86B00"
+           dash (str (/ 4 zoom) " " (/ 3 zoom))]
+       [:g {:data-ring-preview "blocked" :stroke colour}
+        [:polygon {:points (drawing/points points) :stroke-dasharray dash :fill colour :fill-opacity 0.07}]
+        (when-let [[from to] link]
+          (drawing/line from to {:stroke-dasharray dash}))
+        (for [id crossing-bonds]
+          ^{:key id}
+          [:g {:data-ring-crossing id} (bond-highlight document id colour)])]))
    (when (and (= :plus (:tool state)) (nil? (:gesture state)))
      (when-let [point (editor/pointer-position state)]
        [:g {:opacity 0.65 :data-plus-preview true}
