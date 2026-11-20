@@ -133,7 +133,7 @@ Groups and linked reaction steps persist in molsketch and editable SVG. CDX and 
 
 Press **Esc** to cancel a pending **Open**. If you resume editing while a file loads, your edit takes precedence.
 
-Click the outline of an imported ChemDraw rectangle or oval to select it. Drag to move it, use **[ / ]** to rotate it, or pick a new **Colour**. Filled shapes can also be picked from their interior. CDX and CDXML exports use editable curves for free ovals near molecules so ChemDraw keeps the bond orders. Molsketch restores their shape on reopen.
+Choose **Rectangle** or **Oval** under **Tools** and drag in the drawing colour. Hold **Shift** for a square or circle and **Option/Alt** to start from the centre. Press **Esc** to cancel a drag. With **Select**, drag the outline to move it or click it to show resize and rotation handles. Filled shapes can also be picked from their interior. CDX and CDXML exports use editable curves for free ovals near molecules so ChemDraw keeps the bond orders. Molsketch restores their shape on reopen.
 
 Drops and pastes finish in the order you send them. An import waits for the current drag or edit, then uses the original placement. Press **Esc** on the idle canvas to cancel pending imports.
 

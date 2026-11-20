@@ -21,6 +21,7 @@
             [molsketch-cljs.repeat-units :as repeat-units]
             [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.selection :as selection]
+            [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.templates :as templates]
             [molsketch-cljs.util :as v]))
 
@@ -106,7 +107,7 @@
     (:branch-edit state) (assoc :message (if (get-in state [:branch-edit :flip-alkene?])
                                            "Alkene flip cancelled" "Branch rotation cancelled"))
     (:reaction-extension state) (assoc :message "Step placement cancelled")
-    (#{:bond :chain :ring :template :box :lasso} (get-in state [:gesture :mode]))
+    (#{:bond :chain :ring :shape :template :box :lasso} (get-in state [:gesture :mode]))
     (assoc :selection (get-in state [:gesture :before-selection]))))
 
 (defn nudge-ready? [state]
@@ -806,6 +807,9 @@
 (defn arrow-item? [document [kind id]]
   (and (= :objects kind) (= :arrow (get-in document [:objects id :kind]))))
 
+(defn arm-shape [state shape]
+  (assoc (cancel state) :tool :shape :shape-brush shape :selection #{} :hover nil :message nil))
+
 (declare pointer-move set-element begin-text-at)
 
 (defn movable-join-anchor [document selection [kind id :as target]]
@@ -840,13 +844,15 @@
         frame (when-not (:pan modifiers) (selection-frame state))
         grip (transform-handle frame point)
         handle (when-not frame (handle-at state point))
-        target (cond grip nil handle [:objects (first handle)]
+        target (cond (or grip (= :shape (:tool state))) nil
+                     handle [:objects (first handle)]
                      (= :ring (:tool state)) (ring-target state point)
                      :else (target state point))
         arrow-body? (arrow-item? doc target)
         target-items (if target (m/expand-selection doc #{target}) #{})
         selection (cond (or (:pan modifiers) grip (= :bridge (:tool state))) (:selection state)
                         (and (= :arrow (:tool state)) (not= :objects (first target))) #{}
+                        (= :shape (:tool state)) #{}
                         (:shift modifiers) (into (:selection state) target-items)
                         (in-selection? doc (:selection state) target) (:selection state)
                         :else target-items)
@@ -858,6 +864,7 @@
                    (= (:tool state) :chain) :chain
                    (= (:tool state) :arrow) :arrow
                    (= (:tool state) :ring) :ring
+                   (= (:tool state) :shape) :shape
                    (= (:tool state) :bridge) :bridge
                    (= (:tool state) :template) :template
                    target :move (= :lasso (:tool state)) :lasso :else :box)
@@ -895,7 +902,7 @@
                                                                                     {:boxes boxes :reading (reaction-suggestions/direct-context doc boxes)})))
                                   (get-in reaction-end [:step :follow-participants?]) (assoc :reaction-end reaction-end)
                                   grip (assoc :frame frame :grip grip)))
-                  (= :arrow (:tool state)) (assoc :hover nil :message nil)
+                  (#{:arrow :shape} (:tool state)) (assoc :hover nil :message nil)
                   (and (= mode :pan) (:space state)) (assoc :space-panned? true))]
       (if (#{:ring :template :bridge} mode) (pointer-move (dissoc state :template-preview) point modifiers) state))))
 
@@ -1552,6 +1559,17 @@
   (assoc-in state [:gesture :selection-preview]
             (into (if shift before-selection #{}) (m/expand-selection base enclosed))))
 
+(defn- preview-shape [state {:keys [base start view]} point {:keys [shift alt]}]
+  (let [[dx dy :as drag] (v/displacement start point)
+        edge (max (abs dx) (abs dy))
+        delta (if shift (mapv #(if (neg? %) (- edge) edge) drag) drag)
+        from (if alt (v/translate start (v/invert delta)) start)
+        to (v/translate start delta)
+        visible? (every? #(> (* (:zoom view) (abs %)) 3) delta)
+        object (when visible? (shapes/from-corners (:shape-brush state) from to))
+        preview (when object (assoc-in base [:objects (m/next-id base)] (with-drawing-colour state object)))]
+    (assoc-in state [:gesture :preview] preview)))
+
 (defn- swept-points [last point view]
   (let [pixels (* (:zoom view) (v/distance last point))
         steps (max 1 (js/Math.ceil (/ pixels 4)))]
@@ -1575,6 +1593,7 @@
         :bond (preview-construction state #(bond-preview gesture point modifiers))
         :chain (preview-construction state #(chain-preview gesture point modifiers))
         :ring (preview-construction state #(construction/ring base (ring-options state gesture point modifiers)))
+        :shape (preview-shape state gesture point modifiers)
         :ring-fill (paint-rings state last point)
         :erase (erase-at state (swept-points last point (:view state)))
         :bridge (drag-bridge state gesture point modifiers)
@@ -1593,7 +1612,7 @@
           :template (hover-template state point modifiers)
           :bridge (preview-bridge state point modifiers)
           :ring-fill (assoc state :cursor point :hover nil)
-          :plus (assoc state :cursor point :hover nil)
+          (:plus :shape) (assoc state :cursor point :hover nil)
           :ring (assoc state :cursor point :hover (ring-target state point) :message nil)
           :arrow (cond-> (assoc state :hover (target state point) :cursor point)
                    (= crowded-curve (:message state)) (dissoc :message))
@@ -1642,7 +1661,7 @@
 (defn refresh-modifiers [state modifiers]
   (let [{:keys [mode start last]} (:gesture state)]
     (cond
-      (and (#{:move :transform :bond :chain :ring :template :bridge :arrow :arrow-handle :box :lasso} mode)
+      (and (#{:move :transform :bond :chain :ring :shape :template :bridge :arrow :arrow-handle :box :lasso} mode)
            (or (not= start last) (#{:ring :template :bridge :box :lasso} mode)))
       (pointer-move state last modifiers)
       mode state
@@ -1733,6 +1752,7 @@
       :bridge (finish-bridge-drag state point modifiers moved?)
       :ring (if (get-in state [:gesture :error]) (cancel state)
               (assoc (commit state doc) :selection (get-in state [:gesture :selection]) :message "Ring added"))
+      :shape (if (get-in state [:gesture :preview]) (commit state doc) (cancel state))
       :ring-fill (if (seq (get-in state [:gesture :painted]))
                    (assoc (commit state doc) :message (if (ring-fill-colour state) "Ring colours applied" "Ring fills cleared"))
                    (assoc (cancel state) :message "Click or drag through a bounded ring"))

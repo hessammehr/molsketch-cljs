@@ -16,6 +16,19 @@
 
 (def native-sheet "test/fixtures/native/graphic-controls-native")
 
+(deftest an-unlayered-shape-keeps-the-existing-bond-paint-order
+  (let [base (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [14 0]}
+                                        3 {:pos [0 10]} 4 {:pos [14 10]}})
+                 (m/connect 1 2)
+                 (m/connect 3 4)
+                 (assoc-in [:bonds 5 :z-order] 2)
+                 (assoc-in [:bonds 6 :z-order] 1))
+        frame (shapes/from-corners :rectangle [-4 -4] [18 15])
+        order (fn [document]
+                (into [] (keep #(get-in % [1 :data-bond])) (nth (drawing/structure document) 3)))]
+    (is (= [5 6] (order base) (order (assoc-in base [:objects 7] frame))))
+    (is (= [6 5] (order (assoc-in base [:objects 7] (assoc frame :z-order 0)))))))
+
 (deftest native-graphic-contours-match-the-editable-artwork
   (let [document (cdxml/read (fs/readFileSync (str native-sheet ".cdxml") "utf8"))
         outlines (native-cubic-paths (str native-sheet ".svg"))

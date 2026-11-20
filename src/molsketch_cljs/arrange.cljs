@@ -220,8 +220,9 @@
 
 (defn selection-frame [document selection zoom]
   (let [ids (m/selection-nodes document selection)
-        objects (count (filter #(= :objects (first %)) selection))]
-    (when (> (+ (count ids) objects) 1)
+        objects (keep (fn [[kind id]] (when (= :objects kind) id)) selection)]
+    (when (or (> (+ (count ids) (count objects)) 1)
+              (= :shape (get-in document [:objects (first objects) :kind])))
       (let [[l t r b :as box] (bounds document selection)
             pad (/ 8 zoom)
             corners [[(- l pad) (- t pad)] [(+ r pad) (- t pad)]

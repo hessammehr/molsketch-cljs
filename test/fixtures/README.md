@@ -120,6 +120,8 @@ The aromatic round-trip drawing was made in the standalone editor. ChemDraw 18.0
 
 The native graphic control records four rectangles, two circles, and an angled oval. It checks rectangle and oval contours against the ChemDraw SVG, circular radii, fill and stroke colours, and the connection table that ChemDraw actually saved. A nearby circle caused ChemDraw to change one single bond to order 1.5 in the source control. The standalone edit checks that moving, rotating, and recolouring a different frame preserves that saved connection table.
 
+The drawn-shapes case uses a ChemDraw CDX re-save of the standalone drawing. It records a teal frame and a plum circle centred on cyclohexane. The exported closed curve keeps the circle separate from the six single bonds. The browser walkthrough also reopens each of its editable exports to check all three outlines and their colours.
+
 The closed-circle controls contain an independent ChemDraw CDXML save and a ChemDraw CDX re-save of the standalone export. They check that all 11 decalin bonds stay single and that the nearby curve opens as one editable oval.
 
 The directly drawn route records two Arrow drags between three rings. The native CDX and CDXML saves verify its shared intermediate, both reaction SMILES lines and the coordinates of the atoms and arrow ends.

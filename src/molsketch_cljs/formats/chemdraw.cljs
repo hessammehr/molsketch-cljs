@@ -1512,8 +1512,9 @@
                   (let [id (:id source)
                         object (get-in document [:objects id])]
                     (if (and (ids id) (= :oval (source/shape-type source)))
-                      (let [style (drawing/style document object)]
-                        (shapes/oval-as-curve source object style (color-id resources (:color style))))
+                      (let [style (drawing/style document object)
+                            colour (color-id resources (str/lower-case (:color style)))]
+                        (shapes/oval-as-curve source object style colour))
                       (cond-> source (seq (:children source)) (update :children #(mapv convert %))))))]
           (let [updated (convert tree)]
             (if (= updated tree) tree (assoc updated :nonchemical-ovals? true))))))))

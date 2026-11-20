@@ -795,7 +795,7 @@
     [:g {:shape-rendering "geometricPrecision"}
      (for [{:keys [face colour] polygon :points} (ring-fills/layers document)]
        ^{:key (str "fill" face)} [:polygon {:points (points polygon) :fill colour :data-ring-fill true}])
-     (let [shapes (if (some #(= :shape (:kind %)) (vals (:objects document)))
+     (let [shapes (if (some #(and (= :shape (:kind %)) (some? (:z-order %))) (vals (:objects document)))
                     (sort-by (fn [[[_ id :as item]]] [(get-in document (conj item :z-order) id) id]) shapes)
                     shapes)]
        (if-let [groups (not-empty (:groups document))] (grouped-shapes groups shapes) (map second shapes)))]))

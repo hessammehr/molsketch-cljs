@@ -2,6 +2,16 @@
   (:require [molsketch-cljs.curves :as curves]
             [molsketch-cljs.util :as v]))
 
+(defn from-corners [shape [x1 y1 :as from] [x2 y2 :as to]]
+  (let [[x y :as center] (curves/interpolate from to 0.5)
+        rx (/ (abs (- x2 x1)) 2)
+        ry (/ (abs (- y2 y1)) 2)]
+    (when (> (* rx ry) 1e-10)
+      (let [[major minor] (if (and (= shape :oval) (> ry rx))
+                            [[x (+ y ry)] [(- x rx) y]]
+                            [[(+ x rx) y] [x (+ y ry)]])]
+        {:kind :shape :shape shape :center center :major major :minor minor}))))
+
 (defn stroke-width [shape style]
   (if (:bold? shape) (:bold-width style) (:line-width style)))
 

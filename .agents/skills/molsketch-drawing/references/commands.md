@@ -42,6 +42,7 @@ New documents follow the supplied reference's style (14.3984pt bonds and 10pt He
 | `set-caption` | Existing caption `id` or alias. Optional `text` or `runs`, `style`, and `text-anchor`. Keeps the caption's position and reaction links. |
 | `plus` | `pos`, optional `id` alias and `style`. Assign the alias to `pluses` in a reaction step |
 | `arrow` | `from`, `to`, optional `bend` or `control` and optional `control2`, `id` alias, `style`, `arrow-type`, optional `equilibrium-ratio`, `shaft-spacing`, and `head-profile` |
+| `shape` | `shape` of `"rectangle"` or `"oval"`, opposite bounding-box corners `from` and `to`, optional `id` alias and `style`. Use the alias as an `objects` item for transforms. |
 | `set-arrow` | `id` numeric/alias and `properties` for in-place appearance edits |
 | `set-arrow-handle` | arrow `id`, `handle`, `at:[x,y]`, optional `follow-conditions` (defaults to true). Handles include `from`, `to`, `bend`, `control`, `control2`, `["beziers",i,j]` and `["outer-controls","from"]` or `["outer-controls","to"]` when present on the arrow. |
 | `retarget-reaction-end` | Linked arrow `id`, `end` (`from` or `to`), and an `atom` ID or alias in the replacement molecule. Refits the arrow and its conditions and keeps maps between the remaining participants. |

@@ -165,7 +165,7 @@
 :where(.molsketch-editor) .item-charges { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; }
 :where(.molsketch-editor) .item-charges button { text-align: center; }
 :where(.molsketch-editor) .canvas { display: block; height: 100%; width: 100%; touch-action: none; user-select: none; outline: none; }
-:where(.molsketch-editor) :is(.canvas.lasso, .canvas.erase, .canvas.ring-fill, .canvas.plus-placement) { cursor: crosshair; }
+:where(.molsketch-editor) :is(.canvas.lasso, .canvas.erase, .canvas.ring-fill, .canvas.plus-placement, .canvas.shape-placement) { cursor: crosshair; }
 :where(.molsketch-editor) .canvas.arrow-shaft { cursor: grab; }
 :where(.molsketch-editor) .canvas.moving-arrow { cursor: grabbing; }
 :where(.molsketch-editor) .canvas.reshaping-arrow { cursor: grabbing; }

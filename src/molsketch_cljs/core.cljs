@@ -1618,6 +1618,10 @@
        (when options [:<> [:h3 "Current tool"] options [:div.toolbox-rule]])
        [:h3 "Draw"]
        [menu-action session "Bridge" #(swap! app-state select-tool :bridge) {:title "Shift-B"}]
+       (for [[shape label] [[:rectangle "Rectangle"] [:oval "Oval"]]]
+         ^{:key shape}
+         [menu-action session label #(swap! app-state editor/arm-shape shape)
+          {:pressed (and (= :shape (:tool state)) (= shape (:shape-brush state)))}])
        [menu-action session "Templates…" #(template-panel/open! app-state) {:title "Shift-T" :dialog? true}]
        [menu-action session "Insert structure…" #(swap! app-state assoc :structure-input {:value "" :position (insert-position session)})
         {:title "⌘/Ctrl-K" :dialog? true}]
@@ -1854,6 +1858,11 @@
               (m/dative-bond? properties) "Drag from the donor atom to the acceptor"
               :else (str (or label "Single") " bond · Click an atom or drag")))
     :element (str (name (:element-tool state)) " · Click an atom to replace it, or click blank space to add one")
+    :shape (let [rectangle? (= :rectangle (:shape-brush state))]
+             (str (if rectangle? "Rectangle" "Oval")
+                  (if (:gesture state) " · Release to draw" " · Drag to draw")
+                  (if rectangle? " · Shift makes a square" " · Shift makes a circle")
+                  " · Option/Alt draws from the centre"))
     :ring (let [{:keys [error link replaced-hydrogens]} (or (:gesture state) (:ring-preview state))]
             (or error
                 (str (if (= :ring (get-in state [:gesture :mode]))
@@ -2008,6 +2017,7 @@
                                  (= :erase (:tool state)) "erase"
                                  (= :ring-fill (:tool state)) "ring-fill"
                                  (= :plus (:tool state)) "plus-placement"
+                                 (= :shape (:tool state)) "shape-placement"
                                  (and (#{:select :arrow} (:tool state)) (editor/arrow-item? document (:hover state))) "arrow-shaft")
                     :style (when (some state [:style-edit :repeat-edit :atom-edit :bond-edit :arrow-edit :text-edit])
                              {:pointer-events "none"})

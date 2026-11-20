@@ -20,6 +20,7 @@
             [molsketch-cljs.reaction-layout :as reaction-layout]
             [molsketch-cljs.repeat-units :as repeat-units]
             [molsketch-cljs.ring-fills :as ring-fills]
+            [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.transfer :as transfer]
             [molsketch-cljs.templates :as templates]
             [molsketch-cljs.chemistry :as chemistry]
@@ -229,6 +230,7 @@
    "condense" [:id :items :label :atom] "expand" [:items]
    "caption" [:id :pos :text :runs :style :text-anchor] "set-caption" [:id :text :runs :style :text-anchor]
    "plus" [:id :pos :style]
+   "shape" [:id :shape :from :to :style]
    "arrow" [:id :from :to :control :control2 :bend :arrow-type :style :equilibrium-ratio :shaft-spacing :head-profile]
    "set-arrow" [:id :properties]
    "set-arrow-handle" [:id :handle :at :follow-conditions]
@@ -358,6 +360,14 @@
                    object (cond-> (m/plus-mark document (point (:pos command)))
                             (:style command) (assoc :style (style (:style command))))]
                (-> context (assoc-in [:document :objects object-id] object) (bind-id id :objects object-id)))
+      "shape" (let [object-id (m/next-id document)
+                    shape (choice (:shape command) #{:rectangle :oval} "shape")
+                    object (shapes/from-corners shape (point (:from command)) (point (:to command)))]
+                (require! object "A shape needs a nonzero width and height")
+                (-> context
+                    (assoc-in [:document :objects object-id]
+                              (cond-> object (:style command) (assoc :style (style (:style command)))))
+                    (bind-id id :objects object-id)))
       "arrow" (let [object-id (m/next-id document)
                     {:keys [bend control control2]} command
                     _ (require! (or (nil? control2) (some? control)) "A cubic arrow needs both control points")

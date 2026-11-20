@@ -1658,6 +1658,136 @@ test("a delayed Open cannot replace newer artwork or a newer file", async t => {
   assert.equal(await status.textContent(), "New drawing");
 });
 
+test("draw a frame and a circle with live constraints and reopen the artwork", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const shapes = canvas.locator("[data-shape]");
+  const frame = canvas.locator('[data-shape][stroke="#3B7E88" i]');
+  const circle = canvas.locator('[data-shape][stroke="#784F86" i]');
+  const arm = async label => {
+    await tools.getByText("Tools", { exact: true }).click();
+    await tools.getByRole("button", { name: label, exact: true }).click();
+  };
+  const ink = async colour => (await openColours(tools, "Drawing colour")).getByRole("button", { name: colour, exact: true }).click();
+  const bounds = path => path.evaluate(node => {
+    const { x, y, width, height } = node.getBBox();
+    return [x, y, width, height];
+  });
+  const checkSize = ([, , width, height], w, h) => {
+    near(width, w, 0.01);
+    near(height, h, 0.01);
+  };
+  const waitForFrameSize = (w, h) => page.waitForFunction(([w, h]) => {
+    const { width, height } = document.querySelector('svg.canvas [data-shape][stroke="#3B7E88"]')?.getBBox() ?? {};
+    return Math.abs(width - w) < 0.01 && Math.abs(height - h) < 0.01;
+  }, [w, h]);
+  const save = async format => {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const name = `drawn-shapes.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    return { name, buffer: await readFile(await download.path()) };
+  };
+
+  await tool("Ring");
+  await click(335, 240);
+  await countBonds(6);
+  const chemistry = await lineGeometry(canvas);
+  await arm("Rectangle");
+  await page.locator("svg.canvas.shape-placement").waitFor();
+  assert.equal(await canvas.evaluate(element => getComputedStyle(element).cursor), "crosshair");
+  await ink("#3B7E88");
+  await click(260, 180);
+  assert.equal(await shapes.count(), 0);
+  const start = await point([260, 180]);
+  const end = await point([410, 300]);
+  await page.mouse.move(...start);
+  await page.mouse.down();
+  await page.mouse.move(...end, { steps: 4 });
+  await frame.waitFor();
+  await page.getByRole("status").getByText(/Release to draw.*Shift makes a square/).waitFor();
+  checkSize(await bounds(frame), 60, 48);
+  await page.keyboard.down("Shift");
+  await waitForFrameSize(60, 60);
+  await page.keyboard.down("Alt");
+  await waitForFrameSize(120, 120);
+  await canvas.press("Escape");
+  await frame.waitFor({ state: "detached" });
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  await page.keyboard.up("Shift");
+  await drag([260, 180], [410, 300]);
+  await frame.waitFor();
+  const frameBounds = await bounds(frame);
+  checkSize(frameBounds, 60, 48);
+
+  await arm("Oval");
+  await ink("#784F86");
+  await page.mouse.move(...await point([335, 240]));
+  await page.mouse.down();
+  await page.keyboard.down("Alt");
+  await page.keyboard.down("Shift");
+  await page.mouse.move(...await point([389, 280]), { steps: 4 });
+  await circle.waitFor();
+  const circleBounds = await bounds(circle);
+  checkSize(circleBounds, 43.2, 43.2);
+  near(circleBounds[0] + circleBounds[2] / 2, frameBounds[0] + frameBounds[2] / 2);
+  near(circleBounds[1] + circleBounds[3] / 2, frameBounds[1] + frameBounds[3] / 2);
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  await page.keyboard.up("Alt");
+  assert.deepEqual(await lineGeometry(canvas), chemistry);
+  await canvas.press("Control+z");
+  await circle.waitFor({ state: "detached" });
+  await frame.waitFor();
+  await canvas.press("Control+Shift+z");
+  await circle.waitFor();
+  assert.deepEqual(await bounds(circle), circleBounds);
+
+  await tool("Select");
+  await drag([260, 230], [248, 230]);
+  const shifted = await bounds(frame);
+  near(shifted[0], frameBounds[0] - 4.8, 0.01);
+  checkSize(shifted, 60, 48);
+  const grip = canvas.locator('[data-transform-handle="2"]');
+  await grip.waitFor();
+  const { x, y, width, height } = await grip.boundingBox();
+  const gripPoint = [x + width / 2, y + height / 2];
+  await page.mouse.move(...gripPoint);
+  await page.mouse.down();
+  await page.mouse.move(gripPoint[0] + 30, gripPoint[1] + 24, { steps: 4 });
+  await page.mouse.up();
+  const resized = await bounds(frame);
+  assert.ok(resized[2] > shifted[2] && resized[3] > shifted[3]);
+  near(resized[2] / resized[3], shifted[2] / shifted[3], 0.001);
+  await canvas.press("Control+z");
+  await waitForFrameSize(60, 48);
+  assert.deepEqual(await bounds(frame), shifted);
+  assert.deepEqual(await lineGeometry(canvas), chemistry);
+  await click(770, 440);
+  await screenshot(page, "drawn-shapes.png");
+
+  const exports = [];
+  for (const format of ["svg", "cdx", "cdxml"]) exports.push(await save(format));
+  const tree = new DOMParser().parseFromString(exports[2].buffer.toString(), "application/xml");
+  assert.equal(tree.getElementsByTagName("curve").length, 1);
+  assert.equal(Array.from(tree.getElementsByTagName("graphic")).filter(el => el.getAttribute("GraphicType") === "Rectangle").length, 1);
+  for (const { name, buffer } of exports) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator('input[type="file"]').setInputFiles({ name, mimeType: "application/octet-stream", buffer });
+    await page.getByRole("status").getByText(`Opened ${name}`, { exact: false }).waitFor();
+    await countBonds(6);
+    assert.equal(await shapes.count(), 2);
+    (await bounds(frame)).forEach((value, i) => near(value, shifted[i], 0.01));
+    (await bounds(circle)).forEach((value, i) => near(value, circleBounds[i], 0.01));
+    assert.equal((await save("smiles")).buffer.toString().trim(), "C1CCCCC1");
+  }
+});
+
 test("import, drag, and recolour ChemDraw frames without changing the molecule", async t => {
   const { page, canvas, tools, tool, countBonds } = await drawing(t);
   const shapes = canvas.locator("[data-shape]");

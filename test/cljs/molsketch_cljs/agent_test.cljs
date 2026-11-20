@@ -1,5 +1,6 @@
 (ns molsketch-cljs.agent-test
   (:require [cljs.test :refer-macros [deftest is async]]
+            [clojure.string :as str]
             [molsketch-cljs.agent :as agent]
             [molsketch-cljs.agent-preview :as preview]
             [molsketch-cljs.construction :as construction]
@@ -22,6 +23,23 @@
 
 (defn plan [document selection commands]
   {:version 1 :base (agent/revision document selection) :commands commands})
+
+(deftest shape-command-authors-a-native-editable-oval
+  (let [context {:document m/blank :selection #{} :ids {}}
+        operation {:op "shape" :shape "oval" :from [42 68] :to [18 20]
+                   :id "oval" :style {:color "#784F86"}}
+        {:keys [document ids]} (agent/execute context operation)
+        [kind id] (ids "oval")
+        axes {:kind :shape :shape :oval :center [30 44] :major [30 68] :minor [18 44]}
+        object (get-in document [kind id])
+        reopened (cdxml/read (cdxml/write document))]
+    (is (= :objects kind))
+    (is (= axes (select-keys object (keys axes))))
+    (is (= axes (select-keys (get-in reopened [kind id]) (keys axes))))
+    (is (empty? (:nodes reopened)))
+    (is (= "#784F86" (str/upper-case (get-in reopened [kind id :style :color]))))
+    (is (thrown-with-msg? js/Error #"nonzero width and height"
+                          (agent/execute context (assoc operation :to [42 20]))))))
 
 (deftest fuse-existing-rings-retains-geometry-ring-fill-and-bond-anchors
   (let [{base :document fixed-atoms :atoms [target] :bonds} (construction/ring m/blank {:at [15 30]})
