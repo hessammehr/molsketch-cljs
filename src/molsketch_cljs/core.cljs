@@ -1676,8 +1676,8 @@
 
 (defn tool-hint [state]
   (case (:tool state)
-    :select (if (and (seq (:selection state)) (editor/selected-arrow state))
-              "Drag a handle · ⌘/Ctrl bypasses bend snap · Enter edits the arrow"
+    :select (if (editor/selected-arrow state)
+              "Drag the shaft to move · Use the centre handle to bend"
               "Double-click an atom or bond to select its molecule · Enter to edit")
     :lasso "Drag around artwork to select"
     :erase (if (seq (get-in state [:gesture :erased]))
@@ -1716,8 +1716,8 @@
     :arrow (let [{:keys [reaction-source reaction-link]} (:gesture state)]
              (cond
                (seq (get-in state [:gesture :curve-contacts])) "Release to place the arrow · ⌘/Ctrl frees the ends"
-               (editor/shaft-bend-arrow state (:hover state)) "Drag the shaft to bend · ⌘/Ctrl bypasses snap"
-               (and (seq (:selection state)) (editor/selected-arrow state)) "Drag a teal handle · ⌘/Ctrl bypasses bend snap"
+               (or (editor/arrow-item? (editor/document state) (:hover state)) (editor/selected-arrow state))
+               "Drag the shaft to move · Use the centre handle to bend"
                (:error reaction-link) (str (:error reaction-link) " · Alt draws freely")
                (seq (get-in reaction-link [:roles :pluses])) "Release to link the molecules and plus signs · Alt draws freely"
                reaction-link "Release to link this reaction step · Alt draws freely"
@@ -1821,12 +1821,14 @@
       [:svg.canvas {:ref attach-canvas :role "application" :aria-label (or label "Chemical structure editor")
                     :class (cond (= :transform (get-in state [:gesture :mode])) "transforming"
                                  (= :arrow-handle (get-in state [:gesture :mode])) "reshaping-arrow"
+                                 (and (= :move (get-in state [:gesture :mode]))
+                                      (editor/arrow-item? document (get-in state [:gesture :target]))) "moving-arrow"
                                  (or (:reaction-edit state) (:reaction-extension state) alignment branch) "reaction-pick"
                                  (= :lasso (:tool state)) "lasso"
                                  (= :erase (:tool state)) "erase"
                                  (= :ring-fill (:tool state)) "ring-fill"
                                  (= :plus (:tool state)) "plus-placement"
-                                 (editor/shaft-bend-arrow state (:hover state)) "curve-shaft")
+                                 (and (#{:select :arrow} (:tool state)) (editor/arrow-item? document (:hover state))) "arrow-shaft")
                     :style (when (or inspector? (:atom-edit state) (:bond-edit state) (:arrow-edit state) (:text-edit state))
                              {:pointer-events "none"})
                     :tab-index 0

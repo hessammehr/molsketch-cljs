@@ -252,23 +252,8 @@
         [(curves/line tip wing) [wing wing control rear] (curves/line rear tip)])
       full)))
 
-(defn- join-arc-half-head [position tangent trim end travel contour width]
-  (let [rear (position trim)
-        direction (v/normalize (tangent trim) (js/Math.sign travel))
-        advance (v/inner-product direction (v/displacement rear (peek (second contour))))]
-    (if (pos? advance)
-      (let [across (v/scale (normal direction) (/ width 2))
-            edges (partition 2 1 (curves/samples contour))
-            covered? (some #(v/inside-polygon? edges (v/translate rear (v/scale across %)))
-                           [-0.98 -0.5 0 0.5 0.98])]
-        (if covered? trim
-          ;; Extend the butt cap just into the filled head, leaving its contour in place.
-          (+ trim (* (js/Math.sign travel)
-                     (min (abs (- end trim)) (/ (+ advance (* 0.04 width)) (v/len (tangent trim))))))))
-      trim)))
-
 (defn arc-layout [{:keys [from to arc line-type head-type] :as object} style
-                  & [{:keys [rounded-cutoff? reverse-head-offset join-half-heads?]}]]
+                  & [{:keys [rounded-cutoff? reverse-head-offset]}]]
   (when-let [{:keys [start sweep position tangent] :as frame} (curves/ellipse-frame from arc)]
     (when (> (abs sweep) 1e-8)
       (let [head (head-shape object) tail (tail-shape object)
@@ -287,13 +272,8 @@
                           scale (/ (v/distance tip rear) (max 1e-10 (:head-center style)))
                           dimensions (reduce #(update %1 %2 * scale) style [:head-length :head-center :head-width])
                           type (or head-type :solid)
-                          contour (arc-head tip rear (backward theta) angle shape dimensions reverse-head-offset scale)
-                          cutoff (if (and join-half-heads? (= type :solid) (#{:solid :bold} (or line-type :solid))
-                                          (#{:half-left :half-right} shape))
-                                   (join-arc-half-head position tangent trim theta travel contour
-                                                       (if (= :bold line-type) (:bold-width style) (:line-width style)))
-                                   trim)]
-                      {:angle cutoff :point (position cutoff)
+                          contour (arc-head tip rear (backward theta) angle shape dimensions reverse-head-offset scale)]
+                      {:angle trim :point rear
                        :head {:type type :contour contour}})))
             a (end from start (- sweep) (- (:angle arc)) tail)
             b (end to (+ start sweep) sweep (:angle arc) head)
@@ -303,6 +283,23 @@
                       (arc-shaft frame (:angle a) (:angle b) (:point a) (:point b))))]
         {:shafts [{:path shaft :line-type (or line-type :solid)}]
          :heads (vec (keep :head [b a]))}))))
+
+(defn- half-head-overlap [[leading rear] origin tangent side width]
+  (let [toward-wing (v/scale (normal tangent) side)
+        depth #(v/inner-product tangent (v/displacement origin %))
+        height #(v/inner-product toward-wing (v/displacement origin %))
+        tip (first leading)
+        wing (peek leading)
+        wing-height (height wing)
+        overlap (min (* 0.06 width) (* 0.2 (depth tip)))]
+    (if (> wing-height width)
+      (let [cut (curves/point-inset #(height (curves/at rear %)) width 1)
+            base (second (curves/split rear cut))
+            back (reduce max 0 (map first (curves/bounds-points [(mapv (juxt depth height) base)])))
+            front (min (depth tip) (depth (curves/interpolate tip wing (/ width wing-height))))]
+        ;; Keep the butt cap inside the fill across the entire painted shaft.
+        (max overlap (min (+ back overlap) (- front overlap))))
+      overlap)))
 
 (defn- fit-half-head-join [path {:keys [contour] :as head} width tail?]
   (let [shaft (if tail? (curves/reverse-path path) path)
@@ -319,28 +316,30 @@
             align (v/xform-from-to (v/normalize edge 1) tangent)
             place #(v/translate flush (align (v/displacement back %)))
             contour (mapv #(mapv place %) contour)
-            ;; Overlap at the common edge so independent fills and strokes meet cleanly.
-            overlap (min (* 0.06 width) (* 0.2 (v/len edge)))
+            overlap (half-head-overlap contour flush tangent side width)
             shaft (conj shaft (curves/line cap (v/translate cap (v/scale tangent overlap))))]
         [(if tail? (curves/reverse-path shaft) shaft) (assoc head :contour contour :joined? true)])
       [path head])))
 
-(defn single-layout [object style]
-  (let [{:keys [shafts heads] :as layout}
-        (or (when (:arc object) (arc-layout object style))
-            (when (:outer-controls object) (legacy-curve-layout object style))
-            (spline-layout object style))
-        {:keys [line-type path]} (first shafts)
-        ends (remove #(= :none (first %)) [[(head-shape object) false] [(tail-shape object) true]])]
-    (if (and (not (:outer-controls object)) (= :solid (:head-type object :solid))
-             (#{:solid :bold} line-type) (some #{:half-left :half-right} (map first ends)))
+(defn- fit-half-heads [{:keys [shafts heads] :as layout} style ends]
+  (let [{:keys [line-type path]} (first shafts)
+        ends (remove #(= :none (first %)) ends)]
+    (if (and (#{:solid :bold} line-type) (some #{:half-left :half-right} (map first ends)))
       (let [width (if (= :bold line-type) (:bold-width style) (:line-width style))
             [joined heads] (reduce (fn [[shaft heads] [[shape tail?] head]]
-                                     (let [[shaft head] (if (#{:half-left :half-right} shape)
-                                                          (fit-half-head-join shaft head width tail?) [shaft head])]
+                                     (let [[shaft head] (if (and (= :solid (:type head)) (#{:half-left :half-right} shape))
+                                                          (fit-half-head-join shaft head width tail?)
+                                                          [shaft head])]
                                        [shaft (conj heads head)])) [path []] (map vector ends heads))]
         (-> layout (assoc-in [:shafts 0 :path] joined) (assoc :heads heads)))
       layout)))
+
+(defn single-layout [object style]
+  (let [layout (or (when (:arc object) (arc-layout object style))
+                   (when (:outer-controls object) (legacy-curve-layout object style))
+                   (spline-layout object style))]
+    (if (:outer-controls object) layout
+      (fit-half-heads layout style [[(head-shape object) false] [(tail-shape object) true]]))))
 
 (defn shaft-spacing [object style]
   (:shaft-spacing object (* 3 (:line-width style))))
@@ -418,7 +417,6 @@
                                          :head shape :tail :none)
                                   style
                                   {:rounded-cutoff? (and (neg? angle) (or (not reverse?) (= 1 fraction)))
-                                   :join-half-heads? true
                                    ;; The reverse half-head follows the chord normal while its wing
                                    ;; remains attached to the tangent-based contour.
                                    :reverse-head-offset
@@ -467,8 +465,10 @@
   (let [spacing (shaft-spacing object style)
         ratio (max 0.01 (:equilibrium-ratio object 1))
         [a b] (if (or (:arc object) (:control object) (seq (:beziers object)))
-                (or (circular-equilibrium object style spacing ratio)
-                    (curved-equilibrium object style spacing ratio))
+                (mapv #(fit-half-heads %1 style [[%2 false]])
+                      (or (circular-equilibrium object style spacing ratio)
+                          (curved-equilibrium object style spacing ratio))
+                      [(head-shape object) (tail-shape object)])
                 (straight-equilibrium object style spacing ratio))]
     {:shafts (into (:shafts a) (:shafts b)) :heads (into (:heads a) (:heads b))}))
 

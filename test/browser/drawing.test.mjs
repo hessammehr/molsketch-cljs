@@ -3560,11 +3560,11 @@ test("choose a pictured arrow style and bend through straight with a live snap o
   await click(720, 420);
   await handle("bend").waitFor({ state: "detached" });
   const onShaft = (3 * tail[0] + head[0]) / 4;
-  await page.mouse.move(onShaft, axis);
-  await page.getByText("Drag the shaft to bend · ⌘/Ctrl bypasses snap", { exact: true }).waitFor();
+  await page.mouse.click(onShaft, axis);
+  await page.mouse.move(...await position("bend"));
   await page.keyboard.down("Control");
   await page.mouse.down();
-  await page.mouse.move(onShaft, axis + 2);
+  await page.mouse.move(centre, axis + 2);
   await page.mouse.up();
   await page.keyboard.up("Control");
   near((await position("bend"))[1], axis + 2, 0.1);
@@ -3673,8 +3673,10 @@ test("reopen a long shallow bend from CDX and CDXML", async t => {
   await tool("Arrow");
   await drag([100, 250], [1100, 250]);
   const shaft = canvas.locator('path[fill="none"][stroke-width]');
-  const grab = await shaft.evaluate(path => {
-    const p = path.getPointAtLength(path.getTotalLength() / 4).matrixTransform(path.getScreenCTM());
+  await shaft.waitFor({ state: "attached" });
+  await canvas.click({ position: { x: 350, y: 250 } });
+  const grab = await canvas.locator('[data-arrow-handle=":bend"]').evaluate(handle => {
+    const p = new DOMPoint(handle.cx.baseVal.value, handle.cy.baseVal.value).matrixTransform(handle.getScreenCTM());
     return [p.x, p.y];
   });
   await page.mouse.move(...grab);
@@ -3870,6 +3872,69 @@ test("draw a two-arrow mechanism from atoms and bonds without covering chemical 
   }
 });
 
+test("move a steep equilibrium arrow by its shaft and bend it by its handle", async t => {
+  const { page, canvas, tools, tool, click, drag } = await drawing(t);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const paths = () => shafts.evaluateAll(items => items.map(path => path.getAttribute("d")));
+  await arrowStyle(tools, "Equilibrium arrows");
+  await drag([340, 300], [500, 300]);
+  await click(404, 300);
+  const bend = await canvas.locator('[data-arrow-handle=":bend"]').evaluate(handle => {
+    const p = new DOMPoint(handle.cx.baseVal.value, handle.cy.baseVal.value).matrixTransform(handle.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.move(...bend);
+  await page.mouse.down();
+  await page.mouse.move(bend[0], bend[1] + 81, { steps: 6 });
+  await page.mouse.up();
+  await click(710, 455);
+  const original = await paths();
+  assert.equal(original.length, 2);
+  const getJoinGeometry = () => canvas.locator('path[stroke="none"][stroke-width="0.05"]').evaluateAll(heads =>
+    heads.map(head => {
+      const shaft = head.parentElement.querySelectorAll('path[fill="none"][stroke-width]')[heads.indexOf(head)];
+      const position = shaft.getTotalLength();
+      const cap = shaft.getPointAtLength(position);
+      const rear = shaft.getPointAtLength(position - 0.025);
+      const dx = cap.x - rear.x, dy = cap.y - rear.y;
+      const factor = Number(shaft.getAttribute("stroke-width")) / (2 * Math.hypot(dx, dy));
+      return [-0.9, 0, 0.9].every(side =>
+        head.isPointInFill(new DOMPoint(cap.x - side * dy * factor, cap.y + side * dx * factor)));
+    }));
+  assert.deepEqual(await getJoinGeometry(), [true, true]);
+  await screenshot(page, "steep-equilibrium-arrow.png");
+
+  for (const mode of ["Arrow", "Select"]) {
+    await tool(mode);
+    const [x, y, zoom] = await shafts.first().evaluate(path => {
+      const matrix = path.getScreenCTM();
+      const p = path.getPointAtLength(path.getTotalLength() / 4).matrixTransform(matrix);
+      return [p.x, p.y, matrix.a];
+    });
+    await page.mouse.move(x, y);
+    await page.locator("svg.canvas.arrow-shaft").waitFor();
+    await page.getByText("Drag the shaft to move · Use the centre handle to bend", { exact: true }).waitFor();
+    await page.mouse.down();
+    await page.mouse.move(x + 63, y + 34, { steps: 5 });
+    await page.mouse.up();
+    const moved = await paths();
+    assert.equal(moved.length, original.length);
+    for (const [index, d] of moved.entries()) {
+      const base = pathPoints(original[index]);
+      const translated = pathPoints(d);
+      assert.equal(translated.length, base.length);
+      translated.forEach(([px, py], i) => {
+        near(px - base[i][0], 63 / zoom, 0.00002);
+        near(py - base[i][1], 34 / zoom, 0.00002);
+      });
+    }
+    assert.deepEqual(await getJoinGeometry(), [true, true]);
+    await canvas.press("Control+z");
+    await page.waitForFunction(d => [...document.querySelectorAll('svg.canvas path[fill="none"][stroke-width]')]
+      .every((path, i) => path.getAttribute("d") === d[i]), original);
+  }
+});
+
 test("draw and edit a curved equilibrium arrow with two editable shafts", async t => {
   const { page, canvas, tools, tool, click, drag } = await drawing(t);
   const shafts = canvas.locator('path[fill="none"][stroke-width]');
@@ -3886,7 +3951,7 @@ test("draw and edit a curved equilibrium arrow with two editable shafts", async 
       const approach = shaft.getPointAtLength(length - 0.1 * width);
       const dx = tip.x - approach.x, dy = tip.y - approach.y;
       const scale = width / (2 * Math.hypot(dx, dy));
-      return [-0.9, -0.5, 0, 0.5, 0.9].some(side =>
+      return [-0.9, -0.5, 0, 0.5, 0.9].every(side =>
         heads[i].isPointInFill(new DOMPoint(tip.x - side * dy * scale, tip.y + side * dx * scale)));
     });
   });
@@ -4109,16 +4174,18 @@ test("reshape a short carbonyl arrow through overlapping grips and across the bo
   await grip("bend").waitFor({ state: "detached" });
   assert.equal(await pathData(), original);
 
-  // Zoom back around the same artwork and reshape the arrow from its shaft.
+  // Zoom back around the same artwork and reshape it using the centre handle.
   await page.mouse.wheel(0, -950);
   await page.waitForFunction(() => document.querySelector("[data-canvas-layer]")?.getScreenCTM().a > 2.4);
   const onShaft = await shaft.evaluate(path => {
     const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
     return [p.x, p.y];
   });
-  await page.mouse.move(...onShaft);
+  await page.mouse.click(...onShaft);
+  const [bendX, bendY] = await gripPoint("bend");
+  await page.mouse.move(bendX, bendY);
   await page.mouse.down();
-  await page.mouse.move(onShaft[0] - 25, onShaft[1], { steps: 10 });
+  await page.mouse.move(bendX - 25, bendY, { steps: 10 });
   await page.mouse.up();
 
   const label = await canvas.getByText("O", { exact: true }).boundingBox();
@@ -4558,9 +4625,10 @@ test("draw, link and reopen a two-step route with a fused ring and a mechanism a
     return [point.x, point.y];
   });
   const grip = [onShaft[0] - box.x, onShaft[1] - box.y];
-  await page.mouse.move(...onShaft);
-  await page.getByText("Drag the shaft to bend · ⌘/Ctrl bypasses snap", { exact: true }).waitFor();
-  await drag(grip, [grip[0], grip[1] - 42]);
+  await page.mouse.click(...onShaft);
+  const bendBox = await bend.boundingBox();
+  const bendPoint = [bendBox.x + bendBox.width / 2 - box.x, bendBox.y + bendBox.height / 2 - box.y];
+  await drag(bendPoint, [grip[0], grip[1] - 42]);
   await page.waitForFunction(y => {
     const handle = document.querySelector('[data-arrow-handle=":bend"]');
     return handle?.getBoundingClientRect().bottom < y;

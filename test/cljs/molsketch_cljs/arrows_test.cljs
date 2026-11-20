@@ -177,7 +177,28 @@
     (is joined?)
     (is (near-point? tangent direction))
     (is (< (abs (v/inner-product normal (v/displacement back edge))) 1e-8))
-    (is (< 0 (v/inner-product direction (v/displacement back edge)) 0.1))))
+    (is (pos? (v/inner-product direction (v/displacement back edge))))))
+
+(deftest both-curved-equilibrium-barbs-cover-their-shaft-caps
+  (doseq [angle [-178 -90 90 178]
+          ratio [0.5 1 2]
+          :let [style m/reference-style
+                arrow (editor/arrow-draft :equilibrium [76 108] [113 108])
+                object (assoc arrow :arc (arrows/fit-arc-sweep arrow angle) :equilibrium-ratio ratio)
+                {:keys [heads shafts]} (arrows/layout object style)]
+          [{:keys [contour joined?]} {:keys [path]}] (map vector heads shafts)]
+    (let [shaft-end (peek path)
+          tangent (v/normalize (curves/direction shaft-end 1) 1)
+          across (arrows/normal tangent)
+          cap (peek shaft-end)
+          flat (v/normalize (v/displacement (peek (second contour)) (ffirst contour)) 1)
+          edges (partition 2 1 (curves/samples contour))
+          half-width (/ (:line-width style) 2)]
+      (is joined?)
+      (is (near-point? tangent flat))
+      (is (near? half-width (abs (v/inner-product across (v/displacement (peek (second contour)) cap)))))
+      (is (every? #(v/inside-polygon? edges (v/translate cap (v/scale across (* % half-width))))
+                  [-0.9 -0.5 0 0.5 0.9])))))
 
 (deftest long-and-nearly-straight-arcs-use-bounded-native-geometry
   (doseq [[type span angle rotation]
@@ -501,9 +522,14 @@
         comparable (juxt :arrow-type :head :tail :head-type :line-type :equilibrium-ratio #(get-in % [:arc :angle]))
         heads (for [arrow controls
                     :let [style (arrows/head-style (drawing/style source arrow))
-                          ;; Compare the native profile before the half-head seam is aligned.
-                          layout (if (and (:arc arrow) (not= :equilibrium (:arrow-type arrow)))
-                                   (arrows/arc-layout arrow style) (arrows/layout arrow style))]
+                          ;; Compare the native profile before aligning its painted joins.
+                          layouts (cond
+                                    (nil? (:arc arrow)) [(arrows/layout arrow style)]
+                                    (= :equilibrium (:arrow-type arrow))
+                                    (arrows/circular-equilibrium arrow style (arrows/shaft-spacing arrow style)
+                                                                 (:equilibrium-ratio arrow 1))
+                                    :else [(arrows/arc-layout arrow style)])]
+                    layout layouts
                     {:keys [contour]} (:heads layout)]
                 {:arc? (boolean (:arc arrow)) :contour contour})]
     (is (= 15 (count controls) (count reopened)))
@@ -557,9 +583,11 @@
           document (cdxml/read (fs/readFileSync (str filename ".cdxml") "utf8"))
           native (partition 3 (native-cubic-paths (str filename ".svg")))
           actual (for [[id object] (sort-by key (:objects document))
-                       :let [{:keys [shafts heads]} (arrows/layout object (drawing/style document object))
+                       :let [style (arrows/head-style (drawing/style document object))
+                             spacing (arrows/shaft-spacing object style)
                              ratio (:equilibrium-ratio object)]
-                       [index [shaft head]] (map-indexed vector (map vector shafts heads))]
+                       [index {:keys [shafts heads]}] (map-indexed vector (arrows/circular-equilibrium object style spacing ratio))
+                       [shaft head] (map vector shafts heads)]
                    {:id id :shaft (:path shaft) :head (:contour head)
                     :short? (< (if (zero? index) ratio (/ 1 ratio)) 1)})]
       (is (= arms (count native) (count actual)))
@@ -570,7 +598,6 @@
                                     (v/distance (ffirst shaft) (peek (peek native-shaft))))]]
         (when-not short?
           (is (< tail-error full-shaft-limit) (str "Native shaft tail " id " difference " tail-error " pt")))
-        ;; Leave up to half a point where the shaft has been extended to join its head.
         (is (< shaft-error (if short? 1.16 (+ 0.50 full-shaft-limit))) (str "Native shaft " id " difference " shaft-error " pt"))
         (is (< head-error (if short? 1.25 full-head-limit)) (str "Native head " id " difference " head-error " pt"))))))
 
