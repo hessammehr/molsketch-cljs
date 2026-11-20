@@ -1010,7 +1010,7 @@
 (defn inline-text-layout [{:keys [view size]} [anchor-x top] style value alignment min-width & [prefer-above?]]
   (let [[canvas-width canvas-height] size
         zoom (:zoom view)
-        font-size (max 16 (min 42 (* zoom (:font-size style))))
+        font-size (* zoom (:font-size style))
         lines (str/split (or value "") #"\n" -1)
         line-height (* 1.18 font-size)
         input-style (assoc style :font-size font-size)
@@ -1115,7 +1115,10 @@
 (defn caption-editor [{:keys [app-state caption-element] :as session}
                       {:keys [runs anchor existing? positioned condition size-input error base id preview remove?]}]
   (let [value (captions/text runs)
-        style (drawing/style base positioned)
+        style (let [style (drawing/style base positioned)]
+                (if-let [size (some :size (captions/runs positioned))]
+                  (assoc style :font-size size)
+                  style))
         definition (m/alternative-definition base [:objects id])
         [x y] (:pos positioned)
         top (cond

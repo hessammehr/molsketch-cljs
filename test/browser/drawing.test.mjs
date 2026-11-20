@@ -6485,21 +6485,45 @@ test("choose either fishhook barb and flip it without bending the arrow", async 
 });
 
 test("new caption sizes follow the drawing's atom labels", async t => {
-  const { page, canvas, tools, tool, click } = await drawing(t);
+  const { page, canvas, tools, tool, click, point } = await drawing(t);
   const size = page.getByRole("spinbutton", { name: "Caption size in points" });
+  const entry = page.getByRole("textbox", { name: "Caption", exact: true });
+  const screenFont = field => field.evaluate(node => parseFloat(getComputedStyle(node).fontSize));
   await tool("Text");
   await click(200, 180);
   await size.waitFor();
   assert.equal(await size.inputValue(), "10");
   await page.keyboard.press("Escape");
-  const source = Buffer.from('<CDXML LabelSize="11"><page id="1"><fragment id="2"><n id="3" p="40 40" Element="7"/></fragment></page></CDXML>');
+  const source = Buffer.from('<CDXML LabelSize="11"><page id="1"><fragment id="2"><n id="3" p="40 40" Element="7"/></fragment><t id="4" p="70 40"><s size="13">Existing caption</s></t></page></CDXML>');
   await tools.getByText("File", { exact: true }).click();
   await tools.locator("input[type=file]").setInputFiles({ name: "label-size.cdxml", mimeType: "application/xml", buffer: source });
-  await canvas.locator("text").first().waitFor();
+  const nitrogen = canvas.locator("text").filter({ hasText: "N" }).first();
+  await nitrogen.waitFor();
+  await page.mouse.move(...await point([200, 180]));
+  await page.mouse.wheel(0, 1750);
+  await page.waitForFunction(() => document.querySelector("[data-canvas-layer]")?.getScreenCTM().a < 1.1);
+  const scale = await nitrogen.evaluate(node => node.getScreenCTM().a);
+  const renderedSize = Number(await nitrogen.getAttribute("font-size"));
+  assert.equal(renderedSize, 11);
   await tool("Text");
   await click(200, 180);
   await size.waitFor();
   assert.equal(await size.inputValue(), "11");
+  near(await screenFont(entry), renderedSize * scale, 0.02);
+  await entry.fill("New caption");
+  const placed = canvas.getByText("New caption", { exact: true }).locator("..");
+  await page.getByRole("button", { name: "Place", exact: true }).click();
+  await entry.waitFor({ state: "detached" });
+  assert.equal(Number(await placed.getAttribute("font-size")), renderedSize);
+
+  const existing = canvas.locator("tspan").filter({ hasText: /^Existing caption$/ });
+  await existing.hover();
+  await canvas.press("t");
+  await page.getByRole("dialog", { name: "Edit caption", exact: true }).waitFor();
+  assert.equal(await size.inputValue(), "13");
+  near(await screenFont(entry), 13 * scale, 0.02);
+  await page.keyboard.press("Escape");
+  assert.equal(await existing.getAttribute("font-size"), "13");
 });
 
 test("draw a bracketed charged radical annotation from icon drawers", async t => {
