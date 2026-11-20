@@ -179,6 +179,9 @@
 (defn all-items [document]
   (into #{} (for [kind [:nodes :bonds :objects] id (keys (kind document))] [kind id])))
 
+(defn attachment-point? [node]
+  (and (contains? node :attachment-point) (not (:replace-source-atom? node))))
+
 (def reaction-molecule-roles [:reactants :products])
 (def reaction-object-roles [:arrows :pluses])
 (def reaction-condition-roles [:above :below])
@@ -292,8 +295,32 @@
                   :bonds (into ids (get-in document [:bonds id :nodes])) ids))
           #{} selection))
 
+(defn molecular-items [document ids]
+  (into (set (map #(vector :nodes %) ids))
+        (keep (fn [[id bond]] (when (every? ids (:nodes bond)) [:bonds id]))) (:bonds document)))
+
+(defn alternative-definition [document title]
+  (when title
+    (some #(when (= title (:title %)) %) (:alternative-definitions document))))
+
+(defn alternative-frames [document {:keys [title frames]}]
+  (when-let [pos (:pos (get-in document title))]
+    (mapv #(v/offset-box % pos) frames)))
+
+(defn- alternative-items [document components items]
+  (let [seeds (selection-nodes document items)
+        atoms (into #{} cat (filter #(some seeds %) components))]
+    (into (molecular-items document atoms) (filter #(get-in document %)) items)))
+
 (defn expand-selection [document selection]
-  (groups/expand (:groups document) selection))
+  (let [groups (:groups document)
+        selection (groups/expand groups selection)
+        selected (set selection)
+        definitions (filter #(selected (:title %)) (:alternative-definitions document))]
+    (if (seq definitions)
+      (let [components (components document)]
+        (groups/expand groups (into selection (mapcat #(alternative-items document components (:items %)) definitions))))
+      selection)))
 
 (defn stereocentre-bonds [document id]
   (let [node (get-in document [:nodes id])]
@@ -324,10 +351,6 @@
 
 (defn style-items [document selection properties]
   (reduce #(update-in %1 %2 restyle properties) document selection))
-
-(defn molecular-items [document ids]
-  (into (set (map #(vector :nodes %) ids))
-        (keep (fn [[id bond]] (when (every? ids (:nodes bond)) [:bonds id]))) (:bonds document)))
 
 (defn retain-groups [document]
   (if-let [groups (not-empty (groups/retain (:groups document) (all-items document)))]
@@ -418,11 +441,7 @@
 
 (defn- with-alternative-definitions [document selection]
   (let [components (components document)
-        definitions (mapv (fn [{:keys [items] :as definition}]
-                            (let [seeds (selection-nodes document items)
-                                  atoms (into #{} cat (filter #(some seeds %) components))]
-                              (assoc definition :items (into (molecular-items document atoms)
-                                                            (filter #(get-in document %)) items))))
+        definitions (mapv #(update % :items (partial alternative-items document components))
                           (:alternative-definitions document))]
     (loop [items (set selection)]
       (let [nodes (selection-nodes document items)
@@ -434,11 +453,11 @@
 
 (defn- retain-alternative-definitions [document]
   (if-not (seq (:alternative-definitions document)) document
-    (let [definitions (keep (fn [{:keys [items queries]}]
+    (let [definitions (keep (fn [{:keys [items queries] :as definition}]
                               (when-let [items (not-empty (into #{} (filter #(get-in document %)) items))]
-                                {:items items
-                                 :queries (into #{} (filter #(when-let [node (get-in document [:nodes %])]
-                                                                (not (:replace-source-atom? node)))) queries)}))
+                                (assoc definition :items items
+                                       :queries (into #{} (filter #(when-let [node (get-in document [:nodes %])]
+                                                                     (not (:replace-source-atom? node)))) queries))))
                             (:alternative-definitions document))]
       (if (seq definitions) (assoc document :alternative-definitions (vec definitions))
         (dissoc document :alternative-definitions)))))
@@ -489,7 +508,7 @@
        (not= :show label-visibility)
        (not-any? #(contains? node %) [:label :label-runs :hydrogen-count :isotope :mass-difference
                                     :abbreviation :generic-nickname :atom-map :mol-parity
-                                    :stereo-group :stereo-label :valence])))
+                                    :stereo-group :stereo-label :valence :attachment-point])))
 
 (defn erase-selection
   "Erase picked items, including any plain skeletal ends they leave disconnected."
@@ -656,6 +675,19 @@
                              (assoc-in doc [:bonds id :style :bond-spacing-abs] gap)))))
                      doc))) after (:bonds before))))
 
+(defn- transform-alternative-frames [document selection f]
+  (if (and (seq (:alternative-definitions document)) (not (translation? f)))
+    (let [origin (f [0 0])
+          local #(v/displacement origin (f %))]
+      (update document :alternative-definitions
+              (fn [definitions]
+                (mapv (fn [{:keys [title frames] :as definition}]
+                        (cond-> definition
+                          (and (selection title) (seq frames))
+                          (update :frames #(mapv (fn [box] (v/points-box (map local (v/box-corners box)))) %))))
+                      definitions))))
+    document))
+
 (defn transform-selection
   ([document selection f] (transform-selection document selection f true))
   ([document selection f preserve-spacing?]
@@ -667,7 +699,8 @@
                          (update :objects #(reduce (fn [objects [kind id]]
                                                      (if (= kind :objects) (update objects id transform-object f) objects))
                                                    % selection)))
-         transformed (follow-arrow-anchors document transformed ids selection f)]
+         transformed (-> (follow-arrow-anchors document transformed ids selection f)
+                         (transform-alternative-frames selection f))]
      (if (and preserve-spacing? (seq ids)) (preserve-multiple-bond-spacing document transformed ids)
        transformed))))
 
@@ -934,9 +967,12 @@
                                                             (update :bonds #(into #{} (map (fn [id] (ids [:bonds id]))) %)))) systems)))))
                        (current-aromatic fragment))
         fills (ring-fills/remap (:ring-fills fragment) node-id)
-        definitions (mapv (fn [{:keys [items queries]}]
-                            {:items (into #{} (keep (fn [[kind :as item]] (when-let [id (ids item)] [kind id]))) items)
-                             :queries (into #{} (keep node-id) queries)})
+        item-id (fn [[kind :as item]] (when-let [id (ids item)] [kind id]))
+        definitions (mapv (fn [definition]
+                            (-> definition
+                                (update :items #(into #{} (keep item-id) %))
+                                (update :queries #(into #{} (keep node-id) %))
+                                (update :title item-id)))
                           (:alternative-definitions fragment))
         schemes (into {} (map (fn [[id steps]] [(ids [:schemes id]) (mapv #(remap-step % ids) steps)])) (:schemes fragment))
         records (or (drawing-records fragment) [(drawing-record fragment)])]

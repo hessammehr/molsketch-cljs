@@ -724,7 +724,10 @@
       :bonds (bond-highlight document id colour)
       :objects (let [object (get-in document [:objects id])]
                  (case (:kind object)
-                   (:text :plus) (text-highlight (picking/object-box document id) zoom id colour)
+                   (:text :plus) (if-let [definition (m/alternative-definition document [:objects id])]
+                                   (when-let [frame (drawing/alternative-frame document definition {:color colour :line-width (/ 2 zoom)})]
+                                     (assoc frame 1 {:data-alternative-highlight id}))
+                                   (text-highlight (picking/object-box document id) zoom id colour))
                    :arrow (when erase? (arrows/render object (assoc (drawing/style document object) :color colour)))
                    :bracket (when erase? (text-highlight (picking/object-box document id) zoom id colour))
                    :shape (let [[tag attrs] (drawing/object document id)]
@@ -1070,6 +1073,7 @@
                       {:keys [runs anchor existing? positioned condition size-input error base id preview remove?]}]
   (let [value (captions/text runs)
         style (drawing/style base positioned)
+        definition (m/alternative-definition base [:objects id])
         [x y] (:pos positioned)
         top (cond
               (and condition preview (not remove?)) (second (picking/object-box preview id))
@@ -1078,9 +1082,12 @@
         alignment ({"start" :left "middle" :center "end" :right} anchor :left)
         {:keys [entry controls]} (inline-text-layout @app-state [x top] style value alignment 120
                                                        (= :above (:side condition)))
-        label (if (and condition (not existing?)) "Reaction condition" "Caption")]
+        label (cond definition "R-group name"
+                    (and condition (not existing?)) "Reaction condition"
+                    :else "Caption")]
     [:form.inline-text-editor.caption-editor
-     {:role "dialog" :aria-label (cond existing? "Edit caption" condition "Add reaction condition" :else "Place caption")
+     {:role "dialog" :aria-label (cond definition "Edit R-group name" existing? "Edit caption"
+                                      condition "Add reaction condition" :else "Place caption")
       :on-submit #(do (.preventDefault %) (finish-caption! session true))
       :on-key-down #(cond
                       (= "Escape" (.-key %)) (do (.preventDefault %) (.stopPropagation %) (finish-caption! session false))
@@ -2092,12 +2099,16 @@
                                  (= :arrow-handle (get-in state [:gesture :mode])) "reshaping-arrow"
                                  (and (= :move (get-in state [:gesture :mode]))
                                       (editor/arrow-item? document (get-in state [:gesture :target]))) "moving-arrow"
+                                 (and (= :move (get-in state [:gesture :mode]))
+                                      (m/alternative-definition document (get-in state [:gesture :target]))) "moving-alternative"
                                  (or (:reaction-edit state) (:reaction-extension state) alignment branch) "reaction-pick"
                                  (= :lasso (:tool state)) "lasso"
                                  (= :erase (:tool state)) "erase"
                                  (= :ring-fill (:tool state)) "ring-fill"
                                  (= :plus (:tool state)) "plus-placement"
                                  (= :shape (:tool state)) "shape-placement"
+                                 (and (#{:select :lasso} (:tool state))
+                                      (m/alternative-definition document (:hover state))) "alternative-frame"
                                  (and (#{:select :arrow} (:tool state)) (editor/arrow-item? document (:hover state))) "arrow-shaft")
                     :style (when (some state [:style-edit :repeat-edit :atom-edit :bond-edit :arrow-edit :text-edit])
                              {:pointer-events "none"})

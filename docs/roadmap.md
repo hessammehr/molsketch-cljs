@@ -238,7 +238,7 @@ The standalone Chromium route walkthrough measured main toolbar heights of 43, 4
 - [x] CDXML Open/Save, paste/drop, exact untouched-source retention, typed property conversion, and preservation/loss diagnostics.
 - [x] Preserve unrelated XML, comments, label metadata, font/palette metadata, and styled Unicode through tested edits.
 - [x] Carry both R-group alternatives when copying a ChemDraw query. Verify editable SVG clipboard paste, CDX and CDXML selection exports, duplicate file drops with independent group IDs, and a ChemDraw CDX re-save. Preserve native frames and numbered attachment sites.
-- [ ] Render and edit the native R-group definition frames and attachment markers in the standalone editor.
+- [x] Render native R-group frames and numbered attachment markers on the canvas and in vector exports. Drag the border to move the definition independently of the query. Edit the title in place to rename the linked labels. Verify scaling, Undo/Redo, and SVG, CDX and CDXML reopening.
 - [x] Native CDXML typography workflow, including charged/isotopic formula styling, caption alignment, and safe page placement for new/selected artwork.
 - [x] Clear a linked condition in place with Cancel and one-step Undo. The full-reference browser exports preserve all nine reaction steps and the original arrow references. ChemDraw re-saves the cleared CDX with all 573 source nodes and 557 bonds.
 - [x] Keep revised imported captions as literal text. Open the standalone editor’s CDX and CDXML outputs in ChemDraw and re-save both copies. H₂O retains the subscript and reaction-step link as an editable caption. Both saves retain 573 source nodes, 557 bonds, all nine steps, and the original atom and caption coordinates.

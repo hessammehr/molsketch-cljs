@@ -21,7 +21,14 @@
     (let [selected (m/selected-document document selection)
           groups (:groups selected)
           roots (sort (filter #(= :groups (first %)) (groups/roots groups (m/all-items selected))))
-          grouped (map #(set (groups/leaves groups %)) roots)
+          ordinary (map #(set (groups/leaves groups %)) roots)
+          alternative (for [{:keys [title]} (:alternative-definitions selected)
+                            :when (get-in selected title)]
+                        (m/expand-selection selected #{title}))
+          grouped (reduce (fn [units definition]
+                            (let [{joined true separate false} (group-by #(boolean (some definition %)) units)]
+                              (conj separate (into definition cat joined))))
+                          ordinary alternative)
           members (into #{} cat grouped)
           molecules (for [ids (m/components selected)
                           :let [atoms (into #{} (comp (map #(vector :nodes %)) (remove members)) ids)]
@@ -58,8 +65,7 @@
                           :when (<= (abs shift) tolerance)]
                       {:axis axis :target target :shift shift :box candidate :rank [(abs shift) gap]})))))
 
-(defn translated-box [box [dx dy]]
-  (mapv + box [dx dy dx dy]))
+(def translated-box v/offset-box)
 
 (defn- alignment-guide [axis target moving stationary]
   (let [across (- 1 axis)

@@ -501,11 +501,14 @@
         (drawing/stereo-label-layouts document)))
 
 (defn target [state point]
-  (let [doc (document state) view (:view state)]
-    (or (when (#{:select :lasso} (:tool state))
+  (let [doc (document state) view (:view state)
+        picking? (#{:select :lasso} (:tool state))
+        radius (pointer-radius view)]
+    (or (when picking?
           (when-let [id (stereo-label-at doc point)] [:nodes id]))
         (when (curved-arrow-tool? state) (curve-target doc point (:zoom view)))
-        (hit doc point (pointer-radius view)))))
+        (hit doc point radius)
+        (when picking? (selection/alternative-at doc point (/ radius 2))))))
 
 (defn- begin-alignment [state]
   (let [state (cancel state)
@@ -1978,6 +1981,20 @@
       (begin-caption state nil nil condition)
       state)))
 
+(defn- rename-alternative-queries [document {:keys [queries]} name]
+  (reduce (fn [document id]
+            (let [{:keys [label-runs replace-source-atom?] :as node} (get-in document [:nodes id])]
+              (if (and node (not replace-source-atom?))
+                (let [first-run (first label-runs)
+                      runs (if (:formula? first-run)
+                             (mapv (fn [run]
+                                     (-> (merge first-run run)
+                                         (update :face #(bit-or (bit-and (:face first-run 0) 31) %))))
+                                   (drawing/formula-runs name))
+                             (captions/change-text label-runs name))]
+                  (assoc-in document [:nodes id] (-> node (assoc :label name :label-runs runs) (dissoc :label-box))))
+                document))) document queries))
+
 (defn preview-caption [state runs anchor]
   (let [{:keys [base caption id existing? initial-runs initial-size size-input condition]} (:text-edit state)
         size (js/Number size-input)
@@ -1985,7 +2002,8 @@
         resized? (and valid? (not= initial-size size))
         value (captions/text runs)
         blank? (str/blank? value)
-        remove? (and existing? blank?)
+        definition (m/alternative-definition base [:objects id])
+        remove? (and existing? blank? (nil? definition))
         caption (cond-> caption
                   (not= runs initial-runs) (captions/with-runs runs)
                   (not= anchor (:text-anchor caption "start")) (assoc :text-anchor anchor)
@@ -2002,12 +2020,14 @@
                   remove? (m/delete-selection base #{[:objects id]})
                   (not blank?)
                   (cond-> (assoc-in base [:objects id] object)
+                    (and definition (not= value (captions/text initial-runs))) (rename-alternative-queries definition value)
                     (and condition (not existing?)) (update-in (conj step side) (fnil conj []) {:object id})
                     (and original-side (not= side original-side))
                     (-> (update-in (conj step original-side) #(filterv (partial not= entry) %))
                         (update-in (conj step side) (fnil conj []) entry))))]
     (update state :text-edit assoc :runs runs :anchor anchor :remove? remove?
-            :error (when-not valid? "Enter a positive text size")
+            :error (cond (and definition blank?) "Enter a name for the R-group"
+                         (not valid?) "Enter a positive text size")
             :preview preview :positioned (if condition object caption))))
 
 (defn change-caption-size [state value]

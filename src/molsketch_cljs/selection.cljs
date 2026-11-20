@@ -12,10 +12,6 @@
 (defn- polygon-edges [polygon]
   (mapv vector polygon (concat (rest polygon) [(first polygon)])))
 
-(defn- points-box [points]
-  (let [xs (map first points) ys (map second points)]
-    [(apply min xs) (apply min ys) (apply max xs) (apply max ys)]))
-
 (def ^:private boundary-slop 1e-8)
 
 (defn- bound-segments [edges padding]
@@ -73,7 +69,7 @@
 (defn object-box [document id]
   (drawing/bounds document [] [id]))
 
-(defn box-corners [[l t r b]] [[l t] [r t] [r b] [l b]])
+(def box-corners v/box-corners)
 
 (defn enclosed-items [document point-inside? object-inside?]
   (set (concat (for [[id node] (:nodes document) :when (point-inside? (:pos node))] [:nodes id])
@@ -91,7 +87,7 @@
 (defn- sampled-path [path]
   (let [points (curves/samples path)]
     (when (seq points)
-      {:points points :box (points-box points)
+      {:points points :box (v/points-box points)
        :segments (bound-segments (partition 2 1 points) 0)})))
 
 (defn- object-paths [document]
@@ -135,6 +131,14 @@
                 :else best)))
           [radius nil] (:objects document)))
 
+(defn alternative-at [document point radius]
+  (second (reduce (fn [[nearest _ :as best] definition]
+                    (let [distance (reduce min js/Infinity
+                                           (map (fn [[a b]] (v/distance-line-section a b point))
+                                                (drawing/alternative-frame-edges document definition)))]
+                      (if (< distance nearest) [distance (:title definition)] best)))
+                  [radius nil] (:alternative-definitions document))))
+
 (defn- path-inside? [inside? boundary {:keys [points box segments]}]
   (and (inside? (first points))
        (let [nearby (filterv #(v/boxes-intersect? box (second %)) boundary)]
@@ -152,7 +156,7 @@
   (if (< (count polygon) 3) #{}
     (let [edges (polygon-edges polygon)
           prepared (bound-segments edges boundary-slop)
-          bounds (points-box polygon)
+          bounds (v/points-box polygon)
           inside? #(and (inside-box? bounds %) (inside-edges? edges prepared %))
           paths (object-paths document)]
       (enclosed-items document inside?

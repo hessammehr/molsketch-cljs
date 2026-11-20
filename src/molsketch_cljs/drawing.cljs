@@ -22,9 +22,10 @@
 
 (defn atom-runs [document id]
   (let [{:keys [elem label label-runs label-face label-visibility hide-hydrogens? charge isotope radical]
-         :or {elem :C charge 0 label-face 0}} (get-in document [:nodes id])
+         :or {elem :C charge 0 label-face 0} :as node} (get-in document [:nodes id])
         hydrogen-isotope (when (= elem :H) (get {2 "D" 3 "T"} isotope))]
     (cond
+      (m/attachment-point? node) []
       (seq label-runs) label-runs
       (and (nil? label) (not= label-visibility :show) (= elem :C) (zero? charge) (nil? isotope) (not (pos? (or radical 0)))
            (seq (m/neighbours document id))) []
@@ -222,6 +223,32 @@
 
 (defn points [ps]
   (str/join " " (map #(str/join "," %) ps)))
+
+(def ^:private attachment-radius 4.2)
+
+(defn- attachment-marker [document id]
+  (let [{[x y] :pos number :attachment-point :as node} (get-in document [:nodes id])]
+    (when (m/attachment-point? node)
+      (let [d attachment-radius
+            ink (style document node)
+            lettering (assoc ink :font-size 5.8 :color "#ffffff")]
+        [:g {:data-attachment-point id}
+         [:polygon {:points (points [[(- x d) y] [x (- y d)] [(+ x d) y] [x (+ y d)]]) :fill (:color ink)}]
+         (when (pos? number)
+           (typography/text lettering {:text-anchor "middle"} [{:text (str number)}] [x (+ y 2.05)]))]))))
+
+(defn alternative-frame-edges [document definition]
+  (distinct
+   (for [[[l t] [r _] [_ b] :as corners] (map v/box-corners (m/alternative-frames document definition))
+         ;; Give coincident edges the same direction so the shared rule is painted once.
+         edge [[(corners 0) (corners 1)] [[r t] [r b]] [[l b] [r b]] [[l t] [l b]]]] edge)))
+
+(defn alternative-frame [document {:keys [title] :as definition} overrides]
+  (when-let [edges (seq (alternative-frame-edges document definition))]
+    (let [{:keys [color line-width]} (merge (style document definition) overrides)
+          pen {:stroke color :stroke-width line-width :stroke-linecap "square"}]
+      [:g {:data-alternative-frame (second title)}
+       (for [[a b :as edge] edges] (with-meta (line a b pen) {:key edge}))])))
 
 (defn ring-path [document a b]
   (let [neighbours #(disj (m/neighbours document %)
@@ -716,7 +743,7 @@
 (defn- atom-artwork [document previous changed]
   (into (sorted-map)
         (map (fn [id] [id (or (when-not (changed id) (previous id))
-                              [(outside-bond-join document id) (atom-label document id)])]))
+                              [(outside-bond-join document id) (or (attachment-marker document id) (atom-label document id))])]))
         (keys (:nodes document))))
 
 (defn- bond-layout [document & [base]]
@@ -796,15 +823,28 @@
      (let [shapes (if (some #(and (= :shape (:kind %)) (some? (:z-order %))) (vals (:objects document)))
                     (sort-by (fn [[[_ id :as item]]] [(get-in document (conj item :z-order) id) id]) shapes)
                     shapes)]
-       (if-let [groups (not-empty (:groups document))] (grouped-shapes groups shapes) (map second shapes)))]))
+       (if-let [groups (not-empty (:groups document))] (grouped-shapes groups shapes) (map second shapes)))
+     (for [definition (:alternative-definitions document)
+           :let [frame (alternative-frame document definition nil)] :when frame]
+       (with-meta frame {:key (:title definition)}))]))
 
 (defn bounds
   ([document] (bounds document (keys (:nodes document)) (keys (:objects document))))
   ([document atom-ids object-ids]
    (let [annotations (when (seq atom-ids) (stereo-label-layouts document))
-         ps (concat (mapcat (fn [id] (if (seq (atom-runs document id))
-                                      (:box (label-layout document id))
-                                      [(get-in document [:nodes id :pos])])) atom-ids)
+         definitions (when (and (seq atom-ids) (seq (:alternative-definitions document)))
+                       (let [captions (set (map #(vector :objects %) object-ids))]
+                         (filter #(captions (:title %)) (:alternative-definitions document))))
+         ps (concat (mapcat (fn [id]
+                              (let [{:keys [pos] :as node} (get-in document [:nodes id])]
+                                (cond
+                                  (m/attachment-point? node)
+                                  (let [d attachment-radius] [(v/translate pos [(- d) (- d)]) (v/translate pos [d d])])
+                                  (seq (atom-runs document id)) (:box (label-layout document id))
+                                  :else [pos]))) atom-ids)
+                    (for [definition definitions box (m/alternative-frames document definition)
+                          :let [pad (/ (:line-width (style document definition)) 2)]
+                          point (v/box-corners (mapv + box [(- pad) (- pad) pad pad]))] point)
                     (mapcat #(:box (annotations %)) (when annotations atom-ids))
                     (mapcat (fn [id]
                               (let [object (get-in document [:objects id])

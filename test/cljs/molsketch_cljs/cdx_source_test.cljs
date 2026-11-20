@@ -58,12 +58,18 @@
           edited (m/connect edited 29 new-atom)
           delta [11 -7]
           moved (m/transform-selection selected (m/all-items selected) #(v/translate % delta))
+          definition (first (:alternative-definitions selected))
+          frame-selection (m/expand-selection selected #{(:title definition)})
+          scaled (m/transform-selection selected frame-selection #(v/scale % 1.25))
           native-tree (cdx/read (fs/readFileSync "test/fixtures/native/named-r-group-selection.cdx"))
           frame-tags [0xb00 0xb01]
           group #(first (tagged % 0x800a))
           frames #(mapv (fn [tag] (chemdraw/prop (group %) tag)) frame-tags)
           expected (frames native-tree)]
       (is (= (:alternative-definitions selected) (:alternative-definitions restored)))
+      (is (= [[125 47 215 65] [125 65 215 102]] (m/alternative-frames selected definition)))
+      (is (= #{"1" "F" "O" "R" "R1"}
+             (set (map (comp record-text second) (filter #(= 84 (first %)) (records (emf/write selected)))))))
       (is (= #{105} (set (keys (:objects selected))))
           "The selected artwork contains the definition title and excludes the neighbouring caption")
       (is (= 2 (count (:bonds (m/selected-document document selection)))))
@@ -86,7 +92,11 @@
           (is (= 1 (chemdraw/number-prop (group tree) 0xb02 0)))
           (is (= [1 1] (mapv #(chemdraw/number-prop % 0x44b 0) endpoints)))))
       (is (= (mapv #(source/translate %1 %2 delta) frame-tags expected)
-             (frames (chemdraw/write moved)))))))
+             (frames (chemdraw/write moved))))
+      (let [reopened (-> scaled cdxml/write cdxml/read)]
+        (is (= [50 66] (get-in reopened [:nodes 1 :pos])))
+        (is (= [[156.25 58.75 268.75 81.25] [156.25 81.25 268.75 127.5]]
+               (m/alternative-frames reopened (first (:alternative-definitions reopened)))))))))
 
 (deftest fusion-of-a-saved-native-fragment-creates-one-connection-table
   (let [host (cdxml/read (str "<CDXML><page id='50'><fragment id='20' custom='host'>"

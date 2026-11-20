@@ -40,6 +40,14 @@
 (defn box-center [[left top right bottom]]
   [(/ (+ left right) 2) (/ (+ top bottom) 2)])
 
+(defn box-corners [[l t r b]] [[l t] [r t] [r b] [l b]])
+
+(defn points-box [points]
+  (let [xs (map first points) ys (map second points)]
+    [(apply min xs) (apply min ys) (apply max xs) (apply max ys)]))
+
+(defn offset-box [box [x y]] (mapv + box [x y x y]))
+
 (defn segment-box-interval [[ax ay] [bx by] [left top right bottom]]
   (let [interval (fn [start end lower upper]
                    (if (= start end)

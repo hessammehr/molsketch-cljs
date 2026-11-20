@@ -3468,6 +3468,95 @@ test("a selected ChemDraw query carries its R-group definition through copy and 
   checkGroups((await save("pasted-r-group", "cdxml")).buffer, 3);
 });
 
+test("drag a visible R-group frame without moving its query molecule", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  const name = "named-r-group.cdxml";
+  await file.click();
+  await tools.locator('input[type=file]').setInputFiles({ name, mimeType: "application/xml",
+    buffer: await readFile(new URL(`../fixtures/native/${name}`, import.meta.url)) });
+  await countBonds(5);
+
+  const frame = canvas.locator("[data-alternative-frame]");
+  await frame.waitFor();
+  const ports = canvas.locator("[data-attachment-point]");
+  assert.deepEqual(await ports.allTextContents(), ["1", "1"]);
+  const position = () => frame.evaluate(element => {
+    const {x, y, width, height} = element.getBBox();
+    return [x, y, width, height];
+  });
+  assert.deepEqual(await position(), [125, 47, 90, 55]);
+  const sourceBond = await lineEnd(canvas, 0, 1);
+  const portBoxes = () => ports.evaluateAll(elements => elements.map(element => {
+    const {x, y} = element.getBBox();
+    return [x, y];
+  }));
+  const before = await portBoxes();
+  const [grip, zoom] = await frame.evaluate(element => {
+    const {x, y, width} = element.getBBox();
+    const matrix = element.getScreenCTM();
+    const point = new DOMPoint(x + width / 2, y).matrixTransform(matrix);
+    return [[point.x, point.y], matrix.a];
+  });
+  const delta = [12, 20];
+  await page.mouse.move(...grip);
+  await page.mouse.down();
+  await page.mouse.move(...grip.map((value, i) => value + zoom * delta[i]), { steps: 5 });
+  await page.mouse.up();
+  const moved = await position();
+  near(moved[0], 125 + delta[0], 0.05);
+  near(moved[1], 47 + delta[1], 0.05);
+  assert.deepEqual(moved.slice(2), [90, 55]);
+  assert.deepEqual(await lineEnd(canvas, 0, 1), sourceBond);
+  for (const [index, point] of (await portBoxes()).entries()) {
+    point.forEach((value, i) => near(value - before[index][i], delta[i], 0.05));
+  }
+  await canvas.press("Control+z");
+  await page.waitForFunction(() => document.querySelector('[data-alternative-frame]').getBBox().x === 125);
+  await canvas.press("Control+Shift+z");
+  await page.waitForFunction(x => Math.abs(document.querySelector('[data-alternative-frame]').getBBox().x - x) < 0.001, moved[0]);
+  const title = canvas.locator("text").filter({ hasText: /^R1$/ }).last();
+  const titleBox = await title.boundingBox();
+  await page.mouse.move(titleBox.x + titleBox.width / 2, titleBox.y + titleBox.height / 2);
+  await canvas.press("t");
+  const nameField = page.getByRole("textbox", { name: "R-group name" });
+  await nameField.fill("");
+  await page.getByRole("alert").getByText("Enter a name for the R-group").waitFor();
+  await nameField.fill("R12");
+  await nameField.press("Control+Enter");
+  await nameField.waitFor({ state: "detached" });
+  assert.equal(await canvas.locator("text").filter({ hasText: /^R12$/ }).count(), 2);
+  await screenshot(page, "moved-r-group-frame.png");
+
+  for (const format of ["svg", "cdxml", "cdx"]) {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"), tools.getByRole("button", {
+      name: `Save ${format.toUpperCase()}`, exact: true,
+    }).click()]);
+    const name = `moved-r-group-frame.${format}`;
+    const buffer = await readFile(await download.path());
+    if (format === "cdxml") {
+      const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+      const group = xml.getElementsByTagName("altgroup")[0];
+      const query = Array.from(xml.getElementsByTagName("n")).find(atom => atom.getAttribute("NodeType") === "NamedAlternativeGroup");
+      assert.equal(query.getAttribute("AltGroupID"), group.getAttribute("id"));
+      assert.equal(query.getElementsByTagName("t")[0].textContent, "R12");
+    }
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    await file.click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await file.click();
+    await tools.locator('input[type=file]').setInputFiles({ name, mimeType: "application/octet-stream", buffer });
+    await countBonds(5);
+    (await position()).forEach((value, i) => near(value, moved[i], 0.002));
+    assert.deepEqual(await ports.allTextContents(), ["1", "1"]);
+    assert.equal(await canvas.locator("text").filter({ hasText: /^R12$/ }).count(), 2);
+  }
+});
+
 test("choose an imported atom and ring bond to attach and fuse native drawings", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   await tool("Benzene");

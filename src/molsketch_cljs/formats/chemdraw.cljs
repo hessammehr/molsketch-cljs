@@ -670,6 +670,9 @@
   (cond-> {0x200 (cdx/point (:pos node))
                         0x402 (cdx/bytes (atoms/atomic-numbers (:elem node :C) 6) 2)}
                  (abbreviations/r-group? node) (-> (dissoc 0x402) (assoc 0x400 (cdx/bytes 7 2) 0x433 r-nickname-bytes))
+                 (m/attachment-point? node) (-> (dissoc 0x402) (assoc 0x400 (cdx/bytes 12 2)))
+                 (and (m/attachment-point? node) (pos? (:attachment-point node)))
+                 (assoc 0x44b (cdx/bytes (:attachment-point node) 1))
                  (:charge node) (assoc 0x421 (cdx/bytes (:charge node) 1))
                  (:isotope node) (assoc 0x420 (cdx/bytes (:isotope node) 2))
                  (:radical node) (assoc 0x422 (cdx/bytes (:radical node) 1))
@@ -1129,7 +1132,7 @@
                                    (or (> (number-prop original 0x400 0) 1)
                                        (some #(= 0x8003 (:tag %)) (:children original))))))
                    (-> original
-                       (update :properties #(apply dissoc % [0x400 0x403 0x404 0x431 0x432 0x433 0x434]))
+                       (update :properties #(apply dissoc % [0x400 0x403 0x404 0x431 0x432 0x433 0x434 0x44b]))
                        (update :children #(filterv (fn [child] (not= 0x8003 (:tag child))) %))) original)
         changed-label? (regenerate-label? before after)
         generated (if changed-label? (node-tree document resources id after) {:properties (node-properties resources after)})
@@ -1138,6 +1141,7 @@
                 (update :properties merge (:properties generated))
                 (update :children #(mapv (fn [child] (source/translate-tree child delta)) %)))
       (abbreviations/r-group? after) (update :properties dissoc 0x402)
+      (and (= 9 (number-prop original 0x400 0)) (nil? (prop original 0x402))) (update :properties dissoc 0x402)
       changed-label? (update :children
                              (fn [children]
                                (let [index (first (keep-indexed #(when (= 0x8006 (:tag %2)) %1) children))
@@ -1352,6 +1356,7 @@
                            (or (get-in document [:cdx-source :baseline]) m/blank) [:nodes :bonds :objects])
           baseline (cond-> baseline
                      (seq (:groups paths)) (assoc :groups (:groups paths))
+                     (seq (:alternative-definitions paths)) (assoc :alternative-definitions (:alternative-definitions paths))
                      (seq (:schemes paths)) (assoc :schemes (:schemes paths))
                      (seq (:ring-fills paths)) (assoc :ring-fills (:ring-fills paths)))]
       (-> document (dissoc :cdx-imports)
@@ -1493,7 +1498,7 @@
         tree (reduce-kv source/replace-reference (write-abbreviations document resources tree) rewired)
         retained-steps (into #{} (map :id) (mapcat val (:schemes (m/retain-schemes document))))
         tree (source/restrict-tree tree baseline present partial? retained-steps)
-        tree (alternatives/move-frames tree baseline document)
+        tree (alternatives/write-frames tree baseline document)
         tree (move-bracket-graphics tree baseline document)
         tree (if (seq rewired) (coalesce-rewired-fragments tree document (set (vals rewired))) tree)]
     (-> (reactions/write-schemes tree document (:schemes baseline)
@@ -1567,12 +1572,15 @@
       document)))
 
 (defn restore-legacy-alternatives [document]
-  (if-let [tree (and (not (contains? document :alternative-definitions)) (get-in document [:cdx-source :tree]))]
+  (if-let [tree (and (not (some :frames (:alternative-definitions document))) (get-in document [:cdx-source :tree]))]
     (let [restored (alternatives/read-definitions tree document)]
       (cond-> restored
         (:alternative-definitions restored)
-        (-> (update-in [:cdx-source :tree] alternatives/project-legacy-properties)
-            (update-in [:cdx-source :baseline] #(alternatives/read-definitions tree %)))))
+        (as-> document
+              (let [tree (alternatives/project-legacy-properties tree)]
+                (-> (alternatives/read-definitions tree document)
+                    (assoc-in [:cdx-source :tree] tree)
+                    (update-in [:cdx-source :baseline] #(alternatives/read-definitions tree %)))))))
     document))
 
 (defn place-on-page
