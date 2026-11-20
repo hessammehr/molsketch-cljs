@@ -760,9 +760,9 @@
         [(get-in (document state) [:nodes start :pos]) point]))))
 
 (defn selection-frame [state]
-  (let [{:keys [mode frame transformation]} (:gesture state)]
+  (let [{:keys [mode frame transformation selection]} (:gesture state)]
     (cond
-      (= :transform mode) (cond-> frame transformation (arrange/moved-frame transformation))
+      (= :transform mode) (if transformation (arrange/moved-frame frame transformation (document state) selection) frame)
       (and (#{:select :lasso} (:tool state)) (not (#{:box :lasso} mode)))
       (arrange/selection-frame (document state) (or (get-in state [:gesture :selection-preview]) (:selection state))
                                (get-in state [:view :zoom])))))

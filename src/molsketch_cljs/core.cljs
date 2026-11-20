@@ -551,20 +551,22 @@
                        (:gesture state) editor/cancel
                        (:space state) (dissoc :space :space-panned?)))))
 
-(defn transform-overlay [{:keys [corners top handles]} zoom]
+(defn transform-overlay [{:keys [corners top handles outline-only?]} zoom]
   (let [[x y] (:point (peek handles))
         s (/ 4 zoom)]
     [:g {:aria-hidden true :data-transform-frame true :stroke-width (/ 1.25 zoom)}
      [:polygon {:points (drawing/points corners) :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))}]
-     (drawing/line top [x y] {})
-     (for [{:keys [id operation] [x y] :point} handles]
-       (if (= operation :rotate)
-         ^{:key id} [:circle.transform-grip.rotate-grip {:cx x :cy y :r s :fill "white" :data-transform-handle "rotate"}
-                      [:title "Drag to rotate · Alt for any angle"]]
-         ^{:key id} [:rect.transform-grip.scale-grip {:x (- x s) :y (- y s) :width (* 2 s) :height (* 2 s)
-                                                     :class (if (even? id) "scale-nwse" "scale-nesw")
-                                                     :fill "white" :data-transform-handle id}
-                      [:title "Drag to resize · Alt from centre · Shift for 10% steps"]]))]))
+     (when-not outline-only?
+       [:<>
+        (drawing/line top [x y] {})
+        (for [{:keys [id operation] [x y] :point} handles]
+          (if (= operation :rotate)
+            ^{:key id} [:circle.transform-grip.rotate-grip {:cx x :cy y :r s :fill "white" :data-transform-handle "rotate"}
+                         [:title "Drag to rotate · Alt for any angle"]]
+            ^{:key id} [:rect.transform-grip.scale-grip {:x (- x s) :y (- y s) :width (* 2 s) :height (* 2 s)
+                                                        :class (if (even? id) "scale-nwse" "scale-nesw")
+                                                        :fill "white" :data-transform-handle id}
+                         [:title "Drag to resize · Alt from centre · Shift for 10% steps"]]))])]))
 
 (defn alignment-overlay [{[left top right bottom] :reference-box {[a b] :ends} :guide} zoom]
   (let [pad (/ 3 zoom)]

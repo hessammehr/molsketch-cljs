@@ -5748,6 +5748,130 @@ test("drag a linked condition to another side or step and reopen its new role", 
   assert.deepEqual(roles(await save("cdxml")), updated);
 });
 
+test("resize a drawn reaction route without bringing its conditions onto the shafts", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  for (const [name, x] of [["Benzene", 180], ["Ring", 540], ["5-ring", 900]]) {
+    await tool(name);
+    await click(x, 300);
+  }
+  await countBonds(17);
+  await tool("Arrow");
+  for (const x of [180, 540]) await drag([x, 300], [x + 360, 300]);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const middle = index => shafts.nth(index).evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const placement = page.getByRole("dialog", { name: "Add reaction condition" });
+  const entry = placement.getByRole("textbox", { name: "Reaction condition", exact: true });
+  await tool("Text");
+  for (const [index, caption, side] of [[0, "H₂, Pd/C", "above"], [0, "EtOH, 25 °C", "above"], [1, "Heat", "below"]]) {
+    await page.mouse.click(...await middle(index));
+    await entry.fill(caption);
+    await placement.getByRole("combobox", { name: "Condition position" }).selectOption(side);
+    await entry.press("Enter");
+    await placement.waitFor({ state: "detached" });
+  }
+  await tool("Select");
+  await canvas.press("Control+a");
+  const transform = async () => {
+    await tools.getByText("Edit", { exact: true }).click();
+    await tools.getByRole("combobox", { name: "Arrange selection" }).selectOption("transform");
+  };
+  const dialog = page.getByRole("dialog", { name: "Transform selection", exact: true });
+  const scale = dialog.getByRole("spinbutton", { name: "Scale (%)", exact: true });
+  const angle = dialog.getByRole("spinbutton", { name: "Rotation (°)", exact: true });
+  const initial = await lineGeometry(canvas);
+  const boxes = async () => Promise.all([/^H[₂2], Pd\/C$/, "EtOH, 25 °C", "Heat"].map(caption =>
+    canvas.getByText(caption, { exact: true }).boundingBox()));
+  const bottom = box => box.y + box.height;
+  const turnedClearances = async () => {
+    const [closer, farther, above] = await boxes();
+    const [[, firstY], [, secondY]] = await Promise.all([middle(0), middle(1)]);
+    assert.ok(closer.y > firstY + 3 && farther.y > bottom(closer), "both rows fit below the turned arrow");
+    assert.ok(bottom(above) < secondY - 3, "Heat fits above the second arrow");
+  };
+  const waitForGeometry = lines => page.waitForFunction(x => {
+    const bonds = document.querySelectorAll("svg.canvas [data-bond] line");
+    return bonds[bonds.length - 1]?.x1.baseVal.value === x;
+  }, lines.at(-1)[0]);
+  const corner = async id => {
+    const { x, y, width, height } = await canvas.locator(`[data-transform-handle="${id}"]`).boundingBox();
+    return [x + width / 2, y + height / 2];
+  };
+  const [fixed, grip] = await Promise.all([corner(0), corner(2)]);
+  await page.mouse.move(...grip);
+  await page.mouse.down();
+  await page.mouse.move(...grip.map((value, i) => fixed[i] + 0.45 * (value - fixed[i])), { steps: 5 });
+  await screenshot(page, "resized-reaction-route-preview.png");
+  const [closer, farther, below] = await boxes();
+  const [[, firstY], [, secondY]] = await Promise.all([middle(0), middle(1)]);
+  assert.ok(bottom(closer) < firstY - 3, `first caption ends at ${bottom(closer)}, shaft is at ${firstY}`);
+  assert.ok(bottom(farther) < closer.y, "the two caption rows are separate");
+  assert.ok(below.y > secondY + 3, "the caption under the second arrow clears its shaft");
+  const outline = await canvas.locator("[data-transform-frame] polygon").boundingBox();
+  assert.ok(outline.y < farther.y && bottom(outline) > bottom(below), "the preview outline encloses the captions");
+  const preview = await lineGeometry(canvas);
+  near(bondLength(preview.at(-1)), 0.45 * bondLength(initial.at(-1)), 0.04);
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await waitForGeometry(initial);
+  assert.deepEqual(await lineGeometry(canvas), initial);
+
+  await transform();
+  await scale.fill("45");
+  await angle.fill("180");
+  await turnedClearances();
+  const turned = await lineGeometry(canvas);
+  const firstDirection = lines => Math.sign(lines.at(-1)[2] - lines.at(-1)[0]);
+  assert.equal(firstDirection(turned), -firstDirection(initial));
+  near(bondLength(turned.at(-1)), 0.45 * bondLength(initial.at(-1)));
+  await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+  await dialog.waitFor({ state: "detached" });
+  await canvas.press("Control+z");
+  await waitForGeometry(initial);
+  assert.deepEqual(await lineGeometry(canvas), initial);
+  await canvas.press("Control+Shift+z");
+  await waitForGeometry(turned);
+  assert.deepEqual(await lineGeometry(canvas), turned);
+  await click(1100, 440);
+  await screenshot(page, "turned-reaction-route.png");
+
+  const save = async (format, artifact = false) => {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder && artifact) await download.saveAs(resolve(folder, `transformed-reaction-route.${format}`));
+    return readFile(await download.path());
+  };
+  const roles = buffer => {
+    const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+    const captions = new Map(Array.from(xml.getElementsByTagName("t"),
+      node => [node.getAttribute("id"), node.textContent.replace("₂", "2")]));
+    return Array.from(xml.getElementsByTagName("step"), step =>
+      ["Above", "Below"].map(side => (step.getAttribute(`ReactionStepObjects${side}Arrow`) ?? "")
+        .split(/\s+/).filter(Boolean).map(id => captions.get(id))));
+  };
+  const expected = [[[], ["H2, Pd/C", "EtOH, 25 °C"]], [["Heat"], []]];
+  const smiles = "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1";
+  const xml = await save("cdxml", true);
+  assert.deepEqual(roles(xml), expected);
+  const files = [["cdxml", xml], ["cdx", await save("cdx", true)]];
+  for (const [format, buffer] of files) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles({ name: `transformed-route.${format}`,
+      mimeType: "application/octet-stream", buffer });
+    await countBonds(17);
+    assert.deepEqual(roles(await save("cdxml")), expected);
+    assert.equal((await save("smiles")).toString().trim(), smiles);
+  }
+});
+
 test("move a selected fused reaction intermediate by its shared bond without stretching", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const arrows = canvas.locator('path[fill="none"][stroke-width]');

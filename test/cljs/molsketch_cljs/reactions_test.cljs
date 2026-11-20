@@ -223,6 +223,23 @@
                    (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest native-resave-keeps-the-caption-rows-on-a-transformed-route
+  (async done
+    (let [source (cdxml/read (fs/readFileSync "test/fixtures/transfer/transformed-reaction-route.cdxml" "utf8"))
+          native (-> (fs/readFileSync "test/fixtures/native/transformed-reaction-route.cdx") cdx/read chemdraw/read)
+          rows (fn [document]
+                 (mapv (fn [step] (mapv #(mapv (comp (:objects document) :object) (get step %)) [:above :below]))
+                       (reaction-smiles/steps document)))
+          placements (fn [drawing] (mapv #(mapv (partial mapv :pos) %) (rows drawing)))]
+      (is (= [[[] ["H2, Pd/C" "EtOH, 25 °C"]] [["Heat"] []]]
+             (mapv #(mapv (partial mapv :text) %) (rows native))))
+      (is (= (placements source) (placements native)))
+      (-> (js/Promise.all #js [(reaction-smiles/write source) (reaction-smiles/write native)])
+          (.then (fn [values]
+                   (is (= "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1" (aget values 0) (aget values 1)))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
 (deftest native-resave-keeps-a-moved-plus-separated-step
   (async done
     (let [source (cdxml/read (fs/readFileSync "test/fixtures/transfer/moved-esterification.cdxml" "utf8"))

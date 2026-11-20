@@ -98,8 +98,9 @@
                                         delta (v/displacement ink (f ink))]
                                     (assoc-in result [:objects id] (m/transform-object object #(v/translate % delta))))
                                   result)))
-                            (m/transform-selection document selection f) selection)]
-    (reaction-geometry/follow-participants document transformed selection)))
+                            (m/transform-selection document selection f) selection)
+        followed (reaction-geometry/follow-participants document transformed selection)]
+    (reaction-geometry/fit-transformed-conditions document followed selection)))
 
 (defn rotate [document selection angle origin]
   (if (zero? angle) document
@@ -249,11 +250,22 @@
                    minimum (/ 4 (* zoom (v/len axis)))]
                {:pivot pivot :operation :scale :value (max minimum factor)}))))
 
-(defn moved-frame [frame {:keys [pivot operation value]}]
+(defn moved-frame [frame {:keys [pivot operation value]} document selection]
   (let [f (if (= operation :rotate) #(v/rotate-degrees % value) #(v/scale % value))
-        point #(v/transform-with-origin f % pivot)]
-    (-> frame (update :corners #(mapv point %)) (update :top point)
-        (update :handles #(mapv (fn [handle] (update handle :point point)) %)))))
+        point #(v/transform-with-origin f % pivot)
+        moved (-> frame (update :corners #(mapv point %)) (update :top point)
+                  (update :handles #(mapv (fn [handle] (update handle :point point)) %)))]
+    (if (= :scale operation)
+      (let [[[l t] _ [r b]] (:corners moved)
+            [left top right bottom] (bounds document selection)]
+        (if (and (<= l left) (<= t top) (<= right r) (<= bottom b))
+          moved
+          ;; Type can extend outside a scaled frame. Keep the outline clear while the grip is held.
+          (let [pad (/ 8 (:zoom frame))
+                l (min l (- left pad)) t (min t (- top pad))
+                r (max r (+ right pad)) b (max b (+ bottom pad))]
+            (assoc moved :corners [[l t] [r t] [r b] [l b]] :outline-only? true))))
+      moved)))
 
 (defn- reflect-bonds [document ids]
   (update document :bonds

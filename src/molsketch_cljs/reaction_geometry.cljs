@@ -118,9 +118,27 @@
 (defn- box-radius [[l t r b] axis]
   (v/inner-product [(/ (- r l) 2) (/ (- b t) 2)] (mapv abs axis)))
 
+(defn- projected-box [{:keys [origin axis normal]} box]
+  (let [offset (v/displacement origin (v/box-center box))
+        along (v/inner-product axis offset)
+        width (box-radius box axis)
+        height (v/inner-product normal offset)
+        side (if (neg? height) -1 1)
+        radius (box-radius box normal)]
+    {:along [(- along width) (+ along width)] :side side
+     :inside (- (abs height) radius) :outside (+ (abs height) radius)}))
+
+(defn- shaft-edge [{[low high] :extent} side]
+  (if (neg? side) (- low) high))
+
+(defn- overlap-along? [{[a b] :along} {[c d] :along}]
+  (< (max a c) (min b d)))
+
+(defn- condition-gap [style] (* 0.3 (:bond-length style)))
+
 (defn place-condition [document arrow-id step role caption]
   (let [arrow (get-in document [:objects arrow-id])
-        {:keys [origin length axis normal extent above-side]} (arrow-frame document arrow)
+        {:keys [origin length axis normal above-side] :as frame} (arrow-frame document arrow)
         center (v/translate origin (v/scale axis (/ length 2)))
         side (if (= :above role) above-side (- above-side))
         outward (v/scale normal side)
@@ -133,9 +151,9 @@
                                    offset (v/displacement center (v/box-center bounds))]
                              :when (< (abs (v/inner-product axis offset)) (+ along-radius (box-radius bounds axis)))]
                          (+ (v/inner-product outward offset) (box-radius bounds outward)))
-        shaft-edge (if (neg? side) (- (first extent)) (second extent))
-        gap (* 0.3 (:bond-length caption-style))
-        distance (+ (reduce max shaft-edge obstacle-edges) gap (box-radius box outward))
+        edge (shaft-edge frame side)
+        gap (condition-gap caption-style)
+        distance (+ (reduce max edge obstacle-edges) gap (box-radius box outward))
         ink-center (v/translate center (v/scale outward distance))]
     (assoc caption :pos (v/displacement (v/box-center box) ink-center))))
 
@@ -143,6 +161,75 @@
   (for [[scheme steps] (:schemes document)
         [index step] (map-indexed vector steps)]
     [[:schemes scheme index] step]))
+
+(defn- project-condition [document frame {:keys [object atoms]}]
+  (projected-box frame (drawing/bounds document atoms (when object [object]))))
+
+(defn- projected-role [frame projection]
+  (if (= (:above-side frame) (:side projection)) :above :below))
+
+(defn- transformed-rows [before document old-frame frame step movable?]
+  (for [role m/reaction-condition-roles
+        {:keys [object] :as entry} (get step role)
+        :let [old (project-condition before old-frame entry)
+              current (project-condition document frame entry)
+              move? (movable? object)
+              destination (when (and move? (= role (projected-role old-frame old)))
+                            (projected-role frame current))]]
+    {:id object :old old :current current :movable? move? :entry entry
+     :role (or destination role) :role-changed? (and destination (not= role destination))}))
+
+(defn- resolve-condition-rows [before document old-frame frame rows]
+  ;; Captions keep their font sizes, so the geometric transform alone can compress their ink gaps.
+  (reduce
+   (fn [{:keys [document placed] :as result} {:keys [id movable? old current]}]
+     (let [{:keys [side inside]} current
+           gap (condition-gap (drawing/style before (get-in before [:objects id])))
+           old-gap (- (:inside old) (shaft-edge old-frame (:side old)))
+           near (+ (shaft-edge frame side) (min gap (max 0 old-gap)))
+           farther (for [{previous-old :old previous :current} placed
+                         :when (and (= side (:side previous)) (overlap-along? current previous))
+                         :let [previous-gap (if (overlap-along? old previous-old)
+                                              (min gap (max 0 (- (:inside old) (:outside previous-old))))
+                                              gap)]]
+                     (+ (:outside previous) previous-gap))
+           shift (if movable? (max 0 (- (reduce max near farther) inside)) 0)
+           offset (v/scale (:normal frame) (* side shift))]
+       (-> result
+           (assoc :document (if (pos? shift)
+                              (update-in document [:objects id] m/transform-object #(v/translate % offset))
+                              document))
+           (update :placed conj {:old old :current (-> current (update :inside + shift) (update :outside + shift))}))))
+   {:document document :placed []}
+   (sort-by (fn [{:keys [current]}] (+ (:inside current) (:outside current))) rows)))
+
+(defn fit-transformed-conditions [before document selection]
+  (let [steps (condition-steps before)
+        uses (delay (frequencies (mapcat (comp m/step-objects second) steps)))
+        movable? (fn [id] (and (contains? selection [:objects id]) (= 1 (@uses id))
+                               (= :text (get-in before [:objects id :kind]))))]
+    (reduce
+     (fn [document [path step]]
+       (let [id (reactions/single-straight-arrow before step)
+             item [:objects id]
+             arrow (get-in document item)]
+         (if (and id (contains? selection item) (not= (get-in before item) arrow)
+                  (some (comp movable? :object) (mapcat step m/reaction-condition-roles)))
+           (let [old-frame (arrow-frame before (get-in before item))
+                 frame (arrow-frame document arrow)
+                 rows (when (and old-frame frame)
+                        (transformed-rows before document old-frame frame step movable?))]
+             (if (seq rows)
+               (let [{:keys [document]} (resolve-condition-rows before document old-frame frame rows)]
+                 (if (some :role-changed? rows)
+                   (reduce (fn [doc role]
+                             (assoc-in doc (conj path role)
+                                       (into [] (comp (filter #(= role (:role %))) (map :entry)) rows)))
+                           document m/reaction-condition-roles)
+                   document))
+               document))
+           document)))
+     document steps)))
 
 (defn- condition-owner [document steps id]
   (let [item [:objects id]]

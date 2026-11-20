@@ -437,6 +437,25 @@
         reflected (m/transform-object arrow (fn [[x y]] [x (- y)]))]
     (is (= {:head :half-right :tail :half-left} (select-keys reflected [:head :tail])))))
 
+(deftest reflecting-linked-captions-updates-their-side-without-changing-the-text
+  (let [document (-> (fs/readFileSync "test/fixtures/native/moved-reaction-condition.cdx") cdx/read chemdraw/read)
+        selection (m/all-items document)
+        step #(second (first (vals (:schemes %))))
+        captions (:below (step document))
+        mirrored (arrange/reflect document selection :x)
+        flipped (arrange/reflect document selection :y)
+        participants #(select-keys (step %) [:reactants :products :follow-participants?])
+        ids (mapv :object captions)
+        levels (fn [drawing]
+                 (mapv #(drawing/bounds drawing [] [%]) ids))
+        [water heat] (levels flipped)]
+    (is (= captions (:below (step mirrored)) (:above (step flipped))))
+    (is (empty? (:below (step flipped))))
+    (is (< (nth heat 3) (nth water 1)))
+    (is (= (mapv #(dissoc (get-in document [:objects %]) :pos :native-pos :native-bounds) ids)
+           (mapv #(dissoc (get-in flipped [:objects %]) :pos :native-pos :native-bounds) ids)))
+    (is (= (participants document) (participants mirrored) (participants flipped)))))
+
 (deftest reflection-preserves-absolute-and-alkene-stereochemistry
   (async done
     (-> (js/Promise.all
