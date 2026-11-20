@@ -161,6 +161,71 @@ test("a terminal atom pivots and an internal atom moves the molecule", async t =
   await canvas.locator("[data-transform-frame]").waitFor();
 });
 
+test("drag a single bond locally and double-click to move its whole molecule", async t => {
+  const { page, canvas, tool, click, drag, countBonds } = await drawing(t);
+  const screenOffset = [24, -18];
+  const grab = async (index, gesture) => {
+    const [a, b] = await Promise.all([lineEnd(canvas, index, 1), lineEnd(canvas, index, 2)]);
+    return gesture(a.map((value, i) => (value + b[i]) / 2));
+  };
+  const move = async index => grab(index, async ([x, y]) => {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + screenOffset[0], y + screenOffset[1], { steps: 4 });
+    await page.mouse.up();
+  });
+  const undo = async expected => {
+    await canvas.press("Control+z");
+    await page.waitForFunction(lines => {
+      const actual = [...document.querySelectorAll("svg.canvas [data-bond] line")];
+      return actual.length === lines.length && actual.every((line, i) =>
+        ["x1", "y1", "x2", "y2"].every((key, j) => line[key].baseVal.value === lines[i][j]));
+    }, expected);
+  };
+  await tool("Bond");
+  await drag([220, 240], [256, 240]);
+  await drag([256, 240], [287, 222]);
+  await drag([287, 222], [318, 240]);
+  await tool("Ring");
+  await click(505, 270);
+  await countBonds(9);
+  const before = await lineGeometry(canvas);
+  const drawingOffset = await canvas.locator("[data-bond] line").first().evaluate((line, [dx, dy]) => {
+    const offset = new DOMPoint(dx, dy, 0, 0).matrixTransform(line.getScreenCTM().inverse());
+    return [offset.x, offset.y];
+  }, screenOffset);
+  const checkShift = async movedCoordinates => {
+    const after = await lineGeometry(canvas);
+    before.forEach((line, index) => line.forEach((value, coordinate) => {
+      const delta = movedCoordinates[index]?.includes(coordinate) ? drawingOffset[coordinate % 2] : 0;
+      near(after[index][coordinate] - value, delta, 0.00005);
+    }));
+  };
+  const both = [0, 1, 2, 3];
+  const firstEnd = [0, 1];
+  const secondEnd = [2, 3];
+
+  await tool("Select");
+  await move(0);
+  await checkShift({ 0: both, 1: firstEnd });
+  await undo(before);
+  await click(680, 500);
+  await move(1);
+  await checkShift({ 0: secondEnd, 1: both, 2: firstEnd });
+  await undo(before);
+
+  await tool("Lasso");
+  await grab(4, ([x, y]) => page.mouse.click(x, y));
+  await move(4);
+  await checkShift({ 3: secondEnd, 4: both, 5: firstEnd });
+  await undo(before);
+  await grab(4, ([x, y]) => page.mouse.dblclick(x, y));
+  await canvas.locator("[data-transform-frame]").waitFor();
+  await move(4);
+  await checkShift({ 3: both, 4: both, 5: both, 6: both, 7: both, 8: both });
+  await undo(before);
+});
+
 test("pivot terminal substituents without losing alkene or wedge stereochemistry", async t => {
   const { page, canvas, tools, tool, point, drag, click, countBonds } = await drawing(t);
   const mark = async (coordinate, key) => {
@@ -5117,7 +5182,7 @@ test("place a condition directly on each step of a drawn route", async t => {
   assert.deepEqual(Array.from(selected.getElementsByTagName("t"), t => t.textContent), ["H2O"]);
 });
 
-test("move a fused reaction intermediate by its shared bond without stretching", async t => {
+test("move a selected fused reaction intermediate by its shared bond without stretching", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const arrows = canvas.locator('path[fill="none"][stroke-width]');
   const shafts = () => arrows.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
@@ -5179,6 +5244,7 @@ test("move a fused reaction intermediate by its shared bond without stretching",
   if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await save("cdxml", "before-intermediate-bond-drag.cdxml");
   const sharedBond = [495, 254];
   const destination = [440, 144];
+  await intermediate(...sharedBond);
   await page.keyboard.down("Alt");
   await drag(sharedBond, destination);
   await page.keyboard.up("Alt");
@@ -5188,6 +5254,7 @@ test("move a fused reaction intermediate by its shared bond without stretching",
   await countBonds(22);
   assert.deepEqual(await lineGeometry(canvas), originalBonds);
   await click(1010, 490);
+  await intermediate(...sharedBond);
   await page.mouse.move(...await point(sharedBond));
   await canvas.locator("[data-bond-highlight]").waitFor();
   await page.mouse.down();
@@ -5208,7 +5275,7 @@ test("move a fused reaction intermediate by its shared bond without stretching",
   for (const index of [...originalBonds.keys()].filter(i => (9 <= i && i < 18) || i >= 27)) {
     shiftedBonds[index].forEach((value, axis) => near(value - originalBonds[index][axis], displacement[axis % 2], 0.00005));
   }
-  await page.getByText("Moving the molecule · Alt to duplicate", { exact: true }).waitFor();
+  await page.getByText("Moving artwork · Alt to duplicate", { exact: true }).waitFor();
   await page.keyboard.down("Alt");
   await countBonds(32);
   assert.deepEqual(await shafts(), original);

@@ -780,10 +780,6 @@
       (and (= kind :bonds)
            (every? #(contains? selection [:nodes %]) (get-in document [:bonds id :nodes])))))
 
-(defn- molecule-drag [document atom]
-  (let [molecule (m/molecular-items document (m/component document atom))]
-    {:molecule molecule :alignment (delay (arrange/alignment-geometry document molecule))}))
-
 (defn- atom-drag [document selection [kind id :as target]]
   (when (and (= kind :nodes) (= selection #{target}))
     (let [neighbours (m/neighbours document id)
@@ -796,7 +792,8 @@
             (cond-> {:position position}
               (> length 1e-8) (assoc :pivot pivot :length length
                                      :limits (arrange/rotation-limits document fixed id 30))))
-        (molecule-drag document id)))))
+        (let [molecule (m/molecular-items document (m/component document id))]
+          {:molecule molecule :alignment (delay (arrange/alignment-geometry document molecule))})))))
 
 (defn begin-gesture [state point modifiers]
   (let [doc (document state)
@@ -826,9 +823,9 @@
                    target :move (= :lasso (:tool state)) :lasso :else :box)
         moving (if (= mode :move) (reaction-geometry/with-conditions doc selection) selection)
         atom (when (= mode :move) (atom-drag doc moving target))
-        branch (when (and (= mode :move) (not atom)) (arrange/selected-branch doc moving))
-        bond (when (and (= mode :move) (= :bonds (first target)) (= #{target} moving) (nil? branch))
-               (molecule-drag doc (first (m/ends (get-in doc [:bonds (second target)])))))
+        bond-only? (and (= :bonds (first target)) (= #{target} moving))
+        branch (when (and (= mode :move) (not atom) (not bond-only?))
+                 (arrange/selected-branch doc moving))
         reaction-source (when (and (= :arrow mode (:tool state)) (not (curved-arrow-tool? state))
                                    (#{:normal :equilibrium} (:arrow-style state :normal)))
                           (reaction-geometry/participant doc (reaction-target doc point (get-in state [:view :zoom]))))]
@@ -838,12 +835,12 @@
                                          :view (:view state) :modifiers modifiers :handle handle}
                                   (= mode :move) (assoc :alignment (delay (arrange/alignment-geometry doc moving))
                                                         :join-anchor (movable-join-anchor doc selection target)
-                                                        :atom-drag atom :bond-drag bond)
+                                                        :atom-drag atom :bond-only? bond-only?)
                                   (and (= mode :move) (= :bonds (first target)) (> (count selection) 1))
                                   (assoc :moving-ring (delay (templates/moving-ring doc (second target) moving)))
                                   branch (assoc :branch-side branch)
                                   (and (= mode :move) (not atom))
-                                  (assoc :duplicate (delay (let [[drawing items] (arrange/duplicate doc (:molecule bond selection) [0 0])]
+                                  (assoc :duplicate (delay (let [[drawing items] (arrange/duplicate doc selection [0 0])]
                                                              {:document drawing :selection items
                                                               :alignment (delay (arrange/alignment-geometry drawing items))})))
                                   (= mode :bridge) (assoc :bridge-start (or (get-in state [:bridge :start]) (bridge-atom target)))
@@ -973,11 +970,11 @@
               (merge joined (reaction-geometry/reflow-edited-participants base (:document joined))))
             (catch :default error {:kind :bonds :target target :error (.-message error)})))))))
 
-(defn preview-translation [state {:keys [base selection alignment join-anchor join-preview atom-drag bond-drag duplicate moving-ring]} delta modifiers]
+(defn preview-translation [state {:keys [base selection alignment join-anchor join-preview atom-drag bond-only? duplicate moving-ring]} delta modifiers]
   (let [free? (:alt modifiers)
         copy (when (and free? duplicate (not= [0 0] delta)) @duplicate)
         working (:document copy base)
-        whole (or bond-drag (when (and (not free?) (:molecule atom-drag)) atom-drag))
+        whole (when (and (not free?) (:molecule atom-drag)) atom-drag)
         terminal (when (and (:pivot atom-drag) (not free?)) atom-drag)
         moving (or (:selection copy) (:molecule whole) selection)
         alignment (or (:alignment copy) (:alignment whole) alignment)
@@ -1001,7 +998,7 @@
                                  (and free? atom-drag) "Moving atom freely"
                                  (:limited? pivot) "Rotation limited by stereochemistry · Alt to reshape"
                                  terminal "Bond length locked · Alt to resize"
-                                 bond-drag "Moving the molecule · Alt to duplicate"
+                                 bond-only? "Moving both bond ends · Alt to duplicate"
                                  whole "Moving the molecule · Alt to reshape one atom"
                                  ring "Drag this edge onto another ring to fuse · Alt duplicates"
                                  duplicate "Moving artwork · Alt to duplicate"))
