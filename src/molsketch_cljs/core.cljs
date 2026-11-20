@@ -422,7 +422,7 @@
                                    (:nudge state) editor/cancel
                                    (#{:bond :chain :box :lasso :erase} (get-in state [:gesture :mode])) editor/cancel
                                    (or (#{:arrow :arrow-handle} (get-in state [:gesture :mode]))
-                                       (get-in state [:gesture :branch-side]))
+                                       (get-in state [:gesture :branch-side]) (get-in state [:gesture :moving-ring]))
                                    #(assoc (editor/cancel %) :selection (get-in % [:gesture :before-selection]))
                                    (= :transform (get-in state [:gesture :mode])) #(assoc (editor/cancel %) :message "Transform cancelled")
                                    (= :template (:tool state)) editor/disarm-template
@@ -700,10 +700,16 @@
                          :width (+ (- right left) (* 2 padding)) :height (+ (- bottom top) (* 2 padding)))])
          (let [[x y] (get-in document [:nodes id :pos])]
            [:circle (assoc marker :cx x :cy y :r (/ 7 zoom))]))))
-   (when-let [{:keys [target error]} (get-in state [:gesture :join-preview])]
-     (let [[x y] (get-in document [:nodes target :pos])]
-       [:circle {:cx x :cy y :r (/ 8 (get-in state [:view :zoom]))
-                 :stroke (if error "#E54438" "#367d80") :data-atom-join (if error "invalid" "ready")}]))
+   (when-let [{:keys [target error kind]} (get-in state [:gesture :join-preview])]
+     (let [zoom (get-in state [:view :zoom])
+           stroke (if error "#E54438" "#367d80")
+           status (if error "invalid" "ready")]
+       (if (= :bonds kind)
+         (let [[a b] (m/ends (get-in document [:bonds target]))
+               from (get-in document [:nodes a :pos]) to (get-in document [:nodes b :pos])]
+           (drawing/line from to {:stroke stroke :stroke-width (/ 4 zoom) :opacity 0.85 :data-ring-join status}))
+         (let [[x y] (get-in document [:nodes target :pos])]
+           [:circle {:cx x :cy y :r (/ 8 zoom) :stroke stroke :data-atom-join status}]))))
    (for [{:keys [axis ends]} (get-in state [:gesture :guides])
          :let [[a b] ends zoom (get-in state [:view :zoom])]]
      (with-meta (drawing/line a b {:stroke-width (/ 1 zoom) :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))

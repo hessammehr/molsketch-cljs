@@ -4,8 +4,10 @@
             [molsketch-cljs.bridges :as bridges]
             [molsketch-cljs.constants :as const]
             [molsketch-cljs.construction :as construction]
+            [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.util :as v]))
 
 ;; Rooted fragments for the original grafting functions.
@@ -258,8 +260,8 @@
            :or {elem :C charge 0 radical 0}} node
           drawn-stereo? (some #(= id (m/wedged-atom %)) (vals (:bonds document)))]
       (when (and (atoms/simple-label? node) (nil? (:abbreviation node)) (not drawn-stereo?)
-                 (not-any? #(contains? node %) [:mol-parity :atom-map]))
-        [elem (or charge 0) (or radical 0) isotope hydrogen-count (:valence node)]))))
+                 (not-any? #(contains? node %) [:mol-parity :stereo-group :atom-map]))
+        [elem (or charge 0) (or radical 0) isotope hydrogen-count (:valence node) (:mass-difference node)]))))
 
 (defn fusion-edge [fragment target-order edge]
   (when-let [order (fusion-bond-order (get-in fragment [:bonds edge]))]
@@ -328,3 +330,67 @@
       (throw (ex-info "Choose a compatible template ring edge with matching atoms and bond order, and room for the new bonds" {:bond target})))
     (let [[document selection] (m/append-document document (m/transform-selection fragment #{} transform) [0 0] shared)]
       {:document (m/retain-groups document) :selection selection :fusion target :side side})))
+
+(defn- edge-points [document bond]
+  (mapv #(get-in document [:nodes % :pos]) (m/ends bond)))
+
+(defn- ring-side [document [a b]]
+  (let [midpoint (v/scale (v/translate a b) 0.5)
+        normal (v/scale (v/rotate-degrees (v/displacement a b) 90) 0.02)
+        left (ring-fills/at document (v/translate midpoint normal))
+        right (ring-fills/at document (v/translate midpoint (v/invert normal)))]
+    (cond (and left (not right)) :left
+          (and right (not left)) :right)))
+
+(defn moving-ring [document edge selection]
+  (when (and (every? #(#{:nodes :bonds} (first %)) selection) (fusion-site? document edge))
+    (let [bond (get-in document [:bonds edge])
+          atoms (m/component document (first (m/ends bond)))]
+      (when (or (nil? selection) (= atoms (m/selection-nodes document selection)))
+        (let [items (m/molecular-items document atoms)
+              fragment (m/selected-document document items)
+              [a b :as axis] (edge-points fragment bond)]
+          (when-let [side (ring-side fragment axis)]
+            {:edge edge :items items :fragment fragment :side side :axis axis
+             :midpoint (v/scale (v/translate a b) 0.5)
+             :stationary (-> document
+                             (update :nodes #(apply dissoc % atoms))
+                             (update :bonds #(apply dissoc % (keys (:bonds fragment)))))}))))))
+
+(defn- fusion-crossings? [stationary fragment transform]
+  (let [fixed (map #(edge-points stationary %) (vals (:bonds stationary)))
+        moving (map #(mapv transform (edge-points fragment %)) (vals (:bonds fragment)))]
+    (some (fn [edge] (some #(crossings/crossing-point [edge %]) fixed)) moving)))
+
+(defn fuse-moving-ring
+  "Share the two ends and bond of a selected ring with an existing ring edge."
+  [document {:keys [edge items fragment side axis stationary]} target]
+  (let [bond (get-in stationary [:bonds target])
+        fixed-axis (edge-points stationary bond)
+        inside (when (fusion-site? stationary target) (ring-side stationary fixed-axis))]
+    (when-not inside
+      (throw (ex-info "Choose the outside edge of another ring" {:bond target})))
+    (when (> (abs (- (apply v/distance fixed-axis) (apply v/distance axis))) 0.01)
+      (throw (ex-info "Both ring edges need the same bond length" {:bond target})))
+    (let [[from] (m/ends (get-in fragment [:bonds edge]))
+          [to] (m/ends bond)
+          compatible? (fn [{:keys [shared transform]}]
+                        (let [same-direction? (= to (shared [:nodes from]))]
+                          (and (= same-direction? (not= side inside))
+                               (not (fusion-crossings? stationary fragment transform)))))
+          {:keys [transform shared]} (first (filter compatible? (fusion-poses stationary fragment target edge)))]
+      (when-not shared
+        (throw (ex-info "These edges cannot be fused with matching atoms, bond order and room for both rings" {:bond target})))
+      (let [pairs (into {} (keep (fn [[[kind id] matched]] (when (= kind :nodes) [id matched]))) shared)
+            touched (into (set (keys pairs)) (vals pairs))
+            touched-items (into #{[:bonds edge] [:bonds target]} (map #(vector :nodes %)) touched)
+            _ (when (some #(and (#{:unsupported-chemistry :unsupported-mol} (:kind %))
+                                (or (nil? (:items %)) (some touched-items (:items %)))) (:warnings document))
+                (throw (ex-info "Resolve the source atom or bond annotations before fusing rings" {:bond target})))
+            merged (-> document (m/transform-selection items transform) (m/merge-atom-pairs pairs {edge target}))
+            step-ids #(into #{} (mapcat (fn [[scheme steps]] (map (fn [step] [scheme (:id step)]) steps))) (:schemes %))]
+        (when (or (not= (count (:objects document)) (count (:objects merged)))
+                  (not= (step-ids document) (step-ids merged)))
+          (throw (ex-info "Fusing these rings would remove an existing reaction or repeat unit" {:bond target})))
+        {:document merged :selection (m/molecular-items merged (m/component merged to))
+         :target target :kind :bonds :shared shared}))))

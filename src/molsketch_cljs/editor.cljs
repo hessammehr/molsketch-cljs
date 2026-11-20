@@ -807,6 +807,8 @@
                                   (= mode :move) (assoc :alignment (delay (arrange/alignment-geometry doc moving))
                                                         :join-anchor (movable-join-anchor doc selection target)
                                                         :atom-drag atom)
+                                  (and (= mode :move) (= :bonds (first target)) (> (count selection) 1))
+                                  (assoc :moving-ring (delay (templates/moving-ring doc (second target) moving)))
                                   branch (assoc :branch-side branch)
                                   (and (= mode :move) (not atom))
                                   (assoc :duplicate (delay (let [[drawing items] (arrange/duplicate doc selection [0 0])]
@@ -921,7 +923,18 @@
         (if (< (v/distance-squared position end) 1e-16) [0 0]
           (v/displacement position end))))))
 
-(defn preview-translation [state {:keys [base selection alignment join-anchor join-preview atom-drag duplicate]} delta modifiers]
+(defn- preview-ring-join [base {:keys [stationary midpoint] :as ring} delta zoom previous]
+  (when (> (* zoom (v/len delta)) 3)
+    (when-let [target (selection/bond-at stationary (v/translate midpoint delta) (/ 7 zoom))]
+      (if (= [:bonds target] [(:kind previous) (:target previous)])
+        previous
+        (when (apply drawing/ring-path stationary (m/ends (get-in stationary [:bonds target])))
+          (try
+            (let [joined (templates/fuse-moving-ring base ring target)]
+              (merge joined (reaction-geometry/reflow-edited-participants base (:document joined))))
+            (catch :default error {:kind :bonds :target target :error (.-message error)})))))))
+
+(defn preview-translation [state {:keys [base selection alignment join-anchor join-preview atom-drag duplicate moving-ring]} delta modifiers]
   (let [free? (:alt modifiers)
         copy (when (and free? duplicate (not= [0 0] delta)) @duplicate)
         working (:document copy base)
@@ -935,8 +948,10 @@
         snap (when (and (:align modifiers) (not= [0 0] delta))
                (arrange/alignment-snap @alignment delta axes (/ 7 zoom)))
         offset (if terminal (pivot-offset terminal delta) (:delta snap delta))
-        join (when-not (or (:align modifiers) (:alt modifiers))
-               (preview-join working moving join-anchor delta zoom fixed-axis join-preview terminal))
+        ring (when (and moving-ring (not (or (:align modifiers) free? (:shift modifiers)))) @moving-ring)
+        join (when-not (or (:align modifiers) free?)
+               (if ring (preview-ring-join base ring delta zoom join-preview)
+                 (preview-join working moving join-anchor delta zoom fixed-axis join-preview terminal)))
         motion (or (when (:document join) join) (arrange/translation working moving offset))
         spacing (reaction-spacing-message motion)]
     (update state :gesture assoc :branch-preview nil :guides (:guides snap) :join-preview join
@@ -946,6 +961,7 @@
                                  (and free? atom-drag) "Moving atom freely"
                                  terminal "Bond length locked · Alt to resize"
                                  whole "Moving the molecule · Alt to reshape one atom"
+                                 ring "Drag this edge onto another ring to fuse · Alt duplicates"
                                  duplicate "Moving artwork · Alt to duplicate"))
             :preview (:document motion))))
 
@@ -967,8 +983,10 @@
                              "Rotating branch · Shift snaps · Alt duplicates")))))
 
 (defn join-status [state]
-  (when-let [{:keys [error]} (get-in state [:gesture :join-preview])]
-    (or error "Release to join atoms · Alt for free placement")))
+  (when-let [{:keys [error kind]} (get-in state [:gesture :join-preview])]
+    (if (= kind :bonds)
+      (if error (str error " · Shift moves without fusing") "Release to fuse rings · Esc cancels")
+      (or error "Release to join atoms · Alt for free placement"))))
 
 (defn- snapped-end [document start atom point free?]
   (if free? point
@@ -1514,11 +1532,12 @@
     (case mode
       :pan (repoint (if (some state [:reaction-extension :alignment :cleanup-edit :branch-edit])
                       (dissoc state :gesture) (cancel state)))
-      :move (let [{:keys [target error selection]} (get-in state [:gesture :join-preview])]
+      :move (let [{:keys [target error selection kind]} (get-in state [:gesture :join-preview])]
               (cond
                 (and moved? error) (assoc (cancel state) :message error)
                 (and moved? target) (-> state (commit doc)
-                                        (assoc :selection (m/expand-selection doc selection) :hover nil :message "Atoms joined"))
+                                        (assoc :selection (m/expand-selection doc selection) :hover nil
+                                               :message (if (= kind :bonds) "Rings fused" "Atoms joined")))
                 moved? (cond-> (commit state doc)
                          (get-in state [:gesture :selection-preview]) (assoc :selection (get-in state [:gesture :selection-preview])))
                 :else (cond-> (cancel state)

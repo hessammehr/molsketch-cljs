@@ -2,6 +2,7 @@
   (:require [cljs.test :refer-macros [deftest is async]]
             [molsketch-cljs.agent :as agent]
             [molsketch-cljs.agent-preview :as preview]
+            [molsketch-cljs.construction :as construction]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.model :as m]
@@ -13,6 +14,7 @@
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.molfile :as molfile]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.templates :as templates]
             [molsketch-cljs.util :as v]
             [molsketch-cljs.model-test :refer [ethanol]]
@@ -20,6 +22,38 @@
 
 (defn plan [document selection commands]
   {:version 1 :base (agent/revision document selection) :commands commands})
+
+(deftest fuse-existing-rings-retains-geometry-ring-fill-and-bond-anchors
+  (let [{base :document fixed-atoms :atoms [target] :bonds} (construction/ring m/blank {:at [15 30]})
+        {source :document moving-atoms :atoms [edge] :bonds} (construction/ring base {:at [85 30] :size 5})
+        [tip next] moving-atoms
+        tip-pos (get-in source [:nodes tip :pos])
+        end (curves/interpolate tip-pos (get-in source [:nodes next :pos]) 0.25)
+        arrow (m/next-id source)
+        painted (-> source (ring-fills/set-fill (ring-fills/boundary moving-atoms) "#E1ECF3")
+                    (assoc-in [:objects arrow] {:kind :arrow :from (v/translate end [0 -16]) :to end
+                                                :anchors {:to {:item [:bonds edge] :fraction 0.25}}}))
+        context {:document painted :selection #{} :ids {"moving" [:bonds edge] "tip" [:nodes tip]}}
+        operation {:op "fuse-rings" :from "moving" :to target :id "seam"}
+        {fused :document :keys [selection ids]} (agent/execute context operation)
+        side-length (fn [document bond] (apply v/distance (map #(get-in document [:nodes % :pos]) (m/ends bond))))]
+    (is (= 9 (count (:nodes fused))))
+    (is (= 10 (count (:bonds fused))))
+    (is (= [(into (set fixed-atoms) (drop 2 moving-atoms))] (m/components fused))
+        "One fused molecule remains")
+    (is (= (select-keys (:nodes source) fixed-atoms) (select-keys (:nodes fused) fixed-atoms)))
+    (doseq [[id bond] (:bonds fused)]
+      (is (< (abs (- (side-length source (get-in source [:bonds id])) (side-length fused bond))) 1e-8)))
+    (is (= ["#E1ECF3"] (vec (vals (:ring-fills fused)))))
+    (is (= [:bonds target] (ids "moving") (ids "seam")))
+    (is (= [:nodes (second (m/ends (get-in source [:bonds target])))] (ids "tip")))
+    (is (= {:item [:bonds target] :fraction 0.75} (get-in fused [:objects arrow :anchors :to])))
+    (is (= (m/molecular-items fused (set (keys (:nodes fused)))) selection))
+    (is (thrown-with-msg? js/Error #"same bond length"
+          (agent/execute (update context :document assoc-in [:nodes tip :pos] (v/translate tip-pos [3 0])) operation)))
+    (is (thrown-with-msg? js/Error #"remove an existing reaction"
+          (agent/execute (assoc-in context [:document :schemes 100]
+                                   [{:id 101 :arrows [arrow] :reactants [fixed-atoms] :products [moving-atoms]}]) operation)))))
 
 (deftest headless-translation-follows-explicit-reaction-links
   (let [document (assoc m/blank

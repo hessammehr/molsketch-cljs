@@ -669,26 +669,40 @@
       (throw (ex-info "Expand the abbreviation to change this attachment bond type" {:bond id})))
     (assoc-in document [:bonds id] bond)))
 
+(defn merge-atom-pairs [document atoms shared-bonds]
+  (let [replace #(get atoms % %)
+        ordered (sort-by (fn [[id bond]] [(if (some atoms (:nodes bond)) 1 0) id]) (:bonds document))
+        bonds (:bonds
+               (reduce (fn [{:keys [seen] :as result} [id bond]]
+                         (let [es (mapv replace (ends bond))
+                               key (set es)]
+                           (if (or (= 1 (count key)) (seen key)) result
+                             (-> result (update :seen conj key)
+                                 (assoc-in [:bonds id] (assoc bond :nodes key :ends es))))))
+                       {:seen #{} :bonds {}} ordered))
+        move-anchor (fn [{[kind id] :item :as anchor}]
+                      (case kind
+                        :nodes (assoc anchor :item [:nodes (replace id)])
+                        :bonds (if-let [target (shared-bonds id)]
+                                 (cond-> (assoc anchor :item [:bonds target])
+                                   (not= (mapv replace (ends (get-in document [:bonds id])))
+                                         (ends (bonds target))) (update :fraction #(- 1 %)))
+                                 anchor)
+                        anchor))]
+    (-> document
+        (update :nodes #(apply dissoc % (keys atoms)))
+        (assoc :bonds bonds)
+        (cond-> (some :anchors (vals (:objects document)))
+          (update :objects update-vals #(map-arrow-anchors % move-anchor))
+          (drawing-records document)
+          (assoc :records (mapv (fn [record] (update record :nodes #(into #{} (map replace) %)))
+                                (drawing-records document)))
+          (seq (:ring-fills document)) (update :ring-fills ring-fills/remap replace))
+        (map-scheme-steps #(remap-step-items % replace identity))
+        retain-arrow-anchors retain-brackets synchronize-groups retain-warnings retain-aromatic ring-fills/retain reconcile-schemes)))
+
 (defn join-atoms [document from to]
-  (if (= from to) document
-    (let [replace #(if (= from %) to %)
-          ordered (sort-by (fn [[id bond]] [(if ((:nodes bond) from) 1 0) id]) (:bonds document))
-          bonds (:bonds
-                 (reduce (fn [{:keys [seen] :as result} [id bond]]
-                           (let [es (mapv replace (ends bond))
-                                 key (set es)]
-                             (if (or (= 1 (count key)) (seen key)) result
-                               (-> result (update :seen conj key)
-                                   (assoc-in [:bonds id] (assoc bond :nodes key :ends es))))))
-                         {:seen #{} :bonds {}} ordered))]
-      (-> document
-          (update :nodes dissoc from)
-          (assoc :bonds bonds)
-          (cond-> (drawing-records document)
-            (assoc :records (mapv (fn [record] (update record :nodes #(into #{} (map replace) %)))
-                                  (drawing-records document))))
-          (map-scheme-steps #(remap-step-items % replace identity))
-          retain-arrow-anchors retain-brackets synchronize-groups retain-warnings retain-aromatic ring-fills/retain reconcile-schemes))))
+  (if (= from to) document (merge-atom-pairs document {from to} {})))
 
 (defn bond-order [document id]
   (reduce + 0 (map #(bond-valence % id) (incident-bonds document id))))

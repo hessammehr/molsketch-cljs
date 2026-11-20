@@ -219,6 +219,7 @@
 (def command-keys
   {"select" [:items] "add-atom" [:id :pos :properties] "add-bond" [:id :ends :properties]
    "join" [:from :to :id]
+   "fuse-rings" [:from :to :id]
    "chain" [:id :at :atom :bonds :angle :flip :join]
    "bridge" [:ends :length :elements :side :atoms :bonds]
    "ring" [:at :atom :bond :attach-to :size :angle :side :alternating :atoms :bonds :attachment]
@@ -254,6 +255,15 @@
                    joined (construction/join-atoms document from to)
                    selection (m/molecular-items joined (m/component joined to))]
                (-> context (assoc :document joined :selection selection) (bind-id id :nodes to)))
+      "fuse-rings" (let [from (reference context :bonds (:from command))
+                         to (reference context :bonds (:to command))
+                         ring (templates/moving-ring document from nil)
+                         _ (require! ring "Choose the outside edge of the moving ring")
+                         {drawing :document :keys [selection shared]} (templates/fuse-moving-ring document ring to)
+                         {:keys [document]} (reaction-geometry/reflow-edited-participants document drawing)]
+                     (-> context (assoc :document document :selection selection)
+                         (update :ids update-vals (fn [[kind :as item]] [kind (get shared item (second item))]))
+                         (bind-id id :bonds to)))
       "ring" (let [_ (require! (= 1 (count (filter #(contains? command %) [:at :atom :bond :attach-to])))
                               "Supply one ring position, shared atom, shared bond, or attachment atom")
                    _ (require! (not (and (contains? command :angle) (contains? command :bond))) "A fused ring uses side, not angle")

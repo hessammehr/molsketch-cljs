@@ -250,6 +250,121 @@ test("drag a selected ethyl branch without stretching its attachment", async t =
     line.forEach((value, axis) => near(value, after[index][axis], 0.0001)));
 });
 
+test("drag a painted pyrrolidine onto a cyclohexane edge to fuse the two rings", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(320, 263);
+  await countBonds(6);
+  await tool("5-ring");
+  await click(565, 263);
+  await countBonds(11);
+  const ends = await Promise.all(Array.from({ length: 11 }, async (_, i) =>
+    Promise.all([lineEnd(canvas, i, 1), lineEnd(canvas, i, 2)])));
+  const midpoints = ends.map(([[x, y], [u, v]]) => [(x + u) / 2, (y + v) / 2]);
+  const rightmost = ([x], [u]) => u - x;
+  const target = midpoints.slice(0, 6).sort(rightmost)[0];
+  const source = midpoints.slice(6).sort(rightmost).at(-1);
+  const IDs = await canvas.locator("[data-bond]").evaluateAll(bonds => bonds.map(bond => Number(bond.dataset.bond)));
+  const nitrogen = ends.slice(6).flat().sort(rightmost)[0];
+  await tool("Select");
+  await page.mouse.move(...nitrogen);
+  await canvas.press("n");
+  await canvas.getByText("N", { exact: true }).waitFor();
+  await tool("Ring fill");
+  await page.getByRole("button", { name: "Mist blue", exact: true }).click();
+  await click(565, 263);
+  const fill = canvas.locator('[data-ring-fill][fill="#E1ECF3" i]');
+  await fill.waitFor();
+  const originalFill = await fill.getAttribute("points");
+  await tool("Select");
+  await page.mouse.dblclick(...source);
+  const frame = canvas.locator("[data-transform-frame]");
+  await frame.waitFor();
+  const before = await lineGeometry(canvas);
+  const seam = canvas.locator('[data-ring-join="ready"]');
+  const dragEdges = async () => {
+    await page.mouse.move(...source);
+    await page.mouse.down();
+    await page.mouse.move(...target, { steps: 7 });
+  };
+  await dragEdges();
+  await seam.waitFor();
+  await countBonds(10);
+  assert.notEqual(await fill.getAttribute("points"), originalFill);
+  await page.keyboard.down("Shift");
+  await seam.waitFor({ state: "detached" });
+  await countBonds(11);
+  await page.keyboard.up("Shift");
+  await seam.waitFor();
+  await page.keyboard.press("Escape");
+  await seam.waitFor({ state: "detached" });
+  await frame.waitFor();
+  assert.deepEqual(await lineGeometry(canvas), before);
+  assert.equal(await fill.getAttribute("points"), originalFill);
+  await page.mouse.up();
+
+  await dragEdges();
+  await seam.waitFor();
+  await screenshot(page, "drag-fuse-preview.png");
+  await page.mouse.up();
+  await page.getByText("Rings fused", { exact: true }).waitFor();
+  await countBonds(10);
+  assert.deepEqual((await lineGeometry(canvas)).slice(0, 6), before.slice(0, 6));
+  await canvas.press("Control+z");
+  await countBonds(11);
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await canvas.press("Control+Shift+z");
+  await countBonds(10);
+  const fused = await lineGeometry(canvas);
+  await click(720, 429);
+  await screenshot(page, "drag-fused-azabicycle.png");
+
+  await canvas.press("Control+z");
+  await countBonds(11);
+  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByRole("button", { name: "Commands…" }).click();
+  const panel = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await panel.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  await panel.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: snapshot.revision,
+    commands: [{ op: "fuse-rings", from: IDs[midpoints.indexOf(source)], to: IDs[midpoints.indexOf(target)] }],
+  }));
+  await panel.getByRole("button", { name: "Preview commands" }).click();
+  await panel.getByRole("img", { name: "After commands" }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await panel.getByRole("button", { name: "Apply commands" }).click();
+  await countBonds(10);
+  assert.deepEqual(await lineGeometry(canvas), fused);
+  await panel.getByRole("button", { name: "Close drawing commands" }).click();
+  await click(720, 429);
+
+  const download = async format => {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [file] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const name = `drag-fused-azabicycle.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await file.saveAs(resolve(folder, name));
+    return { name, mimeType: "application/octet-stream", buffer: await readFile(await file.path()) };
+  };
+  const smiles = (await download("smiles")).buffer.toString().trim();
+  assert.equal(smiles, "C1CCC2CNCC2C1");
+  for (const format of ["cdx", "cdxml"]) {
+    const file = await download(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await countBonds(10);
+    await fill.waitFor();
+    assert.equal((await download("smiles")).buffer.toString().trim(), smiles);
+  }
+});
+
 test("rotate an ethyl branch without moving the ring or stretching a bond", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Ring");

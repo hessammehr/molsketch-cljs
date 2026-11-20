@@ -27,6 +27,7 @@ New documents follow the supplied reference's style (14.3984pt bonds and 10pt He
 | `add-atom` | `pos`, optional `id` alias and `properties` |
 | `add-bond` | `ends:[atom,atom]`, optional `id` alias and `properties` |
 | `join` | `from` and `to` atom IDs or aliases, optional `id` alias for the surviving atom |
+| `fuse-rings` | `from` and `to` outside ring bond IDs or aliases, optional `id` alias for the shared bond. Moves the `from` molecule onto `to` without reflecting it. Edges need matching atoms, bond order and length. Aliases on the matched edge refer to its surviving items. |
 | `chain` | `bonds` (1–128), exactly one of `at:[x,y]` or `atom` numeric/alias, optional `join` numeric/alias for the existing endpoint. Supports `angle` (default 0), `flip` boolean, and `id` alias for the last atom. Selects the chain. |
 | `ring` | exactly one of `at:[x,y]`, `atom` to share a vertex, `bond` to fuse an edge, or `attach-to` to create a single bond. Supports `size` (3–12, default 6), `alternating`, `angle`, `side` for fusion, `atoms` and `bonds` alias arrays, and an `attachment` alias for the new link. |
 | `bridge` | `ends:[atom,atom]` on one connected structure, optional `length` (1–6, default 1), one entry in `elements` per new atom, `side:left\|right` and `atoms`/`bonds` alias arrays for the new path. Replaces counted hydrogens on ordinary atom labels where necessary. |
