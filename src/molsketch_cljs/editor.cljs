@@ -3,6 +3,7 @@
             [clojure.string :as str]
             [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.alternative-groups :as alternatives]
+            [molsketch-cljs.annotations :as annotations]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.brackets :as brackets]
@@ -24,7 +25,6 @@
             [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.selection :as selection]
             [molsketch-cljs.shapes :as shapes]
-            [molsketch-cljs.symbols :as symbols]
             [molsketch-cljs.templates :as templates]
             [molsketch-cljs.util :as v]))
 
@@ -1085,76 +1085,38 @@
   {:formal-plus [1 false] :formal-minus [-1 false] :circle-plus [1 true] :circle-minus [-1 true]})
 
 (defn arm-annotation [state brush]
-  (assoc (cancel state) :tool :annotation :annotation-brush brush :selection #{} :hover nil :message nil))
-
-(defn- set-charge-mark [document id [delta circled?]]
-  (let [updated (atoms/adjust-charge document id delta)
-        marks (filterv (complement (comp symbols/charge-signs :symbol)) (:chemical-symbols updated))
-        charge (:charge updated 0)]
-    (m/edit-atom document id
-                 (assoc updated :chemical-symbols
-                        (cond-> marks
-                          (and circled? (= 1 (abs charge)))
-                          (conj {:symbol (if (pos? charge) :circle-plus :circle-minus)}))))))
-
-(defn- lone-pair-site [document id point]
-  (let [node (get-in document [:nodes id])
-        pos (:pos node)
-        box (or (:box (drawing/label-layout document id)) [pos pos])
-        direction (v/displacement pos point)
-        axis (if (> (v/len direction) 1.25) (v/normalize direction 1) [0 -1])
-        reach (+ 1 (reduce max (map #(v/distance pos %) box)) (v/distance (first box) (second box)))
-        end (v/translate pos (v/scale axis reach))
-        exit (or (second (v/segment-box-interval pos end (vec (mapcat identity box)))) 0)
-        gap (* 2.2 (:line-width (drawing/style document node)))]
-    (v/scale axis (+ (* reach exit) gap))))
-
-(defn- toggle-lone-pair [document id point]
-  (let [node (get-in document [:nodes id])
-        pos (:pos node)
-        marks (vec (:chemical-symbols node))
-        next-mark {:symbol :lone-pair :offset (lone-pair-site document id point)}
-        clicked (first (filter #(and (= :lone-pair (:symbol %))
-                                    (or (< (v/distance point (v/translate pos (:offset %))) 2.8)
-                                        (< (v/distance (:offset next-mark) (:offset %)) 2.8))) marks))]
-    (m/edit-atom document id
-                 (assoc node :chemical-symbols
-                        (if clicked (filterv (partial not= clicked) marks) (conj marks next-mark))))))
+  (assoc (cancel state) :tool :annotation :annotation-brush brush :selection #{} :hover nil
+         :message (when (= brush :lone-pair) "Click an atom, or drag from it to choose a side")))
 
 (defn- annotation-target [state point]
   (let [doc (document state)
         radius (pointer-radius (:view state))]
-    (or (atom-at doc point radius)
-        (when (= :lone-pair (:annotation-brush state))
-          (first (for [[id node] (:nodes doc)
-                       :when (some #(and (= :lone-pair (:symbol %))
-                                         (< (v/distance point (v/translate (:pos node) (:offset %))) (+ radius 1)))
-                                   (:chemical-symbols node))]
-                   id))))))
+    (or (when (= :lone-pair (:annotation-brush state))
+          (first (for [[id node] (:nodes doc) :when (annotations/pair-at node point (min radius 2.8))] id)))
+        (atom-at doc point radius))))
 
-(defn- toggle-free-radical [document id]
-  (let [before (get-in document [:nodes id])
-        radical (if (= 2 (:radical before)) 0 2)
-        marks (filterv #(not= :electron (:symbol %)) (:chemical-symbols before))
-        after (assoc (atoms/update-atom document id {:radical radical}) :chemical-symbols
-                     (cond-> marks (= 2 radical) (conj {:symbol :electron})))]
-    (m/edit-atom document id after)))
+(defn- begin-lone-pair [state point modifiers]
+  (if-let [id (annotation-target state point)]
+    (let [base (document state)
+          mark (annotations/pair-at (get-in base [:nodes id]) point (min 2.8 (pointer-radius (:view state))))]
+      (assoc (track-pointer state point modifiers) :gesture
+             {:mode :lone-pair :base base :start point :last point :atom id :mark mark :view (:view state)}))
+    (assoc state :message "Start on an atom or a lone pair")))
 
-(defn- place-annotation [state point]
+(defn- place-annotation [state point modifiers]
   (let [brush (:annotation-brush state)
         doc (document state)]
-    (if (#{:overall-plus :overall-minus} brush)
-      (let [size (get-in doc [:style :font-size])
-            caption (with-drawing-colour state {:kind :text :pos (v/translate point [0 (/ size 4)])
-                                               :overall-charge? true :text-anchor "middle"
-                                               :text (if (= brush :overall-plus) "+" "-")})]
+    (case brush
+      :lone-pair (begin-lone-pair state point modifiers)
+      (:overall-plus :overall-minus)
+      (let [charge (if (= brush :overall-plus) 1 -1)
+            caption (with-drawing-colour state (annotations/overall-charge doc point charge))]
         (commit state (assoc-in doc [:objects (m/next-id doc)] caption)))
       (if-let [id (annotation-target state point)]
         (try
-          (let [updated (case brush
-                          :lone-pair (toggle-lone-pair doc id point)
-                          :radical (toggle-free-radical doc id)
-                          (set-charge-mark doc id (formal-charge-tools brush)))]
+          (let [updated (if (= brush :radical)
+                          (annotations/toggle-doublet doc id)
+                          (apply annotations/adjust-charge doc id (formal-charge-tools brush)))]
             (commit state updated))
           (catch :default error (assoc state :message (.-message error))))
         (assoc state :message "Click an atom to place this symbol")))))
@@ -1269,7 +1231,7 @@
     (= :ring-fill (:tool state)) (begin-ring-fill state point modifiers)
     (= :erase (:tool state)) (begin-erase state point modifiers)
     (= :element (:tool state)) (place-element (assoc state :message nil) point)
-    (= :annotation (:tool state)) (place-annotation (assoc state :message nil) point)
+    (= :annotation (:tool state)) (place-annotation (assoc state :message nil) point modifiers)
     (= :text (:tool state)) (begin-text-at state point modifiers)
     :else (begin-gesture state point modifiers)))
 
@@ -1842,9 +1804,7 @@
         id (m/next-id base)
         preview (when visible?
                   (if (brackets/shapes kind)
-                    (let [items #{[:objects id] [:objects (inc id)]}
-                          objects (map #(with-drawing-colour state %) (brackets/pair kind from to))]
-                      (first (m/group-items (update base :objects into (map vector [id (inc id)] objects)) items)))
+                    (first (brackets/add-pair base kind from to (when-let [color (:drawing-colour state)] {:color color})))
                     (when-let [object (shapes/from-corners kind from to)]
                       (assoc-in base [:objects id] (with-drawing-colour state object)))))]
     (assoc-in state [:gesture :preview] preview)))
@@ -1873,6 +1833,10 @@
         :chain (preview-construction state #(chain-preview gesture point modifiers))
         :ring (preview-construction state #(construction/ring base (ring-options state gesture point modifiers)))
         :shape (preview-shape state gesture point modifiers)
+        :lone-pair (let [{:keys [atom mark dragged?]} gesture
+                         away? (> (* (:zoom view) (v/distance start point)) 3)]
+                     (update state :gesture assoc :dragged? (or dragged? away?)
+                             :preview (when away? (annotations/set-lone-pair base atom point true mark))))
         :ring-fill (paint-rings state last point)
         :erase (erase-at state (swept-points last point (:view state)))
         :bridge (drag-bridge state gesture point modifiers)
@@ -2041,6 +2005,8 @@
               (assoc (commit state doc) :selection (get-in state [:gesture :selection])
                      :hover nil :ring-preview-paused? true :message "Ring added"))
       :shape (if (get-in state [:gesture :preview]) (commit state doc) (cancel state))
+      :lone-pair (commit state (if (get-in state [:gesture :dragged?]) doc
+                                (annotations/set-lone-pair base (:atom gesture) start nil)))
       :ring-fill (if (seq (get-in state [:gesture :painted]))
                    (assoc (commit state doc) :message (if (ring-fill-colour state) "Ring colours applied" "Ring fills cleared"))
                    (assoc (cancel state) :message "Click or drag through a bounded ring"))

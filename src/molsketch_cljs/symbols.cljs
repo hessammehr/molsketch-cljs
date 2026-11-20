@@ -13,6 +13,12 @@
 (defn marks [node]
   (filter (partial visible? node) (:chemical-symbols node)))
 
+(defn electron? [node]
+  (some #(= :electron (:symbol %)) (marks node)))
+
+(defn with-electron [node]
+  (cond-> node (not (electron? node)) (update :chemical-symbols (fnil conj []) {:symbol :electron})))
+
 (defn bounds [{:keys [pos span]}]
   (let [[x y] (v/scale span 0.5)]
     [(v/translate pos [(- x) (- y)]) (v/translate pos [x y])]))

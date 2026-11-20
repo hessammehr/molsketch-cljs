@@ -35,7 +35,9 @@ New documents follow the supplied reference's style (14.3984pt bonds and 10pt He
 | `bridge` | `ends:[atom,atom]` on one or two structures, optional `length` (1–6, default 1), one entry in `elements` per new atom, `side:left\|right` and `atoms`/`bonds` alias arrays for the new path. Holds both endpoints fixed and replaces counted hydrogens on ordinary atom labels where necessary. Links between separate structures use a clear fitted zigzag. |
 | `template` | Set `name` from the catalogue below and exactly one of `at:[x,y]`, `atom`, or `bond` (target id or alias). Optional `atoms` and `bonds` alias arrays. Use `angle` for placement or a new attachment, `anchor` and `attachment` for an atom, `share-atom` to share matching terminal atoms, and `edge` and `side` for a shared bond. |
 | `set-atom` | `id` numeric/alias, `properties` |
-| `adjust-charge` | Atom `id` and `delta` of `-1` or `1`. Uses the same hydrogen adjustment as the canvas charge actions. |
+| `adjust-charge` | Atom `id` and `delta` of `-1` or `1`. Uses the same hydrogen adjustment as the canvas brush. Set `circled:true` for a circled unit charge or `false` for plain text. |
+| `lone-pair` | Atom `id` and drawing point `toward:[x,y]`. Places a pair on that side of the atom. Repeat the command to keep a single pair in that position, or set `enabled:false` to remove it. |
+| `overall-charge` | `pos`, signed integer `charge`, optional `id` alias and `style`. Places an editable charge sign for the artwork. |
 | `set-bond` | `id` numeric/alias, `properties` |
 | `invert-stereocentre` | Atom `id` or alias. Inverts one tetrahedral configuration marked with a wedge or hashed wedge. Verifies the remaining stereochemistry and keeps the atom positions and group memberships. |
 | `mark-stereo-unknown` | Atom `id` or alias. Replaces this centre’s wedges with one wavy bond and removes the centre from its stereo group. Verifies the other stereochemical assignments. |
@@ -49,6 +51,7 @@ New documents follow the supplied reference's style (14.3984pt bonds and 10pt He
 | `plus` | `pos`, optional `id` alias and `style`. Assign the alias to `pluses` in a reaction step |
 | `arrow` | `from`, `to`, optional `bend` or `control` and optional `control2`, `id` alias, `style`, `arrow-type`, optional `equilibrium-ratio`, `shaft-spacing`, and `head-profile` |
 | `shape` | `shape` of `"rectangle"` or `"oval"`, opposite bounding-box corners `from` and `to`, optional `id` alias and `style`. Use the alias as an `objects` item for transforms. |
+| `brackets` | Opposite corners `from` and `to`, optional `shape` of `"square"`, `"round"`, or `"curly"`, optional `id` alias and `style`. Address the pair as a `groups` item. |
 | `set-arrow` | `id` numeric/alias and `properties` for in-place appearance edits |
 | `set-arrow-handle` | arrow `id`, `handle`, `at:[x,y]`, optional `follow-conditions` (defaults to true). Handles include `from`, `to`, `bend`, `control`, `control2`, `["beziers",i,j]` and `["outer-controls","from"]` or `["outer-controls","to"]` when present on the arrow. |
 | `retarget-reaction-end` | Linked arrow `id`, `end` (`from` or `to`), and an `atom` ID or alias in the target molecule. Refits the arrow and its conditions and keeps maps between the remaining participants. Target the current molecule to resume following after manual placement. |

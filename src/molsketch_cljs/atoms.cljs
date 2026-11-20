@@ -3,6 +3,7 @@
   (:require [clojure.string :as str]
             [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.symbols :as symbols]
             [molsketch-cljs.typography :as typography]))
 
 (def elements
@@ -209,7 +210,10 @@
                               (if (or (nil? value) (and (#{:charge :radical} key) (zero? value))
                                       (and (= key :label-visibility) (= value :auto)))
                                 (dissoc node key) (assoc node key value))) result properties))]
-    (cond-> result (seq style) (m/restyle style) (some? label-face) (set-typeface label-face inherited-font))))
+    (cond-> result
+      (and (= 2 (:radical result)) (not= 2 (:radical node)) (not (seq (:label-runs result)))) symbols/with-electron
+      (seq style) (m/restyle style)
+      (some? label-face) (set-typeface label-face inherited-font))))
 
 (defn choose-element [node element]
   (if (and (= element (:elem node :C)) (not (:abbreviation node)) (simple-label? node))

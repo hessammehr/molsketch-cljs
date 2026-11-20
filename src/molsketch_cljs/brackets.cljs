@@ -1,5 +1,6 @@
 (ns molsketch-cljs.brackets
   (:require [molsketch-cljs.curves :as curves]
+            [molsketch-cljs.model :as m]
             [molsketch-cljs.util :as v]))
 
 (def shapes #{:square :round :curly})
@@ -10,6 +11,14 @@
         base {:kind :bracket :bracket-type shape}]
     [(assoc base :from [left bottom] :to [left top] :lip [lip 0])
      (assoc base :from [right top] :to [right bottom] :lip [(- lip) 0])]))
+
+(defn add-pair [document shape from to style]
+  (when (and (shapes shape) (every? #(> (abs %) 1e-6) (v/displacement from to)))
+    (let [id (m/next-id document)
+          ids [id (inc id)]
+          items (set (map #(vector :objects %) ids))
+          marks (map #(cond-> % (seq style) (assoc :style style)) (pair shape from to))]
+      (m/group-items (update document :objects into (map vector ids marks)) items))))
 
 (defn geometry [{:keys [from to bracket-type lip]}]
   (let [axis (v/displacement from to)

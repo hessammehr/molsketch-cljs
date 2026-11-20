@@ -287,7 +287,9 @@
         restored (cdxml/read native)
         root (parsed native)
         node (find-element root "n" 6)
-        doublet (assoc m/blank :nodes {1 {:elem :C :pos [50 50] :radical 2 :hydrogen-count 3}})]
+        doublet (assoc m/blank :nodes {1 {:elem :C :pos [50 50] :radical 2 :hydrogen-count 3}})
+        binary (-> doublet chemdraw/write-binary cdx/read chemdraw/read)
+        custom (assoc-in doublet [:nodes 1 :label] "Custom group")]
     ;; Native evidence is independent of our own writer/reader round trip.
     (is (= {:elem :C :radical 2 :hydrogen-count 3}
            (select-keys (get-in supplied [:nodes 6]) [:elem :radical :hydrogen-count])
@@ -297,9 +299,26 @@
     (is (= 17 (count (:nodes restored))))
     (is (= 5 (count (:bonds restored))))
     (is (empty? (cdxml/export-warnings doublet)))
-    (is (some #(str/includes? % "binary CDX") (chemdraw/export-warnings doublet)))
+    (is (= 2 (get-in binary [:nodes 1 :radical])))
+    (is (= [:electron] (mapv :symbol (drawing/atom-symbols binary 1))))
+    (is (empty? (chemdraw/export-warnings doublet)))
+    (is (some #(str/includes? % "binary CDX") (chemdraw/export-warnings custom)))
     ;; The separate native triplet conversion is still reported.
     (is (some #(str/includes? % "triplet") (cdxml/export-warnings supplied)))))
+
+(deftest a-saved-inline-doublet-gets-a-native-electron-on-binary-transfer
+  (let [input (cdxml/read (fs/readFileSync "test/fixtures/transfer/legacy-keyboard-doublet.cdxml" "utf8"))
+        old (-> (fs/readFileSync "test/fixtures/native/legacy-keyboard-doublet-before.cdx") cdx/read chemdraw/read)
+        fixed (-> (fs/readFileSync "test/fixtures/native/legacy-keyboard-doublet-fixed.cdx") cdx/read chemdraw/read)
+        transfer (-> input chemdraw/write-binary cdx/read chemdraw/read)
+        radical #(ffirst (filter (fn [[_ node]] (= 2 (:radical node))) (:nodes %)))]
+    (is (radical input))
+    (is (nil? (radical old)))
+    (is (empty? (drawing/atom-symbols input (radical input))))
+    (doseq [document [fixed transfer]]
+      (is (= [:electron] (mapv :symbol (drawing/atom-symbols document (radical document)))))
+      (is (= 2 (count (:nodes document))))
+      (is (= 1 (count (:bonds document)))))))
 
 (deftest native-constructed-rings-retain-chemistry-and-coordinates
   (let [input (cdxml/read (fs/readFileSync "test/fixtures/transfer/constructed-rings-input.cdxml" "utf8"))

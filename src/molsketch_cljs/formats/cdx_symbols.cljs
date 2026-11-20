@@ -1,5 +1,7 @@
 (ns molsketch-cljs.formats.cdx-symbols
   (:require [molsketch-cljs.drawing :as drawing]
+            [clojure.string :as str]
+            [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-source :as source]
             [molsketch-cljs.formats.cdx-text :as text]
@@ -20,6 +22,24 @@
 (def overall-charge-tag
   {:tag 0x8011 :id 0 :properties {0x8 overall-charge-bytes 0xd00 [3 0] 0xd04 [1]}
    :children []})
+
+(def ^:private electron-character #"[•·]")
+
+(defn- explicit-doublet [node]
+  (if (and (= 2 (:radical node)) (not (symbols/electron? node)) (atoms/simple-label? node)
+           (not (:abbreviation node)))
+    (let [label (:label node)
+          runs (:label-runs node)
+          clear-dot #(str/replace % electron-character "")]
+      (cond-> (symbols/with-electron node)
+        (and label (re-find electron-character label)) (assoc :label (clear-dot label))
+        (some #(re-find electron-character (:text %)) runs)
+        (-> (assoc :label-runs (into [] (comp (map #(update % :text clear-dot)) (remove #(empty? (:text %)))) runs))
+            (dissoc :label-box))))
+    node))
+
+(defn project-doublets [document]
+  (update document :nodes update-vals explicit-doublet))
 
 (defn- property [{:keys [properties]} tag]
   (cdx/integer (get properties tag [0]) false))

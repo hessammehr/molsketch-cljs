@@ -6579,6 +6579,133 @@ test("draw a bracketed charged radical annotation from icon drawers", async t =>
   }
 });
 
+test("drag a lone pair around an atom and continue with a command plan", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const pair = canvas.locator('[data-chemical-symbol="lone-pair"]');
+  const electron = canvas.locator('[data-chemical-symbol="electron"]');
+  const circle = canvas.locator('[data-chemical-symbol="circle-plus"]');
+  const minus = canvas.locator('[data-chemical-symbol="circle-minus"]');
+  const drawer = tools.getByLabel("Charges, radicals and lone pairs", { exact: true });
+  const atom = await point([336, 290]);
+  const locatePair = () => pair.evaluate(mark => {
+    const box = mark.getBBox();
+    const point = new DOMPoint(box.x + box.width / 2, box.y + box.height / 2).matrixTransform(mark.getScreenCTM());
+    return [point.x, point.y];
+  });
+  const waitForPairSide = above => page.waitForFunction(({ y, above }) => {
+    const box = document.querySelector('svg.canvas [data-chemical-symbol="lone-pair"]')?.getBoundingClientRect();
+    return box && (above ? box.bottom < y : box.top > y);
+  }, { y: atom[1], above });
+  async function aim(source, target) {
+    await page.mouse.move(...source);
+    await page.mouse.down();
+    await page.mouse.move(...target, { steps: 5 });
+  }
+
+  await tool("Bond");
+  await drag([300, 290], [336, 290]);
+  await drag([660, 290], [696, 290]);
+  await countBonds(2);
+  await tool("Oxygen (O)");
+  await click(336, 290);
+  await drawer.click();
+  await tools.getByRole("button", { name: "Add or remove a lone pair on atom", exact: true }).click();
+  await aim(atom, [atom[0], atom[1] - 40]);
+  await pair.waitFor();
+  assert.ok((await locatePair())[1] < atom[1]);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await pair.waitFor({ state: "detached" });
+
+  await aim(atom, [atom[0], atom[1] - 40]);
+  await pair.waitFor();
+  await page.mouse.up();
+  const above = await locatePair();
+  near(above[0], atom[0], 0.5);
+  await aim(above, [atom[0], atom[1] + 42]);
+  await waitForPairSide(false);
+  await page.mouse.move(...above);
+  await waitForPairSide(true);
+  await page.mouse.up();
+  await pair.waitFor();
+  await aim(above, [atom[0], atom[1] + 42]);
+  await page.waitForFunction(y => {
+    const mark = document.querySelector('svg.canvas [data-chemical-symbol="lone-pair"]');
+    return mark?.getBoundingClientRect().top > y;
+  }, atom[1]);
+  await page.mouse.up();
+  assert.equal(await pair.count(), 1);
+  await canvas.press("Control+z");
+  await waitForPairSide(true);
+  const restored = await locatePair();
+  near(restored[1], above[1], 0.5);
+  await canvas.press("Control+Shift+z");
+  await waitForPairSide(false);
+  const below = await locatePair();
+  assert.ok(below[1] > atom[1]);
+  await page.mouse.click(...below);
+  await pair.waitFor({ state: "detached" });
+  await canvas.press("Control+z");
+  await pair.waitFor();
+
+  await tool("Select");
+  await page.mouse.move(...await point([696, 290]));
+  await canvas.press(".");
+  await electron.waitFor();
+  await canvas.press(".");
+  await electron.waitFor({ state: "detached" });
+  await canvas.press("Enter");
+  const inspector = page.getByRole("dialog", { name: "Edit atom", exact: true });
+  await inspector.getByText("Atom properties", { exact: true }).click();
+  await inspector.getByRole("combobox", { name: /^Radical/ }).selectOption("2");
+  await inspector.getByRole("textbox", { name: "Atom or label" }).press("Enter");
+  await inspector.waitFor({ state: "detached" });
+  await electron.waitFor();
+  await canvas.press("Control+Shift+k");
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = () => commands.getByLabel("Drawing snapshot").inputValue().then(JSON.parse);
+  const before = await snapshot();
+  const oxygen = before.nodes.find(node => node.elem === "O");
+  const [x, y] = oxygen.pos;
+  assert.equal(oxygen["chemical-symbols"][0].symbol, "lone-pair");
+  assert.ok(oxygen["chemical-symbols"][0].offset[1] > 0);
+  await commands.getByLabel("Command plan").fill(JSON.stringify({ version: 1, base: before.revision, commands: [
+    { op: "lone-pair", id: oxygen.id, toward: [x, y - 40] },
+    { op: "lone-pair", id: oxygen.id, toward: [x, y - 40] },
+    { op: "adjust-charge", id: oxygen.id, delta: -1, circled: true },
+    { op: "brackets", id: "pair", shape: "round", from: [x - 24, y - 20], to: [x + 23, y + 21] },
+    { op: "overall-charge", pos: [x + 30, y - 20], charge: -1 },
+    { op: "select", items: [["groups", "pair"]] },
+  ] }));
+  await commands.getByRole("button", { name: "Preview commands" }).click();
+  await commands.getByRole("img", { name: "After commands" }).waitFor();
+  await commands.getByRole("button", { name: "Apply commands" }).click();
+  await minus.waitFor();
+  const after = await snapshot();
+  assert.equal(after.selection.length, 2);
+  assert.equal(after.nodes.find(node => node.id === oxygen.id).charge, -1);
+  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  assert.equal(await pair.count(), 2);
+  await canvas.press("Control+z");
+  await minus.waitFor({ state: "detached" });
+  assert.equal(await pair.count(), 1);
+  await electron.waitFor();
+  await canvas.press("Control+Shift+z");
+  await minus.waitFor();
+  await circle.waitFor({ state: "detached" });
+  await screenshot(page, "lone-pair-co-drawing.png");
+
+  for (const format of ["cdx", "cdxml", "smiles"]) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, `lone-pair-co-drawing.${format}`));
+    if (format === "smiles") assert.equal((await readFile(await download.path(), "utf8")).trim(), "C[O-].[CH2]C");
+  }
+});
+
 test("keep the fishhook barb flush with its shaft after reshaping", async t => {
   const { page, canvas, tools, drag } = await drawing(t);
   await arrowStyle(tools, "Fishhook arrow");

@@ -657,6 +657,7 @@
 (defn regenerate-label? [before after]
   (or (not= (select-keys before label-keys) (select-keys after label-keys))
       (not= (boolean (drawn-charge? before)) (boolean (drawn-charge? after)))
+      (not= (boolean (symbols/electron? before)) (boolean (symbols/electron? after)))
       (some #(and (contains? before %) (not (contains? after %))) [:label-pos :label-box])))
 
 (defn export-resources [document tree annotations]
@@ -1131,8 +1132,9 @@
 
 (defn cdx-radical-warnings [document]
   (cond-> (vec (radical-warnings document))
-    (some #(= 2 (:radical %)) (abbreviations/chemical-nodes document))
-    (conj "ChemDraw 18 can reinterpret generated doublet labels during binary CDX import. CDXML and MOL retain the doublet chemistry in the tested workflow; keep SVG or the drawing for its artwork.")))
+    (some #(and (= 2 (:radical %)) (not (symbols/electron? %)))
+          (abbreviations/chemical-nodes (decorations/project-doublets document)))
+    (conj "A doublet in a custom label or condensed group may be reinterpreted on binary CDX import. Use CDXML or MOL to transfer the doublet chemistry.")))
 
 (def mac-roman-characters (delay (set (text/decode (vec (range 256)) 10000))))
 
@@ -1669,7 +1671,8 @@
 (defn write-for-transfer
   "Encode editable chemistry with the native drawing program's display conventions."
   [document]
-  (let [tree (-> (write document)
+  (let [document (decorations/project-doublets document)
+        tree (-> (write document)
                  (circular/write-order-review document)
                  bond-display/project
                  (project-equilibrium-pairs document))

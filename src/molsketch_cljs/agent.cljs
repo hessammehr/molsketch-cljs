@@ -4,8 +4,10 @@
             [clojure.string :as str]
             [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.alternative-groups :as alternatives]
+            [molsketch-cljs.annotations :as annotations]
             [molsketch-cljs.atom-mapping :as atom-mapping]
             [molsketch-cljs.arrows :as arrows]
+            [molsketch-cljs.brackets :as brackets]
             [molsketch-cljs.bridges :as bridges]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.arrange :as arrange]
@@ -51,7 +53,7 @@
    :nodes (mapv (fn [[id node]] (cond-> (assoc (select-keys node (concat atoms/chemical-keys
                                                                       [:pos :label :generic-nickname :style :label-visibility
                                                                        :label-alignment :hide-hydrogens? :stereo-group :tetrahedral-order
-                                                                       :stereo-label-hidden? :attachment-point]))
+                                                                       :stereo-label-hidden? :attachment-point :chemical-symbols]))
                                               :id id)
                                       (:abbreviation node) (assoc :expandable? true))) (sort-by key (:nodes document)))
    :bonds (mapv (fn [[id bond]] (assoc (select-keys bond [:order :display :display2 :double-side :z-order :style])
@@ -239,7 +241,8 @@
    "bridge" [:ends :length :elements :side :atoms :bonds]
    "ring" [:at :atom :bond :attach-to :size :angle :side :alternating :allow-crossings :allow-overlap :atoms :bonds :attachment]
    "fill-ring" [:at :color]
-   "set-atom" [:id :properties] "adjust-charge" [:id :delta] "set-bond" [:id :properties]
+   "set-atom" [:id :properties] "adjust-charge" [:id :delta :circled] "set-bond" [:id :properties]
+   "lone-pair" [:id :toward :enabled] "overall-charge" [:id :pos :charge :style]
    "invert-stereocentre" [:id]
    "mark-stereo-unknown" [:id]
    "stereo-group" [:items :group :show-label]
@@ -248,6 +251,7 @@
    "caption" [:id :pos :text :runs :style :text-anchor] "set-caption" [:id :text :runs :style :text-anchor]
    "plus" [:id :pos :style]
    "shape" [:id :shape :from :to :style]
+   "brackets" [:id :shape :from :to :style]
    "arrow" [:id :from :to :control :control2 :bend :arrow-type :style :equilibrium-ratio :shaft-spacing :head-profile]
    "set-arrow" [:id :properties]
    "set-arrow-handle" [:id :handle :at :follow-conditions]
@@ -356,9 +360,23 @@
                         (require! (string? label) "Enter a replacement group or element")
                         (assoc context :document (editor/replace-group document atom-id (atom-properties {:label label}))))
       "adjust-charge" (let [atom-id (reference context :nodes id)
-                            delta (:delta command)]
+                            {:keys [delta circled]} command]
                         (require! (#{-1 1} delta) "Charge delta must be -1 or 1")
-                        (assoc context :document (m/edit-atom document atom-id (atoms/adjust-charge document atom-id delta))))
+                        (when (contains? command :circled)
+                          (require! (boolean? circled) "circled must be true or false"))
+                        (update context :document annotations/adjust-charge atom-id delta circled))
+      "lone-pair" (let [atom-id (reference context :nodes id)
+                        enabled (:enabled command true)]
+                    (require! (boolean? enabled) "enabled must be true or false")
+                    (update context :document annotations/set-lone-pair atom-id (point (:toward command)) enabled))
+      "overall-charge" (let [object-id (m/next-id document)
+                             charge (:charge command)
+                             _ (require! (and (js/Number.isInteger charge) (<= 1 (abs charge) 127)) "Enter a nonzero overall charge up to 127")
+                             mark (annotations/overall-charge document (point (:pos command)) charge)]
+                         (-> context
+                             (assoc-in [:document :objects object-id]
+                                       (cond-> mark (:style command) (assoc :style (style (:style command)))))
+                             (bind-id id :objects object-id)))
       "set-bond" (assoc context :document (construction/change-bond document (reference context :bonds id) (bond-properties properties)))
       "invert-stereocentre" (-> (chemistry/invert-stereocentre document (reference context :nodes id))
                                (.then #(assoc context :document %)))
@@ -422,6 +440,12 @@
                     (assoc-in [:document :objects object-id]
                               (cond-> object (:style command) (assoc :style (style (:style command)))))
                     (bind-id id :objects object-id)))
+      "brackets" (let [shape (choice (:shape command "square") brackets/shapes "bracket shape")
+                       result (brackets/add-pair document shape (point (:from command)) (point (:to command))
+                                                 (some-> (:style command) style))]
+                   (require! result "Brackets need a nonzero width and height")
+                   (let [[document _ group-id] result]
+                     (-> context (assoc :document document) (bind-id id :groups group-id))))
       "arrow" (let [object-id (m/next-id document)
                     {:keys [bend control control2]} command
                     _ (require! (or (nil? control2) (some? control)) "A cubic arrow needs both control points")

@@ -203,6 +203,7 @@ The standalone Chromium route walkthrough measured main toolbar heights of 43, 4
 - [x] Edit arrowhead shapes, shaft appearance, head dimensions and no-reaction marks in place. Preserve the underlying curve and object ID. Verify one-step history, the same edits through Commands, and edited fields through molsketch CDX/CDXML readback.
 - [x] Choose arrow styles from an icon drawer with tooltips. Draw a fishhook with either barb and flip the selected barb without reshaping the curve. Verify keyboard navigation, narrow layouts and Undo.
 - [x] Place circled and plain formal charges, overall charge signs, lone pairs and free radicals from a toolbar drawer. Draw square, round and curly bracket pairs. The standalone square-bracket control and both ChemDraw 18 re-saves retain the formal charge, doublet electron, lone pair, overall charge, and editable bracket pair. [CDX chemical symbol values](https://iupac.github.io/IUPAC-FAIRSpec/cdx_sdk/properties/Symbol_Type.htm)
+- [ ] Match the orientation and spacing of lone-pair dots in native artwork. In the ChemDraw SVG comparison, the pair centres agreed with the authored positions. ChemDraw drew diagonal dots from each square symbol box, placing one near the oxygen label. The Molsketch SVG retains horizontal dots.
 - [x] Preserve the native outer Bézier handles and match the solid full and left-half head controls. Verify undoable handle edits and CDX/CDXML readback.
 - [x] Draw Bézier arrows directly with the curve tool and choose the same solid-head profile in command plans. Compare authored full and left-half styles with the independent native controls and retain both editable handles on reopen.
 - [x] Drag the shaft to move an arrow with Select or Arrow. Use the centre handle to change curvature. Verify that a shaft drag translates both halves of a nearly semicircular equilibrium arrow, and that Undo restores its original shape and position. Reverse a selected arrow along its existing path and verify the mechanism arrow after reopening a two-step drawing.
@@ -285,7 +286,8 @@ The standalone Chromium route walkthrough measured main toolbar heights of 43, 4
 - [x] Independent native atom target; bold paired-electron and doublet marks, focused radical glyph placement checks, D/T aliases, and explicit multivalent-charge run encoding.
 - [x] Test unchanged native radical controls, six node/text variants, a 24-node native-header probe, and the actual binary CDX product export; isolate doublet preservation to document settings/resources.
 - [x] Resolve CDXML doublet reinterpretation by declaring font/colour tables before the page; retain native saved evidence, verify the production browser export against that successful control, and add focused regressions.
-- [ ] Resolve binary CDX doublet reinterpretation and native triplet normalization. Binary property sorting and a full MacRoman text transcode both failed in native saved results. Accept only demonstrated product workflows.
+- [x] Write an explicit native electron for an ordinary doublet, including drawings saved with the earlier inline glyph. ChemDraw 18 re-saved the old keyboard export as ethane. Re-exporting the same saved drawing and repeating the native save preserved the ethyl radical.
+- [ ] Verify doublets in custom or condensed labels and resolve native triplet normalization. Binary property sorting and a MacRoman text transcode had failed to preserve the original inline-only doublets.
 
 ## Destination workflows
 
@@ -319,6 +321,7 @@ The standalone Chromium route walkthrough measured main toolbar heights of 43, 4
 - [x] Target inserted atoms and bonds by alias and anchor captions precisely. The specimen uses those commands for label clearance and movable figure groups in both browser and Node.
 - [x] Compare pending command edits in the same focused frame and inspect proposed reaction roles, atom maps and selections. Replay an ecdysteroid edit in Node and Labo, continue on the selected bond with a number key, and verify separate Undo steps and the exported stereochemistry.
 - [x] Rotate a branch and adjust a terminal charge with the same commands in Node and the standalone editor. On a pointer-drawn ecdysteroid, rotate six atoms about a fixed stereocentre while preserving all 37 bond lengths. Continue manually on the selected oxygen, undo each edit separately, and verify stereochemistry through CDXML, CDX and a native ChemDraw render.
+- [x] Drag a lone pair to either side of an atom, move or remove it with the same brush, and continue the artwork in Commands. The shared command plan places a second pair, circles the formal charge, and adds a round bracket pair and an overall sign. Both ChemDraw re-saves retain the ethyl radical and the authored lone-pair positions within 0.015 pt.
 - [ ] Extend commands alongside remaining drawing features and verify collaborative workflows against complex reference structures. Full goal completion remains subject to the drawing, fidelity and destination checks above.
 
 ## Palette, specimen and aromatic depiction

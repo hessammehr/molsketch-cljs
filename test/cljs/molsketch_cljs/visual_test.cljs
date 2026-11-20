@@ -34,6 +34,21 @@
       (is (= brackets (m/expand-selection document #{(first brackets)})))
       (is (not-any? #(= :bracketed-group (:feature %)) (:warnings document))))))
 
+(deftest native-re-saves-keep-both-authored-lone-pair-offsets
+  (let [input (cdxml/read (fs/readFileSync "test/fixtures/transfer/lone-pair-co-drawing.cdxml" "utf8"))
+        binary (-> (fs/readFileSync "test/fixtures/native/lone-pair-co-drawing.cdx") cdx/read chemdraw/read)
+        xml (cdxml/read (fs/readFileSync "test/fixtures/native/lone-pair-co-drawing.cdxml" "utf8"))
+        offsets (fn [document]
+                  (let [oxygen (first (filter #(= :O (:elem %)) (vals (:nodes document))))]
+                    (sort-by second (map :offset (filter #(= :lone-pair (:symbol %)) (:chemical-symbols oxygen))))))]
+    (is (= 2 (count (offsets input))))
+    (is (< (second (first (offsets input))) 0 (second (last (offsets input)))))
+    (doseq [document [binary xml]]
+      (is (= 2 (count (offsets document))))
+      (is (every? #(< % 0.015) (map v/distance (offsets input) (offsets document))))
+      (is (= 2 (count (filter #(= :round (:bracket-type %)) (vals (:objects document))))))
+      (is (= 1 (count (filter #(= 2 (:radical %)) (vals (:nodes document)))))))))
+
 (deftest edited-crossing-keeps-its-independent-items-in-native-saves
   (let [input (cdxml/read (fs/readFileSync "test/fixtures/transfer/edited-crossing.cdxml" "utf8"))
         binary (-> (fs/readFileSync "test/fixtures/native/edited-crossing-resaved.cdx") cdx/read chemdraw/read)
