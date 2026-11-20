@@ -996,6 +996,9 @@
                                           #(assoc-in % [:properties below] (cdx/bytes caption 4))))
         xml (str/replace (cdxml/write original) (str "ReactionStepObjectsAboveArrow=\"" caption "\"") "")
         repaired-xml (cdxml/read xml)
+        path "test/fixtures/native/grown-intermediate-tagged-native"
+        native [(chemdraw/read (cdx/read (fs/readFileSync (str path ".cdx"))))
+                (cdxml/read (fs/readFileSync (str path ".cdxml") "utf8"))]
         roles #(mapv (juxt :above :below) (reaction-smiles/steps %))
         first-role #(get-in (roles %) [0 0])
         restored #(->> (:warnings %) (filter (comp #{:restored-reaction-conditions} :kind)) first :items)]
@@ -1003,6 +1006,10 @@
     (is (empty? (first-role control)))
     (is (= (roles original) (roles repaired) (roles repaired-xml)))
     (is (= #{[:objects caption]} (restored repaired) (restored repaired-xml)))
+    (doseq [round-trip native]
+      (is (empty? (native-reactions/native-ids (first (native-steps (get-in round-trip [:cdx-source :tree]))) :above)))
+      (is (= (roles original) (roles round-trip)))
+      (is (= #{[:objects caption]} (restored round-trip))))
     (is (= [caption] (native-reactions/native-ids (first (native-steps (chemdraw/write repaired))) :above)))
     (is (empty? (first-role (native-move caption 0x200 [126 60] cdx/point))))
     (is (empty? (first-role (native-move arrow 0x208 [111 100] chemdraw/point3))))

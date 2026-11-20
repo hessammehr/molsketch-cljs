@@ -445,7 +445,7 @@
                                        arrow (reference context :objects (:arrow command))
                                        side (choice (:side command) #{:above :below} "condition side")
                                        moved (reaction-geometry/move-condition document caption arrow side)]
-                                   (require! moved "Choose an individually linked caption and one straight reaction arrow")
+                                   (require! moved "Choose a standalone caption or an individually linked condition and one straight reaction arrow")
                                    (assoc context :document moved))
       "translate" (let [selection (targets context command) delta (point (:delta command))
                         follow? (:follow-conditions command false)

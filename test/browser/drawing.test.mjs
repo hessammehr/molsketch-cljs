@@ -6950,7 +6950,7 @@ test("edit a linked reaction condition in place and keep long text clear", async
   }
 });
 
-test("drag a linked condition to another side or step and reopen its new role", async t => {
+test("attach a caption by dragging, move its step or side, and reopen its role", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   for (const [name, x] of [["Benzene", 180], ["Ring", 500], ["5-ring", 820]]) {
     await tool(name);
@@ -6969,18 +6969,21 @@ test("drag a linked condition to another side or step and reopen its new role", 
   const dialog = page.getByRole("dialog", { name: "Add reaction condition" });
   const entry = dialog.getByRole("textbox", { name: "Reaction condition" });
   await tool("Text");
-  for (const [index, text, side] of [[0, "Heat", "above"], [1, "H2O", "below"]]) {
-    await page.mouse.click(...shaftPoints[index]);
-    await entry.fill(text);
-    await dialog.getByRole("combobox", { name: "Condition position" }).selectOption(side);
-    await entry.press("Enter");
-    await dialog.waitFor({ state: "detached" });
-  }
+  await page.mouse.click(...shaftPoints[1]);
+  await entry.fill("H2O");
+  await dialog.getByRole("combobox", { name: "Condition position" }).selectOption("below");
+  await entry.press("Enter");
+  await dialog.waitFor({ state: "detached" });
+  await click(260, 140);
+  const free = page.getByRole("dialog", { name: "Place caption", exact: true });
+  await free.getByRole("textbox", { name: "Caption", exact: true }).fill("Heat");
+  await free.getByRole("spinbutton", { name: "Caption size in points" }).fill("9");
+  await free.getByRole("button", { name: "Place", exact: true }).click();
+  await free.waitFor({ state: "detached" });
   await tool("Select");
   const heat = canvas.getByText("Heat", { exact: true });
   const water = canvas.getByText("H2O", { exact: true });
   const heatY = async () => (await heat.boundingBox()).y;
-  const initialY = await heatY();
   const moveHeat = async (index, offset) => {
     const { x, y, width, height } = await heat.boundingBox();
     await page.mouse.move(x + width / 2, y + height / 2);
@@ -7003,7 +7006,36 @@ test("drag a linked condition to another side or step and reopen its new role", 
       ["Above", "Below"].map(side => (step.getAttribute(`ReactionStepObjects${side}Arrow`) ?? "")
         .split(/\s+/).filter(Boolean).map(id => text.get(id))));
   };
+  const unlinked = [[[], []], [[], ["H2O"]]];
   const original = [[["Heat"], []], [[], ["H2O"]]];
+  const marker = canvas.locator("[data-condition-drop]");
+  const freeY = await heatY();
+  assert.deepEqual(roles(await save("cdxml")), unlinked);
+  await moveHeat(0, 0);
+  await marker.waitFor();
+  assert.equal(await marker.getAttribute("data-condition-drop"), "above");
+  await page.keyboard.down("Shift");
+  await marker.waitFor({ state: "detached" });
+  await page.keyboard.up("Shift");
+  await marker.waitFor();
+  await canvas.press("Escape");
+  await marker.waitFor({ state: "detached" });
+  await page.mouse.up();
+  assert.deepEqual(roles(await save("cdxml")), unlinked);
+  near(await heatY(), freeY, 0.05);
+  await moveHeat(0, -29);
+  await marker.waitFor();
+  await screenshot(page, "link-free-condition-preview.png");
+  await page.mouse.up();
+  assert.deepEqual(roles(await save("cdxml")), original);
+  const initialY = await heatY();
+  await canvas.press("Control+z");
+  assert.deepEqual(roles(await save("cdxml")), unlinked);
+  near(await heatY(), freeY, 0.05);
+  await canvas.press("Control+Shift+z");
+  assert.deepEqual(roles(await save("cdxml")), original);
+  near(await heatY(), initialY, 0.05);
+
   await moveHeat(0, 29);
   await page.mouse.up();
   assert.deepEqual(roles(await save("cdxml")), [[[], ["Heat"]], [[], ["H2O"]]]);
@@ -7012,7 +7044,6 @@ test("drag a linked condition to another side or step and reopen its new role", 
   assert.deepEqual(roles(await save("cdxml")), original);
   near(await heatY(), initialY, 0.05);
 
-  const marker = canvas.locator("[data-condition-drop]");
   await moveHeat(0, 118);
   await marker.waitFor({ state: "detached" });
   await page.mouse.up();
@@ -7477,14 +7508,17 @@ test("grow a reaction intermediate through the space used by its conditions", as
     assert.deepEqual(smiles, ["c1ccccc1>>Cc1ccccc1O", "Cc1ccccc1O>>COc1ccccc1"]);
   };
   await verify();
-  for (const [format, buffer] of [["cdx", await save("cdx", true)], ["cdxml", await save("cdxml", true)]]) {
+  const files = [["browser.cdx", await save("cdx", true)], ["browser.cdxml", await save("cdxml", true)]];
+  for (const format of ["cdx", "cdxml"]) {
+    const name = `grown-intermediate-tagged-native.${format}`;
+    files.push([name, await readFile(new URL(`../fixtures/native/${name}`, import.meta.url))]);
+  }
+  for (const [name, buffer] of files) {
     await tools.getByText("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
     await tools.getByText("File", { exact: true }).click();
-    await tools.locator("input[type=file]").setInputFiles({
-      name: `grown-intermediate-condition.${format}`, mimeType: "application/octet-stream", buffer,
-    });
+    await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
     await countBonds(22);
     await caption.waitFor();
     await verify();

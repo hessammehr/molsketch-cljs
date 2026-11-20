@@ -167,6 +167,10 @@
     (is (= [[2 3]] (get-in moved [:schemes 10 1 :manual-map])))
     (is (< (abs (- heat-top water-bottom (* 0.3 (get-in moved [:style :bond-length])))) 1e-8))
     (is (= moved (:document (agent/execute (assoc context :document moved) operation))))
+    (let [standalone (assoc-in context [:document :schemes 10 0 :above] [])
+          {linked :document :keys [selection]} (agent/execute standalone operation)]
+      (is (= moved linked))
+      (is (= (:selection context) selection)))
     (is (thrown-with-msg? js/Error #"individually linked"
           (agent/execute (update-in context [:document :schemes 10 1 :below] conj {:object 6}) operation)))))
 

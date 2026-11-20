@@ -1059,8 +1059,11 @@
                                  bond-only? "Moving both bond ends · Alt to duplicate"
                                  whole "Moving the molecule · Alt to reshape one atom"
                                  ring "Drag this edge onto another ring to fuse · Alt duplicates"
-                                 drop (str "Release to move condition " (name (:role drop)) " the highlighted arrow")
-                                 condition-drag "Drag near a reaction arrow to move the condition · Alt duplicates"
+                                 drop (str "Release to " (if (:link? drop) "link caption " "move condition ")
+                                           (name (:role drop)) " the highlighted arrow")
+                                 condition-drag (if (get-in condition-drag [:source :path])
+                                                  "Drag near a reaction arrow to move the condition · Alt duplicates"
+                                                  "Drag near a reaction arrow to link the caption · Shift bypasses")
                                  duplicate "Moving artwork · Alt to duplicate"))
             :preview (:document motion))))
 
@@ -1706,14 +1709,15 @@
     (case mode
       :pan (repoint (if (some state [:reaction-extension :alignment :cleanup-edit :branch-edit])
                       (dissoc state :gesture) (cancel state)))
-      :move (let [{:keys [target error selection kind]} (get-in state [:gesture :join-preview])]
+      :move (let [{:keys [target error selection kind]} (get-in state [:gesture :join-preview])
+                  drop (get-in state [:gesture :condition-drop])]
               (cond
                 (and moved? error) (assoc (cancel state) :message error)
                 (and moved? target) (-> state (commit doc)
                                         (assoc :selection (m/expand-selection doc selection) :hover nil
                                                :message (if (= kind :bonds) "Rings fused" "Atoms joined")))
                 moved? (cond-> (commit state doc)
-                         (get-in state [:gesture :condition-drop]) (assoc :message "Reaction condition moved")
+                         drop (assoc :message (if (:link? drop) "Reaction condition linked" "Reaction condition moved"))
                          (get-in state [:gesture :selection-preview]) (assoc :selection (get-in state [:gesture :selection-preview])))
                 :else (cond-> (cancel state)
                         (and (get-in gesture [:modifiers :shift]) (contains? (:before-selection gesture) (:target gesture)))

@@ -170,7 +170,7 @@ native/long-reaction-condition.cdx is a ChemDraw 18 re-save of a two-step route 
 
 native/edited-reaction-condition.cdxml is ChemDraw 18’s re-save of a compact two-step route after an inline edit expanded its linked condition. The expected render covers the new caption and its clearance above both neighbouring rings. The browser checks the same artwork and assignment when reopening the file.
 
-native/grown-intermediate-condition.cdx is ChemDraw 18’s re-save of the standalone bond-growth walkthrough before caption link tags were added. It retains both captions and their positions but drops the distant caption’s link to the first step. The tagged browser export in transfer/grown-intermediate-condition.cdx provides the matching input for binary and XML omission controls, including native reassignment and moved-caption cases.
+native/grown-intermediate-condition.cdx is ChemDraw 18’s re-save of the standalone bond-growth walkthrough before caption link tags were added. It retains both captions and their positions but drops the distant caption’s link to the first step. The tagged browser export in transfer/grown-intermediate-condition.cdx provides the matching input for omission and reassignment controls. native/grown-intermediate-tagged-native.cdx and .cdxml are ChemDraw 18 re-saves of the tagged exports. Both omit the distant caption’s native link and retain the tags, so Molsketch restores the assignment on reopen. The CDX positions are exact and CDXML rounds them by at most 0.005 pt.
 
 ## Reviewing changes
 

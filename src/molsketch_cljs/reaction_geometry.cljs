@@ -276,15 +276,17 @@
            document)))
      document steps)))
 
-(defn- condition-owner [document steps id]
-  (let [item [:objects id]]
-    (when (and (= :text (get-in document (conj item :kind)))
-               (= #{item} (m/expand-selection document #{item})))
+(defn- condition-source [document steps id]
+  (let [item [:objects id]
+        caption (get-in document item)]
+    (when (and (= :text (:kind caption)) (= #{item} (m/expand-selection document #{item})))
       (let [[[path step] & others] (for [[path step] steps
                                         object (m/step-objects step)
                                         :when (= id object)]
                                     [path step])]
-        (when-not (seq others)
+        (cond
+          (and (nil? path) (not (reactions/plus-sign? caption))) {:entry {:object id}}
+          (and path (empty? others))
           (some (fn [role]
                   (when-let [entry (first (filter #(= id (:object %)) (get step role)))]
                     {:path path :role role :entry entry}))
@@ -300,8 +302,8 @@
       {:path path :arrow arrow :frame frame})))
 
 (defn editable-condition [document id]
-  (let [steps (condition-steps document)]
-    (when-let [{:keys [path role entry]} (condition-owner document steps id)]
+  (let [{:keys [path role entry]} (condition-source document (condition-steps document) id)]
+    (when path
       (let [arrow (first (get-in document (conj path :arrows)))]
         (when-let [target (condition-target document arrow)]
           (assoc target :frame (arrow-frame document (get-in document [:objects arrow]))
@@ -311,7 +313,7 @@
   (if (= [path role] [(:path destination) side])
     document
     (let [id (:object entry)
-          document (update-in document (conj path role) #(filterv (partial not= entry) %))
+          document (cond-> document path (update-in (conj path role) #(filterv (partial not= entry) %)))
           caption (get-in document [:objects id])
           placed (place-condition document (:arrow destination) side caption id)]
       (-> document (assoc-in [:objects id] placed)
@@ -319,33 +321,37 @@
 
 (defn move-condition [document id arrow side]
   (let [steps (condition-steps document)
-        owner (condition-owner document steps id)
+        source (condition-source document steps id)
         destination (first (filter #(= arrow (:arrow %)) (condition-destinations document steps)))]
-    (when (and owner destination (#{:above :below} side))
-      (place-linked-condition document owner destination side))))
+    (when (and source destination (#{:above :below} side))
+      (place-linked-condition document source destination side))))
 
 (defn condition-drag [document id]
   (let [steps (condition-steps document)]
-    (when-let [owner (condition-owner document steps id)]
-      {:owner owner :center (v/box-center (drawing/bounds document [] [id]))
+    (when-let [source (when (seq steps) (condition-source document steps id))]
+      {:source source :center (v/box-center (drawing/bounds document [] [id]))
        :destinations (delay (vec (condition-destinations document steps)))})))
 
-(defn condition-drop [document {:keys [owner center destinations]} offset]
+(defn condition-drop [document {:keys [source center destinations]} offset]
   (let [point (v/translate center offset)
         unit (get-in document [:style :bond-length])
         margin (* 0.2 unit)
+        link? (nil? (:path source))
         nearby (for [{:keys [frame] :as target} @destinations
                      :let [{:keys [origin length axis normal above-side]} frame
                            delta (v/displacement origin point)
                            along (v/inner-product axis delta)
                            height (v/inner-product normal delta)
                            distance (abs height)]
-                     :when (and (< 0 along length) (<= margin distance (* 1.8 unit)))]
-                 (assoc target :distance distance :role (if (pos? (* above-side height)) :above :below)))
+                     :when (and (< 0 along length) (<= distance (* 1.8 unit))
+                                (or link? (<= margin distance)))]
+                 (assoc target :distance distance
+                        :role (if (or (< distance margin) (pos? (* above-side height))) :above :below)))
         [{:keys [path role arrow distance] :as target} other] (sort-by :distance nearby)]
-    (when (and target (not= [path role] ((juxt :path :role) owner))
+    (when (and target (not= [path role] ((juxt :path :role) source))
                (or (nil? other) (> (- (:distance other) distance) margin)))
-      {:arrow arrow :role role :document (place-linked-condition document owner target role)})))
+      {:arrow arrow :role role :link? link?
+       :document (place-linked-condition document source target role)})))
 
 (defn- row-offset [before after [l t r b :as box]]
   (let [center (v/box-center box)
