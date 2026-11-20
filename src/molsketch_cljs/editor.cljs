@@ -1609,6 +1609,27 @@
   (let [state (assoc state :view view :size size)]
     (if (:gesture state) state (repoint state))))
 
+(defn cancel-gesture [state]
+  (if-let [{:keys [mode before-selection]} (:gesture state)]
+    (let [state (case mode
+                  :pan (dissoc state :gesture)
+                  :template (disarm-template state)
+                  :bridge (cancel-bridge state)
+                  :ring-fill (assoc (cancel state) :tool :select :message "Ring fill tool closed")
+                  :transform (assoc (cancel state) :message "Transform cancelled")
+                  (dissoc (cancel state) :message))]
+      (cond-> (dissoc state :space :space-panned?)
+        before-selection (assoc :selection before-selection)))
+    state))
+
+(defn change-gesture-ring [state size modifiers]
+  (pointer-move (assoc state :ring-size size) (get-in state [:gesture :last]) modifiers))
+
+(defn change-gesture-bond [state properties modifiers]
+  (-> state (assoc :bond-properties properties)
+      (assoc-in [:gesture :bond-properties] properties)
+      (pointer-move (get-in state [:gesture :last]) modifiers)))
+
 (defn refresh-modifiers [state modifiers]
   (let [{:keys [mode start last]} (:gesture state)]
     (cond

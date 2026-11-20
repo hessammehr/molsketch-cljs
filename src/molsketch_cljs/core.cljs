@@ -402,6 +402,37 @@
       (do (swap! app-state update :reaction-edit reaction-edit/choose-role role) true)
       :else false)))
 
+(defn bond-shortcut-properties [key lower shift?]
+  (cond
+    (#{"1" "2" "3"} key) {:order (js/parseInt key) :display :solid}
+    (= "w" lower) {:order 1 :display (if shift? :wedge-end :wedge)}
+    (= "h" lower) {:order 1 :display (if shift? :hash-end :hash)}))
+
+(defn gesture-key! [{:keys [app-state] :as session} event mode ring-key bond-properties]
+  (let [key (.-key event) lower (str/lower-case key) repeat? (.-repeat event)
+        {:keys [shift align] :as modifiers} (drawing-modifiers event)]
+    (cond
+      (or (= "Escape" key) (and align (= "z" lower) (not shift)))
+      (do (when-not repeat? (swap! app-state editor/cancel-gesture)) true)
+
+      (#{"Backspace" "Delete"} key) true
+
+      align (contains? #{"a" "c" "d" "g" "k" "p" "s" "x" "y" "z" "+" "=" "-"} lower)
+
+      (and (= :ring mode) ring-key)
+      (do (when-not repeat?
+            (swap! app-state editor/change-gesture-ring (js/parseInt ring-key) modifiers)) true)
+
+      (and (= :bond mode) bond-properties)
+      (do (when-not repeat?
+            (swap! app-state editor/change-gesture-bond bond-properties modifiers)) true)
+
+      (and (#{:bridge :template} mode) (#{"[" "]"} key))
+      (do (rotate! session (if (= "[" key) 15 -15)) true)
+
+      :else (or (= 1 (count key)) (contains? nudge-directions key)
+                (#{"Enter" "ContextMenu" "F10"} key)))))
+
 (defn key-down! [{:keys [app-state] :as session} event]
   (update-gesture-modifiers! session event)
   (when-not (or (.-defaultPrevented event) (editing-text? event)
@@ -413,6 +444,7 @@
           ring-key (or (when (#{"4" "5" "6" "7" "8"} key) key)
                        (when (or (.-altKey event) (.-shiftKey event))
                          (second (re-matches #"(?:Digit|Numpad)([4-8])" (or (.-code event) "")))))
+          bond-properties (bond-shortcut-properties key lower (.-shiftKey event))
           direction (nudge-directions key)
           nudge? (and direction (not command) (not (.-altKey event)) (canvas-key? session event)
                       (editor/nudge-ready? @app-state))
@@ -428,6 +460,7 @@
                         ({"l" -1 "r" 1 "c" 0} lower))
           handled?
           (cond
+            (:gesture state) (gesture-key! session event (get-in state [:gesture :mode]) ring-key bond-properties)
             (:cleanup-edit state) (placement-key session event key lower command finish-cleanup!)
             (:reaction-edit state) (reaction-key session event state key lower command)
             (:reaction-extension state) (placement-key session event key lower command finish-extension!)
@@ -453,23 +486,19 @@
             (do (swap! app-state (cond
                                    (:space state) #(-> % editor/cancel (dissoc :space :space-panned?))
                                    (:nudge state) editor/cancel
-                                   (#{:bond :chain :box :lasso :erase} (get-in state [:gesture :mode])) editor/cancel
-                                   (or (#{:arrow :arrow-handle} (get-in state [:gesture :mode]))
-                                       (get-in state [:gesture :branch-side]) (get-in state [:gesture :moving-ring]))
-                                   #(assoc (editor/cancel %) :selection (get-in % [:gesture :before-selection]))
-                                   (= :transform (get-in state [:gesture :mode])) #(assoc (editor/cancel %) :message "Transform cancelled")
-                                   (and (:pending-open state) (nil? (:gesture state)))
+                                   (:pending-open state)
                                    #(-> % (dissoc :pending-open) (assoc :message "Open cancelled"))
                                    (= :template (:tool state)) editor/disarm-template
                                    (= :bridge (:tool state)) editor/cancel-bridge
                                    (= :plus (:tool state)) #(assoc % :tool :arrow :hover nil :message nil)
                                    (= :ring-fill (:tool state)) #(-> % editor/cancel
                                                                  (assoc :tool :select :message "Ring fill tool closed"))
-                                   (and (seq (:pending-imports state)) (nil? (:gesture state))) editor/cancel-imports
+                                   (seq (:pending-imports state)) editor/cancel-imports
                                    :else #(-> % editor/cancel (assoc :selection #{} :hover nil :tool :select)))) true)
             (= key " ") (do (swap! app-state assoc :space true) true)
-            (and command (= lower "z")) (do (swap! app-state (if (.-shiftKey event) editor/redo editor/undo)) true)
-            (and command (= lower "y")) (do (swap! app-state editor/redo) true)
+            (and command (= lower "z"))
+            (do (when-not (.-repeat event) (swap! app-state (if (.-shiftKey event) editor/redo editor/undo))) true)
+            (and command (= lower "y")) (do (when-not (.-repeat event) (swap! app-state editor/redo)) true)
             (and command (= lower "a")) (do (swap! app-state assoc :selection (m/all-items (current session))) true)
             (and command (= lower "c")) (do (if (.-shiftKey event) (copy-smiles! session) (copy! session)) true)
             (and command (= lower "x")) (do (when-not (.-repeat event) (cut! session)) true)
@@ -481,7 +510,7 @@
             (and command (= lower "g")) (do (swap! app-state editor/arrange-selection (if (.-shiftKey event) :ungroup :group) nil) true)
             (and command (#{"+" "=" "-"} key))
             (do (zoom-at! session nil (if (= "-" key) (/ 1 1.25) 1.25)) true)
-            (and (#{"Backspace" "Delete"} key) (.-shiftKey event) (not command) (nil? (:gesture state)))
+            (and (#{"Backspace" "Delete"} key) (.-shiftKey event) (not command))
             (do (when-not (.-repeat event) (swap! app-state editor/arm-eraser)) true)
             (#{"Backspace" "Delete"} key)
             (do (when-not (.-repeat event) (swap! app-state editor/delete-items)) true)
@@ -540,14 +569,9 @@
                                 (swap! app-state editor/sprout-bond (second (first selection)))
                                 (message! session "Point at an atom to add a single bond")))
                            true)
-            (#{"1" "2" "3"} key)
+            bond-properties
             (do (when-not (.-repeat event)
-                  (swap! app-state editor/bond-shortcut {:order (js/parseInt key) :display :solid})) true)
-            (#{"w" "h"} lower)
-            (do (when-not (.-repeat event)
-                  (let [display (if (= lower "w") (if (.-shiftKey event) :wedge-end :wedge)
-                                                  (if (.-shiftKey event) :hash-end :hash))]
-                    (swap! app-state editor/bond-shortcut {:display display :order 1}))) true)
+                  (swap! app-state editor/bond-shortcut bond-properties)) true)
             ring-key
             (do (when-not (.-repeat event)
                   (swap! app-state editor/graft-ring (js/parseInt ring-key) (.-shiftKey event) (.-altKey event))) true)
@@ -1809,22 +1833,27 @@
              "Release to erase · Esc cancels"
              "Click an item or drag across several to erase · Esc to finish")
     :bond (let [properties (:bond-properties state)
-                [label] (first (filter #(= properties (second %)) brush-options))]
+                [label] (first (filter #(= properties (second %)) brush-options))
+                active-label (if (m/dative-bond? properties) label (str (or label "Single") " bond"))]
             (cond
+              (= :bond (get-in state [:gesture :mode]))
+              (str active-label " · Release to place · 1–3 changes order")
               (editor/brush-reversal (editor/document state) (:hover state) (:display properties))
               (if (m/dative-bond? properties) "Click to reverse the coordinate bond" "Click to reverse the wedge direction")
               (= :bonds (first (:hover state))) (str "Click to apply " (str/lower-case (or label "single")))
               (m/dative-bond? properties) "Drag from the donor atom to the acceptor"
               :else (str (or label "Single") " bond · Click an atom or drag")))
     :element (str (name (:element-tool state)) " · Click an atom to replace it, or click blank space to add one")
-    :ring (let [{:keys [error link replaced-hydrogens]} (:ring-preview state)]
+    :ring (let [{:keys [error link replaced-hydrogens]} (or (:gesture state) (:ring-preview state))]
             (or error
-                (str (case (first (:hover state))
+                (str (if (= :ring (get-in state [:gesture :mode]))
+                       (str (:ring-size state 6) "-membered ring · Release to place · 4–8 changes size")
+                       (case (first (:hover state))
                        :bonds "Click to fuse along this bond · Drag across it to choose the side"
                        :nodes (if link "Click to attach by a single bond · Drag to set direction"
                                 "Click to share this atom · Drag to set the angle")
                        (str (:ring-size state 6) "-membered ring"
-                            (when (:alternating state) " with alternating bonds") " · Click to place at the pointer"))
+                            (when (:alternating state) " with alternating bonds") " · Click to place at the pointer")))
                      (hydrogen-replacement-note replaced-hydrogens))))
     :bridge (let [{:keys [document replaced-hydrogens]} (editor/bridge-preview state)]
               (str (cond
@@ -1978,7 +2007,7 @@
                     :on-pointer-move #(swap! app-state editor/pointer-move (point session %) (modifiers session %))
                     :on-pointer-leave #(swap! app-state editor/pointer-leave)
                     :on-pointer-up #(when (:gesture @app-state) (swap! app-state editor/pointer-up (point session %) (modifiers session %)))
-                    :on-pointer-cancel #(swap! app-state editor/cancel)
+                    :on-pointer-cancel #(swap! app-state editor/cancel-gesture)
                     :on-double-click #(canvas-double-click! session %)
                     :on-wheel #(do (.preventDefault %)
                                    (zoom-at! session (point session %) (js/Math.exp (* -0.001 (.-deltaY %)))

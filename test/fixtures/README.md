@@ -30,6 +30,8 @@ The branched alkene sheet checks automatic stroke placement and explicit centrin
 
 The reflected fused artwork comes from a standalone indane and fishhook. An independent ChemDraw Flip Horizontal gives the same explicit double-stroke side, barb and angular sweep. The format tests compare its atom and arrow endpoint positions with the browser result after aligning their origins. The native SVG puts the shared inner stroke endpoints within 0.003 pt of the browser render.
 
+The fused ring with an exocyclic double bond comes from the standalone drawing with live brush switching. The ChemDraw 18 CDX re-save retains all ten atom positions and the 11 bond orders. The expected render records the single shared edge and the two exocyclic strokes.
+
 The terminal stereo sample preserves both the alkene configuration and the wedge while the halogens pivot. Its ChemDraw CDXML re-save retains the same stereochemical SMILES and wedge direction, with atom coordinates within 0.003 pt of the browser export.
 
 The flipped alkene sample reflects the branch with the stereocentre across the double-bond axis. The hash preserves the stereocentre. ChemDraw opens the browser's CDX and re-saves the double bond as **Z** and the neighbouring centre as **R**. Its CDXML and SVG are independent round-trip controls.

@@ -3660,6 +3660,99 @@ test("keep one ring at an occupied outline and fuse on the clear side", async t 
   }
 });
 
+test("resize a ring and change a bond brush during a drag without committing a second edit", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const keys = page.keyboard;
+  const bonds = canvas.locator("[data-bond]");
+  const status = page.getByRole("status");
+  async function startDrag(from, to) {
+    await page.mouse.move(...await point(from));
+    await page.mouse.down();
+    await page.mouse.move(...await point(to), { steps: 4 });
+  }
+  const fuse = () => startDrag([420, 209], [420, 177]);
+  await tool("Ring");
+  await click(420, 240);
+  await countBonds(6);
+  const base = await lineGeometry(canvas);
+
+  await fuse();
+  await countBonds(11);
+  await keys.press("5");
+  await countBonds(10);
+  await status.getByText(/5-membered ring.*Release to place/).waitFor();
+  await keys.press("Backspace");
+  assert.equal(await bonds.count(), 10);
+  await keys.press("Control+z");
+  await countBonds(6);
+  assert.deepEqual(await lineGeometry(canvas), base);
+  await page.mouse.up();
+  await keys.press("Control+z");
+  await countBonds(0);
+  await keys.press("Control+Shift+z");
+  await countBonds(6);
+
+  await fuse();
+  await countBonds(10);
+  await keys.press("7");
+  await countBonds(12);
+  await keys.press("5");
+  await countBonds(10);
+  await screenshot(page, "ring-live-size-preview.png");
+  await page.mouse.up();
+  const fused = await lineGeometry(canvas);
+  assert.deepEqual(fused.slice(0, 6), base);
+
+  await tool("Bond");
+  await startDrag([438, 271], [438, 329]);
+  await countBonds(11);
+  const brushStroke = bonds.last();
+  await keys.press("w");
+  await brushStroke.locator("polygon").waitFor({ state: "attached" });
+  await keys.press("2");
+  await brushStroke.locator("line").nth(1).waitFor({ state: "attached" });
+  await status.getByText(/Double bond.*Release to place/).waitFor();
+  await page.mouse.up();
+  assert.equal(await brushStroke.locator("line").count(), 2);
+  const drawn = await lineGeometry(canvas);
+  await keys.press("Control+z");
+  await countBonds(10);
+  assert.deepEqual(await lineGeometry(canvas), fused);
+  await keys.press("Control+Shift+z");
+  await countBonds(11);
+  assert.deepEqual(await lineGeometry(canvas), drawn);
+  await tool("Select");
+  await click(770, 440);
+  await screenshot(page, "ring-and-exocyclic-bond.png");
+
+  async function save(format) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, `ring-and-exocyclic-bond.${format}`));
+    return readFile(await download.path());
+  }
+  const expected = "C=C1CCC2CCCC2C1";
+  assert.equal((await save("smiles")).toString().trim(), expected);
+  for (const format of ["cdx", "cdxml"]) {
+    const buffer = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles({
+      name: `ring-and-exocyclic-bond.${format}`, mimeType: "application/octet-stream", buffer,
+    });
+    await countBonds(11);
+    assert.equal(await bonds.last().locator("line").count(), 2);
+    assert.equal((await save("smiles")).toString().trim(), expected);
+  }
+});
+
 test("size picker uses its own bond pattern and previews new double strokes", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const buffer = await readFile(new URL("../fixtures/native/condition-linked-route.cdxml", import.meta.url));
