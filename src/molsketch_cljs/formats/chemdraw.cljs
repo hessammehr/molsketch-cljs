@@ -3,6 +3,7 @@
             [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.atoms :as atoms]
+            [molsketch-cljs.curves :as curves]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-anchors :as anchors]
             [molsketch-cljs.formats.cdx-arc :as arc]
@@ -10,6 +11,7 @@
             [molsketch-cljs.formats.cdx-groups :as layout]
             [molsketch-cljs.formats.cdx-reactions :as reactions]
             [molsketch-cljs.formats.cdx-ring-fills :as fills]
+            [molsketch-cljs.formats.cdx-shapes :as shapes]
             [molsketch-cljs.formats.cdx-spacing :as spacing]
             [molsketch-cljs.formats.cdx-text :as text]
             [molsketch-cljs.formats.cdx-source :as source]
@@ -469,7 +471,8 @@
     (letfn [(visit [object path]
               (let [id (if (pos? (:id object)) (:id object) (fresh-id))
                     p (some-> (prop object 0x200) cdx/read-point)
-                    common {:cdx-path path :style (object-style object colors)}]
+                    common (cond-> {:cdx-path path :style (object-style object colors)}
+                             (prop object 0xa) (assoc :z-order (signed-prop object 0xa 0)))]
                 (case (:tag object)
                   0x8004
                   (let [text (first (filter #(= 0x8006 (:tag %)) (:children object)))
@@ -509,6 +512,13 @@
                                   (case (signed-prop object 0x701 0) -1 {:text-anchor "end"} 1 {:text-anchor "middle"} {}))))
                   0x8007
                   (cond
+                    (source/shape-type object)
+                    (when (pos? (number-prop object 0x11 1))
+                      (if-let [shape (shapes/read-shape (source/shape-type object) (:properties object))]
+                        (swap! result assoc-in [:objects id] (merge common shape))
+                        (swap! result update :warnings (fnil conj [])
+                               {:kind :unsupported-graphic
+                                :message "An unsupported rectangle or oval is retained in the ChemDraw source."})))
                     (source/bracket-graphic? object)
                     (when-let [mark (read-bracket object)]
                       (swap! result assoc-in [:objects id] (merge common mark)))
@@ -538,9 +548,10 @@
       (visit tree [])
       (let [{document :document fill-graphics :graphics} (fills/read-fills tree @result colors)
             document (assoc document :last-id @source-id)
+            {:keys [document graphics]} (circular/read-circles tree document colors)
+            document (cond-> document (seq graphics) (update :objects #(apply dissoc % (vals graphics))))
             groups (layout/read-groups tree document)
             document (cond-> document (seq groups) (assoc :groups groups))
-            {:keys [document graphics]} (circular/read-circles tree document colors)
             document (anchors/restore tree (attach-brackets document tree fonts))
             {:keys [schemes corrected-arrows reoriented-maps?]} (reactions/read-schemes tree document)
             document (cond-> document
@@ -882,6 +893,10 @@
                                    0x708 [0]}
                             box (assoc 0x204 (vec (mapcat cdx/point box))))})
     :plus (object-tree document resources id (plus-caption document object))
+    :shape {:tag 0x8007 :id id :children []
+            :properties (cond-> (merge (geometry-style-properties (:style object))
+                                       (shapes/properties object (color-id resources (:color (drawing/style document object)))))
+                          (some? (:z-order object)) (assoc 0xa (cdx/bytes (:z-order object) 2)))}
     :bracket (let [{:keys [line-width color]} (drawing/style document object)
                    graphic {:tag 0x8007 :id id :children []
                             :properties {0xa00 [6 0] 0xa06 [(bracket-codes (:bracket-type object)) 0]
@@ -910,6 +925,11 @@
       (not= (get-in before [:style :color]) color)
       (update :properties #(if color (assoc % 0x301 (cdx/bytes (color-id resources color) 2)) (dissoc % 0x301)))
       (seq (m/bracket-crossings after)) (#(write-bracket-label document resources % after)))))
+
+(defn patch-shape [document resources object before after]
+  (let [color (color-id resources (:color (drawing/style document after)))]
+    (-> (patch-geometry-style object (:style before) (:style after))
+        (update :properties merge (shapes/properties after color)))))
 
 (defn patch-arrow [document resources id original object]
   (let [generated (object-tree document resources id object)
@@ -950,6 +970,16 @@
 
 (declare write)
 
+(defn- circle-near-chemistry? [document]
+  (let [molecules (delay (for [ids (m/components document) :when (> (count ids) 1)
+                               :let [positions (map #(get-in document [:nodes % :pos]) ids)
+                                     xs (map first positions) ys (map second positions)]]
+                           [(apply min xs) (apply min ys) (apply max xs) (apply max ys)]))]
+    (some (fn [{:keys [shape center major] :as object}]
+            (when (and (= :oval shape) (:circular? (curves/ellipse-basis object)))
+              (let [box (v/segment-box [center center] (v/distance center major))]
+                (some #(v/boxes-intersect? box %) @molecules)))) (vals (:objects document)))))
+
 (defn bond-warnings
   ([document] (bond-warnings document (when (or (:cdx-source document) (seq (:cdx-imports document))
                                                (seq (m/current-aromatic document)) (seq (spacing/point-bonds document))) (write document))))
@@ -969,7 +999,9 @@
                   (= "middle" (:anchor (drawing/label-layout document id))))) (:nodes document))
      (conj "ChemDraw 18 can shift centred abbreviations with multiple attachments. SVG preserves their placement.")
      (some #(and (= 2 (:order %)) (= :dash (:display2 %))) (abbreviations/chemical-bonds document))
-     (conj "ChemDraw 18 saves a double bond with a dashed secondary stroke as bond order 1.5 in the tested import. Verify the intended bond type after transfer."))))
+     (conj "ChemDraw 18 saves a double bond with a dashed secondary stroke as bond order 1.5 in the tested import. Verify the intended bond type after transfer.")
+     (circle-near-chemistry? document)
+     (conj "ChemDraw 18 can change bond orders when a graphic circle overlaps a molecule's bounds. Move the circle clear of the molecule before transfer."))))
 
 (defn cdx-radical-warnings [document]
   (cond-> (vec (radical-warnings document))
@@ -1413,6 +1445,7 @@
                                                             :text (patch-caption document resources id original before after)
                                                             :plus (update original :properties merge (plus-symbol-properties document resources after))
                                                             :bracket (patch-bracket document resources original before after)
+                                                            :shape (patch-shape document resources original before after)
                                                             :arrow (patch-arrow document resources id original after))) :id id))))
                               (assoc-in tree path nil)) tree)) tree (kind baseline)))
               tree [:nodes :bonds :objects])

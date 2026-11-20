@@ -669,6 +669,10 @@
                    (:text :plus) (text-highlight (picking/object-box document id) zoom id colour)
                    :arrow (when erase? (arrows/render object (assoc (drawing/style document object) :color colour)))
                    :bracket (when erase? (text-highlight (picking/object-box document id) zoom id colour))
+                   :shape (let [[tag attrs] (drawing/object document id)]
+                            [tag (-> attrs (dissoc :data-shape :stroke-dasharray)
+                                     (assoc :fill "none" :stroke colour :stroke-width (/ 2 zoom)
+                                            :data-shape-highlight id))])
                    nil))
       nil)))
 

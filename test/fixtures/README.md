@@ -114,6 +114,8 @@ The aromatic ring controls retain centred source circles and the native ChemDraw
 
 The aromatic round-trip drawing was made in the standalone editor. ChemDraw 18.0.0.231 saved both native exports. Import tests verify the canonical SMILES and compare all six circle centres and radii against the original drawing.
 
+The native graphic control records four rectangles, two circles, and an angled oval. It checks rectangle and oval contours against the ChemDraw SVG, circular radii, fill and stroke colours, and the connection table that ChemDraw actually saved. A nearby circle caused ChemDraw to change one single bond to order 1.5 in the source control. The standalone edit checks that moving, rotating, and recolouring a different frame preserves that saved connection table.
+
 The directly drawn route records two Arrow drags between three rings. The native CDX and CDXML saves verify its shared intermediate, both reaction SMILES lines and the coordinates of the atoms and arrow ends.
 
 The moved reaction route records two arrows and an upright condition following a shared fused intermediate. The ChemDraw CDX and CDXML saves retain the drawing and keep the follow setting available in Molsketch.

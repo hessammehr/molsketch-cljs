@@ -8,6 +8,7 @@
             [molsketch-cljs.groups :as groups]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.ring-fills :as ring-fills]
+            [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.stereo-labels :as stereo-labels]
             [molsketch-cljs.typography :as typography]
             [molsketch-cljs.util :as v]))
@@ -615,6 +616,7 @@
       :plus (plus-artwork obj s)
       :arrow (arrows/render obj s)
       :bracket (bracket-artwork document id obj s)
+      :shape (assoc-in (shapes/artwork obj s) [1 :data-shape] id)
       nil)))
 
 (defn grouped-shapes [groups shapes]
@@ -793,7 +795,10 @@
     [:g {:shape-rendering "geometricPrecision"}
      (for [{:keys [face colour] polygon :points} (ring-fills/layers document)]
        ^{:key (str "fill" face)} [:polygon {:points (points polygon) :fill colour :data-ring-fill true}])
-     (if-let [groups (not-empty (:groups document))] (grouped-shapes groups shapes) (map second shapes))]))
+     (let [shapes (if (some #(= :shape (:kind %)) (vals (:objects document)))
+                    (sort-by (fn [[[_ id :as item]]] [(get-in document (conj item :z-order) id) id]) shapes)
+                    shapes)]
+       (if-let [groups (not-empty (:groups document))] (grouped-shapes groups shapes) (map second shapes)))]))
 
 (defn bounds
   ([document] (bounds document (keys (:nodes document)) (keys (:objects document))))
@@ -813,6 +818,7 @@
                                   :arrow (arrows/bounds-points object s)
                                   :bracket (concat (brackets/outline (brackets/geometry object))
                                                    (:box (bracket-label document id object s)))
+                                  :shape (shapes/bounds-points object s)
                                   []))) object-ids))]
      (if (seq ps)
        (let [xs (map first ps) ys (map second ps)] [(apply min xs) (apply min ys) (apply max xs) (apply max ys)])
@@ -827,7 +833,10 @@
 
 (defn artwork-warnings [document]
   (let [depictions (keep :bracket-members (vals (:objects document)))]
-    (when (some (fn [{:keys [feature items unrendered-brackets?]}]
-                  (and (= :bracketed-group feature)
-                       (or unrendered-brackets? (not-any? #(every? % items) depictions)))) (:warnings document))
-      ["The vector artwork omits some repeat brackets. CDX and CDXML retain complete repeat units."])))
+    (cond-> []
+      (some (fn [{:keys [feature items unrendered-brackets?]}]
+              (and (= :bracketed-group feature)
+                   (or unrendered-brackets? (not-any? #(every? % items) depictions)))) (:warnings document))
+      (conj "The vector artwork omits some repeat brackets. CDX and CDXML retain complete repeat units.")
+      (some #(= :unsupported-graphic (:kind %)) (:warnings document))
+      (conj "The vector artwork omits unsupported graphics retained in the ChemDraw source."))))

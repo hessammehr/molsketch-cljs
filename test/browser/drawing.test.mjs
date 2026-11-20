@@ -1658,6 +1658,97 @@ test("a delayed Open cannot replace newer artwork or a newer file", async t => {
   assert.equal(await status.textContent(), "New drawing");
 });
 
+test("import, drag, and recolour ChemDraw frames without changing the molecule", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t);
+  const shapes = canvas.locator("[data-shape]");
+  const frame = canvas.locator('[data-shape="502"]');
+  const outline = () => frame.getAttribute("d");
+  const stroke = () => frame.getAttribute("stroke");
+  const waitForOutline = (data, different = false) => page.waitForFunction(([data, different]) => {
+    const path = document.querySelector('[data-shape="502"]');
+    return path && ((path.getAttribute("d") === data) !== different);
+  }, [data, different]);
+  const toScreen = position => canvas.locator("[data-canvas-layer]").evaluate((layer, position) => {
+    const point = new DOMPoint(...position).matrixTransform(layer.getScreenCTM());
+    return [point.x, point.y];
+  }, position);
+  async function open(name, buffer) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator('input[type="file"]').setInputFiles({ name, mimeType: "application/octet-stream", buffer });
+    await page.getByRole("status").getByText(`Opened ${name}`, { exact: false }).waitFor();
+  }
+  async function save(format, selection = false) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const label = selection ? `Save selection as ${format.toUpperCase()}` : `Save ${format.toUpperCase()}`;
+    const [download] = await Promise.all([
+      page.waitForEvent("download"), tools.getByRole("button", { name: label, exact: true }).click(),
+    ]);
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, `edited-graphics${selection ? "-selection" : ""}.${format}`));
+    return readFile(await download.path());
+  }
+  const assertIdentity = async () => assert.equal((await save("smiles")).toString().trim(), "C1=CCC2CCCCC2C1");
+  const source = await readFile(new URL("../fixtures/native/graphic-controls-native.cdxml", import.meta.url));
+  await open("graphic-controls-native.cdxml", source);
+  await countBonds(11);
+  await shapes.nth(6).waitFor({ state: "attached" });
+  assert.equal(await shapes.count(), 7);
+  const originalInk = await outline();
+  const originalColour = await stroke();
+  await tool("Select");
+  const highlight = canvas.locator('[data-shape-highlight="502"]');
+  await page.mouse.move(...await toScreen([238.5, 64]));
+  await highlight.waitFor({ state: "detached" });
+  await page.mouse.move(...await toScreen([238.5, 28]));
+  await highlight.waitFor();
+  await page.mouse.down();
+  await page.mouse.move(...await toScreen([268.5, 68]), { steps: 4 });
+  await page.mouse.up();
+  await waitForOutline(originalInk, true);
+  const draggedInk = await outline();
+  const [x, y] = pathPoints(draggedInk)[0];
+  near(x, 302, 0.01);
+  near(y, 140, 0.01);
+  await canvas.press("]");
+  await waitForOutline(draggedInk, true);
+  const rotatedInk = await outline();
+
+  await (await openColours(tools, "Selection colour")).getByRole("button", { name: "#3B7E88", exact: true }).click();
+  await canvas.locator('[data-shape="502"][stroke="#3B7E88" i]').waitFor();
+  const selected = await save("cdxml", true);
+  await canvas.press("Control+z");
+  await canvas.locator(`[data-shape="502"][stroke="${originalColour}"]`).waitFor();
+  await canvas.press("Control+z");
+  await waitForOutline(draggedInk);
+  await canvas.press("Control+z");
+  await waitForOutline(originalInk);
+  for (let i = 0; i < 3; i++) await canvas.press("Control+Shift+z");
+  await waitForOutline(rotatedInk);
+  await canvas.locator('[data-shape="502"][stroke="#3B7E88" i]').waitFor();
+  await assertIdentity();
+  await screenshot(page, "edited-chem-draw-graphics.png");
+
+  const downloadPaths = new Map();
+  for (const format of ["cdx", "cdxml", "svg", "emf"]) downloadPaths.set(format, await save(format));
+  for (const [format, buffer] of downloadPaths) {
+    if (format === "emf") continue;
+    await open(`edited-graphics.${format}`, buffer);
+    await shapes.nth(6).waitFor({ state: "attached" });
+    assert.equal(await shapes.count(), 7);
+    const expected = pathPoints(rotatedInk).flat();
+    const reopened = pathPoints(await outline()).flat();
+    assert.equal(reopened.length, expected.length);
+    reopened.forEach((value, i) => near(value, expected[i], 0.01));
+    assert.equal((await stroke()).toUpperCase(), "#3B7E88");
+    await assertIdentity();
+  }
+  await open("edited-graphics-selection.cdxml", selected);
+  await countBonds(0);
+  assert.equal(await shapes.count(), 1);
+  assert.equal((await stroke()).toUpperCase(), "#3B7E88");
+});
+
 test("resizing the drawing area keeps the artwork and pointer at the same scale", async t => {
   const { page, canvas, tool, point, drag, countBonds } = await drawing(t);
   await tool("Bond");

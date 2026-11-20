@@ -170,5 +170,6 @@
   {"id":"halogens","smiles":"FC(Cl)(Br)I","covers":["four terminal halogens","directional attachment"]},
   {"id":"sulfur-phosphorus","smiles":"COP(=O)(O)OS(=O)(=O)O","covers":["hypervalent elements","multiple double bonds"]},
   {"id":"compact-style","smiles":"NC(=O)c1ccncc1O","style":{"bond-length":14.3984375,"line-width":0.907073974609375,"bold-width":2,"bond-spacing":0.18,"margin":1.6015625,"hash-spacing":1.92755126953125},"covers":["compact reference dimensions","label crowding"]},
-  {"id":"large-type","smiles":"[13CH3][NH2+]CC(=O)[O-]","style":{"font":"Arial","font-size":14,"bond-length":40},"covers":["Arial metrics","font scaling","large labels"]}
+  {"id":"large-type","smiles":"[13CH3][NH2+]CC(=O)[O-]","style":{"font":"Arial","font-size":14,"bond-length":40},"covers":["Arial metrics","font scaling","large labels"]},
+  {"id":"chemdraw-graphic-controls","cdxml":"native/graphic-controls-native.cdxml","native":"native/graphic-controls-native.svg","identity":"C1=CCC2CCCCC2C1","covers":["coloured and dashed frames","rounded and filled rectangles","standalone circles","rotated oval","native connection table"]}
 ]

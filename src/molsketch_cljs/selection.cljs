@@ -3,6 +3,7 @@
             [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.util :as v]))
 
 (defn inside-box? [[left top right bottom] [x y]]
@@ -85,7 +86,7 @@
         inside? (partial inside-box? box)]
     (enclosed-items document inside? (fn [id _] (every? inside? (box-corners (object-box document id)))))))
 
-(defonce ^:private arrow-path-cache (js/WeakMap.))
+(defonce ^:private object-path-cache (js/WeakMap.))
 
 (defn- sampled-path [path]
   (let [points (curves/samples path)]
@@ -93,25 +94,28 @@
       {:points points :box (points-box points)
        :segments (bound-segments (partition 2 1 points) 0)})))
 
-(defn- arrow-paths [document]
+(defn- object-paths [document]
   ;; Pointer and lasso hit tests reuse the sampled ink of each immutable drawing.
-  (or (.get arrow-path-cache document)
-      (let [paths (into {} (for [[id object] (:objects document) :when (= :arrow (:kind object))]
-                             [id (into [] (keep sampled-path) (arrows/painted-paths object (drawing/style document object)))]))]
-        (.set arrow-path-cache document paths)
+  (or (.get object-path-cache document)
+      (let [paths (into {} (for [[id object] (:objects document)
+                                 :when (#{:arrow :shape} (:kind object))
+                                 :let [style (drawing/style document object)
+                                       outlines (case (:kind object)
+                                                  :arrow (arrows/painted-paths object style)
+                                                  :shape [(shapes/path object style)])]]
+                             [id (into [] (keep sampled-path) outlines)]))]
+        (.set object-path-cache document paths)
         paths)))
 
 (defn- box-distance [[left top right bottom] [x y]]
   (v/len [(max 0 (- left x) (- x right)) (max 0 (- top y) (- y bottom))]))
 
-(defn- arrow-distance [document id object point limit]
-  (let [style (drawing/style document object)
-        half-width (/ ((if (= :bold (:line-type object)) :bold-width :line-width) style) 2)
-        distance (reduce min js/Infinity
-                         (for [{:keys [box segments]} (get (arrow-paths document) id)
-                               :when (< (box-distance box point) (+ limit half-width))
-                               [[a b] _] segments]
-                           (v/distance-line-section a b point)))]
+(defn- path-distance [paths point limit half-width filled?]
+  (let [distance (reduce min js/Infinity
+                         (for [{:keys [box points segments]} paths
+                               :when (< (box-distance box point) (+ limit half-width))]
+                           (if (and filled? (inside-polygon? points point)) 0
+                             (reduce min js/Infinity (map (fn [[[a b] _]] (v/distance-line-section a b point)) segments)))))]
     (max 0 (- distance half-width))))
 
 (defn object-hit [document point radius]
@@ -119,7 +123,11 @@
             (let [distance (case (:kind object)
                              (:text :plus :bracket) (when-not (:bracket-members object)
                                                        (box-distance (object-box document id) point))
-                             :arrow (arrow-distance document id object point nearest)
+                             :arrow (let [style (drawing/style document object)
+                                          width ((if (= :bold (:line-type object)) :bold-width :line-width) style)]
+                                      (path-distance (get (object-paths document) id) point nearest (/ width 2) false))
+                             :shape (let [width (shapes/stroke-width object (drawing/style document object))]
+                                      (path-distance (get (object-paths document) id) point nearest (/ width 2) (:filled? object)))
                              nil)]
               (cond
                 (= 0 distance) (reduced [0 id])
@@ -146,9 +154,9 @@
           prepared (bound-segments edges boundary-slop)
           bounds (points-box polygon)
           inside? #(and (inside-box? bounds %) (inside-edges? edges prepared %))
-          paths (arrow-paths document)]
+          paths (object-paths document)]
       (enclosed-items document inside?
                       (fn [id object]
-                        (if (= :arrow (:kind object))
+                        (if (#{:arrow :shape} (:kind object))
                           (and (seq (paths id)) (every? #(path-inside? inside? prepared %) (paths id)))
                           (every? inside? (box-corners (object-box document id)))))))))

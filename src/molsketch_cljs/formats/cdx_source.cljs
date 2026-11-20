@@ -49,12 +49,16 @@
   (and (= 0x8007 (:tag object))
        (= 6 (cdx/integer (get-in object [:properties 0xa00] [0]) false))))
 
+(defn shape-type [{:keys [tag properties]}]
+  (when (= tag 0x8007)
+    (get {3 :rectangle 4 :oval} (cdx/integer (get properties 0xa00 [0]) false))))
+
 (defn visible-kind [object]
   (case (:tag object)
     0x8004 :nodes
     0x8005 :bonds
     (0x8006 0x8008 0x8021 0x8027) :objects
-    0x8007 (when (or (plus-symbol? object) (bracket-graphic? object)) :objects)
+    0x8007 (when (or (plus-symbol? object) (bracket-graphic? object) (shape-type object)) :objects)
     nil))
 
 (defn bracket-members [group]

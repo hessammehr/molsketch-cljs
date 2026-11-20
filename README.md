@@ -131,6 +131,8 @@ Groups and linked reaction steps persist in molsketch and editable SVG. CDX and 
 
 Press **Esc** to cancel a pending **Open**. If you resume editing while a file loads, your edit takes precedence.
 
+Click the outline of an imported ChemDraw rectangle or oval to select it. Drag to move it, use **[ / ]** to rotate it, or pick a new **Colour**. Filled shapes can also be picked from their interior. Keep graphic circles clear of molecules when transferring editable chemistry to ChemDraw 18, which can reinterpret nearby bonds.
+
 Drops and pastes finish in the order you send them. An import waits for the current drag or edit, then uses the original placement. Press **Esc** on the idle canvas to cancel pending imports.
 
 **Copy SMILES** (⌘/Ctrl-Shift-C) copies the selection's chemistry. Choose SVG, CDX, CDXML, MOL, SDF, or SMILES in the export menu. The ChemDraw codecs retain source data: untouched CDXML keeps its exact original text, while edits patch known properties and retain unrelated XML content. Cross-format conversions report unmapped data. Chemical export reports unsupported annotations and unexpanded abbreviations. See [the capability checklist](docs/roadmap.md) for remaining interoperability and fidelity gaps.

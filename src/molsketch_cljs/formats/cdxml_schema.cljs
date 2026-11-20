@@ -69,7 +69,8 @@
    [0x819 "PrintTrimMarks" :implied] [0x822 "BondSpacingAbs" :coordinate] [0x823 "LabelJustification" :enum8 justification]
    [0xa00 "GraphicType" :enum {0 "Undefined" 1 "Line" 2 "Arc" 3 "Rectangle" 4 "Oval" 5 "Orbital" 6 "Bracket" 7 "Symbol"}]
    [0xa01 "LineType" :enum lines] [0xa02 "ArrowType" :enum {0 "NoHead" 1 "HalfHead" 2 "FullHead" 4 "Resonance" 8 "Equilibrium" 16 "Hollow" 32 "RetroSynthetic"}]
-   [0xa04 "OvalType" :enum {0 "Plain" 1 "Circle" 2 "Shaded" 4 "Filled" 8 "Dashed" 16 "Bold" 32 "Shadowed"}]
+   [0xa03 "RectangleType" :flags {0 "Plain" 1 "RoundEdge" 2 "Shadow" 4 "Shaded" 8 "Filled" 16 "Dashed" 32 "Bold"}]
+   [0xa04 "OvalType" :flags {0 "Plain" 1 "Circle" 2 "Shaded" 4 "Filled" 8 "Dashed" 16 "Bold" 32 "Shadowed"}]
    [0xa06 "BracketType" :enum {0 "RoundPair" 1 "SquarePair" 2 "CurlyPair" 3 "Square" 4 "Curly" 5 "Round"}]
    [0xa07 "SymbolType" :enum {8 "Plus"}]
    [0xa08 "CurveType" :u16] [0xa20 "HeadSize" :head-size] [0xa21 "AngularSize" :decidegrees]
@@ -85,6 +86,7 @@
    [0xa34 "ArrowEquilibriumRatio" :u16] [0xa35 "ArrowheadHead" :enum heads] [0xa36 "ArrowheadTail" :enum heads]
    [0xa37 "FillType" :enum {0 "Unspecified" 1 "None" 2 "Solid" 3 "Shaded" 4 "Hatched"}]
    [0xa38 "Closed" :bool] [0xa3b "NoGo" :enum8 {0 "Unspecified" 1 "None" 2 "Cross" 3 "Hash"}]
+   [0xa3c "CornerRadius" :i16]
    [0xb82 "BasisObjects" :ids] [0xbb1 "ChemicalPropertyDisplayID" :u32]
    [0xc00 "ReactionStepAtomMap" :ids]
    [0xc01 "ReactionStepReactants" :ids] [0xc02 "ReactionStepProducts" :ids] [0xc03 "ReactionStepPlusses" :ids]
@@ -131,6 +133,15 @@
                                 (when (re-matches #"-?\d+(?:\.0+)?" value) (number value))
                                 (throw (ex-info "Unsupported CDXML property value" {:kind :unsupported-cdxml-value :property name :value value})))]
                       (cdx/bytes (integer n size (neg? n)) size))
+      :flags (let [flags (set/map-invert values)
+                   n (if (re-matches #"\d+" value) (number value)
+                       (reduce (fn [mask flag]
+                                 (if-let [n (flags flag)]
+                                   (bit-or mask n)
+                                   (throw (ex-info "Unsupported CDXML property value"
+                                                   {:kind :unsupported-cdxml-value :property name :value value}))))
+                               0 (remove str/blank? (str/split value #"\s+"))))]
+               (cdx/bytes (integer n 2 false) 2))
       (:u8 :u16 :u32 :i8 :i16 :i32) (cdx/bytes (integer value size (#{:i8 :i16 :i32} kind)) size)
       :head-size (let [n (number value)]
                    ;; Older Molsketch CDX conversions printed the signed bits as unsigned.
@@ -167,6 +178,11 @@
 (defn decode [[_ _ kind values] data charset]
   (case kind
     (:enum :enum8) (or (get values (cdx/integer data false)) (get values (cdx/integer data true)) (str (cdx/integer data false)))
+    :flags (let [n (cdx/integer data false)]
+             (cond
+               (zero? n) (values 0)
+               (pos? (bit-and n (bit-not (reduce bit-or (keys values))))) (str n)
+               :else (str/join " " (keep #(when (pos? (bit-and n %)) (values %)) (sort (keys values))))))
     (:u8 :u16 :u32) (str (cdx/integer data false))
     (:i8 :i16 :i32 :head-size) (str (cdx/integer data true))
     :f64 (str (cdx/read-double data))
