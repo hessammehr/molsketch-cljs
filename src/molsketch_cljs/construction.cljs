@@ -3,6 +3,7 @@
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.util :as v]))
 
 (def max-chain-bonds 128)
@@ -52,12 +53,14 @@
           bonds)))
 
 (defn preferred-side [document bond size]
-  (let [ends (set (m/ends (get-in document [:bonds bond])))
+  (let [ends (m/ends (get-in document [:bonds bond]))
+        faces (ring-fills/edge-faces document ends)
         length (get-in document [:style :bond-length])
         others (map :pos (vals (apply dissoc (:nodes document) ends)))
         rank (fn [side]
                (let [points (fused-points document bond size side)]
-                 [(count (ring-crossings document {:points points} bond))
+                 [(if (contains? faces side) 1 0)
+                  (count (ring-crossings document {:points points} bond))
                   (reduce + 0 (for [p (drop 2 points) q others]
                                 (/ 1 (+ 0.01 (/ (v/distance-squared p q) (* length length))))))]))]
     (if (neg? (compare (rank :right) (rank :left))) :right :left)))
@@ -274,7 +277,8 @@
                   (contains? neighbours start-id))))]
       (some #(and (matches-vertex? % start) (follows-outline? % % (next points))) (keys nodes)))))
 
-(defn ring-layout [document {:keys [at atom bond attach-to size angle side allow-crossings?] :or {size 6}}]
+(defn ring-layout [document {:keys [at atom bond attach-to size angle side allow-crossings? allow-overlap?]
+                             :or {size 6}}]
   (when-not (and (js/Number.isInteger size) (<= 3 size 12))
     (throw (ex-info "A ring needs between 3 and 12 atoms" {})))
   (when-not (= 1 (count (filter some? [at atom bond attach-to])))
@@ -287,12 +291,13 @@
                           bond (zipmap (m/ends (get-in document [:bonds bond])) [1 1]))]
     (when-let [id (some (fn [[id added]] (when-not (ring-bond-room? document id added) id)) attachments)]
       (throw (ex-info "This atom has no room for the additional ring bonds; check its charge and explicit hydrogens" {:atom id})))
-    (let [replaced (hydrogen-replacements document attachments)
+    (let [side (when bond (or side (preferred-side document bond size)))
+          replaced (hydrogen-replacements document attachments)
           charges (into {} (keep (fn [[id added]]
                                    (when-let [charge (inferred-bond-charge document id added (get replaced id 0))]
                                      [id charge]))) attachments)
           layout (if bond
-                   {:points (fused-points document bond size (or side (preferred-side document bond size)))}
+                   {:points (fused-points document bond size side)}
                    (let [length (get-in document [:style :bond-length])
                          direction (or angle (when attach-to (ring-link-angle document attach-to)) (when atom (open-direction document atom)) 0)
                          origin (get-in document [:nodes (or atom attach-to) :pos] at)
@@ -301,6 +306,10 @@
                        attach-to (assoc :link [origin anchor]))))]
       (when (occupied-ring? document (:points layout))
         (throw (ex-info "A ring already occupies this position" {})))
+      (when (and bond (not allow-overlap?))
+        (when-let [face (get (ring-fills/edge-faces document (m/ends (get-in document [:bonds bond]))) side)]
+          (throw (ex-info "This side of the bond already bounds a ring"
+                          {:ring-collision (assoc layout :occupied-face (:points face))}))))
       (when-not allow-crossings?
         (let [crossed (ring-crossings document layout bond)]
           (when (seq crossed)

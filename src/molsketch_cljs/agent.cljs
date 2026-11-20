@@ -223,7 +223,7 @@
    "fuse-rings" [:from :to :id]
    "chain" [:id :at :atom :bonds :angle :flip :join]
    "bridge" [:ends :length :elements :side :atoms :bonds]
-   "ring" [:at :atom :bond :attach-to :size :angle :side :alternating :allow-crossings :atoms :bonds :attachment]
+   "ring" [:at :atom :bond :attach-to :size :angle :side :alternating :allow-crossings :allow-overlap :atoms :bonds :attachment]
    "fill-ring" [:at :color]
    "set-atom" [:id :properties] "adjust-charge" [:id :delta] "set-bond" [:id :properties]
    "stereo-group" [:items :group :show-label]
@@ -277,8 +277,11 @@
                    _ (when (contains? command :alternating) (require! (boolean? (:alternating command)) "alternating must be true or false"))
                    _ (when (contains? command :allow-crossings)
                        (require! (boolean? (:allow-crossings command)) "allow-crossings must be true or false"))
+                   _ (when (contains? command :allow-overlap)
+                       (require! (boolean? (:allow-overlap command)) "allow-overlap must be true or false"))
                    options (cond-> {:size (:size command 6) :alternating? (:alternating command false)
-                                    :allow-crossings? (:allow-crossings command false)}
+                                    :allow-crossings? (:allow-crossings command false)
+                                    :allow-overlap? (:allow-overlap command false)}
                              (contains? command :at) (assoc :at (point (:at command)))
                              (contains? command :atom) (assoc :atom (reference context :nodes (:atom command)))
                              (contains? command :bond) (assoc :bond (reference context :bonds (:bond command)))

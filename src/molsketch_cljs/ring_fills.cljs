@@ -78,6 +78,18 @@
 (defn shape-at [document point]
   (containing-shape (hit-shapes document) point))
 
+(defn edge-faces
+  "Bounded ring faces on either side of the directed edge from a to b."
+  [document [a b]]
+  (let [edge #{a b}]
+    (into {}
+          (keep (fn [{:keys [face points] :as shape}]
+                  (when-let [[from] (some #(when (= edge (set %)) %) (aromatic/paired face))]
+                    (let [clockwise? (pos? (aromatic/signed-area-twice points))
+                          side (if (= (= a from) clockwise?) :right :left)]
+                      [side shape]))))
+          (hit-shapes document))))
+
 (defn at [document point]
   (:face (shape-at document point)))
 

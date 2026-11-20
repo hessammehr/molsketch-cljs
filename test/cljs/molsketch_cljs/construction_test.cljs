@@ -63,6 +63,20 @@
     (let [open (update base :bonds dissoc bond)]
       (is (seq (:points (construction/ring-layout open options)))))))
 
+(deftest different-ring-sizes-respect-the-occupied-side-of-a-fusion-edge
+  (let [{base :document [seam] :bonds} (construction/ring m/blank {:at [0 0]})
+        inside (construction/side-toward base seam [14 0])
+        outside (if (= inside :left) :right :left)]
+    (doseq [size [5 7]
+            :let [options {:bond seam :size size}]]
+      (is (= outside (construction/preferred-side base seam size)))
+      (is (thrown-with-msg? js/Error #"already bounds a ring"
+                            (construction/ring base (assoc options :side inside))))
+      (is (= (+ 5 size)
+             (count (get-in (construction/ring base (assoc options :side inside :allow-overlap? true))
+                            [:document :bonds]))
+             (count (get-in (construction/ring base options) [:document :bonds])))))))
+
 (deftest adding-a-ring-does-not-count-crossings-on-its-existing-seam
   (let [base (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [14.4 0]}
                                         3 {:pos [7.2 -2]} 4 {:pos [7.2 2]}})

@@ -334,13 +334,9 @@
 (defn- edge-points [document bond]
   (mapv #(get-in document [:nodes % :pos]) (m/ends bond)))
 
-(defn- ring-side [document [a b]]
-  (let [midpoint (v/scale (v/translate a b) 0.5)
-        normal (v/scale (v/rotate-degrees (v/displacement a b) 90) 0.02)
-        left (ring-fills/at document (v/translate midpoint normal))
-        right (ring-fills/at document (v/translate midpoint (v/invert normal)))]
-    (cond (and left (not right)) :left
-          (and right (not left)) :right)))
+(defn- ring-side [document bond]
+  (let [faces (ring-fills/edge-faces document (m/ends bond))]
+    (when (= 1 (count faces)) (ffirst faces))))
 
 (defn moving-ring [document edge selection]
   (when (and (every? #(#{:nodes :bonds} (first %)) selection) (fusion-site? document edge))
@@ -350,7 +346,7 @@
         (let [items (m/molecular-items document atoms)
               fragment (m/selected-document document items)
               [a b :as axis] (edge-points fragment bond)]
-          (when-let [side (ring-side fragment axis)]
+          (when-let [side (ring-side fragment bond)]
             {:edge edge :items items :fragment fragment :side side :axis axis
              :midpoint (v/scale (v/translate a b) 0.5)
              :stationary (-> document
@@ -367,7 +363,7 @@
   [document {:keys [edge items fragment side axis stationary]} target]
   (let [bond (get-in stationary [:bonds target])
         fixed-axis (edge-points stationary bond)
-        inside (when (fusion-site? stationary target) (ring-side stationary fixed-axis))]
+        inside (when (fusion-site? stationary target) (ring-side stationary bond))]
     (when-not inside
       (throw (ex-info "Choose the outside edge of another ring" {:bond target})))
     (when (> (abs (- (apply v/distance fixed-axis) (apply v/distance axis))) 0.01)

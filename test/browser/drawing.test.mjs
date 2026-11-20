@@ -3790,6 +3790,86 @@ test("keep one ring at an occupied outline and fuse on the clear side", async t 
   }
 });
 
+test("keep different ring sizes off the occupied side of a shared bond", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const blocked = canvas.locator('[data-ring-preview="blocked"]');
+  const occupiedSide = blocked.locator("[data-ring-occupied-side]");
+  await tool("Ring");
+  await click(420, 240);
+  await countBonds(6);
+  const hexagon = await lineGeometry(canvas);
+  const seam = await point([420, 209]);
+  await page.mouse.move(...seam);
+  await page.mouse.down();
+  await page.mouse.move(...await point([420, 242]), { steps: 4 });
+  await status.getByText("A ring already occupies this position", { exact: true }).waitFor();
+  await page.keyboard.press("7");
+  await status.getByText(/This side of the bond already bounds a ring/).waitFor();
+  await occupiedSide.waitFor();
+  await countBonds(6);
+  await screenshot(page, "nested-ring-prevented.png");
+  await page.mouse.up();
+  await countBonds(6);
+  assert.deepEqual(await lineGeometry(canvas), hexagon);
+
+  await page.mouse.move(...seam);
+  await page.mouse.down();
+  await page.mouse.move(...await point([420, 242]), { steps: 4 });
+  await occupiedSide.waitFor();
+  await page.keyboard.down("Alt");
+  await blocked.waitFor({ state: "detached" });
+  await countBonds(12);
+  await page.keyboard.up("Alt");
+  await occupiedSide.waitFor();
+  await page.mouse.move(...await point([420, 175]), { steps: 4 });
+  await blocked.waitFor({ state: "detached" });
+  await countBonds(12);
+  await page.mouse.up();
+  const fused = await lineGeometry(canvas);
+  assert.deepEqual(fused.slice(0, 6), hexagon);
+  await canvas.press("Control+z");
+  await countBonds(6);
+  await canvas.press("Control+Shift+z");
+  await countBonds(12);
+  assert.deepEqual(await lineGeometry(canvas), fused);
+  await tool("Select");
+  await click(740, 430);
+  await screenshot(page, "ring-fusion-clear-side.png");
+
+  const save = async format => {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const name = `ring-fusion-clear-side.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    return { name, buffer: await readFile(await download.path()) };
+  };
+  const formats = [await save("cdx"), await save("cdxml")];
+  const aligned = lines => {
+    const left = Math.min(...lines.flatMap(([x1, , x2]) => [x1, x2]));
+    const top = Math.min(...lines.flatMap(([, y1, , y2]) => [y1, y2]));
+    return lines.map(([x1, y1, x2, y2]) => [x1 - left, y1 - top, x2 - left, y2 - top]);
+  };
+  const expected = aligned(fused);
+  const sameSegment = (a, b) => a.every((coordinate, i) => Math.abs(coordinate - b[i]) < 0.001);
+  for (const { name, buffer } of formats) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
+    await status.getByText(`Opened ${name}`, { exact: false }).waitFor();
+    await countBonds(12);
+    const reopened = aligned(await lineGeometry(canvas));
+    for (const [x1, y1, x2, y2] of reopened) {
+      assert.ok(expected.some(line => sameSegment(line, [x1, y1, x2, y2]) || sameSegment(line, [x2, y2, x1, y1])));
+    }
+    assert.equal((await save("smiles")).buffer.toString().trim(), "C1CCC2CCCCC2CC1");
+  }
+});
+
 test("warn when a ring crosses existing bonds and recover in the same drag", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   const status = page.getByRole("status");

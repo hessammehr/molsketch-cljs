@@ -1189,7 +1189,7 @@
   (let [[kind id] target
         size (:ring-size state 6)
         options {:size size :alternating? (or (:alternating state) (:shift modifiers))
-                 :allow-crossings? (:alt modifiers)}
+                 :allow-crossings? (:alt modifiers) :allow-overlap? (:alt modifiers)}
         origin (if (= kind :nodes) (get-in base [:nodes id :pos]) start)
         moved? (> (v/distance start point) (/ 3 (get-in state [:view :zoom])))
         angle (when moved? (v/angle (v/displacement origin point)))
