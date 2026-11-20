@@ -76,6 +76,11 @@ async function screenshot(page, name) {
   if (folder) await page.screenshot({ path: resolve(folder, name) });
 }
 
+function pathPoints(data) {
+  return data.match(/-?\d+(?:\.\d+)?(?:e[+-]?\d+)?/gi).map(Number)
+    .reduce((points, value, index, all) => index % 2 ? points : [...points, [value, all[index + 1]]], []);
+}
+
 async function lineGeometry(canvas) {
   return canvas.locator("[data-bond] line").evaluateAll(lines => lines.map(line =>
     ["x1", "y1", "x2", "y2"].map(key => line[key].baseVal.value)));
@@ -2874,13 +2879,10 @@ test("reflect a fused ring and fishhook with their painted sides intact", async 
   await drag([398, 246], [548, 265]);
   await tool("Select");
   const barb = canvas.locator('path[stroke="none"][stroke-width="0.05"]');
-  const barbSide = () => barb.evaluate(element => {
-    const numbers = element.getAttribute("d").match(/-?\d+(?:\.\d+)?(?:e[+-]?\d+)?/gi).map(Number);
-    const [tipX, tipY] = numbers;
-    const [wingX, wingY] = numbers.slice(6, 8);
-    const [backX, backY] = numbers.slice(-8, -6);
-    return Math.sign((tipX - backX) * (wingY - backY) - (tipY - backY) * (wingX - backX));
-  });
+  const barbSide = async () => {
+    const [tip, , , wing, , , back] = pathPoints(await barb.getAttribute("d"));
+    return Math.sign((tip[0] - back[0]) * (wing[1] - back[1]) - (tip[1] - back[1]) * (wing[0] - back[0]));
+  };
   const gap = await signedGap(), side = await barbSide();
   assert.ok(Math.abs(gap) > 2 && side !== 0);
   const save = async (format, name) => {
@@ -3508,6 +3510,18 @@ test("keep the fishhook barb flush with its shaft after reshaping", async t => {
   const { page, canvas, tools, drag } = await drawing(t);
   await arrowStyle(tools, "Fishhook arrow");
   await drag([340, 320], [500, 320]);
+  const outline = canvas.locator('path[stroke="none"]:not([stroke-width])[d$="Z"]');
+  const verifyStraight = async () => {
+    const data = await outline.getAttribute("d");
+    const points = pathPoints(data);
+    assert.equal(points.length, 13);
+    const [[x, y], , , [tipX, tipY], , , [wingX, wingY], , , [joinX, joinY], , , [endX, endY]] = points;
+    near(tipY, y);
+    near(joinY, endY);
+    near(x, endX);
+    assert.ok(wingY < joinY && endY < y && endX < joinX && wingX < tipX && joinX < tipX);
+    return data;
+  };
   const head = canvas.locator('path[stroke="none"][stroke-width="0.05"]');
   const verifyJoin = async () => {
     const { cross, offset, width, overlap } = await head.evaluate(barb => {
@@ -3530,20 +3544,35 @@ test("keep the fishhook barb flush with its shaft after reshaping", async t => {
     near(offset, width / 2);
     assert.ok(overlap > 0);
   };
-  await verifyJoin();
-  const bend = canvas.locator('[data-arrow-handle=":bend"]');
-  const initial = await bend.evaluate(handle => {
-    const point = new DOMPoint(handle.cx.baseVal.value, handle.cy.baseVal.value).matrixTransform(handle.getScreenCTM());
-    return [point.x, point.y];
+  const handlePoint = name => canvas.locator(`[data-arrow-handle=":${name}"]`).evaluate(handle => {
+    const p = new DOMPoint(handle.cx.baseVal.value, handle.cy.baseVal.value).matrixTransform(handle.getScreenCTM());
+    return [p.x, p.y];
   });
-  await page.mouse.move(...initial);
-  await page.mouse.down();
-  await page.mouse.move(initial[0], initial[1] - 180, { steps: 6 });
-  await page.mouse.up();
+  const moveBend = async to => {
+    await page.mouse.move(...await handlePoint("bend"));
+    await page.mouse.down();
+    await page.mouse.move(...to, { steps: 6 });
+    await page.mouse.up();
+  };
+  await verifyJoin();
+  const [from, to] = await Promise.all([handlePoint("from"), handlePoint("to")]);
+  const middle = from.map((value, i) => (value + to[i]) / 2);
+  await moveBend(middle);
+  const original = await verifyStraight();
+  await moveBend([middle[0], middle[1] - 120]);
   await verifyJoin();
   await canvas.press("Control+z");
-  await verifyJoin();
+  assert.equal(await verifyStraight(), original);
   await screenshot(page, "joined-fishhook.png");
+  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("Export format").selectOption("svg");
+  const [file] = await Promise.all([page.waitForEvent("download"), tools.getByRole("button", { name: "Save SVG", exact: true }).click()]);
+  const source = await readFile(await file.path(), "utf8");
+  const svg = new DOMParser().parseFromString(source, "image/svg+xml");
+  const paths = svg.getElementsByTagName("path");
+  assert.equal(paths.length, 1);
+  assert.equal(paths.item(0).getAttribute("d"), original);
+  assert.equal(paths.item(0).getAttribute("stroke"), "none");
 });
 
 test("reopen a long shallow bend from CDX and CDXML", async t => {

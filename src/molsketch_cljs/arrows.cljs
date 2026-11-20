@@ -531,16 +531,42 @@
           (for [path (painted-paths object style) [a b] (partition 2 1 (curves/samples path))]
             (v/distance-line-section a b point))))
 
+(defn- straight-barb-outline [object {:keys [shafts heads]} style]
+  (let [{:keys [contour joined?]} (first heads)]
+    (when (and joined? (= 1 (count heads))
+               (not (or (:arc object) (:control object) (:control2 object) (seq (:beziers object)))))
+      (let [[leading rear] contour
+            tip (first leading) wing (peek leading) back (peek rear)
+            axis (v/normalize (v/displacement back tip) 1)
+            across (normal axis)
+            side (js/Math.sign (v/inner-product across (v/displacement back wing)))
+            out (v/scale across side)
+            height #(v/inner-product out (v/displacement back %))
+            width (if (= :bold (:line-type (first shafts))) (:bold-width style) (:line-width style))
+            root (if (= :none (head-shape object)) (:to object) (:from object))
+            flat (v/translate root (v/scale out (* -0.5 width)))
+            outer (v/translate flat (v/scale out width))]
+        (when (> (height wing) width)
+          (let [t (curves/point-inset #(height (curves/at rear %)) width 1)
+                curved-base (first (curves/split rear t))
+                join (peek curved-base)]
+            (when (pos? (v/inner-product axis (v/displacement outer join)))
+              ;; Trace the flat edge through to the tip and meet the other shaft edge on the barb's curve.
+              [(curves/line flat tip) leading curved-base (curves/line join outer)])))))))
+
 (defn render [object style]
-  (let [{:keys [shafts heads decoration]} (layout object style)
+  (let [{:keys [shafts heads decoration] :as geometry} (layout object style)
+        outline (straight-barb-outline object geometry style)
         attrs {:fill "none" :stroke (:color style) :stroke-width (:line-width style)
                :stroke-linecap "butt" :stroke-linejoin "miter"}]
     [:g
-     (for [[i {:keys [path line-type]}] (map-indexed vector shafts)]
+     (when outline
+       [:path {:d (str (curves/data outline) " Z") :fill (:color style) :stroke "none"}])
+     (for [[i {:keys [path line-type]}] (when-not outline (map-indexed vector shafts))]
        ^{:key (str "s" i)} [:path (cond-> (assoc attrs :d (curves/data path))
                                   (= line-type :bold) (assoc :stroke-width (:bold-width style))
                                   (= line-type :dash) (assoc :stroke-dasharray (str (:hash-spacing style) " " (:hash-spacing style))))])
-     (for [[i {:keys [contour type joined?]}] (map-indexed vector heads)
+     (for [[i {:keys [contour type joined?]}] (when-not outline (map-indexed vector heads))
            :let [outline? (#{:hollow :open} type)]]
        ^{:key (str "h" i)} [:path (cond-> (assoc attrs :d (str (curves/data contour) " Z")
                                           :fill (case type :hollow "white" :open "none" (:color style))
