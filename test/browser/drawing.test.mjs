@@ -7084,6 +7084,124 @@ test("shape a Bézier equilibrium pair from blank and reopen both native exports
   }
 });
 
+test("save a mapped reaction with both shafts of its Bézier equilibrium arrow", async t => {
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const lengths = () => shafts.evaluateAll(paths => paths.map(path => path.getTotalLength()));
+  const shaftPoint = () => shafts.first().evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const control = index => canvas.locator('[data-arrow-handle^="[:beziers"]').nth(index);
+  const caption = canvas.locator("text").filter({ hasText: /^EtOH$/ });
+  const map = page.getByRole("region", { name: "Reaction scheme editor" });
+  const expected = "C1CCC(=[O:1])CC1>>C1=C([OH:1])CCCC1";
+
+  await tool("Ring");
+  await click(230, 345);
+  await click(780, 345);
+  await countBonds(12);
+  await tool("Bond");
+  for (const [x, oxygen] of [[266, 302], [744, 708]]) {
+    await click(x, 345);
+    await page.mouse.move(...await point([oxygen, 345]));
+    await canvas.press("o");
+  }
+  await countBonds(14);
+  await tool("Double bond");
+  await click(283, 345);
+  await click(753, 329.4);
+
+  await arrowStyle(tools, "Equilibrium arrows");
+  await drag([230, 345], [780, 345]);
+  await shafts.nth(1).waitFor({ state: "attached" });
+  await page.mouse.move(...await shaftPoint());
+  await canvas.press("t");
+  const add = page.getByRole("dialog", { name: "Add reaction condition" });
+  await add.getByRole("textbox", { name: "Reaction condition" }).fill("EtOH");
+  await add.getByRole("button", { name: "Place", exact: true }).click();
+  await add.waitFor({ state: "detached" });
+  await caption.waitFor();
+  await tool("Select");
+  await page.mouse.click(...await shaftPoint());
+  await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+  await map.getByLabel("Pick reaction role").selectOption("atom-map");
+  await click(302, 345);
+  await click(708, 345);
+  await map.getByRole("button", { name: "Apply scheme", exact: true }).click();
+  await map.waitFor({ state: "detached" });
+
+  await tool("Select");
+  await page.mouse.click(...await shaftPoint(), { button: "right" });
+  await page.getByRole("menu", { name: "Arrow options", exact: true })
+    .getByRole("menuitem", { name: "Edit arrow…", exact: true }).click();
+  const inspector = page.getByRole("dialog", { name: "Edit arrow", exact: true });
+  await inspector.getByLabel("Curve controls").selectOption("bezier");
+  await inspector.getByLabel("Forward to reverse ratio").fill("0.65");
+  await inspector.getByLabel("Shaft gap (pt)").fill("3.8");
+  await inspector.getByRole("button", { name: "Apply", exact: true }).click();
+  await inspector.waitFor({ state: "detached" });
+  const move = async (index, delta) => {
+    const [x, y] = await control(index).evaluate(element => {
+      const p = new DOMPoint(element.cx.baseVal.value, element.cy.baseVal.value).matrixTransform(element.getScreenCTM());
+      return [p.x, p.y];
+    });
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y + delta, { steps: 5 });
+    await page.mouse.up();
+  };
+  await move(0, -44);
+  const first = await lengths();
+  await move(1, 78);
+  const final = await lengths();
+  assert.ok(final[0] < final[1] && Math.abs(final[1] - first[1]) > 1);
+  await canvas.press("Control+z");
+  await page.waitForFunction(length => {
+    const path = document.querySelectorAll('svg.canvas path[fill="none"][stroke-width]')[1];
+    return Math.abs(path.getTotalLength() - length) < 0.001;
+  }, first[1]);
+  await canvas.press("Control+Shift+z");
+  await click(1080, 470);
+  await screenshot(page, "linked-bezier-equilibrium.png");
+
+  async function save(format) {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
+    const name = `linked-bezier-equilibrium.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder && format !== "smiles") await download.saveAs(resolve(folder, name));
+    return { name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) };
+  }
+  assert.equal((await save("smiles")).buffer.toString().trim(), expected);
+  const native = [await save("cdxml"), await save("cdx")];
+  const xml = new DOMParser().parseFromString(native[0].buffer.toString("utf8"), "application/xml");
+  const group = xml.getElementsByTagName("group")[0];
+  const carrier = group.getElementsByTagName("arrow")[0];
+  const step = xml.getElementsByTagName("step")[0];
+  assert.equal(group.getElementsByTagName("curve").length, 4);
+  assert.equal(carrier.getAttribute("Visible"), "no");
+  assert.equal(step.getAttribute("ReactionStepArrows"), carrier.getAttribute("id"));
+  assert.ok(step.getAttribute("ReactionStepObjectsAboveArrow"));
+  assert.equal(step.getAttribute("ReactionStepAtomMapManual").trim().split(/\s+/).length, 2);
+  for (const payload of native) {
+    await file.click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(payload);
+    await countBonds(14);
+    await caption.waitFor();
+    await shafts.nth(1).waitFor();
+    assert.equal(await shafts.count(), 2);
+    (await lengths()).forEach((length, i) => near(length, final[i], 0.03));
+    assert.equal((await save("smiles")).buffer.toString().trim(), expected);
+  }
+});
+
 test("bend an imported elliptical equilibrium arrow through straight without losing its shape", async t => {
   const { page, canvas, tools, click } = await drawing(t);
   const radians = Math.PI / 180;

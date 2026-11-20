@@ -3,6 +3,7 @@
             [clojure.string :as str]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-anchors :as anchors]
+            [molsketch-cljs.formats.cdx-equilibrium :as equilibrium]
             [molsketch-cljs.formats.cdx-source :as source]
             [molsketch-cljs.formats.cdx-text :as text]
             [molsketch-cljs.model :as m]
@@ -113,14 +114,20 @@
     (letfn [(visit [{:keys [id tag] :as object}]
               (update object :children (fn [children]
                                          (cond-> (into [] (comp (remove reaction-tag?) (map visit)) children)
-                                           (#{0x8004 0x8006 0x8007 0x8008 0x8021 0x8027} tag)
+                                           (or (#{0x8004 0x8006 0x8007 0x8008 0x8021 0x8027} tag)
+                                               (equilibrium/group? object))
                                            (into (map tag-tree) (distinct (tags id)))))))]
       (visit tree))))
 
 (defn project [tree document]
   (let [entries (for [page (source/objects tree) :when (= 0x8001 (:tag page))
                       object (source/objects page) :when (not= 0x8011 (:tag object))]
-                  [object (:id page)])]
+                  [object (:id page)])
+        carrier-links (into {} (for [[group _] entries
+                                    :let [id (equilibrium/reaction-owner group (:objects document))]
+                                    :when id
+                                    carrier (equilibrium/carrier-ids group)]
+                                [carrier id]))]
     {:pages (into {} (map (fn [[object page]] [(:id object) page])) entries)
      :molecules (into {} (keep (fn [[{:keys [tag id] :as object} _]]
                                  (when (#{0x8002 0x8003} tag)
@@ -128,7 +135,7 @@
                                                               (map :id) (filter (:nodes document)))
                                                      (source/objects object))]
                                      (when (seq atoms) [id {:tag tag :atoms (vec (sort atoms))}]))))) entries)
-     :objects (into {} (keep (fn [[{:keys [id properties]} _]]
+     :objects (into carrier-links (keep (fn [[{:keys [id properties]} _]]
                                (let [rendered (if-let [superseded (get properties 0x13)] (cdx/integer superseded false) id)]
                                  (when (get-in document [:objects rendered]) [id rendered])))) entries)
      :nodes (:nodes document)}))
@@ -481,6 +488,17 @@
 
 (defn- id-bytes [ids]
   (into [] (mapcat #(cdx/bytes % 4)) ids))
+
+(defn redirect-arrows [tree aliases]
+  (if (empty? aliases) tree
+    (letfn [(visit [{:keys [tag children] :as object}]
+              (let [arrows (when (= 0x800e tag) (native-ids object :arrows))
+                    redirected (mapv #(get aliases % %) arrows)]
+                (cond-> object
+                  (seq children) (update :children #(mapv visit %))
+                  (and (seq arrows) (not= arrows redirected))
+                  (assoc-in [:properties (role-tags :arrows)] (id-bytes redirected)))))]
+      (visit tree))))
 
 (defn write-map-order [tree schemes]
   (let [steps (into {} (map (juxt :id identity)) (mapcat val schemes))]

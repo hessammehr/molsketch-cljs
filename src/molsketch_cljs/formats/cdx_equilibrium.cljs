@@ -9,19 +9,60 @@
 
 (def tag-prefix "/molsketch/equilibrium/1/")
 (def ^:private prefix-bytes (text/utf8 tag-prefix))
+(def ^:private carrier-name "/molsketch/equilibrium-carrier/1/")
+(def ^:private carrier-bytes (text/utf8 carrier-name))
+(def ^:private forward-name "/molsketch/equilibrium-forward/1/")
+(def ^:private forward-bytes (text/utf8 forward-name))
 
-(defn tag-name? [name] (str/starts-with? name tag-prefix))
-(defn tag-bytes? [bytes] (= prefix-bytes (vec (take (count prefix-bytes) bytes))))
+(defn tag-name? [name] (or (#{carrier-name forward-name} name) (str/starts-with? name tag-prefix)))
+(defn- pair-bytes? [bytes] (= prefix-bytes (vec (take (count prefix-bytes) bytes))))
+(defn tag-bytes? [bytes] (or (#{carrier-bytes forward-bytes} bytes) (pair-bytes? bytes)))
+
+(defn- object-tag [data]
+  {:tag 0x8011 :id 0 :children []
+   :properties {0x8 data 0xd00 [3 0] 0xd04 [1]}})
+
+(defn- tagged? [object data]
+  (some #(and (= 0x8011 (:tag %)) (= data (get-in % [:properties 0x8]))) (:children object)))
+
+(defn carrier? [{:keys [tag properties] :as object}]
+  (and (#{0x8021 0x8027 0x8007} tag) (contains? properties 0x11) (zero? (cdx/integer (properties 0x11) false))
+       (tagged? object carrier-bytes)))
 
 (defn- marker [group]
   (when (= 0x8002 (:tag group))
-    (some #(when (and (= 0x8011 (:tag %)) (tag-bytes? (get-in % [:properties 0x8]))) %) (:children group))))
+    (some #(when (and (= 0x8011 (:tag %)) (pair-bytes? (get-in % [:properties 0x8]))) %) (:children group))))
 
 (defn group? [object] (some? (marker object)))
+
+(defn carrier-ids [group]
+  (when (group? group)
+    ;; ChemDraw writes the compatibility graphic and uses its ID in reaction
+    ;; steps. Both it and the modern arrow carry the marker after a native save.
+    (let [carriers (filter carrier? (:children group))]
+      (map :id (sort-by #(if (= 0x8007 (:tag %)) 0 1) carriers)))))
 
 (defn bezier-pair? [arrow]
   (and (= :equilibrium (:arrow-type arrow)) (nil? (:arc arrow))
        (or (:control arrow) (seq (:beziers arrow)))))
+
+(defn reaction-owner [group objects]
+  (when (group? group)
+    (let [id (:id group)]
+      (if (bezier-pair? (objects id)) id
+        ;; A native edit can split the pair into individual curves. Retain
+        ;; the association on its forward shaft if the marked shaft survived.
+        (let [[shaft & others] (filter #(and (= 0x8008 (:tag %)) (tagged? % forward-bytes))
+                                       (:children group))]
+          (when (and (empty? others) (= :arrow (:kind (objects (:id shaft))))) (:id shaft)))))))
+
+(defn attach-carrier [group arrow]
+  (let [children (:children group)
+        forward (first (keep-indexed (fn [index object] (when (= 0x8008 (:tag object)) index)) children))
+        hidden (-> arrow (assoc-in [:properties 0x11] [0]) (update :children conj (object-tag carrier-bytes)))]
+    (cond-> (update group :children conj hidden)
+      (and forward (not-any? #(tagged? % forward-bytes) children))
+      (update-in [:children forward :children] conj (object-tag forward-bytes)))))
 
 (defn- ink [{:keys [line-width bold-width color] :as style} arrow]
   (let [{:keys [shafts heads decoration]} (arrows/layout arrow style)
@@ -69,9 +110,7 @@
         style (-> style
                   (select-keys [:color :line-width :bold-width :hash-spacing :head-length :head-center :head-width])
                   (update :color str/lower-case))
-        tag {:tag 0x8011 :id 0 :children []
-             :properties {0x8 (text/utf8 (str tag-prefix (pr-str (assoc origin :style style))))
-                          0xd00 [3 0] 0xd04 [1]}}]
+        tag (object-tag (text/utf8 (str tag-prefix (pr-str (assoc origin :style style)))))]
     (if (empty? parts) source
       (cond-> {:tag 0x8002 :id (:id source)
                :properties (select-keys (:properties source) [0xa])
@@ -96,7 +135,7 @@
       (let [bytes (get-in tag [:properties 0x8])
             arrow (reader/read-string (apply str (map char (drop (count prefix-bytes) bytes))))
             expected (ink (:style arrow) arrow)
-            shapes (remove #(= 0x8011 (:tag %)) (:children group))
+            shapes (remove #(or (= 0x8011 (:tag %)) (carrier? %)) (:children group))
             actual (mapv unpacked-path shapes)
             original-points (vec (mapcat identity (:path (first expected))))
             saved-points (vec (mapcat identity (first actual)))

@@ -566,10 +566,11 @@
                                (cond-> (merge common (m/plus-mark @result center))
                                  (and span (every? pos? span)) (assoc :span span))))))
                   (0x8021 0x8027)
-                  (let [arrow (arc/restore object (read-arrow object (:style @result)))]
-                    (when (and (:from arrow) (:to arrow))
-                      (swap! result assoc-in [:objects id]
-                             (merge common arrow {:style (merge (:style common) (:style arrow))}))))
+                  (when-not (equilibrium/carrier? object)
+                    (let [arrow (arc/restore object (read-arrow object (:style @result)))]
+                      (when (and (:from arrow) (:to arrow))
+                        (swap! result assoc-in [:objects id]
+                               (merge common arrow {:style (merge (:style common) (:style arrow))})))))
                   0x8008
                   (when-let [arrow (read-curve object (:style @result))]
                     (when (pos? (number-prop object 0x11 1))
@@ -1024,13 +1025,15 @@
           (update :properties #(merge (apply dissoc % managed) properties))))))
 
 (defn- transferable-equilibrium-pairs [document]
-  (let [linked (into #{} (mapcat :arrows) (mapcat val (:schemes document)))]
-    (into {} (filter (fn [[id arrow]] (and (equilibrium/bezier-pair? arrow) (not (linked id)))))
-          (:objects document))))
+  (into {} (filter (comp equilibrium/bezier-pair? val)) (:objects document)))
+
+(defn- linked-arrows [document]
+  (into #{} (mapcat :arrows) (mapcat val (:schemes (m/retain-schemes document)))))
 
 (defn arrow-warnings [document]
   (let [objects (vals (:objects document))
-        pairs (set (vals (transferable-equilibrium-pairs document)))]
+        transfers (transferable-equilibrium-pairs document)
+        pairs (set (vals transfers))]
     (cond-> []
       (some (fn [object]
               (let [shapes [(arrows/head-shape object) (arrows/tail-shape object)]]
@@ -1041,11 +1044,11 @@
                          (some #{:half-right} shapes))))) objects)
       (conj "ChemDraw uses a different endpoint or head profile for some Bézier arrows. Use SVG for exact artwork.")
       (seq pairs)
-      (conj "Bézier equilibrium arrows open in ChemDraw as grouped curves.")
+      (conj (if (some (linked-arrows document) (keys transfers))
+              "Bézier equilibrium arrows open in ChemDraw as grouped curves with an invisible native arrow for the reaction link."
+              "Bézier equilibrium arrows open in ChemDraw as grouped curves."))
       (some #(and (= :equilibrium (:arrow-type %)) (:arc %)) objects)
       (conj "ChemDraw may reposition the shorter shaft of a curved equilibrium arrow. Use SVG to preserve the visible alignment.")
-      (some #(and (equilibrium/bezier-pair? %) (not (pairs %))) objects)
-      (conj "ChemDraw uses a single curve for a Bézier equilibrium arrow assigned to a reaction step.")
       (some #(and (some-> % :arc :angle abs pos?) (nil? (arc/native-arc %))) objects)
       (conj "Some arrows use a fitted curve within ChemDraw's coordinate range. Molsketch restores the original curve on reopen."))))
 
@@ -1600,16 +1603,36 @@
     (reactions/without-inferred-mechanism-steps output ignored-mechanism-steps)))
 
 (defn- project-equilibrium-pairs [tree document]
-  (let [pairs (transferable-equilibrium-pairs document)]
-    (if (empty? pairs) tree
+  (let [pairs (transferable-equilibrium-pairs document)
+        objects (:objects document)]
+    (if (and (empty? pairs) (not-any? equilibrium/group? (source/objects tree))) tree
       (let [last-id (volatile! (source/maximum-id tree))
-            colors {:colors (color-table tree)}]
-        (letfn [(visit [object]
-                  (if-let [arrow (when (= 0x8008 (:tag object)) (pairs (:id object)))]
-                    (equilibrium/project object arrow (drawing/style document arrow)
-                                         #(color-id colors (str/lower-case %)) #(vswap! last-id inc))
-                    (cond-> object (seq (:children object)) (update :children #(mapv visit %)))))]
-          (visit tree))))))
+            fresh-id #(vswap! last-id inc)
+            resources {:colors (color-table tree)}
+            linked (linked-arrows document)]
+        (letfn [(pair-group [group]
+                  (let [owner (equilibrium/reaction-owner group objects)]
+                    (cond
+                      (not (linked owner)) (update group :children #(filterv (complement equilibrium/carrier?) %))
+                      (seq (equilibrium/carrier-ids group)) group
+                      :else (equilibrium/attach-carrier
+                             group (object-tree document resources (fresh-id)
+                                                (select-keys (objects owner) [:kind :from :to]))))))
+                (visit [object]
+                  (let [arrow (pairs (:id object))]
+                    (cond
+                      (equilibrium/group? object) (pair-group object)
+                      (and arrow (= 0x8008 (:tag object)))
+                      (pair-group (equilibrium/project object arrow (drawing/style document arrow)
+                                                       #(color-id resources (str/lower-case %)) fresh-id))
+                      :else (cond-> object (seq (:children object)) (update :children #(mapv visit %))))))]
+          (let [projected (visit tree)
+                aliases (into {} (keep (fn [group]
+                                         (when-let [owner (equilibrium/reaction-owner group objects)]
+                                           (when-let [id (first (equilibrium/carrier-ids group))]
+                                             [owner id]))))
+                              (source/objects projected))]
+            (reactions/redirect-arrows projected aliases)))))))
 
 (defn write-for-transfer
   "Encode editable chemistry with the native drawing program's display conventions."

@@ -8,6 +8,8 @@
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-arc :as arc]
+            [molsketch-cljs.formats.cdx-equilibrium :as equilibrium]
+            [molsketch-cljs.formats.cdx-reactions :as native-reactions]
             [molsketch-cljs.formats.cdx-source :as source]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
@@ -704,6 +706,76 @@
     (is (= 6 (count (:objects amended))))
     (is (not-any? #(= :equilibrium (:arrow-type %)) (vals (:objects amended))))
     (is (some #(= :edited-equilibrium-curves (:kind %)) (:warnings amended)))))
+
+(deftest native-re-saves-retain-the-bezier-pair-and-its-reaction
+  (let [input (cdxml/read (fs/readFileSync "test/fixtures/transfer/linked-bezier-equilibrium.cdxml" "utf8"))
+        path "test/fixtures/native/linked-bezier-equilibrium-resaved"
+        xml (cdxml/read (fs/readFileSync (str path ".cdxml") "utf8"))
+        binary (-> (fs/readFileSync (str path ".cdx")) cdx/read chemdraw/read)
+        native (vec (keep identity (native-cubic-paths "test/fixtures/native/linked-bezier-equilibrium.svg")))
+        roles #(select-keys (first (mapcat val (:schemes %))) [:arrows :reactants :products :above :atom-map :manual-map])
+        arrow #(get-in % [:objects (first (:arrows (roles %)))])
+        paths #(arrows/painted-paths (arrow %) (drawing/style % (arrow %)))]
+    (is (= 6 (count native)))
+    (is (= 14 (count (:nodes input)) (count (:bonds input))))
+    (is (= 1 (count (:manual-map (roles input)))))
+    (doseq [document [xml binary]
+            :let [pair (arrow document) delta (v/displacement (:from (arrow input)) (:from pair))]]
+      (is (> (v/len delta) 3))
+      (is (= (roles input) (roles document)))
+      (is (= :equilibrium (:arrow-type pair)))
+      (is (empty? (:groups document)))
+      (is (= #{"EtOH"} (set (keep :text (vals (:objects document))))))
+      (is (= 2 (count (:objects document))))
+      (is (= 4 (count (paths document))))
+      (doseq [[actual reference] (map vector (paths document) (map native [0 1 2 4]))]
+        (let [distance (path-difference actual reference)]
+          (is (< distance 0.02) (str "Native linked equilibrium contour difference " distance " pt")))))))
+
+(deftest linked-bezier-pairs-use-an-invisible-native-step-arrow
+  (let [document (assoc m/blank
+                        :nodes {1 {:pos [36 90] :elem :O} 2 {:pos [223 90] :elem :O}}
+                        :objects {3 {:kind :arrow :arrow-type :equilibrium :from [87 90] :to [168 90]
+                                     :control [111 48] :control2 [143 101]}
+                                  4 {:kind :text :pos [115 50] :text "EtOH"}}
+                        :schemes {5 [{:id 6 :reactants [[1]] :products [[2]] :arrows [3] :above [{:object 4}]
+                                      :atom-map [[1 2]] :manual-map [[1 2]]}]})
+        groups #(filter equilibrium/group? (source/objects %))
+        step #(first (filter (fn [object] (= 0x800e (:tag object))) (source/objects %)))
+        tree (chemdraw/write-for-transfer document)
+        g (first (groups tree))
+        forward-id (:id (first (:children g)))
+        altered (letfn [(move [object]
+                          (if (= forward-id (:id object))
+                            (source/translate-tree object [3 5])
+                            (update object :children #(mapv move %))))]
+                  (chemdraw/read (move tree)))
+        linked (chemdraw/read tree)
+        plain-tree (chemdraw/write-for-transfer (assoc linked :schemes {}))
+        plain (chemdraw/read plain-tree)
+        relinked-tree (chemdraw/write-for-transfer (assoc plain :schemes (:schemes linked)))
+        restyled (assoc-in linked [:objects 3 :shaft-spacing] 4.5)
+        restyled-tree (chemdraw/write-for-transfer restyled)]
+    (is (= 1 (count (equilibrium/carrier-ids g))))
+    (is (= (equilibrium/carrier-ids g) (native-reactions/native-ids (step tree) :arrows)))
+    (is (= 4 (count (filter #(= 0x8008 (:tag %)) (:children g)))))
+    (is (empty? (mapcat equilibrium/carrier-ids (groups plain-tree))))
+    (is (empty? (:schemes plain)))
+    (is (some #(= :edited-equilibrium-curves (:kind %)) (:warnings altered)))
+    (is (not (contains? (:objects altered) 3)))
+    (doseq [reopened [altered (-> altered chemdraw/write-binary cdx/read chemdraw/read)]]
+      (is (= [forward-id] (get-in reopened [:schemes 5 0 :arrows])))
+      (is (= [[1 2]] (get-in reopened [:schemes 5 0 :atom-map]))))
+    (doseq [reopened [linked (-> document cdxml/write-for-transfer cdxml/read)
+                      (-> document chemdraw/write-binary cdx/read chemdraw/read)
+                      (chemdraw/read relinked-tree) (chemdraw/read restyled-tree)]]
+      (is (= #{3 4} (set (keys (:objects reopened)))))
+      (is (= :equilibrium (get-in reopened [:objects 3 :arrow-type])))
+      (is (= {:reactants [[1]] :products [[2]] :arrows [3] :above [{:object 4}]
+              :atom-map [[1 2]] :manual-map [[1 2]]}
+             (select-keys (first (get-in reopened [:schemes 5]))
+                          [:reactants :products :arrows :above :atom-map :manual-map]))))
+    (is (near? 4.5 (get-in (chemdraw/read restyled-tree) [:objects 3 :shaft-spacing])))))
 
 (deftest native-resave-preserves-the-browser-edited-equilibrium-ellipse
   (let [arrow (fn [folder suffix]
