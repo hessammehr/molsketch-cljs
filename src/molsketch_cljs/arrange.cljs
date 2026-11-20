@@ -257,7 +257,7 @@
                                         (and (= axis :x) (contains? node :label-reverse?)) (update :label-reverse? not))))) result ids)]
     (update result :bonds
             #(into {} (for [[id bond] %]
-                        [id (if (set/subset? (set (:nodes bond)) ids) (m/reverse-wedge bond) bond)])))))
+                        [id (if (set/subset? (set (:nodes bond)) ids) (m/reflect-bond bond) bond)])))))
 
 (defn alignment [document selection mode reference]
   (let [parts (vec (units document selection))

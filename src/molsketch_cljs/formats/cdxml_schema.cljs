@@ -71,7 +71,7 @@
    [0xa04 "OvalType" :enum {0 "Plain" 1 "Circle" 2 "Shaded" 4 "Filled" 8 "Dashed" 16 "Bold" 32 "Shadowed"}]
    [0xa06 "BracketType" :enum {0 "RoundPair" 1 "SquarePair" 2 "CurlyPair" 3 "Square" 4 "Curly" 5 "Round"}]
    [0xa07 "SymbolType" :enum {8 "Plus"}]
-   [0xa08 "CurveType" :u16] [0xa20 "HeadSize" :u16] [0xa21 "AngularSize" :decidegrees]
+   [0xa08 "CurveType" :u16] [0xa20 "HeadSize" :head-size] [0xa21 "AngularSize" :decidegrees]
    [0xa22 "LipSize" :i16] [0xa23 "CurvePoints" :curve-points]
    [0xa24 "BracketUsage" :enum8 bracket-uses]
    [0xa25 "PolymerRepeatPattern" :enum8 {0 "HeadToTail" 1 "HeadToHead" 2 "EitherUnknown"}]
@@ -131,6 +131,9 @@
                                 (throw (ex-info "Unsupported CDXML property value" {:kind :unsupported-cdxml-value :property name :value value})))]
                       (cdx/bytes (integer n size (neg? n)) size))
       (:u8 :u16 :u32 :i8 :i16 :i32) (cdx/bytes (integer value size (#{:i8 :i16 :i32} kind)) size)
+      :head-size (let [n (number value)]
+                   ;; Older Molsketch CDX conversions printed the signed bits as unsigned.
+                   (cdx/bytes (integer n 2 (neg? n)) 2))
       :f64 (let [buffer (js/ArrayBuffer. 8)]
              (.setFloat64 (js/DataView. buffer) 0 (number value) true)
              (vec (js/Uint8Array. buffer)))
@@ -164,7 +167,7 @@
   (case kind
     (:enum :enum8) (or (get values (cdx/integer data false)) (get values (cdx/integer data true)) (str (cdx/integer data false)))
     (:u8 :u16 :u32) (str (cdx/integer data false))
-    (:i8 :i16 :i32) (str (cdx/integer data true))
+    (:i8 :i16 :i32 :head-size) (str (cdx/integer data true))
     :f64 (str (cdx/read-double data))
     (:bool :implied) (if (or (empty? data) (pos? (cdx/integer data false))) "yes" "no")
     (:coordinate :angle) (str (cdx/read-coordinate data))

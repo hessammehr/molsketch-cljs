@@ -1,5 +1,6 @@
 (ns molsketch-cljs.arrange-test
   (:require [cljs.test :refer-macros [deftest is async]]
+            ["node:fs" :as fs]
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.arrange :as arrange]
@@ -369,6 +370,38 @@
     (is (= 10 (get-in (drawing/label-layout reflected 3) [:style :font-size])))
     (is (thrown-with-msg? js/Error #"complete structures" (arrange/reflect source #{[:nodes 1]} :x)))
     (is (thrown-with-msg? js/Error #"Select something" (arrange/reflect source #{} :x)))))
+
+(deftest reflected-ink-keeps-its-side-in-native-formats
+  (let [fixture #(fs/readFileSync (str "test/fixtures/" % "/reflected-fused-artwork.cdxml") "utf8")
+        browser (cdxml/read (fixture "transfer"))
+        native-source (fixture "native")
+        native (cdxml/read native-source)
+        unsigned (cdxml/read (.replace native-source "HeadSize=\"-1000\"" "HeadSize=\"64536\""))
+        arrow #(first (filter (fn [object] (= :arrow (:kind object))) (vals (:objects %))))
+        position #(get-in %1 [:nodes %2 :pos])
+        delta (v/displacement (position browser 1) (position native 1))
+        binary (cdx/read (chemdraw/write-binary native))
+        legacy (first (filter #(= 25 (:id %)) (tree-seq (comp seq :children) :children binary)))]
+    (is (= -1000 (chemdraw/signed-prop legacy 0xa20 nil)))
+    (is (= :half-right (:head (arrow (chemdraw/read binary)))))
+    (is (= (arrow native) (arrow unsigned)))
+    (is (= 1 (get-in browser [:bonds 11 :double-side]) (get-in native [:bonds 11 :double-side])))
+    (is (= :half-right (:head (arrow browser)) (:head (arrow native))))
+    (is (= -87.2 (get-in (arrow browser) [:arc :angle]) (get-in (arrow native) [:arc :angle])))
+    (is (= 9 (count (:nodes browser)) (count (:nodes native))))
+    (is (= 10 (count (:bonds browser)) (count (:bonds native))))
+    (doseq [id (keys (:nodes browser))]
+      (is (< (v/distance (v/translate (position browser id) delta) (position native id)) 0.006)))
+    (doseq [end [:from :to]]
+      (is (< (v/distance (v/translate (end (arrow browser)) delta) (end (arrow native))) 0.006)))
+    (doseq [axis [:x :y]
+            :let [reflected (arrange/reflect native (m/all-items native) axis)]]
+      (is (= -1 (get-in reflected [:bonds 11 :double-side])))
+      (is (= :half-left (:head (arrow reflected))))
+      (is (= 87.2 (get-in (arrow reflected) [:arc :angle])))))
+  (let [arrow {:kind :arrow :arrow-type :both :from [10 5] :to [30 8] :head :half-left :tail :half-right}
+        reflected (m/transform-object arrow (fn [[x y]] [x (- y)]))]
+    (is (= {:head :half-right :tail :half-left} (select-keys reflected [:head :tail])))))
 
 (deftest reflection-preserves-absolute-and-alkene-stereochemistry
   (async done

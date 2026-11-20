@@ -219,7 +219,7 @@
                       (v/rotate-degrees [x (- y)] angle)))]
       (-> node (assoc :replace-source-atom? true)
           (update-in [:abbreviation :nodes] #(update-vals % (fn [atom] (m/transform-node atom reflect))))
-          (update-in [:abbreviation :bonds] #(update-vals % m/reverse-wedge))
+          (update-in [:abbreviation :bonds] #(update-vals % m/reflect-bond))
           (cond-> (:ports group) (update-in [:abbreviation :ports] #(mapv (fn [port] (update port :pos reflect)) %)))))
     node))
 

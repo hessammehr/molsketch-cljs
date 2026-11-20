@@ -84,7 +84,7 @@
              :arrow-type (cond (pos? spacing) :equilibrium
                                (not= tail :none) :both :else :normal)
              :style {:line-width width
-                     :head-length (* width (/ (number-prop object 0xa20 563) 100))
+                     :head-length (* width (/ (abs (signed-prop object 0xa20 563)) 100))
                      :head-center (* width (/ (number-prop object 0xa30 493) 100))
                      :head-width (* width (/ (number-prop object 0xa31 284) 100))}}
       (prop object 0xa21) (assoc :arc {:center (point3-prop object 0x20d)

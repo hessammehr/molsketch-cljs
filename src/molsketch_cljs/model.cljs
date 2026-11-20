@@ -91,11 +91,12 @@
   (let [[dx dy] (v/displacement pos abbreviation-axis)]
     (v/translate pos [(- (* x dx) (* y dy)) (+ (* x dy) (* y dx))])))
 
-(defn reverse-wedge [bond]
-  (if-let [display (get {:wedge :hash :hash :wedge :wedge-end :hash-end :hash-end :wedge-end
-                        :hollow :hash :hollow-end :hash-end} (:display bond))]
-    (assoc bond :display display)
-    bond))
+(defn reflect-bond [bond]
+  (let [display (get {:wedge :hash :hash :wedge :wedge-end :hash-end :hash-end :wedge-end
+                      :hollow :hash :hollow-end :hash-end} (:display bond))]
+    (cond-> bond
+      display (assoc :display display)
+      (some? (:double-side bond)) (update :double-side -))))
 
 (defonce ^:private incident-cache (js/WeakMap.))
 
@@ -468,12 +469,20 @@
   (let [span (* 0.49 (get-in document [:style :bond-length]))]
     {:kind :plus :pos position :span [span span]}))
 
+(defn- reflect-arrow-heads [arrow]
+  (let [opposite {:half-left :half-right :half-right :half-left}
+        head (opposite (or (:head arrow) (when (= :fishhook (:arrow-type arrow)) :half-left)))
+        tail (opposite (:tail arrow))]
+    (cond-> arrow
+      head (assoc :head head)
+      tail (assoc :tail tail))))
+
 (defn transform-object [object f]
   (let [result (reduce (fn [o k] (if (get o k) (update o k f) o)) object
                        [:pos :from :to :control :control2])
-        ;; A reflection reverses an arc's sweep as well as its axis points.
         origin (f [0 0]) [ax ay] (v/displacement origin (f [1 0]))
-        [bx by] (v/displacement origin (f [0 1]))]
+        [bx by] (v/displacement origin (f [0 1]))
+        reflection? (neg? (- (* ax by) (* ay bx)))]
     (cond-> result
       (:span object) (update :span #(mapv * % [(v/len [ax ay]) (v/len [bx by])]))
       (:lip object) (update :lip #(v/displacement origin (f %)))
@@ -481,7 +490,9 @@
       (:outer-controls object) (update :outer-controls update-vals f)
       (:arc object) (update :arc (fn [arc]
                                   (cond-> (reduce #(update %1 %2 f) arc [:center :major :minor])
-                                    (neg? (- (* ax by) (* ay bx))) (update :angle -)))))))
+                                    reflection? (update :angle -))))
+      (and reflection? (= :arrow (:kind object)) (not= :equilibrium (:arrow-type object)))
+      reflect-arrow-heads)))
 
 (defn- anchor-atoms [document {[kind id] :item}]
   (case kind

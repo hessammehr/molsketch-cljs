@@ -20,6 +20,8 @@ The aldehyde sheet checks two orientations of lactaldehyde alongside propanal an
 
 The branched alkene sheet checks automatic stroke placement and explicit centring across E/Z geometries. The alkyl-chain fixture starts with a browser-drawn zigzag and compares its new double-bond stroke and continuous backbone against a separate ChemDraw SVG. The private native SVG supplies 15 independent offset examples and 36 centred carbonyl controls.
 
+The reflected fused artwork comes from a standalone indane and fishhook. An independent ChemDraw Flip Horizontal gives the same explicit double-stroke side, barb and angular sweep. The format tests compare its atom and arrow endpoint positions with the browser result after aligning their origins. The native SVG puts the shared inner stroke endpoints within 0.003 pt of the browser render.
+
 The N-Boc-glycine sheet checks the specimen's regular 120° backbone. The same attachment rule used during editing gives the Boc label room along its existing axis.
 
 The compact label clearance sheet checks two 9pt bonds and a 12pt N–O link. It captures both atom-label gaps and the remaining visible shafts at the reference font size.

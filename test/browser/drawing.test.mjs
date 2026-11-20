@@ -2639,6 +2639,98 @@ test("pick and edit the shared double bond of a zoomed-out fused ring", async t 
   await screenshot(page, "zoomed-fusion-reopened.png");
 });
 
+test("reflect a fused ring and fishhook with their painted sides intact", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  await tool("Benzene");
+  await click(340, 255);
+  await tool("5-ring");
+  await click(340, 224);
+  await countBonds(10);
+  await tool("Select");
+  const seamLine = '[data-bond="11"] line';
+  const seam = canvas.locator(seamLine);
+  const midpoint = await seam.first().evaluate(line => {
+    const point = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2, line.y1.baseVal.value)
+      .matrixTransform(line.getScreenCTM());
+    return [point.x, point.y];
+  });
+  await page.mouse.move(...midpoint);
+  await canvas.press("l");
+  const signedGap = () => seam.evaluateAll(([primary, second]) => {
+    const x = primary.x2.baseVal.value - primary.x1.baseVal.value;
+    const y = primary.y2.baseVal.value - primary.y1.baseVal.value;
+    return (x * (second.y1.baseVal.value - primary.y1.baseVal.value) -
+            y * (second.x1.baseVal.value - primary.x1.baseVal.value)) / Math.hypot(x, y);
+  });
+  await arrowStyle(tools, "Fishhook arrow");
+  await drag([398, 246], [548, 265]);
+  await tool("Select");
+  const barb = canvas.locator('path[stroke="none"][stroke-width="0.05"]');
+  const barbSide = () => barb.evaluate(element => {
+    const numbers = element.getAttribute("d").match(/-?\d+(?:\.\d+)?(?:e[+-]?\d+)?/gi).map(Number);
+    const [tipX, tipY] = numbers;
+    const [wingX, wingY] = numbers.slice(6, 8);
+    const [backX, backY] = numbers.slice(-8, -6);
+    return Math.sign((tipX - backX) * (wingY - backY) - (tipY - backY) * (wingX - backX));
+  });
+  const gap = await signedGap(), side = await barbSide();
+  assert.ok(Math.abs(gap) > 2 && side !== 0);
+  const save = async (format, name) => {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [file] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder && name) await file.saveAs(resolve(folder, name));
+    return readFile(await file.path());
+  };
+  const identity = (await save("smiles")).toString().trim();
+  await save("cdxml", "fused-artwork-before-reflection.cdxml");
+  await screenshot(page, "fused-artwork-before-reflection.png");
+  const initialX = await seam.first().getAttribute("x1");
+  const waitForOriginalPosition = initial => page.waitForFunction(({ seamLine, initialX, initial }) => {
+    const x = document.querySelector(seamLine)?.getAttribute("x1");
+    return x && (x === initialX) === initial;
+  }, { seamLine, initialX, initial });
+  await canvas.press("Control+a");
+  await tools.getByText("Edit", { exact: true }).click();
+  await tools.getByLabel("Arrange selection").selectOption("flip-x");
+  await waitForOriginalPosition(false);
+  near(await signedGap(), -gap);
+  assert.equal(await barbSide(), -side);
+  await canvas.press("Control+z");
+  await waitForOriginalPosition(true);
+  near(await signedGap(), gap);
+  assert.equal(await barbSide(), side);
+  await canvas.press("Control+Shift+z");
+  await waitForOriginalPosition(false);
+  near(await signedGap(), -gap);
+  assert.equal(await barbSide(), -side);
+  await click(700, 420);
+  await screenshot(page, "fused-artwork-after-reflection.png");
+  const files = [];
+  for (const format of ["cdxml", "cdx"]) {
+    const name = `fused-artwork-reflected.${format}`;
+    files.push({ name, mimeType: "application/octet-stream", buffer: await save(format, name) });
+  }
+  const native = await readFile(new URL("../fixtures/native/reflected-fused-artwork.cdxml", import.meta.url));
+  files.push({ name: "native-reflection.cdxml", mimeType: "application/xml", buffer: native });
+  for (const file of files) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await countBonds(10);
+    near(await signedGap(), -gap, 0.003);
+    assert.equal(await barbSide(), -side);
+    const expected = file.buffer === native ? `${identity}>>` : identity;
+    assert.equal((await save("smiles")).toString().trim(), expected);
+  }
+});
+
 test("keep separate aromatic circles through CDX and CDXML", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const marks = canvas.locator("circle[data-delocalized], [data-delocalized] circle");
