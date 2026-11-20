@@ -315,7 +315,7 @@
                    (bind-ids (:atoms command) :nodes atoms) (bind-ids (:bonds command) :bonds bonds)
                    (bind-id (:attachment command) :bonds attachment)))
       "bridge" (let [{:keys [ends elements side]} command
-                     _ (require! (and (vector? ends) (= 2 (count ends))) "Choose two bridgehead atom IDs")
+                     _ (require! (and (vector? ends) (= 2 (count ends))) "Choose two atom IDs to connect")
                      _ (when (contains? command :elements)
                          (require! (vector? elements) "Bridge elements must be an array"))
                      options (cond-> {:ends (mapv #(reference context :nodes %) ends)

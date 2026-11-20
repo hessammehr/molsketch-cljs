@@ -398,11 +398,13 @@
                                            (map #(vector :bonds %) (cond-> bonds attachment (conj attachment)))))
       attachment (assoc :attachment attachment))))
 
-(defn chain-points [start bonds length angle flip?]
-  (vec (reductions v/translate start
-                   (for [i (range bonds)]
-                     (v/rotate-degrees [length 0]
-                                       (+ angle (* (if flip? 1 -1) (if (even? i) 30 -30))))))))
+(defn chain-points
+  ([start bonds length angle flip?] (chain-points start bonds length angle flip? 30))
+  ([start bonds length angle flip? inclination]
+   (let [turn (if flip? inclination (- inclination))]
+     (vec (reductions v/translate start
+                      (for [i (range bonds)]
+                        (v/rotate-degrees [length 0] (+ angle (if (even? i) turn (- turn))))))))))
 
 (defn drag-parameters [start toward length free? flip?]
   (let [angle (v/angle (v/displacement start toward))]
@@ -441,7 +443,7 @@
         turn (if flip? (- turn) turn)]
     (assoc parameters :angle (- first-angle turn) :flip? (pos? turn))))
 
-(defn- fit-chain [points end]
+(defn fit-chain [points end]
   (let [start (first points)
         span (v/displacement start end)]
     (when (< (v/len span) 1e-8) (throw (ex-info "The chain's endpoints overlap" {})))

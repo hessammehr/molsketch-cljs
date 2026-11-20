@@ -8,6 +8,7 @@
             [molsketch-cljs.util :as v]))
 
 (def max-atoms 6)
+(def brush-elements [:C :N :O :S])
 (defn opposite-side [side] ({:left :right :right :left} side))
 
 (defn segments [points] (mapv vector points (rest points)))
@@ -59,7 +60,7 @@
           local (assoc m/blank :style style :nodes nodes :bonds bonds)]
       (into [] (keep-indexed (fn [i elem] (when (not= :C elem) (:box (drawing/label-layout local (inc i)))))) elements))))
 
-(defn candidate-rank [points elements style {:keys [bonds labels] existing-points :points}]
+(defn candidate-rank [points elements style {:keys [bonds labels] existing-points :points} arc?]
   (let [geometry (segments points)
         internal (subvec points 1 (dec (count points)))
         length (:bond-length style)
@@ -70,22 +71,52 @@
                           (for [box (bridge-labels style points elements) edge bonds] (box-gap box edge)))
         ;; The clearance penalty tapers to zero at the reference-scale gap.
         penalty (fn [d] (let [shortfall (max 0 (- 1 (/ d (* 0.30 length))))] (* shortfall shortfall)))
-        span [(first points) (peek points)]
-        rise (/ (reduce max (map #(point-gap span %) internal)) length)
-        target-rise (* 0.34 (min 1 (/ (apply v/distance span) (* 2 length))))
+        arc-cost (if arc?
+                   (let [span [(first points) (peek points)]
+                         rise (/ (reduce max (map #(point-gap span %) internal)) length)
+                         target-rise (* 0.34 (min 1 (/ (apply v/distance span) (* 2 length))))]
+                     (* 1.8 (js/Math.pow (- rise target-rise) 2)))
+                   0)
         pitch (/ (apply v/distance (first geometry)) length)]
     (when-not (some #(< % (* 0.75 width)) distances)
       [(count (for [edge geometry other bonds :when (crossings/crossing-point [edge other])] edge))
        (js/Math.round (* 1e7 (+ (reduce + 0 (map penalty distances))
-                                (* 1.8 (js/Math.pow (- rise target-rise) 2))
+                                arc-cost
                                 (js/Math.pow (- pitch 1) 2))))])))
 
 (defn fitted-paths [from to elements style obstructions sides]
   (sort-by :rank
            (for [side sides sweep (range 52 329 12)
                  :let [points (bridge-points from to (inc (count elements)) sweep side)
-                       rank (candidate-rank points elements style obstructions)] :when rank]
+                       rank (candidate-rank points elements style obstructions true)] :when rank]
              {:side side :points points :rank rank})))
+
+(defn- departure-directions [document id]
+  (when (seq (m/neighbours document id))
+    (let [start (get-in document [:nodes id :pos])]
+      (mapv #(v/normalize (v/displacement start %) 1) (m/sprout-positions document id 1)))))
+
+(defn- departure-cost [from to directions]
+  (if (seq directions)
+    (let [direction (v/normalize (v/displacement from to) 1)]
+      (- 1 (apply max (map #(v/inner-product direction %) directions))))
+    0))
+
+(defn- link-paths [document [a b] from to elements style obstructions sides]
+  (let [start-directions (departure-directions document a)
+        end-directions (departure-directions document b)]
+    (sort-by :cost
+             (for [side sides inclination (range 0 61 6)
+                   :let [chain (construction/chain-points from (inc (count elements)) 1 0
+                                                          (= :left side) inclination)
+                         points (construction/fit-chain chain to)
+                         [crossings geometry-cost] (candidate-rank points elements style obstructions false)]
+                   :when (= 0 crossings)
+                   :let [departures (+ (departure-cost from (second points) start-directions)
+                                       (departure-cost to (peek (pop points)) end-directions))
+                         bends (js/Math.pow (/ (- inclination 30) 30) 2)]]
+               {:side side :points points
+                :cost (+ geometry-cost (js/Math.round (* 1e7 (+ (* 0.2 departures) (* 0.6 bends)))))}))))
 
 (defn simple-bridge-paths [document ids]
   (let [neighbours (into {} (map #(vector % (m/neighbours document %))) ids)
@@ -147,12 +178,12 @@
       document)))
 
 (defn bridge
-  "Add a bridge of one to six atoms between atoms on the same connected structure."
+  "Fit one to six new atoms between two existing atoms, with both ends fixed."
   [document {:keys [ends length elements side flip?] :or {length 1}}]
   (when-not (and (js/Number.isInteger length) (<= 1 length max-atoms))
     (throw (ex-info "A bridge needs between 1 and 6 new atoms" {})))
   (when-not (and (= 2 (count ends)) (= 2 (count (distinct ends))) (every? (:nodes document) ends))
-    (throw (ex-info "Choose two distinct bridgehead atoms" {})))
+    (throw (ex-info "Choose two distinct atoms to connect" {})))
   (when (and side (not (#{:left :right} side)))
     (throw (ex-info "Bridge side must be left or right" {})))
   (let [[a b] ends
@@ -164,20 +195,24 @@
       (throw (ex-info "Supply one element for each new bridge atom" {})))
     (when (some (fn [element] (< (reduce max 0 (get m/valences element (if (= element :H) [1] [2]))) 2)) elements)
       (throw (ex-info "A bridge atom needs room for two single bonds" {})))
-    (when-not ((m/component document a) b)
-      (throw (ex-info "Choose two atoms in the same connected structure" {})))
     (when-not (every? #(endpoint? document %) ends)
-      (throw (ex-info "Both bridgeheads need room for a single bond" {})))
+      (throw (ex-info "Both atoms need room for a single bond" {})))
     (when (< (v/distance from to) 1e-6)
-      (throw (ex-info "The bridgeheads occupy the same position" {})))
-    (let [obstructions (obstacles document ends from to (:bond-length style))
-          candidates (fitted-paths from to elements style obstructions (if side [side] [:left :right]))
+      (throw (ex-info "The two atoms occupy the same position" {})))
+    (let [link? (not ((m/component document a) b))
+          obstructions (obstacles document ends from to (:bond-length style))
+          sides (if side [side] [:left :right])
+          candidates (if link?
+                       (link-paths document ends from to elements style obstructions sides)
+                       (fitted-paths from to elements style obstructions sides))
           best (first candidates)
           {:keys [points side]} (if (and flip? best)
                                   (first (filter #(= (opposite-side (:side best)) (:side %)) candidates))
                                   best)]
       (when-not points
-        (throw (ex-info "There is no clear space for this bridge. Try fewer atoms or the other side." {})))
+        (throw (ex-info (if link?
+                         "No clear path. Try the other side, a different length or moving one molecule."
+                         "There is no clear space for this bridge. Try fewer atoms or the other side.") {})))
       (let [replaced (construction/hydrogen-replacements document (zipmap ends [1 1]))
             [document ids] (reduce (fn [[doc ids] [point element]]
                                      (let [[doc id] (m/add-atom doc point {:elem element})]
@@ -187,5 +222,5 @@
                                        [(m/connect doc a b) (conj bonds (m/next-id doc))])
                                      [document []] (segments (into [a] (conj ids b))))]
         {:document (reduce refresh-bridgehead (reduce-kv construction/consume-hydrogens document replaced) ends)
-         :atoms ids :bonds bonds :side side :replaced-hydrogens replaced
+         :atoms ids :bonds bonds :side side :link? link? :replaced-hydrogens replaced
          :selection (into (set (map #(vector :nodes %) ids)) (map #(vector :bonds %)) bonds)}))))

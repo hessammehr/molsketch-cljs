@@ -465,9 +465,59 @@
     (is (= (:bonds document) (select-keys (:bonds after) (keys (:bonds document)))))
     (is (= (set ends) (m/neighbours after (first (:atoms upper)))))
     (is (thrown-with-msg? js/Error #"room for a single bond" (bridges/bridge saturated {:ends ends})))
-    (is (thrown-with-msg? js/Error #"same connected structure"
-                         (bridges/bridge disconnected {:ends [(first ends) obstacle]})))
     (is (thrown-with-msg? js/Error #"two single bonds" (bridges/bridge document {:ends ends :elements [:F]})))))
+
+(deftest connect-drawn-rings-through-a-fitted-heteroatom-link
+  (let [length (get-in m/blank [:style :bond-length])
+        {left :atoms first-ring :document} (construction/ring m/blank {:at [0 0] :alternating? true})
+        gap (* length (js/Math.sqrt 3))
+        {right :atoms document :document} (construction/ring first-ring {:at [(+ (* 2 length) gap) 0]
+                                                                         :alternating? true})
+        endpoints [(left 3) (right 0)]
+        options {:ends endpoints :elements [:O]}
+        {linked :document atoms :atoms :keys [link?]} (bridges/bridge document options)
+        opposite (bridges/bridge document (assoc options :flip? true))
+        oxygen (first atoms)
+        pos #(get-in %1 [:nodes %2 :pos])
+        [x y] (pos linked oxygen)
+        [opposite-x opposite-y] (pos (:document opposite) oxygen)
+        [wall top] (m/add-atom document [x -200])
+        [wall bottom] (m/add-atom wall [x 200])
+        wall (m/connect wall top bottom)
+        chain (bridges/bridge document {:ends endpoints :length 2 :elements [:O :N]})
+        chain-points (mapv #(pos (:document chain) %) (into [(first endpoints)] (conj (:atoms chain) (second endpoints))))
+        chain-lengths (map (partial apply v/distance) (partition 2 1 chain-points))]
+    (is link?)
+    (is (= :O (get-in linked [:nodes oxygen :elem])))
+    (is (= (set endpoints) (m/neighbours linked oxygen)))
+    (is (= 2 (count (m/components document))))
+    (is (= 1 (count (m/components linked))))
+    (is (= (:nodes document) (select-keys (:nodes linked) (keys (:nodes document)))))
+    (is (= (:bonds document) (select-keys (:bonds linked) (keys (:bonds document)))))
+    (is (< (abs (- x opposite-x)) 1e-8))
+    (is (< (abs (+ y opposite-y)) 1e-8))
+    (is (< y 0 opposite-y))
+    (is (every? #(< (abs (- length (v/distance (pos linked %) [x y]))) 1e-8) endpoints))
+    (is (= [:O :N] (mapv #(get-in (:document chain) [:nodes % :elem]) (:atoms chain))))
+    (is (< (- (apply max chain-lengths) (apply min chain-lengths)) 1e-8))
+    (is (thrown-with-msg? js/Error #"No clear path" (bridges/bridge wall options)))))
+
+(deftest fitted-aryl-links-retain-their-chemistry-in-native-saves
+  (let [source (cdxml/read (fs/readFileSync "test/fixtures/transfer/aryl-ether-links.cdxml" "utf8"))
+        binary (-> (fs/readFileSync "test/fixtures/native/aryl-ether-links-resaved.cdx") cdx/read chemdraw/read)
+        xml (cdxml/read (fs/readFileSync "test/fixtures/native/aryl-ether-links-resaved.cdxml" "utf8"))
+        elements #(update-vals (:nodes %) :elem)
+        connectivity #(into #{} (map (juxt :nodes :order)) (vals (:bonds %)))
+        pos #(get-in %1 [:nodes %2 :pos])]
+    (is (= 20 (count (:nodes source))))
+    (is (= 22 (count (:bonds source))))
+    (is (= (elements source) (elements binary) (elements xml)))
+    (is (= (connectivity source) (connectivity binary) (connectivity xml)))
+    (doseq [doc [binary xml]
+            :let [anchor (first (sort (keys (:nodes source))))
+                  shift (v/displacement (pos source anchor) (pos doc anchor))]]
+      (is (every? (fn [[id node]] (< (v/distance (v/translate (:pos node) shift) (pos doc id)) 0.008))
+                  (:nodes source))))))
 
 (deftest bridging-an-imported-nitrogen-updates-hydrogens-and-keeps-its-colour
   (doseq [explicit? [false true]]

@@ -798,8 +798,16 @@
     (-> state (assoc :tool :bridge :bridge {:start start :end end} :hover nil :message nil :bridge-flip? false)
         (preview-bridge (:cursor state) {}))))
 
+(defn drag-bridge [state {:keys [base bridge-start] previous :bridge-result} point modifiers]
+  (let [end (bridge-atom (hit base point (/ 10 (get-in state [:view :zoom]))))
+        result (bridge-result state base bridge-start end modifiers previous)]
+    (update state :gesture assoc :bridge-result result :preview (:document result))))
+
 (defn refresh-bridge [state modifiers]
-  (preview-bridge state (get-in state [:bridge :point]) modifiers))
+  (let [{:keys [mode last] :as gesture} (:gesture state)]
+    (if (= :bridge mode)
+      (drag-bridge state gesture last modifiers)
+      (preview-bridge state (get-in state [:bridge :point]) modifiers))))
 
 (defn set-drawing-colour [state colour]
   (let [foreground (str/upper-case (:color (drawing/style (document state) {})))
@@ -808,21 +816,22 @@
       (= :bridge (:tool state)) (refresh-bridge (get-in state [:bridge :modifiers])))))
 
 (defn bridge-option [state key value]
-  (refresh-bridge (assoc state key value) (get-in state [:bridge :modifiers])))
+  (refresh-bridge (assoc state key value) (or (:pointer-modifiers state) (get-in state [:bridge :modifiers]))))
 
 (defn bridge-preview [state]
   (or (get-in state [:gesture :bridge-result]) (get-in state [:bridge :result])))
 
-(defn commit-bridge [state {:keys [document atoms]}]
+(defn commit-bridge [state {:keys [document atoms link?]}]
   (let [state (commit state document)
         document (get-in state [:history :present])
         items (m/molecular-items document (m/component document (first atoms)))]
-    (assoc state :selection (m/expand-selection document items) :hover nil :tool :select :message "Bridge added")))
+    (assoc state :selection (m/expand-selection document items) :hover nil :tool :select
+           :message (if link? "Structures linked" "Bridge added"))))
 
 (defn place-bridge [state]
   (let [{:keys [document error] :as result} (get-in state [:bridge :result])]
     (if (and document (not (:gesture state))) (commit-bridge state result)
-      (assoc state :message (or error "Choose two bridgehead atoms")))))
+      (assoc state :message (or error "Choose two atoms to connect")))))
 
 (defn cancel-bridge [state]
   (-> state cancel (dissoc :bridge) (assoc :tool :select :hover nil :message "Bridge cancelled")))
@@ -1701,11 +1710,6 @@
         :rotate (str "Rotation " (js/Math.round value) "°")
         :scale (str "Scale " (js/Math.round (* value 100)) "%")))))
 
-(defn drag-bridge [state {:keys [base bridge-start] previous :bridge-result} point modifiers]
-  (let [end (bridge-atom (hit base point (/ 10 (get-in state [:view :zoom]))))
-        result (bridge-result state base bridge-start end modifiers previous)]
-    (update state :gesture assoc :bridge-result result :preview (:document result))))
-
 (defn- preview-region-selection [state {:keys [base before-selection]} enclosed {:keys [shift]}]
   (assoc-in state [:gesture :selection-preview]
             (into (if shift before-selection #{}) (m/expand-selection base enclosed))))
@@ -1842,7 +1846,7 @@
       bridge-start (-> state cancel (assoc :bridge {:start bridge-start})
                        (preview-bridge point modifiers)
                        (assoc :message (:error bridge-result)))
-      :else (assoc (cancel state) :message "Start on a bridgehead atom"))))
+      :else (assoc (cancel state) :message "Start on an atom"))))
 
 (defn- commit-reaction-arrow [state document id {:keys [roles]}]
   (let [step (reactions/normalize-step (assoc roles :arrows [id]))

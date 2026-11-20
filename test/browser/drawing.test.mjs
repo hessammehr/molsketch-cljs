@@ -4508,6 +4508,123 @@ test("assemble the reference ouabain by sharing a template oxygen directly", asy
   }
 });
 
+test("link three separately drawn rings through two oxygen atoms", async t => {
+  const { page, canvas, tools, point, drag, click, countBonds } = await drawing(t);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const status = page.getByRole("status");
+  const preview = canvas.locator("[data-bridge-preview]");
+  const bridgeOptions = page.getByRole("group", { name: "Bridge options" });
+  const file = tools.getByText("File", { exact: true });
+  const oxygenCount = count => page.waitForFunction(n =>
+    [...document.querySelectorAll("svg.canvas text")].filter(text => text.textContent === "O").length === n, count);
+  const checkSmiles = async () => {
+    await file.click();
+    await tools.getByRole("button", { name: "Copy SMILES", exact: true }).click();
+    await page.waitForFunction(() => navigator.clipboard.readText()
+      .then(value => value.trim() === "c1ccc(Oc2cccc(Oc3ccccc3)c2)cc1"));
+  };
+
+  await tools.getByLabel("Ring options", { exact: true }).click();
+  await tools.getByRole("switch", { name: "Alternating double bonds" }).click();
+  await tools.getByRole("button", { name: "6-membered ring" }).click();
+  for (const x of [313, 438, 563]) await drag([x, 278], [x + 40, 255]);
+  await countBonds(18);
+  const unchanged = await canvas.locator("[data-bond]").evaluateAll(bonds => bonds.map(bond => bond.outerHTML));
+  const rx = 36 * Math.cos(Math.PI / 6);
+  const left = await point([313 + rx, 260]);
+  const centreLeft = await point([438 - rx, 260]);
+  const centreRight = await point([438 + rx, 260]);
+  const right = await point([563 - rx, 260]);
+
+  await page.getByRole("button", { name: "Build bridge", exact: true }).click();
+  await page.mouse.move(...left);
+  await page.mouse.down();
+  await page.mouse.move(...centreLeft, { steps: 4 });
+  await preview.waitFor();
+  await countBonds(20);
+  await oxygenCount(0);
+  await page.keyboard.press("o");
+  await oxygenCount(1);
+  await status.getByText("Release to place the link", { exact: true }).waitFor();
+  await screenshot(page, "aryl-ether-link-preview.png");
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await preview.waitFor({ state: "detached" });
+  await countBonds(18);
+  await oxygenCount(0);
+
+  async function startLink() {
+    await page.mouse.move(...await point([800, 500]));
+    await canvas.press("Shift+b");
+    await bridgeOptions.waitFor();
+    assert.equal(await bridgeOptions.getByLabel("Bridge element").inputValue(), "O");
+  }
+  await startLink();
+  await page.mouse.move(...left);
+  await page.mouse.down();
+  await page.mouse.move(...centreLeft, { steps: 4 });
+  await preview.waitFor();
+  await page.mouse.up();
+  await status.getByText("Structures linked", { exact: true }).waitFor();
+  await countBonds(20);
+  await oxygenCount(1);
+
+  await startLink();
+  await page.mouse.click(...centreRight);
+  await page.mouse.move(...right);
+  await preview.waitFor();
+  await page.mouse.click(...right);
+  const place = bridgeOptions.getByRole("button", { name: "Place bridge" });
+  assert.ok(await place.isEnabled());
+  const proposed = await preview.innerHTML();
+  await bridgeOptions.getByRole("button", { name: "Flip bridge" }).click();
+  await page.waitForFunction(html => document.querySelector("[data-bridge-preview]")?.innerHTML !== html, proposed);
+  await bridgeOptions.getByRole("button", { name: "Flip bridge" }).click();
+  await page.waitForFunction(html => document.querySelector("[data-bridge-preview]")?.innerHTML === html, proposed);
+  await place.click();
+  await preview.waitFor({ state: "detached" });
+  await countBonds(22);
+  await oxygenCount(2);
+
+  await canvas.press("Control+z");
+  await countBonds(20);
+  await oxygenCount(1);
+  await canvas.press("Control+Shift+z");
+  await countBonds(22);
+  await click(800, 500);
+  assert.deepEqual(await canvas.locator("[data-bond]").evaluateAll(bonds => bonds.slice(0, 18)
+    .map(bond => bond.outerHTML)), unchanged);
+  await checkSmiles();
+  await screenshot(page, "aryl-ether-links.png");
+
+  const downloads = [];
+  for (const format of ["cdxml", "cdx", "svg"]) {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const name = `aryl-ether-links.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    downloads.push({ name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) });
+  }
+  const xml = new DOMParser().parseFromString(downloads[0].buffer.toString(), "application/xml");
+  assert.equal(xml.getElementsByTagName("fragment").length, 1);
+  assert.equal(xml.getElementsByTagName("n").length, 20);
+  for (const payload of downloads) {
+    await file.click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(payload);
+    await countBonds(22);
+    await oxygenCount(2);
+    await checkSmiles();
+  }
+});
+
 test("build, adjust, export and reopen a bridged alcohol with the pointer", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   assert.ok((await tools.boundingBox()).height <= 46);

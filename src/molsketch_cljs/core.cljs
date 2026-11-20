@@ -348,6 +348,9 @@
   {"b" :Br "B" :B "c" :C "C" :Cl "d" :D "f" :F "h" :H "i" :I "k" :K "l" :Cl
    "n" :N "w" :N "N" :Na "o" :O "q" :O "p" :P "s" :S "S" :Si})
 
+(def bridge-element-keys
+  (into {} (map (juxt (comp str/lower-case name) identity)) bridges/brush-elements))
+
 (defn canvas-key? [{:keys [svg-element standalone?]} event]
   (let [target (.-target event)]
     (or (= @svg-element target)
@@ -468,6 +471,9 @@
       (do (when-not repeat?
             (swap! app-state editor/change-gesture-bond bond-properties modifiers)) true)
 
+      (and (= :bridge mode) (bridge-element-keys lower))
+      (do (swap! app-state editor/bridge-option :bridge-element (bridge-element-keys lower)) true)
+
       (and (#{:bridge :template} mode) (#{"[" "]"} key))
       (do (rotate! session (if (= "[" key) 15 -15)) true)
 
@@ -558,6 +564,8 @@
             (#{"Backspace" "Delete"} key)
             (do (when-not (.-repeat event) (swap! app-state editor/delete-items)) true)
             command false
+            (and (= :bridge (:tool state)) (bridge-element-keys lower))
+            (do (swap! app-state editor/bridge-option :bridge-element (bridge-element-keys lower)) true)
             (and (some? double-side) (editor/positionable-double-bond state))
             (do (when-not (.-repeat event) (swap! app-state editor/set-bond {:double-side double-side})) true)
             (and atom-element atom-item)
@@ -1756,7 +1764,8 @@
   [["Draw"
     [["Bond, double, triple" "B / 2 / 3"] ["Wedge / hashed wedge" "W / H"] ["Chain" "J"]
      ["Rings of 4–8 atoms" "4–8"] ["Alternating ring" "Shift + 6"] ["Template library" "Shift + T"]
-     ["Build a bridge between atoms" "Shift + B"]
+     ["Connect two atoms through a bridge" "Shift + B"]
+     ["Choose bridge element" "C N O S"]
      ["Straight / equilibrium arrow" "A / Shift + A"] ["Curved arrow / fishhook" "Q / Shift + Q"]
      ["Bypass arrow bend snap while dragging" "⌘/Ctrl"]
      ["Edit text at the pointer" "T"] ["Place a caption at an atom with Text" "Alt + click"]
@@ -1949,14 +1958,14 @@
      [menu-choice "On an atom" (name (:ring-atom-mode state :auto))
       [["auto" "Automatic"] ["share" "Share atom"] ["link" "Attach by bond"]]
       #(swap! app-state assoc :ring-atom-mode (keyword %) :message nil)]
-     [toolbar-button session "Build bridge" nil false editor/arm-bridge]
+     [toolbar-button session "Build bridge" "Shift+B" false editor/arm-bridge]
      [:button {:type "button" :title "Shift+T" :on-click #(template-panel/open! app-state)} "Templates…"]]
     :bridge
     [:div.tool-controls {:role "group" :aria-label "Bridge options"}
      [menu-choice "New atoms" (:bridge-length state 1) (map #(vector % %) (range 1 (inc bridges/max-atoms)))
       #(swap! app-state editor/bridge-option :bridge-length (js/parseInt %))]
      [menu-choice "Bridge element" (name (:bridge-element state :C))
-      [["C" "C"] ["N" "N"] ["O" "O"] ["S" "S"]]
+      (map #(vector (name %) (name %)) bridges/brush-elements)
       #(swap! app-state editor/bridge-option :bridge-element (keyword %))]
      [toolbar-button session "Flip bridge" nil (:bridge-flip? state)
       #(editor/bridge-option % :bridge-flip? (not (:bridge-flip? %)))]
@@ -2041,12 +2050,14 @@
                        (str (:ring-size state 6) "-membered ring"
                             (when (:alternating state) " with alternating bonds") " · Click to place at the pointer")))
                      (hydrogen-replacement-note replaced-hydrogens))))
-    :bridge (let [{:keys [document replaced-hydrogens]} (editor/bridge-preview state)]
+    :bridge (let [{:keys [document link? error replaced-hydrogens]} (editor/bridge-preview state)
+                  path (if link? "link" "bridge")]
               (str (cond
-                     (and (:gesture state) document) "Release to place the bridge"
-                     (get-in state [:bridge :end]) "Review the bridge, then place it"
-                     (get-in state [:bridge :start]) "Click the second atom to review the bridge"
-                     :else "Click two atoms, or drag between them")
+                     error error
+                     (and (:gesture state) document) (str "Release to place the " path)
+                     (get-in state [:bridge :end]) (str "Review the " path ", then press Enter")
+                     (get-in state [:bridge :start]) "Point at the second atom · C N O S changes element"
+                     :else "Click two atoms or drag between them · C N O S changes element")
                    (hydrogen-replacement-note replaced-hydrogens)))
     :ring-fill (when-let [painted (get-in state [:gesture :painted])]
                  (let [rings (count painted)]
