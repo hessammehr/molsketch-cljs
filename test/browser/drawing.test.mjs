@@ -263,6 +263,99 @@ test("pivot terminal substituents without losing alkene or wedge stereochemistry
   }
 });
 
+test("preview and flip one alkene while preserving a neighbouring stereocentre", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t);
+  const fileMenu = tools.getByText("File", { exact: true });
+  const open = async (name, buffer) => {
+    await fileMenu.click();
+    await tools.locator('input[type="file"]').setInputFiles({ name, mimeType: "application/octet-stream", buffer });
+    await countBonds(5);
+  };
+  const save = async (format, name) => {
+    await fileMenu.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [file] = await Promise.all([page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder && name) await file.saveAs(resolve(folder, name));
+    return readFile(await file.path());
+  };
+  const identity = async () => (await save("smiles")).toString().trim();
+  const original = "O[C@H](Cl)/C=C/F", flipped = "O[C@H](Cl)/C=C\\F";
+  await open("terminal-stereo.cdxml", await readFile(new URL("../fixtures/transfer/terminal-stereo.cdxml", import.meta.url)));
+  assert.equal(await identity(), original);
+  const controls = page.getByRole("group", { name: "Flip alkene geometry", exact: true });
+  const start = async () => {
+    const from = await lineEnd(canvas, 0, 1);
+    const to = await lineEnd(canvas, 0, 2);
+    await page.mouse.click(...from.map((value, i) => (value + to[i]) / 2), { button: "right" });
+    await page.getByRole("menuitem", { name: "Flip alkene geometry…", exact: true }).click();
+    await canvas.locator('[data-branch-moving="2"]').waitFor();
+  };
+  await start();
+  await canvas.press("Escape");
+  await controls.waitFor({ state: "detached" });
+  assert.equal(await identity(), original);
+  await start();
+  await canvas.press("Enter");
+  await controls.waitFor({ state: "detached" });
+  assert.equal(await identity(), flipped);
+  await canvas.press("Control+z");
+  assert.equal(await identity(), original);
+  const parse = buffer => new DOMParser().parseFromString(buffer.toString(), "application/xml");
+  const position = (xml, id) => xml.getElementById(id).getAttribute("p").split(" ").map(Number);
+  const distance = ([x, y], [a, b]) => Math.hypot(x - a, y - b);
+  const before = parse(await save("cdxml"));
+  await start();
+  await controls.getByRole("button", { name: "Switch end" }).click();
+  await canvas.locator('[data-branch-moving="1"]').waitFor();
+  await screenshot(page, "alkene-flip-preview.png");
+  await controls.getByRole("button", { name: "Apply", exact: true }).click();
+  await controls.waitFor({ state: "detached" });
+  assert.equal(await identity(), flipped);
+  const cdxml = await save("cdxml", "flipped-alkene.cdxml");
+  const after = parse(cdxml);
+  for (const id of ["1", "2", "6"]) assert.deepEqual(position(after, id), position(before, id));
+  for (const id of ["4", "8", "10"]) assert.ok(distance(position(after, id), position(before, id)) > 2);
+  for (const bond of Array.from(before.getElementsByTagName("b"))) {
+    const [a, b] = [bond.getAttribute("B"), bond.getAttribute("E")];
+    near(distance(position(after, a), position(after, b)), distance(position(before, a), position(before, b)), 0.00003);
+  }
+  assert.equal(after.getElementById("11").getAttribute("Display"), "WedgedHashBegin");
+  await canvas.press("Control+z");
+  assert.equal(await identity(), original);
+  await canvas.press("Control+Shift+z");
+  assert.equal(await identity(), flipped);
+  const cdx = await save("cdx", "flipped-alkene.cdx");
+  for (const [name, buffer] of [["flipped-alkene.cdxml", cdxml], ["flipped-alkene.cdx", cdx]]) {
+    await fileMenu.click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await open(name, buffer);
+    assert.equal(await identity(), flipped);
+  }
+  await fileMenu.click();
+  await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+  await countBonds(0);
+  const native = await readFile(new URL("../fixtures/native/flipped-alkene.cdxml", import.meta.url));
+  await open("native-flipped-alkene.cdxml", native);
+  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByRole("button", { name: "Commands…" }).click();
+  const panel = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await panel.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  const bond = snapshot.bonds.find(bond => bond.order === 2);
+  await panel.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: snapshot.revision, commands: [{ op: "flip-alkene", bond: bond.id, fixed: bond.ends[1] }],
+  }));
+  await panel.getByRole("button", { name: "Preview commands" }).click();
+  await panel.getByRole("img", { name: "After commands" }).waitFor();
+  await panel.getByRole("button", { name: "Apply commands" }).click();
+  await panel.getByRole("button", { name: "Close drawing commands" }).click();
+  assert.equal(await identity(), original);
+  const returned = parse(await save("cdxml", "reversed-native-alkene.cdxml"));
+  assert.equal(returned.getElementById(String(bond.id)).hasAttribute("BS"), false);
+});
+
 test("edit stereochemical groups directly from wedges and their visible labels", async t => {
   const { page, canvas, tools, tool, point, drag, click, countBonds } = await drawing(t);
   const chooseAt = async (coordinate, name) => {

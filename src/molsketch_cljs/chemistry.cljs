@@ -3,10 +3,12 @@
             [clojure.set :as set]
             [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.aromatic :as aromatic]
+            [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.bridges :as bridges]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.reaction-geometry :as reaction-geometry]
             [molsketch-cljs.util :as v]
             [molsketch-cljs.formats.molfile :as molfile]
             [molsketch-cljs.formats.mol-sgroups :as sgroups]
@@ -197,6 +199,42 @@
 
 (defn write-smiles [document]
   (write-graph-smiles (require-chemical-graph document)))
+
+(defn- alkene-signature [document selection ends]
+  (let [graph (require-chemical-graph (m/selected-document document selection))
+        ;; V3000 numbering is stable for both layouts. Compare each atom and bond in place.
+        indices (zipmap (sort (keys (:nodes graph))) (range))
+        target (set (map indices ends))]
+    (with-molecule (molfile/write-v3000 graph)
+      (fn [^js molecule]
+        (let [table (get-in (js->clj (js/JSON.parse (.get_json molecule)) :keywordize-keys true) [:molecules 0])
+              index (first (keep-indexed (fn [i b] (when (= target (set (:atoms b))) i)) (:bonds table)))]
+          {:stereo (get-in table [:bonds index :stereo])
+           :table (-> (select-keys table [:atoms :bonds :stereoGroups])
+                      (update :bonds #(if (some? index) (update % index dissoc :stereo) %)))})))))
+
+(defn alkene-flips [document id]
+  (let [sides (arrange/alkene-sides document id)
+        ends (m/ends (get-in document [:bonds id]))
+        selection (into #{} (map #(vector :nodes %)) (mapcat :atoms sides))
+        signature #(alkene-signature % selection ends)]
+    (when-not (seq sides)
+      (throw (ex-info "Choose a non-ring carbon double bond with a substituent at each end" {})))
+    (-> (signature document)
+        (.then (fn [{:keys [stereo table]}]
+                 (if-let [opposite ({"cis" "trans" "trans" "cis"} stereo)]
+                   (let [expected {:stereo opposite :table table}
+                         verify (fn [side]
+                                  (let [mirrored (-> (arrange/flip-alkene-side document side)
+                                                     (assoc-in [:bonds id :clear-source-stereo?] true))
+                                        preview (:document (reaction-geometry/reflow-edited-participants document mirrored))]
+                                    (.then (signature preview)
+                                           #(when (= expected %) (assoc side :preview preview)))))]
+                     (js/Promise.all (into-array (map verify sides))))
+                   (throw (ex-info "This bond has no assigned alkene geometry to flip" {})))))
+        (.then (fn [verified]
+                 (or (not-empty (filterv some? (array-seq verified)))
+                     (throw (ex-info "The flip would change neighbouring stereochemistry" {}))))))))
 
 (defn edit-stereo [document ids changes]
   (when (empty? ids) (throw (ex-info "Select a stereocentre with a wedge or hashed wedge" {})))

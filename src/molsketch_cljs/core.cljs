@@ -340,6 +340,13 @@
   (swap! app-state (if apply? editor/place-branch editor/cancel))
   (some-> @svg-element .focus))
 
+(defn begin-alkene-flip! [{:keys [app-state]} id]
+  (let [{:keys [base request]} (:branch-edit (swap! app-state editor/begin-alkene-flip))]
+    (-> (js/Promise.resolve)
+        (.then #(chemistry/alkene-flips base id))
+        (.then #(swap! app-state editor/finish-alkene-preview request % nil))
+        (.catch #(swap! app-state editor/finish-alkene-preview request nil (.-message %))))))
+
 (defn placement-key [{:keys [app-state] :as session} event key lower command finish!]
   (cond
     (= key "Escape") (do (finish! session false) true)
@@ -407,7 +414,10 @@
             (:alignment state) (placement-key session event key lower command finish-alignment!)
             (:branch-edit state)
             (if-let [direction (when-not command ({"ArrowLeft" 1 "ArrowRight" -1} key))]
-              (do (swap! app-state editor/step-branch-angle (* direction (if (.-altKey event) 1 30))) true)
+              (do (if (get-in state [:branch-edit :flip-alkene?])
+                    (swap! app-state editor/switch-branch-end)
+                    (swap! app-state editor/step-branch-angle (* direction (if (.-altKey event) 1 30))))
+                  true)
               (placement-key session event key lower command finish-branch!))
             (and (= key "?") (not command))
             (when-let [help (some-> @(:svg-element session) (.closest ".molsketch-editor")
@@ -1538,14 +1548,15 @@
     #(swap! app-state editor/set-alignment-mode (keyword %))]
    [:button {:type "button" :title "Esc" :on-click #(finish-alignment! session false)} "Cancel"]])
 
-(defn branch-controls [{:keys [app-state svg-element] :as session} {:keys [sides angle]}]
-  [:div.tool-controls {:role "group" :aria-label "Rotate branch"}
+(defn branch-controls [{:keys [app-state svg-element] :as session} {:keys [sides angle flip-alkene? preview]}]
+  [:div.tool-controls {:role "group" :aria-label (if flip-alkene? "Flip alkene geometry" "Rotate branch")}
    (when (= 2 (count sides))
-     [:button {:type "button" :title "Rotate the other side of the bond"
+     [:button {:type "button" :title (if flip-alkene? "Flip the other end of the double bond (←/→)"
+                                                       "Rotate the other side of the bond")
                :on-click #(do (swap! app-state editor/switch-branch-end)
                               (some-> @svg-element .focus))}
       "Switch end"])
-   [:button {:type "button" :title "Enter" :disabled (zero? angle)
+   [:button {:type "button" :title "Enter" :disabled (if flip-alkene? (nil? preview) (zero? angle))
              :on-click #(finish-branch! session true)} "Apply"]
    [:button {:type "button" :title "Esc" :on-click #(finish-branch! session false)} "Cancel"]])
 
@@ -1847,7 +1858,7 @@
                (drawing/structure (positioned fragment (:template-point state) angle))]))
           (cond
             alignment (when aligned [alignment-overlay aligned zoom])
-            branch [branch-overlay document branch zoom]
+            branch (when (:side branch) [branch-overlay document branch zoom])
             (:reaction-edit state) [reaction-panel/overlay document (:reaction-edit state) zoom]
             (:reaction-extension state)
             (when-let [artwork (get-in state [:reaction-extension :preview :artwork])]
@@ -1870,7 +1881,7 @@
       (when-let [edit (:text-edit state)] [caption-editor session edit])
       (when-let [menu (:item-menu state)]
         ^{:key (:target menu)} [item-menu/panel session menu brush-options brush-previews
-                               #(edit-item! session) #(clean! session true)])
+                               #(edit-item! session) #(clean! session true) #(begin-alkene-flip! session %)])
       (when (and (empty? (:nodes document)) (empty? (:objects document)) (not (editor/import-placement? state)))
         [:div.empty-hint "Choose Bond or Ring to start drawing. You can also paste SMILES or drop a file."])]
      (when (:template-panel state) [template-panel/panel session])
@@ -1904,8 +1915,11 @@
                                  "Point at stationary artwork to preview alignment"))
              (:reaction-spacing-message branch)
              (when branch
-               (if (:limited? branch) "Limited by stereochemistry · Click or press Enter to apply"
-                 "Move pointer or use ← → · Alt/Option for fine adjustment · Click or Enter to apply"))
+               (cond
+                 (:flip-alkene? branch) (if (:preview branch) "Click or press Enter to flip · Esc cancels"
+                                           "Checking alkene geometry…")
+                 (:limited? branch) "Limited by stereochemistry · Click or press Enter to apply"
+                 :else "Move pointer or use ← → · Alt/Option for fine adjustment · Click or Enter to apply"))
              (when (and (:reaction-extension state) (nil? (get-in state [:reaction-extension :preview])))
                "Move the pointer to choose a position for the product · Esc cancels")
              (editor/join-status state) (editor/transform-status state)

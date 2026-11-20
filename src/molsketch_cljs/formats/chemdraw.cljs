@@ -783,6 +783,7 @@
                  :display2 [0x602] :double-side [0x603] :z-order [0xa]}
         changed (mapcat (fn [[key tags]] (when (not= (get before key) (get after key)) tags)) managed)
         changed (cond-> (set changed)
+                  (:clear-source-stereo? after) (conj 0x60a)
                   (not= (m/dative-bond? before) (m/dative-bond? after)) (conj 0x600)
                   (not= (= :dative-end (:display before)) (= :dative-end (:display after))) (conj 0x604 0x605)
                   (not= (get-in before [:style :color]) (get-in after [:style :color])) (conj 0x301))]

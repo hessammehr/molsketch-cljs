@@ -49,6 +49,7 @@ New documents follow the supplied reference's style (14.3984pt bonds and 10pt He
 | `translate` | `delta:[dx,dy]`, optional `items`. With Follow molecules, the arrow ends track the nearest participants and linked plus signs track their neighbouring pairs. Set `follow-conditions:true` to carry exclusive conditions when moving the arrow itself. |
 | `rotate` | `angle`, optional `items`, `center` (default selected bounds center) |
 | `rotate-branch` | Attachment `bond` ID or alias, `angle`, and optional `fixed` atom ID or alias. Rotates one side of a non-ring single bond around its stationary end. |
+| `flip-alkene` | Double `bond` ID or alias and optional `fixed` atom ID or alias. Flips assigned E/Z geometry on a non-ring carbon double bond with substituents on both ends. |
 | `scale` | positive `factor`, optional `items`, `center` |
 | `transform` | optional `at:[x,y]`, `angle`, positive `factor`, and `items`. Uses the selection centre as the pivot for scaling and rotation, then places the resulting artwork centre at `at`. Omit `at` to keep the original centre. |
 | `duplicate` | optional `items`, `offset` (default one bond length in each direction); selects the new copy |
@@ -82,6 +83,8 @@ Atom properties include `elem` (element symbol, default carbon), `charge` (-128�
 Use `{"op":"adjust-charge","id":"acid-oxygen","delta":-1}` to get the effect of pressing **−** on that atom. A formula whose counted hydrogens match the usual valence updates with its charge, so a carboxylic OH becomes O⁻. Use `set-atom` with explicit `charge` and `hydrogen-count` when you need exact fields.
 
 Use `{"op":"rotate-branch","bond":59,"fixed":54,"angle":-30}` to pivot a branch clockwise about atom 54. Omit `fixed` to rotate the smaller eligible side. This preserves the bond lengths and the position of the fixed side. A rotation beyond the stereochemical limits rejects the plan. Read the actual bond and atom IDs from the current snapshot.
+
+Use `{"op":"flip-alkene","bond":59,"fixed":54}` to reflect the branch opposite atom 54 across the double bond. Both ends of the double bond stay in place. Omit `fixed` to use the smaller eligible branch. The command rejects flips that change neighbouring stereochemistry.
 
 `condense` takes a connected selection bounded by plain single bonds. For an attached fragment, the atom at the lowest-numbered attachment bond keeps its ID. Supply `atom` to choose another attachment atom. A standalone fragment uses its leftmost atom by default. Condensing an existing abbreviation changes its name while preserving the hidden graph. `expand` restores the fragment, and SMILES, MOL and SDF use its expanded chemistry. CDX/CDXML retain connected positions. Use molsketch or editable SVG to retain vacant positions.
 

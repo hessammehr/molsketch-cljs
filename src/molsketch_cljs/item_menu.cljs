@@ -64,7 +64,7 @@
         (.preventDefault event)
         (some-> (get buttons to) .focus)))))
 
-(defn panel [{:keys [app-state] :as session} {:keys [target style]} options previews edit! clean!]
+(defn panel [{:keys [app-state] :as session} {:keys [target style]} options previews edit! clean! flip!]
   (let [state @app-state
         document (editor/document state)
         atom? (= :nodes (first target))
@@ -134,6 +134,9 @@
        [:button {:type "button" :role "menuitem"
                  :on-click #(choose (fn [] (swap! app-state editor/begin-branch-edit (second target))) false)}
         "Rotate branch…"])
+     (when (and (not atom?) (seq (arrange/alkene-sides document (second target))))
+       [:button {:type "button" :role "menuitem" :on-click #(choose (fn [] (flip! (second target))) false)}
+        "Flip alkene geometry…"])
      (when-not abbreviation
        [:button {:type "button" :role "menuitem"
                  :on-click #(choose edit! true)}

@@ -139,22 +139,33 @@
         [(min 0 (+ (- (apply max offsets) 360) margin))
          (max 0 (- (apply min offsets) margin))]))))
 
-(defn- pivot-sides [document id]
+(defn- separable-bond-sides [document id]
   (let [bond (get-in document [:bonds id])
         [a b] (m/ends bond)
         position #(get-in document [:nodes % :pos])]
-    (when (and a b (= 1 (:order bond 1)) (not (some some? (:abbreviation-ports bond)))
+    (when (and a b (not (some some? (:abbreviation-ports bond)))
                (position a) (position b) (> (v/distance (position a) (position b)) 1e-6))
       (let [cut (update document :bonds dissoc id)
             side-a (m/component cut a)]
         (when-not (side-a b)
-          (let [side-b (m/component cut b)]
-            (->> [[a b side-b] [b a side-a]]
-                 (map (fn [[fixed moving atoms]]
-                        {:fixed fixed :moving moving :atoms atoms
-                         :limits (rotation-limits document fixed moving 6)}))
-                 (sort-by (comp count :atoms))
-                 vec)))))))
+          (vec (sort-by (comp count :atoms)
+                        [{:fixed a :moving b :atoms (m/component cut b)}
+                         {:fixed b :moving a :atoms side-a}])))))))
+
+(defn- pivot-sides [document id]
+  (when (= 1 (get-in document [:bonds id :order] 1))
+    (mapv (fn [{:keys [fixed moving] :as side}]
+            (assoc side :limits (rotation-limits document fixed moving 6)))
+          (separable-bond-sides document id))))
+
+(defn alkene-sides [document id]
+  (let [bond (get-in document [:bonds id])]
+    (when (and (= 2 (:order bond)) (not (m/crossed-double? bond))
+               (every? (fn [atom]
+                         (and (= :C (get-in document [:nodes atom :elem] :C))
+                              (< 1 (count (m/neighbours document atom)))))
+                       (m/ends bond)))
+      (separable-bond-sides document id))))
 
 (defn branch-sides [document id]
   (when-let [sides (pivot-sides document id)]
@@ -244,6 +255,11 @@
     (-> frame (update :corners #(mapv point %)) (update :top point)
         (update :handles #(mapv (fn [handle] (update handle :point point)) %)))))
 
+(defn- reflect-bonds [document ids]
+  (update document :bonds
+          #(into {} (for [[id bond] %]
+                      [id (if (set/subset? (set (:nodes bond)) ids) (m/reflect-bond bond) bond)]))))
+
 (defn reflect [document selection axis]
   (when-not (seq selection) (throw (ex-info "Select something to reflect" {})))
   (when-not (#{:x :y} axis) (throw (ex-info "Reflection axis must be x or y" {})))
@@ -261,9 +277,21 @@
                                         (:label-alignment node) (update :label-alignment #(get alignment % %))
                                         (and (= axis :x) (:label-anchor node)) (update :label-anchor #(get {:start :end :end :start} % %))
                                         (and (= axis :x) (contains? node :label-reverse?)) (update :label-reverse? not))))) result ids)]
-    (update result :bonds
-            #(into {} (for [[id bond] %]
-                        [id (if (set/subset? (set (:nodes bond)) ids) (m/reflect-bond bond) bond)])))))
+    (reflect-bonds result ids)))
+
+(defn flip-alkene-side [document {:keys [fixed moving atoms]}]
+  (let [origin (get-in document [:nodes fixed :pos])
+        end (get-in document [:nodes moving :pos])
+        axis (v/normalize (v/displacement origin end) 1)
+        mirror (fn [point]
+                 (if (= end point) point
+                   (let [offset (v/displacement origin point)
+                         along (v/scale axis (* 2 (v/inner-product offset axis)))]
+                     (v/translate origin (v/displacement offset along)))))
+        selection (into #{} (map #(vector :nodes %)) atoms)
+        transformed (transform-artwork document selection mirror)
+        adjusted (reduce #(update-in %1 [:nodes %2] abbreviations/reflect-hidden) transformed atoms)]
+    (drawing/reflow-imported-labels document (reflect-bonds adjusted atoms) atoms)))
 
 (defn alignment [document selection mode reference]
   (let [parts (vec (units document selection))

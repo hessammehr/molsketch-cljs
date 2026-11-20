@@ -24,6 +24,8 @@ The reflected fused artwork comes from a standalone indane and fishhook. An inde
 
 The terminal stereo sample preserves both the alkene configuration and the wedge while the halogens pivot. Its ChemDraw CDXML re-save retains the same stereochemical SMILES and wedge direction, with atom coordinates within 0.003 pt of the browser export.
 
+The flipped alkene sample reflects the branch with the stereocentre across the double-bond axis. The hash preserves the stereocentre. ChemDraw opens the browser's CDX and re-saves the double bond as **Z** and the neighbouring centre as **R**. Its CDXML and SVG are independent round-trip controls.
+
 The authored stereo-group sample uses two relative centres and a separate mixture centre. The native binary re-save establishes the actual enhanced-stereo bytes and marker tag names. Both native saves retain all three markers and the original CXSMILES. The older browser CDX is retained to check migration of the shifted codes and prefixed marker names.
 
 The N-Boc-glycine sheet checks the specimen's regular 120° backbone. The same attachment rule used during editing gives the Boc label room along its existing axis.

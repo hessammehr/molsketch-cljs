@@ -271,6 +271,36 @@
           (.then (fn [_] (is false "Accepted an enhanced stereo group on ethane") (done)))
           (.catch (fn [error] (is (re-find #"^Command 3: .*assigned stereochemistry" (.-message error))) (done)))))))
 
+(deftest flip-alkene-command-requires-assigned-geometry
+  (async done
+    (let [run (fn [document bond fixed selection]
+                (agent/apply-plan document selection
+                                  (plan document selection [(cond-> {:op "flip-alkene" :bond bond}
+                                                              fixed (assoc :fixed fixed))])))
+          source (cdxml/read (fs/readFileSync "test/fixtures/native/flipped-alkene.cdxml" "utf8"))
+          bond-stereo (fn [tree]
+                        (some #(when (and (= 0x8005 (:tag %)) (= 3 (:id %))) (get-in % [:properties 0x60a]))
+                              (source/objects tree)))
+          selection #{[:nodes 6]}]
+      (is (= [3] (bond-stereo (chemdraw/write source))))
+      (-> (run source 3 2 selection)
+          (.then (fn [{:keys [document] selected :selection}]
+                   (is (= selection selected))
+                   (is (= (get-in source [:nodes 6]) (get-in document [:nodes 6])))
+                   (is (nil? (bond-stereo (cdx/read (chemdraw/write-binary document)))))
+                   (is (nil? (bond-stereo (chemdraw/write (cdxml/read (cdxml/write document))))))
+                   (chemistry/write-smiles document)))
+          (.then (fn [smiles]
+                   (is (= "O[C@H](Cl)/C=C/F" smiles))
+                   (chemistry/read-smiles "CC(C)=CC")))
+          (.then (fn [document]
+                   (let [bond (first (for [[id bond] (:bonds document) :when (= 2 (:order bond))] id))]
+                     (-> (run document bond nil #{})
+                         (.then (fn [_] (is false "Accepted an alkene without E/Z geometry")))
+                         (.catch (fn [error] (is (re-find #"no assigned alkene geometry" (.-message error)))))))))
+          (.then (fn [_] (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
 (deftest attach-a-fused-template-by-atom-and-alias-the-new-bond
   (async done
     (let [request (plan m/blank #{} [{:op "chain" :at [48 60] :bonds 1 :id "ethyl"}

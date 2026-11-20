@@ -235,6 +235,7 @@
    "set-equilibrium" [:id :equilibrium-ratio :shaft-spacing]
    "translate" [:items :delta :follow-conditions] "rotate" [:items :center :angle] "scale" [:items :center :factor]
    "rotate-branch" [:bond :fixed :angle]
+   "flip-alkene" [:bond :fixed]
    "transform" [:items :at :angle :factor]
    "group" [:id :items] "ungroup" [:items] "reaction" [:id :scheme :steps]
    "infer-reaction" [:id :items] "layout-reaction" [:scheme] "map-reaction" [:scheme :step]
@@ -429,6 +430,13 @@
                         (require! (<= (abs (v/signed-angle (- adjusted angle))) 1e-6)
                                   "The rotation would cross a stereochemical limit at the fixed atom")
                         (update context :document arrange/rotate-branch side adjusted))
+      "flip-alkene" (let [bond (reference context :bonds (:bond command))
+                          fixed (when (contains? command :fixed) (reference context :nodes (:fixed command)))]
+                      (-> (chemistry/alkene-flips document bond)
+                          (.then (fn [sides]
+                                   (let [side (if fixed (some #(when (= fixed (:fixed %)) %) sides) (first sides))]
+                                     (require! side "Choose a fixed end that preserves neighbouring stereochemistry")
+                                     (assoc context :document (:preview side)))))))
       "scale" (let [selection (targets context command)
                     origin (some-> (:center command) point)
                     factor (finite-number (:factor command) "Scale")]
