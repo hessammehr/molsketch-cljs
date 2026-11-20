@@ -138,6 +138,22 @@
     (is (< c (* 0.35 d)))
     (is (< (apply min (map second (curves/bounds-points (get-in forward [:shafts 0 :path])))) -28))))
 
+(deftest shallow-arcs-keep-full-size-heads-through-straight
+  (doseq [type [:normal :fishhook :equilibrium]
+          span [40 80 120]
+          :let [object (editor/arrow-draft type [0 0] [span 0])
+                head-widths (fn [arrow]
+                              (mapv (fn [{:keys [contour]}]
+                                      (let [xs (map first (curves/bounds-points contour))]
+                                        (- (apply max xs) (apply min xs))))
+                                    (:heads (arrows/layout arrow m/reference-style))))
+                straight (head-widths object)]
+          angle [-5.7 -3 -1.5 -0.75 -0.15 0.15 0.75 1.5 3 5.7]
+          :let [arc (arrows/fit-arc-sweep object angle)
+                bent (head-widths (assoc object :arc arc))]]
+    (is (= (count straight) (count bent)))
+    (is (every? #(<= 0.87 % 1.16) (map / bent straight)) (str type " at " span " pt and " angle "°: " bent))))
+
 (deftest editing-an-equilibrium-pair-preserves-the-arc-and-undoes-once
   (let [object {:kind :arrow :arrow-type :equilibrium :from [10 80] :to [90 80]}
         base (assoc m/blank :objects {1 object})
@@ -414,6 +430,26 @@
                              (v/distance-line-section from to point))))]
     (reduce max 0 (concat (map #(distance % b) (curves/samples a))
                           (map #(distance % a) (curves/samples b))))))
+
+(deftest shallow-arc-heads-match-the-native-controls
+  (let [source (cdxml/read (fs/readFileSync "test/fixtures/transfer/shallow-head-grid.cdxml" "utf8"))
+        saved (-> (fs/readFileSync "test/fixtures/native/shallow-head-grid.cdx") cdx/read chemdraw/read)
+        native (native-head-paths (fs/readFileSync "test/fixtures/native/shallow-head-grid.svg" "utf8"))
+        arrows #(mapv val (sort-by key (:objects %)))
+        controls (arrows source)
+        reopened (arrows saved)
+        comparable (juxt :arrow-type :head :tail :head-type :line-type :equilibrium-ratio #(get-in % [:arc :angle]))
+        heads (for [arrow controls
+                    {:keys [contour]} (:heads (arrows/layout arrow (drawing/style source arrow)))]
+                {:arc? (boolean (:arc arrow)) :contour contour})]
+    (is (= 15 (count controls) (count reopened)))
+    (is (= 20 (count heads) (count native)))
+    (is (= (mapv comparable controls) (mapv comparable reopened)))
+    (doseq [[before after] (map vector controls reopened) end [:from :to]]
+      (is (< (v/distance (end before) (end after)) 0.011)))
+    (doseq [[{:keys [arc? contour]} target] (map vector heads native) :when arc?]
+      (let [error (path-difference contour target)]
+        (is (< error 0.2) (str "Shallow head contour difference " error " pt"))))))
 
 (defn native-cubic-paths [filename]
   (let [paths (.getElementsByTagName (xml/parse (fs/readFileSync filename "utf8")) "path")]

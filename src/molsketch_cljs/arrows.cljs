@@ -220,13 +220,17 @@
 (defn arc-inset [position theta sweep tip backward depth rounded?]
   (let [delta (fn [t] (v/displacement tip (position (- theta (* sweep (- 1 t))))))
         measure (if rounded? #(v/inner-product (delta %) backward) #(v/len (delta %)))
-        parameter (curves/point-inset measure depth 64)]
+        fraction (- 1 (curves/point-inset measure depth 64))]
     (if rounded?
-      ;; Native clockwise arcs quantize the tangent-based cutoff to half degrees.
       (let [degrees (v/radian-to-degree (abs sweep))
-            inset (/ (js/Math.round (* 2 degrees (- 1 parameter))) 2)]
-        (min 1 (/ inset degrees)))
-      (- 1 parameter))))
+            exact (* fraction degrees)
+            rounded (/ (js/Math.round (* 2 exact)) 2)
+            ;; A half-degree step can be larger than the whole head on a shallow
+            ;; arc. Keep its measured depth there and ease into native rounding.
+            blend (min 1 (max 0 (- exact 1)))
+            weight (* blend blend (- 3 (* 2 blend)))]
+        (min 1 (/ (+ exact (* weight (- rounded exact))) degrees)))
+      fraction)))
 
 (defn arc-head [tip rear backward angle shape style & [reverse-offset control-scale]]
   ;; Native arc heads have a slightly smaller outline allowance than straight heads.

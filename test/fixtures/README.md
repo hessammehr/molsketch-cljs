@@ -38,6 +38,8 @@ The natural-product panel captures 20-hydroxyecdysone and Kanamycin A at the ref
 
 The equilibrium sheet captures straight and curved arrows with equal and unequal shafts. The native arrow sheet and optional private reference supply independent shaft and head contours for the straight cases.
 
+The shallow-head sheet compares full heads, fishhooks and balanced equilibrium arrows at straight and four shallow angles. The independent ChemDraw SVG checks the sixteen bent heads, and the native CDX re-save checks the editable shaft and head settings. This catches collapsed and oversized heads as a bend passes through straight.
+
 The crossing control compares ten cut stroke and wedge outlines against the native ChemDraw SVG. It covers explicit drawing order, skewed intersections, a bold bond over a double bond, and a split stereowedge.
 
 The custom-abbreviation sheet pairs drawn Cbz and lactoyl groups with their condensed forms. Focused tests check attachment and internal geometry, hidden bond style, and chemical identity after reflection and file reopens.

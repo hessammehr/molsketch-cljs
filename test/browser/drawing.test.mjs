@@ -3124,6 +3124,12 @@ test("choose a pictured arrow style and bend through straight with a live snap o
   await page.mouse.move(centre, axis + 2);
   await flat.waitFor();
   const straight = await path.getAttribute("d");
+  const headInk = canvas.locator('path[stroke-width="0.05"]');
+  const headSize = () => headInk.evaluate(path => {
+    const {width, height} = path.getBBox();
+    return [width, height];
+  });
+  const straightHead = await headSize();
   near((await position("bend"))[1], axis, 0.03);
   await page.keyboard.down("Control");
   await freeBend.waitFor();
@@ -3137,6 +3143,9 @@ test("choose a pictured arrow style and bend through straight with a live snap o
   await freeBend.waitFor();
   await flat.waitFor({ state: "detached" });
   near((await position("bend"))[1], axis + 2, 0.1);
+  await page.mouse.move(centre, axis - 1);
+  near((await position("bend"))[1], axis - 1, 0.1);
+  (await headSize()).forEach((dimension, i) => near(dimension, straightHead[i], 0.2));
   await page.keyboard.up("Meta");
   await flat.waitFor();
   await page.mouse.move(centre, axis - 14);
