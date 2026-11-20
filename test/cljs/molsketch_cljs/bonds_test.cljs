@@ -15,6 +15,7 @@
             [molsketch-cljs.emf-test :refer [records]]
             [molsketch-cljs.formats.xml :as xml]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.selection :as selection]
             [molsketch-cljs.util :as v]
             ["fs" :as fs]))
 
@@ -48,6 +49,34 @@
     (mapv #(mapv js/parseFloat (str/split % #",")) (str/split (:points attrs) #"\s+"))))
 
 (defn rendered-polygons [document id] (shape-polygons (drawing/bond document id)))
+
+(deftest native-wavy-bond-has-continuous-curves-and-a-pickable-stroke
+  (let [root "test/fixtures/native/ecdysteroid-unknown"
+        document (chemdraw/read (cdx/read (fs/readFileSync (str root ".cdx"))))
+        [id bond] (first (filter #(= :wavy (:display (val %))) (:bonds document)))
+        [a b] (m/ends bond)
+        svg (xml/parse (fs/readFileSync (str root ".svg") "utf8"))
+        reference (first (filter #(str/includes? (.getAttribute % "d") " C ")
+                                 (array-seq (.getElementsByTagName svg "path"))))
+        [scale] (path-numbers (.getAttribute reference "transform"))
+        native (mapv vec (partition 2 (map #(* scale %) (path-numbers (.getAttribute reference "d")))))
+        [[tag attrs]] (drawing/bond-primitives (drawing/bond document id))
+        actual (mapv vec (partition 2 (path-numbers (:d attrs))))
+        along-wave (fn [points]
+                     (let [start (first points) axis (v/displacement start (peek points))
+                           [dx dy] (v/normalize axis 1)]
+                       (mapv (fn [point]
+                               (let [delta (v/displacement start point)]
+                                 [(/ (v/inner-product [dx dy] delta) (v/len axis))
+                                  (v/inner-product [(- dy) dx] delta)]))
+                             points)))]
+    (is (= :path tag))
+    (is (= 31 (count native) (count actual)))
+    (is (< (apply max (map v/distance actual native)) 0.2))
+    (is (< (apply max (map v/distance (along-wave actual) (along-wave native))) 0.001))
+    (is (= id (selection/bond-at document (nth actual 12) 0.2)))
+    (is (< (v/distance (first actual) (get-in document [:nodes a :pos])) 1e-8))
+    (is (< (v/distance (peek actual) (second (drawing/visible-bond-axis document a b nil))) 1e-8))))
 
 (deftest snapped-indane-side-chain-matches-the-native-hydroxyl-bond
   (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/local-bond-snap.cdxml" "utf8"))

@@ -4682,6 +4682,7 @@ test("recreate the reference ecdysteroid from a blank drawing and reopen both Ch
     return file;
   }
   const epimer = identity.replace("[C@](C)(O)", "[C@@](C)(O)");
+  const unknown = identity.replace("[C@](C)(O)", "C(C)(O)");
   async function assertIdentity(expected = identity) {
     assert.equal((await readFile(await (await download("smiles")).path(), "utf8")).trim(), expected);
   }
@@ -4792,6 +4793,18 @@ test("recreate the reference ecdysteroid from a blank drawing and reopen both Ch
   await click(800, 450);
   await screenshot(page, "standalone-ecdysteroid-epimer.png");
   const epimerFiles = await savePair("standalone-ecdysteroid-epimer");
+  await page.mouse.click(centerX, centerY, { button: "right" });
+  await page.getByRole("menu", { name: "Atom options" })
+    .getByRole("menuitem", { name: "Mark stereochemistry unknown", exact: true }).click();
+  await page.getByRole("status").getByText("Stereochemistry marked unknown", { exact: true }).waitFor();
+  await assertIdentity(unknown);
+  await canvas.press("Control+z");
+  await assertIdentity(epimer);
+  await canvas.press("Control+Shift+z");
+  await assertIdentity(unknown);
+  await click(800, 450);
+  await screenshot(page, "standalone-ecdysteroid-unknown.png");
+  const unknownFiles = await savePair("standalone-ecdysteroid-unknown");
   const parse = file => new DOMParser().parseFromString(file.buffer.toString("utf8"), "application/xml");
   const xml = parse(exported[0]);
   const flipped = parse(epimerFiles[0]);
@@ -4799,7 +4812,12 @@ test("recreate the reference ecdysteroid from a blank drawing and reopen both Ch
   const bondStyles = doc => Array.from(doc.getElementsByTagName("b"), b => b.getAttribute("Display"));
   assert.deepEqual(atomsAt(flipped), atomsAt(xml));
   const initialStyles = bondStyles(xml);
-  assert.equal(bondStyles(flipped).filter((style, index) => style !== initialStyles[index]).length, 2);
+  const flippedStyles = bondStyles(flipped);
+  assert.equal(flippedStyles.filter((style, index) => style !== initialStyles[index]).length, 2);
+  const uncertain = parse(unknownFiles[0]);
+  assert.deepEqual(atomsAt(uncertain), atomsAt(xml));
+  const uncertainStyles = bondStyles(uncertain);
+  assert.deepEqual(uncertainStyles.filter((style, index) => style !== flippedStyles[index]).sort(), ["Solid", "Wavy"]);
   const saved = Array.from(xml.getElementsByTagName("n"), node => node.getAttribute("p").split(" ").map(Number));
   assert.equal(saved.length, coordinates.length);
   const origin = [0, 1].map(axis => Math.min(...saved.map(pos => pos[axis])));
@@ -4812,30 +4830,40 @@ test("recreate the reference ecdysteroid from a blank drawing and reopen both Ch
     const buffer = await readFile(new URL(`../fixtures/native/${name}`, import.meta.url));
     epimerFiles.push({ name, mimeType: "application/octet-stream", buffer });
   }
-  for (const file of [...exported, ...epimerFiles]) {
+  const nativeUnknown = "ecdysteroid-unknown.cdx";
+  unknownFiles.push({ name: nativeUnknown, mimeType: "application/octet-stream",
+    buffer: await readFile(new URL(`../fixtures/native/${nativeUnknown}`, import.meta.url)) });
+  for (const file of [...exported, ...unknownFiles, ...epimerFiles]) {
     await tools.getByText("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
     await tools.getByText("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await countBonds(37);
-    await assertIdentity(file.name.includes("-epimer.") ? epimer : identity);
+    await assertIdentity(file.name.includes("-unknown.") ? unknown : file.name.includes("-epimer.") ? epimer : identity);
   }
 
-  await canvas.press("Control+Shift+k");
   const commands = page.getByRole("dialog", { name: "Drawing commands" });
-  const state = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
   const expectedCentre = coordinates[22].map((value, index) => value + origin[index]);
-  const center = state.nodes.find(node => distance(node.pos, expectedCentre) < 0.02);
-  assert.ok(center);
-  await commands.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
-    version: 1, base: state.revision, commands: [{ op: "invert-stereocentre", id: center.id }],
-  }));
-  await commands.getByRole("button", { name: "Preview commands" }).click();
-  await commands.getByRole("img", { name: "After commands" }).waitFor();
-  await commands.getByRole("button", { name: "Apply commands" }).click();
-  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  async function editCentre(op) {
+    await canvas.press("Control+Shift+k");
+    const state = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+    const center = state.nodes.find(node => distance(node.pos, expectedCentre) < 0.02);
+    assert.ok(center);
+    await commands.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+      version: 1, base: state.revision, commands: [{ op, id: center.id }],
+    }));
+    await commands.getByRole("button", { name: "Preview commands" }).click();
+    await commands.getByRole("img", { name: "After commands" }).waitFor();
+    await commands.getByRole("button", { name: "Apply commands" }).click();
+    await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  }
+  await editCentre("invert-stereocentre");
   await assertIdentity();
+  await canvas.press("Control+z");
+  await assertIdentity(epimer);
+  await editCentre("mark-stereo-unknown");
+  await assertIdentity(unknown);
   await canvas.press("Control+z");
   await assertIdentity(epimer);
 });

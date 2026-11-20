@@ -59,7 +59,7 @@
 (defn coordinates [text]
   (mapv vec (partition 2 (map js/parseFloat (str/split text #"[ ,]+")))))
 
-(defn ink [[tag {:keys [x1 y1 x2 y2 stroke stroke-width stroke-dasharray fill points]}] dash?]
+(defn ink [[tag {:keys [x1 y1 x2 y2 stroke stroke-width stroke-dasharray fill points]} :as primitive] dash?]
   (case tag
     :line (let [from [x1 y1] to [x2 y2]
                 outlines (if (and dash? stroke-dasharray)
@@ -70,6 +70,8 @@
                (cond-> [[fill vertices]]
                  stroke (conj [stroke (stroke-outline (conj vertices (first vertices)) stroke-width)])))
     :polyline [[stroke (stroke-outline (coordinates points) stroke-width)]]
+    :path (when-let [curve (::curve (meta primitive))]
+            [[stroke (stroke-outline (curves/samples curve) stroke-width)]])
     []))
 
 (defn projection [origin axis point]

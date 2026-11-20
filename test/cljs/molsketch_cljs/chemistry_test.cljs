@@ -218,6 +218,21 @@
 (deftest chemical-loss-is-explicit
   (is (thrown-with-msg? js/Error #"Expand these labels" (chemistry/write-mol (assoc-in ethanol [:nodes 3 :label] "OEt")))))
 
+(deftest native-wavy-bond-and-absolute-centres-retain-their-meaning-in-ctfiles
+  (async done
+    (let [document (-> (fs/readFileSync "test/fixtures/native/ecdysteroid-unknown.cdx") cdx/read chemdraw/read)]
+      (-> (js/Promise.all #js [(chemistry/export-ctfile document :mol)
+                              (chemistry/export-ctfile document :sdf)])
+          (.then (fn [result]
+                   (let [[mol sdf] (array-seq result)
+                         graphs [(chemistry/read-mol (:text mol)) (first (molfile/sdf-records (:text sdf)))]]
+                     (doseq [graph graphs]
+                       (is (= 1 (:mol-chiral graph)))
+                       (is (= 1 (count (filter #(= :wavy (:display %)) (vals (:bonds graph)))))))
+                     (js/Promise.all (into-array (map chemistry/export-smiles (cons document graphs)))))))
+          (.then (fn [result] (is (apply = (array-seq result))) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
 (deftest combining-v2000-scopes-preserves-legacy-stereo-and-isotope-mass
   (async done
     (let [source (fs/readFileSync "test/fixtures/transfer/legacy-stereo.sdf" "utf8")

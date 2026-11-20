@@ -526,10 +526,8 @@
                                        {:key i})))
                         [offset (- offset)]))
          (= display :wavy)
-         (let [n 12]
-           [:polyline (merge attrs {:points (points (for [i (range (inc n))]
-                                                     (shift (v/translate p (v/scale (v/displacement p q) (/ i n)))
-                                                            (* (if (odd? i) 1 -1) width))))})])
+         (let [wave (arrows/wavy-path [(curves/line q p)] s true)]
+           (with-meta [:path (assoc attrs :d (curves/data wave))] {::crossings/curve wave}))
          :else
          (let [spacing (bond-separation document b)
                side (if (> order 1) (double-side document b) 0)

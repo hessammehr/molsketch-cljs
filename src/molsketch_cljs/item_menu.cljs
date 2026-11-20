@@ -94,7 +94,7 @@
                :on-click #(choose! session #{target} edit! true)}
       "Edit arrow…"]]))
 
-(defn- atom-bond-panel [{:keys [app-state] :as session} {:keys [target style]} options previews edit! clean! flip! invert!]
+(defn- atom-bond-panel [{:keys [app-state] :as session} {:keys [target style]} options previews edit! clean! flip! stereo!]
   (let [state @app-state
         document (editor/document state)
         atom? (= :nodes (first target))
@@ -102,7 +102,7 @@
         abbreviation (when atom? (:abbreviation entity))
         selection (:selection state)
         stereocentre (when-not atom? (m/wedged-atom entity))
-        invertible (editor/inversion-target document target)
+        center (editor/stereocentre-target document target)
         stereo-items (cond
                        (and (selection target) (< 1 (count selection))) selection
                        stereocentre #{[:nodes stereocentre]}
@@ -134,10 +134,14 @@
           [:button {:type "button" :role "menuitem" :aria-label action :title (str action " (" sign ")")
                     :on-click #(choose (fn [] (swap! app-state editor/adjust-charge delta)) false)}
            (str "Charge " sign)])])
-     (when invertible
-       [:button {:type "button" :role "menuitem" :title "Shift+I"
-                 :on-click #(choose (fn [] (invert! invertible)) false)}
-        "Invert stereocentre"])
+     (when center
+       [:<>
+        [:button {:type "button" :role "menuitem" :title "Shift+I"
+                  :on-click #(choose (fn [] (stereo! center :invert)) false)}
+         "Invert stereocentre"]
+        [:button {:type "button" :role "menuitem"
+                  :on-click #(choose (fn [] (stereo! center :unknown)) false)}
+         "Mark stereochemistry unknown"]])
      (when (seq (m/stereo-targets document stereo-items))
        [:button {:type "button" :role "menuitem" :title "Shift+S"
                  :on-click #(choose! session stereo-items (fn [] (swap! app-state editor/begin-stereo-edit)) true)}
@@ -172,7 +176,7 @@
                  :on-click #(choose edit! true)}
         (if atom? "Edit atom…" "Edit bond…")])]))
 
-(defn panel [session menu options previews edit! clean! flip! invert!]
+(defn panel [session menu options previews edit! clean! flip! stereo!]
   (if (= :objects (first (:target menu)))
     [arrow-panel session menu edit!]
-    [atom-bond-panel session menu options previews edit! clean! flip! invert!]))
+    [atom-bond-panel session menu options previews edit! clean! flip! stereo!]))

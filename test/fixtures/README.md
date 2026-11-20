@@ -174,6 +174,8 @@ native/grown-intermediate-condition.cdx is ChemDraw 18’s re-save of the standa
 
 native/ecdysteroid-epimer.cdx and .cdxml are ChemDraw 18 re-saves of the reference ecdysteroid redrawn from a blank canvas and inverted at one side-chain centre. The two bonds that mark that centre swap wedge and hash. Both re-saves retain all 11 oriented stereobonds and the same epimer. CDX retains all 34 atom positions exactly, and CDXML rounds them by at most 0.006 pt.
 
+native/ecdysteroid-unknown.cdx and .svg come from ChemDraw 18 after marking that centre unknown in Molsketch. The sample keeps nine oriented stereobonds and one wavy bond. The wavy bond’s Bézier controls agree with the native wave within 0.001 after aligning and scaling along its axis. The oxygen end differs by 0.187 pt along the axis.
+
 ## Reviewing changes
 
 transfer/doublet-resources-input.cdxml records the corrected exporter output for the synthetic atom sheet. transfer/doublet-resources-native.cdxml is ChemDraw 18's saved result from an XML-equivalent control with its resource tables before the page. The doublet remains chemically identified, without an unspecified-node warning. Moving only the tables resolved the CDXML failure; FractionalWidths-only and InterpretChemically-only controls did not. These are interoperability evidence, not additional independent visual targets. The separate binary CDX doublet issue and native triplet normalization remain under investigation.

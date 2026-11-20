@@ -248,30 +248,58 @@
           {:stereo (get-in table [:atoms index :stereo])
            :table (update-in (select-keys table [:atoms :bonds :stereoGroups]) [:atoms index] dissoc :stereo)})))))
 
-(defn invert-stereocentre [document id]
+(defn- require-stereocentre-wedges [document id]
   (let [wedges (m/stereocentre-bonds document id)]
-    (when-not (seq wedges)
-      (throw (ex-info "Choose a stereocentre with a wedge or hashed wedge" {})))
-    (let [selection (m/molecular-items document (m/component document id))
-          native? (or (:cdx-source document) (seq (:cdx-imports document)))
-          updated (reduce (fn [drawing [bond-id bond]]
-                            (m/edit-bond drawing bond-id
-                                         (cond-> {:display (m/opposite-wedge-face (:display bond))}
-                                           native? (assoc :clear-source-stereo? true))))
-                          (update-in document [:nodes id]
-                                     #(cond-> (dissoc % :mol-parity)
-                                        native? (assoc :clear-source-stereo? true)))
-                          wedges)
-          signature #(tetrahedral-signature % selection id)]
-      (-> (signature document)
+    (or (seq wedges)
+        (throw (ex-info "Choose a stereocentre with a wedge or hashed wedge" {})))))
+
+(defn- rewrite-wedges [document id wedges properties]
+  (let [native? (or (:cdx-source document) (seq (:cdx-imports document)))]
+    (reduce (fn [drawing [bond-id bond]]
+              (m/edit-bond drawing bond-id (cond-> (properties bond)
+                                             native? (assoc :clear-source-stereo? true))))
+            (update-in document [:nodes id]
+                       #(cond-> (dissoc % :mol-parity) native? (assoc :clear-source-stereo? true)))
+            wedges)))
+
+(defn invert-stereocentre [document id]
+  (let [wedges (require-stereocentre-wedges document id)
+        selection (m/molecular-items document (m/component document id))
+        updated (rewrite-wedges document id wedges #(hash-map :display (m/opposite-wedge-face (:display %))))
+        signature #(tetrahedral-signature % selection id)]
+    (-> (signature document)
+        (.then (fn [{:keys [stereo] :as before}]
+                 (if-let [opposite ({"cw" "ccw" "ccw" "cw"} stereo)]
+                   (-> (signature updated)
+                       (.then (fn [after]
+                                (when-not (= (assoc before :stereo opposite) after)
+                                  (throw (ex-info "Inversion would change another stereochemical assignment" {})))
+                                (m/retain-warnings updated))))
+                   (throw (ex-info "This atom has no assigned tetrahedral configuration" {}))))))))
+
+(defn mark-stereo-unknown [document id]
+  (let [wedges (require-stereocentre-wedges document id)
+        selection (m/molecular-items document (m/component document id))
+        signature #(tetrahedral-signature % selection id)
+        reference (update-in document [:nodes id] dissoc :stereo-group :stereo-label :stereo-label-hidden?)
+        plain (rewrite-wedges reference id wedges
+                              (fn [bond]
+                                ;; Keep the narrow end first, as in the chemical export of the original wedge.
+                                {:display :solid :ends (into [id] (disj (:nodes bond) id))}))
+        candidates (sort-by (fn [[bond-id bond]]
+                              [(count (m/incident-bonds document (first (disj (:nodes bond) id)))) bond-id])
+                            wedges)]
+    (letfn [(place-wave [expected [[bond-id] & remaining]]
+              (if bond-id
+                (let [updated (m/edit-bond plain bond-id {:display :wavy})]
+                  (.then (signature updated)
+                         #(if (= expected %) (m/retain-warnings updated) (place-wave expected remaining))))
+                (throw (ex-info "Marking this centre unknown would change another stereochemical assignment" {}))))]
+      (-> (signature reference)
           (.then (fn [{:keys [stereo] :as before}]
-                   (if-let [opposite ({"cw" "ccw" "ccw" "cw"} stereo)]
-                     (-> (signature updated)
-                         (.then (fn [after]
-                                  (when-not (= (assoc before :stereo opposite) after)
-                                    (throw (ex-info "Inversion would change another stereochemical assignment" {})))
-                                  (m/retain-warnings updated))))
-                     (throw (ex-info "This atom has no assigned tetrahedral configuration" {})))))))))
+                   (when-not (#{"cw" "ccw"} stereo)
+                     (throw (ex-info "This atom has no assigned tetrahedral configuration" {})))
+                   (place-wave (assoc before :stereo nil) candidates)))))))
 
 (defn edit-stereo [document ids changes]
   (when (empty? ids) (throw (ex-info "Select a stereocentre with a wedge or hashed wedge" {})))
@@ -663,6 +691,18 @@
   (-> (retain-legacy-stereo (require-chemical-graph document) :smiles)
       (.then write-graph-smiles)))
 
+(defn- preserve-absolute-ctfile-stereo [graph]
+  (if (and (not= 1 (:mol-chiral graph))
+           (empty? (m/stereo-groups graph))
+           (not-any? #(legacy-record? graph %) (m/drawing-records graph))
+           (or (some m/wedged-atom (vals (:bonds graph)))
+               (some #(#{1 2} (:mol-parity %)) (vals (:nodes graph)))))
+    ;; Drawn tetrahedral assignments are absolute unless the source declares a legacy scope.
+    (-> (assigned-tetrahedra graph)
+        (.then #(if (seq %) (assoc graph :mol-chiral 1) graph)
+               (constantly graph)))
+    (js/Promise.resolve graph)))
+
 (defn export-ctfile [document format]
   (let [graph (mol-graph document)
         graphs (if (= format :sdf) (sdf-documents graph) [graph])]
@@ -670,8 +710,11 @@
         (.then (fn [result]
                  (let [result (vec (array-seq result))
                        promoted? (not= graphs result)
-                       text (cond
-                              (= format :sdf) (molfile/write-sdf result)
-                              (and (not promoted?) (original-mol? document)) (get-in document [:mol-source :text])
-                              :else (molfile/write (first result)))]
-                   {:text text :warnings (mol-warnings document format promoted?)}))))))
+                       warnings (mol-warnings document format promoted?)]
+                   (if (and (= format :mol) (not promoted?) (original-mol? document))
+                     {:text (get-in document [:mol-source :text]) :warnings warnings}
+                     (-> (js/Promise.all (into-array (map preserve-absolute-ctfile-stereo result)))
+                         (.then (fn [prepared]
+                                  {:text (if (= format :sdf) (molfile/write-sdf (array-seq prepared))
+                                             (molfile/write (aget prepared 0)))
+                                   :warnings warnings}))))))))))

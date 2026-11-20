@@ -228,6 +228,7 @@
    "fill-ring" [:at :color]
    "set-atom" [:id :properties] "adjust-charge" [:id :delta] "set-bond" [:id :properties]
    "invert-stereocentre" [:id]
+   "mark-stereo-unknown" [:id]
    "stereo-group" [:items :group :show-label]
    "condense" [:id :items :label :atom] "expand" [:items]
    "caption" [:id :pos :text :runs :style :text-anchor] "set-caption" [:id :text :runs :style :text-anchor]
@@ -343,6 +344,8 @@
                         (assoc context :document (m/edit-atom document atom-id (atoms/adjust-charge document atom-id delta))))
       "set-bond" (assoc context :document (construction/change-bond document (reference context :bonds id) (bond-properties properties)))
       "invert-stereocentre" (-> (chemistry/invert-stereocentre document (reference context :nodes id))
+                               (.then #(assoc context :document %)))
+      "mark-stereo-unknown" (-> (chemistry/mark-stereo-unknown document (reference context :nodes id))
                                (.then #(assoc context :document %)))
       "stereo-group" (let [changes (select-keys command [:group :show-label])
                            ids (m/stereo-targets document (targets context command))]

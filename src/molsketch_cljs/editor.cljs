@@ -95,14 +95,14 @@
                                              (:reaction-spacing-message (or (:gesture state) (:atom-edit state) (:branch-edit state)
                                                                            (:cleanup-edit state)))))
         (dissoc :gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
-                :transform-edit :alignment :branch-edit :reaction-edit :reaction-extension :bridge :cleanup-edit :stereo-inversion)
+                :transform-edit :alignment :branch-edit :reaction-edit :reaction-extension :bridge :cleanup-edit :stereocentre-edit)
         (update :selection #(m/expand-selection document (set/intersection % items)))
         (update :hover #(when (items %) %)))))
 
 (defn cancel [state]
   (cond-> (dissoc state :gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
-                  :transform-edit :alignment :branch-edit :template-preview :reaction-extension :bridge :cleanup-edit :stereo-inversion)
-    (:stereo-inversion state) (assoc :message "Stereocentre inversion cancelled")
+                  :transform-edit :alignment :branch-edit :template-preview :reaction-extension :bridge :cleanup-edit :stereocentre-edit)
+    (:stereocentre-edit state) (assoc :message "Stereocentre edit cancelled")
     (:nudge state) (assoc :message "Move cancelled")
     (:alignment state) (assoc :message "Alignment cancelled")
     (:branch-edit state) (assoc :message (if (get-in state [:branch-edit :flip-alkene?])
@@ -2025,7 +2025,7 @@
                    :message (cond remove? "Caption removed" existing? "Caption updated"
                                   condition "Reaction condition placed" :else "Caption placed")))))))
 
-(defn inversion-target [document [kind id]]
+(defn stereocentre-target [document [kind id]]
   (let [center (case kind
                  :nodes id
                  :bonds (m/wedged-atom (get-in document [:bonds id]))

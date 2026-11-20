@@ -368,24 +368,27 @@
         (.then #(swap! app-state editor/finish-alkene-preview request % nil))
         (.catch #(swap! app-state editor/finish-alkene-preview request nil (.-message %))))))
 
-(defn invert-stereocentre! [{:keys [app-state]} id]
-  (let [{:keys [history selection] :as start} @app-state
+(defn change-stereocentre! [{:keys [app-state]} id action]
+  (let [[edit message] (case action
+                         :invert [chemistry/invert-stereocentre "Stereocentre inverted"]
+                         :unknown [chemistry/mark-stereo-unknown "Stereochemistry marked unknown"])
+        {:keys [history selection] :as start} @app-state
         request (js-obj)
         finish! (fn [document error]
                   (swap! app-state
                          (fn [state]
-                           (if (identical? request (:stereo-inversion state))
-                             (let [state (dissoc state :stereo-inversion)]
+                           (if (identical? request (:stereocentre-edit state))
+                             (let [state (dissoc state :stereocentre-edit)]
                                (if (and (identical? history (:history state)) (= selection (:selection state))
                                         (not (editor/editing? state)))
                                  (if error
                                    (assoc state :message error)
-                                   (assoc (editor/commit state document) :message "Stereocentre inverted"))
-                                 (assoc state :message "Stereocentre inversion cancelled")))
+                                   (assoc (editor/commit state document) :message message))
+                                 (assoc state :message "Stereocentre edit cancelled")))
                              state))))]
-    (swap! app-state assoc :stereo-inversion request :message "Checking stereochemistry…")
+    (swap! app-state assoc :stereocentre-edit request :message "Checking stereochemistry…")
     (-> (js/Promise.resolve)
-        (.then #(chemistry/invert-stereocentre (editor/document start) id))
+        (.then #(edit (editor/document start) id))
         (.then #(finish! % nil))
         (.catch #(finish! nil (.-message %))))))
 
@@ -554,8 +557,8 @@
             (do (when-not (.-repeat event)
                   (let [item (or (some->> (editor/pointer-position state) (editor/target state))
                                  (item-menu/keyboard-target state))]
-                    (if-let [center (editor/inversion-target (editor/document state) item)]
-                      (invert-stereocentre! session center)
+                    (if-let [center (editor/stereocentre-target (editor/document state) item)]
+                      (change-stereocentre! session center :invert)
                       (message! session "Choose a stereocentre with a wedge or hashed wedge"))))
                 true)
             (and (= lower "s") (.-shiftKey event)) (do (swap! app-state editor/begin-stereo-edit) true)
@@ -2122,7 +2125,7 @@
       (when-let [menu (:item-menu state)]
         ^{:key (:target menu)} [item-menu/panel session menu brush-options brush-previews
                                #(edit-item! session) #(clean! session true) #(begin-alkene-flip! session %)
-                               #(invert-stereocentre! session %)])
+                               #(change-stereocentre! session %1 %2)])
       (when (and (empty? (:nodes document)) (empty? (:objects document)) (not (editor/import-placement? state)))
         [:div.empty-hint "Choose Bond or Ring to start drawing. You can also paste SMILES or drop a file."])]
      (when (:template-panel state) [template-panel/panel session])

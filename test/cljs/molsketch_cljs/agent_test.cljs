@@ -395,6 +395,32 @@
           (.then (fn [_] (is false "Inverted an unassigned centre") (done)))
           (.catch (fn [error] (is (re-find #"^Command 3: .*no assigned tetrahedral configuration" (.-message error))) (done)))))))
 
+(deftest unknown-stereocentre-leaves-the-other-relative-centre-assigned
+  (async done
+    (let [commands [{:op "insert" :text "F[C@H](Cl)[C@H](Br)O" :atoms [nil "left" nil "right" nil nil]}
+                    {:op "stereo-group" :group "or14" :items [["nodes" "left"] ["nodes" "right"]]}]]
+      (-> (agent/apply-plan m/blank #{} (plan m/blank #{} commands))
+          (.then (fn [{:keys [document selection ids]}]
+                   (let [center (second (ids "left"))
+                         [id wedge] (first (m/stereocentre-bonds document center))
+                         reversed (m/edit-bond document id {:ends (vec (reverse (m/ends wedge)))
+                                                           :display (m/opposite-wedge-end (:display wedge))})]
+                     (-> (agent/apply-plan reversed selection
+                                           (plan reversed selection [{:op "mark-stereo-unknown" :id center}]))
+                         (.then (fn [{:keys [document]}]
+                                  (let [mol (molfile/write document)
+                                        reopened (molfile/read mol)]
+                                    (is (= {[:or 14] #{(second (ids "right"))}} (m/stereo-groups document)))
+                                    (is (= :wavy (get-in document [:bonds id :display])))
+                                    (is (= center (first (m/ends (get-in document [:bonds id])))))
+                                    (is (str/includes? mol " CFG=2"))
+                                    (is (= 1 (count (filter #(= :wavy (:display %)) (vals (:bonds reopened))))))
+                                    (js/Promise.all #js [(chemistry/write-smiles document)
+                                                         (chemistry/write-smiles reopened)
+                                                         (chemistry/canonical-smiles "FC(Cl)[C@H](Br)O |o1:3|")]))))))))
+          (.then (fn [smiles] (is (apply = (array-seq smiles))) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
 (deftest assigning-one-relative-group-to-two-stereocentres
   (async done
     (let [commands [{:op "insert" :text "F[C@H](Cl)[C@H](Br)O" :atoms [nil "left" nil "right" nil nil]}
