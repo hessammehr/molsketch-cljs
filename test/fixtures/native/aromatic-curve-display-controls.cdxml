@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE CDXML SYSTEM "http://www.cambridgesoft.com/xml/cdxml.dtd">
+<CDXML CreationProgram="ChemDraw 18.0.0.231" Name="circle-display-matrix-native.cdxml" BoundingBox="39.27 47.37 485.41 365.78" WindowPosition="0 0" WindowSize="0 0" FractionalWidths="yes" InterpretChemically="yes" ShowAtomQuery="yes" ShowAtomStereo="no" ShowAtomEnhancedStereo="yes" ShowAtomNumber="no" ShowResidueID="no" ShowBondQuery="yes" ShowBondRxn="yes" ShowBondStereo="no" ShowTerminalCarbonLabels="no" ShowNonTerminalCarbonLabels="no" HideImplicitHydrogens="no" LabelFont="21" LabelSize="10" LabelFace="96" CaptionFont="21" CaptionSize="12" HashSpacing="1.93" MarginWidth="1.60" LineWidth="0.91" BoldWidth="2" BondLength="14.40" BondSpacing="18" ChainAngle="120" LabelJustification="Auto" CaptionJustification="Left" AminoAcidTermini="HOH" ShowSequenceTermini="yes" ShowSequenceBonds="yes" ShowSequenceUnlinkedBranches="no" ResidueWrapCount="40" ResidueBlockCount="10" ResidueZigZag="yes" NumberResidueBlocks="no" PrintMargins="36 36 36 36" MacPrintInfo="0003000000480048000000000333023CFFF5FFF5033F02480367057B03DF0002000000480048000000000333023C000100000064000000010001010100000001270F000100010000000000000000000000000002001901900000000000400000000000000000000100000000000000000000000000000000" ChemPropName="" ChemPropFormula="Chemical Formula: " ChemPropExactMass="Exact Mass: " ChemPropMolWt="Molecular Weight: " ChemPropMOverZ="m/z: " ChemPropAnalysis="Elemental Analysis: " ChemPropBoilingPt="Boiling Point: " ChemPropMeltingPt="Melting Point: " ChemPropCritTemp="Critical Temp: " ChemPropCritPres="Critical Pres: " ChemPropCritVol="Critical Vol: " ChemPropGibbs="Gibbs Energy: " ChemPropLogP="Log P: " ChemPropMR="MR: " ChemPropHenry="Henry's Law: " ChemPropEForm="Heat of Form: " ChemProptPSA="tPSA: " ChemPropID="" ChemPropFragmentLabel="" color="0" bgcolor="1" RxnAutonumberStart="1" RxnAutonumberConditions="no" RxnAutonumberStyle="Roman" RxnAutonumberFormat="(#)">
+ <colortable>
+  <color r="1" g="1" b="1" />
+  <color r="0" g="0" b="0" />
+ </colortable>
+ <fonttable>
+  <font id="21" charset="x-mac-roman" name="Helvetica" />
+ </fonttable>
+ <page id="1000" BoundingBox="0 0 523 770">
+  <fragment id="2064" BoundingBox="50.07 82.07 79.93 107.92" Z="394">
+   <n id="2001" p="50.60 95" Z="395" AS="N" />
+   <n id="2002" p="57.80 107.47" Z="396" AS="N" />
+   <n id="2003" p="72.20 107.47" Z="397" AS="N" />
+   <n id="2004" p="79.40 95" Z="398" AS="N" />
+   <n id="2005" p="72.20 82.53" Z="399" AS="N" />
+   <n id="2006" p="57.80 82.53" Z="400" AS="N" />
+   <b id="2007" Z="401" B="2001" E="2002" Order="1.5" BS="N" />
+   <b id="2008" Z="402" B="2002" E="2003" Order="1.5" BS="N" />
+   <b id="2009" Z="403" B="2003" E="2004" Order="1.5" BS="N" />
+   <b id="2010" Z="404" B="2004" E="2005" Order="1.5" BS="N" />
+   <b id="2011" Z="405" B="2005" E="2006" Order="1.5" BS="N" />
+   <b id="2012" Z="406" B="2006" E="2001" Order="1.5" BS="N" />
+   <graphic id="2800" BoundingBox="58.39 95 65 95" Z="407" GraphicType="Oval" OvalType="Circle" Center3D="65 95 0" MajorAxisEnd3D="58.39 95 0" MinorAxisEnd3D="65 88.39 0" />
+  </fragment>
+  <fragment id="2165" BoundingBox="39.27 160.84 90.73 199.15" Z="408">
+   <n id="2113" p="39.80 173.77" Z="409" AS="N" />
+   <n id="2114" p="47 186.23" Z="410" AS="N" />
+   <n id="2115" p="61.40 186.23" Z="411" AS="N" />
+   <n id="2116" p="68.60 173.77" Z="412" AS="N" />
+   <n id="2117" p="61.40 161.30" Z="413" AS="N" />
+   <n id="2118" p="47 161.30" Z="414" AS="N" />
+   <n id="2125" p="83 173.77" Z="415" AS="N" />
+   <n id="2126" p="90.20 186.23" Z="416" AS="N" />
+   <n id="2127" p="83 198.70" Z="417" AS="N" />
+   <n id="2128" p="68.60 198.70" Z="418" AS="N" />
+   <b id="2132" Z="419" B="2127" E="2128" BS="N" />
+   <b id="2133" Z="420" B="2128" E="2115" Order="1.5" BS="N" />
+   <b id="2119" Z="421" B="2113" E="2114" Order="1.5" BS="N" />
+   <b id="2120" Z="422" B="2114" E="2115" BS="N" />
+   <b id="2121" Z="423" B="2115" E="2116" Order="1.5" BS="N" />
+   <b id="2122" Z="424" B="2116" E="2117" Order="1.5" BS="N" />
+   <b id="2123" Z="425" B="2117" E="2118" BS="N" />
+   <b id="2124" Z="426" B="2118" E="2113" Order="1.5" BS="N" />
+   <b id="2129" Z="427" B="2116" E="2125" BS="N" />
+   <b id="2130" Z="428" B="2125" E="2126" Order="1.5" BS="N" />
+   <b id="2131" Z="429" B="2126" E="2127" Order="1.5" BS="N" />
+   <graphic id="2900" BoundingBox="47.59 173.77 54.20 173.77" Z="430" GraphicType="Oval" OvalType="Circle" Center3D="54.20 173.77 0" MajorAxisEnd3D="47.59 173.77 0" MinorAxisEnd3D="54.20 167.16 0" />
+   <graphic id="2901" BoundingBox="69.19 186.23 75.80 186.23" Z="431" GraphicType="Oval" OvalType="Circle" Center3D="75.80 186.23 0" MajorAxisEnd3D="69.19 186.23 0" MinorAxisEnd3D="75.80 179.63 0" />
+  </fragment>
+  <fragment id="3064" BoundingBox="147.22 80.94 178.78 108.27" Z="466">
+   <n id="3001" p="148.60 95" Z="467" AS="N" />
+   <n id="3002" p="155.80 107.47" Z="468" AS="N" />
+   <n id="3003" p="170.20 107.47" Z="469" AS="N" />
+   <n id="3004" p="177.40 95" Z="470" AS="N" />
+   <n id="3005" p="170.20 82.53" Z="471" AS="N" />
+   <n id="3006" p="155.80 82.53" Z="472" AS="N" />
+   <b id="3007" Z="473" BondSpacing="0" BondSpacingAbs="0" B="3001" E="3002" Order="2" DoublePosition="Center" BS="N" BondCircularOrdering="3012 0 0 3008" />
+   <b id="3008" Z="474" B="3002" E="3003" BS="N" />
+   <b id="3009" Z="475" BondSpacing="0" BondSpacingAbs="0" B="3003" E="3004" Order="2" DoublePosition="Center" BS="N" BondCircularOrdering="3008 0 0 3010" />
+   <b id="3010" Z="476" B="3004" E="3005" BS="N" />
+   <b id="3011" Z="477" BondSpacing="0" BondSpacingAbs="0" B="3005" E="3006" Order="2" DoublePosition="Center" BS="N" BondCircularOrdering="3010 0 0 3012" />
+   <b id="3012" Z="478" B="3006" E="3001" BS="N" />
+   <curve id="3800" Z="479" CurveType="1" ArrowheadType="Solid" Closed="yes" CurvePoints="169.61 95 169.61 95 169.61 98.65 166.65 101.61 163 101.61 159.35 101.61 156.39 98.65 156.39 95 156.39 91.35 159.35 88.39 163 88.39 166.65 88.39 169.61 91.35 169.61 95 169.61 95" />
+  </fragment>
+  <fragment id="3165" BoundingBox="136.42 159.71 189.58 200.29" Z="480">
+   <n id="3113" p="137.80 173.77" Z="481" AS="N" />
+   <n id="3114" p="145 186.23" Z="482" AS="N" />
+   <n id="3115" p="159.40 186.23" Z="483" AS="N" />
+   <n id="3116" p="166.60 173.77" Z="484" AS="N" />
+   <n id="3117" p="159.40 161.30" Z="485" AS="N" />
+   <n id="3118" p="145 161.30" Z="486" AS="N" />
+   <n id="3125" p="181 173.77" Z="487" AS="N" />
+   <n id="3126" p="188.20 186.23" Z="488" AS="N" />
+   <n id="3127" p="181 198.70" Z="489" AS="N" />
+   <n id="3128" p="166.60 198.70" Z="490" AS="N" />
+   <b id="3132" Z="491" BondSpacing="0" BondSpacingAbs="0" B="3127" E="3128" Order="2" DoublePosition="Center" BS="N" BondCircularOrdering="0 3131 3133 0" />
+   <b id="3133" Z="492" B="3128" E="3115" BS="N" />
+   <b id="3119" Z="493" BondSpacing="0" BondSpacingAbs="0" B="3113" E="3114" Order="2" DoublePosition="Center" BS="N" BondCircularOrdering="3124 0 0 3120" />
+   <b id="3120" Z="494" B="3114" E="3115" BS="N" />
+   <b id="3121" Z="495" BondSpacing="0" BondSpacingAbs="0" B="3115" E="3116" Order="2" DoublePosition="Center" BS="N" BondCircularOrdering="3120 3133 3129 3122" />
+   <b id="3122" Z="496" B="3116" E="3117" BS="N" />
+   <b id="3123" Z="497" BondSpacing="0" BondSpacingAbs="0" B="3117" E="3118" Order="2" DoublePosition="Center" BS="N" BondCircularOrdering="3122 0 0 3124" />
+   <b id="3124" Z="498" B="3118" E="3113" BS="N" />
+   <b id="3129" Z="499" B="3116" E="3125" BS="N" />
+   <b id="3130" Z="500" BondSpacing="0" BondSpacingAbs="0" B="3125" E="3126" Order="2" DoublePosition="Center" BS="N" BondCircularOrdering="0 3129 3131 0" />
+   <b id="3131" Z="501" B="3126" E="3127" BS="N" />
+   <curve id="3900" Z="502" CurveType="1" ArrowheadType="Solid" Closed="yes" CurvePoints="158.81 173.77 158.81 173.77 158.81 177.42 155.85 180.37 152.20 180.37 148.55 180.37 145.59 177.42 145.59 173.77 145.59 170.12 148.55 167.16 152.20 167.16 155.85 167.16 158.81 170.12 158.81 173.77 158.81 173.77" />
+   <curve id="3901" Z="503" CurveType="1" ArrowheadType="Solid" Closed="yes" CurvePoints="180.41 186.23 180.41 186.23 180.41 189.88 177.45 192.84 173.80 192.84 170.15 192.84 167.19 189.88 167.19 186.23 167.19 182.58 170.15 179.63 173.80 179.63 177.45 179.63 180.41 182.58 180.41 186.23 180.41 186.23" />
+  </fragment>
+  <fragment id="4064" BoundingBox="246.07 82.07 275.93 107.92" Z="538">
+   <n id="4001" p="246.60 95" Z="539" AS="N" />
+   <n id="4002" p="253.80 107.47" Z="540" AS="N" />
+   <n id="4003" p="268.20 107.47" Z="541" AS="N" />
+   <n id="4004" p="275.40 95" Z="542" AS="N" />
+   <n id="4005" p="268.20 82.53" Z="543" AS="N" />
+   <n id="4006" p="253.80 82.53" Z="544" AS="N" />
+   <b id="4007" Z="545" BondSpacing="0" B="4001" E="4002" BS="N" />
+   <b id="4008" Z="546" BondSpacing="0" B="4002" E="4003" BS="N" />
+   <b id="4009" Z="547" BondSpacing="0" B="4003" E="4004" BS="N" />
+   <b id="4010" Z="548" BondSpacing="0" B="4004" E="4005" BS="N" />
+   <b id="4011" Z="549" BondSpacing="0" B="4005" E="4006" BS="N" />
+   <b id="4012" Z="550" BondSpacing="0" B="4006" E="4001" BS="N" />
+   <curve id="4800" Z="551" CurveType="1" ArrowheadType="Solid" Closed="yes" CurvePoints="267.61 95 267.61 95 267.61 98.65 264.65 101.61 261 101.61 257.35 101.61 254.39 98.65 254.39 95 254.39 91.35 257.35 88.39 261 88.39 264.65 88.39 267.61 91.35 267.61 95 267.61 95" />
+  </fragment>
+  <fragment id="4165" BoundingBox="235.27 160.84 286.73 199.15" Z="552">
+   <n id="4113" p="235.80 173.77" Z="553" AS="N" />
+   <n id="4114" p="243 186.23" Z="554" AS="N" />
+   <n id="4115" p="257.40 186.23" Z="555" AS="N" />
+   <n id="4116" p="264.60 173.77" Z="556" AS="N" />
+   <n id="4117" p="257.40 161.30" Z="557" AS="N" />
+   <n id="4118" p="243 161.30" Z="558" AS="N" />
+   <n id="4125" p="279 173.77" Z="559" AS="N" />
+   <n id="4126" p="286.20 186.23" Z="560" AS="N" />
+   <n id="4127" p="279 198.70" Z="561" AS="N" />
+   <n id="4128" p="264.60 198.70" Z="562" AS="N" />
+   <b id="4132" Z="563" BondSpacing="0" B="4127" E="4128" BS="N" />
+   <b id="4133" Z="564" BondSpacing="0" B="4128" E="4115" BS="N" />
+   <b id="4119" Z="565" BondSpacing="0" B="4113" E="4114" BS="N" />
+   <b id="4120" Z="566" BondSpacing="0" B="4114" E="4115" BS="N" />
+   <b id="4121" Z="567" BondSpacing="0" B="4115" E="4116" BS="N" />
+   <b id="4122" Z="568" BondSpacing="0" B="4116" E="4117" BS="N" />
+   <b id="4123" Z="569" BondSpacing="0" B="4117" E="4118" BS="N" />
+   <b id="4124" Z="570" BondSpacing="0" B="4118" E="4113" BS="N" />
+   <b id="4129" Z="571" BondSpacing="0" B="4116" E="4125" BS="N" />
+   <b id="4130" Z="572" BondSpacing="0" B="4125" E="4126" BS="N" />
+   <b id="4131" Z="573" BondSpacing="0" B="4126" E="4127" BS="N" />
+   <curve id="4900" Z="574" CurveType="1" ArrowheadType="Solid" Closed="yes" CurvePoints="256.81 173.77 256.81 173.77 256.81 177.42 253.85 180.37 250.20 180.37 246.55 180.37 243.59 177.42 243.59 173.77 243.59 170.12 246.55 167.16 250.20 167.16 253.85 167.16 256.81 170.12 256.81 173.77 256.81 173.77" />
+   <curve id="4901" Z="575" CurveType="1" ArrowheadType="Solid" Closed="yes" CurvePoints="278.41 186.23 278.41 186.23 278.41 189.88 275.45 192.84 271.80 192.84 268.15 192.84 265.19 189.88 265.19 186.23 265.19 182.58 268.15 179.63 271.80 179.63 275.45 179.63 278.41 182.58 278.41 186.23 278.41 186.23" />
+  </fragment>
+ </page>
+</CDXML>

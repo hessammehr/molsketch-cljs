@@ -8,6 +8,7 @@
             [molsketch-cljs.formats.cdx-source :as source]
             [molsketch-cljs.formats.cdx-text :as text]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.util :as v]))
 
 (defn pyrrole-nitrogen [document boundary]
@@ -48,6 +49,12 @@
 (defn point3 [[x y]]
   (vec (concat (cdx/coordinate x) (cdx/coordinate y) [0 0 0 0])))
 
+(def ^:private order-review-tag "/molsketch/aromatic-order-review")
+(def ^:private order-review-bytes (text/utf8 order-review-tag))
+
+(defn- order-review? [object]
+  (and (= 0x8011 (:tag object)) (= order-review-bytes (get-in object [:properties 0x8]))))
+
 (defn fragment-rings [document fragment]
   (let [bonds (into {} (keep (fn [{:keys [id tag]}]
                                (let [bond (get-in document [:bonds id])]
@@ -63,15 +70,64 @@
       {:atoms (vec (sort atoms)) :system system :edges (mapv edges (aromatic/edges boundary))
        :points (positions document boundary)})))
 
+(defn- native-circle? [graphic]
+  (and (= 0x8007 (:tag graphic)) (= 4 (native-number graphic 0xa00))
+       (= 1 (native-number graphic 0xa04)) (nil? (native-number graphic 0x13))
+       (pos? (or (native-number graphic 0x11) 1))))
+
 (defn match-circle [{:keys [points]} graphic]
-  (when (and (= 0x8007 (:tag graphic)) (= 4 (native-number graphic 0xa00))
-             (= 1 (native-number graphic 0xa04)) (nil? (native-number graphic 0x13)))
+  (when (native-circle? graphic)
     (let [origin (native-point3 graphic 0x20d)
           major (native-point3 graphic 0x20e)]
       (when (and origin major (every? some? points) (< (v/distance origin (aromatic/center points)) 0.03))
         (let [radius (v/distance origin major)
               clearance (apply min (map (fn [[a b]] (v/distance-line-section a b origin)) (aromatic/paired points)))]
           (when (< 0 radius clearance) radius))))))
+
+(defn- suspect-ring-orders [document fragment]
+  (let [bonds (into {} (keep (fn [{:keys [tag id]}]
+                               (when (= 0x8005 tag) (find (:bonds document) id))))
+                    (:children fragment))
+        graph (assoc document :bonds bonds)
+        by-edge (into {} (map (fn [[id bond]] [(:nodes bond) id])) bonds)]
+    (for [face (ring-fills/faces graph)
+          :let [ids (mapv by-edge (aromatic/edges face))
+                orders (into #{} (map #(:order (bonds %) 1)) ids)]
+          :when (#{#{1} #{1 1.5}} orders)
+          :let [shape (ring-fills/face-shape graph face)]
+          :when shape]
+      (assoc shape :bonds ids))))
+
+(defn ring-order-warning [tree document]
+  (let [objects (source/objects tree)
+        marked (into #{} (keep (fn [{:keys [tag id children]}]
+                                 (when (and (= 0x8005 tag) (get-in document [:bonds id])
+                                            (some order-review? children)) id))) objects)
+        suspect (for [{:keys [tag children] :as fragment} objects
+                      :when (= 0x8003 tag)
+                      :let [ovals (filter native-circle? children)]
+                      :when (seq ovals)
+                      {:keys [bonds] :as ring} (suspect-ring-orders document fragment)
+                      :when (some #(match-circle ring %) ovals)]
+                  bonds)
+        items (into #{} (map #(vector :bonds %)) (into marked cat suspect))]
+    (when (seq items)
+      {:kind :native-aromatic-orders :items items
+       :message "ChemDraw saved a ring circle with single or mixed aromatic bond orders. Verify the intended chemistry before export."})))
+
+(defn write-order-review [tree document]
+  (let [ids (into #{} (comp (filter #(= :native-aromatic-orders (:kind %))) (mapcat :items) (map second))
+                  (:warnings document))
+        marker {:tag 0x8011 :id 0 :children []
+                :properties {0x8 order-review-bytes 0xd00 [3 0] 0xd04 [1]}}]
+    (if (empty? ids) tree
+      (letfn [(visit [{:keys [tag id children] :as object}]
+                (cond
+                  (and (= 0x8005 tag) (ids id) (not-any? order-review? children))
+                  (update object :children conj marker)
+                  (seq children) (update object :children #(mapv visit %))
+                  :else object))]
+        (visit tree)))))
 
 (defn read-circles [tree document colors]
   (let [matches (for [fragment (source/objects tree) :when (= 0x8003 (:tag fragment))
@@ -144,11 +200,12 @@
 (def tag-prefix "/molsketch/aromatic-presentation/")
 (def tag-prefix-bytes (text/utf8 tag-prefix))
 
-(defn tag-name? [name] (str/starts-with? name tag-prefix))
-(defn tag-bytes? [data] (= tag-prefix-bytes (vec (take (count tag-prefix-bytes) data))))
+(defn tag-name? [name] (or (= order-review-tag name) (str/starts-with? name tag-prefix)))
+(defn- depiction-bytes? [data] (= tag-prefix-bytes (vec (take (count tag-prefix-bytes) data))))
+(defn tag-bytes? [data] (or (= order-review-bytes data) (depiction-bytes? data)))
 
 (defn- depiction-tag? [object]
-  (and (= 0x8011 (:tag object)) (tag-bytes? (get-in object [:properties 0x8]))))
+  (and (= 0x8011 (:tag object)) (depiction-bytes? (get-in object [:properties 0x8]))))
 
 (defn- depiction-tag [style]
   (let [{:keys [radius-ratio line-width color]} style]

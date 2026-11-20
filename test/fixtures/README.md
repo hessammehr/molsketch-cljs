@@ -112,6 +112,8 @@ ChemDraw 18 saved the native lactic-acid CDXML from the previous MOL transfer co
 
 The aromatic oval probe in transfer/ and its native re-save record ChemDraw 18.0’s bond-order rewrites. The re-save is preserved as evidence of the conversion behaviour.
 
+The aromatic curve controls preserve excerpts of the input and the ChemDraw 18 re-save. They cover native ovals, closed curves with centred alternating bonds, and closed curves with order 1.5. The separate benzene review fixture is extracted from the earlier native ring controls. Its circle surrounds six saved single bonds, which trigger the review notice.
+
 The aromatic ring controls retain centred source circles and the native ChemDraw save for six cases at the reference scale. Their tests verify the order rewrites and the chemical identities of the three successful rings. The aromatic native-transfer snapshot opens actual molsketch CDXML containing three editable native circles and two editable bond-line fallbacks.
 
 The aromatic round-trip drawing was made in the standalone editor. ChemDraw 18.0.0.231 saved both native exports. Import tests verify the canonical SMILES and compare all six circle centres and radii against the original drawing.

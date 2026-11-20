@@ -3990,6 +3990,42 @@ test("reflect a fused ring and fishhook with their painted sides intact", async 
   }
 });
 
+test("warn before chemical export when a native ring circle has single bond orders", async t => {
+  const { page, tools, countBonds } = await drawing(t);
+  const warning = "Verify the intended chemistry before export.";
+  const notification = page.getByRole("status").getByText(warning, { exact: false });
+  const open = async (name, buffer) => {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
+    await notification.waitFor();
+    await countBonds(6);
+  };
+  const save = async format => {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    await notification.waitFor();
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, `benzene-circle-review.${format}`));
+    return readFile(await download.path());
+  };
+  const source = await readFile(new URL("../fixtures/native/benzene-circle-review.cdxml", import.meta.url));
+  await open("benzene-circle-review.cdxml", source);
+  await screenshot(page, "benzene-circle-review.png");
+  assert.equal((await save("smiles")).toString().trim(), "C1CCCCC1");
+  assert.match((await save("mol")).toString(), /V(?:2000|3000)/);
+  for (const format of ["cdx", "cdxml"]) {
+    const buffer = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await open(`benzene-circle-review.${format}`, buffer);
+  }
+});
+
 test("keep separate aromatic circles through CDX and CDXML", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const marks = canvas.locator("circle[data-delocalized], [data-delocalized] circle");

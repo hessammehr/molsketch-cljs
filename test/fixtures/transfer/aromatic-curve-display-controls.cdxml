@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE CDXML SYSTEM "http://www.cambridgesoft.com/xml/cdxml.dtd">
+<CDXML BoldWidth="2" BondLength="14.3984375" BondSpacing="18" HashSpacing="1.92755126953125" LabelFace="96" LabelFont="3" LabelSize="10" LineWidth="0.907073974609375" MarginWidth="1.6015625">
+ <fonttable>
+  <font charset="utf-8" id="3" name="Helvetica" />
+ </fonttable>
+ <colortable>
+  <color b="1" g="1" r="1" />
+  <color b="0" g="0" r="0" />
+ </colortable>
+ <page id="1000" BoundingBox="0 0 523 770">
+  <fragment id="2064">
+   <n Element="6" id="2001" p="50.601562 95.000000" />
+   <n Element="6" id="2002" p="57.800781 107.469406" />
+   <n Element="6" id="2003" p="72.199219 107.469406" />
+   <n Element="6" id="2004" p="79.398438 95.000000" />
+   <n Element="6" id="2005" p="72.199219 82.530594" />
+   <n Element="6" id="2006" p="57.800781 82.530594" />
+   <b B="2001" Display="Solid" E="2002" Order="1.5" id="2007" />
+   <b B="2002" Display="Solid" E="2003" Order="1.5" id="2008" />
+   <b B="2003" Display="Solid" E="2004" Order="1.5" id="2009" />
+   <b B="2004" Display="Solid" E="2005" Order="1.5" id="2010" />
+   <b B="2005" Display="Solid" E="2006" Order="1.5" id="2011" />
+   <b B="2006" Display="Solid" E="2001" Order="1.5" id="2012" />
+   <graphic id="2800" GraphicType="Oval" OvalType="Circle" Center3D="65.0 95.0 0" MajorAxisEnd3D="58.39121129560468 95.0 0" MinorAxisEnd3D="65.0 88.39121129560468 0" BoundingBox="58.39121129560468 95.0 65.0 95.0" color="0" LineWidth="0.907073974609375" />
+  </fragment>
+  <fragment id="2165">
+   <n Element="6" id="2113" p="39.802734 173.765294" />
+   <n Element="6" id="2114" p="47.001953 186.234700" />
+   <n Element="6" id="2115" p="61.400391 186.234700" />
+   <n Element="6" id="2116" p="68.599609 173.765294" />
+   <n Element="6" id="2117" p="61.400391 161.295888" />
+   <n Element="6" id="2118" p="47.001953 161.295888" />
+   <n Element="6" id="2125" p="82.998047 173.765294" />
+   <n Element="6" id="2126" p="90.197266 186.234700" />
+   <n Element="6" id="2127" p="82.998047 198.704121" />
+   <n Element="6" id="2128" p="68.599609 198.704121" />
+   <b B="2127" Display="Solid" E="2128" Order="1.5" id="2132" />
+   <b B="2128" Display="Solid" E="2115" Order="1.5" id="2133" />
+   <b B="2113" Display="Solid" E="2114" Order="1.5" id="2119" />
+   <b B="2114" Display="Solid" E="2115" Order="1.5" id="2120" />
+   <b B="2115" Display="Solid" E="2116" Order="1.5" id="2121" />
+   <b B="2116" Display="Solid" E="2117" Order="1.5" id="2122" />
+   <b B="2117" Display="Solid" E="2118" Order="1.5" id="2123" />
+   <b B="2118" Display="Solid" E="2113" Order="1.5" id="2124" />
+   <b B="2116" Display="Solid" E="2125" Order="1.5" id="2129" />
+   <b B="2125" Display="Solid" E="2126" Order="1.5" id="2130" />
+   <b B="2126" Display="Solid" E="2127" Order="1.5" id="2131" />
+   <graphic id="2900" GraphicType="Oval" OvalType="Circle" Center3D="54.201171875 173.76529388427736 0" MajorAxisEnd3D="47.59238317060467 173.76529388427736 0" MinorAxisEnd3D="54.201171875 167.15650517988203 0" BoundingBox="47.59238317060467 173.76529388427736 54.201171875 173.76529388427736" color="0" LineWidth="0.907073974609375" />
+   <graphic id="2901" GraphicType="Oval" OvalType="Circle" Center3D="75.798828125 186.23470653407986 0" MajorAxisEnd3D="69.19003942060468 186.23470653407986 0" MinorAxisEnd3D="75.798828125 179.62591782968454 0" BoundingBox="69.19003942060468 186.23470653407986 75.798828125 186.23470653407986" color="0" LineWidth="0.907073974609375" />
+  </fragment>
+  <fragment id="3064">
+   <n Element="6" id="3001" p="148.601562 95.000000" />
+   <n Element="6" id="3002" p="155.800781 107.469406" />
+   <n Element="6" id="3003" p="170.199219 107.469406" />
+   <n Element="6" id="3004" p="177.398438 95.000000" />
+   <n Element="6" id="3005" p="170.199219 82.530594" />
+   <n Element="6" id="3006" p="155.800781 82.530594" />
+   <b B="3001" Display="Solid" E="3002" Order="2" id="3007" DoublePosition="Center" BondSpacing="0" BondSpacingAbs="0.0001" />
+   <b B="3002" Display="Solid" E="3003" Order="1" id="3008" />
+   <b B="3003" Display="Solid" E="3004" Order="2" id="3009" DoublePosition="Center" BondSpacing="0" BondSpacingAbs="0.0001" />
+   <b B="3004" Display="Solid" E="3005" Order="1" id="3010" />
+   <b B="3005" Display="Solid" E="3006" Order="2" id="3011" DoublePosition="Center" BondSpacing="0" BondSpacingAbs="0.0001" />
+   <b B="3006" Display="Solid" E="3001" Order="1" id="3012" />
+   <curve id="3800" CurveType="1" LineWidth="0.907073974609375" color="0" BoundingBox="156.39121129560468 88.39121129560468 169.60878870439532 101.60878870439532" CurvePoints="169.608789 95.000000 169.608789 95.000000 169.608789 98.649933 166.649933 101.608789 163.000000 101.608789 159.350067 101.608789 156.391211 98.649933 156.391211 95.000000 156.391211 91.350067 159.350067 88.391211 163.000000 88.391211 166.649933 88.391211 169.608789 91.350067 169.608789 95.000000 169.608789 95.000000" />
+  </fragment>
+  <fragment id="3165">
+   <n Element="6" id="3113" p="137.802734 173.765294" />
+   <n Element="6" id="3114" p="145.001953 186.234700" />
+   <n Element="6" id="3115" p="159.400391 186.234700" />
+   <n Element="6" id="3116" p="166.599609 173.765294" />
+   <n Element="6" id="3117" p="159.400391 161.295888" />
+   <n Element="6" id="3118" p="145.001953 161.295888" />
+   <n Element="6" id="3125" p="180.998047 173.765294" />
+   <n Element="6" id="3126" p="188.197266 186.234700" />
+   <n Element="6" id="3127" p="180.998047 198.704121" />
+   <n Element="6" id="3128" p="166.599609 198.704121" />
+   <b B="3127" Display="Solid" E="3128" Order="2" id="3132" DoublePosition="Center" BondSpacing="0" BondSpacingAbs="0.0001" />
+   <b B="3128" Display="Solid" E="3115" Order="1" id="3133" />
+   <b B="3113" Display="Solid" E="3114" Order="2" id="3119" DoublePosition="Center" BondSpacing="0" BondSpacingAbs="0.0001" />
+   <b B="3114" Display="Solid" E="3115" Order="1" id="3120" />
+   <b B="3115" Display="Solid" E="3116" Order="2" id="3121" DoublePosition="Center" BondSpacing="0" BondSpacingAbs="0.0001" />
+   <b B="3116" Display="Solid" E="3117" Order="1" id="3122" />
+   <b B="3117" Display="Solid" E="3118" Order="2" id="3123" DoublePosition="Center" BondSpacing="0" BondSpacingAbs="0.0001" />
+   <b B="3118" Display="Solid" E="3113" Order="1" id="3124" />
+   <b B="3116" Display="Solid" E="3125" Order="1" id="3129" />
+   <b B="3125" Display="Solid" E="3126" Order="2" id="3130" DoublePosition="Center" BondSpacing="0" BondSpacingAbs="0.0001" />
+   <b B="3126" Display="Solid" E="3127" Order="1" id="3131" />
+   <curve id="3900" CurveType="1" LineWidth="0.907073974609375" color="0" BoundingBox="145.59238317060468 167.15650517988203 158.80996057939532 180.37408258867268" CurvePoints="158.809961 173.765294 158.809961 173.765294 158.809961 177.415227 155.851105 180.374083 152.201172 180.374083 148.551239 180.374083 145.592383 177.415227 145.592383 173.765294 145.592383 170.115361 148.551239 167.156505 152.201172 167.156505 155.851105 167.156505 158.809961 170.115361 158.809961 173.765294 158.809961 173.765294" />
+   <curve id="3901" CurveType="1" LineWidth="0.907073974609375" color="0" BoundingBox="167.19003942060468 179.62591782968454 180.40761682939532 192.84349523847519" CurvePoints="180.407617 186.234707 180.407617 186.234707 180.407617 189.884640 177.448761 192.843495 173.798828 192.843495 170.148895 192.843495 167.190039 189.884640 167.190039 186.234707 167.190039 182.584773 170.148895 179.625918 173.798828 179.625918 177.448761 179.625918 180.407617 182.584773 180.407617 186.234707 180.407617 186.234707" />
+  </fragment>
+  <fragment id="4064">
+   <n Element="6" id="4001" p="246.601562 95.000000" />
+   <n Element="6" id="4002" p="253.800781 107.469406" />
+   <n Element="6" id="4003" p="268.199219 107.469406" />
+   <n Element="6" id="4004" p="275.398438 95.000000" />
+   <n Element="6" id="4005" p="268.199219 82.530594" />
+   <n Element="6" id="4006" p="253.800781 82.530594" />
+   <b B="4001" Display="Solid" E="4002" Order="1.5" id="4007" DoublePosition="Center" BondSpacing="0" Display2="Solid" />
+   <b B="4002" Display="Solid" E="4003" Order="1.5" id="4008" DoublePosition="Center" BondSpacing="0" Display2="Solid" />
+   <b B="4003" Display="Solid" E="4004" Order="1.5" id="4009" DoublePosition="Center" BondSpacing="0" Display2="Solid" />
+   <b B="4004" Display="Solid" E="4005" Order="1.5" id="4010" DoublePosition="Center" BondSpacing="0" Display2="Solid" />
+   <b B="4005" Display="Solid" E="4006" Order="1.5" id="4011" DoublePosition="Center" BondSpacing="0" Display2="Solid" />
+   <b B="4006" Display="Solid" E="4001" Order="1.5" id="4012" DoublePosition="Center" BondSpacing="0" Display2="Solid" />
+   <curve id="4800" CurveType="1" LineWidth="0.907073974609375" color="0" BoundingBox="254.39121129560468 88.39121129560468 267.60878870439535 101.60878870439532" CurvePoints="267.608789 95.000000 267.608789 95.000000 267.608789 98.649933 264.649933 101.608789 261.000000 101.608789 257.350067 101.608789 254.391211 98.649933 254.391211 95.000000 254.391211 91.350067 257.350067 88.391211 261.000000 88.391211 264.649933 88.391211 267.608789 91.350067 267.608789 95.000000 267.608789 95.000000" />
+  </fragment>
+  <fragment id="4165">
+   <n Element="6" id="4113" p="235.802734 173.765294" />
+   <n Element="6" id="4114" p="243.001953 186.234700" />
+   <n Element="6" id="4115" p="257.400391 186.234700" />
+   <n Element="6" id="4116" p="264.599609 173.765294" />
+   <n Element="6" id="4117" p="257.400391 161.295888" />
+   <n Element="6" id="4118" p="243.001953 161.295888" />
+   <n Element="6" id="4125" p="278.998047 173.765294" />
+   <n Element="6" id="4126" p="286.197266 186.234700" />
+   <n Element="6" id="4127" p="278.998047 198.704121" />
+   <n Element="6" id="4128" p="264.599609 198.704121" />
+   <b B="4127" Display="Solid" E="4128" Order="1.5" id="4132" DoublePosition="Center" BondSpacing="0" Display2="Solid" />
+   <b B="4128" Display="Solid" E="4115" Order="1.5" id="4133" DoublePosition="Center" BondSpacing="0" Display2="Solid" />
+   <b B="4113" Display="Solid" E="4114" Order="1.5" id="4119" DoublePosition="Center" BondSpacing="0" Display2="Solid" />
+   <b B="4114" Display="Solid" E="4115" Order="1.5" id="4120" DoublePosition="Center" BondSpacing="0" Display2="Solid" />
+   <b B="4115" Display="Solid" E="4116" Order="1.5" id="4121" DoublePosition="Center" BondSpacing="0" Display2="Solid" />
+   <b B="4116" Display="Solid" E="4117" Order="1.5" id="4122" DoublePosition="Center" BondSpacing="0" Display2="Solid" />
+   <b B="4117" Display="Solid" E="4118" Order="1.5" id="4123" DoublePosition="Center" BondSpacing="0" Display2="Solid" />
+   <b B="4118" Display="Solid" E="4113" Order="1.5" id="4124" DoublePosition="Center" BondSpacing="0" Display2="Solid" />
+   <b B="4116" Display="Solid" E="4125" Order="1.5" id="4129" DoublePosition="Center" BondSpacing="0" Display2="Solid" />
+   <b B="4125" Display="Solid" E="4126" Order="1.5" id="4130" DoublePosition="Center" BondSpacing="0" Display2="Solid" />
+   <b B="4126" Display="Solid" E="4127" Order="1.5" id="4131" DoublePosition="Center" BondSpacing="0" Display2="Solid" />
+   <curve id="4900" CurveType="1" LineWidth="0.907073974609375" color="0" BoundingBox="243.59238317060468 167.15650517988203 256.80996057939535 180.37408258867268" CurvePoints="256.809961 173.765294 256.809961 173.765294 256.809961 177.415227 253.851105 180.374083 250.201172 180.374083 246.551239 180.374083 243.592383 177.415227 243.592383 173.765294 243.592383 170.115361 246.551239 167.156505 250.201172 167.156505 253.851105 167.156505 256.809961 170.115361 256.809961 173.765294 256.809961 173.765294" />
+   <curve id="4901" CurveType="1" LineWidth="0.907073974609375" color="0" BoundingBox="265.19003942060465 179.62591782968454 278.40761682939535 192.84349523847519" CurvePoints="278.407617 186.234707 278.407617 186.234707 278.407617 189.884640 275.448761 192.843495 271.798828 192.843495 268.148895 192.843495 265.190039 189.884640 265.190039 186.234707 265.190039 182.584773 268.148895 179.625918 271.798828 179.625918 275.448761 179.625918 278.407617 182.584773 278.407617 186.234707 278.407617 186.234707" />
+  </fragment>
+ </page>
+</CDXML>

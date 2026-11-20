@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE CDXML SYSTEM "http://www.cambridgesoft.com/xml/cdxml.dtd">
+<CDXML CreationProgram="ChemDraw 18.0.0.231" Name="aromatic-ring-controls-native.cdxml" BoundingBox="80.89 71.01 416.87 208.93" WindowPosition="0 0" WindowSize="0 0" FractionalWidths="yes" InterpretChemically="yes" ShowAtomQuery="yes" ShowAtomStereo="no" ShowAtomEnhancedStereo="yes" ShowAtomNumber="no" ShowResidueID="no" ShowBondQuery="yes" ShowBondRxn="yes" ShowBondStereo="no" ShowTerminalCarbonLabels="no" ShowNonTerminalCarbonLabels="no" HideImplicitHydrogens="no" LabelFont="21" LabelSize="10" CaptionFont="21" CaptionSize="10" HashSpacing="1.93" MarginWidth="1.60" LineWidth="0.91" BoldWidth="2" BondLength="14.40" BondSpacing="18" ChainAngle="120" LabelJustification="Auto" CaptionJustification="Left" AminoAcidTermini="HOH" ShowSequenceTermini="yes" ShowSequenceBonds="yes" ShowSequenceUnlinkedBranches="no" ResidueWrapCount="40" ResidueBlockCount="10" ResidueZigZag="yes" NumberResidueBlocks="no" PrintMargins="36 36 36 36" MacPrintInfo="0003000000480048000000000333023CFFF5FFF5033F02480367057B03DF0002000000480048000000000333023C000100000064000000010001010100000001270F000100010000000000000000000000000002001901900000000000400000000000000000000100000000000000000000000000000000" ChemPropName="" ChemPropFormula="Chemical Formula: " ChemPropExactMass="Exact Mass: " ChemPropMolWt="Molecular Weight: " ChemPropMOverZ="m/z: " ChemPropAnalysis="Elemental Analysis: " ChemPropBoilingPt="Boiling Point: " ChemPropMeltingPt="Melting Point: " ChemPropCritTemp="Critical Temp: " ChemPropCritPres="Critical Pres: " ChemPropCritVol="Critical Vol: " ChemPropGibbs="Gibbs Energy: " ChemPropLogP="Log P: " ChemPropMR="MR: " ChemPropHenry="Henry's Law: " ChemPropEForm="Heat of Form: " ChemProptPSA="tPSA: " ChemPropID="" ChemPropFragmentLabel="" color="0" bgcolor="1" RxnAutonumberStart="1" RxnAutonumberConditions="no" RxnAutonumberStyle="Roman" RxnAutonumberFormat="(#)">
+ <colortable>
+  <color r="1" g="1" b="1" />
+  <color r="0" g="0" b="0" />
+  <color r="0.1255" g="0.4667" b="0.2471" />
+ </colortable>
+ <fonttable>
+  <font id="21" charset="x-mac-roman" name="Helvetica" />
+ </fonttable>
+ <page id="1000" BoundingBox="0 0 523 770">
+  <fragment id="51" BoundingBox="244.07 74.07 269.92 103.93" Z="18">
+   <n id="52" p="257 74.60" Z="19" AS="N" />
+   <n id="53" p="269.47 81.80" Z="20" AS="N" />
+   <n id="54" p="269.47 96.20" Z="21" AS="N" />
+   <n id="55" p="257 103.40" Z="22" AS="N" />
+   <n id="56" p="244.53 96.20" Z="23" AS="N" />
+   <n id="57" p="244.53 81.80" Z="24" AS="N" />
+   <b id="59" Z="25" B="52" E="53" BS="N" />
+   <b id="60" Z="26" B="53" E="54" BS="N" />
+   <b id="61" Z="27" B="54" E="55" BS="N" />
+   <b id="62" Z="28" B="55" E="56" BS="N" />
+   <b id="63" Z="29" B="56" E="57" BS="N" />
+   <b id="64" Z="30" B="57" E="52" BS="N" />
+   <graphic id="70" BoundingBox="251.80 89 257 89" Z="31" GraphicType="Oval" OvalType="Circle" Center3D="257 89 0" MajorAxisEnd3D="251.80 89 0" MinorAxisEnd3D="257 83.80 0" />
+  </fragment>
+ </page>
+</CDXML>

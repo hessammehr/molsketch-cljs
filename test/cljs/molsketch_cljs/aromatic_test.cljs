@@ -163,6 +163,56 @@
           (.then (fn [smiles] (is (= "Cc1ccccc1.c1ccccc1.c1ccncc1" smiles)) (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest native-curve-controls-separate-visible-circles-from-chemical-orders
+  (let [load-source (fn [directory]
+                      (cdxml/read (fs/readFileSync (str "test/fixtures/" directory "/aromatic-curve-display-controls.cdxml") "utf8")))
+        source (load-source "transfer")
+        native (load-source "native")
+        raw (fn [doc id]
+              (first (filter #(= id (:id %)) (source/objects (get-in doc [:cdx-source :tree])))))
+        orders (fn [doc id]
+                 (frequencies (for [bond (:children (raw doc id)) :when (= 0x8005 (:tag bond))]
+                                (chemdraw/number-prop bond 0x600 1))))
+        closed (fn [doc id]
+                 (count (filter #(and (= 0x8008 (:tag %)) (= 1 (chemdraw/number-prop % 0xa08 0)))
+                                (:children (raw doc id)))))]
+    (is (= {128 11} (orders source 2165)))
+    (is (= {1 4, 128 7} (orders native 2165)))
+    (doseq [[id count] [[4064 6] [4165 11]]]
+      (is (= {128 count} (orders source id)))
+      (is (= {1 count} (orders native id))))
+    (doseq [[id expected] [[3064 {1 3, 2 3}] [3165 {1 6, 2 5}]]]
+      (is (= expected (orders source id) (orders native id))))
+    (doseq [[id count] [[3064 1] [3165 2] [4064 1] [4165 2]]]
+      (is (= count (closed source id) (closed native id))))
+    (is (empty? (m/native-aromatic-warnings source)))
+    (let [affected (into #{} (map #(vector :bonds (:id %)))
+                         (filter #(= 0x8005 (:tag %)) (:children (raw native 2165))))
+          [{:keys [items]}] (filter #(= :native-aromatic-orders (:kind %)) (:warnings native))]
+      (is (seq items))
+      (is (every? affected items)))))
+
+(deftest track-unverified-ring-orders-through-native-and-chemical-exports
+  (let [text (fs/readFileSync "test/fixtures/native/benzene-circle-review.cdxml" "utf8")
+        document (cdxml/read text)
+        warning (first (m/native-aromatic-warnings document))
+        nodes (into #{} (map #(vector :nodes %)) (keys (:nodes document)))
+        selected (m/selected-document document nodes)
+        copied (first (m/append-document m/blank selected [22 35]))
+        xml (cdxml/read (cdxml/write-for-transfer document))
+        binary (-> document chemdraw/write-binary cdx/read chemdraw/read)
+        unassociated (cdxml/read (fs/readFileSync "test/fixtures/transfer/circle-near-molecule.cdxml" "utf8"))]
+    (is (= text (cdxml/write document)))
+    (is (str/includes? warning "Verify the intended chemistry"))
+    (doseq [doc [document selected copied xml binary]]
+      (is (= (repeat 6 1) (map #(:order % 1) (vals (:bonds doc)))))
+      (is (some #{warning} (chemistry/smiles-warnings doc)))
+      (is (some #{warning} (chemistry/mol-warnings doc :mol)))
+      (is (some #{warning} (chemdraw/bond-warnings doc))))
+    (is (empty? (native-circles (get-in xml [:cdx-source :tree]))))
+    (is (empty? (native-circles (get-in binary [:cdx-source :tree]))))
+    (is (empty? (m/native-aromatic-warnings unassociated)))))
+
 (defn circle-geometry [document]
   (sort (for [entry (m/current-aromatic document)
               system (:systems entry)

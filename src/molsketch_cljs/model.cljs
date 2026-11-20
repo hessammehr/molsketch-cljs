@@ -269,6 +269,9 @@
                                     (and (or (nil? (:items warning)) (seq (set/intersection items (:items warning))))
                                          (not (cleared? warning)))) %)))))
 
+(defn native-aromatic-warnings [document]
+  (distinct (keep #(when (= :native-aromatic-orders (:kind %)) (:message %)) (:warnings document))))
+
 (defn selection-nodes [document selection]
   (reduce (fn [ids [kind id]]
             (case kind :nodes (conj ids id)

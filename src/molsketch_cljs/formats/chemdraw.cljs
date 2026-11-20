@@ -551,7 +551,10 @@
       (let [{document :document fill-graphics :graphics} (fills/read-fills tree @result colors)
             document (assoc document :last-id @source-id)
             {:keys [document graphics]} (circular/read-circles tree document colors)
-            document (cond-> document (seq graphics) (update :objects #(apply dissoc % (vals graphics))))
+            order-warning (circular/ring-order-warning tree @result)
+            document (cond-> document
+                       (seq graphics) (update :objects #(apply dissoc % (vals graphics)))
+                       order-warning (update :warnings (fnil conj []) order-warning))
             groups (layout/read-groups tree document)
             document (cond-> document (seq groups) (assoc :groups groups))
             document (anchors/restore tree (attach-brackets document tree fonts))
@@ -995,7 +998,7 @@
                                                (seq (near-chemistry-ovals document)))
                                        (write-for-transfer document))))
   ([document tree]
-   (cond-> (spacing/warnings document tree)
+   (cond-> (into (spacing/warnings document tree) (m/native-aromatic-warnings document))
      (:aromatic-omissions tree)
      (conj "Some rings use bond lines in ChemDraw. Molsketch restores their circles on reopen. Use SVG or EMF to retain the circular artwork.")
      (:cross-fragment-edits tree)
@@ -1501,7 +1504,7 @@
 (defn write-for-transfer
   "Encode native artwork without letting free ovals be interpreted as chemistry."
   [document]
-  (let [tree (write document)
+  (let [tree (circular/write-order-review (write document) document)
         ids (near-chemistry-ovals document)]
     (if (empty? ids) tree
       (let [resources {:colors (color-table tree)}]

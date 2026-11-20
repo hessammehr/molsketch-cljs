@@ -191,8 +191,9 @@
     smiles-of))
 
 (defn smiles-warnings [document]
-  (when (some #(#{1 3} (:radical %)) (abbreviations/chemical-nodes document))
-    ["SMILES retains radical electron counts but does not distinguish singlet and triplet spin states."]))
+  (cond-> (vec (m/native-aromatic-warnings document))
+    (some #(#{1 3} (:radical %)) (abbreviations/chemical-nodes document))
+    (conj "SMILES retains radical electron counts but does not distinguish singlet and triplet spin states.")))
 
 (defn write-graph-smiles [graph]
   (with-molecule (molfile/write graph) (graph-smiles-writer graph)))
@@ -496,7 +497,7 @@
 (defn mol-warnings [document format & [explicit-stereo?]]
   (let [ids (abbreviations/expandable-ids document (m/all-items document))
         joined (when (= :sdf format) (filter #(> (count %) 1) (map second (sdf-record-parts document))))]
-    (cond-> []
+    (cond-> (vec (m/native-aromatic-warnings document))
       (some #(#{:hollow :hollow-end} (:display %)) (abbreviations/chemical-bonds document))
       (conj "MOL/SDF retain hollow wedge stereochemistry using a solid wedge. CDX, CDXML, and editable SVG retain its hollow appearance.")
       (some #(not (mol-label-supported? document %)) ids)
