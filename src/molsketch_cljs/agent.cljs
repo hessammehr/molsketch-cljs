@@ -218,7 +218,8 @@
       step)))
 
 (def command-keys
-  {"select" [:items] "add-atom" [:id :pos :properties] "add-bond" [:id :ends :properties]
+  {"select" [:items] "select-reaction" [:arrow :scope]
+   "add-atom" [:id :pos :properties] "add-bond" [:id :ends :properties]
    "join" [:from :to :id]
    "fuse-rings" [:from :to :id]
    "chain" [:id :at :atom :bonds :angle :flip :join]
@@ -254,6 +255,11 @@
     (known-keys! command (conj (get command-keys op) :op))
     (case op
       "select" (assoc context :selection (items context (:items command)))
+      "select-reaction" (let [arrow (reference context :objects (:arrow command))
+                              scope (choice (:scope command "step") #{:step :route} "reaction selection scope")
+                              selection (reactions/linked-items document arrow scope)]
+                          (require! selection "Choose a linked reaction arrow")
+                          (assoc context :selection selection))
       "join" (let [from (reference context :nodes (:from command))
                    to (reference context :nodes (:to command))
                    joined (construction/join-atoms document from to)

@@ -254,7 +254,7 @@
         (assoc-in state [:reaction-edit :error] error)
         (let [document (reactions/apply-draft (or layout-preview base) scheme steps)]
           (-> state (commit document)
-              (assoc :selection (into #{} (mapcat reaction-edit/step-items) steps) :hover nil
+              (assoc :selection (into #{} (mapcat reactions/step-items) steps) :hover nil
                      :message (if (seq steps) "Reaction scheme saved" "Reaction scheme removed"))))))))
 
 (defn link-reaction [state]
@@ -1866,24 +1866,27 @@
                      :tool (if (= :lasso (:tool state)) :lasso :select) :hover nil :message nil))
       (assoc state :message "Point at an atom or bond to select its molecule"))))
 
+(defn select-reaction-artwork [state arrow scope extend?]
+  (when-let [picked (reactions/linked-items (document state) arrow scope)]
+    (assoc state :selection (if extend? (into (:selection state) picked) picked)
+                 :tool (if (= :lasso (:tool state)) :lasso :select)
+                 :hover nil :message (if (= scope :route) "Reaction route selected" "Reaction step selected"))))
+
 (defn release-space [state]
   (let [select? (and (:space state)
                      (not-any? state [:space-panned? :gesture :alignment :branch-edit :reaction-edit :reaction-extension]))
+        scope (if (= :route (:space state)) :route :step)
         state (dissoc state :space :space-panned?)]
     (if select?
       (let [pointed (when-let [point (pointer-position state)] (target state point))
             [single & more] (:selection state)
             item (or pointed (when-not (seq more) single))]
-        (if (#{:nodes :bonds} (first item)) (select-molecule state item false)
-          (assoc state :tool :select :message nil)))
+        (or (case (first item)
+              (:nodes :bonds) (select-molecule state item false)
+              :objects (select-reaction-artwork state (second item) scope false)
+              nil)
+            (assoc state :tool :select :message nil)))
       state)))
-
-(defn select-reaction-step [state id extend?]
-  (let [doc (document state)]
-    (when-let [step (some-> (reactions/linked-step doc id) reaction-edit/current-step)]
-      (let [picked (m/expand-selection doc (reaction-edit/step-items step))]
-        (assoc state :selection (if extend? (into (:selection state) picked) picked)
-                     :hover nil :message nil)))))
 
 (defn delete-items
   ([state] (delete-items state (if (seq (:selection state)) (:selection state) (active-selection state))))

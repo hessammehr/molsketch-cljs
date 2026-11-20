@@ -7,6 +7,8 @@
             [molsketch-cljs.reaction-suggestions :as suggestions]
             [molsketch-cljs.reactions :as reactions]))
 
+(def step-items reactions/step-items)
+
 (defn current-step [{:keys [steps active]}] (get steps active))
 
 (defn indexes-by-arrow [steps]
@@ -243,10 +245,6 @@
                            (when (not= step (get originals (:id step)))
                              (when-let [error (reactions/step-error base step)]
                                (str "Step " (inc index) " · " error)))) steps))))
-
-(defn step-items [step]
-  (into (set (map #(vector :nodes %) (m/step-atoms step)))
-        (map #(vector :objects %)) (m/step-objects step)))
 
 (defn toggle-layout [draft]
   (update draft :layout? not))

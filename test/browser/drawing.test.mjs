@@ -6129,6 +6129,148 @@ test("drag directly between molecules to create one linked route", async t => {
   }
 });
 
+test("select and duplicate a linked route from its arrow", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  for (const [name, x, y] of [["Benzene", 180, 255], ["Ring", 470, 255],
+    ["5-ring", 755, 255], ["Ring", 1040, 380]]) {
+    await tool(name);
+    await click(x, y);
+  }
+  await countBonds(23);
+  const original = await lineGeometry(canvas);
+  await tool("Arrow");
+  for (const [a, b] of [[180, 470], [470, 755]]) await drag([a, 255], [b, 255]);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const midpoint = shaft => shaft.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const [first, second] = await Promise.all([midpoint(shafts.first()), midpoint(shafts.nth(1))]);
+  const condition = page.getByRole("dialog", { name: "Add reaction condition" });
+  for (const [position, text] of [[first, "Heat"], [second, "Water"]]) {
+    await page.mouse.move(...position);
+    await canvas.press("t");
+    await condition.getByRole("textbox", { name: "Reaction condition" }).fill(text);
+    await condition.getByRole("button", { name: "Place", exact: true }).click();
+    await condition.waitFor({ state: "detached" });
+  }
+
+  await tool("Select");
+  await page.mouse.click(...first);
+  await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  await scheme.getByLabel("Pick reaction role").selectOption("atom-map");
+  const [ax, ay] = await lineEnd(canvas, 0, 1);
+  const [bx, by] = await lineEnd(canvas, 9, 1);
+  await page.mouse.click(ax, ay);
+  await page.mouse.click(bx, by);
+  await scheme.getByRole("button", { name: "Apply scheme", exact: true }).click();
+  await scheme.waitFor({ state: "detached" });
+
+  const status = page.getByRole("status");
+  const menu = page.getByRole("menu", { name: "Arrow options" });
+  await page.mouse.click(...second, { button: "right" });
+  await menu.getByRole("menuitem", { name: "Select reaction route", exact: true }).waitFor();
+  await menu.getByRole("menuitem", { name: "Select reaction step", exact: true }).click();
+  await status.getByText("Reaction step selected", { exact: true }).waitFor();
+  const save = async (format, selection = false) => {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const label = `Save ${selection ? "selection as " : ""}${format.toUpperCase()}`;
+    const [download] = await Promise.all([page.waitForEvent("download"),
+      tools.getByRole("button", { name: label, exact: true }).click()]);
+    const name = `selected-reaction-route${selection ? "-only" : ""}.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder && ["cdxml", "cdx"].includes(format)) await download.saveAs(resolve(folder, name));
+    return { name, buffer: await readFile(await download.path()) };
+  };
+  const parse = buffer => new DOMParser().parseFromString(buffer.toString(), "application/xml");
+  const steps = xml => Array.from(xml.getElementsByTagName("step"));
+  assert.equal(steps(parse((await save("cdxml", true)).buffer)).length, 1);
+  await page.mouse.move(...first);
+  await canvas.press("Space");
+  await status.getByText("Reaction step selected", { exact: true }).waitFor();
+  assert.equal(steps(parse((await save("cdxml", true)).buffer)).length, 1);
+  await page.mouse.move(...second);
+  await canvas.press("Shift+F10");
+  await menu.getByRole("menuitem", { name: "Select reaction route", exact: true }).click();
+  await status.getByText("Reaction route selected", { exact: true }).waitFor();
+  assert.equal(steps(parse((await save("cdxml", true)).buffer)).length, 2);
+  await canvas.press("Escape");
+  await page.mouse.move(...first);
+  await canvas.press("Shift+Space");
+  await status.getByText("Reaction route selected", { exact: true }).waitFor();
+  await screenshot(page, "select-reaction-route.png");
+  const selected = parse((await save("cdxml", true)).buffer);
+  assert.equal(steps(selected).length, 2);
+  assert.equal(selected.getElementsByTagName("fragment").length, 3);
+  assert.equal(steps(selected)[0].getAttribute("ReactionStepAtomMap").trim().split(/\s+/).length, 2);
+
+  await page.mouse.move(...first);
+  await page.mouse.down();
+  await page.keyboard.down("Alt");
+  await page.mouse.move(first[0], first[1] + 180, { steps: 6 });
+  await countBonds(40);
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  assert.deepEqual((await lineGeometry(canvas)).slice(0, original.length), original);
+  await canvas.press("Control+z");
+  await countBonds(23);
+  await canvas.press("Control+Shift+z");
+  await countBonds(40);
+  await click(1100, 590);
+  await screenshot(page, "duplicated-reaction-route.png");
+  const checkRoutes = buffer => {
+    const xml = parse(buffer);
+    const fragments = new Map(Array.from(xml.getElementsByTagName("fragment"), fragment => [
+      fragment.getAttribute("id"),
+      new Set(Array.from(fragment.getElementsByTagName("n"), atom => atom.getAttribute("id"))),
+    ]));
+    assert.equal(fragments.size, 7);
+    const schemes = Array.from(xml.getElementsByTagName("scheme"));
+    assert.equal(schemes.length, 2);
+    const captions = new Map(Array.from(xml.getElementsByTagName("t"), node => [node.getAttribute("id"), node.textContent]));
+    for (const route of schemes) {
+      const [left, right, extra] = steps(route);
+      assert.ok(left && right && !extra);
+      assert.equal(left.getAttribute("ReactionStepProducts"), right.getAttribute("ReactionStepReactants"));
+      assert.equal(captions.get(left.getAttribute("ReactionStepObjectsAboveArrow")), "Heat");
+      assert.equal(captions.get(right.getAttribute("ReactionStepObjectsAboveArrow")), "Water");
+      const pair = left.getAttribute("ReactionStepAtomMap").trim().split(/\s+/);
+      assert.equal(pair.length, 2);
+      assert.ok(fragments.get(left.getAttribute("ReactionStepReactants")).has(pair[0]));
+      assert.ok(fragments.get(left.getAttribute("ReactionStepProducts")).has(pair[1]));
+    }
+  };
+  const xml = await save("cdxml");
+  checkRoutes(xml.buffer);
+  const native = await readFile(new URL("../fixtures/native/duplicate-route.cdx", import.meta.url));
+  for (const { name, buffer } of [xml, await save("cdx"), { name: "duplicate-route-native.cdx", buffer: native }]) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles({ name, buffer, mimeType: "application/octet-stream" });
+    await status.getByText(`Opened ${name}`, { exact: false }).waitFor();
+    await countBonds(40);
+    checkRoutes((await save("cdxml")).buffer);
+  }
+  await canvas.press("Control+Shift+k");
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = commands.getByRole("textbox", { name: "Drawing snapshot" });
+  const before = JSON.parse(await snapshot.inputValue());
+  const [route] = before.schemes;
+  await commands.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: before.revision,
+    commands: [{ op: "select-reaction", arrow: route.steps[0].arrows[0], scope: "route" }],
+  }));
+  await commands.getByRole("button", { name: "Preview commands" }).click();
+  await commands.getByRole("img", { name: "After commands" }).waitFor();
+  await commands.getByRole("button", { name: "Apply commands" }).click();
+  const after = JSON.parse(await snapshot.inputValue());
+  assert.deepEqual(after.schemes, before.schemes);
+  assert.deepEqual(after.bonds, before.bonds);
+  assert.equal(after.selection.filter(([kind]) => kind === "nodes").length, 17);
+  assert.equal(after.selection.filter(([kind]) => kind === "objects").length, 4);
+});
+
 test("drag a linked arrow end to replace the product in a two-step route", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const shafts = canvas.locator('path[fill="none"][stroke-width]');

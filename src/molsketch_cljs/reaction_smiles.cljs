@@ -79,11 +79,7 @@
 (defn selection-document [document selection]
   (let [selection (m/expand-selection document selection)
         selected (filter (fn [step] (some #(selection [:objects %]) (:arrows step))) (steps document))]
-    (m/selected-document document
-                         (into selection (mapcat (fn [step]
-                                                   (concat (map #(vector :nodes %) (m/step-atoms step))
-                                                           (map #(vector :objects %) (m/step-objects step)))))
-                               selected))))
+    (m/selected-document document (into selection (mapcat reactions/step-items) selected))))
 
 (defn map-classes [document sides pairs]
   (let [[left right] sides

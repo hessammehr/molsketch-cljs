@@ -20,6 +20,15 @@
                :when (some #{arrow} (:arrows step))]
            {:scheme scheme :steps steps :active index})))
 
+(defn step-items [step]
+  (into (set (map #(vector :nodes %) (m/step-atoms step)))
+        (map #(vector :objects %)) (m/step-objects step)))
+
+(defn linked-items [document arrow scope]
+  (when-let [{:keys [steps active]} (linked-step document arrow)]
+    (m/expand-selection document
+                        (into #{} (mapcat step-items) (if (= scope :route) steps [(steps active)])))))
+
 (defn single-straight-arrow [document {:keys [reactants products arrows]}]
   (let [[id] arrows
         arrow (get-in document [:objects id])]

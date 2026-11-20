@@ -24,6 +24,7 @@ New documents follow the supplied reference's style (14.3984pt bonds and 10pt He
 | Operation | Fields |
 | --- | --- |
 | `select` | `items` |
+| `select-reaction` | `arrow` ID or alias for a linked arrow. Set `scope` to `"step"` (default) or `"route"` to select participants, conditions, arrows and separators for the entire linked scheme. |
 | `add-atom` | `pos`, optional `id` alias and `properties` |
 | `add-bond` | `ends:[atom,atom]`, optional `id` alias and `properties` |
 | `join` | `from` and `to` atom IDs or aliases, optional `id` alias for the surviving atom |

@@ -495,7 +495,8 @@
                                                                  (assoc :tool :select :message "Ring fill tool closed"))
                                    (seq (:pending-imports state)) editor/cancel-imports
                                    :else #(-> % editor/cancel (assoc :selection #{} :hover nil :tool :select)))) true)
-            (= key " ") (do (swap! app-state assoc :space true) true)
+            (= key " ") (do (when-not (.-repeat event)
+                                (swap! app-state assoc :space (if (.-shiftKey event) :route true))) true)
             (and command (= lower "z"))
             (do (when-not (.-repeat event) (swap! app-state (if (.-shiftKey event) editor/redo editor/undo))) true)
             (and command (= lower "y")) (do (when-not (.-repeat event) (swap! app-state editor/redo)) true)
@@ -1660,6 +1661,7 @@
      ["Insert SMILES or MOL" "⌘/Ctrl + K"]]]
    ["Edit and navigate"
     [["Select / lasso" "V / U"] ["Select molecule" "Double-click / Space"] ["Edit item under pointer" "Enter"]
+     ["Select step / route over an arrow" "Space / Shift + Space"]
      ["Delete selected or pointed item / eraser" "Delete / Shift + Delete"]
      ["Carbon, nitrogen, oxygen, phosphorus, sulfur" "C N O P S"]
      ["Bromine, fluorine, iodine, chlorine" "B F I Shift + C"]
@@ -1941,7 +1943,7 @@
           (let [object-kind (when (= kind :objects) (get-in document [:objects id :kind]))
                 extend? (.-shiftKey event)
                 marker (when-not extend? (editor/stereo-label-at document point))
-                step (when (= :arrow object-kind) (editor/select-reaction-step state id extend?))]
+                step (when (= :arrow object-kind) (editor/select-reaction-artwork state id :step extend?))]
             (cond
               marker (swap! app-state #(editor/begin-stereo-edit (assoc % :selection #{[:nodes marker]})))
               (#{:nodes :bonds} kind) (swap! app-state editor/select-molecule item extend?)

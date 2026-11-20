@@ -4,6 +4,7 @@
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.events :as events]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.util :as v]))
 
 (def elements
@@ -20,6 +21,8 @@
     :bonds (when-let [bond (get-in document [:bonds id])]
              (let [[a b] (map #(get-in document [:nodes % :pos]) (m/ends bond))]
                (when (and a b) (v/scale (v/translate a b) 0.5))))
+    :objects (let [{:keys [kind from to]} (get-in document [:objects id])]
+               (when (= kind :arrow) (v/scale (v/translate from to) 0.5)))
     nil))
 
 (defn- position-style [canvas [client-x client-y]]
@@ -64,7 +67,34 @@
         (.preventDefault event)
         (some-> (get buttons to) .focus)))))
 
-(defn panel [{:keys [app-state] :as session} {:keys [target style]} options previews edit! clean! flip!]
+(defn- menu-attrs [{:keys [app-state] :as session} style label]
+  {:role "menu" :aria-label label :style style
+   :on-key-down #(key-down! session %)
+   :on-blur #(when-not (and (some-> (.-relatedTarget %) .-nodeType)
+                            (.contains (.-currentTarget %) (.-relatedTarget %)))
+               (swap! app-state dissoc :item-menu))})
+
+(defn- arrow-panel [{:keys [app-state] :as session} {:keys [target style]} edit!]
+  (let [id (second target)
+        linked (reactions/linked-step (editor/document @app-state) id)
+        pick! (fn [scope]
+                (choose! session #{target}
+                         #(swap! app-state (fn [state] (or (editor/select-reaction-artwork state id scope false) state)))
+                         false))]
+    [:div.item-menu (menu-attrs session style "Arrow options")
+     (when linked
+       [:button {:type "button" :role "menuitem" :auto-focus true :title "Space over the arrow"
+                 :on-click #(pick! :step)}
+        "Select reaction step"])
+     (when (> (count (:steps linked)) 1)
+       [:button {:type "button" :role "menuitem" :title "Shift+Space over the arrow"
+                 :on-click #(pick! :route)}
+        "Select reaction route"])
+     [:button {:type "button" :role "menuitem" :title "Enter" :auto-focus (not linked)
+               :on-click #(choose! session #{target} edit! true)}
+      "Edit arrow…"]]))
+
+(defn- atom-bond-panel [{:keys [app-state] :as session} {:keys [target style]} options previews edit! clean! flip!]
   (let [state @app-state
         document (editor/document state)
         atom? (= :nodes (first target))
@@ -78,12 +108,7 @@
                        :else #{target})
         condense? (and (selection target) (< 1 (count (m/selection-nodes document selection))))
         choose #(choose! session #{target} %1 %2)]
-    [:div.item-menu {:role "menu" :aria-label (if atom? "Atom options" "Bond options")
-                     :style style
-                     :on-key-down #(key-down! session %)
-                     :on-blur #(when-not (and (some-> (.-relatedTarget %) .-nodeType)
-                                              (.contains (.-currentTarget %) (.-relatedTarget %)))
-                                 (swap! app-state dissoc :item-menu))}
+    [:div.item-menu (menu-attrs session style (if atom? "Atom options" "Bond options"))
      (cond
        (:ports abbreviation) nil
        atom?
@@ -141,3 +166,8 @@
        [:button {:type "button" :role "menuitem"
                  :on-click #(choose edit! true)}
         (if atom? "Edit atom…" "Edit bond…")])]))
+
+(defn panel [session menu options previews edit! clean! flip!]
+  (if (= :objects (first (:target menu)))
+    [arrow-panel session menu edit!]
+    [atom-bond-panel session menu options previews edit! clean! flip!]))
