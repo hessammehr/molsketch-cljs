@@ -397,6 +397,38 @@
     (is (= (get-in document [:objects 1 :pos]) (get-in distributed [:objects 1 :pos])))
     (is (close? (get-in document [:objects 3 :pos 0]) (get-in distributed [:objects 3 :pos 0])))))
 
+(deftest exact-spacing-keeps-connected-molecules-and-imported-groups-rigid
+  (let [document (assoc m/blank
+                        :nodes {1 {:pos [10 0]} 2 {:pos [26 0]}}
+                        :bonds {3 {:nodes #{1 2}}}
+                        :objects {4 {:kind :text :text "A" :pos [14 -10]}
+                                  5 {:kind :text :text "Start" :pos [25 -60]}
+                                  6 {:kind :text :text "End" :pos [55 55]}
+                                  7 {:kind :text :text "Stationary" :pos [125 24]}}
+                        :groups {8 #{[:nodes 1] [:objects 4]}})
+        selection #{[:nodes 1] [:objects 5] [:objects 6]}
+        {:keys [guides] spaced :document selected :selection} (arrange/distribution document selection :y 19.75)
+        pos #(get-in %1 [%2 %3 :pos])
+        offset (v/displacement (pos document :nodes 1) (pos spaced :nodes 1))]
+    (is (= 2 (count guides)))
+    (is (every? #(close? 19.75 (apply v/distance %)) guides))
+    (is (contains? selected [:nodes 2]))
+    (is (= (:groups document) (:groups spaced)))
+    (is (= (pos spaced :nodes 2) (v/translate (pos document :nodes 2) offset)))
+    (is (= (pos spaced :objects 4) (v/translate (pos document :objects 4) offset)))
+    (is (= (pos document :objects 7) (pos spaced :objects 7)))
+    (is (thrown-with-msg? js/Error #"coordinate range"
+          (arrange/distribute document selection :x js/Number.MAX_VALUE)))))
+
+(deftest chem-draw-resave-retains-exact-spacing-between-three-fragments
+  (let [browser (cdxml/read (fs/readFileSync "test/fixtures/transfer/spaced-molecules.cdxml" "utf8"))
+        native (-> (fs/readFileSync "test/fixtures/native/spaced-molecules.cdx") cdx/read chemdraw/read)
+        positions (fn [document] (into {} (map (fn [[id node]] [id (:pos node)])) (:nodes document)))
+        boxes (sort-by first (map #(drawing/bounds native % []) (m/components native)))]
+    (is (= (positions browser) (positions native)))
+    (is (= [24 24] (mapv (fn [[a b]] (- (first b) (nth a 2))) (partition 2 1 boxes))))
+    (is (apply = (map (comp second v/box-center) boxes)))))
+
 (deftest reflection-keeps-labels-outward-and-rejects-partial-structures
   (let [source (cdxml/read (cdxml/write ethanol))
         reflected (arrange/reflect source (m/all-items source) :x)]

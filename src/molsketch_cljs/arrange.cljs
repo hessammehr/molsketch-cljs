@@ -338,18 +338,59 @@
 (defn align [document selection mode & [reference]]
   (:document (alignment document selection mode reference)))
 
-(defn distribute [document selection axis]
+(defn- spacing-units [document selection]
+  (let [items (m/expand-selection document selection)
+        groups (:groups document)
+        roots (sort (filter #(#{:groups :objects} (first %))
+                            (groups/roots groups (m/all-items document))))
+        artwork (map #(set (groups/leaves groups %)) roots)
+        molecules (map (fn [atoms] (into (m/molecular-items document atoms)
+                                        (m/attached-bracket-items document atoms))) (m/components document))
+        ;; A group and a connected molecule can overlap in an imported drawing.
+        joined (reduce (fn [parts piece]
+                         (let [{shared true apart false} (group-by #(boolean (some piece %)) parts)]
+                           (conj (vec apart) (into piece cat shared))))
+                       [] (concat artwork molecules))]
+    (filterv #(some items %) joined)))
+
+(defn distribution [document selection axis gap]
+  (when-not (or (nil? gap) (and (js/Number.isFinite gap) (not (neg? gap))))
+    (throw (ex-info "Enter a nonnegative gap in points" {})))
   (let [index (if (= axis :x) 0 1)
-        parts (sort-by #(nth (bounds document %) index) (units document selection))
-        _ (when (< (count parts) 3) (throw (ex-info "Select at least three fragments or drawing objects to distribute" {})))
-        boxes (mapv #(bounds document %) parts)
-        size #(- (nth % (+ index 2)) (nth % index))
-        start (nth (first boxes) index) end (nth (last boxes) (+ index 2))
-        gap (/ (- end start (reduce + (map size boxes))) (dec (count boxes)))]
-    (let [{result :document}
-          (reduce (fn [{:keys [document cursor]} [part box]]
-                    (let [delta (- cursor (nth box index)) offset (if (zero? index) [delta 0] [0 delta])]
-                      {:document (m/transform-selection document part #(v/translate % offset))
-                       :cursor (+ cursor (size box) gap)}))
-                  {:document document :cursor start} (map vector parts boxes))]
-      (reaction-geometry/follow-participants document result selection))))
+        edge (+ index 2)
+        across (- 1 index)
+        parts (->> (spacing-units document selection)
+                   (map (fn [part] [part (bounds document part)]))
+                   (sort-by (fn [[part box]] [(nth box index) (apply min (map second part))])))
+        boxes (mapv second parts)
+        _ (when (< (count boxes) 2) (throw (ex-info "Select at least two fragments or drawing objects to space" {})))
+        size #(- (nth % edge) (nth % index))
+        start (nth (first boxes) index)
+        end (apply max (map #(nth % edge) boxes))
+        total-size (reduce + (map size boxes))
+        intervals (dec (count boxes))
+        room (/ (- end start total-size) intervals)
+        gap (or gap (if (neg? room) (* 0.5 (get-in document [:style :bond-length])) room))
+        _ (when-not (js/Number.isFinite (+ start total-size (* gap intervals)))
+            (throw (ex-info "The gap exceeds the drawing’s coordinate range" {})))
+        {moved :document} (reduce (fn [{:keys [document cursor]} [part box]]
+                                    (let [delta (- cursor (nth box index))
+                                          offset (assoc [0 0] index delta)]
+                                      {:document (if (zero? delta) document
+                                                     (m/transform-selection document part #(v/translate % offset)))
+                                       :cursor (+ cursor (size box) gap)}))
+                                  {:document document :cursor start} parts)
+        selected (into #{} (mapcat first) parts)
+        result (reaction-geometry/reflow-participants document moved selected)
+        boxes (mapv #(bounds (:document result) (first %)) parts)
+        baseline (+ (apply max (map #(nth % (+ across 2)) boxes)) (* 0.5 (get-in document [:style :bond-length])))
+        point #(assoc [baseline baseline] index %)
+        guides (for [[a b] (partition 2 1 boxes)
+                     :let [left (nth a edge) right (nth b index)]
+                     :when (< left right)]
+                 [(point left) (point right)])]
+    (assoc result :selection selected :gap gap :axis axis :guides (vec guides))))
+
+(defn distribute
+  ([document selection axis] (distribute document selection axis nil))
+  ([document selection axis gap] (:document (distribution document selection axis gap))))

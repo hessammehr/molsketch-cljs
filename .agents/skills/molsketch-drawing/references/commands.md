@@ -65,7 +65,7 @@ New documents follow the supplied reference's style (14.3984pt bonds and 10pt He
 | `repeat-unit` | optional `items`, `shape` (`"square"`, `"round"`, `"curly"`), `label`, and `connectivity` (`"head-to-tail"`, `"head-to-head"`, `"either"`). Select the connected atoms inside the unit. Select the same atoms or target a bracket object to edit an existing unit. Omitted fields keep the existing settings. New units default to square brackets, `"n"`, and head-to-tail. |
 | `reflect` | `axis:"x"` (horizontal flip) or `"y"` (vertical flip), optional `items`; complete structures required to preserve stereochemistry |
 | `align` | `mode:left|center|right|top|middle|bottom`, optional `items` and stationary reference `to:[kind,idOrAlias]`; moves selected fragments and drawing objects rigidly |
-| `distribute` | `axis:x|y`, optional `items`; at least three fragments/objects, equal visible gaps with fixed outer items |
+| `distribute` | `axis:x|y`, optional `items` and nonnegative `gap` in points. Space at least two rigid molecules, groups, or objects from the first item's edge. Without a gap, use the selected span if it fits. |
 | `style` | `properties`, optional `items`; `scope:"document"` changes document defaults instead |
 | `delete` | optional `items`; deleting atoms also removes incident bonds |
 | `clean` | optional `items`. Cleans complete molecules touched by the selection, or all molecules when nothing is selected. Keeps their centres, labels and atom IDs. A plan fails atomically if any target's chemistry cannot be verified. |

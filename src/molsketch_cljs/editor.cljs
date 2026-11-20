@@ -953,6 +953,7 @@
 (defn pointer-down [state point modifiers]
   (cond
     (:pan modifiers) (begin-gesture state point modifiers)
+    (:transform-edit state) (cancel (track-pointer state point modifiers))
     (:alignment state)
     (let [state (preview-alignment (track-pointer state point modifiers) point)]
       (if (get-in state [:alignment :target]) (place-alignment state) (cancel state)))
@@ -1718,17 +1719,40 @@
                                      :fields {:x (str x) :y (str y) :angle "0" :percent "100"}}
                :tool :select :hover nil)))))
 
+(defn preview-spacing-edit [state value]
+  (let [{:keys [base selection axis] :as draft} (:transform-edit state)
+        draft (-> draft (assoc-in [:fields :gap] value)
+                  (dissoc :preview :gap :guides :expanded-selection :error :notice))]
+    (try
+      (let [gap (when-not (str/blank? value) (js/Number value))
+            {:keys [document guides] :as result} (arrange/distribution base selection axis gap)]
+        (assoc state :transform-edit
+               (assoc draft :preview document :gap (:gap result) :guides guides
+                      :expanded-selection (:selection result) :notice (reaction-spacing-message result))))
+      (catch :default error
+        (assoc state :transform-edit (assoc draft :error (.-message error) :error-field :gap))))))
+
+(defn begin-spacing-edit [state axis]
+  (let [state (cancel state)]
+    (-> state
+        (assoc :transform-edit {:kind :spacing :axis axis :base (document state) :selection (:selection state)}
+               :tool :select :hover nil)
+        (preview-spacing-edit ""))))
+
 (defn apply-transform-edit [state]
-  (let [{:keys [base preview]} (:transform-edit state)]
+  (let [{:keys [base preview expanded-selection kind notice]} (:transform-edit state)]
     (cond
       (not= base (get-in state [:history :present])) (assoc (cancel state) :message "The drawing changed. Open Transform again.")
-      preview (assoc (commit state preview) :message "Selection transformed")
+      preview (cond-> (assoc (commit state preview) :message (if (= :spacing kind) "Selection spaced" "Selection transformed"))
+                expanded-selection (assoc :selection expanded-selection)
+                notice (assoc :reaction-spacing-message notice))
       :else state)))
 
 (defn arrange-selection [state operation argument]
   (cond
     (empty? (:selection state)) (assoc state :message "Select fragments or drawing objects first")
     (= :transform operation) (begin-transform-edit state)
+    (= :distribute operation) (begin-spacing-edit state argument)
     (= :align-to operation) (begin-alignment state)
     :else
     (try
@@ -1739,7 +1763,6 @@
                                 :ungroup (m/ungroup-items doc selection)
                                 :reflect [(arrange/reflect doc selection argument) selection]
                                 :align [(arrange/align doc selection argument) selection]
-                                :distribute [(arrange/distribute doc selection argument) selection]
                                 :rotate [(arrange/rotate doc selection argument nil) selection]
                                 :scale [(arrange/scale doc selection argument nil) selection])]
         (-> state (commit result) (assoc :selection selected :hover nil

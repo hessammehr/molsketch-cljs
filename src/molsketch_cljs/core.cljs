@@ -575,6 +575,15 @@
              :height (+ (- bottom top) (* 2 pad)) :rx pad :data-alignment-target true}]
      (drawing/line a b {:stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom)) :data-alignment-guide true})]))
 
+(defn spacing-overlay [{:keys [axis guides]} zoom]
+  (let [tick (assoc [0 0] (if (= :x axis) 1 0) (/ 4 zoom))]
+    [:g {:aria-hidden true :pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.25 zoom)}
+     (for [[a b] guides]
+       ^{:key (str a b)} [:g {:data-spacing-guide (name axis)}
+                         (drawing/line a b {:data-gap-line true})
+                         (drawing/line (v/displacement tick a) (v/translate a tick) {})
+                         (drawing/line (v/displacement tick b) (v/translate b tick) {})])]))
+
 (defn bond-end-labels [document id zoom]
   (let [[a b] (map #(get-in document [:nodes % :pos]) (m/ends (get-in document [:bonds id])))
         [dx dy] (v/displacement a b)
@@ -1046,6 +1055,22 @@
     [:button {:type "button" :on-click #(finish-transform! session false)} "Cancel"]
     [:button {:type "submit" :disabled (nil? preview)} "Apply"]]])
 
+(defn spacing-controls [{:keys [app-state] :as session} {:keys [axis fields preview gap notice error]}]
+  [:form.reaction-panel
+   {:role "dialog" :aria-label (if (= :x axis) "Space horizontally" "Space vertically")
+    :on-submit #(do (.preventDefault %) (finish-transform! session true))
+    :on-key-down #(when (= "Escape" (.-key %)) (.preventDefault %) (.stopPropagation %) (finish-transform! session false))}
+   [:div.reaction-row
+    [:label.spacing-gap "Gap (pt)"
+     [:input {:type "number" :step "any" :value (:gap fields) :auto-focus true
+              :aria-invalid (some? error) :title "Clear to use automatic spacing"
+              :placeholder (when gap (.toFixed gap 2))
+              :on-change #(swap! app-state editor/preview-spacing-edit (.-value (.-target %)))}]]
+    [:div.reaction-actions
+     [:button {:type "button" :title "Esc" :on-click #(finish-transform! session false)} "Cancel"]
+     [:button {:type "submit" :title "Enter" :disabled (nil? preview)} "Apply"]]]
+   (when-let [issue (or error notice)] [:p.atom-error {:role "alert"} issue])])
+
 (defn repeat-editor [{:keys [app-state] :as session} {:keys [shape label connectivity editing? error preview]}]
   [:form.atom-editor.repeat-unit-editor
    {:role "dialog" :aria-label "Repeat unit"
@@ -1339,7 +1364,7 @@
                                     [_ _ operation argument] (first (filter (fn [[key]] (= key value)) arrangement-options))]
                                 (close-menu! (.closest input "details"))
                                 (when operation (swap! app-state editor/arrange-selection operation argument))
-                                (when-not (= :transform operation) (some-> @svg-element .focus))))}
+                                (when-not (:transform-edit @app-state) (some-> @svg-element .focus))))}
         [:option {:value ""} "Choose…"]
         (for [[key text] arrangement-options] ^{:key key} [:option {:value key} text])]]
       (when atoms?
@@ -1853,6 +1878,7 @@
         aligned (:preview alignment)
         branch (:branch-edit state)
         placement (:reaction-extension state)
+        spacing (when (= :spacing (get-in state [:transform-edit :kind])) (:transform-edit state))
         inspector? (or (:style-edit state) (:repeat-edit state) (:transform-edit state))
         {:keys [x y zoom]} (:view state)]
     [:div.molsketch-editor {:on-key-down #(key-down! session %)
@@ -1867,6 +1893,7 @@
                                                           (swap! app-state dissoc :item-menu))
                                                         (when (:nudge @app-state) (swap! app-state editor/finish-nudge)))}
      (cond
+       spacing [spacing-controls session spacing]
        (:cleanup-edit state) [cleanup-controls session (:cleanup-edit state)]
        (:reaction-edit state)
        [reaction-panel/panel (:reaction-edit state)
@@ -1900,7 +1927,7 @@
                                  (= :ring-fill (:tool state)) "ring-fill"
                                  (= :plus (:tool state)) "plus-placement"
                                  (and (#{:select :arrow} (:tool state)) (editor/arrow-item? document (:hover state))) "arrow-shaft")
-                    :style (when (or inspector? (:atom-edit state) (:bond-edit state) (:arrow-edit state) (:text-edit state))
+                    :style (when (some state [:style-edit :repeat-edit :atom-edit :bond-edit :arrow-edit :text-edit])
                              {:pointer-events "none"})
                     :tab-index 0
                     :on-context-menu #(canvas-context-menu! session %)
@@ -1922,7 +1949,7 @@
          [:g {:data-canvas-layer true
               :transform (str "scale(" zoom ") translate(" (- x) " " (- y) ")")}
           [drawing/structure (or (:document aligned) (:document preview) ring-document document)
-           (or (:base alignment) (:base branch) (get-in state [:gesture :base])
+           (or (:base alignment) (:base branch) (:base spacing) (get-in state [:gesture :base])
                (when ring-document document))]
           (when (and (= :template (:tool state)) (:template-point state) (nil? (:gesture state)) (nil? preview))
             (let [{:keys [fragment angle import-source]} (:template state)
@@ -1930,6 +1957,7 @@
               [:g {:opacity 0.45 :pointer-events "none"}
                (drawing/structure (positioned fragment (:template-point state) angle))]))
           (cond
+            spacing [spacing-overlay spacing zoom]
             alignment (when aligned [alignment-overlay aligned zoom])
             branch (when (:side branch) [branch-overlay document branch zoom])
             (:reaction-edit state) [reaction-panel/overlay document (:reaction-edit state) zoom]
@@ -1953,7 +1981,7 @@
       (when-let [edit (:bond-edit state)] [bond-editor session edit])
       (when-let [edit (:style-edit state)] [drawing-style-editor session edit])
       (when-let [edit (:repeat-edit state)] [repeat-editor session edit])
-      (when-let [edit (:transform-edit state)] [transform-editor session edit])
+      (when (and (:transform-edit state) (not spacing)) [transform-editor session (:transform-edit state)])
       (when-let [edit (:arrow-edit state)] [arrow-editor session edit])
       (when (:agent-edit state) [agent-panel/panel app-state #(some-> @svg-element .focus)])
       (when-let [edit (:text-edit state)] [caption-editor session edit])

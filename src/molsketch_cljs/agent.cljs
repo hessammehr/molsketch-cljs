@@ -243,7 +243,7 @@
    "extend-reaction" [:id :items :at :arrow :atoms :bonds :side :allow-overlap]
    "repeat-unit" [:items :shape :label :connectivity]
    "aromatic" [:mode :items] "template" [:name :at :atom :bond :anchor :edge :side :angle :atoms :bonds :attachment]
-   "duplicate" [:items :offset] "reflect" [:items :axis] "align" [:items :mode :to] "distribute" [:items :axis]
+   "duplicate" [:items :offset] "reflect" [:items :axis] "align" [:items :mode :to] "distribute" [:items :axis :gap]
    "style" [:items :scope :properties] "delete" [:items] "insert" [:text :filename :offset :atoms :bonds :match-style] "clean" [:items]})
 
 (defn execute [context {:keys [op id properties] :as command}]
@@ -547,7 +547,9 @@
       "align" (update context :document arrange/align (targets context command)
                       (choice (:mode command) #{:left :center :right :top :middle :bottom} "alignment")
                       (when (contains? command :to) (items context [(:to command)])))
-      "distribute" (update context :document arrange/distribute (targets context command) (choice (:axis command) #{:x :y} "distribution axis"))
+      "distribute" (update context :document arrange/distribute (targets context command)
+                           (choice (:axis command) #{:x :y} "distribution axis")
+                           (when (contains? command :gap) (finite-number (:gap command) "Gap")))
       "style" (let [properties (style properties)]
                 (if (= "document" (:scope command))
                   (update-in context [:document :style]
