@@ -7,6 +7,7 @@
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.cdx-arc :as arc]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.native :as native]
@@ -153,6 +154,65 @@
                 bent (head-widths (assoc object :arc arc))]]
     (is (= (count straight) (count bent)))
     (is (every? #(<= 0.87 % 1.16) (map / bent straight)) (str type " at " span " pt and " angle "°: " bent))))
+
+(deftest single-barbs-meet-the-painted-edge-of-the-shaft
+  (doseq [shape [:half-left :half-right]
+          bend [nil [63 114] [63 170]]
+          end [:head :tail]
+          :let [from [45 141] to [81 141]
+                object (assoc (editor/arrow-draft :normal from to) :head :none :tail :none end shape)
+                object (cond-> object bend (assoc :arc (arrows/arc-through from bend to)))
+                style m/reference-style
+                {:keys [heads shafts]} (arrows/layout object style)
+                {contour :contour joined? :joined?} (first heads)
+                shaft (:path (first shafts))
+                shaft (if (= end :tail) (curves/reverse-path shaft) shaft)
+                cap (peek (peek shaft))
+                tangent (v/normalize (curves/direction (peek shaft) 1) 1)
+                tip (ffirst contour) back (peek (second contour)) wing (peek (first contour))
+                direction (v/normalize (v/displacement back tip) 1)
+                normal (arrows/normal direction)
+                side (js/Math.sign (v/inner-product normal (v/displacement back wing)))
+                edge (v/translate cap (v/scale normal (* -0.5 side (:line-width style))))]]
+    (is joined?)
+    (is (near-point? tangent direction))
+    (is (< (abs (v/inner-product normal (v/displacement back edge))) 1e-8))
+    (is (< 0 (v/inner-product direction (v/displacement back edge)) 0.1))))
+
+(deftest long-and-nearly-straight-arcs-use-bounded-native-geometry
+  (doseq [[type span angle rotation]
+          [[:normal 400 -0.458 0] [:normal 400 0.458 37] [:fishhook 100 -0.02 -18]
+           [:equilibrium 400 -0.458 0] [:equilibrium 400 0.458 -26]]
+          :let [from [100 140]
+                to (v/translate from (v/rotate-degrees [span 0] rotation))
+                arrow (editor/arrow-draft type from to)]]
+    (let [arrow (assoc arrow :arc (arrows/fit-arc-sweep arrow angle))
+          document (assoc m/blank :objects {1 arrow})
+          geometry (arc/export-arc arrow)
+          xml (cdxml/write document)
+          binary (chemdraw/write-binary document)]
+      (is (nil? (arc/native-arc arrow)))
+      (is (arc/tagged? (:tag geometry)))
+      (is (every? #(<= -32768 % 32767.99998) (mapcat (:arc geometry) arc/axis-keys)))
+      (doseq [reopened [(cdxml/read xml) (chemdraw/read (cdx/read binary))]
+              :let [after (get-in reopened [:objects 1])
+                    delta (v/displacement (:from arrow) (:from after))]]
+        (is (near? angle (get-in after [:arc :angle])))
+        (is (= (arrows/head-shape arrow) (arrows/head-shape after)))
+        (is (= (arrows/tail-shape arrow) (arrows/tail-shape after)))
+        (is (some #(= :bend (:key %)) (arrows/handles after)))
+        (is (every? #(near-point? (v/translate (curves/point (arrows/path arrow) %) delta)
+                                  (curves/point (arrows/path after) %))
+                    [0 0.25 0.5 0.75 1]))))))
+
+(deftest native-curve-edits-take-precedence-over-the-saved-original
+  (let [arrow (editor/arrow-draft :normal [100 140] [500 140])
+        document (assoc m/blank :objects {1 (assoc arrow :arc (arrows/fit-arc-sweep arrow -0.458))})
+        original (cdxml/write document)
+        edited (str/replace original "AngularSize=\"-4\"" "AngularSize=\"-5\"")
+        reopened (cdxml/read edited)]
+    (is (not= original edited))
+    (is (= -5 (get-in reopened [:objects 1 :arc :angle])))))
 
 (deftest editing-an-equilibrium-pair-preserves-the-arc-and-undoes-once
   (let [object {:kind :arrow :arrow-type :equilibrium :from [10 80] :to [90 80]}
@@ -440,7 +500,11 @@
         reopened (arrows saved)
         comparable (juxt :arrow-type :head :tail :head-type :line-type :equilibrium-ratio #(get-in % [:arc :angle]))
         heads (for [arrow controls
-                    {:keys [contour]} (:heads (arrows/layout arrow (drawing/style source arrow)))]
+                    :let [style (arrows/head-style (drawing/style source arrow))
+                          ;; Compare the native profile before the half-head seam is aligned.
+                          layout (if (and (:arc arrow) (not= :equilibrium (:arrow-type arrow)))
+                                   (arrows/arc-layout arrow style) (arrows/layout arrow style))]
+                    {:keys [contour]} (:heads layout)]
                 {:arc? (boolean (:arc arrow)) :contour contour})]
     (is (= 15 (count controls) (count reopened)))
     (is (= 20 (count heads) (count native)))
@@ -469,6 +533,22 @@
                 (mapv #(v/scale (vec %) 0.05)
                       (partition 2 (map js/Number (re-seq #"-?\d+(?:\.\d+)?" data)))))))
           (array-seq paths))))
+
+(deftest long-shallow-arrows-survive-native-resaves
+  (let [ordinary (cdxml/read (fs/readFileSync "test/fixtures/native/long-shallow-arrow.cdxml" "utf8"))
+        paired (-> (fs/readFileSync "test/fixtures/native/long-shallow-equilibrium.cdx") cdx/read chemdraw/read)
+        native (native-cubic-paths "test/fixtures/native/long-shallow-equilibrium.svg")]
+    (doseq [[document type] [[ordinary :normal] [paired :equilibrium]]
+            :let [[arrow] (vals (:objects document))
+                  {:keys [from to arc]} arrow
+                  rise (v/distance (curves/interpolate from to 0.5) (curves/point (arrows/path arrow) 0.5))]]
+      (is (= 1 (count (:objects document))))
+      (is (= type (:arrow-type arrow)))
+      (is (< (abs (- 400 (v/distance from to))) 0.01))
+      (is (near? -0.4583656 (:angle arc)))
+      (is (near? 0.4 rise)))
+    (doseq [index [0 3]]
+      (is (< 395 (curves/length (nth native index)) 397)))))
 
 (deftest circular-equilibrium-shafts-and-heads-on-native-controls
   (doseq [[name arms full-shaft-limit full-head-limit]
@@ -607,7 +687,7 @@
 (defn arc-comparisons [document native specs]
   (mapv (fn [[id shaft-index & head-indexes]]
           (let [object (get-in document [:objects id])
-                {:keys [shafts heads]} (arrows/layout object (drawing/style document object))
+                {:keys [shafts heads]} (arrows/arc-layout object (arrows/head-style (drawing/style document object)))
                 actual (:path (first shafts)) expected (get native shaft-index)]
             {:id id :segments (count actual) :native-segments (count expected)
              :shaft (path-difference expected actual)

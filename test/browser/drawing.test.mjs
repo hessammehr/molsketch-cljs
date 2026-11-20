@@ -3204,6 +3204,85 @@ test("choose a pictured arrow style and bend through straight with a live snap o
   near(await path.evaluate(p => p.getTotalLength()), length, 0.14);
 });
 
+test("keep the fishhook barb flush with its shaft after reshaping", async t => {
+  const { page, canvas, tools, drag } = await drawing(t);
+  await arrowStyle(tools, "Fishhook arrow");
+  await drag([340, 320], [500, 320]);
+  const head = canvas.locator('path[stroke="none"][stroke-width="0.05"]');
+  const verifyJoin = async () => {
+    const { cross, offset, width, overlap } = await head.evaluate(barb => {
+      const shaft = barb.previousElementSibling;
+      const points = path => path.getAttribute("d").match(/-?\d+(?:\.\d+)?(?:e[+-]?\d+)?/gi).map(Number)
+        .reduce((result, value, index, all) => index % 2 ? result : [...result, [value, all[index + 1]]], []);
+      const tip = points(barb), line = points(shaft);
+      const normalise = ([x, y], [a, b]) => {
+        const length = Math.hypot(a - x, b - y);
+        return [(a - x) / length, (b - y) / length];
+      };
+      const back = tip.at(-4), cap = line.at(-1);
+      const [x, y] = normalise(back, tip.at(-1));
+      const [a, b] = normalise(line.at(-2), cap);
+      const dx = cap[0] - back[0], dy = cap[1] - back[1];
+      return { cross: x * b - y * a, offset: Math.abs(x * dy - y * dx),
+        width: Number(shaft.getAttribute("stroke-width")), overlap: x * dx + y * dy };
+    });
+    near(cross, 0);
+    near(offset, width / 2);
+    assert.ok(overlap > 0);
+  };
+  await verifyJoin();
+  const bend = canvas.locator('[data-arrow-handle=":bend"]');
+  const initial = await bend.evaluate(handle => {
+    const point = new DOMPoint(handle.cx.baseVal.value, handle.cy.baseVal.value).matrixTransform(handle.getScreenCTM());
+    return [point.x, point.y];
+  });
+  await page.mouse.move(...initial);
+  await page.mouse.down();
+  await page.mouse.move(initial[0], initial[1] - 180, { steps: 6 });
+  await page.mouse.up();
+  await verifyJoin();
+  await canvas.press("Control+z");
+  await verifyJoin();
+  await screenshot(page, "joined-fishhook.png");
+});
+
+test("reopen a long shallow bend from CDX and CDXML", async t => {
+  const { page, canvas, tools, tool, drag } = await drawing(t);
+  await tool("Arrow");
+  await drag([100, 250], [1100, 250]);
+  const shaft = canvas.locator('path[fill="none"][stroke-width]');
+  const grab = await shaft.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 4).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.move(...grab);
+  await page.keyboard.down("Control");
+  await page.mouse.down();
+  await page.mouse.move(grab[0], grab[1] - 1);
+  await page.mouse.up();
+  await page.keyboard.up("Control");
+  const size = () => shaft.evaluate(path => {
+    const { width, height } = path.getBBox();
+    return [width, height];
+  });
+  const original = await size();
+  near(original[1], 0.4, 0.01);
+  for (const format of ["cdxml", "cdx"]) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
+    const buffer = await readFile(await download.path());
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await shaft.waitFor({ state: "detached" });
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles({ name: `long-bend.${format}`, mimeType: "application/octet-stream", buffer });
+    await shaft.waitFor({ state: "visible" });
+    (await size()).forEach((value, index) => near(value, original[index], 0.02));
+  }
+});
+
 test("draw a two-arrow mechanism from atoms and bonds without covering chemical ink", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const oxygen = [570, 249], carbon = [570, 285], donor = [444, 239], piBond = [570, 267];

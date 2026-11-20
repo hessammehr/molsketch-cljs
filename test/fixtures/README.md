@@ -38,7 +38,9 @@ The natural-product panel captures 20-hydroxyecdysone and Kanamycin A at the ref
 
 The equilibrium sheet captures straight and curved arrows with equal and unequal shafts. The native arrow sheet and optional private reference supply independent shaft and head contours for the straight cases.
 
-The shallow-head sheet compares full heads, fishhooks and balanced equilibrium arrows at straight and four shallow angles. The independent ChemDraw SVG checks the sixteen bent heads, and the native CDX re-save checks the editable shaft and head settings. This catches collapsed and oversized heads as a bend passes through straight.
+The shallow-head sheet compares full heads, fishhooks and balanced equilibrium arrows at straight and four shallow angles. The independent ChemDraw SVG checks the sixteen bent head profiles before the single-barb join is aligned. The native CDX re-save checks the editable shaft and head settings. This catches collapsed and oversized heads as a bend passes through straight.
+
+The long-shallow-equilibrium case comes from a standalone 400 pt arrow bent by one screen pixel with the snap override. The native SVG keeps both shafts near 396 pt. The paired CDX and ordinary-arrow CDXML re-saves restore the original bend in Molsketch. The ChemDraw equilibrium image shows a rise of 0.70 pt for the original 0.40 pt rise.
 
 The crossing control compares ten cut stroke and wedge outlines against the native ChemDraw SVG. It covers explicit drawing order, skewed intersections, a bold bond over a double bond, and a split stereowedge.
 

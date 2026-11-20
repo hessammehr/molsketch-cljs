@@ -48,7 +48,7 @@
     (is (= (count packets) (.getUint32 header 52 true)))
     (is (<= (abs (- (:width frame) (* (/ 72 2540) (.getInt32 header 32 true)))) 0.015))
     (is (some #{[5 60 64]} (partition 3 1 kinds)) "An unstyled arrow group preserves its cubic shaft")
-    (is (some #{[61 60 63]} (partition 3 1 kinds)) "The fishhook head retains its closed contour")
+    (is (some #{[61 60 62]} (partition 3 1 kinds)) "The fishhook head retains its closed contour without an outline")
     (is (some #(< 0 (.getUint32 (second %) 48 true)) paints) "Dashes retain explicit lengths")
     (is (some #{"ΔG° — 𝛼"} texts) "The text run and supplementary UTF-16 character survive")
     (is (every? (set (vals emf/record-types)) kinds) "Only vector and drawing-state records are emitted")))

@@ -3,6 +3,7 @@
             [clojure.set :as set]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-anchors :as anchors]
+            [molsketch-cljs.formats.cdx-arc :as arc]
             [molsketch-cljs.formats.cdx-aromatic :as aromatic]
             [molsketch-cljs.formats.cdx-reactions :as reactions]
             [molsketch-cljs.formats.cdx-spacing :as spacing]
@@ -83,6 +84,7 @@
                                     (try (if-let [encoded (if (and (= "objecttag" (:name node)) (= "Name" name)
                                                                   (or (chemdraw/native-repeat-tag-names value)
                                                                       (anchors/tag-name? value)
+                                                                      (arc/tag-name? value)
                                                                       (aromatic/tag-name? value)
                                                                       (spacing/tag-name? value)
                                                                       (reactions/tag-name? value)))
@@ -185,6 +187,7 @@
                                                 (and (= 0x8 tag) (= 0x8011 (:tag object))
                                                      (or (= data chemdraw/bracket-tag-name) (= data chemdraw/repeat-pattern-tag-name)
                                                          (anchors/tag-bytes? data)
+                                                         (arc/tag-bytes? data)
                                                          (aromatic/tag-bytes? data)
                                                          (spacing/tag-bytes? data)
                                                          (reactions/tag-bytes? data)))

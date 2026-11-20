@@ -134,7 +134,11 @@ Circular equilibrium arrows use concentric shafts and shorten around the middle 
 
 The curve tool and `head-profile: "chemdraw"` commands can now author that measured solid profile. A regression builds the full and left-half controls from their coordinates and checks the resulting artwork against the saved ChemDraw contours. Both handles and head shapes survive CDX and CDXML readback in molsketch.
 
-Shallow clockwise arcs keep their physical head inset and ease into the native half-degree cutoff as the angular inset grows. On an 80 pt shaft, the old rounding made a full head disappear at −1.5° and grow to 8.20 pt at −5.7°. The measured cutoffs keep ordinary clockwise controls within their existing tolerances. The sixteen bent arrowheads on the shallow-head sheet agree with independent ChemDraw SVG to within 0.19 pt. The native binary re-save retains all fifteen controls and their endpoints. The standalone bend handle keeps its full head while Command or Control overrides the snap on either side of straight.
+Shallow clockwise arcs keep their physical head inset and ease into the native half-degree cutoff as the angular inset grows. On an 80 pt shaft, the old rounding made a full head disappear at −1.5° and grow to 8.20 pt at −5.7°. The sixteen bent head profiles on the shallow-head sheet agree with independent ChemDraw SVG to within 0.19 pt before fitting the join. The native binary re-save retains all fifteen controls and their endpoints. The standalone bend handle keeps its full head while Command or Control overrides the snap on either side of straight.
+
+A solid single barb uses the tangent and painted edge of the shaft at the join. The shaft ends 0.06 stroke widths inside the head. The fill carries the barb's flat edge through that overlap. The calibration tests compare the native profile before this adjustment. The browser regression checks the aligned edge and overlap as the arrow bends in both directions.
+
+Long and very shallow arcs can place their centres beyond the signed fixed-point range of CDX and CDXML. A fitted ellipse keeps ordinary arrows editable in ChemDraw. Equilibrium arrows use a bounded circle because ChemDraw can truncate the shafts of a very eccentric ellipse. A persistent tag restores the original geometry in Molsketch if the native bend still matches the fitted one. The standalone 400 pt example keeps both shafts near 396 pt through a native save. Its source rise is 0.40 pt and the visible ChemDraw rise is 0.70 pt.
 
 ## Verification limits
 

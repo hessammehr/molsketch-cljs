@@ -5,6 +5,7 @@
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-anchors :as anchors]
+            [molsketch-cljs.formats.cdx-arc :as arc]
             [molsketch-cljs.formats.cdx-aromatic :as circular]
             [molsketch-cljs.formats.cdx-groups :as layout]
             [molsketch-cljs.formats.cdx-reactions :as reactions]
@@ -526,7 +527,7 @@
                                (cond-> (merge common (m/plus-mark @result center))
                                  (and span (every? pos? span)) (assoc :span span))))))
                   (0x8021 0x8027)
-                  (let [arrow (read-arrow object (:style @result))]
+                  (let [arrow (arc/restore object (read-arrow object (:style @result)))]
                     (when (and (:from arrow) (:to arrow))
                       (swap! result assoc-in [:objects id]
                              (merge common arrow {:style (merge (:style common) (:style arrow))}))))
@@ -795,19 +796,8 @@
 
 (defn point3 [[x y]] (vec (concat (cdx/coordinate x) (cdx/coordinate y) [0 0 0 0])))
 
-(defn- rounded-arc [{:keys [arc] :as object}]
-  (when-let [{:keys [angle]} arc]
-    (let [rounded (/ (js/Math.round (* 10 angle)) 10)
-          fitted (when (and (not= rounded angle) (< 0 (abs rounded) 360))
-                   (arrows/fit-arc-sweep object rounded))]
-      ;; Keep both endpoints on the ellipse that the native sweep describes.
-      (if (and fitted (every? #(<= -32768 % 32767.99998) (mapcat fitted [:center :major :minor])))
-        (assoc fitted :angle rounded)
-        arc))))
-
-(defn arrow-properties [document resources object]
+(defn arrow-properties [document resources object arc]
   (let [style (arrows/head-style (drawing/style document object)) width (:line-width style)
-        arc (rounded-arc object)
         size (fn [key] (cdx/bytes (js/Math.round (* 100 (/ (get style key) width))) 2))]
     (cond-> {0x208 (point3 (:from object)) 0x207 (point3 (:to object))
              0xa2f (cdx/bytes (get {:solid 1 :hollow 2 :open 3} (:head-type object :solid)) 2)
@@ -894,12 +884,13 @@
                                          0x301 (cdx/bytes (color-id resources color) 2)}}]
                (if (seq (m/bracket-crossings object)) (write-bracket-label document resources graphic object) graphic))
     :arrow (let [curved? (or (:control object) (:beziers object))
+                 {:keys [arc tag]} (arc/export-arc object)
                  controls (:outer-controls object)
                  points (when curved? (vec (concat [(:from controls (:from object))]
                                                    (mapcat #(take 3 %) (arrows/path object))
                                                    [(:to object) (:to controls (:to object))])))]
-             {:tag (if curved? 0x8008 0x8021) :id id :children []
-              :properties (cond-> (arrow-properties document resources object)
+             {:tag (if curved? 0x8008 0x8021) :id id :children (cond-> [] tag (conj tag))
+              :properties (cond-> (arrow-properties document resources object arc)
                             curved? (assoc 0xa08 (cdx/bytes (curve-flags object) 2)
                                            0xa23 (vec (concat (cdx/bytes (count points) 2) (mapcat cdx/point points)))))})))
 
@@ -925,6 +916,7 @@
                      (and (= (:tag generated) 0x8008) (pos? other-flags))
                      (assoc 0xa08 (cdx/bytes (bit-or other-flags (curve-flags object)) 2)))]
     (-> original (assoc :tag (:tag generated))
+        (update :children #(into (filterv (complement arc/tagged?) %) (:children generated)))
         (update :properties #(merge (apply dissoc % managed) properties)))))
 
 (defn arrow-warnings [document]
@@ -939,7 +931,9 @@
                          (some #{:half-right} shapes))))) objects)
       (conj "ChemDraw uses a different endpoint or head profile for some Bézier arrows. Use SVG for exact artwork.")
       (some #(and (= :equilibrium (:arrow-type %)) (or (:arc %) (:control %) (seq (:beziers %)))) objects)
-      (conj "The curved equilibrium arrow retains its centreline, spacing and ratio in CDX/CDXML. ChemDraw may reposition the shorter shaft. Use SVG to preserve the visible alignment."))))
+      (conj "ChemDraw may reposition the shorter shaft of a curved equilibrium arrow. Use SVG to preserve the visible alignment.")
+      (some #(and (some-> % :arc :angle abs pos?) (nil? (arc/native-arc %))) objects)
+      (conj "Some arrows use a fitted curve within ChemDraw's coordinate range. Molsketch restores the original curve on reopen."))))
 
 (defn radical-warnings [document]
   (when (some #(= 3 (:radical %)) (abbreviations/chemical-nodes document))
