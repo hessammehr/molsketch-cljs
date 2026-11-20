@@ -4573,6 +4573,136 @@ test("start and branch a linked route without overlapping the existing product",
   }
 });
 
+test("draw, arrange, and reopen a mapped three-step cycle", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const rings = [[475, 180], [702, 349], [322, 422]];
+  await tool("Ring");
+  for (const [x, y] of rings) await click(x, y);
+  await countBonds(18);
+  await tool("Double bond");
+  await drag([511, 180], [547, 180]);
+  await click(322, 391);
+  await tool("Bond");
+  await drag([738, 349], [774, 349]);
+  await tool("Oxygen (O)");
+  await click(547, 180);
+  await click(774, 349);
+  await countBonds(20);
+
+  await tool("Arrow");
+  for (const [i, start] of rings.entries()) await drag(start, rings[(i + 1) % rings.length]);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const midpoint = i => shafts.nth(i).evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const geometry = () => shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+  const captions = ["Reduction", "Dehydration", "Selective oxidation"];
+  const condition = page.getByRole("dialog", { name: "Add reaction condition" });
+  for (const [i, caption] of captions.entries()) {
+    await page.mouse.move(...await midpoint(i));
+    await canvas.press("t");
+    const field = condition.getByRole("textbox", { name: "Reaction condition" });
+    await field.fill(caption);
+    if (i === 2) await condition.getByLabel("Condition position").selectOption("below");
+    await condition.getByRole("button", { name: "Place", exact: true }).click();
+    await condition.waitFor({ state: "detached" });
+  }
+  await tool("Select");
+  await page.mouse.click(...await midpoint(0));
+
+  const open = page.getByRole("button", { name: "Reaction steps…", exact: true });
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  const arrange = scheme.getByRole("button", { name: "Arrange reaction", exact: true });
+  const steps = scheme.getByLabel("Reaction step", { exact: true });
+  const oxygen = canvas.locator("text").filter({ hasText: /^O$/ });
+  const alcohol = canvas.locator("text").filter({ hasText: /^(OH|HO)$/ });
+  const labelCentre = async locator => {
+    const { x, y, width, height } = await locator.boundingBox();
+    return [x + width / 2, y + height / 2];
+  };
+  await open.click();
+  await scheme.waitFor();
+  assert.equal(await steps.locator("option").count(), 3);
+  await steps.selectOption("0");
+  await scheme.getByLabel("Pick reaction role").selectOption("atom-map");
+  await page.mouse.click(...await labelCentre(oxygen));
+  await page.mouse.click(...await labelCentre(alcohol));
+  await scheme.getByRole("button", { name: "Apply scheme", exact: true }).click();
+  await scheme.waitFor({ state: "detached" });
+  const before = await geometry();
+  const originalBonds = await lineGeometry(canvas);
+
+  await open.click();
+  await arrange.click();
+  await scheme.getByRole("button", { name: "Arrange reaction", exact: true, pressed: true }).waitFor();
+  assert.notDeepEqual(await geometry(), before);
+  await screenshot(page, "cyclic-reaction-preview.png");
+  await scheme.getByRole("button", { name: "Cancel", exact: true }).click();
+  await scheme.waitFor({ state: "detached" });
+  assert.deepEqual(await geometry(), before);
+  assert.deepEqual(await lineGeometry(canvas), originalBonds);
+
+  if (!(await open.isVisible())) await page.mouse.click(...await midpoint(0));
+  await open.click();
+  await arrange.click();
+  await scheme.getByRole("button", { name: "Apply scheme", exact: true }).click();
+  await scheme.waitFor({ state: "detached" });
+  const arranged = await geometry();
+  const arrangedBonds = await lineGeometry(canvas);
+  assert.notDeepEqual(arranged, before);
+  await canvas.press("Control+z");
+  await page.waitForFunction(expected => Array.from(document.querySelectorAll('svg.canvas path[fill="none"][stroke-width]'),
+    path => path.getAttribute("d")).every((path, i) => path === expected[i]), before);
+  assert.deepEqual(await lineGeometry(canvas), originalBonds);
+  await canvas.press("Control+Shift+z");
+  await page.waitForFunction(expected => Array.from(document.querySelectorAll('svg.canvas path[fill="none"][stroke-width]'),
+    path => path.getAttribute("d")).every((path, i) => path === expected[i]), arranged);
+  assert.deepEqual(await lineGeometry(canvas), arrangedBonds);
+  await click(1020, 500);
+  await screenshot(page, "cyclic-reaction-arranged.png");
+
+  async function save(format) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const name = `cyclic-reaction.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    return { name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) };
+  }
+  function checkCycle(buffer) {
+    const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+    const steps = Array.from(xml.getElementsByTagName("step"));
+    const captionsById = new Map(Array.from(xml.getElementsByTagName("t"), text => [text.getAttribute("id"), text.textContent]));
+    assert.equal(steps.length, 3);
+    assert.equal(new Set(steps.map(step => step.getAttribute("ReactionStepReactants"))).size, 3);
+    for (const [i, step] of steps.entries()) {
+      const captionRole = i === 2 ? "Below" : "Above";
+      assert.equal(step.getAttribute("ReactionStepProducts"), steps[(i + 1) % steps.length].getAttribute("ReactionStepReactants"));
+      assert.equal(captionsById.get(step.getAttribute(`ReactionStepObjects${captionRole}Arrow`)), captions[i]);
+    }
+    assert.equal(steps[0].getAttribute("ReactionStepAtomMapManual").trim().split(/\s+/).length, 2);
+  }
+  const xml = await save("cdxml");
+  const binary = await save("cdx");
+  checkCycle(xml.buffer);
+  const expected = ["C1CCC(=[O:1])CC1>>C1CCC([OH:1])CC1", "OC1CCCCC1>>C1=CCCCC1", "C1=CCCCC1>>O=C1CCCCC1"];
+  assert.deepEqual((await save("smiles")).buffer.toString().trim().split(/\r?\n/), expected);
+  for (const file of [xml, binary]) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await countBonds(20);
+    checkCycle((await save("cdxml")).buffer);
+  }
+});
+
 test("draw and export a reductive amination with a co-reactant", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Benzene");

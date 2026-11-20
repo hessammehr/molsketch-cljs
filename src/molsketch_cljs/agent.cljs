@@ -457,7 +457,7 @@
                              [document scheme-id] (reactions/save-scheme document scheme steps)]
                          (-> context (assoc :document document) (bind-id id :schemes scheme-id)))
       "layout-reaction" (let [id (reference context :schemes (:scheme command))]
-                          (assoc context :document (reaction-layout/arrange-horizontal document (get-in document [:schemes id]))))
+                          (assoc context :document (reaction-layout/arrange-reaction document (get-in document [:schemes id]))))
       "extend-reaction" (let [plan (reaction-extension/prepare document (targets context command))
                               {:keys [document selection scheme arrow product bonds]}
                               (reaction-extension/place plan (reaction-extension/preview plan (point (:at command)) false))]

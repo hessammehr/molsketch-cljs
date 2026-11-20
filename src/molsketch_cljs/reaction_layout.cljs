@@ -188,6 +188,13 @@
     (into [] (mapcat (fn [[i member]] (cond-> [(:items (appearances member))] (slots i) (conj (slots i)))))
           (map-indexed vector members))))
 
+(defn- cycle-order [edges]
+  (let [n (count edges)
+        next-block (into {} (map (juxt :from :to)) edges)]
+    (when (and (> n 1) (= n (count next-block)) (= (set (keys next-block)) (set (vals next-block))))
+      (let [order (vec (take n (iterate next-block (:from (first edges)))))]
+        (when (= n (count (set order))) order)))))
+
 (defn route-geometry [document steps unit]
   (let [sides (mapv (fn [step] (mapv (fn [role] (into #{} (map #(vec (sort %))) (role step)))
                                     m/reaction-molecule-roles)) steps)
@@ -200,8 +207,7 @@
         edges (mapv (fn [step [left right]]
                       {:step step :from (owner (first left)) :to (owner (first right))
                        :reactants left :products right :conditions (step-conditions document step gap)}) steps sides)
-        needs (reduce (fn [result {:keys [from to]}] (update result to conj from)) (zipmap (keys blocks) (repeat #{})) edges)
-        columns (rank-layers needs "A cyclic reaction route needs manual arrangement")
+        cycle (cycle-order edges)
         separators (reduce (fn [result {:keys [step from to reactants products]}]
                              (let [lanes (plus-lanes document [step])]
                                (reduce (fn [result [block ids side]]
@@ -213,9 +219,15 @@
         caps (mapcat (comp vals :conditions) edges)
         _ (distinct-artwork! (concat (vals rows) caps) (mapcat :arrows steps))
         old-box (fn [id] (arrange/bounds document (into #{} (mapcat :items) (:elements (rows id)))))
-        columns (mapv #(sort-by (fn [id] [(second (arrange/center (old-box id))) id]) %) columns)
-        origin (arrange/bounds document (into #{} (mapcat :items) (mapcat (comp :elements rows) (first columns))))]
-    {:rows rows :edges edges :columns columns :origin origin :caption-height (reduce max 0 (map :height caps))}))
+        geometry {:rows rows :edges edges :caption-height (reduce max 0 (map :height caps))}]
+    (if cycle
+      (assoc geometry :cycle cycle :centres (mapv (comp arrange/center old-box) cycle))
+      (let [needs (reduce (fn [result {:keys [from to]}] (update result to conj from))
+                          (zipmap (keys blocks) (repeat #{})) edges)
+            columns (rank-layers needs "This scheme combines a cycle with other routes. Arrange those sections separately.")
+            columns (mapv #(sort-by (fn [id] [(second (arrange/center (old-box id))) id]) %) columns)
+            origin (arrange/bounds document (into #{} (mapcat :items) (mapcat (comp :elements rows) (first columns))))]
+        (assoc geometry :columns columns :origin origin)))))
 
 (defn column-heights [rows ids center gap]
   (let [total (+ (reduce + (map (comp :height rows) ids)) (* gap (dec (count ids))))]
@@ -232,7 +244,7 @@
               [position [index _]] (map-indexed vector (sort-by (juxt (comp heights opposite second) first) connected))]
           [index (+ (heights id) (* gap (- position (/ (dec n) 2))))])))
 
-(defn place-route-step [document {:keys [step conditions]} from to unit]
+(defn place-route-step [document {:keys [step conditions]} from to unit & [cycle?]]
   (let [length (v/distance from to)
         [cosine sine] (v/normalize (v/displacement from to) 1)
         gap (* 0.62 unit)
@@ -241,10 +253,16 @@
         [_ top _ bottom] (arrange/bounds (update document :objects merge shafts) items)
         into-drawing (fn [[x y]] (v/translate from [(+ (* cosine x) (* (- sine) y)) (+ (* sine x) (* cosine y))]))
         [cx cy] (into-drawing [(/ length 2) 0])
-        place-caption (fn [document [side {:keys [width height] :as caption}]]
-                        (let [extent (+ (* (abs sine) (/ width 2)) (* cosine (/ height 2)))
-                              offset (/ (+ gap extent (if (= side :above) (- top) bottom)) cosine)]
-                          (place-row document caption (- cx (/ width 2)) ((if (= side :above) - +) cy offset))))]
+        normal [(- sine) cosine]
+        above-side (if (or (< cosine -1e-8) (and (< (abs cosine) 1e-8) (pos? sine))) 1 -1)
+        place-caption (fn [document [role {:keys [width height] :as caption}]]
+                        (let [side (if (= role :above) above-side (- above-side))
+                              extent (+ (* (abs sine) (/ width 2)) (* (abs cosine) (/ height 2)))
+                              clearance (+ gap extent (if (neg? side) (- top) bottom))
+                              [x y] (if cycle?
+                                      (v/translate [cx cy] (v/scale normal (* side clearance)))
+                                      [cx (+ cy (* side (/ clearance cosine)))])]
+                          (place-row document caption (- x (/ width 2)) y)))]
     (reduce place-caption
             (update document :objects merge (update-vals shafts #(m/transform-object % into-drawing)))
             conditions)))
@@ -273,6 +291,51 @@
                 (place-route-step doc edge tail head unit)))
             placed (map-indexed vector edges))))
 
+(defn- cycle-directions [centres]
+  (let [n (count centres)]
+    (if (= n 2)
+      [[-1 0] [1 0]]
+      (let [area (reduce + (map (fn [[[x y] [u v]]] (- (* x v) (* y u)))
+                                (partition 2 1 (conj centres (first centres)))))
+            step (/ (* (if (< area -1e-8) -2 2) js/Math.PI) n)]
+        (mapv (fn [i] (let [angle (* i step)] [(js/Math.sin angle) (- (js/Math.cos angle))])) (range n))))))
+
+(defn- row-radius [{:keys [width height]} axis]
+  (v/inner-product [(/ width 2) (/ height 2)] (mapv abs axis)))
+
+(defn- cycle-layout [{:keys [rows edges cycle centres]} unit]
+  (let [paired? (= 2 (count cycle))
+        directions (zipmap cycle (cycle-directions centres))
+        margin (* 0.85 unit)
+        ports (for [{:keys [from to conditions] :as edge} edges
+                    :let [chord (v/displacement (directions from) (directions to))
+                          axis (v/normalize chord 1)
+                          tail (+ margin (row-radius (rows from) axis))
+                          head (+ margin (row-radius (rows to) axis))
+                          label-width (reduce max 0 (map #(* 2 (row-radius % axis)) (vals conditions)))]]
+                (assoc edge :axis axis :tail tail :head head
+                       :radius (/ (+ tail head (max (* 3 unit) (+ label-width unit))) (v/len chord))))]
+    {:directions directions :centre (v/scale (reduce v/translate centres) (/ 1 (count cycle)))
+     :radius (reduce max (map :radius ports)) :ports (vec ports) :paired? paired?}))
+
+(defn- place-cycle [document {:keys [rows cycle]}
+                    {:keys [directions centre radius ports paired?]} unit spacing]
+  (let [positions (update-vals directions #(v/translate centre (v/scale % (* spacing radius))))
+        placed (reduce (fn [doc [id [x y]]]
+                         (let [row (rows id)] (place-row doc row (- x (/ (:width row) 2)) y)))
+                       document positions)
+        lane-gap (when paired?
+                   (let [inside (for [{:keys [from conditions]} ports
+                                      :let [role (if (= from (first cycle)) :below :above)]]
+                                  (:height (conditions role)))]
+                     (* spacing (+ (* 0.7 unit) (reduce max 0 inside)))))]
+    (reduce (fn [doc {:keys [from to axis tail head] :as edge}]
+              (let [lane (if paired? [0 (* lane-gap (if (= from (first cycle)) -1 1))] [0 0])
+                    end (fn [id offset]
+                          (v/translate (positions id) (v/translate lane (v/scale axis offset))))]
+                (place-route-step doc edge (end from tail) (end to (- head)) unit true)))
+            placed ports)))
+
 (defn overlap? [gap [l1 t1 r1 b1] [l2 t2 r2 b2]]
   (and (< l1 (+ r2 gap)) (< l2 (+ r1 gap)) (< t1 (+ b2 gap)) (< t2 (+ b1 gap))))
 
@@ -288,21 +351,27 @@
       [(- (apply min xs) stroke) (- (apply min ys) stroke)
        (+ (apply max xs) stroke) (+ (apply max ys) stroke)])))
 
-(defn route-clear? [document {:keys [rows edges]} unit]
+(defn route-clear? [document {:keys [rows edges cycle]} unit]
   (let [gap (* 0.22 unit)
         boxes (vec (for [row (concat (vals rows) (mapcat (comp vals :conditions) edges))
                          :when (seq (:elements row))]
                      (arrange/bounds document (into #{} (mapcat :items) (:elements row)))))
-        ink (mapcat #(arrow-ink-boxes document %) (mapcat (comp :arrows :step) edges))]
+        ink (mapv (fn [{:keys [step]}] (into [] (mapcat #(arrow-ink-boxes document %)) (:arrows step))) edges)]
     (and (not-any? true? (for [i (range (count boxes)) j (range (inc i) (count boxes))]
                            (overlap? gap (boxes i) (boxes j))))
-         (not-any? (fn [box] (some #(overlap? gap box %) boxes)) ink))))
+         (not-any? (fn [box] (some #(overlap? gap box %) boxes)) (mapcat identity ink))
+         (or (nil? cycle)
+             (not-any? true? (for [i (range (count ink)) j (range (inc i) (count ink))
+                                   a (ink i) b (ink j)]
+                               (overlap? gap a b)))))))
 
 (defn arrange-route [document steps unit]
-  (let [geometry (route-geometry document steps unit)]
+  (let [geometry (route-geometry document steps unit)
+        cycle (when (:cycle geometry) (cycle-layout geometry unit))]
     (or (some (fn [spacing]
-                (let [placed (place-route document geometry unit spacing)]
-                  (when (route-clear? placed geometry unit) placed))) [1 1.25 1.6])
+                (let [placed (if cycle (place-cycle document geometry cycle unit spacing)
+                                       (place-route document geometry unit spacing))]
+                  (when (route-clear? placed geometry unit) placed))) (if cycle [1 1.25 1.6 2 2.6] [1 1.25 1.6]))
         (throw (ex-info "This route still overlaps after arrangement. Move the crossing part of the drawing manually." {})))))
 
 (defn sequence? [steps]
@@ -312,7 +381,7 @@
          (every? (fn [[a b]] (and (seq (:products a)) (= (members (:products a)) (members (:reactants b)))))
                  (partition 2 1 steps)))))
 
-(defn arrange-horizontal [document steps]
+(defn arrange-reaction [document steps]
   (let [steps (vec steps)]
     (when-not (seq steps) (throw (ex-info "Add a step before arranging the reaction" {})))
     (doseq [step steps]

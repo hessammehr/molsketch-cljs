@@ -1,5 +1,6 @@
 (ns molsketch-cljs.reactions-test
-  (:require [cljs.test :refer-macros [async deftest is]]
+  (:require [clojure.string :as str]
+            [cljs.test :refer-macros [async deftest is]]
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.atom-mapping :as mapping]
             [molsketch-cljs.drawing :as drawing]
@@ -604,7 +605,7 @@
                  (let [[_ steps] (first (:schemes document))
                        [a b c d] steps
                        [upper-in lower-in upper-out lower-out] (map #(get-in document [:objects (first (:arrows %))]) steps)
-                       twice (layout/arrange-horizontal document steps)
+                       twice (layout/arrange-reaction document steps)
                        ids (keys (:objects document))
                        position (fn [doc id] (or (get-in doc [:objects id :pos]) (get-in doc [:objects id :to])))
                        restored (cdxml/read (cdxml/write document))]
@@ -621,23 +622,104 @@
                  (done)))
         (.catch (fn [error] (is false (str error)) (done))))))
 
-(deftest cyclic-layout-keeps-the-drawing-available-for-manual-editing
-  (let [step {:arrows [10] :reactants [[1 2]] :products [[4 5]]}
-        other {:arrows [11] :reactants [[4 5]] :products [[1 2]]}
-        original (assoc-in layout-document [:schemes 16] [(assoc step :id 17) (assoc other :id 18)])
+(deftest a-two-state-cycle-has-separated-forward-and-return-shafts
+  (let [steps [{:id 17 :arrows [10] :reactants [[1 2]] :products [[4 5]]
+                :above [{:object 13}] :manual-map [[2 5]]}
+               {:id 18 :arrows [11] :reactants [[4 5]] :products [[1 2]]
+                :below [{:object 14}] :manual-map [[5 2]]}]
+        original (assoc-in layout-document [:schemes 16] steps)
+        initial (-> (editor/create original) (assoc :selection #{[:objects 10]}) editor/begin-reaction)
+        preview (update initial :reaction-edit edit/change edit/toggle-layout)
+        drawing (editor/document preview)
+        [{[start-x start-y] :from [end-x end-y] :to}
+         {[return-x return-y] :from [finish-x finish-y] :to}] (map (:objects drawing) [10 11])
+        inside (layout/arrange-reaction original (mapv #(assoc % :above (:below %) :below (:above %)) steps))
+        inside-spacing (- (get-in inside [:objects 11 :from 1]) (get-in inside [:objects 10 :from 1]))
+        applied (editor/finish-reaction preview true)
+        twice (layout/arrange-reaction drawing steps)]
+    (is (nil? (get-in preview [:reaction-edit :layout-error])))
+    (is (< start-x end-x))
+    (is (< finish-x return-x))
+    (is (= start-y end-y))
+    (is (= return-y finish-y))
+    (is (< start-y return-y))
+    (is (< (- return-y start-y) inside-spacing))
+    (is (< (last (arrange/bounds drawing #{[:objects 13]})) start-y))
+    (is (< return-y (second (arrange/bounds drawing #{[:objects 14]}))))
+    (is (= (:nodes drawing) (:nodes twice)))
+    (is (= (:objects drawing) (:objects twice)))
+    (is (= (:bonds original) (:bonds drawing)))
+    (is (= (get-in original [:objects 15]) (get-in drawing [:objects 15])))
+    (is (= steps (get-in drawing [:schemes 16])))
+    (is (empty? (get-in preview [:history :past])))
+    (is (= original (editor/document (editor/finish-reaction preview false))))
+    (is (= original (editor/document (editor/undo applied))))))
+
+(deftest an-interlaced-cycle-can-still-be-edited-manually
+  (let [steps [{:id 17 :arrows [10] :reactants [[1 2]] :products [[4 5]]}
+               {:id 18 :arrows [11] :reactants [[4 5]] :products [[1 2]]}
+               {:id 20 :arrows [19] :reactants [[1 2]] :products [[6]]}]
+        original (-> layout-document
+                     (assoc-in [:objects 19] {:kind :arrow :from [35 80] :to [190 52]})
+                     (assoc-in [:schemes 16] steps))
         draft (edit/start original #{[:objects 10]})
         preview (edit/change draft edit/toggle-layout)]
     (is (= original (:base preview)))
     (is (nil? (:layout-preview preview)))
-    (is (re-find #"cyclic reaction" (:layout-error preview)))))
+    (is (re-find #"combines a cycle with other routes" (:layout-error preview)))
+    (is (nil? (:layout-error (edit/change preview edit/toggle-layout))))))
+
+(deftest a-vertical-cycle-shaft-keeps-its-condition-upright-beside-it
+  (let [points [[180 60] [110 100] [110 180] [180 220] [250 180] [250 100]]
+        nodes (into {} (map-indexed (fn [i pos] [(inc i) {:pos pos :elem :O}])) points)
+        objects (into {20 {:kind :text :text "Solvent exchange" :pos [31 135] :text-anchor "middle"}}
+                      (map-indexed (fn [i [from to]] [(+ 10 i) {:kind :arrow :from from :to to}]))
+                      (partition 2 1 (conj points (first points))))
+        steps (mapv (fn [i] (cond-> {:reactants [[(inc i)]] :products [[(inc (mod (inc i) 6))]] :arrows [(+ 10 i)]}
+                             (= i 1) (assoc :above [{:object 20}]))) (range 6))
+        ;; The cycle follows shared participants even when the step list is out of order.
+        steps (mapv steps [0 2 1 5 4 3])
+        drawing (layout/arrange-reaction (assoc m/blank :nodes nodes :objects objects) steps)
+        {[fx fy] :from [tx ty] :to} (get-in drawing [:objects 11])
+        [_ top right bottom] (arrange/bounds drawing #{[:objects 20]})]
+    (is (< (abs (- fx tx)) 1e-8))
+    (is (< fy top bottom ty))
+    (is (< right fx))
+    (is (< (first (get-in drawing [:nodes 2 :pos])) (first (get-in drawing [:nodes 1 :pos]))))))
+
+(deftest chemdraw-preserves-the-arranged-cycle
+  (async done
+    (let [load-drawing #(cdxml/read (fs/readFileSync (str "test/fixtures/" %) "utf8"))
+          drawn (load-drawing "transfer/cyclic-reaction.cdxml")
+          native (load-drawing "native/cyclic-reaction-native.cdxml")
+          before (vec (reaction-smiles/steps drawn))
+          after (vec (reaction-smiles/steps native))
+          roles #(mapv (fn [step] (select-keys step [:reactants :products :above :below :manual-map :follow-participants?])) %)
+          endpoints (fn [doc step] ((juxt :from :to) (get-in doc [:objects (first (:arrows step))])))
+          expected (str/join "\n" ["C1CCC(=[O:1])CC1>>C1CCC([OH:1])CC1" "OC1CCCCC1>>C1=CCCCC1" "C1=CCCCC1>>O=C1CCCCC1"])]
+      (is (= 3 (count before) (count after)))
+      (is (= 20 (count (:nodes drawn)) (count (:nodes native)) (count (:bonds drawn)) (count (:bonds native))))
+      (is (= (roles before) (roles after)))
+      (is (= [[37 39]] (:manual-map (first after))))
+      (is (every? :follow-participants? after))
+      (doseq [[a b] (map vector before after)
+              [from to] (map vector (endpoints drawn a) (endpoints native b))]
+        (is (< (v/distance from to) 0.007)))
+      (doseq [kind [:nodes :objects] [id {:keys [pos]}] (get drawn kind) :when pos]
+        (is (< (v/distance pos (get-in native [kind id :pos])) 0.007)))
+      (-> (js/Promise.all #js [(reaction-smiles/write drawn) (reaction-smiles/write native)])
+          (.then (fn [values]
+                   (is (= [expected expected] (vec values)))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
 
 (deftest arranging-parallel-arrows-twice-preserves-the-baseline
   (let [original (-> layout-document
                      (assoc-in [:objects 19] {:kind :arrow :from [82 43] :to [124 64] :line-type :dash})
                      (update-in [:schemes 16 0 :arrows] conj 19))
         steps (get-in original [:schemes 16])
-        once (layout/arrange-horizontal original steps)
-        twice (layout/arrange-horizontal once steps)]
+        once (layout/arrange-reaction original steps)
+        twice (layout/arrange-reaction once steps)]
     (is (not= (get-in once [:objects 10 :from]) (get-in once [:objects 19 :from])))
     (is (= (:nodes once) (:nodes twice)))
     (is (= (:objects once) (:objects twice)))))

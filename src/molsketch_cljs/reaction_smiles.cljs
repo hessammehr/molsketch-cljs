@@ -64,7 +64,7 @@
         step {:reactants reactants :products products :above (mapv #(hash-map :atoms %) reagents)
               :arrows [arrow] :pluses (into left-pluses right-pluses) :atom-map (read-pairs canvas reactants products)}
         [canvas id] (reactions/save-scheme canvas nil [step])]
-    (layout/arrange-horizontal canvas (get-in canvas [:schemes id]))))
+    (layout/arrange-reaction canvas (get-in canvas [:schemes id]))))
 
 (defn read-record [line style]
   (-> (js/Promise.resolve nil)

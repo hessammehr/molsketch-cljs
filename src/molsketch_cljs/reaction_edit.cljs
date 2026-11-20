@@ -263,6 +263,6 @@
       next
       (let [next (dissoc next :layout-preview :layout-error)]
         (if (:layout? next)
-          (try (assoc next :layout-preview (layout/arrange-horizontal (:base next) (:steps next)))
+          (try (assoc next :layout-preview (layout/arrange-reaction (:base next) (:steps next)))
                (catch :default error (assoc next :layout-error (.-message error))))
           next)))))
