@@ -898,8 +898,12 @@
         bond-only? (and (= :bonds (first target)) (= #{target} moving))
         single-object (when (and (= mode :move) (= :objects (first target)) (= #{target} moving)) (second target))
         plus-drag (when single-object (free-plus-drag doc single-object))
-        condition (when (and single-object (nil? plus-drag))
-                    (reaction-geometry/condition-drag doc single-object))
+        condition (when (and (= mode :move) (seq (:schemes doc)) (nil? plus-drag))
+                    (let [items (or (:molecule atom) moving)
+                          entry (cond single-object {:object single-object}
+                                      (and (#{:nodes :bonds} (first target)) (not-any? #(= :objects (first %)) items))
+                                      {:atoms (m/selection-nodes doc items)})]
+                      (when entry (reaction-geometry/condition-drag doc entry))))
         branch (when (and (= mode :move) (not atom) (not bond-only?))
                  (arrange/selected-branch doc moving))
         reaction-source (when (and (= :arrow mode (:tool state)) (not (curved-arrow-tool? state))
@@ -1111,7 +1115,8 @@
                  (preview-join working moving join-anchor delta zoom fixed-axis join-preview terminal)))
         drop? (and (or condition-drag plus-drag)
                    (not (or free? (:align modifiers) (:shift modifiers))) (> (* zoom (v/len delta)) 3))
-        drop (when (and drop? condition-drag) (reaction-geometry/condition-drop base condition-drag delta))
+        drop (when (and drop? condition-drag (not (:target join)))
+               (reaction-geometry/condition-drop base condition-drag delta))
         separator (when (and drop? plus-drag) (separator-drop base plus-drag delta))
         motion (or drop separator (when (:document join) join) (arrange/translation working moving offset))
         spacing (reaction-spacing-message motion)]
@@ -1124,16 +1129,20 @@
                                  (and free? atom-drag) "Moving atom freely"
                                  (:limited? pivot) "Rotation limited by stereochemistry · Alt to reshape"
                                  terminal "Bond length locked · Alt to resize"
+                                 drop (str "Release to " (cond (:reagent? drop) "place reagent "
+                                                              (:link? drop) "link caption " :else "move condition ")
+                                           (name (:role drop)) " the highlighted arrow")
                                  bond-only? "Moving both bond ends · Alt to duplicate"
                                  whole "Moving the molecule · Alt to reshape one atom"
                                  ring "Drag this edge onto another ring to fuse · Alt duplicates"
-                                 drop (str "Release to " (if (:link? drop) "link caption " "move condition ")
-                                           (name (:role drop)) " the highlighted arrow")
                                  separator "Release to link the plus sign · Shift bypasses linking"
                                  plus-drag "Drag between molecules to link the plus sign · Alt duplicates"
-                                 condition-drag (if (get-in condition-drag [:source :path])
-                                                  "Drag near a reaction arrow to move the condition · Alt duplicates"
-                                                  "Drag near a reaction arrow to link the caption · Shift bypasses")
+                                 condition-drag
+                                 (cond (get-in condition-drag [:source :entry :atoms])
+                                       "Drag near a reaction arrow to place the reagent · Shift bypasses"
+                                       (get-in condition-drag [:source :path])
+                                       "Drag near a reaction arrow to move the condition · Alt duplicates"
+                                       :else "Drag near a reaction arrow to link the caption · Shift bypasses")
                                  duplicate "Moving artwork · Alt to duplicate"))
             :preview (:document motion))))
 
@@ -1737,7 +1746,9 @@
                                         (assoc :selection (m/expand-selection doc selection) :hover nil
                                                :message (if (= kind :bonds) "Rings fused" "Atoms joined")))
                 moved? (cond-> (commit state doc)
-                         condition-drop (assoc :message (if (:link? condition-drop) "Reaction condition linked" "Reaction condition moved"))
+                         condition-drop (assoc :message (if (:reagent? condition-drop)
+                                                          (if (:link? condition-drop) "Reaction reagent linked" "Reaction reagent moved")
+                                                          (if (:link? condition-drop) "Reaction condition linked" "Reaction condition moved")))
                          plus-drop (assoc :message (separator-message plus-drop))
                          selection-preview (assoc :selection selection-preview))
                 :else (cond-> (cancel state)
@@ -1952,6 +1963,12 @@
 
 (defn condition-target [document [kind id]]
   (when (= kind :objects) (reaction-geometry/condition-target document id)))
+
+(defn unlink-reagent [state item]
+  (let [doc (document state)]
+    (if-let [link (reaction-geometry/linked-reagent doc item)]
+      (assoc (commit state (reaction-geometry/remove-condition doc link)) :message "Reaction reagent unlinked")
+      state)))
 
 (defn- position-caption [base id caption {:keys [arrow side original-side] :as condition}]
   (cond

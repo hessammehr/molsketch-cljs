@@ -7912,6 +7912,135 @@ test("attach a caption by dragging, move its step or side, and reopen its role",
   assert.deepEqual(roles(await save("cdxml")), updated);
 });
 
+test("drag a drawn reagent onto a reaction step and transfer it to the next step", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  for (const [name, x, y] of [["Benzene", 180, 310], ["Ring", 510, 310], ["5-ring", 840, 310], ["Benzene", 540, 148]]) {
+    await tool(name);
+    await click(x, y);
+  }
+  await countBonds(23);
+  const reagent = () => canvas.locator("[data-bond]").evaluateAll(bonds => {
+    const vertices = bonds.slice(17).flatMap(bond => {
+      const line = bond.querySelector("line");
+      return [1, 2].map(end => {
+        const p = new DOMPoint(line[`x${end}`].baseVal.value, line[`y${end}`].baseVal.value)
+          .matrixTransform(line.getScreenCTM());
+        return [p.x, p.y];
+      });
+    });
+    const center = [0, 1].map(i => (Math.min(...vertices.map(p => p[i])) + Math.max(...vertices.map(p => p[i]))) / 2);
+    const grip = vertices[8].map((value, i) => (value + vertices[9][i]) / 2);
+    return { center, grip, vertex: vertices[0] };
+  });
+  await tool("Nitrogen (N)");
+  await page.mouse.click(...(await reagent()).vertex);
+  await canvas.getByText("N", { exact: true }).waitFor();
+  await tool("Arrow");
+  for (const x of [180, 510]) await drag([x, 310], [x + 330, 310]);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const middle = index => shafts.nth(index).evaluate(path => {
+    const point = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [point.x, point.y];
+  });
+  const arrows = await Promise.all([middle(0), middle(1)]);
+  const file = tools.getByText("File", { exact: true });
+  const save = async format => {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
+    const name = `dragged-reagent.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    return { name, buffer: await readFile(await download.path()) };
+  };
+  const smiles = async () => (await save("smiles")).buffer.toString().trim().split(/\n/);
+  const original = ["c1ccccc1>>C1CCCCC1", "C1CCCCC1>>C1CCCC1", "c1ccncc1"];
+  const aboveFirst = ["c1ccccc1>c1ccncc1>C1CCCCC1", original[1]];
+  const belowSecond = [original[0], "C1CCCCC1>c1ccncc1>C1CCCC1"];
+  assert.deepEqual(await smiles(), original);
+
+  await tool("Select");
+  const initial = await reagent();
+  await page.mouse.dblclick(...initial.grip);
+  const beginMove = async (step, dy) => {
+    const { center, grip } = await reagent();
+    const target = [arrows[step][0], arrows[step][1] + dy];
+    await page.mouse.move(...grip);
+    await page.mouse.down();
+    await page.mouse.move(...grip.map((value, i) => value + target[i] - center[i]), { steps: 8 });
+  };
+  const marker = canvas.locator("[data-condition-drop]");
+  await beginMove(0, -25);
+  await marker.waitFor();
+  assert.equal(await marker.getAttribute("data-condition-drop"), "above");
+  await page.keyboard.down("Shift");
+  await marker.waitFor({ state: "detached" });
+  await page.keyboard.up("Shift");
+  await marker.waitFor();
+  await canvas.press("Escape");
+  await marker.waitFor({ state: "detached" });
+  await page.mouse.up();
+  assert.deepEqual(await reagent(), initial);
+  assert.deepEqual(await smiles(), original);
+
+  const geometry = await lineGeometry(canvas);
+  await beginMove(0, -25);
+  await marker.waitFor();
+  await page.mouse.up();
+  assert.deepEqual(await smiles(), aboveFirst);
+  // The painted shaft stops before the arrowhead, and the visible bond ends stop at N.
+  near((await reagent()).center[0], arrows[0][0], 16);
+  assert.ok((await reagent()).center[1] < arrows[0][1] - 35);
+
+  await beginMove(1, 29);
+  await marker.waitFor();
+  assert.equal(await marker.getAttribute("data-condition-drop"), "below");
+  await screenshot(page, "move-reagent-to-next-step.png");
+  await page.mouse.up();
+  assert.deepEqual(await smiles(), belowSecond);
+  assert.deepEqual((await lineGeometry(canvas)).slice(0, 20), geometry.slice(0, 20));
+  for (const [index, line] of (await lineGeometry(canvas)).entries()) near(bondLength(line), bondLength(geometry[index]), 0.0001);
+  await canvas.press("Control+z");
+  assert.deepEqual(await smiles(), aboveFirst);
+  await canvas.press("Control+Shift+z");
+  assert.deepEqual(await smiles(), belowSecond);
+  const linked = await reagent();
+  await page.mouse.click(...linked.grip, { button: "right" });
+  await page.getByRole("menuitem", { name: "Unlink reaction reagent", exact: true }).click();
+  assert.deepEqual(await smiles(), original);
+  assert.deepEqual(await reagent(), linked);
+  await canvas.press("Control+z");
+  assert.deepEqual(await smiles(), belowSecond);
+
+  for (const format of ["cdxml", "cdx"]) {
+    const sample = await save(format);
+    await file.click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await file.click();
+    await tools.locator('input[type=file]').setInputFiles({ ...sample, mimeType: "application/octet-stream" });
+    await countBonds(23);
+    assert.deepEqual(await smiles(), belowSecond);
+  }
+  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByRole("button", { name: "Commands…" }).click();
+  const panel = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await panel.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  const atom = snapshot.nodes.find(atom => atom.elem === "N").id;
+  const arrow = snapshot.schemes[0].steps[0].arrows[0];
+  await panel.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: snapshot.revision,
+    commands: [{ op: "move-reaction-condition", atom, arrow, side: "above" }],
+  }));
+  await panel.getByRole("button", { name: "Preview commands" }).click();
+  await panel.getByRole("button", { name: "Apply commands" }).click();
+  await panel.getByRole("button", { name: "Close drawing commands" }).click();
+  assert.deepEqual(await smiles(), aboveFirst);
+  await canvas.press("Control+z");
+  assert.deepEqual(await smiles(), belowSecond);
+});
+
 test("resize a drawn reaction route without bringing its conditions onto the shafts", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   for (const [name, x] of [["Benzene", 180], ["Ring", 540], ["5-ring", 900]]) {

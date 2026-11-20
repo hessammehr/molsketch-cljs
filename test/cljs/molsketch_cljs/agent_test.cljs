@@ -172,7 +172,19 @@
       (is (= moved linked))
       (is (= (:selection context) selection)))
     (is (thrown-with-msg? js/Error #"individually linked"
-          (agent/execute (update-in context [:document :schemes 10 1 :below] conj {:object 6}) operation)))))
+          (agent/execute (update-in context [:document :schemes 10 1 :below] conj {:object 6}) operation)))
+    (let [reagent (-> context (assoc-in [:document :nodes 16] {:pos [60 150] :elem :N})
+                      (assoc-in [:document :nodes 17] {:pos [73 156] :elem :C})
+                      (update :document m/connect 16 17))
+          command (-> operation (dissoc :id) (assoc :atom 16))
+          changed (:document (agent/execute reagent command))
+          turned (:document (agent/execute (assoc reagent :document changed) {:op "rotate" :items "all" :angle 180}))
+          [_ top] (drawing/bounds changed [16 17] [])]
+      (is (= [{:object 7} {:atoms [16 17]}] (get-in changed [:schemes 10 1 :below])))
+      (is (> top water-bottom))
+      (is (= #{{:object 7} {:atoms [16 17]}} (set (get-in turned [:schemes 10 1 :above]))))
+      (is (= [[2 3]] (get-in turned [:schemes 10 1 :manual-map])))
+      (is (thrown-with-msg? js/Error #"individually linked" (agent/execute reagent (assoc command :atom 2)))))))
 
 (deftest prepend-a-mapped-precursor-and-bind-the-step-artwork
   (let [step {:id 8 :reactants [[1 2]] :products [[3 4]] :arrows [7]

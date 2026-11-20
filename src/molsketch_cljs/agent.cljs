@@ -238,7 +238,7 @@
    "arrow" [:id :from :to :control :control2 :bend :arrow-type :style :equilibrium-ratio :shaft-spacing :head-profile]
    "set-arrow" [:id :properties]
    "set-arrow-handle" [:id :handle :at :follow-conditions]
-   "retarget-reaction-end" [:id :end :atom] "move-reaction-condition" [:id :arrow :side]
+   "retarget-reaction-end" [:id :end :atom] "move-reaction-condition" [:id :atom :arrow :side]
    "set-equilibrium" [:id :equilibrium-ratio :shaft-spacing]
    "translate" [:items :delta :follow-conditions] "rotate" [:items :center :angle] "scale" [:items :center :factor]
    "rotate-branch" [:bond :fixed :angle]
@@ -448,11 +448,15 @@
                                     {:keys [document error]} (reaction-geometry/retarget-end document target (m/component document atom))]
                                 (require! (nil? error) error)
                                 (assoc context :document document))
-      "move-reaction-condition" (let [caption (reference context :objects id)
+      "move-reaction-condition" (let [atom (:atom command)
+                                       _ (require! (not= (some? id) (some? atom)) "Supply a caption id or a reagent atom")
+                                       entry (if atom
+                                               {:atoms (m/component document (reference context :nodes atom))}
+                                               {:object (reference context :objects id)})
                                        arrow (reference context :objects (:arrow command))
                                        side (choice (:side command) #{:above :below} "condition side")
-                                       moved (reaction-geometry/move-condition document caption arrow side)]
-                                   (require! moved "Choose a standalone caption or an individually linked condition and one straight reaction arrow")
+                                       moved (reaction-geometry/move-condition document entry arrow side)]
+                                   (require! moved "Choose standalone or individually linked condition artwork and one straight reaction arrow")
                                    (assoc context :document moved))
       "translate" (let [selection (targets context command) delta (point (:delta command))
                         follow? (:follow-conditions command false)

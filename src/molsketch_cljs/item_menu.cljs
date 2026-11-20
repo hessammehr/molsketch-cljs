@@ -4,6 +4,7 @@
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.events :as events]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.reaction-geometry :as reaction-geometry]
             [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.util :as v]))
 
@@ -161,6 +162,10 @@
      [:button {:type "button" :role "menuitem" :class "item-inspector"
                :title "Shift+V" :on-click #(choose (fn [] (swap! app-state editor/select-molecule target false)) false)}
       "Select molecule"]
+     (when (reaction-geometry/linked-reagent document target)
+       [:button {:type "button" :role "menuitem"
+                 :on-click #(choose (fn [] (swap! app-state editor/unlink-reagent target)) false)}
+        "Unlink reaction reagent"])
      (when (or (not atom?) (seq (m/incident-bonds document (second target))))
        [:button {:type "button" :role "menuitem" :on-click #(choose clean! false)}
         "Clean up molecule…"])

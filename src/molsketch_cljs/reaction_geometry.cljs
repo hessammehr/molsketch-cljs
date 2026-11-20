@@ -136,8 +136,8 @@
 
 (defn- condition-gap [style] (* 0.3 (:bond-length style)))
 
-(defn- condition-obstacles [document excluded]
-  (let [molecules (vals (participant-boxes document))
+(defn- condition-obstacles [document excluded & [moving-atoms]]
+  (let [molecules (vals (dissoc (participant-boxes document) moving-atoms))
         objects (for [[id {:keys [kind]}] (:objects document)
                       :when (and (not (excluded id)) (#{:text :plus :arrow} kind))]
                   (drawing/bounds document [] [id]))]
@@ -168,15 +168,23 @@
         distance (open-condition-row minimum across-radius gap obstacles)]
     (v/scale outward (- distance height))))
 
-(defn place-condition [document arrow-id role caption moving-id]
+(defn- place-condition-offset [document arrow-id role box style excluded moving-atoms]
   (let [{:keys [origin length axis above-side] :as frame} (arrow-frame document (get-in document [:objects arrow-id]))
         center (v/translate origin (v/scale axis (/ length 2)))
         side (if (= :above role) above-side (- above-side))
-        style (drawing/style document caption)
-        box (caption-box style caption [0 0])
-        boxes (condition-obstacles document (conj #{arrow-id} moving-id))
+        boxes (condition-obstacles document (conj excluded arrow-id) moving-atoms)
         offset (condition-offset frame side boxes box center (condition-gap style))]
-    (assoc caption :pos (v/displacement (v/box-center box) (v/translate center offset)))))
+    (v/displacement (v/box-center box) (v/translate center offset))))
+
+(defn place-condition [document arrow-id role caption moving-id]
+  (let [style (drawing/style document caption)
+        box (caption-box style caption [0 0])]
+    (assoc caption :pos (place-condition-offset document arrow-id role box style #{moving-id} nil))))
+
+(defn- place-reagent [document arrow-id role atoms]
+  (let [box (drawing/bounds document atoms [])
+        offset (place-condition-offset document arrow-id role box (:style document) #{} atoms)]
+    (m/transform-selection document (m/molecular-items document atoms) #(v/translate % offset))))
 
 (defn- avoid-added-overlap [before after gap]
   (let [offset (fn [{:keys [frame side obstacles box]} gap]
@@ -215,21 +223,21 @@
 
 (defn- transformed-rows [before document old-frame frame step movable?]
   (for [role m/reaction-condition-roles
-        {:keys [object] :as entry} (get step role)
+        entry (get step role)
         :let [old (project-condition before old-frame entry)
               current (project-condition document frame entry)
-              move? (movable? object)
+              move? (movable? entry)
               destination (when (and move? (= role (projected-role old-frame old)))
                             (projected-role frame current))]]
-    {:id object :old old :current current :movable? move? :entry entry
+    {:old old :current current :movable? move? :entry entry
      :role (or destination role) :role-changed? (and destination (not= role destination))}))
 
 (defn- resolve-condition-rows [before document old-frame frame rows]
   ;; Captions keep their font sizes, so the geometric transform alone can compress their ink gaps.
   (reduce
-   (fn [{:keys [document placed] :as result} {:keys [id movable? old current]}]
+   (fn [{:keys [document placed] :as result} {:keys [movable? old current] {:keys [object atoms]} :entry}]
      (let [{:keys [side inside]} current
-           gap (condition-gap (drawing/style before (get-in before [:objects id])))
+           gap (condition-gap (drawing/style before (get-in before [:objects object])))
            old-gap (- (:inside old) (shaft-edge old-frame (:side old)))
            near (+ (shaft-edge frame side) (min gap (max 0 old-gap)))
            farther (for [{previous-old :old previous :current} placed
@@ -239,27 +247,32 @@
                                               gap)]]
                      (+ (:outside previous) previous-gap))
            shift (if movable? (max 0 (- (reduce max near farther) inside)) 0)
-           offset (v/scale (:normal frame) (* side shift))]
+           offset (v/scale (:normal frame) (* side shift))
+           translate #(v/translate % offset)]
        (-> result
-           (assoc :document (if (pos? shift)
-                              (update-in document [:objects id] m/transform-object #(v/translate % offset))
-                              document))
+           (assoc :document (cond
+                              (not (pos? shift)) document
+                              object (update-in document [:objects object] m/transform-object translate)
+                              :else (m/transform-selection document (m/molecular-items document (set atoms)) translate)))
            (update :placed conj {:old old :current (-> current (update :inside + shift) (update :outside + shift))}))))
    {:document document :placed []}
    (sort-by (fn [{:keys [current]}] (+ (:inside current) (:outside current))) rows)))
 
 (defn fit-transformed-conditions [before document selection]
   (let [steps (condition-steps before)
-        uses (delay (frequencies (mapcat (comp m/step-objects second) steps)))
-        movable? (fn [id] (and (contains? selection [:objects id]) (= 1 (@uses id))
-                               (= :text (get-in before [:objects id :kind]))))]
+        uses (delay (frequencies (mapcat (comp claims second) steps)))
+        selected (delay (into (set selection) (map #(vector :nodes %)) (m/selection-nodes before selection)))
+        movable? (fn [{:keys [object] :as entry}]
+                   (when (or (nil? object) (= :text (get-in before [:objects object :kind])))
+                     (when-let [items (condition-items before @uses entry)]
+                       (every? #(or (= :bonds (first %)) (@selected %)) items))))]
     (reduce
      (fn [document [path step]]
        (let [id (reactions/single-straight-arrow before step)
              item [:objects id]
              arrow (get-in document item)]
          (if (and id (contains? selection item) (not= (get-in before item) arrow)
-                  (some (comp movable? :object) (mapcat step m/reaction-condition-roles)))
+                  (some movable? (mapcat step m/reaction-condition-roles)))
            (let [old-frame (arrow-frame before (get-in before item))
                  frame (arrow-frame document arrow)
                  rows (when (and old-frame frame)
@@ -292,6 +305,27 @@
                     {:path path :role role :entry entry}))
                 m/reaction-condition-roles))))))
 
+(defn- reagent-source [document steps atoms]
+  (when-let [id (first atoms)]
+    (let [items (m/molecular-items document atoms)]
+      (when (and (= atoms (m/component document id)) (= items (m/expand-selection document items)))
+        (let [[[path step] & others] (filter (fn [[_ step]] (some atoms (m/step-atoms step))) steps)]
+          (cond
+            (nil? path) {:entry {:atoms (vec (sort atoms))}}
+            (and (empty? others) (not-any? #(some atoms %) (reactions/atom-roles step)))
+            (let [[match & more] (for [role m/reaction-condition-roles entry (get step role)
+                                       :when (some atoms (:atoms entry))]
+                                   {:path path :role role :entry entry})]
+              (when (and match (empty? more) (= atoms (set (get-in match [:entry :atoms])))) match))))))))
+
+(defn linked-reagent [document item]
+  (when (seq (:schemes document))
+    (let [source (reagent-source document (condition-steps document) (participant document item))]
+      (when (:path source) source))))
+
+(defn- movable-condition [document steps {:keys [object atoms]}]
+  (if object (condition-source document steps object) (reagent-source document steps atoms)))
+
 (defn- condition-destinations [document steps]
   (let [uses (frequencies (mapcat (comp :arrows second) steps))]
     (for [[path step] steps
@@ -309,27 +343,30 @@
           (assoc target :frame (arrow-frame document (get-in document [:objects arrow]))
                  :side role :original-side role :entry entry))))))
 
-(defn- place-linked-condition [document {:keys [path role entry]} destination side]
+(defn remove-condition [document {:keys [path role entry]}]
+  (cond-> document path (update-in (conj path role) #(filterv (partial not= entry) %))))
+
+(defn- place-linked-condition [document {:keys [path role entry] :as source} destination side]
   (if (= [path role] [(:path destination) side])
     document
-    (let [id (:object entry)
-          document (cond-> document path (update-in (conj path role) #(filterv (partial not= entry) %)))
-          caption (get-in document [:objects id])
-          placed (place-condition document (:arrow destination) side caption id)]
-      (-> document (assoc-in [:objects id] placed)
-          (update-in (conj (:path destination) side) (fnil conj []) entry)))))
+    (let [{:keys [object atoms]} entry
+          document (remove-condition document source)
+          placed (if object
+                   (update-in document [:objects object] #(place-condition document (:arrow destination) side % object))
+                   (place-reagent document (:arrow destination) side (set atoms)))]
+      (update-in placed (conj (:path destination) side) (fnil conj []) entry))))
 
-(defn move-condition [document id arrow side]
+(defn move-condition [document entry arrow side]
   (let [steps (condition-steps document)
-        source (condition-source document steps id)
+        source (movable-condition document steps entry)
         destination (first (filter #(= arrow (:arrow %)) (condition-destinations document steps)))]
     (when (and source destination (#{:above :below} side))
       (place-linked-condition document source destination side))))
 
-(defn condition-drag [document id]
+(defn condition-drag [document {:keys [object atoms]}]
   (let [steps (condition-steps document)]
-    (when-let [source (when (seq steps) (condition-source document steps id))]
-      {:source source :center (v/box-center (drawing/bounds document [] [id]))
+    (when-let [source (when (seq steps) (movable-condition document steps {:object object :atoms atoms}))]
+      {:source source :center (v/box-center (drawing/bounds document atoms (when object [object])))
        :destinations (delay (vec (condition-destinations document steps)))})))
 
 (defn condition-drop [document {:keys [source center destinations]} offset]
@@ -350,7 +387,7 @@
         [{:keys [path role arrow distance] :as target} other] (sort-by :distance nearby)]
     (when (and target (not= [path role] ((juxt :path :role) source))
                (or (nil? other) (> (- (:distance other) distance) margin)))
-      {:arrow arrow :role role :link? link?
+      {:arrow arrow :role role :link? link? :reagent? (some? (get-in source [:entry :atoms]))
        :document (place-linked-condition document source target role)})))
 
 (defn- row-offset [before after [l t r b :as box]]
