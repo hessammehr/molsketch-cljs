@@ -239,6 +239,7 @@ The standalone Chromium route walkthrough measured main toolbar heights of 43, 4
 - [x] Create editable circular mechanism arrows with the shared `bend` command, using the same construction as the manual bend handle.
 - [x] Target inserted atoms and bonds by alias and anchor captions precisely. The specimen uses those commands for label clearance and movable figure groups in both browser and Node.
 - [x] Compare pending command edits in the same focused frame and inspect proposed reaction roles, atom maps and selections. Replay an ecdysteroid edit in Node and Labo, continue on the selected bond with a number key, and verify separate Undo steps and the exported stereochemistry.
+- [x] Rotate a branch and adjust a terminal charge with the same commands in Node and the standalone editor. On a pointer-drawn ecdysteroid, rotate six atoms about a fixed stereocentre while preserving all 37 bond lengths. Continue manually on the selected oxygen, undo each edit separately, and verify stereochemistry through CDXML, CDX and a native ChemDraw render.
 - [ ] Extend commands alongside remaining drawing features and verify collaborative workflows against complex reference structures. Full goal completion remains subject to the drawing, fidelity and destination checks above.
 
 ## Palette, specimen and aromatic depiction

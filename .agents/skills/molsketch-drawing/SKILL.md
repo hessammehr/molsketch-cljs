@@ -19,7 +19,7 @@ From the repository, compile once with `npx shadow-cljs compile agent`. Then run
 
 The CLI starts each invocation with an empty selection. Inspect the actual input file afresh before planning another invocation; selection and opaque source serialization can differ after a save/reload. Use `select` in the plan for subsequent operations. Read export warnings from the result. `.molsketch` and molsketch SVG retain editable drawing data. MOL and SDF retain supported repeating units. SMILES rejects bracketed chemistry.
 
-Run [the executable example](scripts/draw-example.mjs) with `node .agents/skills/molsketch-drawing/scripts/draw-example.mjs /absolute/output/directory`. It constructs an isotopic ion, inserts a chiral molecule, adds reaction artwork, and exports editable files and an SVG preview. Inspect the render as well as the molecular identity; a successful conversion does not establish visual quality.
+Run [the executable example](scripts/draw-example.mjs) with `node .agents/skills/molsketch-drawing/scripts/draw-example.mjs /absolute/output/directory`. It protonates an isotopic amine, pivots its attachment bond, inserts a chiral molecule and exports the resulting artwork. Inspect both the SVG preview and the molecular identity.
 
 ## Live co-drawing
 

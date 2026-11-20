@@ -1,0 +1,5 @@
+[
+  {"op":"set-atom","id":64,"properties":{"hydrogen-count":1}},
+  {"op":"rotate-branch","bond":59,"fixed":54,"angle":-30},
+  {"op":"adjust-charge","id":64,"delta":-1}
+]

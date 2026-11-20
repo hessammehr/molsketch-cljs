@@ -152,11 +152,12 @@
                  vec)))))))
 
 (defn branch-rotation-angle [requested [low high :as limits]]
-  (if limits
-    (let [equivalent [requested (- requested 360) (+ requested 360)]]
-      (or (some #(when (<= low % high) %) equivalent)
-          (apply min-key #(abs (- (mod (+ (- % requested) 180) 360) 180)) limits)))
-    requested))
+  (let [requested (v/signed-angle requested)]
+    (if limits
+      (let [equivalent [requested (- requested 360) (+ requested 360)]]
+        (or (some #(when (<= low % high) %) equivalent)
+            (apply min-key #(abs (v/signed-angle (- % requested))) limits)))
+      requested)))
 
 (defn rotate-branch [document {:keys [fixed atoms]} angle]
   (if (zero? angle) document

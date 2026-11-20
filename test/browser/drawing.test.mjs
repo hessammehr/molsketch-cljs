@@ -238,6 +238,96 @@ test("rotate an ethyl branch without moving the ring or stretching a bond", asyn
   }
 });
 
+test("preview and apply a side-chain command plan to a live ecdysteroid", async t => {
+  const { page, canvas, tools, click, countBonds } = await drawing(t);
+  const buffer = await readFile(new URL("../fixtures/transfer/standalone-ecdysteroid.cdxml", import.meta.url));
+  const commands = JSON.parse(await readFile(new URL("../fixtures/plans/ecdysteroid-tail-edit.json", import.meta.url), "utf8"));
+  await tools.getByText("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles({ name: "standalone-ecdysteroid.cdxml",
+    mimeType: "application/xml", buffer });
+  await countBonds(37);
+  const source = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+  const endpoint = Array.from(source.getElementsByTagName("n")).find(node => node.getAttribute("id") === "64");
+  const location = endpoint.getAttribute("p").split(" ").map(Number);
+  const layer = canvas.locator("[data-canvas-layer]");
+  const screen = await layer.evaluate((element, [x, y]) => {
+    const point = new DOMPoint(x, y).matrixTransform(element.getScreenCTM());
+    return [point.x, point.y];
+  }, location);
+  await page.mouse.click(...screen);
+  const artwork = canvas.locator("g[shape-rendering]");
+  const beforeArtwork = await artwork.innerHTML();
+  const ion = canvas.locator("text").filter({ hasText: /^O-$/ });
+  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByRole("button", { name: "Commands…" }).click();
+  const panel = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = panel.getByRole("textbox", { name: "Drawing snapshot" });
+  const before = JSON.parse(await snapshot.inputValue());
+  assert.deepEqual(before.selection, [["nodes", 64]]);
+  await panel.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: before.revision, commands,
+  }));
+  await panel.getByRole("button", { name: "Preview commands" }).click();
+  const afterImage = panel.getByRole("img", { name: "After commands" });
+  await afterImage.waitFor();
+  const frame = await afterImage.getAttribute("viewBox");
+  await panel.getByText("Preview snapshot", { exact: true }).click();
+  const preview = JSON.parse(await panel.getByRole("textbox", { name: "Preview snapshot" }).inputValue());
+  assert.deepEqual(preview.selection, before.selection);
+  assert.deepEqual(preview.bonds, before.bonds);
+  const changed = preview.nodes.filter((node, i) => node.pos.some((value, j) => value !== before.nodes[i].pos[j]));
+  assert.deepEqual(changed.map(node => node.id), [58, 60, 62, 64, 66, 68]);
+  const oxygen = changed.find(node => node.id === 64);
+  assert.equal(oxygen.charge, -1);
+  assert.equal(oxygen["hydrogen-count"], 0);
+  assert.equal(await artwork.innerHTML(), beforeArtwork);
+  await screenshot(page, "ecdysteroid-tail-agent-preview.png");
+  await panel.getByRole("button", { name: "Before", exact: true }).click();
+  assert.equal(await panel.getByRole("img", { name: "Before commands" }).getAttribute("viewBox"), frame);
+  await panel.getByRole("button", { name: "Apply commands" }).click();
+  await ion.waitFor();
+  assert.deepEqual(JSON.parse(await snapshot.inputValue()).selection, before.selection);
+  await panel.getByRole("button", { name: "Close drawing commands" }).click();
+
+  // Finish the edit with the keyboard, using the atom the plan left selected.
+  await canvas.press("Equal");
+  await ion.waitFor({ state: "detached" });
+  await canvas.press("Control+z");
+  await ion.waitFor();
+  await canvas.press("Control+z");
+  await ion.waitFor({ state: "detached" });
+  assert.equal(await artwork.innerHTML(), beforeArtwork);
+  await canvas.press("Control+Shift+z");
+  await ion.waitFor();
+  await click(1100, 672);
+  await screenshot(page, "ecdysteroid-tail-agent-result.png");
+
+  async function save(format) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const name = `ecdysteroid-tail-agent.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    return { name, buffer: await readFile(await download.path()) };
+  }
+  for (const format of ["cdxml", "cdx"]) {
+    const { name, buffer } = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
+    await countBonds(37);
+    await ion.waitFor();
+  }
+  assert.equal((await save("smiles")).buffer.toString().trim(),
+    "CC(C)([O-])CC[C@@H](O)[C@](C)(O)[C@H]1CC[C@@]2(O)C3=CC(=O)[C@@H]4C[C@@H](O)[C@@H](O)C[C@]4(C)[C@H]3CC[C@]12C");
+});
+
 test("a ring placed over a drawn NH2 label replaces its hydrogens", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Ring");

@@ -15,7 +15,8 @@
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.templates :as templates]
             [molsketch-cljs.util :as v]
-            [molsketch-cljs.model-test :refer [ethanol]]))
+            [molsketch-cljs.model-test :refer [ethanol]]
+            ["fs" :as fs]))
 
 (defn plan [document selection commands]
   {:version 1 :base (agent/revision document selection) :commands commands})
@@ -122,6 +123,43 @@
           (.then (fn [smiles] (is (= "C[15NH3+]" smiles)) (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest ecdysteroid-branch-and-charge-work-in-one-atomic-plan
+  (async done
+    (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/standalone-ecdysteroid.cdxml" "utf8"))
+          commands (agent/parse (fs/readFileSync "test/fixtures/plans/ecdysteroid-tail-edit.json" "utf8"))
+          selection #{[:nodes 64]}
+          state (assoc (editor/create document) :selection selection)
+          request (plan document selection commands)
+          position #(get-in %1 [:nodes %2 :pos])
+          manually-edited (-> state (editor/begin-atom-edit (position document 64))
+                              (editor/change-atom-field :hydrogens "1") editor/apply-atom-edit
+                              (editor/begin-branch-edit 59) (editor/step-branch-angle -30) editor/place-branch
+                              (editor/adjust-charge -1) editor/document)]
+      (-> (agent/apply-plan document selection request)
+          (.then (fn [{edited :document :as result}]
+                   (is (= manually-edited edited))
+                   (is (= selection (:selection result)))
+                   (is (= [-1 0] ((juxt :charge :hydrogen-count) (get-in edited [:nodes 64]))))
+                   (is (= #{58 60 62 64 66 68}
+                          (into #{} (filter #(not= (position document %) (position edited %))) (keys (:nodes document)))))
+                   (is (= (:bonds document) (:bonds edited)))
+                   (doseq [bond (vals (:bonds document)) :let [[a b] (m/ends bond)]]
+                     (is (< (abs (- (v/distance (position document a) (position document b))
+                                    (v/distance (position edited a) (position edited b)))) 1e-8)))
+                   (let [applied (agent/apply-result state (:base request) result)]
+                     (is (= 1 (count (get-in applied [:history :past]))))
+                     (is (= document (editor/document (editor/undo applied)))))
+                   (chemistry/write-smiles edited)))
+          (.then (fn [smiles]
+                   (is (= "CC(C)([O-])CC[C@@H](O)[C@](C)(O)[C@H]1CC[C@@]2(O)C3=CC(=O)[C@@H]4C[C@@H](O)[C@@H](O)C[C@]4(C)[C@H]3CC[C@]12C" smiles))
+                   (agent/apply-plan document selection
+                                     (plan document selection [(first commands) (assoc (second commands) :angle 180)]))))
+          (.then (fn [_] (is false "The requested branch rotation should fail at the stereocentre") (done)))
+          (.catch (fn [error]
+                    (is (re-find #"^Command 2: The rotation would cross a stereochemical limit" (.-message error)))
+                    (is (= document (editor/document state)))
+                    (done)))))))
+
 (deftest invalid-or-stale-plans-leave-the-original-alone
   (async done
     (let [invalid (conj (vec (take 1 ammonium)) {:op "add-bond" :ends ["nitrogen" "missing"]} {:op "select" :items "all"})
@@ -129,6 +167,8 @@
                     (plan ethanol #{} invalid)
                     (plan ethanol #{} [{:op "translate" :delta [3 4]}])
                     (plan ethanol #{} [{:op "set-atom" :id 1 :properties {:charge 1.5}}])
+                    (plan ethanol #{} [{:op "adjust-charge" :id 3 :delta 2}])
+                    (plan ethanol #{} [{:op "rotate-branch" :bond 4 :fixed 3 :angle 30}])
                     (plan ethanol #{} [{:op "add-atom" :pos [1 js/NaN]}])
                     (plan ethanol #{} [{:op "set-bond" :id 4 :properties {:display "unknown"}}])
                     (plan ethanol #{} [{:op "select" :item "all"}])

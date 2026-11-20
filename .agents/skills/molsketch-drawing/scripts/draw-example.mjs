@@ -10,8 +10,11 @@ const cli = resolve(repo, 'target/agent.js');
 const run = (args, input) => JSON.parse(execFileSync(process.execPath, [cli, ...args], {cwd: repo, input, encoding: 'utf8'}));
 const initial = run(['--new']);
 const plan = {version: 1, base: initial.revision, commands: [
-  {op: 'add-atom', id: 'n', pos: [50, 60], properties: {label: '15NH3+'}},
-  {op: 'chain', atom: 'n', bonds: 1, id: 'c'},
+  {op: 'add-atom', id: 'n', pos: [50, 60], properties: {label: '15NH2'}},
+  {op: 'add-atom', id: 'c', pos: [64.3984375, 60]},
+  {op: 'add-bond', id: 'amine-bond', ends: ['n', 'c']},
+  {op: 'adjust-charge', id: 'n', delta: 1},
+  {op: 'rotate-branch', bond: 'amine-bond', fixed: 'c', angle: 30},
   {op: 'arrow', from: [110, 60], to: [170, 60]},
   {op: 'caption', pos: [115, 45], text: 'example', style: {'font-size': 9}},
   {op: 'insert', text: 'C[C@@H](O)C(=O)O', offset: [220, 60]},

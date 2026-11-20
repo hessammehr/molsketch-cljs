@@ -511,7 +511,7 @@
 (defn- set-branch-angle [state requested]
   (let [{:keys [base side angle limited?]} (:branch-edit state)
         adjusted (arrange/branch-rotation-angle requested (:limits side))
-        constrained? (> (abs (- (mod (+ (- adjusted requested) 180) 360) 180)) 1e-6)]
+        constrained? (> (abs (v/signed-angle (- adjusted requested))) 1e-6)]
     (cond
       (not= angle adjusted)
       (let [rotated (arrange/rotate-branch base side adjusted)
@@ -528,15 +528,14 @@
         offset (when point (v/displacement pivot point))]
     (if (and offset (> (v/len offset) (/ 4 (get-in state [:view :zoom]))))
       (let [initial (v/displacement pivot (get-in base [:nodes moving :pos]))
-            delta (- (mod (+ (- (v/angle offset) (v/angle initial)) 180) 360) 180)]
+            delta (v/signed-angle (- (v/angle offset) (v/angle initial)))]
         (set-branch-angle (assoc-in state [:branch-edit :pointing?] true)
                           (if alt delta (* 30 (js/Math.round (/ delta 30))))))
       state)))
 
 (defn step-branch-angle [state delta]
-  (let [angle (get-in state [:branch-edit :angle])
-        requested (- (mod (+ angle delta 180) 360) 180)]
-    (set-branch-angle (update state :branch-edit dissoc :pointing?) requested)))
+  (let [angle (get-in state [:branch-edit :angle])]
+    (set-branch-angle (update state :branch-edit dissoc :pointing?) (+ angle delta))))
 
 (defn place-branch [state]
   (let [{:keys [base preview angle]} (:branch-edit state)]

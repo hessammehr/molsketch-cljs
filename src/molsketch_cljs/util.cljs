@@ -101,6 +101,10 @@
 (defn angle [[x y]]
   (radian-to-degree (Math/atan2 (- y) x)))
 
+(defn signed-angle [degrees]
+  (let [angle (mod degrees 360)]
+    (if (>= angle 180) (- angle 360) angle)))
+
 (defn inside-polygon? [edges [x y]]
   (odd? (count (filter (fn [[[ax ay] [bx by]]]
                         (and (not= (> ay y) (> by y))

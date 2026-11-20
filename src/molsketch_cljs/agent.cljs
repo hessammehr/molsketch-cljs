@@ -222,7 +222,7 @@
    "bridge" [:ends :length :elements :side :atoms :bonds]
    "ring" [:at :atom :bond :attach-to :size :angle :side :alternating :atoms :bonds :attachment]
    "fill-ring" [:at :color]
-   "set-atom" [:id :properties] "set-bond" [:id :properties]
+   "set-atom" [:id :properties] "adjust-charge" [:id :delta] "set-bond" [:id :properties]
    "stereo-group" [:items :group :show-label]
    "condense" [:id :items :label :atom] "expand" [:items]
    "caption" [:id :pos :text :runs :style :text-anchor] "set-caption" [:id :text :runs :style :text-anchor]
@@ -232,6 +232,7 @@
    "set-arrow-handle" [:id :handle :at :follow-conditions]
    "set-equilibrium" [:id :equilibrium-ratio :shaft-spacing]
    "translate" [:items :delta :follow-conditions] "rotate" [:items :center :angle] "scale" [:items :center :factor]
+   "rotate-branch" [:bond :fixed :angle]
    "transform" [:items :at :angle :factor]
    "group" [:id :items] "ungroup" [:items] "reaction" [:id :scheme :steps]
    "infer-reaction" [:id :items] "layout-reaction" [:scheme] "map-reaction" [:scheme :step]
@@ -306,6 +307,10 @@
                        node (atoms/update-node (get-in document [:nodes atom-id]) properties (get-in document [:style :font]))
                        edited (m/edit-atom document atom-id node)]
                    (assoc context :document (editor/reflow-atom-label edited atom-id properties)))
+      "adjust-charge" (let [atom-id (reference context :nodes id)
+                            delta (:delta command)]
+                        (require! (#{-1 1} delta) "Charge delta must be -1 or 1")
+                        (assoc context :document (m/edit-atom document atom-id (atoms/adjust-charge document atom-id delta))))
       "set-bond" (assoc context :document (construction/change-bond document (reference context :bonds id) (bond-properties properties)))
       "stereo-group" (let [changes (select-keys command [:group :show-label])
                            ids (m/stereo-targets document (targets context command))]
@@ -400,6 +405,17 @@
                      origin (some-> (:center command) point)
                      angle (finite-number (:angle command) "Angle")]
                  (update context :document arrange/rotate selection angle origin))
+      "rotate-branch" (let [bond (reference context :bonds (:bond command))
+                            fixed (when (contains? command :fixed) (reference context :nodes (:fixed command)))
+                            sides (arrange/branch-sides document bond)
+                            _ (require! (seq sides) "Choose a single attachment bond that can pivot")
+                            side (if fixed (some #(when (= fixed (:fixed %)) %) sides) (first sides))
+                            _ (require! side "Choose an eligible fixed atom at one end of the bond")
+                            angle (v/signed-angle (finite-number (:angle command) "Angle"))
+                            adjusted (arrange/branch-rotation-angle angle (:limits side))]
+                        (require! (<= (abs (v/signed-angle (- adjusted angle))) 1e-6)
+                                  "The rotation would cross a stereochemical limit at the fixed atom")
+                        (update context :document arrange/rotate-branch side adjusted))
       "scale" (let [selection (targets context command)
                     origin (some-> (:center command) point)
                     factor (finite-number (:factor command) "Scale")]
