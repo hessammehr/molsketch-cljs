@@ -59,6 +59,22 @@
     (is (= [two] (get-in saved [:history :past])))
     (is (= (editor/document stroke) (editor/document saved)))))
 
+(deftest sweep-uses-ring-interiors-and-the-same-face-priority-as-a-click
+  (let [outer [1 2 3 4]
+        [nested] (m/append-document square-with-branch
+                                    (m/transform-selection square-with-branch #{} #(v/scale % 0.1)) [3 3])
+        inner (ring-fills/at nested [3.5 3.5])]
+    (is (some? inner))
+    (is (not= inner outer))
+    (is (= #{outer} (ring-fills/swept-faces nested [-2 2.2] [2.2 -2])
+                     (ring-fills/swept-faces nested [2.2 -2] [-2 2.2])))
+    (is (= #{} (ring-fills/swept-faces nested [-2 2] [2 -2])
+                (ring-fills/swept-faces nested [-1 0] [13 0])
+                (ring-fills/swept-faces nested [0 0] [0 0])))
+    (is (= #{inner} (ring-fills/swept-faces nested [3.2 3.5] [4 3.5])
+                     (ring-fills/swept-faces nested [3.5 3.5] [3.5 3.5])))
+    (is (= #{outer inner} (ring-fills/swept-faces nested [-1 3.5] [13 3.5])))))
+
 (deftest ring-fill-faces-in-fused-macrocyclic-and-spiro-structures
   (async done
     (let [samples ["c1ccc2ncccc2c1" "c1ccc2c(c1)OCCOCCOc1ccccc1OCCOCCO2" "C1CCC2(CC1)CCCC2"]]

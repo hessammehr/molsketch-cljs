@@ -830,9 +830,9 @@
          :message (if colour "Click or drag through ring interiors to colour them · Esc to finish"
                       "Click or drag through ring interiors to clear their fills · Esc to finish")))
 
-(defn- paint-rings [state points]
+(defn- paint-rings [state from to]
   (let [{:keys [base painted]} (:gesture state)
-        new-faces (into #{} (comp (keep #(ring-fills/at base %)) (remove painted)) points)
+        new-faces (remove painted (ring-fills/swept-faces base from to))
         colour (ring-fill-colour state)]
     (if (seq new-faces)
       (update state :gesture assoc :painted (into painted new-faces)
@@ -843,7 +843,7 @@
   (-> state (track-pointer point modifiers)
       (assoc :gesture {:mode :ring-fill :base (document state) :start point :last point :painted #{}}
              :message nil)
-      (paint-rings [point])))
+      (paint-rings point point)))
 
 (defn arm-eraser [state]
   (assoc (cancel state) :tool :erase :hover nil :selection #{} :message nil))
@@ -1392,7 +1392,7 @@
         :bond (preview-construction state #(bond-preview gesture point modifiers))
         :chain (preview-construction state #(chain-preview gesture point modifiers))
         :ring (preview-construction state #(construction/ring base (ring-options state gesture point modifiers)))
-        :ring-fill (paint-rings state (swept-points last point (:view state)))
+        :ring-fill (paint-rings state last point)
         :erase (erase-at state (swept-points last point (:view state)))
         :bridge (drag-bridge state gesture point modifiers)
         :template (preview-construction state #(template-drag state gesture point modifiers))
@@ -1586,12 +1586,16 @@
                                         :message (case operation :group "Selection grouped" :ungroup "Selection ungrouped" "Selection arranged"))))
       (catch :default error (assoc state :message (.-message error))))))
 
-(defn history-step [state step]
-  (-> (if (import-placement? state) (disarm-template state) (cancel state))
-      (dissoc :reaction-edit :bridge :reaction-spacing-message) (update :history step) (assoc :selection #{} :hover nil)))
+(defn history-step [state step message]
+  (let [history (:history state)
+        updated (step history)]
+    (cond-> (-> (if (import-placement? state) (disarm-template state) (cancel state))
+                (dissoc :reaction-edit :bridge :reaction-spacing-message)
+                (assoc :history updated :selection #{} :hover nil))
+      (not (identical? history updated)) (assoc :message message))))
 
-(defn undo [state] (history-step state h/undo))
-(defn redo [state] (history-step state h/redo))
+(defn undo [state] (history-step state h/undo "Undone"))
+(defn redo [state] (history-step state h/redo "Redone"))
 
 (defn active-selection [state]
   (if-let [hover (:hover state)] #{hover} (:selection state)))

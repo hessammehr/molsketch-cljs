@@ -1640,6 +1640,11 @@
               (get-in state [:bridge :end]) "Review the bridge, then place it"
               (get-in state [:bridge :start]) "Click the second atom to review the bridge"
               :else "Click two atoms, or drag between them")
+    :ring-fill (when-let [painted (get-in state [:gesture :painted])]
+                 (let [rings (count painted)]
+                   (if (pos? rings)
+                     (str rings (if (= rings 1) " ring" " rings") " · Release to apply · Esc cancels")
+                     "Drag through ring interiors · Esc cancels")))
     :arrow (let [{:keys [reaction-source reaction-link]} (:gesture state)]
              (cond
                (seq (get-in state [:gesture :curve-contacts])) "Release to place the arrow · ⌘/Ctrl frees the ends"

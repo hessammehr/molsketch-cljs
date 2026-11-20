@@ -1,6 +1,7 @@
 (ns molsketch-cljs.ring-fills
   (:require [molsketch-cljs.aromatic :as aromatic]
             [molsketch-cljs.crossings :as crossings]
+            [molsketch-cljs.curves :as curves]
             [molsketch-cljs.util :as v]))
 
 (def palette
@@ -52,17 +53,55 @@
 
 (defonce ^:private face-shapes (js/WeakMap.))
 
+(defn- hit-shapes [document]
+  (or (.get face-shapes document)
+      (let [shapes (for [face (faces document)
+                         :let [{:keys [points] :as shape} (face-shape document face)]
+                         :when shape
+                         :let [xs (map first points) ys (map second points)]]
+                     (assoc shape :edges (vec (aromatic/paired points))
+                            :box [(apply min xs) (apply min ys) (apply max xs) (apply max ys)]))
+            shapes (vec (sort-by (juxt :area :face) shapes))]
+        (.set face-shapes document shapes)
+        shapes)))
+
+(def ^:private edge-tolerance 1e-8)
+
+(defn- containing-shape [shapes [x y :as point]]
+  (some (fn [{[left top right bottom] :box :keys [edges] :as shape}]
+          (when (and (< left x right) (< top y bottom)
+                     (v/inside-polygon? edges point)
+                     (not-any? (fn [[a b]] (< (v/distance-line-section a b point) edge-tolerance)) edges))
+            shape))
+        shapes))
+
 (defn shape-at [document point]
-  (let [shapes (or (.get face-shapes document)
-                   (let [shapes (->> (faces document)
-                                     (keep #(face-shape document %))
-                                     (sort-by (juxt :area :face)) vec)]
-                     (.set face-shapes document shapes)
-                     shapes))]
-    (some #(when (v/inside-polygon? (aromatic/paired (:points %)) point) %) shapes)))
+  (containing-shape (hit-shapes document) point))
 
 (defn at [document point]
   (:face (shape-at document point)))
+
+(defn swept-faces [document from to]
+  (if (= from to)
+    (if-let [face (at document from)] #{face} #{})
+    (let [axis (v/displacement from to)
+          length-squared (v/len-squared axis)
+          normal (crossings/normal from to)
+          distance #(crossings/projection from normal %)
+          fraction #(/ (crossings/projection from axis %) length-squared)
+          candidates (filterv #(v/segment-intersects-box? from to (:box %)) (hit-shapes document))
+          cuts (into (sorted-set 0 1)
+                     (comp (mapcat (fn [{:keys [points]}]
+                                     ;; Include vertices on the line, including the ends of collinear sides.
+                                     (concat (crossings/slice points distance)
+                                             (filter #(< (abs (distance %)) edge-tolerance) points))))
+                           (map fraction) (filter #(< 0 % 1))) candidates)]
+      ;; Between polygon crossings the same visible face owns the entire interval.
+      (into #{}
+            (keep (fn [[start end]]
+                    (let [midpoint (curves/interpolate from to (* 0.5 (+ start end)))]
+                      (:face (containing-shape candidates midpoint)))))
+            (partition 2 1 cuts)))))
 
 (defn valid? [document]
   (if-some [fills (:ring-fills document)]

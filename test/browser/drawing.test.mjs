@@ -968,6 +968,75 @@ test("stretching double and triple bonds keeps the stroke spacing fixed", async 
   await countBonds(2);
 });
 
+test("a fast ring-fill stroke catches the corners of two rings in one edit", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  await tool("Benzene");
+  for (const [x, y] of [[300, 250], [300, 350], [550, 300]]) await click(x, y);
+  await countBonds(18);
+  await tool("Ring fill");
+  await page.getByRole("button", { name: "Soft sage", exact: true }).click();
+  const fills = canvas.locator("[data-ring-fill]");
+  const fillHover = canvas.locator("[data-ring-fill-target]");
+  const colour = "#e7eee1";
+  const colours = () => fills.evaluateAll(polygons => polygons.map(polygon => polygon.getAttribute("fill").toLowerCase()));
+  const stroke = async () => {
+    // At the left vertex plus one pixel, each ring is less than four pixels wide along the stroke.
+    await page.mouse.move(...await point([265, 220]));
+    await page.mouse.down();
+    await page.mouse.move(...await point([265, 380]));
+  };
+  await page.mouse.move(...await point([265, 250]));
+  await fillHover.waitFor();
+  await stroke();
+  await fills.nth(1).waitFor();
+  await page.getByRole("status").getByText("2 rings · Release to apply · Esc cancels", { exact: true }).waitFor();
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await fills.first().waitFor({ state: "detached" });
+
+  await tool("Ring fill");
+  await stroke();
+  await fills.nth(1).waitFor();
+  await page.mouse.up();
+  assert.deepEqual(await colours(), [colour, colour]);
+  await canvas.press("Control+z");
+  await fills.first().waitFor({ state: "detached" });
+  await canvas.press("Control+Shift+z");
+  await fills.nth(1).waitFor();
+  assert.deepEqual(await colours(), [colour, colour]);
+
+  await page.getByRole("button", { name: "Clear fill", exact: true }).click();
+  await stroke();
+  await page.mouse.up();
+  await fills.first().waitFor({ state: "detached" });
+  await canvas.press("Control+z");
+  await fills.nth(1).waitFor();
+  await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
+  await tool("Select");
+  await tools.getByRole("button", { name: "Select", exact: true, pressed: true }).waitFor();
+  await screenshot(page, "grazed-ring-fills.png");
+
+  const fileMenu = tools.getByText("File", { exact: true });
+  await fileMenu.click();
+  await tools.getByLabel("Export format").selectOption("cdx");
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    tools.getByRole("button", { name: "Save CDX", exact: true }).click(),
+  ]);
+  const name = "grazed-ring-fills.cdx";
+  const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+  if (folder) await download.saveAs(resolve(folder, name));
+  const buffer = await readFile(await download.path());
+  await fileMenu.click();
+  await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+  await countBonds(0);
+  await fileMenu.click();
+  await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
+  await countBonds(18);
+  await fills.nth(1).waitFor();
+  assert.deepEqual(await colours(), [colour, colour]);
+});
+
 test("Option duplicates a filled fused molecule before or during the drag", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Ring");
