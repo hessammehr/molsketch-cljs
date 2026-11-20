@@ -133,7 +133,7 @@
         [(min 0 (+ (- (apply max offsets) 360) 6))
          (max 0 (- (apply min offsets) 6))]))))
 
-(defn branch-sides [document id]
+(defn- pivot-sides [document id]
   (let [bond (get-in document [:bonds id])
         [a b] (m/ends bond)
         position #(get-in document [:nodes % :pos])]
@@ -147,9 +147,23 @@
                  (map (fn [[fixed moving atoms]]
                         {:fixed fixed :moving moving :atoms atoms
                          :limits (rotation-limits document bond fixed moving)}))
-                 (remove #(= [0 0] (:limits %)))
                  (sort-by (comp count :atoms))
                  vec)))))))
+
+(defn branch-sides [document id]
+  (when-let [sides (pivot-sides document id)]
+    (filterv #(not= [0 0] (:limits %)) sides)))
+
+(defn selected-branch [document selection]
+  (when (every? #(#{:nodes :bonds} (first %)) selection)
+    (let [atoms (m/selection-nodes document selection)]
+      (when (< 1 (count atoms) (count (:nodes document)))
+        (let [crosses? (fn [[_ bond]]
+                         (let [[a b] (m/ends bond)]
+                           (not= (contains? atoms a) (contains? atoms b))))
+              [[attachment] second-crossing] (filter crosses? (:bonds document))]
+          (when (and attachment (nil? second-crossing))
+            (some #(when (= atoms (:atoms %)) %) (pivot-sides document attachment))))))))
 
 (defn branch-rotation-angle [requested [low high :as limits]]
   (let [requested (v/signed-angle requested)]

@@ -151,6 +151,105 @@ test("a terminal atom pivots and an internal atom moves the molecule", async t =
   await canvas.locator("[data-transform-frame]").waitFor();
 });
 
+test("drag a selected ethyl branch without stretching its attachment", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(365, 250);
+  await countBonds(6);
+  await tool("Bond");
+  await drag([401, 250], [437, 250]);
+  await drag([437, 250], [468, 232]);
+  await countBonds(8);
+  await tool("Select");
+  const before = await lineGeometry(canvas);
+  await drag([423, 209], [497, 270]);
+  const frame = canvas.locator("[data-transform-frame]");
+  const pivot = canvas.locator("[data-branch-pivot]");
+  await frame.waitFor();
+  const pickup = await point([452, 241]);
+  const destination = await point([476, 329]);
+  const moveBranch = async () => {
+    await page.mouse.move(...pickup);
+    await page.mouse.down();
+    await page.mouse.move(...destination, { steps: 5 });
+  };
+  await page.keyboard.down("Alt");
+  await moveBranch();
+  await countBonds(9);
+  await page.keyboard.up("Alt");
+  await pivot.waitFor();
+  await countBonds(8);
+  await page.keyboard.press("Escape");
+  await pivot.waitFor({ state: "detached" });
+  await frame.waitFor();
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await page.mouse.up();
+
+  await moveBranch();
+  await pivot.waitFor();
+  const free = await lineGeometry(canvas);
+  await page.keyboard.down("Alt");
+  await countBonds(9);
+  await pivot.waitFor({ state: "detached" });
+  await page.keyboard.up("Alt");
+  await pivot.waitFor();
+  await countBonds(8);
+  assert.deepEqual(await lineGeometry(canvas), free);
+  await page.keyboard.down("Shift");
+  await page.waitForFunction(() => {
+    const line = document.querySelectorAll("svg.canvas [data-bond] line")[6];
+    const dx = line.x2.baseVal.value - line.x1.baseVal.value;
+    const dy = line.y2.baseVal.value - line.y1.baseVal.value;
+    return Math.abs(Math.atan2(dy, dx) * 180 / Math.PI - 60) < 0.001;
+  });
+  const angle = lines => {
+    const [ax, ay, bx, by] = lines[6];
+    return Math.atan2(by - ay, bx - ax) * 180 / Math.PI;
+  };
+  near(angle(await lineGeometry(canvas)), 60);
+  assert.ok(Math.abs(angle(free) - 60) > 1);
+  await screenshot(page, "direct-branch-rotation.png");
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  await pivot.waitFor({ state: "detached" });
+  const after = await lineGeometry(canvas);
+  assert.deepEqual(after.slice(0, 6), before.slice(0, 6));
+  assert.deepEqual(after[6].slice(0, 2), before[6].slice(0, 2));
+  assert.notDeepEqual(after[7], before[7]);
+  near(angle(after), 60);
+  after.forEach((line, index) => near(bondLength(line), bondLength(before[index])));
+  const waitForAttachment = lines => page.waitForFunction(([x, y]) => {
+    const line = document.querySelectorAll("svg.canvas [data-bond] line")[6];
+    return line.x2.baseVal.value === x && line.y2.baseVal.value === y;
+  }, lines[6].slice(2));
+  await canvas.press("Control+z");
+  await waitForAttachment(before);
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await canvas.press("Control+Shift+z");
+  await waitForAttachment(after);
+  assert.deepEqual(await lineGeometry(canvas), after);
+
+  await click(725, 415);
+  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("Export format").selectOption("cdx");
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    tools.getByRole("button", { name: "Save CDX", exact: true }).click(),
+  ]);
+  const name = "direct-branch-rotation.cdx";
+  const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+  if (folder) await download.saveAs(resolve(folder, name));
+  const buffer = await readFile(await download.path());
+  await tools.getByText("File", { exact: true }).click();
+  await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+  await countBonds(0);
+  await tools.getByText("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
+  await countBonds(8);
+  (await lineGeometry(canvas)).forEach((line, index) =>
+    line.forEach((value, axis) => near(value, after[index][axis], 0.0001)));
+});
+
 test("rotate an ethyl branch without moving the ring or stretching a bond", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Ring");

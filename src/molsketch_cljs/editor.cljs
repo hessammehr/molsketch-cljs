@@ -505,18 +505,18 @@
                                       (dissoc :preview :pointing? :limited? :reaction-spacing-message)))
       state)))
 
-(defn- set-branch-angle [state requested]
-  (let [{:keys [base side angle limited?]} (:branch-edit state)
-        adjusted (arrange/branch-rotation-angle requested (:limits side))
-        constrained? (> (abs (v/signed-angle (- adjusted requested))) 1e-6)]
-    (cond
-      (not= angle adjusted)
+(defn- branch-motion [base {:keys [side angle] :as draft} requested]
+  (let [adjusted (arrange/branch-rotation-angle requested (:limits side))
+        limited? (> (abs (v/signed-angle (- adjusted requested))) 1e-6)]
+    (if (= angle adjusted)
+      (assoc draft :limited? limited?)
       (let [rotated (arrange/rotate-branch base side adjusted)
             {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base rotated)]
-        (update state :branch-edit assoc :angle adjusted :preview document :limited? constrained?
-                :reaction-spacing-message (reaction-spacing-message reflow)))
-      (not= limited? constrained?) (assoc-in state [:branch-edit :limited?] constrained?)
-      :else state)))
+        (assoc draft :angle adjusted :preview document :limited? limited?
+               :reaction-spacing-message (reaction-spacing-message reflow))))))
+
+(defn- set-branch-angle [state requested]
+  (update state :branch-edit #(branch-motion (:base %) % requested)))
 
 (defn- preview-branch [state point {:keys [alt]}]
   (let [{:keys [base side]} (:branch-edit state)
@@ -796,6 +796,7 @@
                    target :move (= :lasso (:tool state)) :lasso :else :box)
         moving (if (= mode :move) (reaction-geometry/with-conditions doc selection) selection)
         atom (when (= mode :move) (atom-drag doc moving target))
+        branch (when (and (= mode :move) (not atom)) (arrange/selected-branch doc moving))
         reaction-source (when (and (= :arrow mode (:tool state)) (not (curved-arrow-tool? state))
                                    (#{:normal :equilibrium} (:arrow-style state :normal)))
                           (reaction-geometry/participant doc (reaction-target doc point (get-in state [:view :zoom]))))]
@@ -806,6 +807,7 @@
                                   (= mode :move) (assoc :alignment (delay (arrange/alignment-geometry doc moving))
                                                         :join-anchor (movable-join-anchor doc selection target)
                                                         :atom-drag atom)
+                                  branch (assoc :branch-side branch)
                                   (and (= mode :move) (not atom))
                                   (assoc :duplicate (delay (let [[drawing items] (arrange/duplicate doc selection [0 0])]
                                                              {:document drawing :selection items
@@ -937,8 +939,8 @@
                (preview-join working moving join-anchor delta zoom fixed-axis join-preview terminal))
         motion (or (when (:document join) join) (arrange/translation working moving offset))
         spacing (reaction-spacing-message motion)]
-    (update state :gesture assoc :guides (:guides snap) :join-preview join :selection-preview (or (:selection join) (:selection copy) whole)
-            :reaction-spacing-message spacing
+    (update state :gesture assoc :branch-preview nil :guides (:guides snap) :join-preview join
+            :selection-preview (or (:selection join) (:selection copy) whole) :reaction-spacing-message spacing
             :drag-hint (or spacing
                            (cond copy "Duplicating artwork · Release Alt to move the original"
                                  (and free? atom-drag) "Moving atom freely"
@@ -946,6 +948,23 @@
                                  whole "Moving the molecule · Alt to reshape one atom"
                                  duplicate "Moving artwork · Alt to duplicate"))
             :preview (:document motion))))
+
+(defn- preview-branch-drag [state {:keys [base start view branch-side branch-preview]} point {:keys [shift]}]
+  (let [pivot (get-in base [:nodes (:fixed branch-side) :pos])
+        from (v/displacement pivot start)
+        to (v/displacement pivot point)
+        delta (if (and (> (v/len to) (/ 4 (:zoom view))) (pos? (v/len-squared from)))
+                (v/signed-angle (- (v/angle to) (v/angle from)))
+                (:delta branch-preview 0))
+        requested (if shift (* 30 (js/Math.round (/ delta 30))) delta)
+        draft (or branch-preview {:side branch-side :angle 0 :preview base})
+        {:keys [preview limited? reaction-spacing-message] :as motion} (branch-motion base draft requested)]
+    (update state :gesture assoc :guides nil :join-preview nil :selection-preview nil
+            :preview preview :branch-preview (assoc motion :delta delta)
+            :reaction-spacing-message reaction-spacing-message
+            :drag-hint (or reaction-spacing-message
+                           (if limited? "Rotation limited by stereochemistry"
+                             "Rotating branch · Shift snaps · Alt duplicates")))))
 
 (defn join-status [state]
   (when-let [{:keys [error]} (get-in state [:gesture :join-preview])]
@@ -1393,7 +1412,9 @@
     (let [delta (movement start point modifiers)
           state (assoc-in (track-pointer state point modifiers) [:gesture :last] point)]
       (case mode
-        :move (preview-translation state gesture delta modifiers)
+        :move (if (and (:branch-side gesture) (not (:alt modifiers)))
+                (preview-branch-drag state gesture point modifiers)
+                (preview-translation state gesture delta modifiers))
         :transform (preview-transform state gesture point modifiers)
         :lasso (let [points (:points gesture)
                      points (if (> (v/distance (peek points) point) (/ 2 (get-in state [:view :zoom]))) (conj points point) points)]

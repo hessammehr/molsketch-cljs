@@ -421,7 +421,8 @@
                                    (:space state) #(-> % editor/cancel (dissoc :space :space-panned?))
                                    (:nudge state) editor/cancel
                                    (#{:bond :chain :box :lasso :erase} (get-in state [:gesture :mode])) editor/cancel
-                                   (#{:arrow :arrow-handle} (get-in state [:gesture :mode]))
+                                   (or (#{:arrow :arrow-handle} (get-in state [:gesture :mode]))
+                                       (get-in state [:gesture :branch-side]))
                                    #(assoc (editor/cancel %) :selection (get-in % [:gesture :before-selection]))
                                    (= :transform (get-in state [:gesture :mode])) #(assoc (editor/cancel %) :message "Transform cancelled")
                                    (= :template (:tool state)) editor/disarm-template
@@ -1824,9 +1825,12 @@
               [:g {:opacity 0.55 :pointer-events "none" :data-reaction-placement true}
                (drawing/structure artwork)])
             (:bond-edit state) [bond-end-labels document (get-in state [:bond-edit :id]) zoom]
-            :else [overlay (or ring-document document)
-                   (cond-> state (:target preview) (assoc :hover (:target preview))
-                           (:cleanup-edit state) (assoc :hover nil))])])]
+            :else [:<>
+                   [overlay (or ring-document document)
+                    (cond-> state (:target preview) (assoc :hover (:target preview))
+                            (:cleanup-edit state) (assoc :hover nil))]
+                   (when-let [pivot (get-in state [:gesture :branch-preview])]
+                     [branch-overlay document pivot zoom])])])]
       (when (:atom-edit state) [atom-editor session])
       (when-let [edit (:bond-edit state)] [bond-editor session edit])
       (when-let [edit (:style-edit state)] [drawing-style-editor session edit])

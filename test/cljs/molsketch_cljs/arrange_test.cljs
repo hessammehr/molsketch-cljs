@@ -46,6 +46,16 @@
       (is (close? (length source ends) (length rotated ends))))
     (is (= source (editor/document (editor/cancel preview)) (editor/document (editor/undo placed))))
     (is (= rotated (editor/document placed)))
+    (let [selection #{[:bonds (bond-id #{3 4})]}
+          grab [13 -4]
+          dragged (-> (assoc (editor/create source) :selection selection)
+                      (editor/pointer-down grab {})
+                      (editor/pointer-move (v/rotate-degrees grab 120) {}))]
+      (is (= (get-in branch [:branch-edit :side]) (arrange/selected-branch source selection)))
+      (is (= rotated (editor/document dragged)))
+      (is (= "Rotation limited by stereochemistry" (get-in dragged [:gesture :drag-hint])))
+      (is (nil? (arrange/selected-branch source (conj selection [:nodes 1]))))
+      (is (nil? (arrange/selected-branch source (conj selection [:objects 6])))))
     (let [alkene (-> source (update :bonds dissoc (bond-id #{1 2}))
                      (assoc-in [:bonds (bond-id #{2 5}) :order] 2))
           side (first (filter #(= 2 (:fixed %)) (arrange/branch-sides alkene attachment)))]
