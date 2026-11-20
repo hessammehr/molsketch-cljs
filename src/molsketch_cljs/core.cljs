@@ -1355,15 +1355,20 @@
      ["Fishhook arrow" :fishhook :circular "Shift+Q"]]]])
 
 (def arrow-previews
-  (into {} (for [[_ presets] arrow-presets
-                 [label type shape] presets
-                 :let [arrow (editor/arrow-sample type shape)]]
-             [label [:svg.arrow-preview {:viewBox "0 -5 52 28" :aria-hidden true :focusable "false"}
-                     (arrows/render arrow (assoc m/reference-style :color "currentColor" :line-width 1.3))
-                     (when (= shape :bezier)
-                       (for [{:keys [key point]} (arrows/handles arrow) :when (vector? key)
-                             :let [[x y] point]]
-                         ^{:key key} [:circle {:cx x :cy y :r 1.8 :fill "currentColor"}]))]])))
+  (let [icon-style (assoc m/reference-style :color "currentColor" :line-width 1.3
+                         :head-width 4.6 :head-length 8.2 :head-center 7.1)]
+    (into {} (for [[_ presets] arrow-presets
+                   [label type shape] presets
+                   :let [arrow (editor/arrow-sample type shape)
+                         [[from control1 control2 to]] (:beziers arrow)]]
+               [label [:svg.arrow-preview {:viewBox "0 -5 52 28" :aria-hidden true :focusable "false"}
+                       (when (= shape :bezier)
+                         [:g {:fill "currentColor" :opacity 0.65}
+                          (drawing/line from control1 {:stroke "currentColor" :stroke-dasharray "2 1.5"})
+                          (drawing/line to control2 {:stroke "currentColor" :stroke-dasharray "2 1.5"})
+                          (for [[x y] [control1 control2]]
+                            ^{:key x} [:rect {:x (- x 1.6) :y (- y 1.6) :width 3.2 :height 3.2}])])
+                       (arrows/render arrow icon-style)]]))))
 
 (defn arrow-picker-keys! [event]
   (let [step ({"ArrowUp" -1 "ArrowDown" 1 "Home" :first "End" :last
@@ -1400,10 +1405,10 @@
           [:h3 heading]
           (for [[label type shape shortcut :as preset] presets]
             ^{:key label}
-            [menu-action session [:span.brush-type (arrow-previews label) label]
+            [menu-action session [:<> (arrow-previews label) [:span.arrow-style-name label]]
              #(swap! app-state editor/arm-arrow type shape)
              {:shortcut shortcut :pressed (active? preset)}])])
-       [:p.arrow-picker-tip "Hold " [:kbd "⌘/Ctrl"] " while dragging a bend to bypass snap."]]
+       [:p.arrow-picker-tip "Drag the middle handle to bend. Hold " [:kbd "⌘/Ctrl"] " to bypass snap."]]
       {:aria-label "Arrow styles" :title "Arrow styles (↓)"
        :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}]]))
 

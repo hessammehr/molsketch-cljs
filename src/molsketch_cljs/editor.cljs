@@ -1341,7 +1341,8 @@
                   :else (arrows/set-handle arrow end (snap-control arrow end point snap)))
         preview (reaction-geometry/update-arrow base id updated (not (:alt modifiers)))]
     (update state :gesture assoc :preview preview :curve-contacts (when clear [(:point contact)])
-            :drag-hint (cond (and (= end :bend) (nil? (:arc updated))) "Straight · ⌘/Ctrl frees the bend"
+            :drag-hint (cond (and (not (#{:from :to} end)) (:align modifiers)) "Free bend · Release ⌘/Ctrl to restore snap"
+                             (and (= end :bend) (nil? (:arc updated))) "Straight · ⌘/Ctrl frees the bend"
                              clear "Release to attach this arrow end · ⌘/Ctrl moves freely"
                              curve-end? "Drag onto an atom or bond to attach this arrow end"))))
 

@@ -3052,12 +3052,12 @@ test("choose a pictured arrow style and bend through straight with a live snap o
   assert.equal(await choices.count(), 8);
   assert.equal(await drawer.locator("button svg").count(), 8);
   assert.equal(await tools.getByRole("button", { name: "Curved arrow", exact: true }).count(), 1);
-  await drawer.getByText("Hold ⌘/Ctrl while dragging a bend to bypass snap.", { exact: true }).waitFor();
+  await drawer.getByText("Drag the middle handle to bend. Hold ⌘/Ctrl to bypass snap.", { exact: true }).waitFor();
   assert.equal(await arrow.getAttribute("title"), "Arrow · Straight arrow");
   const icon = locator => locator.locator("svg:visible").innerHTML();
   assert.equal(await icon(arrow), await icon(choices.first()));
   await screenshot(page, "arrow-style-drawer.png");
-  const focusedStyle = () => drawer.locator("button:focus .brush-type").innerText();
+  const focusedStyle = () => drawer.locator("button:focus .arrow-style-name").innerText();
   assert.equal(await focusedStyle(), "Straight arrow");
   await page.keyboard.press("ArrowRight");
   assert.equal(await focusedStyle(), "Curved arrow");
@@ -3081,8 +3081,13 @@ test("choose a pictured arrow style and bend through straight with a live snap o
   await choices.first().waitFor();
   const box = await drawer.boundingBox();
   assert.ok(box.x >= 0 && box.x + box.width <= 390);
+  assert.ok(box.height < 280, `the drawer should leave room to draw, got ${box.height}px tall`);
   assert.equal(await icon(arrow), await icon(choices.filter({ hasText: "Curved arrow" })));
   await screenshot(page, "arrow-style-drawer-compact.png");
+  await page.setViewportSize({ width: 576, height: 670 });
+  const wrapped = await drawer.boundingBox();
+  assert.ok(wrapped.x >= 0 && wrapped.x + wrapped.width <= 576,
+    "the drawer should stay inside the editor when the toolbar wraps");
   await page.setViewportSize({ width: 1280, height: 850 });
   await page.keyboard.press("Escape");
   await drawer.waitFor({ state: "hidden" });
@@ -3106,6 +3111,7 @@ test("choose a pictured arrow style and bend through straight with a live snap o
   const axis = tail[1];
   const centre = (tail[0] + head[0]) / 2;
   const flat = page.getByText("Straight · ⌘/Ctrl frees the bend", { exact: true });
+  const freeBend = page.getByText("Free bend · Release ⌘/Ctrl to restore snap", { exact: true });
   assert.ok(bend[1] > axis + 20);
   assert.equal(await handle("bend").locator("title").textContent(),
     "Drag to change the bend · Hold ⌘/Ctrl to bypass snap");
@@ -3120,6 +3126,7 @@ test("choose a pictured arrow style and bend through straight with a live snap o
   const straight = await path.getAttribute("d");
   near((await position("bend"))[1], axis, 0.03);
   await page.keyboard.down("Control");
+  await freeBend.waitFor();
   await flat.waitFor({ state: "detached" });
   near((await position("bend"))[1], axis + 2, 0.1);
   assert.notEqual(await path.getAttribute("d"), straight);
@@ -3127,6 +3134,7 @@ test("choose a pictured arrow style and bend through straight with a live snap o
   await flat.waitFor();
   assert.equal(await path.getAttribute("d"), straight);
   await page.keyboard.down("Meta");
+  await freeBend.waitFor();
   await flat.waitFor({ state: "detached" });
   near((await position("bend"))[1], axis + 2, 0.1);
   await page.keyboard.up("Meta");

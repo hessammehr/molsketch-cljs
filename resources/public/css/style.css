@@ -44,7 +44,7 @@
 :where(.molsketch-editor) .brush-type { display: flex; align-items: center; gap: 8px; }
 :where(.molsketch-editor) .brush-preview { width: 24px; height: 14px; flex: 0 0 auto; }
 :where(.molsketch-editor) .arrow-picker { left: auto; right: 0; width: 269px; }
-:where(.molsketch-editor) .arrow-picker button { display: flex; justify-content: space-between; align-items: center; width: 100%; gap: 8px; }
+:where(.molsketch-editor) .arrow-picker button { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; width: 100%; column-gap: 8px; }
 :where(.molsketch-editor) .arrow-preview { display: block; width: 49px; height: 25px; flex: 0 0 auto; }
 :where(.molsketch-editor) .arrow-tool-label { display: inline-flex; align-items: center; gap: 4px; }
 :where(.molsketch-editor) .toolbox-split > button .arrow-preview { width: 24px; height: 16px; }
@@ -77,9 +77,13 @@
   :where(.molsketch-editor) .shortcuts-menu .tool-compact { display: block; }
   :where(.molsketch-editor) .shortcuts-menu > summary { justify-content: center; min-width: 24px; }
 }
-@container (min-width: 1001px) {
+@container (width > 575px) {
   :where(.molsketch-editor) .arrow-picker { grid-template-columns: repeat(2, minmax(0, 1fr)); width: 536px; column-gap: 6px; }
   :where(.molsketch-editor) .arrow-picker-tip { grid-column: 1 / -1; }
+}
+@container (575px < width <= 1000px) {
+  :where(.molsketch-editor) .arrow-tool { position: static; }
+  :where(.molsketch-editor) .arrow-picker { left: 50%; right: auto; translate: -50% 0; }
 }
 @container (max-width: 1000px) {
   :where(.molsketch-editor) .arrow-tool .tool-label { display: none; }
@@ -97,6 +101,15 @@
   :where(.molsketch-editor) :is(.toolbox-menu, .toolbox-split) { position: static; }
   :where(.molsketch-editor) :is(.toolbox-menu, .tools-menu, .edit-menu) .toolbox-popover { left: 4px; right: 4px; width: auto; }
   :where(.molsketch-editor) .shortcuts-list { grid-template-columns: 1fr; }
+}
+@container (320px <= width <= 575px) {
+  :where(.molsketch-editor) .arrow-picker { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 5px; }
+  :where(.molsketch-editor) .arrow-picker-tip { grid-column: 1 / -1; }
+  :where(.molsketch-editor) .arrow-picker button { grid-template-columns: auto minmax(0, 1fr); grid-template-rows: 1fr auto; min-height: 38px; padding: 3px 5px; font-size: 13px; column-gap: 5px; }
+  :where(.molsketch-editor) .arrow-picker .arrow-preview { grid-row: 1 / -1; width: 36px; height: 21px; }
+  :where(.molsketch-editor) .arrow-style-name { grid-row: 1 / -1; }
+  :where(.molsketch-editor) .arrow-picker button:has(.toolbox-shortcut) .arrow-style-name { grid-row: 1; align-self: end; }
+  :where(.molsketch-editor) .arrow-picker .toolbox-shortcut { grid-column: 2; font-size: 10px; }
 }
 @container (max-width: 400px) {
   :where(.molsketch-editor) .toolbox-group { padding-left: 2px; }
