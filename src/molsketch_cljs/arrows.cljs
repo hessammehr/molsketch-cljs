@@ -52,6 +52,36 @@
         {:center center :major (v/translate center [radius 0]) :minor (v/translate center [0 radius])
          :angle (- (v/radian-to-degree sweep))}))))
 
+(defn- elliptical-basis [arc]
+  (when-let [basis (when arc (curves/ellipse-basis arc))]
+    (when-not (:circular? basis) basis)))
+
+(defn- fit-arc [{:keys [from to arc]} make-arc]
+  (let [{:keys [to-local to-world orientation] :or {to-local identity to-world identity orientation 1}}
+        (elliptical-basis arc)]
+    (when-let [result (make-arc (to-local from) (to-local to) to-local orientation)]
+      (-> (reduce #(update %1 %2 to-world) result [:center :major :minor])
+          (update :angle * orientation)))))
+
+(defn bend-point [{:keys [from to arc]} rise]
+  (let [midpoint (curves/interpolate from to 0.5)
+        across (v/normalize (normal (v/displacement from to)) 1)]
+    (v/translate midpoint
+                 (if-let [{[u w] :axes :keys [to-local]} (elliptical-basis arc)]
+                   ;; The ellipse's bisector can be oblique to the chord in screen coordinates.
+                   (let [[x y] (normal (v/displacement (to-local from) (to-local to)))
+                         axis (v/translate (v/scale u x) (v/scale w y))
+                         projection (v/inner-product across axis)]
+                     (if (> (abs projection) 1e-10) (v/scale axis (/ rise projection)) [0 0]))
+                   (v/scale across rise)))))
+
+(defn fit-arc-sweep [object angle]
+  (fit-arc object (fn [from to _ orientation]
+                    (let [chord (v/displacement from to)
+                          rise (* 0.5 (v/len chord) (js/Math.tan (v/degree-to-radian (/ (* orientation angle) 4))))
+                          bend (v/translate (curves/interpolate from to 0.5) (v/normalize (normal chord) rise))]
+                      (arc-through from bend to)))))
+
 (defn handles [object]
   (vec (concat [{:key :from :point (:from object)} {:key :to :point (:to object)}]
                (cond
@@ -89,7 +119,7 @@
     (vector? key) (assoc-in object key point)
     (#{:from :to} key) (set-endpoint object key point)
     (= :bend key) (let [changed (dissoc object :arc :control :control2 :beziers :outer-controls)]
-                    (if-let [arc (arc-through (:from object) point (:to object))]
+                    (if-let [arc (fit-arc object (fn [from to local _] (arc-through from (local point) to)))]
                       (assoc changed :arc arc)
                       changed))
     :else (assoc object key point)))
@@ -332,13 +362,10 @@
       (assoc :from (ffirst path) :to (peek (peek path)) :beziers path :head shape :tail :none)))
 
 (defn circular-equilibrium [{:keys [from to arc] :as object} style spacing ratio]
-  (when-let [{:keys [start sweep position]} (when arc (curves/ellipse-frame from arc))]
+  (when-let [{:keys [start sweep position circular?]} (when arc (curves/ellipse-frame from arc))]
     (let [{:keys [center major minor angle]} arc
-          u (v/displacement center major) w (v/displacement center minor)
-          radius (v/len u)]
-      (when (and (< spacing (* 2 radius)) (> (abs sweep) 1e-8)
-                 (< (abs (- radius (v/len w))) (* radius 1e-6))
-                 (< (abs (v/inner-product u w)) (* radius radius 1e-6)))
+          radius (v/distance center major)]
+      (when (and circular? (< spacing (* 2 radius)) (> (abs sweep) 1e-8))
         (let [half-gap (* (/ spacing 2) (- (js/Math.sign angle)))
               middle (+ start (/ sweep 2))
               chord-normal (normal (v/normalize (v/displacement from to) 1))

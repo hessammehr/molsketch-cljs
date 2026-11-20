@@ -3415,6 +3415,108 @@ test("draw and edit a curved equilibrium arrow with two editable shafts", async 
   }
 });
 
+test("bend an imported elliptical equilibrium arrow through straight without losing its shape", async t => {
+  const { page, canvas, tools, click } = await drawing(t);
+  const radians = Math.PI / 180;
+  const rotation = 31 * radians;
+  const center = [150, 120];
+  const coordinates = (x, y) => [center[0] + x * Math.cos(rotation) - y * Math.sin(rotation),
+    center[1] + x * Math.sin(rotation) + y * Math.cos(rotation), 0].join(" ");
+  const onEllipse = theta => coordinates(55 * Math.cos(theta * radians), 33 * Math.sin(theta * radians));
+  const source = Buffer.from(`<CDXML BondLength="14.3984375" LineWidth="0.907073974609375"><page id="1">
+    <arrow id="2" Tail3D="${onEllipse(-145)}" Head3D="${onEllipse(-33)}" Center3D="${coordinates(0, 0)}"
+      MajorAxisEnd3D="${coordinates(55, 0)}" MinorAxisEnd3D="${coordinates(0, 33)}" AngularSize="-112"
+      ArrowheadHead="HalfLeft" ArrowheadTail="HalfLeft" ArrowheadType="Solid" ArrowShaftSpacing="400"
+      ArrowEquilibriumRatio="200" />
+    </page></CDXML>`);
+  const open = async file => {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+  };
+  await open({ name: "ellipse.cdxml", mimeType: "application/xml", buffer: source });
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const paths = () => shafts.evaluateAll(items => items.map(path => path.getAttribute("d")));
+  await shafts.nth(1).waitFor();
+  const before = await paths();
+  await page.mouse.click(...await shafts.first().evaluate(path => {
+    const point = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [point.x, point.y];
+  }));
+  const handle = key => canvas.locator(`[data-arrow-handle=":${key}"]`);
+  const position = key => handle(key).evaluate(circle => {
+    const p = new DOMPoint(circle.cx.baseVal.value, circle.cy.baseVal.value).matrixTransform(circle.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const [a, b, grip] = await Promise.all([position("from"), position("to"), position("bend")]);
+  const midpoint = a.map((value, i) => (value + b[i]) / 2);
+  const distance = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const normal = [(a[1] - b[1]) / distance, (b[0] - a[0]) / distance];
+  const rise = point => point.reduce((sum, value, i) => sum + (value - midpoint[i]) * normal[i], 0);
+  const moveToHeight = height => page.mouse.move(...grip.map((value, i) => value + normal[i] * (height - rise(grip))));
+  const flat = page.getByText("Straight · ⌘/Ctrl frees the bend", { exact: true });
+  await page.mouse.move(...grip);
+  await page.mouse.down();
+  await moveToHeight(2);
+  await flat.waitFor();
+  near(rise(await position("bend")), 0, 0.05);
+  await page.keyboard.down("Control");
+  await flat.waitFor({ state: "detached" });
+  near(rise(await position("bend")), 2, 0.12);
+  await page.keyboard.up("Control");
+  await flat.waitFor();
+  const height = Math.abs(rise(grip)) * 0.74;
+  await moveToHeight(height);
+  await page.mouse.up();
+  await flat.waitFor({ state: "detached" });
+  near(rise(await position("bend")), height, 0.12);
+  assert.deepEqual(await position("from"), a);
+  assert.deepEqual(await position("to"), b);
+  const after = await paths();
+  const waitForPaths = values => page.waitForFunction(expected => {
+    const paths = [...document.querySelectorAll('svg.canvas path[fill="none"][stroke-width]')];
+    return paths.length === expected.length && paths.every((path, i) => path.getAttribute("d") === expected[i]);
+  }, values);
+  await canvas.press("Control+z");
+  await waitForPaths(before);
+  await canvas.press("Control+Shift+z");
+  await waitForPaths(after);
+  await click(760, 515);
+  await screenshot(page, "elliptical-equilibrium-edited.png");
+
+  const save = async format => {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
+    const name = `elliptical-equilibrium-edited.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    return { name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) };
+  };
+  const cdxml = await save("cdxml");
+  const cdx = await save("cdx");
+  const checkAxes = buffer => {
+    const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+    const arrow = xml.getElementsByTagName("arrow").item(0);
+    const readPoint = attr => arrow.getAttribute(attr).split(" ").map(Number).slice(0, 2);
+    const origin = readPoint("Center3D");
+    const [u, v] = ["MajorAxisEnd3D", "MinorAxisEnd3D"].map(attr => readPoint(attr).map((n, i) => n - origin[i]));
+    near(Math.hypot(...v) / Math.hypot(...u), 0.6, 1e-4);
+    near(Math.atan2(u[1], u[0]), rotation, 1e-4);
+    assert.ok(Number(arrow.getAttribute("AngularSize")) > 0);
+    assert.equal(arrow.getAttribute("ArrowEquilibriumRatio"), "200");
+  };
+  checkAxes(cdxml.buffer);
+  for (const file of [cdx, cdxml]) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await shafts.first().waitFor({ state: "detached" });
+    await open(file);
+    await shafts.nth(1).waitFor();
+    checkAxes((await save("cdxml")).buffer);
+  }
+});
+
 test("reshape a short carbonyl arrow through overlapping grips and across the bond", async t => {
   const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
   const carbon = [570, 285], oxygen = [570, 249];

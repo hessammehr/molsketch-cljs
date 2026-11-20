@@ -264,6 +264,47 @@
     (is (= document (editor/document (editor/undo committed))))
     (is (= 2 (count (get-in committed [:history :past]))))))
 
+(deftest elliptical-bending-preserves-the-axes-and-fits-native-sweep-precision
+  (let [arc {:center [130 110] :major [180 110] :minor [130 140] :angle -112}
+        {:keys [to-world]} (curves/ellipse-basis arc)
+        at (fn [angle] (let [t (v/degree-to-radian angle)] (to-world [(js/Math.cos t) (js/Math.sin t)])))
+        source {:kind :arrow :arrow-type :equilibrium :equilibrium-ratio 0.5 :shaft-spacing 3.4
+                :from (at -145) :to (at -33) :arc arc}]
+    (doseq [reflect? [false true]
+            :let [transform #(v/rotate-degrees (if reflect? (update % 0 -) %) -28)
+                  arrow (m/transform-object source transform)
+                  {:keys [from to]} arrow
+                  document (assoc m/blank :objects {1 arrow})
+                  state (assoc (editor/create document) :selection #{[:objects 1]})
+                  bend (curves/point (arrows/path arrow) 0.5)
+                  midpoint (curves/interpolate from to 0.5)
+                  across (v/normalize (arrows/normal (v/displacement from to)) 1)
+                  rise (fn [point] (v/inner-product across (v/displacement midpoint point)))
+                  height (* -0.67 (rise bend))
+                  target (v/translate bend (v/scale across (- height (rise bend))))
+                  held (editor/pointer-down state bend {})
+                  flat (editor/pointer-move held midpoint {})
+                  committed (editor/pointer-up flat target {})
+                  result (editor/document committed)
+                  updated (get-in result [:objects 1])
+                  axes (fn [object] (:axes (curves/ellipse-basis (:arc object))))
+                  [u w] (axes arrow)]]
+      (is (nil? (get-in (editor/document flat) [:objects 1 :arc])))
+      (is (= [from to] ((juxt :from :to) updated)))
+      (is (near? height (rise (curves/point (arrows/path updated) 0.5))))
+      (is (= document (editor/document (editor/undo committed))))
+      (is (= result (editor/document (editor/redo (editor/undo committed)))))
+      (doseq [drawing [result (cdxml/read (cdxml/write result))
+                       (-> result chemdraw/write cdx/write cdx/read chemdraw/read)]
+              :let [{:keys [from to arc] :as object} (get-in drawing [:objects 1])
+                    [a b] (axes object)
+                    {:keys [start sweep position]} (curves/ellipse-frame from arc)]]
+        (is (near? (/ (v/len w) (v/len u)) (/ (v/len b) (v/len a))))
+        (is (near-point? (v/normalize u 1) (v/normalize a 1)))
+        (is (near-point? (v/normalize w 1) (v/normalize b 1)))
+        (is (near-point? from (position start)))
+        (is (near-point? to (position (+ start sweep))))))))
+
 (deftest bezier-native-profile-differences-are-explicit
   (let [object {:kind :arrow :from [0 0] :control [30 40] :to [60 0]}]
     (is (seq (chemdraw/export-warnings (assoc m/blank :objects {1 object}))))
@@ -431,6 +472,26 @@
     ;; ChemDraw retains the 400% setting and rounds the line width to 0.91 pt.
     (is (< (abs (- (:shaft-spacing before) (:shaft-spacing after))) 0.012))
     (is (every? #(< % 0.01) (map v/distance (points before) (points after))))))
+
+(deftest native-resave-preserves-the-browser-edited-equilibrium-ellipse
+  (let [arrow (fn [folder suffix]
+                (-> (str "test/fixtures/" folder "/elliptical-equilibrium-" suffix ".cdxml")
+                    (fs/readFileSync "utf8") cdxml/read :objects vals first))
+        before (arrow "transfer" "edited")
+        after (arrow "native" "resaved")
+        fields [:arrow-type :head :tail :equilibrium-ratio :line-type :head-type]
+        points (fn [{:keys [from to] {:keys [center major minor]} :arc}] [from to center major minor])
+        [long short] (map :path (:shafts (arrows/layout before (drawing/style m/blank before))))
+        sections (partition 2 1 (curves/samples long))]
+    (is (= (select-keys before fields) (select-keys after fields)))
+    (is (= 2 (:equilibrium-ratio before) (:equilibrium-ratio after)))
+    (is (= 85.9 (get-in before [:arc :angle]) (get-in after [:arc :angle])))
+    (is (< (abs (- (:shaft-spacing before) (:shaft-spacing after))) 0.02))
+    (is (every? #(< % 0.006) (map v/distance (points before) (points after))))
+    (doseq [fraction [0.25 0.5 0.75]
+            :let [point (curves/point short fraction)
+                  gap (apply min (map (fn [[a b]] (v/distance-line-section a b point)) sections))]]
+      (is (< (abs (- gap (:shaft-spacing before))) 0.02)))))
 
 (deftest independently-rendered-native-bezier-heads
   (doseq [[fixture controls tolerance]

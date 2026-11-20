@@ -1257,10 +1257,8 @@
         start (opposite tail from)
         end (opposite head to)]
     (when (and (or tail head) (curve-span? source target start end (:line-width style)))
-      ;; Keeping the bend on the perpendicular bisector avoids a long arc when the pointer passes an end.
-      (let [normal (v/normalize (arrows/normal (v/displacement start end)) requested)
-            bend (v/translate (curves/interpolate start end 0.5) normal)]
-        (arrows/set-handle (assoc arrow :from start :to end) :bend bend)))))
+      (let [arrow (assoc arrow :from start :to end)]
+        (arrows/set-handle arrow :bend (arrows/bend-point arrow requested))))))
 
 (defn- reaction-link-preview [document {:keys [boxes reading]} id arrow source product]
   (let [link (reaction-geometry/arrow-between document boxes source product arrow)
@@ -1305,7 +1303,7 @@
         requested (snap (v/inner-product (v/displacement midpoint point) normal))]
     (if (seq (:anchors arrow))
       (or (bend-attached-arc document arrow rise requested style) arrow)
-      (arrows/set-handle arrow :bend (v/translate midpoint (v/scale normal requested))))))
+      (arrows/set-handle arrow :bend (arrows/bend-point arrow requested)))))
 
 (defn- snap-control [arrow end point snap]
   (let [[from to] (cond

@@ -795,30 +795,19 @@
 
 (defn point3 [[x y]] (vec (concat (cdx/coordinate x) (cdx/coordinate y) [0 0 0 0])))
 
-(defn- rounded-circle [{:keys [from to arc]}]
-  (when-let [{:keys [angle center major minor]} arc]
+(defn- rounded-arc [{:keys [arc] :as object}]
+  (when-let [{:keys [angle]} arc]
     (let [rounded (/ (js/Math.round (* 10 angle)) 10)
-          a (v/displacement center major)
-          b (v/displacement center minor)
-          tolerance (* 1e-6 (v/len-squared a))]
-      (if (and (not= rounded angle) (< 0 (abs rounded) 360)
-               (< (abs (- (v/len-squared a) (v/len-squared b))) tolerance)
-               (< (abs (v/inner-product a b)) tolerance))
-        (let [chord (v/displacement from to)
-              rise (* 0.5 (v/len chord) (js/Math.tan (v/degree-to-radian (/ rounded 4))))
-              bend (v/translate (v/scale (v/translate from to) 0.5)
-                                (v/normalize (arrows/normal chord) rise))
-              fitted (arrows/arc-through from bend to)]
-          ;; Keep both endpoints on the circle that the native sweep describes.
-          (if (and fitted (every? #(<= -32768 % 32767.99998)
-                                  (mapcat fitted [:center :major :minor])))
-            (assoc fitted :angle rounded)
-            arc))
+          fitted (when (and (not= rounded angle) (< 0 (abs rounded) 360))
+                   (arrows/fit-arc-sweep object rounded))]
+      ;; Keep both endpoints on the ellipse that the native sweep describes.
+      (if (and fitted (every? #(<= -32768 % 32767.99998) (mapcat fitted [:center :major :minor])))
+        (assoc fitted :angle rounded)
         arc))))
 
 (defn arrow-properties [document resources object]
   (let [style (arrows/head-style (drawing/style document object)) width (:line-width style)
-        arc (rounded-circle object)
+        arc (rounded-arc object)
         size (fn [key] (cdx/bytes (js/Math.round (* 100 (/ (get style key) width))) 2))]
     (cond-> {0x208 (point3 (:from object)) 0x207 (point3 (:to object))
              0xa2f (cdx/bytes (get {:solid 1 :hollow 2 :open 3} (:head-type object :solid)) 2)
@@ -950,7 +939,7 @@
                          (some #{:half-right} shapes))))) objects)
       (conj "ChemDraw uses a different endpoint or head profile for some Bézier arrows. Use SVG for exact artwork.")
       (some #(and (= :equilibrium (:arrow-type %)) (or (:arc %) (:control %) (seq (:beziers %)))) objects)
-      (conj "The curved equilibrium arrow retains its centreline, spacing and ratio in CDX/CDXML. Use SVG for the verified shaft artwork."))))
+      (conj "The curved equilibrium arrow retains its centreline, spacing and ratio in CDX/CDXML. ChemDraw may reposition the shorter shaft. Use SVG to preserve the visible alignment."))))
 
 (defn radical-warnings [document]
   (when (some #(= 3 (:radical %)) (abbreviations/chemical-nodes document))

@@ -130,18 +130,28 @@
          (apply str (for [segment path]
                       (str " C " (str/join " " (mapcat identity (rest segment)))))))))
 
-(defn ellipse-frame [from {:keys [center major minor angle]}]
+(defn ellipse-basis [{:keys [center major minor]}]
   (let [u (v/displacement center major) w (v/displacement center minor)
-        [ux uy] u [wx wy] w determinant (- (* ux wy) (* uy wx))]
+        [ux uy] u [wx wy] w determinant (- (* ux wy) (* uy wx))
+        tolerance (* 1e-6 (v/len-squared u))]
     (when (> (abs determinant) 1e-10)
-      (let [[px py] (v/displacement center from)
-            x (/ (- (* px wy) (* py wx)) determinant)
-            y (/ (- (* ux py) (* uy px)) determinant)
-            start (js/Math.atan2 y x)
-            sweep (* (v/degree-to-radian (- angle)) (if (pos? determinant) 1 -1))
-            position (fn [t] (v/translate center (v/translate (v/scale u (js/Math.cos t)) (v/scale w (js/Math.sin t)))))
-            tangent (fn [t] (v/translate (v/scale u (- (js/Math.sin t))) (v/scale w (js/Math.cos t))))]
-        {:start start :sweep sweep :position position :tangent tangent}))))
+      {:axes [u w] :orientation (js/Math.sign determinant)
+       :circular? (and (< (abs (- (v/len-squared u) (v/len-squared w))) tolerance)
+                       (< (abs (v/inner-product u w)) tolerance))
+       :to-world (fn [[x y]] (v/translate center (v/translate (v/scale u x) (v/scale w y))))
+       :to-local (fn [point]
+                   (let [[x y] (v/displacement center point)]
+                     [(/ (- (* x wy) (* y wx)) determinant)
+                      (/ (- (* ux y) (* uy x)) determinant)]))})))
+
+(defn ellipse-frame [from {:keys [angle] :as arc}]
+  (when-let [{[u w] :axes :keys [orientation to-local to-world] :as basis} (ellipse-basis arc)]
+    (let [[x y] (to-local from)
+          start (js/Math.atan2 y x)
+          sweep (* (v/degree-to-radian (- angle)) orientation)
+          position (fn [t] (to-world [(js/Math.cos t) (js/Math.sin t)]))
+          tangent (fn [t] (v/translate (v/scale u (- (js/Math.sin t))) (v/scale w (js/Math.cos t))))]
+      (assoc basis :start start :sweep sweep :position position :tangent tangent))))
 
 (defn ellipse-segment [tangent a b p q coefficient]
   [p (v/translate p (v/scale (tangent a) coefficient))
