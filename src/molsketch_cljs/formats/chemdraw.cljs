@@ -585,7 +585,7 @@
                                       (seq fill-graphics) (assoc :ring-fill-graphics fill-graphics)))))))
 
 (def label-keys [:elem :label :generic-nickname :label-runs :label-face :label-visibility :label-alignment :hide-hydrogens?
-                 :style :charge :isotope :radical :hydrogen-count])
+                 :style :charge :isotope :radical :hydrogen-count :attachment-point])
 (def caption-keys [:text :runs :style :text-anchor])
 
 (defn regenerate-label? [before after]
@@ -1141,6 +1141,7 @@
                 (update :properties merge (:properties generated))
                 (update :children #(mapv (fn [child] (source/translate-tree child delta)) %)))
       (abbreviations/r-group? after) (update :properties dissoc 0x402)
+      (m/attachment-point? after) (update :properties dissoc 0x402 0x433)
       (and (= 9 (number-prop original 0x400 0)) (nil? (prop original 0x402))) (update :properties dissoc 0x402)
       changed-label? (update :children
                              (fn [children]
@@ -1501,7 +1502,7 @@
         tree (alternatives/write-frames tree baseline document)
         tree (move-bracket-graphics tree baseline document)
         tree (if (seq rewired) (coalesce-rewired-fragments tree document (set (vals rewired))) tree)]
-    (-> (reactions/write-schemes tree document (:schemes baseline)
+    (-> (reactions/write-schemes (alternatives/write-definitions tree document) document (:schemes baseline)
                                  #(layout/write-groups % (:groups baseline) (:groups document) present))
         (circular/write-circles document #(color-id resources %) aromatic-graphics (when single-source? baseline))
         (stereo/write-memberships document)

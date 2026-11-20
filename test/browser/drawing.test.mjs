@@ -3357,6 +3357,120 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
   }
 });
 
+test("define a named R-group from a drawn query and two detached alternatives", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const group = canvas.locator("[data-alternative-frame]");
+  const markers = canvas.locator("[data-attachment-point]");
+  const pick = page.getByRole("region", { name: "Define R-group" });
+  const define = pick.getByRole("button", { name: "Define R-group", exact: true });
+  const status = page.getByRole("status");
+  const file = tools.getByText("File", { exact: true });
+  const end = (index, number) => canvas.locator("[data-bond]").nth(index).locator("line").first().evaluate((line, n) => {
+    const {x, y} = new DOMPoint(line[`x${n}`].baseVal.value, line[`y${n}`].baseVal.value).matrixTransform(line.getScreenCTM());
+    return [x, y];
+  }, number);
+  const menuItem = name => page.getByRole("menuitem", { name, exact: true });
+  const changeElement = async (index, number, name) => {
+    await page.mouse.click(...await end(index, number), { button: "right" });
+    await menuItem(name).click();
+  };
+
+  await tool("Benzene");
+  await click(218, 340);
+  await countBonds(6);
+  const vertices = await Promise.all(Array.from({length: 6}, (_, i) => end(i, 1)));
+  const ringRight = vertices.reduce((best, vertex) => vertex[0] > best[0] ? vertex : best);
+  await tool("Bond");
+  await page.mouse.click(...ringRight);
+  await countBonds(7);
+  await drag([530, 340], [566, 340]);
+  await countBonds(8);
+  await drag([630, 340], [666, 340]);
+  await countBonds(9);
+  await page.mouse.click(...await end(8, 2));
+  await countBonds(10);
+  await tool("Select");
+  await changeElement(7, 2, "Fluorine");
+  await changeElement(8, 2, "Oxygen");
+  const start = async () => {
+    const ends = await Promise.all([end(6, 1), end(6, 2)]);
+    const leaf = ends[0][0] > ends[1][0] ? ends[0] : ends[1];
+    await page.mouse.click(...leaf, { button: "right" });
+    await menuItem("Define R-group…").click();
+    await pick.waitFor();
+  };
+  await start();
+  assert.ok(await define.isDisabled());
+  const portSites = canvas.locator("[data-r-group-site]");
+  assert.equal(await portSites.count(), 4);
+  const selectPort = async (bond, n = 1) => page.mouse.click(...await end(bond, n));
+  await selectPort(7);
+  await markers.first().waitFor();
+  assert.ok(await define.isDisabled());
+  await selectPort(7);
+  await group.waitFor({ state: "detached" });
+  await selectPort(7);
+  await group.waitFor();
+  await canvas.press("Escape");
+  await pick.waitFor({ state: "detached" });
+  await group.waitFor({ state: "detached" });
+  assert.equal(await canvas.locator("text").filter({ hasText: /^R1$/ }).count(), 0);
+
+  await start();
+  await selectPort(7);
+  await selectPort(8);
+  await status.getByText("2 picked", { exact: false }).waitFor();
+  await screenshot(page, "r-group-definition-preview.png");
+  await define.click();
+  await status.getByText("Defined R1 with 2 alternatives", { exact: true }).waitFor();
+  assert.deepEqual(await markers.allTextContents(), ["1", "1"]);
+  await canvas.press("Control+z");
+  await group.waitFor({ state: "detached" });
+  await countBonds(10);
+  await canvas.press("Control+Shift+z");
+  await group.waitFor();
+  assert.equal(await canvas.locator("text").filter({ hasText: /^R1$/ }).count(), 2);
+  await click(920, 450);
+  await screenshot(page, "authored-r-group.png");
+
+  async function save(format) {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"), tools.getByRole("button", {
+      name: `Save ${format.toUpperCase()}`, exact: true,
+    }).click()]);
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, `authored-r-group.${format}`));
+    return readFile(await download.path());
+  }
+  const files = new Map();
+  for (const format of ["cdxml", "cdx", "svg"]) files.set(format, await save(format));
+  const xml = new DOMParser().parseFromString(files.get("cdxml").toString(), "application/xml");
+  const nativeGroup = xml.getElementsByTagName("altgroup")[0];
+  const query = Array.from(xml.getElementsByTagName("n")).find(n => n.getAttribute("NodeType") === "NamedAlternativeGroup");
+  const alternatives = Array.from(nativeGroup.getElementsByTagName("fragment"));
+  assert.equal(query.getAttribute("AltGroupID"), nativeGroup.getAttribute("id"));
+  assert.equal(query.textContent, "R1");
+  assert.equal(nativeGroup.getAttribute("Valence"), "1");
+  assert.deepEqual(alternatives.map(fragment => fragment.getElementsByTagName("b").length), [1, 2]);
+  for (const fragment of alternatives) {
+    const ports = Array.from(fragment.getElementsByTagName("n")).filter(n => n.getAttribute("NodeType") === "ExternalConnectionPoint");
+    assert.deepEqual(ports.map(n => n.getAttribute("ExternalConnectionNum")), ["1"]);
+  }
+
+  for (const [format, buffer] of files) {
+    await file.click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await file.click();
+    await tools.locator('input[type=file]').setInputFiles({ name: `authored-r-group.${format}`, mimeType: "application/octet-stream", buffer });
+    await countBonds(10);
+    await group.waitFor();
+    assert.deepEqual(await markers.allTextContents(), ["1", "1"]);
+    assert.equal(await canvas.locator("text").filter({ hasText: /^R1$/ }).count(), 2);
+  }
+});
+
 test("a selected ChemDraw query carries its R-group definition through copy and drop", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const file = tools.getByText("File", { exact: true });

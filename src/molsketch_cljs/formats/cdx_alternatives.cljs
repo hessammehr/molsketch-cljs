@@ -1,5 +1,6 @@
 (ns molsketch-cljs.formats.cdx-alternatives
-  (:require [molsketch-cljs.formats.cdx :as cdx]
+  (:require [clojure.set :as set]
+            [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-source :as source]
             [molsketch-cljs.formats.cdxml-schema :as schema]
             [molsketch-cljs.drawing :as drawing]
@@ -7,6 +8,13 @@
             [molsketch-cljs.util :as v]))
 
 (def frame-tags [0xb00 0xb01])
+
+(defn- group-title [object]
+  (when (= 0x800a (:tag object))
+    (first (filter #(= 0x8006 (:tag %)) (:children object)))))
+
+(defn- frame-properties [frames]
+  (zipmap frame-tags (map #(into [] (mapcat cdx/point) (partition 2 %)) frames)))
 
 (defn- rectangle [bytes]
   (when (= 16 (count bytes))
@@ -88,14 +96,64 @@
           changed (into {} (keep (fn [{:keys [title] :as definition}]
                                   (let [frames (m/alternative-frames document definition)]
                                     (when (and title (seq frames) (not= frames (before title)))
-                                      [(second title) frames])))) (:alternative-definitions document))
-          encode #(vec (mapcat cdx/point (partition 2 %)))]
+                                      [(second title) frames])))) (:alternative-definitions document))]
       (letfn [(visit [object]
-                (let [title (when (= 0x800a (:tag object)) (first (filter #(= 0x8006 (:tag %)) (:children object))))]
+                (let [frames (changed (:id (group-title object)))]
                   (cond-> object
                     (seq (:children object)) (update :children #(mapv visit %))
-                    (changed (:id title))
+                    frames
                     (update :properties (fn [props]
-                                          (merge (dissoc props 0x204)
-                                                 (zipmap frame-tags (map encode (changed (:id title))))))))))]
+                                          (merge (dissoc props 0x204) (frame-properties frames)))))))]
         (if (seq changed) (visit tree) tree)))))
+
+(defn- fragment-atoms [object]
+  (into #{} (keep #(when (= 0x8004 (:tag %)) (:id %))) (:children object)))
+
+(defn- add-definition [tree document id {:keys [title items] :as definition}]
+  (let [seeds (m/selection-nodes document items)
+        atoms (into #{} (mapcat #(m/component document %)) seeds)
+        ports (filter #(m/attachment-point? (get-in document [:nodes %])) atoms)
+        components (set (map #(m/component document %) ports))
+        title-id (second title)
+        pages (filter #(= 0x8001 (:tag %)) (:children tree))
+        scene (mapcat :children pages)
+        label (some #(when (and (= 0x8006 (:tag %)) (= title-id (:id %))) %) scene)
+        candidates (filter #(and (= 0x8003 (:tag %)) (some atoms (fragment-atoms %))) scene)
+        home (some #(when (some #{(first candidates)} (:children %)) (:id %)) pages)]
+    (when-not (and label home (= (count ports) (count components) (count candidates))
+                   (<= 2 (count ports)) (= components (set (map fragment-atoms candidates)))
+                   (= atoms (reduce set/union components))
+                   (some #(and (= home (:id %)) (every? (set (:children %)) candidates)) pages))
+      (throw (ex-info "An R-group needs separate alternatives on one page, each with one attachment point"
+                      {:title title-id})))
+    (let [moved (into #{label} candidates)
+          group {:tag 0x800a :id id
+                 :properties (assoc (frame-properties (m/alternative-frames document definition)) 0xb02 [1 0])
+                 :children (mapv #(dissoc % :xml-index) (conj (vec candidates) label))}]
+      (update tree :children
+              (fn [pages]
+                (mapv (fn [page]
+                        (cond-> page
+                          (= 0x8001 (:tag page)) (update :children #(filterv (complement moved) %))
+                          (= home (:id page)) (update :children conj group))) pages))))))
+
+(defn write-definitions [tree document]
+  (if-not (seq (:alternative-definitions document)) tree
+    (let [existing (into {} (keep #(when-let [title (group-title %)] [(:id title) (:id %)])) (source/objects tree))
+          [tree links] (reduce (fn [[tree links] {:keys [title queries] :as definition}]
+                                 (if-not (and title (get-in document title)) [tree links]
+                                   (if-let [id (existing (second title))]
+                                     [tree (into links (map #(vector % id)) queries)]
+                                     (let [id (max (m/next-id document) (inc (source/maximum-id tree)))]
+                                       [(add-definition tree document id definition)
+                                        (into links (map #(vector % id)) queries)]))))
+                               [tree {}] (:alternative-definitions document))]
+      (letfn [(visit [{:keys [id tag children] :as object}]
+                (let [group (when (and (= 0x8004 tag) (not (get-in document [:nodes id :replace-source-atom?])))
+                              (some-> (links id) (cdx/bytes 4)))
+                      properties (:properties object)]
+                  (cond-> object
+                    (and group (not= [[9 0] group] [(properties 0x400) (properties 0x434)]))
+                    (assoc :properties (assoc (dissoc properties 0x402 0x433) 0x400 [9 0] 0x434 group))
+                    (seq children) (update :children #(mapv visit %)))))]
+        (visit tree)))))

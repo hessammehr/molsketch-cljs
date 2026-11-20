@@ -8,6 +8,8 @@ The carbonyl addition fixture comes from the standalone pointer walkthrough. Che
 
 The moved-condition fixture compares the standalone CDXML export with a ChemDraw 18 re-save of the same drawing in CDX. The expected render captures two separate rows under the destination arrow. Reopen checks verify the caption order, positions and both reaction steps.
 
+The authored R-group fixture comes from a blank-canvas pointer walkthrough. A phenyl query links to fluoro and methoxy alternatives, with a numbered attachment site on each. The walkthrough checks live preview, cancellation, history, and CDX, CDXML and editable SVG reopens.
+
 The transformed-route fixture captures a standalone reaction at 45% of its original scale, after a half-turn. Its three upright captions clear their shafts. The ChemDraw 18 CDX re-save retains the caption positions, new sides and both reaction steps.
 
 The precursor fixture records a step added upstream of two pointer-drawn arrows. ChemDraw 18 re-saves all three steps and their coordinates, with the product IDs first in the six atom pairs of the new step. Reopen tests check pair orientation, reaction SMILES and the expected render.

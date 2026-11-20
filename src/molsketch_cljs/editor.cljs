@@ -2,6 +2,7 @@
   (:require [clojure.set :as set]
             [clojure.string :as str]
             [molsketch-cljs.abbreviations :as abbreviations]
+            [molsketch-cljs.alternative-groups :as alternatives]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.bridges :as bridges]
@@ -63,6 +64,7 @@
       (get-in state [:atom-edit :preview]) (get-in state [:arrow-edit :preview]) (get-in state [:bond-edit :preview])
       (get-in state [:style-edit :preview]) (get-in state [:text-edit :preview]) (get-in state [:repeat-edit :preview])
       (get-in state [:transform-edit :preview]) (get-in state [:reaction-edit :layout-preview])
+      (get-in state [:alternative-edit :preview :document])
       (get-in state [:gesture :preview]) (get-in state [:nudge :preview]) (get-in state [:history :present])))
 
 (defn drawing-colour [state]
@@ -98,13 +100,16 @@
                                              (:reaction-spacing-message (or (:gesture state) (:atom-edit state) (:branch-edit state)
                                                                            (:cleanup-edit state)))))
         (dissoc :gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
-                :transform-edit :alignment :branch-edit :reaction-edit :reaction-extension :bridge :cleanup-edit :stereocentre-edit)
+                :transform-edit :alignment :branch-edit :reaction-edit :reaction-extension :bridge :cleanup-edit
+                :stereocentre-edit :alternative-edit)
         (update :selection #(m/expand-selection document (set/intersection % items)))
         (update :hover #(when (items %) %)))))
 
 (defn cancel [state]
   (cond-> (dissoc state :gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
-                  :transform-edit :alignment :branch-edit :template-preview :reaction-extension :bridge :cleanup-edit :stereocentre-edit)
+                  :transform-edit :alignment :branch-edit :template-preview :reaction-extension :bridge :cleanup-edit
+                  :stereocentre-edit :alternative-edit)
+    (:alternative-edit state) (assoc :message "R-group cancelled")
     (:stereocentre-edit state) (assoc :message "Stereocentre edit cancelled")
     (:nudge state) (assoc :message "Move cancelled")
     (:alignment state) (assoc :message "Alignment cancelled")
@@ -118,12 +123,12 @@
   (and (seq (:selection state)) (#{:select :lasso} (:tool state))
        (not-any? state [:gesture :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :reaction-edit :reaction-extension :template-panel
                         :condense-edit :text-edit :repeat-edit :transform-edit :alignment :branch-edit
-                        :structure-input :cleanup-edit])))
+                        :structure-input :cleanup-edit :alternative-edit])))
 
 (defn editing? [state]
   (some state [:gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit
                :text-edit :repeat-edit :transform-edit :alignment :branch-edit :reaction-extension :reaction-edit
-               :template-panel :template-preview :bridge :condense-edit :structure-input :cleanup-edit]))
+               :template-panel :template-preview :bridge :condense-edit :structure-input :cleanup-edit :alternative-edit]))
 
 (defn preview-cleanup [state document summary]
   (let [{:keys [base]} (:cleanup-edit state)
@@ -1027,9 +1032,44 @@
       (let [mark (update (get-in document [:objects id]) :pos v/translate offset)]
         {:link link :document (attach-separator document id (centered-separator mark box link) link)}))))
 
+(defn begin-alternative-group [state query]
+  (let [state (cancel state)
+        base (document state)
+        sites (alternatives/alternative-sites base query)
+        name (alternatives/next-name base)]
+    (if (< (count (distinct (vals sites))) 2)
+      (assoc state :message "Draw at least two separate alternatives, each with a free single bond end")
+      (assoc state :alternative-edit {:base base :query query :sites sites :ports [] :name name
+                                     :preview (alternatives/preview base query [] name)}
+                   :selection #{} :hover nil :tool :select :message nil))))
+
+(defn- alternative-port-at [state point]
+  (let [[kind id] (target (dissoc state :alternative-edit) point)]
+    (when (and (= :nodes kind) (get-in state [:alternative-edit :sites id])) id)))
+
+(defn- pick-alternative-port [state point]
+  (let [{:keys [base query sites ports name]} (:alternative-edit state)]
+    (if-let [id (alternative-port-at state point)]
+      (let [remaining (filterv #(not= (sites id) (sites %)) ports)
+            ports (cond-> remaining (not (some #{id} ports)) (conj id))]
+        (update state :alternative-edit assoc :ports ports :hover id
+                :preview (alternatives/preview base query ports name)))
+      state)))
+
+(defn place-alternative-group [state]
+  (let [{:keys [base query ports name]} (:alternative-edit state)]
+    (cond
+      (not= base (get-in state [:history :present])) (assoc (cancel state) :message "The drawing changed. Define the R-group again.")
+      (< (count ports) 2) state
+      :else
+      (let [{:keys [document title]} (alternatives/define-group base query ports name)]
+        (assoc (commit state document) :selection (m/expand-selection document #{title})
+               :message (str "Defined " name " with " (count ports) " alternatives"))))))
+
 (defn pointer-down [state point modifiers]
   (cond
     (:pan modifiers) (begin-gesture state point modifiers)
+    (:alternative-edit state) (pick-alternative-port (track-pointer state point modifiers) point)
     (:transform-edit state) (cancel (track-pointer state point modifiers))
     (:alignment state)
     (let [state (preview-alignment (track-pointer state point modifiers) point)]
@@ -1636,6 +1676,7 @@
         state))
     (let [state (track-pointer state point modifiers)]
       (cond
+        (:alternative-edit state) (assoc-in state [:alternative-edit :hover] (alternative-port-at state point))
         (:alignment state) (preview-alignment state point)
         (:branch-edit state) (preview-branch state point modifiers)
         (:reaction-extension state) (preview-extension state point modifiers)
@@ -1653,6 +1694,7 @@
 (defn pointer-leave [state]
   (if (:gesture state) state
     (cond-> (dissoc state :hover :pointer-offset :pointer-modifiers)
+      (:alternative-edit state) (update :alternative-edit dissoc :hover)
       (:alignment state) (update :alignment dissoc :target :preview :error)
       (and (= :bridge (:tool state)) (not (get-in state [:bridge :end])))
       (update :bridge dissoc :point :result)
@@ -1736,7 +1778,7 @@
         doc (document state)
         moved? (> (v/distance start point) (/ 3 (get-in state [:view :zoom])))]
     (case mode
-      :pan (repoint (if (some state [:reaction-extension :alignment :cleanup-edit :branch-edit])
+      :pan (repoint (if (some state [:reaction-extension :alignment :cleanup-edit :branch-edit :alternative-edit])
                       (dissoc state :gesture) (cancel state)))
       :move (let [{:keys [join-preview condition-drop plus-drop selection-preview]} (:gesture state)
                   {:keys [target error selection kind]} join-preview]
@@ -1911,7 +1953,8 @@
 
 (defn release-space [state]
   (let [select? (and (:space state)
-                     (not-any? state [:space-panned? :gesture :alignment :branch-edit :reaction-edit :reaction-extension]))
+                     (not-any? state [:space-panned? :gesture :alignment :branch-edit :reaction-edit :reaction-extension
+                                     :alternative-edit]))
         scope (if (= :route (:space state)) :route :step)
         state (dissoc state :space :space-panned?)]
     (if select?
@@ -1998,20 +2041,6 @@
       (begin-caption state nil nil condition)
       state)))
 
-(defn- rename-alternative-queries [document {:keys [queries]} name]
-  (reduce (fn [document id]
-            (let [{:keys [label-runs replace-source-atom?] :as node} (get-in document [:nodes id])]
-              (if (and node (not replace-source-atom?))
-                (let [first-run (first label-runs)
-                      runs (if (:formula? first-run)
-                             (mapv (fn [run]
-                                     (-> (merge first-run run)
-                                         (update :face #(bit-or (bit-and (:face first-run 0) 31) %))))
-                                   (drawing/formula-runs name))
-                             (captions/change-text label-runs name))]
-                  (assoc-in document [:nodes id] (-> node (assoc :label name :label-runs runs) (dissoc :label-box))))
-                document))) document queries))
-
 (defn preview-caption [state runs anchor]
   (let [{:keys [base caption id existing? initial-runs initial-size size-input condition]} (:text-edit state)
         size (js/Number size-input)
@@ -2036,8 +2065,7 @@
         preview (cond
                   remove? (m/delete-selection base #{[:objects id]})
                   (not blank?)
-                  (cond-> (assoc-in base [:objects id] object)
-                    (and definition (not= value (captions/text initial-runs))) (rename-alternative-queries definition value)
+                  (cond-> (if definition (alternatives/update-title base definition object) (assoc-in base [:objects id] object))
                     (and condition (not existing?)) (update-in (conj step side) (fnil conj []) {:object id})
                     (and original-side (not= side original-side))
                     (-> (update-in (conj step original-side) #(filterv (partial not= entry) %))

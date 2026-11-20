@@ -3,6 +3,7 @@
   (:require [clojure.set :as set]
             [clojure.string :as str]
             [molsketch-cljs.abbreviations :as abbreviations]
+            [molsketch-cljs.alternative-groups :as alternatives]
             [molsketch-cljs.atom-mapping :as atom-mapping]
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.bridges :as bridges]
@@ -50,13 +51,18 @@
    :nodes (mapv (fn [[id node]] (cond-> (assoc (select-keys node (concat atoms/chemical-keys
                                                                       [:pos :label :generic-nickname :style :label-visibility
                                                                        :label-alignment :hide-hydrogens? :stereo-group
-                                                                       :stereo-label-hidden?]))
+                                                                       :stereo-label-hidden? :attachment-point]))
                                               :id id)
                                       (:abbreviation node) (assoc :expandable? true))) (sort-by key (:nodes document)))
    :bonds (mapv (fn [[id bond]] (assoc (select-keys bond [:order :display :display2 :double-side :z-order :style])
                                      :id id :ends (m/ends bond))) (sort-by key (:bonds document)))
    :objects (mapv (fn [[id object]] (assoc (dissoc object :cdx-path) :id id)) (sort-by key (:objects document)))
    :groups (mapv (fn [[id members]] {:id id :members (vec (sort members))}) (sort-by key (:groups document)))
+   :r-groups (mapv (fn [{:keys [title queries items] :as definition}]
+                     {:title title :name (get-in document (conj title :text))
+                      :queries (vec (sort queries)) :members (vec (sort items))
+                      :frames (m/alternative-frames document definition)})
+                   (:alternative-definitions document))
    :schemes (mapv (fn [[id steps]] {:id id :steps steps}) (sort-by key (:schemes document)))
    :aromatic (mapv (fn [{:keys [boundary fused?]}] {:boundary boundary :fused? fused?})
                    (mapcat :systems (m/current-aromatic document)))
@@ -232,6 +238,7 @@
    "mark-stereo-unknown" [:id]
    "stereo-group" [:items :group :show-label]
    "condense" [:id :items :label :atom] "expand" [:items]
+   "define-r-group" [:id :query :ports :name]
    "caption" [:id :pos :text :runs :style :text-anchor] "set-caption" [:id :text :runs :style :text-anchor]
    "plus" [:id :pos :style]
    "shape" [:id :shape :from :to :style]
@@ -364,6 +371,12 @@
                      _ (require! (seq ids) "Select an expandable abbreviation first")
                      expanded (reduce abbreviations/expand document ids)]
                  (assoc context :document expanded :selection (into selection (set/difference (m/all-items expanded) (m/all-items document)))))
+      "define-r-group" (let [query (reference context :nodes (:query command))
+                             _ (require! (vector? (:ports command)) "Supply an array of alternative attachment atoms")
+                             ports (mapv #(reference context :nodes %) (:ports command))
+                             {:keys [document title]} (alternatives/define-group document query ports (:name command))]
+                         (-> context (assoc :document document :selection (m/expand-selection document #{title}))
+                             (bind-id id :objects (second title))))
       "caption" (let [object-id (m/next-id document)
                       caption (caption-properties {:kind :text :pos (point (:pos command))} command)]
                   (-> context (assoc-in [:document :objects object-id] caption)
@@ -371,7 +384,10 @@
       "set-caption" (let [object-id (reference context :objects id)
                           caption (get-in document [:objects object-id])]
                       (require! (= :text (:kind caption)) "Choose an existing caption")
-                      (assoc-in context [:document :objects object-id] (caption-properties caption command)))
+                      (let [caption (caption-properties caption command)]
+                        (if-let [definition (m/alternative-definition document [:objects object-id])]
+                          (assoc context :document (alternatives/update-title document definition caption))
+                          (assoc-in context [:document :objects object-id] caption))))
       "plus" (let [object-id (m/next-id document)
                    object (cond-> (m/plus-mark document (point (:pos command)))
                             (:style command) (assoc :style (style (:style command))))]

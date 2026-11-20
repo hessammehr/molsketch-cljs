@@ -1,5 +1,6 @@
 (ns molsketch-cljs.item-menu
   (:require [molsketch-cljs.arrange :as arrange]
+            [molsketch-cljs.alternative-groups :as alternatives]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.events :as events]
@@ -39,7 +40,7 @@
   (when (and canvas (not (#{:bridge :template} (:tool @state)))
              (not-any? @state [:gesture :alignment :branch-edit :reaction-edit :reaction-extension :atom-edit :bond-edit :arrow-edit
                                :style-edit :text-edit :stereo-edit :repeat-edit :transform-edit :condense-edit
-                               :template-panel :structure-input :import-request :cleanup-edit]))
+                               :template-panel :structure-input :import-request :cleanup-edit :alternative-edit]))
     (when-let [[x y] (target-position (editor/document @state) target)]
       (let [p (.matrixTransform (js/DOMPoint. x y) (.getScreenCTM (events/canvas-layer canvas)))]
         (swap! state assoc :item-menu
@@ -151,6 +152,10 @@
        [:button {:type "button" :role "menuitem" :title "Shift+E"
                  :on-click #(choose! session selection (fn [] (swap! app-state editor/begin-condensation)) true)}
         "Condense selection…"])
+     (when (and atom? (alternatives/query-site? document (second target)))
+       [:button {:type "button" :role "menuitem"
+                 :on-click #(choose (fn [] (swap! app-state editor/begin-alternative-group (second target))) false)}
+        "Define R-group…"])
      (when abbreviation
        [:<>
         [:button {:type "button" :role "menuitem" :title "E" :auto-focus (boolean (:ports abbreviation))

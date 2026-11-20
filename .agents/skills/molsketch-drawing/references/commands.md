@@ -41,6 +41,7 @@ New documents follow the supplied reference's style (14.3984pt bonds and 10pt He
 | `stereo-group` | optional `items`, `group` and/or `show-label` (boolean). Select the atoms at the stereocentre ends of wedge or hashed-wedge bonds. |
 | `condense` | `label` up to 40 characters, optional `items`, optional `atom` anchor (id or alias), optional `id` alias for the remaining atom |
 | `expand` | optional `items`; expands selected condensed groups and restores the endpoints of their attachment bonds |
+| `define-r-group` | `query` atom ID or alias, `ports` array of two or more attachment atom IDs or aliases, optional `name` such as `"R2"`, optional `id` alias for the definition title |
 | `caption` | `pos`, `text` or `runs`, optional `id` alias, `style`, and `text-anchor` of `"start"`, `"middle"`, or `"end"` |
 | `set-caption` | Existing caption `id` or alias. Optional `text` or `runs`, `style`, and `text-anchor`. Keeps the caption's position and reaction links. |
 | `plus` | `pos`, optional `id` alias and `style`. Assign the alias to `pluses` in a reaction step |
@@ -95,6 +96,8 @@ Use `{"op":"rotate-branch","bond":59,"fixed":54,"angle":-30}` to pivot a branch 
 Use `{"op":"flip-alkene","bond":59,"fixed":54}` to reflect the branch opposite atom 54 across the double bond. Both ends of the double bond stay in place. Omit `fixed` to use the smaller eligible branch. The command rejects flips that change neighbouring stereochemistry.
 
 `condense` takes a connected selection bounded by plain single bonds. For an attached fragment, the atom at the lowest-numbered attachment bond keeps its ID. Supply `atom` to choose another attachment atom. A standalone fragment uses its leftmost atom by default. Condensing an existing abbreviation changes its name while preserving the hidden graph. `expand` restores the fragment, and SMILES, MOL and SDF use its expanded chemistry. CDX/CDXML retain connected positions. Use molsketch or editable SVG to retain vacant positions.
+
+Draw the query and its alternatives as separate molecules. Leave a terminal carbon or a generic R on a plain single bond at each attachment. Place the alternatives together so the generated frame encloses just those fragments. For example, `{"op":"define-r-group","query":"phenylEnd","ports":["fluoroEnd","methoxyEnd"],"id":"substituents"}` chooses the next available R number. The snapshot lists the definition under `r-groups` and exposes `attachment-point` on the marked atoms. Use `set-caption` on the title to rename the definition and its linked query. Use editable SVG for Molsketch or CDX/CDXML to exchange the named query.
 
 Labels such as `Boc`, `Ph`, `Bn`, and `OMe` carry one-ended chemical graphs. Use a single bond to attach the group. The snapshot marks expandable groups with `expandable?`. Use `expand` to inspect the hidden atoms. MOL and SDF retain supported labels as abbreviation groups with the full connection table. SMILES writes the expanded graph. Display-only labels such as `R1` require a chemical graph for molecular export. Adjacent labels may lengthen the attachment bond when `add-bond` or `set-atom` would crowd the text.
 

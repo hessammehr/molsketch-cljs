@@ -145,6 +145,15 @@
        (= 1 (count (m/neighbours document id)) (m/bond-order document id))))
 
 (defn check-expanded-graph [document mode]
+  (when (or (some m/attachment-point? (vals (:nodes document)))
+            (some (fn [{:keys [queries]}]
+                    (some #(when-let [node (get-in document [:nodes %])]
+                             (not (:replace-source-atom? node))) queries))
+                  (:alternative-definitions document)))
+    (throw (ex-info (if (= mode :geometry)
+                     "Select a molecule outside the R-group to clean up its geometry"
+                     "Use CDX or CDXML to retain named R-groups and their attachment points")
+                    {:kind :named-r-group})))
   (let [symbols (when (= mode :geometry)
                   (into #{} (keep (fn [[id node]] (when (geometry-r-group? document id node) id))) (:nodes document)))
         unexpanded (keep (fn [[id node]]

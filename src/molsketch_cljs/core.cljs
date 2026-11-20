@@ -357,6 +357,10 @@
   (swap! app-state (if apply? editor/place-alignment editor/cancel))
   (some-> @svg-element .focus))
 
+(defn finish-alternative-group! [{:keys [app-state svg-element]} apply?]
+  (swap! app-state (if apply? editor/place-alternative-group editor/cancel))
+  (some-> @svg-element .focus))
+
 (defn finish-branch! [{:keys [app-state svg-element]} apply?]
   (swap! app-state (if apply? editor/place-branch editor/cancel))
   (some-> @svg-element .focus))
@@ -490,6 +494,7 @@
             (:reaction-edit state) (reaction-key session event state key lower command)
             (:reaction-extension state) (placement-key session event key lower command finish-extension!)
             (:alignment state) (placement-key session event key lower command finish-alignment!)
+            (:alternative-edit state) (placement-key session event key lower command finish-alternative-group!)
             (:branch-edit state)
             (if-let [direction (when-not command ({"ArrowLeft" 1 "ArrowRight" -1} key))]
               (do (if (get-in state [:branch-edit :flip-alkene?])
@@ -1794,6 +1799,25 @@
     #(swap! app-state editor/set-alignment-mode (keyword %))]
    [:button {:type "button" :title "Esc" :on-click #(finish-alignment! session false)} "Cancel"]])
 
+(defn alternative-controls [session {:keys [name ports]}]
+  [:section.reaction-panel.reaction-row {:aria-label "Define R-group"}
+   [:strong name]
+   [:div.reaction-actions
+    [:button {:type "button" :title "Esc" :on-click #(finish-alternative-group! session false)} "Cancel"]
+    [:button {:type "button" :title "Enter" :disabled (< (count ports) 2)
+              :on-click #(finish-alternative-group! session true)} "Define R-group"]]])
+
+(defn alternative-overlay [document {:keys [query sites ports hover]} zoom]
+  (let [chosen (conj (set ports) query)]
+    [:g {:pointer-events "none" :stroke "#178478" :stroke-width (/ 1.3 zoom)}
+     (for [id (cons query (keys sites))
+           :let [[x y] (get-in document [:nodes id :pos])
+                 highlighted? (or (chosen id) (= id hover))]]
+       ^{:key id}
+       [:circle {:data-r-group-site id :cx x :cy y :r (/ (if highlighted? 7 4) zoom)
+                 :fill (if highlighted? "none" "#178478") :fill-opacity 0.12
+                 :opacity (if highlighted? 1 0.45)}])]))
+
 (defn branch-controls [{:keys [app-state svg-element] :as session} {:keys [sides angle flip-alkene? preview]}]
   [:div.tool-controls {:role "group" :aria-label (if flip-alkene? "Flip alkene geometry" "Rotate branch")}
    (when (= 2 (count sides))
@@ -2017,7 +2041,7 @@
 (defn canvas-double-click! [{:keys [app-state] :as session} event]
   (let [state @app-state]
     (when (and (#{:select :lasso} (:tool state))
-               (not-any? state [:reaction-edit :reaction-extension :alignment :cleanup-edit :branch-edit]))
+               (not-any? state [:reaction-edit :reaction-extension :alignment :cleanup-edit :branch-edit :alternative-edit]))
       (let [point (point session event)
             document (editor/document state)]
         (when-let [[kind id :as item] (editor/target state point)]
@@ -2071,6 +2095,7 @@
                                                           (swap! app-state dissoc :item-menu))
                                                         (when (:nudge @app-state) (swap! app-state editor/finish-nudge)))}
      (cond
+       (:alternative-edit state) [alternative-controls session (:alternative-edit state)]
        spacing [spacing-controls session spacing]
        (:cleanup-edit state) [cleanup-controls session (:cleanup-edit state)]
        (:reaction-edit state)
@@ -2101,7 +2126,7 @@
                                       (editor/arrow-item? document (get-in state [:gesture :target]))) "moving-arrow"
                                  (and (= :move (get-in state [:gesture :mode]))
                                       (m/alternative-definition document (get-in state [:gesture :target]))) "moving-alternative"
-                                 (or (:reaction-edit state) (:reaction-extension state) alignment branch) "reaction-pick"
+                                 (or (:reaction-edit state) (:reaction-extension state) (:alternative-edit state) alignment branch) "reaction-pick"
                                  (= :lasso (:tool state)) "lasso"
                                  (= :erase (:tool state)) "erase"
                                  (= :ring-fill (:tool state)) "ring-fill"
@@ -2140,6 +2165,7 @@
               [:g {:opacity 0.45 :pointer-events "none"}
                (drawing/structure (positioned fragment (:template-point state) angle))]))
           (cond
+            (:alternative-edit state) [alternative-overlay document (:alternative-edit state) zoom]
             spacing [spacing-overlay spacing zoom]
             alignment (when aligned [alignment-overlay aligned zoom])
             branch (when (:side branch) [branch-overlay document branch zoom])
@@ -2195,12 +2221,15 @@
           [:button {:type "submit" :disabled (str/blank? value)} "Insert"]]]])
      (when-not (:reaction-edit state)
        [:footer
-        (when-not (or inspector? (:reaction-extension state) (:cleanup-edit state))
+        (when-not (or inspector? (:reaction-extension state) (:cleanup-edit state) (:alternative-edit state))
           (cond alignment [alignment-controls session alignment]
                 branch [branch-controls session branch]
                 :else [active-tool-controls session state]))
         [:span {:role "status"}
-         (or (:error alignment)
+         (or (when-let [edit (:alternative-edit state)]
+               (str "Click one free bond end on each alternative · " (count (:ports edit)) " picked"
+                    (when (<= 2 (count (:ports edit))) " · Enter to define")))
+             (:error alignment)
              (when alignment (if aligned "Click or press Enter to align · Esc cancels"
                                  "Point at stationary artwork to preview alignment"))
              (:reaction-spacing-message branch)

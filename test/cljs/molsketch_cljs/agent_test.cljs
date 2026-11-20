@@ -24,6 +24,53 @@
 (defn plan [document selection commands]
   {:version 1 :base (agent/revision document selection) :commands commands})
 
+(deftest define-and-rename-an-r-group-through-drawing-commands
+  (let [atoms {1 {:pos [50 80]} 2 {:pos [64.4 80]}
+               3 {:pos [108 80]} 4 {:pos [122.4 80] :elem :F}
+               5 {:pos [154 80]} 6 {:pos [168.4 80] :elem :O} 7 {:pos [175.6 92.47]}}
+        source (-> (assoc m/blank :nodes atoms)
+                   (m/connect 1 2) (m/connect 3 4) (m/connect 5 6) (m/connect 6 7))
+        context {:document source :selection #{} :ids {"query" [:nodes 2] "fluoro" [:nodes 3]}}
+        op {:op "define-r-group" :query "query" :ports ["fluoro" 5] :id "variants"}
+        result (agent/execute context op)
+        title (get-in result [:ids "variants"])
+        renamed (agent/execute result {:op "set-caption" :id "variants" :text "R12345678901234567890"})
+        document (:document renamed)
+        defn-before (m/alternative-definition (:document result) title)
+        definition (m/alternative-definition document title)
+        tree (cdx/read (chemdraw/write-binary document))]
+    (is (thrown-with-msg? js/Error #"two separate alternatives"
+                         (agent/execute context (assoc op :ports ["fluoro" "fluoro"]))))
+    (is (thrown-with-msg? js/Error #"two separate alternatives"
+                         (agent/execute context (assoc op :ports ["fluoro" 2]))))
+    (is (= #{} (:selection context)))
+    (is (= (m/expand-selection document #{title}) (:selection result)))
+    (is (= "R12345678901234567890" (get-in document [:nodes 2 :label])))
+    (is (> (get-in definition [:frames 0 2]) (get-in defn-before [:frames 0 2])))
+    (is (= [{:title title :name "R12345678901234567890" :queries [2]
+             :members (vec (sort (:items definition))) :frames (m/alternative-frames document definition)}]
+           (:r-groups (agent/inspect document (:selection result)))))
+    (is (thrown-with-msg? js/Error #"retain named R-groups" (chemistry/require-chemical-graph document)))
+    (is (= 2 (count (:nodes (chemistry/require-chemical-graph
+                            (m/selected-document source #{[:nodes 1] [:nodes 2]}))))))
+    (doseq [reopened [(chemdraw/read tree)
+                      (cdxml/read (cdxml/write document))
+                      (svg/read (svg/write document))]]
+      (is (= #{2} (get-in reopened [:alternative-definitions 0 :queries])))
+      (is (= "R12345678901234567890" (get-in reopened [:nodes 2 :label])))
+      (is (= [1 1] (mapv #(get-in reopened [:nodes % :attachment-point]) [3 5])))
+      (is (= 4 (count (:bonds reopened)))))
+    (let [base (cdxml/read (cdxml/write source))
+          authored (:document (agent/execute (assoc context :document base) op))
+          [grouped _ group-id] (m/group-items authored (m/all-items authored))
+          tree (chemdraw/write grouped)
+          objects (source/objects tree)
+          wrapper (first (filter #(= 0x8002 (:tag %)) objects))
+          alternative (first (filter #(= 0x800a (:tag %)) objects))]
+      (is (= group-id (:id wrapper)))
+      (is (not= group-id (:id alternative)))
+      (is (some #{alternative} (:children wrapper))))))
+
 (deftest shape-command-authors-a-native-editable-oval
   (let [context {:document m/blank :selection #{} :ids {}}
         operation {:op "shape" :shape "oval" :from [42 68] :to [18 20]
