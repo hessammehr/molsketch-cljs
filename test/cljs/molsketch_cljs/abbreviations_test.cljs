@@ -276,6 +276,8 @@
                        relabel (editor/set-element applied :O)]
                    (is (= [0 1] (mapv #(m/bond-port (val %) id) incident)))
                    (is (= "middle" (:anchor (drawing/label-layout result id))))
+                   (let [[[left _] [right _]] (:box (drawing/label-layout result id))]
+                     (is (< (abs (- (get-in result [:nodes id :pos 0]) (* 0.5 (+ left right)))) 1e-8)))
                    (is (= original (editor/document (editor/undo applied))))
                    (is (every? #(< % 1e-8) (map v/distance (explicit original) (explicit expanded))))
                    (is (= :O (get-in expanded [:nodes (first (disj (get-in expanded [:bonds methoxy-bond :nodes]) 1)) :elem])))
@@ -285,6 +287,7 @@
                    (is (every? #(str/includes? (:message %) "Expand the abbreviation") [overfilled redraw relabel]))
                    (is (some? (re-find #"BondOrdering=\"[0-9]+ [0-9]+\"" xml)))
                    (is (some? (re-find #"ConnectionOrder=\"[0-9]+ [0-9]+\"" xml)))
+                   (is (str/includes? xml "LabelAlignment=\"Center\""))
                    (is (nil? (get-in malformed [:nodes id :abbreviation])))
                    (is (some #(= :atom-type (:feature %)) (:warnings malformed)))
                    (is (= 2 (count (get-in (svg/read (svg/write partial)) [:nodes id :abbreviation :ports]))))
@@ -310,7 +313,12 @@
           native-xml (cdxml/read (fixture "native/custom-linkers.cdxml"))
           native-binary (chemdraw/read (cdx/read (fs/readFileSync "test/fixtures/native/custom-linkers.cdx")))
           native-expanded (cdxml/read (fixture "native/custom-linkers-expanded.cdxml"))
-          expanded (abbreviations/expand-all browser)]
+          expanded (abbreviations/expand-all browser)
+          centre-offset (fn [document]
+                          (let [[[left _] [right _]] (:box (drawing/label-layout document 4))]
+                            (- (* 0.5 (+ left right)) (get-in document [:nodes 4 :pos 0]))))]
+      (is (< (abs (centre-offset browser)) 0.001))
+      (is (< (abs (- (centre-offset native-xml) 6.75)) 0.005))
       (doseq [document [browser native-xml native-binary]]
         (let [{:keys [nodes ports]} (get-in document [:nodes 4 :abbreviation])
               reopened (abbreviations/expand-all document)]
@@ -330,6 +338,26 @@
       (-> (js/Promise.all (into-array (map chemistry/write-smiles [browser native-xml native-binary native-expanded])))
           (.then (fn [results] (is (= ["COC.FCO[C@H](Br)NCCl"] (distinct (array-seq results)))) (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest inline-abbreviation-edit-treats-a-formula-looking-name-as-a-name
+  (let [document (cdxml/read (fs/readFileSync "test/fixtures/native/custom-linkers.cdxml" "utf8"))]
+    (doseq [id [4 17]]
+      (let [original (get-in document [:nodes id])
+            initial (assoc (editor/create document) :selection #{[:nodes id]})
+            editing (editor/begin-atom-edit initial (:pos original))
+            missing (editor/change-atom-field editing :label "")
+            renamed (editor/change-atom-field missing :label "F")
+            applied (editor/apply-atom-edit renamed)
+            result (editor/document applied)
+            {:keys [style]} (drawing/label-layout result id)]
+        (is (= (:label original) (get-in editing [:atom-edit :fields :label])))
+        (is (= document (editor/document (editor/apply-atom-edit missing))))
+        (is (= "F" (get-in result [:nodes id :label])))
+        (is (= (:abbreviation original) (get-in result [:nodes id :abbreviation])))
+        (is (= (get-in original [:label-runs 0 :font]) (:font style)))
+        (is (= (bit-and (get-in original [:label-runs 0 :face] 0) 31) (get-in result [:nodes id :label-face] 0)))
+        (is (= (:bonds document) (:bonds result)))
+        (is (= document (editor/document (editor/undo applied))))))))
 
 (deftest cleanup-preserves-ordered-linker-attachments
   (async done

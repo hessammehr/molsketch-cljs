@@ -2,7 +2,7 @@
 <!DOCTYPE CDXML SYSTEM "http://www.cambridgesoft.com/xml/cdxml.dtd" >
 <CDXML
  CreationProgram="ChemDraw 18.0.0.231"
- Name="custom-abbreviations-native-resave.cdxml"
+ Name="custom-abbreviations-resaved.cdxml"
  BoundingBox="97.80 84.32 179.98 166.96"
  WindowPosition="0 0"
  WindowSize="0 0"
@@ -22,7 +22,7 @@
  LabelFont="21"
  LabelSize="10"
  LabelFace="96"
- CaptionFont="20"
+ CaptionFont="21"
  CaptionSize="12"
  HashSpacing="1.93"
  MarginWidth="1.60"
@@ -42,7 +42,7 @@
  ResidueZigZag="yes"
  NumberResidueBlocks="no"
  PrintMargins="36 36 36 36"
- MacPrintInfo="000300000048004800000000030F022FFFEEFFEE033802410367057B03DF000200000048004800000000030F022F000100000064000000010001010100000001270F000100010000000000000000000000000002001901900000000000400000000000000000000100000000000000000000000000000000"
+ MacPrintInfo="0003000000480048000000000333023CFFF5FFF5033F02480367057B03DF0002000000480048000000000333023C000100000064000000010001010100000001270F000100010000000000000000000000000002001901900000000000400000000000000000000100000000000000000000000000000000"
  ChemPropName=""
  ChemPropFormula="Chemical Formula: "
  ChemPropExactMass="Exact Mass: "
@@ -72,10 +72,9 @@
 <color r="1" g="1" b="1"/>
 <color r="0" g="0" b="0"/>
 </colortable><fonttable>
-<font id="20" charset="x-mac-roman" name="Helvetica"/>
 <font id="21" charset="x-mac-roman" name="Helvetica"/>
 </fonttable><page
- id="43"
+ id="45"
  BoundingBox="0 0 523 770"
  HeaderPosition="36"
  FooterPosition="36"
@@ -112,7 +111,7 @@
  AS="N"
  BondOrdering="5 11"
 ><fragment
- id="44"
+ id="46"
  ConnectionOrder="25 26"
 ><n
  id="27"
@@ -161,11 +160,13 @@
  p="112.47 95.20"
  Z="10"
  NodeType="ExternalConnectionPoint"
+ ExternalConnectionNum="1"
 /><n
  id="26"
  p="162.35 95.20"
  Z="11"
  NodeType="ExternalConnectionPoint"
+ ExternalConnectionNum="2"
 /><b
  id="31"
  Z="12"
@@ -250,7 +251,7 @@
  NodeType="Fragment"
  AS="N"
 ><fragment
- id="45"
+ id="47"
 ><n
  id="38"
  p="108 156"
@@ -271,6 +272,7 @@
  p="132.94 156"
  Z="28"
  NodeType="ExternalConnectionPoint"
+ ExternalConnectionNum="1"
 /><b
  id="40"
  Z="29"

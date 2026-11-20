@@ -627,7 +627,7 @@
         chemical-keys [:abbreviation :elem :charge :isotope :radical :hydrogen-count]]
     (when (and (get-in original [:abbreviation :ports])
                (not= (select-keys original chemical-keys) (select-keys node chemical-keys)))
-      (throw (ex-info "Expand the abbreviation before editing its atoms. Use Condense to change its name." {:atom id})))
+      (throw (ex-info "Expand the abbreviation before editing its atoms. Use Text to change its name." {:atom id})))
     (assoc-in document [:nodes id] node)))
 
 (defn nearest-free-port [document id other]

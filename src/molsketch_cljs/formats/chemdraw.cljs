@@ -680,7 +680,7 @@
                                 0x204 (vec (mapcat cdx/point native-box))
                                 0x701 (cdx/bytes (get {"end" -1 "middle" 1} anchor 0) 1)
                                 0x823 (cdx/bytes (get {"end" -1 "middle" 1} anchor 0) 1)
-                                0x705 (cdx/bytes (get {:right 3 :above 4 :below 5} alignment 1) 1)} :children []}] []))})
+                                0x705 (cdx/bytes (get {:center 2 :right 3 :above 4 :below 5} alignment 1) 1)} :children []}] []))})
 
 (defn bond-tree [resources id bond]
   (let [dative? (m/dative-bond? bond)

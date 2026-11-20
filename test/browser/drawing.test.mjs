@@ -2718,7 +2718,7 @@ test("keep separate aromatic circles through CDX and CDXML", async t => {
 });
 
 test("draw, condense and reopen a chiral linker and a terminal abbreviation", async t => {
-  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const edit = tools.getByText("Edit", { exact: true });
   const condensed = page.getByRole("dialog", { name: "Condense fragment" });
   const atomMenu = page.getByRole("menu", { name: "Atom options", exact: true });
@@ -2773,12 +2773,36 @@ test("draw, condense and reopen a chiral linker and a terminal abbreviation", as
   await nameAbbreviation("Lk", 6);
   await label("Lk").click({ button: "right" });
   await atomMenu.getByRole("menuitem", { name: "Rename abbreviation…", exact: true }).click();
-  assert.equal(await condensed.getByRole("textbox", { name: "Abbreviation" }).inputValue(), "Lk");
-  await nameAbbreviation("Link", 6);
+  const rename = page.getByRole("dialog", { name: "Edit abbreviation", exact: true });
+  const abbreviation = rename.getByRole("textbox", { name: "Abbreviation name", exact: true });
+  assert.equal(await abbreviation.inputValue(), "Lk");
+  await abbreviation.press("Escape");
+  await rename.waitFor({ state: "detached" });
+  await label("Lk").hover();
+  await canvas.press("t");
+  await abbreviation.fill("Link");
+  await abbreviation.press("Enter");
+  await rename.waitFor({ state: "detached" });
+  await label("Link").waitFor();
+  await tool("Select");
+  await click(850, 440);
+  assert.equal(await smiles(), full);
   await drag([301, 420], [363, 476]);
   await edit.click();
   await tools.getByRole("button", { name: "Condense fragment…", exact: true }).click();
-  await nameAbbreviation("Tail", 5);
+  await nameAbbreviation("Tip", 5);
+  await tool("Text");
+  await label("Tip").click();
+  await abbreviation.fill("F");
+  await abbreviation.press("Escape");
+  await label("Tip").waitFor();
+  await label("Tip").click();
+  await abbreviation.fill("Tail");
+  await page.mouse.click(...await point([850, 440]));
+  await rename.waitFor({ state: "detached" });
+  await label("Tail").waitFor();
+  await tool("Select");
+  await click(850, 440);
   assert.equal(await smiles(), full);
   await screenshot(page, "custom-abbreviations.png");
 

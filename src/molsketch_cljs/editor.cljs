@@ -1927,11 +1927,13 @@
 (defn begin-atom-edit [state position]
   (let [base (document state) ids (m/selection-nodes base (active-selection state))
         id (when (= 1 (count ids)) (first ids))
-        fields (atoms/fields (get-in base [:nodes id] {:elem :C}))
+        node (get-in base [:nodes id] {:elem :C})
+        abbreviation? (boolean (:abbreviation node))
+        fields (cond-> (atoms/fields node) abbreviation? (assoc :label (:label node)))
         [preview result-id] (if id [base id] (m/add-atom base position {:elem :C}))]
     (if (> (count ids) 1) (assoc state :message "Select one atom to edit its label; +/− edits selected charges")
       (assoc (cancel state) :atom-edit {:base base :id id :position position :fields fields :initial fields
-                                      :preview preview :result-id result-id}))))
+                                      :preview preview :result-id result-id :abbreviation? abbreviation?}))))
 
 (defn begin-text-at [state point modifiers]
   (let [[kind :as item] (target state point)
@@ -1957,17 +1959,22 @@
    :visibility [:label-visibility] :alignment [:label-alignment] :show-hydrogens [:hide-hydrogens?]})
 
 (defn change-atom-field [state field value]
-  (let [{:keys [base id position fields initial]} (:atom-edit state)
+  (let [{:keys [base id position fields initial abbreviation?]} (:atom-edit state)
         fields (assoc fields field value)
         state (assoc-in state [:atom-edit :fields] fields)]
     (try
-      (let [fields (if (= field :label) (atoms/label-fields fields value) fields)
-            properties (atoms/properties fields)
-            properties (if id (select-keys properties (mapcat atom-field-properties (filter #(not= (get fields %) (get initial %)) (keys fields)))) properties)
+      (let [fields (if (and (= field :label) (not abbreviation?)) (atoms/label-fields fields value) fields)
+            properties (when-not abbreviation?
+                         (let [parsed (atoms/properties fields)
+                               changed (filter #(not= (get fields %) (get initial %)) (keys fields))]
+                           (if id (select-keys parsed (mapcat atom-field-properties changed)) parsed)))
             properties (merge properties (atoms/typography-properties fields))
             node (atoms/update-node (get-in base [:nodes id] {}) properties (get-in base [:style :font]))
             [preview id] (if id [(m/edit-atom base id node) id] (m/add-atom base position node))
-            {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base (reflow-atom-label preview id properties))]
+            preview (if abbreviation?
+                      (first (condense-selection preview #{[:nodes id]} (:label fields) id))
+                      (reflow-atom-label preview id properties))
+            {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base preview)]
         (-> state (assoc-in [:atom-edit :fields] fields)
             (update :atom-edit assoc :preview (m/retain-warnings document) :result-id id
                     :reaction-spacing-message (reaction-spacing-message reflow))
@@ -1976,12 +1983,12 @@
                                (update :atom-edit dissoc :preview :reaction-spacing-message))))))
 
 (defn apply-atom-edit [state]
-  (let [{:keys [base preview error result-id id]} (:atom-edit state)]
+  (let [{:keys [base preview error result-id id abbreviation?]} (:atom-edit state)]
     (if error state
       (-> state (dissoc :atom-edit) (commit (or preview base))
           (assoc :selection (if-let [id (or result-id id)] #{[:nodes id]} #{}) :hover nil
                  :tool (if (= :text (:tool state)) :text :select)
-                 :message (if id "Atom updated" "Atom placed"))))))
+                 :message (cond abbreviation? "Abbreviation updated" id "Atom updated" :else "Atom placed"))))))
 
 (defn set-bond [state properties]
   (let [doc (document state)]

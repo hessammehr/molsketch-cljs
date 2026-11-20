@@ -112,8 +112,8 @@
         [:button {:type "button" :role "menuitem" :title "E" :auto-focus (boolean (:ports abbreviation))
                   :on-click #(choose (fn [] (swap! app-state editor/expand-abbreviations)) false)}
          "Expand abbreviation"]
-        [:button {:type "button" :role "menuitem" :title "Shift+E"
-                  :on-click #(choose (fn [] (swap! app-state editor/begin-condensation)) true)}
+        [:button {:type "button" :role "menuitem" :title "T"
+                  :on-click #(choose edit! true)}
          "Rename abbreviation…"]])
      [:button {:type "button" :role "menuitem" :class "item-inspector"
                :title "Shift+V" :on-click #(choose (fn [] (swap! app-state editor/select-molecule target false)) false)}
@@ -125,6 +125,7 @@
        [:button {:type "button" :role "menuitem"
                  :on-click #(choose (fn [] (swap! app-state editor/begin-branch-edit (second target))) false)}
         "Rotate branch…"])
-     [:button {:type "button" :role "menuitem"
-               :on-click #(choose edit! true)}
-      (if atom? "Edit atom…" "Edit bond…")]]))
+     (when-not abbreviation
+       [:button {:type "button" :role "menuitem"
+                 :on-click #(choose edit! true)}
+        (if atom? "Edit atom…" "Edit bond…")])]))

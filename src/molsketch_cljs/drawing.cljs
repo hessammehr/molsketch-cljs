@@ -92,7 +92,7 @@
   (let [node (get-in document [:nodes id])
         centered? (and (seq (get-in node [:abbreviation :ports])) (nil? (:label-pos node)))
         alignment (or (:label-alignment node)
-                      (when centered? :left)
+                      (when centered? :center)
                       (when (:label-reverse? node) :right)
                       (if (:label-anchor node) :left (automatic-label-alignment document id)))
         s (style document node)
@@ -114,7 +114,11 @@
                  ((if right? last first) letters)))
         attachment (typography/attachment s layout (or edge (name (:elem node :C))) right?)
         [x y] (:pos node)
-        pos (or (:label-pos node) [(if centered? x (+ x (- (:x attachment)) (if right? width 0)))
+        center-offset (when centered?
+                        (when-let [[[left _] [right _]] (typography/placed-bounds layout "middle" [0 0])]
+                          (* 0.5 (+ left right))))
+        pos (or (:label-pos node) [(if centered? (- x (or center-offset 0))
+                                      (+ x (- (:x attachment)) (if right? width 0)))
                                   (+ y (/ (:ascent attachment) 2) (- (:y attachment)))])
         ink (typography/placed-bounds layout anchor pos)
         native-box (or (:label-box node) ink [[x y] [x y]])

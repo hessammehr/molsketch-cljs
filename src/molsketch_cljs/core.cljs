@@ -834,33 +834,34 @@
 
 (defn atom-editor [{:keys [app-state] :as session}]
   (let [state @app-state
-        {:keys [error fields id position base]} (:atom-edit state)
+        {:keys [error fields id position base abbreviation?]} (:atom-edit state)
         layout (when id (drawing/label-layout base id))
         [x y] (or (get-in base [:nodes id :pos]) position)
         style (or (:style layout) (drawing/style base {}))
         anchor (if (seq (:runs layout)) (first (:box layout)) [x (- y (/ (:font-size style) 2))])
         {:keys [entry controls]} (inline-text-layout state anchor style (:label fields) :left 65)]
-    [:form.inline-text-editor {:role "dialog" :aria-label (if id "Edit atom" "Place atom")
+    [:form.inline-text-editor {:role "dialog" :aria-label (cond abbreviation? "Edit abbreviation" id "Edit atom" :else "Place atom")
                         :on-submit #(do (.preventDefault %) (finish-atom-edit! session true))
                         :on-key-down #(do (.stopPropagation %)
                                           (when (= "Escape" (.-key %)) (.preventDefault %) (finish-atom-edit! session false)))}
-     [:input.inline-entry {:type "text" :aria-label "Atom or label" :style entry
+     [:input.inline-entry {:type "text" :aria-label (if abbreviation? "Abbreviation name" "Atom or label") :style entry
                            :value (:label fields) :auto-focus true :on-focus #(.select (.-target %))
-                           :placeholder "Atom label"
+                           :placeholder (if abbreviation? "Abbreviation" "Atom label")
                            :on-change #(swap! app-state editor/change-atom-field :label (.-value (.-target %)))}]
      [:div.atom-editor.inline-controls {:style controls}
-      [:details.atom-typography
-       [:summary "Atom properties"]
-       [:div.atom-properties
-        [atom-field session :charge "Charge" {:input-mode "numeric"}]
-        [atom-field session :isotope "Isotope mass" {:input-mode "numeric" :placeholder "Natural"}]
-        [atom-choices session :radical "Radical" [["0" "None"] ["2" "Doublet (1 electron)"] ["1" "Singlet (2 electrons)"] ["3" "Triplet (2 electrons)"]]]
-        [atom-field session :hydrogens "Hydrogen count" {:input-mode "numeric" :placeholder "Auto"}]
-        [atom-choices session :visibility "Carbon label" [["auto" "Automatic"] ["show" "Show carbon and H"]]]
-        [atom-choices session :alignment "Label position" [["auto" "Automatic"] ["left" "Left aligned"] ["right" "Right aligned"] ["above" "Above atom"] ["below" "Below atom"]]]]
-       [:button.atom-hydrogens {:type "button" :role "switch" :aria-checked (:show-hydrogens fields)
-                                :on-click #(swap! app-state editor/change-atom-field :show-hydrogens (not (:show-hydrogens fields)))}
-        "Show attached hydrogens"]]
+      (when-not abbreviation?
+        [:details.atom-typography
+         [:summary "Atom properties"]
+         [:div.atom-properties
+          [atom-field session :charge "Charge" {:input-mode "numeric"}]
+          [atom-field session :isotope "Isotope mass" {:input-mode "numeric" :placeholder "Natural"}]
+          [atom-choices session :radical "Radical" [["0" "None"] ["2" "Doublet (1 electron)"] ["1" "Singlet (2 electrons)"] ["3" "Triplet (2 electrons)"]]]
+          [atom-field session :hydrogens "Hydrogen count" {:input-mode "numeric" :placeholder "Auto"}]
+          [atom-choices session :visibility "Carbon label" [["auto" "Automatic"] ["show" "Show carbon and H"]]]
+          [atom-choices session :alignment "Label position" [["auto" "Automatic"] ["left" "Left aligned"] ["right" "Right aligned"] ["above" "Above atom"] ["below" "Below atom"]]]]
+         [:button.atom-hydrogens {:type "button" :role "switch" :aria-checked (:show-hydrogens fields)
+                                  :on-click #(swap! app-state editor/change-atom-field :show-hydrogens (not (:show-hydrogens fields)))}
+          "Show attached hydrogens"]])
       [:details.atom-typography
        [:summary "Label typography"]
        [:div.atom-properties

@@ -98,6 +98,14 @@
                     (v/displacement (:outside (first cuts)) (:outside (peek cuts))))]
     [origin (if (< (v/len direction) 1e-8) [1 0] direction)]))
 
+(defn- rename-fragment [node label]
+  (if (= label (:label node)) node
+    (let [{:keys [font size color face]} (first (:label-runs node))
+          style (cond-> {} font (assoc :font font) size (assoc :font-size size) color (assoc :color color))]
+      (cond-> (-> node (assoc :label label) (dissoc :label-runs :label-pos :label-box :label-anchor :label-reverse?))
+        (seq style) (update :style merge style)
+        (some? face) (assoc :label-face (bit-and face 31))))))
+
 (defn condense
   "Store a selected connected fragment behind its label, preserving its attachment bonds."
   [document selection label requested-root]
@@ -106,9 +114,7 @@
         selected (when (= 1 (count ids)) (first ids))]
     (if (and (get-in document [:nodes selected :abbreviation])
              (or (nil? requested-root) (= requested-root selected)))
-      [(update-in document [:nodes selected]
-                  #(-> % (assoc :label label) (dissoc :label-runs :label-pos :label-box :label-anchor :label-reverse?)))
-       selected]
+      [(update-in document [:nodes selected] rename-fragment label) selected]
       (let [{:keys [root nodes bonds hidden cuts]} (fragment-selection document selection requested-root)
             node (get nodes root)
             [origin direction] (fragment-frame nodes root cuts)
