@@ -168,17 +168,20 @@
       (max 0 (- (inferred-hydrogens document id) fixed))
       (m/hydrogens document id))))
 
+(defn substitutable-bond-room [document id]
+  (let [node (get-in document [:nodes id])]
+    (if (and (some? (:hydrogen-count node)) (atoms/simple-label? node))
+      (inferred-hydrogens document id)
+      (available-hydrogens document id))))
+
 (defn ring-bond-room? [document id bonds]
-  (let [{:keys [abbreviation hydrogen-count] :as node} (get-in document [:nodes id])]
+  (let [{:keys [abbreviation] :as node} (get-in document [:nodes id])]
     (if abbreviation
       (<= (+ (count (m/neighbours document id)) bonds) (count (:ports abbreviation [nil])))
       (or (nil? (m/allowed-valences node))
-          (>= (if (and (some? hydrogen-count) (atoms/simple-label? node))
-                (inferred-hydrogens document id)
-                (available-hydrogens document id))
-              bonds)))))
+          (>= (substitutable-bond-room document id) bonds)))))
 
-(defn- ring-hydrogen-replacements [document attachments]
+(defn hydrogen-replacements [document attachments]
   (into {} (keep (fn [[id added]]
                    (let [{:keys [hydrogen-count abbreviation] :as node} (get-in document [:nodes id])]
                      (when (and (pos? (or hydrogen-count 0)) (nil? abbreviation) (atoms/simple-label? node))
@@ -214,7 +217,7 @@
                           bond (zipmap (m/ends (get-in document [:bonds bond])) [1 1]))]
     (when-let [id (some (fn [[id added]] (when-not (ring-bond-room? document id added) id)) attachments)]
       (throw (ex-info "This atom has no room for the additional ring bonds; check its charge and explicit hydrogens" {:atom id})))
-    (let [replaced (ring-hydrogen-replacements document attachments)
+    (let [replaced (hydrogen-replacements document attachments)
           layout (if bond
                    {:points (fused-points document bond size (or side (preferred-side document bond size)))}
                    (let [length (get-in document [:style :bond-length])

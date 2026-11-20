@@ -29,7 +29,7 @@ New documents follow the supplied reference's style (14.3984pt bonds and 10pt He
 | `join` | `from` and `to` atom IDs or aliases, optional `id` alias for the surviving atom |
 | `chain` | `bonds` (1–128), exactly one of `at:[x,y]` or `atom` numeric/alias, optional `join` numeric/alias for the existing endpoint. Supports `angle` (default 0), `flip` boolean, and `id` alias for the last atom. Selects the chain. |
 | `ring` | exactly one of `at:[x,y]`, `atom` to share a vertex, `bond` to fuse an edge, or `attach-to` to create a single bond. Supports `size` (3–12, default 6), `alternating`, `angle`, `side` for fusion, `atoms` and `bonds` alias arrays, and an `attachment` alias for the new link. |
-| `bridge` | `ends:[atom,atom]` on one connected structure, optional `length` (1–6, default 1), one entry in `elements` per new atom, `side:left\|right` and `atoms`/`bonds` alias arrays for the new path |
+| `bridge` | `ends:[atom,atom]` on one connected structure, optional `length` (1–6, default 1), one entry in `elements` per new atom, `side:left\|right` and `atoms`/`bonds` alias arrays for the new path. Replaces counted hydrogens on ordinary atom labels where necessary. |
 | `template` | `name` of `cyclohexane-chair`, `oxane-chair`, `norbornane`, `decalin`, `5alpha-androstane`, `alpha-d-glucose`, or `beta-d-glucose`. Set exactly one of `at:[x,y]`, `atom`, or `bond` (target id or alias). Optional `atoms` and `bonds` alias arrays. Use `angle` for placement or a new attachment, `anchor` and `attachment` for an atom, and `edge` and `side` for a shared bond. |
 | `set-atom` | `id` numeric/alias, `properties` |
 | `adjust-charge` | Atom `id` and `delta` of `-1` or `1`. Uses the same hydrogen adjustment as the canvas charge actions. |

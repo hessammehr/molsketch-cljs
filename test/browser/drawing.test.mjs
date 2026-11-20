@@ -1938,10 +1938,12 @@ test("build, adjust, export and reopen a bridged alcohol with the pointer", asyn
   await click(401, 250);
   await canvas.locator('[data-bridgehead="end"]').waitFor();
   assert.ok(await place.isEnabled());
-  const original = await ghost.getAttribute("points");
+  const original = await ghost.innerHTML();
   await bridge.getByRole("button", { name: "Flip bridge" }).click();
-  await page.waitForFunction(points => document.querySelector("[data-bridge-preview]").getAttribute("points") !== points,
-    original);
+  await page.waitForFunction(original => {
+    const preview = document.querySelector("[data-bridge-preview]");
+    return preview && preview.innerHTML !== original;
+  }, original);
   await bridge.getByLabel("New atoms").selectOption("2");
   await countBonds(9);
   await bridge.getByLabel("New atoms").selectOption("1");
@@ -1999,6 +2001,95 @@ test("build, adjust, export and reopen a bridged alcohol with the pointer", asyn
   await tools.locator("input[type=file]").setInputFiles({ name: "bridged-alcohol.cdxml", mimeType: "application/xml", buffer: file });
   await countBonds(9);
   await oxygens.nth(1).waitFor();
+});
+
+test("bridge two explicit NH labels and retain both nitrogen bridgeheads", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(365, 250);
+  await countBonds(6);
+  const label = page.getByRole("textbox", { name: "Atom or label" });
+  for (const x of [329, 401]) {
+    await page.mouse.move(...await point([x, 250]));
+    await canvas.press("t");
+    await label.fill("NH");
+    await label.press("Enter");
+    await label.waitFor({ state: "detached" });
+  }
+  await tool("Select");
+  const original = await lineGeometry(canvas);
+  const amines = canvas.locator("text").filter({ hasText: /^(NH|HN)$/ });
+  const nitrogens = canvas.locator("text").filter({ hasText: /^N$/ });
+  await amines.nth(1).waitFor();
+  const centres = await amines.evaluateAll(labels => labels.map(label => {
+    const box = label.getBoundingClientRect();
+    return [box.x + box.width / 2, box.y + box.height / 2];
+  }).sort(([a], [b]) => a - b));
+
+  await tool("Ring");
+  await page.getByRole("button", { name: "Build bridge", exact: true }).click();
+  await page.mouse.click(...centres[0]);
+  await canvas.locator('[data-bridgehead="start"]').waitFor();
+  await page.mouse.move(...centres[1]);
+  const preview = canvas.locator("[data-bridge-preview]");
+  await preview.waitFor();
+  const status = page.getByRole("status");
+  await status.getByText("Replaces 2 hydrogens", { exact: false }).waitFor();
+  await countBonds(8);
+  await nitrogens.nth(1).waitFor();
+  await amines.first().waitFor({ state: "detached" });
+  const highlightLines = await preview.locator("line").evaluateAll(lines => lines.map(line =>
+    ["x1", "y1", "x2", "y2"].map(key => line[key].baseVal.value)));
+  assert.deepEqual(highlightLines, (await lineGeometry(canvas)).slice(-2));
+  assert.equal(await canvas.locator("[data-bridgehead] rect").count(), 2);
+  await screenshot(page, "explicit-bridgeheads-preview.png");
+  await page.mouse.click(...centres[1]);
+  await canvas.locator('[data-bridgehead="end"]').waitFor();
+  await page.getByRole("button", { name: "Place bridge", exact: true }).click();
+  await preview.waitFor({ state: "detached" });
+  await countBonds(8);
+
+  await canvas.press("Control+z");
+  await countBonds(6);
+  await amines.nth(1).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("Control+Shift+z");
+  await countBonds(8);
+  await nitrogens.nth(1).waitFor();
+  await click(660, 350);
+  await screenshot(page, "explicit-bridgeheads.png");
+
+  const menu = tools.getByText("File", { exact: true });
+  async function save(format) {
+    await menu.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const name = `explicit-bridgeheads.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    return { name, buffer: await readFile(await download.path()) };
+  }
+  const identity = "C1CN2CCN1C2";
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  for (const format of ["cdxml", "cdx"]) {
+    const { name, buffer } = await save(format);
+    if (format === "cdxml") {
+      const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+      const ns = Array.from(xml.getElementsByTagName("n")).filter(node => node.getAttribute("Element") === "7");
+      assert.deepEqual(ns.map(node => node.getAttribute("NumHydrogens")), ["0", "0"]);
+    }
+    await menu.click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await menu.click();
+    await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
+    await countBonds(8);
+    await nitrogens.nth(1).waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
 });
 
 test("link aromatic rings or share a spiro atom from the same tool", async t => {

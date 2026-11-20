@@ -582,26 +582,31 @@
          (with-meta [tag (-> attributes (update :stroke highlight) (update :fill highlight))]
            (meta primitive)))])))
 
-(defn bridge-overlay [document state zoom]
-  (let [{:keys [start end]} (:bridge state)
-        start (or (get-in state [:gesture :bridge-start]) start)
-        {preview :document {:keys [ends]} :options :keys [atoms]} (editor/bridge-preview state)]
-    [:g {:aria-hidden true}
-     (when preview
-       [:polyline {:points (drawing/points (map #(get-in preview [:nodes % :pos])
-                                                (into [(first ends)] (conj atoms (second ends)))))
-                   :stroke-width (/ 6 zoom) :stroke-opacity 0.24 :stroke-linecap "round"
-                   :stroke-linejoin "round" :data-bridge-preview true}])
-     (for [[label id] [["start" start] ["end" (or end (second ends))]]
-           :let [[x y] (get-in document [:nodes id :pos])] :when x]
-       ^{:key label}
-       [:circle {:cx x :cy y :r (/ 6 zoom) :data-bridgehead label}])]))
-
 (defn text-highlight [[left top right bottom] zoom id colour]
   (let [padding (/ 3 zoom)]
     [:rect {:x (- left padding) :y (- top padding) :rx (/ 2 zoom)
             :width (+ (- right left) (* 2 padding)) :height (+ (- bottom top) (* 2 padding))
             :fill colour :fill-opacity 0.08 :stroke-opacity 0.7 :data-text-highlight id}]))
+
+(defn bridge-overlay [document state zoom]
+  (let [{:keys [start end]} (:bridge state)
+        start (or (get-in state [:gesture :bridge-start]) start)
+        {preview :document {:keys [ends]} :options :keys [bonds]} (editor/bridge-preview state)
+        document (or preview document)
+        colour "#367d80"]
+    [:g {:aria-hidden true}
+     (when preview
+       [:g {:data-bridge-preview true}
+        (for [id bonds]
+          (with-meta (bond-highlight preview id colour) {:key id}))])
+     (for [[label id] [["start" start] ["end" (or end (second ends))]]
+           :let [[x y] (get-in document [:nodes id :pos])] :when x
+           :let [{:keys [runs box]} (drawing/label-layout document id)]]
+       ^{:key label}
+       [:g {:data-bridgehead label}
+        (if (seq runs)
+          (text-highlight (into (first box) (second box)) zoom id colour)
+          [:circle {:cx x :cy y :r (/ 6 zoom)}])])]))
 
 (defn item-highlight [document [kind id] zoom erase?]
   (let [colour (if erase? "#B53D36" "#367d80")]
@@ -1610,6 +1615,11 @@
           [:span.bend-value {:aria-hidden true} (str (when (pos? bend) "+") bend "%")]]))]
     nil))
 
+(defn- hydrogen-replacement-note [replacements]
+  (let [replaced (reduce + (vals replacements))]
+    (when (pos? replaced)
+      (str " · Replaces " replaced (if (= 1 replaced) " hydrogen" " hydrogens")))))
+
 (defn tool-hint [state]
   (case (:tool state)
     :select (if (and (seq (:selection state)) (editor/selected-arrow state))
@@ -1628,8 +1638,7 @@
               (m/dative-bond? properties) "Drag from the donor atom to the acceptor"
               :else (str (or label "Single") " bond · Click an atom or drag")))
     :element (str (name (:element-tool state)) " · Click an atom to replace it, or click blank space to add one")
-    :ring (let [{:keys [error link replaced-hydrogens]} (:ring-preview state)
-                replaced (reduce + (vals replaced-hydrogens))]
+    :ring (let [{:keys [error link replaced-hydrogens]} (:ring-preview state)]
             (or error
                 (str (case (first (:hover state))
                        :bonds "Click to fuse along this bond · Drag across it to choose the side"
@@ -1637,12 +1646,14 @@
                                 "Click to share this atom · Drag to set the angle")
                        (str (:ring-size state 6) "-membered ring"
                             (when (:alternating state) " with alternating bonds") " · Click to place at the pointer"))
-                     (when (pos? replaced)
-                       (str " · Replaces " replaced (if (= 1 replaced) " hydrogen" " hydrogens"))))))
-    :bridge (cond
-              (get-in state [:bridge :end]) "Review the bridge, then place it"
-              (get-in state [:bridge :start]) "Click the second atom to review the bridge"
-              :else "Click two atoms, or drag between them")
+                     (hydrogen-replacement-note replaced-hydrogens))))
+    :bridge (let [{:keys [document replaced-hydrogens]} (editor/bridge-preview state)]
+              (str (cond
+                     (and (:gesture state) document) "Release to place the bridge"
+                     (get-in state [:bridge :end]) "Review the bridge, then place it"
+                     (get-in state [:bridge :start]) "Click the second atom to review the bridge"
+                     :else "Click two atoms, or drag between them")
+                   (hydrogen-replacement-note replaced-hydrogens)))
     :ring-fill (when-let [painted (get-in state [:gesture :painted])]
                  (let [rings (count painted)]
                    (if (pos? rings)

@@ -138,7 +138,7 @@
 (defn endpoint? [document id]
   (when-let [node (get-in document [:nodes id])]
     (and (atoms/simple-label? node) (not (:abbreviation node))
-         (pos? (construction/available-hydrogens document id)))))
+         (pos? (construction/substitutable-bond-room document id)))))
 
 (defn refresh-bridgehead [document id]
   (let [node (get-in document [:nodes id])]
@@ -178,12 +178,14 @@
                                   best)]
       (when-not points
         (throw (ex-info "There is no clear space for this bridge. Try fewer atoms or the other side." {})))
-      (let [[document ids] (reduce (fn [[doc ids] [point element]]
+      (let [replaced (construction/hydrogen-replacements document (zipmap ends [1 1]))
+            [document ids] (reduce (fn [[doc ids] [point element]]
                                      (let [[doc id] (m/add-atom doc point {:elem element})]
                                        [doc (conj ids id)]))
                                    [document []] (map vector (subvec points 1 (dec (count points))) elements))
             [document bonds] (reduce (fn [[doc bonds] [a b]]
                                        [(m/connect doc a b) (conj bonds (m/next-id doc))])
                                      [document []] (segments (into [a] (conj ids b))))]
-        {:document (reduce refresh-bridgehead document ends) :atoms ids :bonds bonds :side side
+        {:document (reduce refresh-bridgehead (reduce-kv construction/consume-hydrogens document replaced) ends)
+         :atoms ids :bonds bonds :side side :replaced-hydrogens replaced
          :selection (into (set (map #(vector :nodes %) ids)) (map #(vector :bonds %)) bonds)}))))

@@ -10,7 +10,8 @@
             [molsketch-cljs.construction :as construction]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.model :as m]
-            [molsketch-cljs.util :as v]))
+            [molsketch-cljs.util :as v]
+            ["fs" :as fs]))
 
 (defn near? [a b] (< (v/distance a b) 1e-8))
 
@@ -331,7 +332,7 @@
         blocked (m/connect disconnected (atoms 5) obstacle)
         routed (bridges/bridge blocked {:ends ends})
         twice (bridges/bridge after {:ends ends})
-        crowded (assoc-in document [:nodes (first ends) :hydrogen-count] 2)]
+        saturated (assoc-in document [:nodes (first ends) :elem] :O)]
     (is (= :left (:side upper)))
     (is (= :right (:side lower) (:side routed) (:side twice)))
     (is (every? #(= 4 (m/bond-order (:document twice) %)) ends))
@@ -342,23 +343,50 @@
     (is (= (:nodes document) (select-keys (:nodes after) (keys (:nodes document)))))
     (is (= (:bonds document) (select-keys (:bonds after) (keys (:bonds document)))))
     (is (= (set ends) (m/neighbours after (first (:atoms upper)))))
-    (is (thrown-with-msg? js/Error #"room for a single bond" (bridges/bridge crowded {:ends ends})))
+    (is (thrown-with-msg? js/Error #"room for a single bond" (bridges/bridge saturated {:ends ends})))
     (is (thrown-with-msg? js/Error #"same connected structure"
                          (bridges/bridge disconnected {:ends [(first ends) obstacle]})))
     (is (thrown-with-msg? js/Error #"two single bonds" (bridges/bridge document {:ends ends :elements [:F]})))))
 
-(deftest bridging-an-imported-nitrogen-updates-implicit-hydrogen-and-keeps-its-colour
+(deftest bridging-an-imported-nitrogen-updates-hydrogens-and-keeps-its-colour
+  (doseq [explicit? [false true]]
+    (let [{:keys [document atoms]} (construction/ring m/blank {:at [50 65] :size 6})
+          n (atoms 0)
+          host (cond-> (-> document (assoc-in [:nodes n :elem] :N)
+                           (assoc-in [:nodes n :style :color] "#21773F"))
+                 explicit? (assoc-in [:nodes n :hydrogen-count] 1))
+          host (cdxml/read (cdxml/write host))
+          {changed :document :keys [replaced-hydrogens]} (bridges/bridge host {:ends [n (atoms 3)]})
+          glyph (fn [document] (apply str (map :text (drawing/atom-runs document n))))
+          restored (cdxml/read (cdxml/write changed))]
+      (is (= "NH" (glyph host)))
+      (is (= "N" (glyph changed) (glyph restored)))
+      (is (= (if explicit? {n 1} {}) replaced-hydrogens))
+      (is (= 0 (m/hydrogens changed n) (m/hydrogens restored n)))
+      (is (= "#21773f" (get-in (drawing/label-layout changed n) [:style :color])
+             (get-in (drawing/label-layout restored n) [:style :color]))))))
+
+(deftest bridging-retains-explicit-hydrogen-when-valence-has-room
   (let [{:keys [document atoms]} (construction/ring m/blank {:at [50 65] :size 6})
-        n (atoms 0)
-        host (-> document
-                 (assoc-in [:nodes n :elem] :N)
-                 (assoc-in [:nodes n :style :color] "#21773F")
-                 cdxml/write cdxml/read)
-        changed (:document (bridges/bridge host {:ends [n (atoms 3)]}))
-        glyph (fn [document] (apply str (map :text (drawing/atom-runs document n))))
-        restored (cdxml/read (cdxml/write changed))]
-    (is (= "NH" (glyph host)))
-    (is (= "N" (glyph changed) (glyph restored)))
-    (is (= 0 (m/hydrogens changed n)))
-    (is (= "#21773f" (get-in (drawing/label-layout changed n) [:style :color])
-           (get-in (drawing/label-layout restored n) [:style :color])))))
+        [head opposite] [(atoms 0) (atoms 3)]
+        labelled (assoc-in document [:nodes head :hydrogen-count] 1)
+        {changed :document :keys [replaced-hydrogens]} (bridges/bridge labelled {:ends [head opposite]})]
+    (is (empty? replaced-hydrogens))
+    (is (= 1 (get-in changed [:nodes head :hydrogen-count])))
+    (is (= 3 (m/bond-order changed head)))))
+
+(deftest native-resave-retains-the-browser-authored-nitrogen-bridge
+  (let [source (cdxml/read (fs/readFileSync "test/fixtures/transfer/explicit-bridgeheads.cdxml" "utf8"))
+        native (cdxml/read (fs/readFileSync "test/fixtures/native/explicit-bridgeheads-native.cdxml" "utf8"))
+        connectivity #(update-vals (:bonds %) (juxt :nodes :order))
+        nitrogen-ids (set (keep (fn [[id node]] (when (= :N (:elem node)) id)) (:nodes native)))]
+    (is (= (set (keys (:nodes source))) (set (keys (:nodes native)))))
+    (is (= 7 (count (:nodes native))))
+    (is (= 8 (count (:bonds native))))
+    (is (= (connectivity source) (connectivity native)))
+    (is (= #{1 4} nitrogen-ids))
+    (is (every? #(= [3 0] [(m/bond-order native %) (get-in native [:nodes % :hydrogen-count])])
+                nitrogen-ids))
+    (is (every? (fn [[id node]]
+                  (< (v/distance (:pos node) (get-in source [:nodes id :pos])) 0.004))
+                (:nodes native)))))

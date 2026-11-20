@@ -1,4 +1,5 @@
 [
+  {"id":"explicit-bridgeheads","cdxml":"transfer/explicit-bridgeheads.cdxml","identity":"C1CN2CCN1C2","covers":["hand-drawn piperazine with two explicit bridgehead hydrogens replaced","clear and symmetric nitrogen bond ends","ChemDraw re-save retains both tertiary nitrogens"]},
   {"id":"local-bond-snap","cdxml":"transfer/local-bond-snap.cdxml","native":"native/local-bond-snap.svg","identity":"OCc1cccc2c1CCC2","covers":["pointer-drawn indane","120-degree continuation of a rotated terminal bond","oxygen reused at the snapped endpoint","native rendering of the exported side chain"]},
   {"id":"coordinate-controls","cdxml":"native/coordinate-controls.cdxml","native":"native/coordinate-controls.svg","identity":"C<-C.C[NH2]->[Cu+].[NH3]->[Cu+]","covers":["horizontal and oblique coordinate bonds","solid notched dative heads and label clipping","donor-type hydrogens in a three-bond comparison"]},
   {"id":"drawn-coordinate-bond","cdxml":"transfer/drawn-coordinate-bond.cdxml","identity":"C[NH2]->[Cu+]","covers":["standalone-editor coordinate brush and native round trip","amine hydrogens and charge scripts","reference-width shaft clear of both atom labels"]},
