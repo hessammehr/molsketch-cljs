@@ -2139,7 +2139,8 @@
                  :nodes id
                  :bonds (m/wedged-atom (get-in document [:bonds id]))
                  nil)]
-    (when (and center (seq (m/stereocentre-bonds document center))) center)))
+    (when (and center (or (m/tetrahedral-order document center)
+                          (seq (m/stereocentre-bonds document center)))) center)))
 
 (defn stereo-selection [state]
   (m/stereo-targets (document state) (or (seq (:selection state)) (active-selection state))))

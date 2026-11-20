@@ -159,4 +159,6 @@ Use `aromatic` with `mode` set to `"circle"` to show delocalised rings within th
 
 Use `{"op":"stereo-group","items":[["nodes",3]],"group":"&17","show-label":false}` to assign atom 3 to mixture group 17 and hide its marker. Choose `"abs"` for absolute, `"or1"` for a numbered relative group, or `"none"` to clear membership. Omit `group` to change only visibility. Assign several stereocentres the same group in one command by selecting all their IDs. Read `stereo-group` and `stereo-label-hidden?` in the snapshot to verify the result. Group membership transfers through V3000 and CXSMILES, which omit annotation visibility.
 
+Imported stereocentres without a drawn wedge can report `tetrahedral-order`. It lists the four ordered bond IDs, with `0` for an implicit hydrogen. SMILES, MOL and SDF use the stored configuration. `invert-stereocentre` and `mark-stereo-unknown` also accept those atoms and make the change visible.
+
 Inspection includes full visible entities, bounds, styles, selection, source conversion warnings, and revision. It intentionally omits large opaque source trees; those remain in the editable document. The CLI result also includes `exports` with warnings for each output. Keep a native drawing or SVG alongside chemical-only exports when the drawing contains captions or arrows.

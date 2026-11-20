@@ -132,7 +132,7 @@
      (reduce (fn [doc id]
                (update-in doc [:nodes id]
                           (fn [node]
-                            (cond-> (dissoc node :mol-parity :stereo-group :stereo-label :stereo-label-hidden?)
+                            (cond-> (dissoc node :mol-parity :tetrahedral-order :stereo-group :stereo-label :stereo-label-hidden?)
                               native? (assoc :clear-source-stereo? true)))))
              (reduce #(m/edit-bond %1 %2 {:display :solid}) document stale) centers))))
 
@@ -204,7 +204,7 @@
       (when-not (or placeholder? (and (= identity (join-identity target))
                                      (compatible-join-hydrogens? document from to)))
         (throw (ex-info "The atoms have different chemical properties" {})))
-      (when (or (some :mol-parity [source target])
+      (when (or (some #(or (:mol-parity %) (:tetrahedral-order %)) [source target])
                 (some #(#{from to} (m/wedged-atom %)) (concat (vals outgoing) (vals incoming))))
         (throw (ex-info "Join at an atom without assigned tetrahedral stereochemistry" {})))
       (when (some #(and (#{:unsupported-chemistry :unsupported-mol} (:kind %))

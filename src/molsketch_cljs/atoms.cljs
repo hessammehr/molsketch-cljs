@@ -221,7 +221,7 @@
     (throw (ex-info "Enter an element or a supported group such as CN, NO2, OMe, Boc or Cbz" {:label label})))
   (let [atom (-> node
                  (dissoc :abbreviation :abbreviation-axis :generic-nickname :valence :mass-difference
-                         :mol-parity :stereo-group :stereo-label :stereo-label-hidden?)
+                         :mol-parity :tetrahedral-order :stereo-group :stereo-label :stereo-label-hidden?)
                  ;; Force a new layout even when the replacement uses the same name.
                  (assoc :label "")
                  (update-node (assoc properties :label label) inherited-font))]

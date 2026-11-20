@@ -9,6 +9,7 @@
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reaction-geometry :as reaction-geometry]
+            [molsketch-cljs.stereobonds :as stereobonds]
             [molsketch-cljs.util :as v]
             [molsketch-cljs.formats.molfile :as molfile]
             [molsketch-cljs.formats.mol-sgroups :as sgroups]
@@ -208,13 +209,30 @@
     #(enhanced-smiles-of % groups)
     smiles-of))
 
+(defn molecule-atoms [^js molecule]
+  (get-in (js->clj (js/JSON.parse (.get_json molecule)) :keywordize-keys true) [:molecules 0 :atoms]))
+
+(defn- check-ordered-stereo [graph molecule]
+  (when (some :tetrahedral-order (vals (:nodes graph)))
+    (let [atoms (molecule-atoms molecule)]
+      (doseq [[index id] (map-indexed vector (sort (keys (:nodes graph))))
+              :let [order (m/tetrahedral-order graph id)] :when order]
+        (when-not (= (stereobonds/toolkit-order order) (get-in atoms [index :stereo]))
+          (throw (ex-info "Could not verify this stereocentre with the current bond directions" {:atom id})))))))
+
+(defn- with-chemical-graph [graph f]
+  (with-molecule (molfile/write graph)
+    (fn [molecule]
+      (check-ordered-stereo graph molecule)
+      (f molecule))))
+
 (defn smiles-warnings [document]
   (cond-> (vec (m/native-aromatic-warnings document))
     (some #(#{1 3} (:radical %)) (abbreviations/chemical-nodes document))
     (conj "SMILES retains radical electron counts but does not distinguish singlet and triplet spin states.")))
 
 (defn write-graph-smiles [graph]
-  (with-molecule (molfile/write graph) (graph-smiles-writer graph)))
+  (with-chemical-graph graph (graph-smiles-writer graph)))
 
 (defn write-smiles [document]
   (write-graph-smiles (require-chemical-graph document)))
@@ -258,7 +276,7 @@
 (defn- tetrahedral-signature [document selection id]
   (let [graph (require-chemical-graph (m/selected-document document selection))
         index (first (keep-indexed #(when (= %2 id) %1) (sort (keys (:nodes graph)))))]
-    (with-molecule (molfile/write (dissoc graph :mol-source))
+    (with-chemical-graph (dissoc graph :mol-source)
       (fn [^js molecule]
         (let [table (get-in (js->clj (js/JSON.parse (.get_json molecule)) :keywordize-keys true) [:molecules 0])]
           (when-not (and (some? index) (= (count (:nodes graph)) (count (:atoms table))))
@@ -271,6 +289,9 @@
     (or (seq wedges)
         (throw (ex-info "Choose a stereocentre with a wedge or hashed wedge" {})))))
 
+(defn- show-stereocentre-bond [document id]
+  (m/retain-tetrahedral-orders (stereobonds/materialize document [id]) [id]))
+
 (defn- rewrite-wedges [document id wedges properties]
   (let [native? (or (:cdx-source document) (seq (:cdx-imports document)))]
     (reduce (fn [drawing [bond-id bond]]
@@ -281,7 +302,8 @@
             wedges)))
 
 (defn invert-stereocentre [document id]
-  (let [wedges (require-stereocentre-wedges document id)
+  (let [document (show-stereocentre-bond document id)
+        wedges (require-stereocentre-wedges document id)
         selection (m/molecular-items document (m/component document id))
         updated (rewrite-wedges document id wedges #(hash-map :display (m/opposite-wedge-face (:display %))))
         signature #(tetrahedral-signature % selection id)]
@@ -296,7 +318,8 @@
                    (throw (ex-info "This atom has no assigned tetrahedral configuration" {}))))))))
 
 (defn mark-stereo-unknown [document id]
-  (let [wedges (require-stereocentre-wedges document id)
+  (let [document (show-stereocentre-bond document id)
+        wedges (require-stereocentre-wedges document id)
         selection (m/molecular-items document (m/component document id))
         signature #(tetrahedral-signature % selection id)
         reference (update-in document [:nodes id] dissoc :stereo-group :stereo-label :stereo-label-hidden?)
@@ -339,7 +362,7 @@
         assigned (when group (into #{} (remove #(= group (get-in document [:nodes % :stereo-group]))) ids))]
     (if (empty? assigned) (js/Promise.resolve updated)
       (let [wedged (into #{} (keep m/wedged-atom) (vals (:bonds document)))]
-        (when-not (every? wedged assigned)
+        (when-not (every? #(or (wedged %) (m/tetrahedral-order document %)) assigned)
           (throw (ex-info "Draw a wedge or hashed wedge from each stereocentre first" {})))
         (let [component-ids (into #{} (mapcat identity) (filter #(some assigned %) (m/components document)))
               part (m/selected-document updated (set (map #(vector :nodes %) component-ids)))
@@ -349,8 +372,7 @@
               (.then (fn [_] updated))))))))
 
 (defn geometry-smiles [document]
-  (let [graph (checked-graph document :geometry)]
-    (with-molecule (molfile/write graph) (graph-smiles-writer graph))))
+  (write-graph-smiles (checked-graph document :geometry)))
 
 (defn canonical-smiles [text]
   (with-molecule text (if (or (str/includes? text " |") (str/includes? text "BEGIN COLLECTION"))
@@ -472,7 +494,7 @@
   (let [graph (checked-graph document :geometry)
         ids (vec (sort (keys (:nodes document))))
         index (vec (cons nil (sort (keys (:nodes graph)))))]
-    (-> (with-molecule (molfile/write graph)
+    (-> (with-chemical-graph graph
           (fn [^js molecule]
             (let [identity ((graph-smiles-writer graph) molecule)
                   arranged (generated-document molecule (cleanup-bond-length document))
@@ -629,9 +651,6 @@
            (and (nil? mol-version) (map? properties)
                 (not-any? #(get-in graph [:nodes % :stereo-group]) nodes)))))
 
-(defn molecule-atoms [^js molecule]
-  (get-in (js->clj (js/JSON.parse (.get_json molecule)) :keywordize-keys true) [:molecules 0 :atoms]))
-
 (defn assigned-tetrahedra [graph]
   (let [ids (sort (keys (:nodes graph)))]
     ;; Force connection-table order to match the sorted drawing IDs.
@@ -714,6 +733,7 @@
            (empty? (m/stereo-groups graph))
            (not-any? #(legacy-record? graph %) (m/drawing-records graph))
            (or (some m/wedged-atom (vals (:bonds graph)))
+               (some :tetrahedral-order (vals (:nodes graph)))
                (some #(#{1 2} (:mol-parity %)) (vals (:nodes graph)))))
     ;; Drawn tetrahedral assignments are absolute unless the source declares a legacy scope.
     (-> (assigned-tetrahedra graph)
@@ -732,6 +752,12 @@
                    (if (and (= format :mol) (not promoted?) (original-mol? document))
                      {:text (get-in document [:mol-source :text]) :warnings warnings}
                      (-> (js/Promise.all (into-array (map preserve-absolute-ctfile-stereo result)))
+                         (.then (fn [prepared]
+                                  (-> (js/Promise.all
+                                       (into-array (for [graph (array-seq prepared)
+                                                         :when (some :tetrahedral-order (vals (:nodes graph)))]
+                                                     (with-chemical-graph graph (constantly true)))))
+                                      (.then (constantly prepared)))))
                          (.then (fn [prepared]
                                   {:text (if (= format :sdf) (molfile/write-sdf (array-seq prepared))
                                              (molfile/write (aget prepared 0)))

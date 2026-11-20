@@ -202,14 +202,14 @@
       (prop object 0x603)
       (assoc :double-side (get {0 0 1 -1 2 1} (bit-and 255 (number-prop object 0x603 0)) 0)))))
 
-(defn read-stereo [tree incident]
+(defn read-stereo [tree incident orders]
   (stereo/read-memberships
    tree (fn [atom]
           (let [id (:id atom)]
             (and (#{0 1} (number-prop atom 0x400 0))
                  (#{0 7} (number-prop atom 0x430 0))
                  (not-any? #(prop atom %) [0x403 0x404 0x42e 0x42f 0x432])
-                 (some #(= id (m/wedged-atom (read-bond-data %))) (incident id)))))))
+                 (or (orders id) (some #(= id (m/wedged-atom (read-bond-data %))) (incident id))))))))
 
 (defn stereo-label-data [object tree position fonts colors]
   (let [tag (first (filter stereo/marker? (:children object)))
@@ -226,6 +226,22 @@
 
 (defn id-list [object property]
   (mapv #(cdx/integer (vec %) false) (partition 4 (prop object property))))
+
+(defn read-ordered-stereo [objects bonds]
+  (let [bonds (into {} (map (fn [object] [(:id object) (read-bond-data object)])) bonds)
+        marked (into #{} (keep m/wedged-atom) (vals bonds))
+        declared (into {}
+                       (for [{:keys [tag id] :as object} objects
+                             :when (and (= 0x8004 tag) (= 7 (number-prop object 0x430 0))
+                                        (#{0 1} (number-prop object 0x400 0))
+                                        (#{2 3 4 5} (number-prop object 0x437 2))
+                                        (pos? id) (prop object 0x431) (not (marked id))
+                                        (not-any? #(prop object %) [0x403 0x404 0x42e 0x42f 0x432]))
+                             :let [order (id-list object 0x431)]]
+                         [id (assoc (atom-chemistry object) :tetrahedral-order order)]))
+        graph {:nodes declared :bonds bonds}
+        orders (into {} (keep (fn [id] (when-let [order (m/tetrahedral-order graph id)] [id order]))) (keys declared))]
+    {:orders orders :unsupported (into #{} (remove orders) (keys declared))}))
 
 (defn attachment-display [display reversed?]
   (if-let [reversed ({:wedge :wedge-end :wedge-end :wedge :hash :hash-end :hash-end :hash
@@ -427,7 +443,7 @@
                     offset (update :properties #(into {} (map (fn [[tag data]] [tag (source/translate tag data offset)])) %)))))]
         (move tree)))))
 
-(defn chemical-warnings [tree supported-atom-types stereo-groups]
+(defn chemical-warnings [tree supported-atom-types stereo-groups unsupported-orders]
   (vec
    (for [object (tree-seq #(seq (:children %)) :children tree)
          :let [unsupported
@@ -441,6 +457,7 @@
                               (some #(prop object %) [0x404 0x432 0x441]))
                           (conj [:atom-query "an unsupported atom/query annotation"])
                           (some #(prop object %) [0x42e 0x42f]) (conj [:implicit-stereo "implicit hydrogen stereochemistry"])
+                          (unsupported-orders (:id object)) (conj [:ordered-stereo "an incomplete tetrahedral bond ordering"])
                           (and (< 1 (number-prop object 0x446 0)) (not (stereo-groups (:id object))))
                           (conj [:enhanced-stereo "enhanced stereochemistry without a supported tetrahedral bond configuration"]))
                  0x8005 (when-not (bond-orders (number-prop object 0x600 1)) [[:bond-order "an unsupported bond order"]])
@@ -466,7 +483,8 @@
         incident (reduce (fn [index bond]
                            (reduce #(update %1 %2 (fnil conj []) bond) index (bond-end-ids bond)))
                          {} bonds)
-        stereo-groups (read-stereo tree incident)
+        {:keys [orders unsupported]} (read-ordered-stereo objects bonds)
+        stereo-groups (read-stereo tree incident orders)
         groups (into {} (keep (fn [node]
                                 (when (= 0x8004 (:tag node))
                                   (when-let [group (read-abbreviation node (:bond-length style) colors
@@ -475,7 +493,7 @@
         attached (reduce-kv (fn [index node {:keys [bond-order]}]
                               (reduce (fn [index [port bond]] (assoc-in index [bond node] port))
                                       index (map-indexed vector bond-order))) {} groups)
-        warnings (chemical-warnings tree (into (set (keys groups)) (mapcat :port-ids (vals groups))) stereo-groups)
+        warnings (chemical-warnings tree (into (set (keys groups)) (mapcat :port-ids (vals groups))) stereo-groups unsupported)
         absolute? (some #(pos? (number-prop % 0x501 0)) (stereo/fragments tree))
         result (atom (cond-> (assoc m/blank :style style)
                        (seq warnings) (assoc :warnings warnings)
@@ -500,6 +518,7 @@
                                          (get-in @result [:style :font-size])))]
                     (swap! result assoc-in [:nodes id]
                            (merge common {:pos p} (atom-chemistry object)
+                                  (when-let [order (orders id)] {:tetrahedral-order order})
                                   (when-let [group (stereo-groups (:id object))]
                                     (assoc (stereo-label-data object tree p fonts colors) :stereo-group group))
                                   (when-let [group (get-in groups [id :fragment])]
@@ -721,8 +740,12 @@
                        [{:text (str (abs charge)) :face (bit-or 64 face)} {:text sign :face (bit-or 96 face)}])
                      (when radical [(assoc radical :face (bit-or 97 face))])))))))
 
+(defn- ordered-stereo-properties [document id]
+  (when-let [order (m/tetrahedral-order document id)]
+    {0x430 [7] 0x431 (vec (mapcat #(cdx/bytes % 4) order))}))
+
 (defn node-tree [document resources id node]
-  {:tag 0x8004 :id id :properties (node-properties resources node)
+  {:tag 0x8004 :id id :properties (merge (node-properties resources node) (ordered-stereo-properties document id))
    :children (let [runs (native-label-runs document id)
                    {:keys [pos native-box anchor alignment]} (drawing/label-layout document id)]
                (if (seq runs)
@@ -1073,9 +1096,12 @@
       (some #(not-every? @mac-roman-characters (:text (binary-caption %))) captions)
       (conj "ChemDraw 18 on macOS can truncate Unicode captions when re-saving CDX. CDXML preserves the tested captions."))))
 
-(defn stereo-warnings [tree]
-  (when (:split-stereo-groups tree)
-    ["An enhanced stereo group spans separate ChemDraw fragments or abbreviations. Use V3000 MOL/SDF or CXSMILES to retain the relationship."]))
+(defn stereo-warnings [document tree]
+  (cond-> []
+    (:split-stereo-groups tree)
+    (conj "An enhanced stereo group spans separate ChemDraw fragments or abbreviations. Use V3000 MOL/SDF or CXSMILES to retain the relationship.")
+    (some :tetrahedral-order (vals (:nodes document)))
+    (conj "ChemDraw 18 can clear stereochemistry stored without drawn wedges after editing and saving. MOL/SDF encode these assignments as explicit stereobonds.")))
 
 (defn bracket-warnings [document tree]
   (let [expected (frequencies (map :items (filter #(= :bracketed-group (:feature %)) (:warnings document))))
@@ -1105,7 +1131,7 @@
                (write-for-transfer document))]
     (cond-> (vec (concat (arrow-warnings document) (reaction-warnings document) (cdx-radical-warnings document)
                          (cdx-caption-warnings document) (bond-warnings document tree)
-                         (stereo-warnings tree) (bracket-warnings document tree) (ring-fill-warnings document)
+                         (stereo-warnings document tree) (bracket-warnings document tree) (ring-fill-warnings document)
                          (mol-annotation-warnings document)))
       (some #(seq (get-in % [:cdx-source :tree :xml-losses]))
             (tree-seq #(seq (:cdx-imports %)) #(map :document (:cdx-imports %)) document))
@@ -1184,6 +1210,8 @@
       (and changed-label? (not (contains? after :hydrogen-count))) (update :properties dissoc 0x42b)
       (and changed-label? (not= :show (:label-visibility after))) (update :properties dissoc 0x442 0x443)
       (:clear-source-stereo? after) (update :properties dissoc 0x42e 0x42f 0x437 0x43b)
+      (not= (:tetrahedral-order before) (:tetrahedral-order after))
+      (update :properties #(merge (dissoc % 0x430 0x431 0x437) (ordered-stereo-properties document id)))
       (or (not= (:stereo-group before) (:stereo-group after))
           (and (:clear-source-stereo? after) (nil? (:stereo-group after))))
       (-> (update :properties dissoc 0x445 0x446 0x447)
@@ -1477,7 +1505,8 @@
 (defn write-edited
   "Patch source objects in place; retain unrelated properties and document objects."
   [document]
-  (let [single-source? (empty? (:cdx-imports document))
+  (let [document (m/retain-tetrahedral-orders document)
+        single-source? (empty? (:cdx-imports document))
         document (cond-> document
                    (get-in document [:cdx-source :tree]) (update-in [:cdx-source :tree] stereo/normalize-tree))
         document (imported-sources document)

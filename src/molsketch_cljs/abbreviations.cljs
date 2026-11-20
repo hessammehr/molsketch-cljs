@@ -115,7 +115,7 @@
       (throw (ex-info "Select a connected fragment to condense" {})))
     (when (some :abbreviation (vals nodes))
       (throw (ex-info "Expand selected abbreviations before condensing them together" {})))
-    (when (or (some #(some % [:mass-difference :valence :mol-parity :atom-map]) (vals nodes))
+    (when (or (some #(some % [:mass-difference :valence :mol-parity :tetrahedral-order :atom-map]) (vals nodes))
               (some #(and (or (:chemical? %) (#{:unsupported-chemistry :unsupported-mol} (:kind %)))
                           (or (nil? (:items %)) (some affected (:items %)))) (:warnings document)))
       (throw (ex-info "The selection contains chemical annotations that cannot be condensed safely" {})))

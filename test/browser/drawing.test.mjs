@@ -4134,6 +4134,93 @@ test("assemble Kanamycin A from chair templates and share two glycosidic oxygens
   }
 });
 
+test("copy and edit ChemDraw stereocentres stored without drawn wedges", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  const status = page.getByRole("status");
+  const source = await readFile(new URL("../fixtures/transfer/ordered-stereocentres.cdxml", import.meta.url));
+  const identity = "F[C@@](Cl)(Br)I.F[C@H](Cl)Br";
+  const markedBonds = canvas.locator("[data-bond] polygon");
+  const atomMenu = page.getByRole("menu", { name: "Atom options" });
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  async function open(name, buffer) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles({ name, buffer, mimeType: "application/octet-stream" });
+    await countBonds(7);
+  }
+  async function copySMILES(expected) {
+    await file.click();
+    await tool("Copy SMILES");
+    await page.waitForFunction(expected => navigator.clipboard.readText().then(text => text.trim() === expected), expected);
+  }
+  async function save(format) {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tool(`Save ${format.toUpperCase()}`),
+    ]);
+    const name = `ordered-stereocentres.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    return { name, buffer: await readFile(await download.path()) };
+  }
+  await open("ordered-stereocentres.cdxml", source);
+  assert.equal(await markedBonds.count(), 0);
+  await copySMILES(identity);
+  await screenshot(page, "ordered-stereocentres-open.png");
+  const saved = [];
+  for (const format of ["cdx", "cdxml", "sdf"]) saved.push(await save(format));
+
+  const centre = await canvas.locator("[data-canvas-layer]").evaluate(layer => {
+    const p = new DOMPoint(65, 75).matrixTransform(layer.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.click(...centre, { button: "right" });
+  await atomMenu.getByRole("menuitem", { name: "Invert stereocentre", exact: true }).click();
+  await status.getByText("Stereocentre inverted", { exact: true }).waitFor();
+  await click(930, 560);
+  await copySMILES("F[C@@](Cl)(Br)I.F[C@@H](Cl)Br");
+  await canvas.press("Control+z");
+  await markedBonds.first().waitFor({ state: "detached" });
+  await copySMILES(identity);
+
+  await page.mouse.click(...centre, { button: "right" });
+  await atomMenu.getByRole("menuitem", { name: "Mark stereochemistry unknown", exact: true }).click();
+  await status.getByText("Stereochemistry marked unknown", { exact: true }).waitFor();
+  await click(930, 560);
+  await copySMILES("FC(Cl)Br.F[C@@](Cl)(Br)I");
+  await canvas.press("Control+z");
+  await copySMILES(identity);
+
+  await file.click();
+  await tool("Copy vector artwork");
+  await status.getByText(/SVG (artwork|link) copied/).waitFor();
+  await file.click();
+  await tool("New drawing");
+  await countBonds(0);
+  const clipboardSVG = await page.evaluate(() => navigator.clipboard.readText());
+  assert.match(clipboardSVG, /^data:image\/svg\+xml;base64,/);
+  await canvas.evaluate((element, text) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", text);
+    element.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  }, clipboardSVG);
+  await countBonds(7);
+  assert.equal(await markedBonds.count(), 0);
+  await click(1040, 580);
+  await copySMILES(identity);
+
+  for (const { name, buffer } of saved) {
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await open(name, buffer);
+    await copySMILES(identity);
+    if (!name.endsWith(".sdf")) assert.equal(await markedBonds.count(), 0);
+  }
+});
+
 test("build, adjust, export and reopen a bridged alcohol with the pointer", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   assert.ok((await tools.boundingBox()).height <= 46);

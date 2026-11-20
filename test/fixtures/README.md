@@ -106,6 +106,8 @@ The three-chair attachment sheet comes from the standalone walkthrough. It captu
 
 The Kanamycin A drawing comes from three chair templates placed on a blank canvas and joined at two shared oxygens. The tests compare the command-plan geometry, check 15 assigned centres against ChEBI, and re-open both ChemDraw re-saves. The expected SVG retains the bold chair edges, all drawn stereo marks and the clearance of the left-facing hydroxyl beside the glycosidic oxygen. [ChEBI:17630](https://www.ebi.ac.uk/chebi/CHEBI:17630)
 
+The ordered-stereocentres control takes two assignments from a ChemDraw 18 save and removes their visible wedge and hash strokes. The expected SVG has plain bond lines. Tests check the two absolute configurations through SMILES, MOL/SDF, editable SVG and native formats. ChemDraw's own editing and re-save step clears both assignments in the control. [ChemDraw bond ordering](https://chemapps.stolaf.edu/iupac/cdx/sdk/properties/Atom_BondOrdering.htm)
+
 The bridge sheet fits shallow carbon, oxygen and nitrogen bridges to fixed six- and seven-membered rings. It checks one- and two-atom paths, printed label clearance and the chemical identity of all four molecules.
 
 The template sheet captures cyclohexane and oxane chairs, a symmetric norbornane bridge inside a regular hexagon, and decalin with an upright shared edge. It checks reusable placement and all four molecular identities. The generated-bicyclics sheet checks the regular outer rings and symmetric bridges for norbornane, 7-oxanorbornane, bicyclo[2.2.2]octane and nortropane from SMILES.

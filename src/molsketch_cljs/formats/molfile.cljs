@@ -2,7 +2,8 @@
   (:require [clojure.string :as str]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.formats.mol-sgroups :as sgroups]
-            [molsketch-cljs.model :as m]))
+            [molsketch-cljs.model :as m]
+            [molsketch-cljs.stereobonds :as stereobonds]))
 
 (defn fail [message data] (throw (ex-info message data)))
 (defn number-field [value]
@@ -230,7 +231,8 @@
   (when (seq (m/stereo-groups document)) (fail "Use V3000 to retain enhanced stereo groups" {}))
   (when (some #(> (count (get-in % [:element-list :elements])) 16) (vals (:nodes document)))
     (fail "Use V3000 for atom lists with more than 16 elements" {}))
-  (let [nodes (sort-by key (:nodes document)) bonds (sort-by key (:bonds document))
+  (let [document (stereobonds/materialize document)
+        nodes (sort-by key (:nodes document)) bonds (sort-by key (:bonds document))
         mapping (into {} (map-indexed (fn [i [id _]] [id (inc i)]) nodes))
         bond-ids (into {} (map-indexed (fn [i [id _]] [id (inc i)]) bonds))
         scale (scale-factor document)
@@ -267,7 +269,8 @@
 
 (defn write-v3000 [document]
   (validate document)
-  (let [nodes (sort-by key (:nodes document)) bonds (sort-by key (:bonds document))
+  (let [document (stereobonds/materialize document)
+        nodes (sort-by key (:nodes document)) bonds (sort-by key (:bonds document))
         mapping (into {} (map-indexed (fn [i [id _]] [id (inc i)]) nodes))
         bond-ids (into {} (map-indexed (fn [i [id _]] [id (inc i)]) bonds))
         scale (scale-factor document)]
@@ -309,7 +312,7 @@
        (every? (fn [[id node]]
                  (let [before (get-in baseline [:nodes id])
                        properties [:elem :element-list :charge :isotope :radical :valence :hydrogen-count
-                                   :mol-parity :mass-difference :atom-map :stereo-group]]
+                                   :mol-parity :mass-difference :atom-map :stereo-group :tetrahedral-order]]
                    (and (= (select-keys node properties) (select-keys before properties))
                         (every? #(< (abs %) 1e-10)
                                 (map - (map #(/ % (scale-factor document)) (:pos node))

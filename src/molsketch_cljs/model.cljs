@@ -116,6 +116,28 @@
   (when-let [bonds (:bonds document)]
     (get (bond-incidence bonds) id)))
 
+(defn tetrahedral-order [document id]
+  (let [{:keys [tetrahedral-order hydrogen-count] :as node} (get-in document [:nodes id])]
+    (when (and (= 4 (count tetrahedral-order))
+               (not (some node [:abbreviation :generic-nickname :element-list :attachment-point])))
+      (let [ids (remove #{0} tetrahedral-order)
+            bonds (map (:bonds document) ids)]
+        (when (and (<= 3 (count ids) 4) (= 4 (count (distinct tetrahedral-order)))
+                   (= (count ids) (count (incident-bonds document id)))
+                   (or (nil? hydrogen-count) (= hydrogen-count (- 4 (count ids))))
+                   (every? #(and % ((:nodes %) id) (= 1 (:order % 1))
+                                 (not (dative-bond? %)) (not= :wavy (:display %))
+                                 (not= id (wedged-atom %))) bonds))
+          tetrahedral-order)))))
+
+(defn retain-tetrahedral-orders
+  ([document] (retain-tetrahedral-orders document (keys (:nodes document))))
+  ([document ids]
+   (reduce (fn [doc id]
+             (if (and (get-in doc [:nodes id :tetrahedral-order]) (nil? (tetrahedral-order doc id)))
+               (update-in doc [:nodes id] #(assoc (dissoc % :tetrahedral-order) :clear-source-stereo? true))
+               doc)) document ids)))
+
 (defn neighbours [document id]
   (into #{} (comp (mapcat :nodes) (remove #{id})) (incident-bonds document id)))
 
@@ -277,7 +299,7 @@
         cleared? (fn [{:keys [feature items]}]
                    (when-let [flag (case feature
                                      (:atom-type :atom-query) :replace-source-atom?
-                                     (:implicit-stereo :enhanced-stereo) :clear-source-stereo?
+                                     (:implicit-stereo :ordered-stereo :enhanced-stereo) :clear-source-stereo?
                                      nil)]
                      (and (seq items) (every? #(get-in document (conj % flag)) items))))]
     (cond-> document
@@ -333,7 +355,8 @@
     (into #{}
           (filter (fn [id]
                     (let [{:keys [stereo-group abbreviation generic-nickname]} (get-in document [:nodes id])]
-                      (or stereo-group (and (wedged id) (not (or abbreviation generic-nickname)))))))
+                      (or stereo-group (tetrahedral-order document id)
+                          (and (wedged id) (not (or abbreviation generic-nickname)))))))
           (selection-nodes document (expand-selection document selection)))))
 
 (defn restyle [entity properties]
@@ -478,7 +501,7 @@
           (dissoc :source :mol-source)
           (cond-> (or (:cdx-source document) (seq (:cdx-imports document)))
             (assoc-in [:cdx-source :partial?] true))
-          retain-alternative-definitions retain-arrow-anchors retain-brackets retain-groups retain-warnings
+          retain-tetrahedral-orders retain-alternative-definitions retain-arrow-anchors retain-brackets retain-groups retain-warnings
           retain-aromatic ring-fills/retain retain-schemes))))
 
 (defn copy-document [document selection]
@@ -498,7 +521,7 @@
         (update :objects #(apply dissoc % (map second (:objects selected))))
         (cond-> (and (seq ids) (drawing-records document))
           (assoc :records (records-for-nodes document (into #{} (remove ids) (keys (:nodes document))))))
-        retain-alternative-definitions retain-arrow-anchors retain-brackets retain-groups retain-warnings retain-aromatic ring-fills/retain
+        retain-tetrahedral-orders retain-alternative-definitions retain-arrow-anchors retain-brackets retain-groups retain-warnings retain-aromatic ring-fills/retain
         (reconcile-schemes document))))
 
 (defn- skeletal-carbon? [{:keys [elem charge radical label-visibility] :as node}]
@@ -507,7 +530,7 @@
        (zero? (or radical 0))
        (not= :show label-visibility)
        (not-any? #(contains? node %) [:label :label-runs :hydrogen-count :isotope :mass-difference
-                                    :abbreviation :generic-nickname :atom-map :mol-parity
+                                    :abbreviation :generic-nickname :atom-map :mol-parity :tetrahedral-order
                                     :stereo-group :stereo-label :valence :attachment-point])))
 
 (defn erase-selection
@@ -730,7 +753,9 @@
     (when (and (get-in original [:abbreviation :ports])
                (not= (select-keys original chemical-keys) (select-keys node chemical-keys)))
       (throw (ex-info "Expand the abbreviation before editing its atoms. Use Text to change its name." {:atom id})))
-    (assoc-in document [:nodes id] node)))
+    (let [node (if (and (:tetrahedral-order node) (not= (:elem original :C) (:elem node :C)))
+                 (assoc (dissoc node :tetrahedral-order) :clear-source-stereo? true) node)]
+      (retain-tetrahedral-orders (assoc-in document [:nodes id] node) [id]))))
 
 (defn nearest-free-port [document id other]
   (let [node (get-in document [:nodes id])
@@ -762,7 +787,7 @@
       (when (or (and (:abbreviation-ports bond) (not (plain-single-bond? bond)))
                 (and (not= 1 (:order bond)) (some #(one-ended-abbreviation? document %) [a b])))
         (throw (ex-info "Expand the abbreviation to draw this attachment bond type" {})))
-      (assoc-in document [:bonds (next-id document)] bond))))
+      (retain-tetrahedral-orders (assoc-in document [:bonds (next-id document)] bond) [a b]))))
 
 (defn edit-bond [document id properties]
   (let [before (get-in document [:bonds id])
@@ -777,7 +802,7 @@
               (and (not= (:order before 1) (:order bond 1)) (not= 1 (:order bond 1))
                    (some #(one-ended-abbreviation? document %) (:nodes bond))))
       (throw (ex-info "Expand the abbreviation to change this attachment bond type" {:bond id})))
-    (assoc-in document [:bonds id] bond)))
+    (retain-tetrahedral-orders (assoc-in document [:bonds id] bond) (set/union (:nodes before) (:nodes bond)))))
 
 (defn merge-atom-pairs [document atoms shared-bonds]
   (let [replace #(get atoms % %)
@@ -809,7 +834,7 @@
                                 (drawing-records document)))
           (seq (:ring-fills document)) (update :ring-fills ring-fills/remap replace))
         (map-scheme-steps #(remap-step-items % replace identity))
-        retain-arrow-anchors retain-brackets synchronize-groups retain-warnings retain-aromatic ring-fills/retain reconcile-schemes)))
+        retain-tetrahedral-orders retain-arrow-anchors retain-brackets synchronize-groups retain-warnings retain-aromatic ring-fills/retain reconcile-schemes)))
 
 (defn join-atoms [document from to]
   (if (= from to) document (merge-atom-pairs document {from to} {})))
@@ -907,7 +932,8 @@
                    (update :style #(inherit-style (inherit-style reference-style (:style fragment)) %)))
           translate #(v/translate % offset)]
       (case kind
-        :nodes (transform-node entity translate)
+        :nodes (cond-> (transform-node entity translate)
+                 (:tetrahedral-order entity) (update :tetrahedral-order #(mapv (fn [id] (if (zero? id) 0 (ids [:bonds id]))) %)))
         :objects (cond-> (transform-object entity translate)
                    (:anchors entity)
                    (map-arrow-anchors (fn [{[kind :as item] :item :as anchor}]

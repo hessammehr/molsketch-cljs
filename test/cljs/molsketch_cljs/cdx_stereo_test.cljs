@@ -2,6 +2,7 @@
   (:require [cljs.test :refer-macros [deftest is async]]
             [clojure.string :as str]
             [molsketch-cljs.abbreviations :as abbreviations]
+            [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.drawing :as drawing]
@@ -23,6 +24,40 @@
 
 (defn binary-reopen [document]
   (-> document chemdraw/write cdx/write cdx/read chemdraw/read))
+
+(deftest native-tetrahedral-orders-survive-copy-and-chemical-export
+  (async done
+    (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/ordered-stereocentres.cdxml" "utf8"))
+          identity "F[C@@](Cl)(Br)I.F[C@H](Cl)Br"
+          [copied items ids] (m/append-document m/blank document [0 100])
+          mirrored (arrange/reflect copied items :x)
+          orders (fn [drawing] (into {} (keep (fn [id] (when-let [order (m/tetrahedral-order drawing id)]
+                                                              [id order]))) (keys (:nodes drawing))))
+          partial (m/selected-document document #{[:nodes 1] [:nodes 2] [:nodes 3]})
+          edited (m/edit-bond document 5 {:order 2})
+          copy-xml (cdxml/read (cdxml/write mirrored))
+          resaved (cdxml/read (fs/readFileSync "test/fixtures/native/ordered-stereocentres-resaved.cdxml" "utf8"))]
+      (is (= {2 [5 6 0 7] 9 [13 14 15 16]} (orders document)))
+      (is (empty? (orders resaved)))
+      (is (every? #(some (fn [line] (str/includes? line "ChemDraw 18 can clear stereochemistry")) (% document))
+                  [chemdraw/export-warnings cdxml/export-warnings]))
+      (is (not-any? m/wedged-atom (vals (:bonds copy-xml))))
+      (is (= (mapv (fn [id] (if (zero? id) 0 (ids [:bonds id]))) [5 6 0 7])
+             (m/tetrahedral-order copy-xml (ids [:nodes 2]))))
+      (is (empty? (orders (cdxml/read (cdxml/write partial)))))
+      (is (nil? (get-in edited [:nodes 2 :tetrahedral-order])))
+      (is (nil? (m/tetrahedral-order (binary-reopen edited) 2)))
+      (is (thrown-with-msg? js/Error #"clearer bond directions"
+                            (molfile/write (assoc-in document [:nodes 1 :pos] (get-in document [:nodes 2 :pos])))))
+      (-> (chemistry/export-ctfile mirrored :mol)
+          (.then (fn [{:keys [text]}]
+                   (is (= 2 (count (keep m/wedged-atom (vals (:bonds (molfile/read text)))))))
+                   (js/Promise.all
+                    (into-array (map chemistry/write-smiles
+                                     [document (binary-reopen document) copy-xml
+                                      (svg/read (svg/write mirrored)) (molfile/read text)])))))
+          (.then (fn [identities] (is (= (repeat 5 identity) (seq identities))) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
 
 (deftest an-imported-group-can-be-renumbered-hidden-and-cleared
   (async done
@@ -223,10 +258,10 @@
                          [separately-grouped] (m/group-items document (m/molecular-items document left))
                          selection (m/selected-document document (m/molecular-items document left))]
                      (is (= 1 (count (stereo/fragments tree))))
-                     (is (empty? (chemdraw/stereo-warnings tree)))
+                     (is (empty? (chemdraw/stereo-warnings document tree)))
                      (is (= {[:or 1] #{2 6}} (m/stereo-groups restored)))
                      (is (= {[:or 1] #{2}} (m/stereo-groups (binary-reopen selection))))
-                     (is (seq (chemdraw/stereo-warnings (chemdraw/write separately-grouped))))
+                     (is (seq (chemdraw/stereo-warnings separately-grouped (chemdraw/write separately-grouped))))
                      (js/Promise.all #js [(chemistry/canonical-smiles smiles) (chemistry/write-smiles restored)]))))
           (.then (fn [smiles] (is (apply = (array-seq smiles))) (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))

@@ -50,7 +50,7 @@
    :style (:style document) :bounds (drawing/bounds document)
    :nodes (mapv (fn [[id node]] (cond-> (assoc (select-keys node (concat atoms/chemical-keys
                                                                       [:pos :label :generic-nickname :style :label-visibility
-                                                                       :label-alignment :hide-hydrogens? :stereo-group
+                                                                       :label-alignment :hide-hydrogens? :stereo-group :tetrahedral-order
                                                                        :stereo-label-hidden? :attachment-point]))
                                               :id id)
                                       (:abbreviation node) (assoc :expandable? true))) (sort-by key (:nodes document)))
