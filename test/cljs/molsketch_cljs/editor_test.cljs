@@ -610,6 +610,25 @@
     (is (> (v/distance acceptor (:to arrow)) 1.6))
     (is (= ethanol (e/document (e/undo placed))))))
 
+(deftest a-crowded-mechanism-arrow-can-recover-without-an-extra-edit
+  (let [from [30 40] to [35 40] clear [55 30]
+        base (assoc m/blank :nodes {1 {:pos from :elem :O} 2 {:pos to :elem :O}})
+        selected #{[:nodes 1]}
+        initial (-> (e/create base) (e/arm-arrow :normal :circular)
+                    (assoc :curve-bend 0 :selection selected))
+        blocked (-> initial (e/pointer-down from {}) (e/pointer-move to {}))
+        released (e/pointer-up blocked to {})
+        recovered (e/pointer-move blocked clear {})
+        placed (e/pointer-up recovered clear {})]
+    (is (= [from to] (get-in blocked [:gesture :curve-contacts])))
+    (is (some? (get-in blocked [:gesture :curve-error])))
+    (is (= (:history initial) (:history released)))
+    (is (= selected (:selection released)))
+    (is (nil? (get-in recovered [:gesture :curve-error])))
+    (is (= {:from {:item [:nodes 1]}} (get-in (e/document placed) [:objects 3 :anchors])))
+    (is (= clear (get-in (e/document placed) [:objects 3 :to])))
+    (is (= [base] (get-in placed [:history :past])))))
+
 (deftest reversing-an-arrow-keeps-its-curve-and-moving-head
   (let [from [24 20] to [89 45]
         control [73 10]

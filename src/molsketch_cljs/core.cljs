@@ -687,7 +687,8 @@
         zoom (get-in state [:view :zoom])
         roots (when-not frame (groups/roots (:groups document) selected))
         editing? (or (:atom-edit state) (:text-edit state))
-        hover (when-not (or bridge? editing?) (:hover state))]
+        curve-start (:curve-start state)
+        hover (when-not (or bridge? editing? curve-start) (:hover state))]
    [:g {:pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.5 zoom) :fill "none"}
    (when-let [{:keys [points link double-strokes preview-bonds attachment]} (:ring-preview state)]
      (if (seq preview-bonds)
@@ -730,9 +731,15 @@
    (when bridge? [bridge-overlay document state zoom])
    (when-let [[a b] (editor/bridge-guide state)]
      (drawing/line a b {:stroke-dasharray "2 2" :opacity 0.6 :data-bridge-guide true}))
+   (when-let [{[x y] :point :keys [atom]} curve-start]
+     [:g {:data-curve-start (if atom "atom" "bond") :aria-hidden true}
+      (if atom (item-highlight document [:nodes atom] zoom false)
+        [:circle {:cx x :cy y :r (/ 5 zoom) :stroke-width (/ 1.5 zoom)}])])
    (for [[x y :as point] (distinct (get-in state [:gesture :curve-contacts]))]
      ^{:key point}
-     [:circle {:cx x :cy y :r (/ 5 zoom) :stroke-width (/ 1.5 zoom) :data-curve-contact true}])
+     (let [blocked? (get-in state [:gesture :curve-error])]
+       [:circle {:cx x :cy y :r (/ 5 zoom) :stroke-width (/ 1.5 zoom)
+                 :stroke (when blocked? "#A86B00") :data-curve-contact (if blocked? "blocked" true)}]))
    (when-let [{:keys [highlights error]} (get-in state [:gesture :reaction-link])]
      (for [{:keys [kind item] [l t r b] :box} highlights
            :let [padding (/ 4 zoom)]]
@@ -1831,9 +1838,12 @@
                    (if (pos? rings)
                      (str rings (if (= rings 1) " ring" " rings") " · Release to apply · Esc cancels")
                      "Drag through ring interiors · Esc cancels")))
-    :arrow (let [{:keys [reaction-source reaction-link]} (:gesture state)]
+    :arrow (let [{:keys [reaction-source reaction-link curve-error]} (:gesture state)]
              (cond
+               curve-error (str curve-error " · ⌘/Ctrl draws freely")
                (seq (get-in state [:gesture :curve-contacts])) "Release to place the arrow · ⌘/Ctrl frees the ends"
+               (:curve-start state) (str "Drag from this " (if (:atom (:curve-start state)) "atom" "bond")
+                                          " · ⌘/Ctrl draws freely")
                (or (editor/arrow-item? (editor/document state) (:hover state)) (editor/selected-arrow state))
                "Drag the shaft to move · Use the centre handle to bend"
                (:error reaction-link) (str (:error reaction-link) " · Alt draws freely")
@@ -1903,7 +1913,8 @@
     [:button {:type "button" :on-click #(finish-cleanup! session true) :title "Enter" :disabled (nil? preview)} "Apply cleanup"]]])
 
 (defn editor-view [{:keys [app-state svg-element attach-canvas id-prefix] :as session} label]
-  (let [state (assoc @app-state :ring-preview (editor/ring-preview @app-state))
+  (let [state @app-state
+        state (assoc state :ring-preview (editor/ring-preview state) :curve-start (editor/curve-start-contact state))
         document (editor/document state)
         ring-document (get-in state [:ring-preview :document])
         alignment (:alignment state)

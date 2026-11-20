@@ -4634,6 +4634,32 @@ test("draw a two-arrow mechanism from atoms and bonds without covering chemical 
 
   await arrowStyle(tools, "Curved arrow");
   await bend.fill("-24");
+  await startCurve(carbon, [carbon[0] + 5, carbon[1]]);
+  await countShafts(0);
+  const blocked = canvas.locator('[data-curve-contact="blocked"]');
+  await blocked.waitFor();
+  const status = page.getByRole("status");
+  await status.getByText(/Leave more space between the arrow ends/).waitFor();
+  await page.keyboard.down("Control");
+  await blocked.waitFor({ state: "detached" });
+  await countShafts(1);
+  await page.keyboard.up("Control");
+  await blocked.waitFor();
+  await screenshot(page, "carbonyl-mechanism-blocked-contact.png");
+  await page.mouse.up();
+  await blocked.waitFor({ state: "detached" });
+  await countShafts(0);
+
+  const ready = canvas.locator("[data-curve-start]");
+  await page.mouse.move(...await point(donor));
+  await ready.waitFor();
+  assert.equal(await ready.getAttribute("data-curve-start"), "atom");
+  await status.getByText(/Drag from this atom/).waitFor();
+  await page.keyboard.down("Control");
+  await ready.waitFor({ state: "detached" });
+  await page.keyboard.up("Control");
+  await ready.waitFor();
+  await screenshot(page, "carbonyl-mechanism-start-contact.png");
   await startCurve(donor, carbon);
   await contacts.nth(1).waitFor();
   const [snapped] = await pathData();
@@ -4648,6 +4674,12 @@ test("draw a two-arrow mechanism from atoms and bonds without covering chemical 
   assert.ok(await handleX("to") < (await point(carbon))[0] - 4);
 
   await bend.fill("45");
+  await page.mouse.move(...await point(piBond));
+  await ready.waitFor();
+  assert.equal(await ready.getAttribute("data-curve-start"), "bond");
+  await status.getByText(/Drag from this bond/).waitFor();
+  await page.mouse.move(...await point([800, 470]));
+  await ready.waitFor({ state: "detached" });
   await startCurve(piBond, oxygen);
   await contacts.nth(1).waitFor();
   await countShafts(2);

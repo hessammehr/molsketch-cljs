@@ -1254,6 +1254,17 @@
                      (bond-contact document item ends fraction point)))))
       nil)))
 
+(defn- snap-curve-ends? [state {:keys [shift align]}]
+  (and (curved-arrow-tool? state) (#{:normal :fishhook :both} (:arrow-style state :normal))
+       (not (or shift align))))
+
+(defn curve-start-contact [state]
+  (when (and (nil? (:gesture state)) (snap-curve-ends? state (:pointer-modifiers state)))
+    (let [doc (document state)]
+      (when-let [point (pointer-position state)]
+        (when-not (or (arrow-item? doc (:hover state)) (handle-at state point))
+          (curve-contact doc point (get-in state [:view :zoom])))))))
+
 (defn- attached-contact [document point {:keys [item fraction]}]
   (let [[kind id] item]
     (case kind
@@ -1313,22 +1324,28 @@
   (let [chord (v/displacement from to)]
     (> (v/inner-product chord (v/displacement start end)) (* width (v/len chord)))))
 
+(def ^:private crowded-curve "Leave more space between the arrow ends")
+
 (defn- snap-curve [document {:keys [from to] :as arrow} zoom bend bezier?]
   (let [tail (curve-contact document from zoom)
         head (curve-contact document to zoom)
         from (:point tail from)
         to (:point head to)
         chord (v/displacement from to)]
-    (when (and (or tail head) (> (v/len-squared chord) 1e-8))
-      (let [anchored (assoc arrow :from from :to to)
-            path (arrows/path (shape-curve anchored bend bezier?))
-            style (drawing/style document arrow)
-            start (if tail (clear-curve-end document tail (inward-tangent path :from) style) from)
-            end (if head (clear-curve-end document head (inward-tangent path :to) style) to)]
-        (when (curve-span? from to start end (:line-width style))
-          {:arrow (m/with-arrow-anchors (assoc arrow :from start :to end)
-                    (cond-> {} tail (assoc :from (:anchor tail)) head (assoc :to (:anchor head))))
-           :contacts (into [] (keep :point) [tail head])})))))
+    (when (or tail head)
+      (let [result {:contacts (into [] (keep :point) [tail head]) :error crowded-curve}]
+        (if (< (v/len-squared chord) 1e-8)
+          result
+          (let [anchored (assoc arrow :from from :to to)
+                path (arrows/path (shape-curve anchored bend bezier?))
+                style (drawing/style document arrow)
+                start (if tail (clear-curve-end document tail (inward-tangent path :from) style) from)
+                end (if head (clear-curve-end document head (inward-tangent path :to) style) to)]
+            (if (curve-span? from to start end (:line-width style))
+              {:arrow (m/with-arrow-anchors (assoc arrow :from start :to end)
+                        (cond-> {} tail (assoc :from (:anchor tail)) head (assoc :to (:anchor head))))
+               :contacts (:contacts result)}
+              result)))))))
 
 (defn- bend-attached-arc [document {:keys [from to anchors] :as arrow} rise requested style]
   (let [tail (attached-contact document from (:from anchors))
@@ -1369,8 +1386,7 @@
         curved? (curved-arrow-tool? state)
         bezier? (or (:alt modifiers) (= :bezier (:curve-shape state)))
         bend (curve-bend state)
-        snapped (when (and curved? (#{:normal :fishhook :both} type)
-                           (not (or (:shift modifiers) (:align modifiers))))
+        snapped (when (snap-curve-ends? state modifiers)
                   (snap-curve base arrow (:zoom view) bend bezier?))
         arrow (if curved? (shape-curve (:arrow snapped arrow) bend bezier?) arrow)
         {:keys [reaction-source reaction-context]} (:gesture state)
@@ -1379,8 +1395,10 @@
                      product (reaction-geometry/participant base target)]
                  (when (and product (not= reaction-source product))
                    (reaction-link-preview base @reaction-context id arrow reaction-source product))))
-        preview (if (:error link) base (assoc-in base [:objects id] (:arrow link arrow)))]
-    (update state :gesture assoc :preview preview :curve-contacts (:contacts snapped) :reaction-link link)))
+        error (:error snapped)
+        preview (if (or error (:error link)) base (assoc-in base [:objects id] (:arrow link arrow)))]
+    (update state :gesture assoc :preview preview :curve-contacts (:contacts snapped)
+            :curve-error error :reaction-link link)))
 
 (defn- snap-rise [rise zoom]
   (let [threshold (/ 3 zoom)
@@ -1568,6 +1586,8 @@
           :ring-fill (assoc state :cursor point :hover nil)
           :plus (assoc state :cursor point :hover nil)
           :ring (assoc state :cursor point :hover (ring-target state point) :message nil)
+          :arrow (cond-> (assoc state :hover (target state point) :cursor point)
+                   (= crowded-curve (:message state)) (dissoc :message))
           (assoc state :hover (target state point) :cursor point))))))
 
 (defn pointer-leave [state]
@@ -1605,7 +1625,7 @@
       (and (= :template (:tool state)) (:template-point state))
       (hover-template state (:template-point state) modifiers)
       (= :bridge (:tool state)) (refresh-bridge state modifiers)
-      (= :ring (:tool state)) (update state :pointer-modifiers merge modifiers)
+      (or (= :ring (:tool state)) (curved-arrow-tool? state)) (update state :pointer-modifiers merge modifiers)
       :else state)))
 
 (defn finish-bridge-drag [state point modifiers moved?]
@@ -1653,9 +1673,11 @@
       :chain (if (and moved? (not (get-in state [:gesture :error])))
                (assoc (commit state doc) :selection (get-in state [:gesture :selection])) (cancel state))
       :arrow (let [link (get-in state [:gesture :reaction-link])
+                   error (get-in state [:gesture :curve-error])
                    id (m/next-id base)]
                (cond
                  (not moved?) (cancel state)
+                 error (assoc (cancel state) :selection (:before-selection gesture) :message error)
                  (:error link) (assoc (cancel state) :message (:error link))
                  link (commit-reaction-arrow state doc id link)
                  :else (cond-> (commit state doc)
