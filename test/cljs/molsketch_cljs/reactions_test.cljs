@@ -288,6 +288,60 @@
                    (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest a-cut-splits-connected-reaction-assignments-and-keeps-imported-groups
+  (let [document (assoc m/blank
+                        :nodes (into {} (for [id (range 1 11)] [id {:pos [(* 14 id) 0]}]))
+                        :objects {11 {:kind :arrow :from [68 0] :to [72 0]}}
+                        :schemes {12 [{:id 13 :reactants [[1 2 3 4]] :products [[5 6]] :arrows [11]
+                                       :above [{:atoms [7 8 9 10]}] :manual-map [[2 5] [3 6]]}]})
+        connected (reduce (fn [doc [a b]] (m/connect doc a b)) document
+                          [[1 2] [2 3] [3 4] [7 8] [8 9] [9 10]])
+        cuts (into #{} (for [[id bond] (:bonds connected) :when (#{#{2 3} #{8 9}} (:nodes bond))] [:bonds id]))
+        step (get-in (m/erase-selection connected cuts) [:schemes 12 0])]
+    (is (= [[1 2] [3 4]] (:reactants step)))
+    (is (= [[5 6]] (:products step)))
+    (is (= [{:atoms [7 8]} {:atoms [9 10]}] (:above step)))
+    (is (= [[2 5] [3 6]] (:manual-map step)))))
+
+(deftest chem-draw-split-schemes-reopen-as-one-ordered-route
+  (async done
+    (let [original (cdxml/read (fs/readFileSync "test/fixtures/transfer/split-intermediate.cdxml" "utf8"))
+          native (cdx/read (fs/readFileSync "test/fixtures/native/split-intermediate.cdx"))
+          saved (chemdraw/read native)
+          edited (update-in saved [:objects 44 :pos 1] - 1)
+          binary (cdx/read (chemdraw/write-binary edited))
+          reexported [(cdxml/read (cdxml/write saved))
+                      (chemdraw/read binary)]
+          documents (into [original saved] reexported)]
+      (let [scheme-sizes (fn [tree] (sort (for [object (source/objects tree) :when (= 0x800d (:tag object))]
+                                          (count (:children object)))))]
+        (is (= [1 1] (scheme-sizes native)))
+        (is (= [2] (scheme-sizes binary))))
+      (doseq [document documents]
+        (is (= 1 (count (:schemes document))))
+        (let [[incoming outgoing :as steps] (first (vals (:schemes document)))]
+          (is (= 2 (count steps)))
+          (is (= [2 6] (sort (map count (:products incoming)))))
+          (is (= (:products incoming) (:reactants outgoing)))
+          (is (= [true true] (mapv :follow-participants? steps)))
+          (is (= ["Heat" "Workup"] (mapv #(get-in document [:objects (get-in % [:above 0 :object]) :text]) steps)))))
+      (-> (js/Promise.all (into-array (map reaction-smiles/write documents)))
+          (.then (fn [values]
+                   (is (= (repeat 4 "c1ccccc1>>CC.c1ccccc1\nCC.c1ccccc1>>C1CCCC1") (array-seq values)))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest conflicting-route-ranks-keep-native-schemes-separate
+  (let [tree (cdx/read (fs/readFileSync "test/fixtures/native/split-intermediate.cdx"))
+        ambiguous (fn rewrite [object]
+                    (let [tag (when (= 0x8011 (:tag object)) (apply str (map char (get-in object [:properties 0x8]))))]
+                      (cond-> (update object :children #(mapv rewrite %))
+                        (and (some-> tag (str/starts-with? native-reactions/step-order-tag-prefix))
+                             (str/ends-with? tag "/1"))
+                        (assoc-in [:properties 0x8] (text/utf8 (str/replace tag #"/1$" "/0"))))))
+        document (chemdraw/read (ambiguous tree))]
+    (is (= [1 1] (sort (map count (vals (:schemes document))))))))
+
 (deftest compact-reaction-retains-its-shaft-and-links-in-a-native-resave
   (async done
     (let [source (-> (fs/readFileSync "test/fixtures/transfer/compact-reaction.cdx") cdx/read chemdraw/read)

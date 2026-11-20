@@ -419,10 +419,11 @@
 (defn- distance-to-box [[x y :as point] [l t r b]]
   (v/distance-squared point [(max l (min x r)) (max t (min y b))]))
 
+(defn- nearest-molecule [boxes molecules point]
+  (first (sort-by (juxt #(distance-to-box point (boxes %)) #(apply min %)) (filter boxes molecules))))
+
 (defn- end-molecules [boxes step arrow]
-  (mapv (fn [molecules end]
-          (first (sort-by #(distance-to-box end (boxes %)) (filter boxes molecules))))
-        (lane-molecules step) [(:from arrow) (:to arrow)]))
+  (mapv (partial nearest-molecule boxes) (lane-molecules step) [(:from arrow) (:to arrow)]))
 
 (defn gap-center [a b]
   (when (and a b)
@@ -461,7 +462,7 @@
                      :let [box (drawing/bounds before [] [id])
                            position (v/box-center box)
                            [pair old-center] (separator-pair old-boxes step arrow position)
-                           updated (mapv (comp boxes current) pair)]
+                           updated (mapv #(boxes (current % position)) pair)]
                      :when (and pair (not= (mapv old-boxes pair) updated))
                      :let [center (apply gap-center updated)
                            available? (fn [delta]
@@ -522,7 +523,7 @@
           (let [updated (follow-step-arrow document (assoc-in document path next-step) id (:arrow fitted)
                                            (condition-rows document #{id} #{}))
                 shifted (when (seq (:pluses step))
-                          (follow-separators document {:document updated} step arrow boxes boxes replace #{}))]
+                          (follow-separators document {:document updated} step arrow boxes boxes (fn [atoms _] (replace atoms)) #{}))]
             (if (:separator-blocked? shifted)
               (assoc result :error "Leave more space for the linked plus sign")
               (assoc result :document (:document shifted updated)))))))))
@@ -567,7 +568,7 @@
                                                                                     (condition-rows before #{id} selected)))
                                          (nil? updated) (assoc :blocked? true))))]
                         (if (seq (:pluses step))
-                          (follow-separators before result step arrow @before-boxes @boxes identity selected)
+                          (follow-separators before result step arrow @before-boxes @boxes (fn [atoms _] atoms) selected)
                           result))
 
                       :else result)))
@@ -576,11 +577,6 @@
 
 (defn follow-participants [before document selection]
   (:document (reflow-participants before document selection)))
-
-(defn- remaining-participant [document ids]
-  (when-let [ids (seq (filter (:nodes document) ids))]
-    (let [molecule (m/component document (first ids))]
-      (when (every? molecule ids) molecule))))
 
 (defn- edge-on-axis [origin axis box gap interval-end]
   (let [box (padded-box box gap)
@@ -622,6 +618,9 @@
            (not (every? #(identical? (before %) (document %)) [:nodes :bonds :style])))
     (let [previous-boxes (delay (participant-boxes before))
           boxes (delay (participant-boxes document))
+          membership (delay (into {} (for [molecule (keys @boxes) atom molecule] [atom molecule])))
+          pieces (fn [atoms] (into #{} (keep @membership) atoms))
+          components-in (fn [lane] (into #{} (mapcat pieces) lane))
           changes (for [[scheme steps] (:schemes document)
                         step steps :when (:follow-participants? step)
                         :let [id (reactions/single-straight-arrow document step)
@@ -632,17 +631,23 @@
                                    (= arrow (get-in document [:objects id])))
                         :let [old-lanes (lane-molecules old)
                               old-molecules (mapcat identity old-lanes)
-                              current (into {} (map (juxt identity (partial remaining-participant document))) old-molecules)
-                              lanes (mapv #(into #{} (keep (partial remaining-participant document)) %) (lane-molecules step))
+                              lanes (mapv components-in (lane-molecules step))
+                              current (fn [atoms point] (nearest-molecule @boxes (pieces atoms) point))
                               [old-source old-product] (end-molecules @previous-boxes old arrow)
-                              source (current old-source)
-                              product (current old-product)
+                              source (or (current old-source (:from arrow))
+                                         (nearest-molecule @boxes (first lanes) (:from arrow)))
+                              product (or (current old-product (:to arrow))
+                                          (nearest-molecule @boxes (second lanes) (:to arrow)))
                               a (@boxes source)
                               b (@boxes product)
                               old-boxes [(@previous-boxes old-source) (@previous-boxes old-product)]]
-                        :when (and a b (not= source product)
-                                   (= lanes (mapv #(into #{} (map current) %) old-lanes))
-                                   (some #(not= (@previous-boxes %) (@boxes (current %))) old-molecules))
+                        :when (and old-source old-product a b (not= source product)
+                                   (= lanes (mapv components-in old-lanes))
+                                   (some (fn [molecule]
+                                           (let [parts (pieces molecule)]
+                                             (or (not= 1 (count parts))
+                                                 (not= (@previous-boxes molecule) (@boxes (first parts))))))
+                                         old-molecules))
                         :let [resized (if (not= [a b] old-boxes)
                                         (resized-arrow document @boxes source product old-boxes arrow)
                                         (when-not (obstructed? @boxes source product (:from arrow) (:to arrow)

@@ -226,23 +226,49 @@
 
 (defn- order-tags-by-arrow [tree index]
   (let [marks (for [{:keys [id children]} (source/objects tree)
-                    :let [arrow (get-in index [:objects id])] :when arrow
-                    child children :let [rank (step-order-tag child)] :when rank]
-                [arrow rank])]
+                    :let [arrow (get-in index [:objects id])
+                          page (get-in index [:pages id])]
+                    :when (and arrow page)
+                    child children :let [[scheme rank] (step-order-tag child)] :when scheme]
+                [arrow [page scheme rank]])]
     (reduce (fn [result [arrow rank]] (update result arrow (fnil conj #{}) rank)) {} marks)))
 
-(defn- restore-step-order [tree index schemes]
-  (let [by-arrow (order-tags-by-arrow tree index)]
-    (update-vals schemes
-                 (fn [steps]
-                   (let [ranks (mapv #(into #{} (mapcat by-arrow) (:arrows %)) steps)
-                         tags (mapv first ranks)]
-                     ;; A complete, unambiguous sequence can survive native renumbering and reordering.
-                     (if (and (every? #(= 1 (count %)) ranks)
-                              (= 1 (count (distinct (map first tags))))
-                              (= (set (map second tags)) (set (range (count steps)))))
-                       (mapv second (sort-by (comp second first) (map vector tags steps)))
-                       steps))))))
+(defn- tagged-route [entries]
+  (let [routes (into #{} (mapcat #(map pop (:tags %))) entries)]
+    (when (and (= 1 (count routes)) (every? #(= 1 (count (:tags %))) entries))
+      (first routes))))
+
+(defn- ordered-entries [entries]
+  (when (tagged-route entries)
+    (let [rank #(peek (first (:tags %)))]
+      (when (= (set (map rank entries)) (set (range (count entries))))
+        (sort-by rank entries)))))
+
+(defn- connected-route? [steps]
+  (let [participants (mapv #(into (reactions/molecule-sets % :reactants)
+                                 (reactions/molecule-sets % :products)) steps)]
+    (= 1 (count (m/coalesce-components participants participants)))))
+
+(defn- restore-routes [tree index schemes]
+  (let [by-arrow (order-tags-by-arrow tree index)
+        groups (into {} (for [[scheme steps] schemes]
+                          [scheme (mapv (fn [step] {:scheme scheme :step step
+                                                  :tags (into #{} (mapcat by-arrow) (:arrows step))})
+                                        steps)]))
+        tagged (group-by tagged-route (vals groups))
+        claimed (frequencies (for [entries (vals groups) entry entries tag (:tags entry)] (pop tag)))
+        ordered (update-vals groups #(mapv :step (or (ordered-entries %) %)))]
+    (reduce-kv (fn [{:keys [schemes] :as result} route groups]
+                 (let [entries (when (and route (next groups)) (vec (mapcat identity groups)))
+                       ranked (when (and entries (= (count entries) (claimed route))) (ordered-entries entries))
+                       steps (mapv :step ranked)]
+                   ;; ChemDraw can split an authored route. Rejoin only a complete, unique,
+                   ;; same-page sequence whose native participants still connect the steps.
+                   (if (and ranked (connected-route? steps))
+                     {:schemes (assoc (apply dissoc schemes (map :scheme ranked)) (:scheme (first ranked)) steps)
+                      :merged? true}
+                     result)))
+               {:schemes (when schemes ordered)} tagged)))
 
 (defn- restore-following [tree document index schemes]
   (let [tagged (into #{} (keep (fn [{:keys [id children]}]
@@ -353,14 +379,15 @@
           models (into {} (keep (fn [{:keys [id children]}]
                                   (let [steps (mapv #(when (= 0x800e (:tag %)) (read-step index %)) children)]
                                     (when (and (seq steps) (every? some? steps)) [id steps])))) schemes)
-          restored (->> models (restore-step-order tree index) (restore-separators tree document index)
+          restored (->> models (restore-separators tree document index)
                         (restore-participants tree document index) (restore-following tree document index))
+          {restored :schemes merged-routes? :merged?} (restore-routes tree index restored)
           {restored :schemes restored-captions :restored-captions} (restore-conditions tree document index restored)
           raw (into {} (map (juxt :id identity)) (mapcat val models))
           corrected (into #{} (comp (remove #(covered-roles? (raw (:id %)) %)) (mapcat :arrows))
                           (mapcat val restored))
           oriented (update-vals restored #(mapv orient-maps %))]
-      {:schemes oriented :corrected-arrows corrected :restored-captions restored-captions
+      {:schemes oriented :corrected-arrows corrected :restored-captions restored-captions :merged-routes? merged-routes?
        :reoriented-maps? (not= oriented restored)})))
 
 (defn- id-bytes [ids]
@@ -405,7 +432,11 @@
 (defn write-schemes [tree document old-schemes arrange]
   (let [schemes (:schemes (m/retain-schemes document))]
     (if-not (or (seq schemes) (seq old-schemes)) (arrange tree)
-      (let [originals (into {} (keep #(when (and (= 0x800d (:tag %)) (contains? old-schemes (:id %))) [(:id %) %]))
+      (let [previous-steps (into {} (map (juxt :id identity)) (mapcat val old-schemes))
+            originals (into {} (keep #(when (and (= 0x800d (:tag %))
+                                                (or (contains? old-schemes (:id %))
+                                                    (some (comp previous-steps :id) (:children %))))
+                                       [(:id %) %]))
                             (source/objects tree))
             templates (into {} (map (juxt :id identity)) (mapcat :children (vals originals)))
             without-schemes (fn without-schemes [object]
@@ -415,7 +446,6 @@
             index (project arranged document)
             previous-order (order-tags-by-arrow arranged index)
             previous-participants (into #{} (keep :arrow) (participant-marks arranged document index))
-            previous-steps (into {} (map (juxt :id identity)) (mapcat val old-schemes))
             roles #(select-keys % m/reaction-molecule-roles)
             participant-steps (into #{} (keep (fn [{:keys [id arrows follow-participants?] :as step}]
                                                  (when (and (reactions/single-straight-arrow document step)

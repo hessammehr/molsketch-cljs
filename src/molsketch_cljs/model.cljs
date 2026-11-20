@@ -202,16 +202,27 @@
   (map-scheme-steps document #(when (and (every? (:nodes document) (step-atoms %))
                                         (every? (:objects document) (step-objects %))) %)))
 
-(defn reconcile-schemes [document]
+(defn- component-membership [document]
+  (into {} (for [component (components document) id component] [id component])))
+
+(defn reconcile-schemes [document & [before]]
   (if-not (seq (:schemes document)) document
-    (let [membership (into {} (for [component (components document) id component] [id component]))
-          participants (fn [atoms] (vec (into (sorted-set) (mapcat membership) atoms)))
-          molecule-list (fn [molecules] (into [] (comp (map participants) (filter seq) (distinct)) molecules))
+    (let [membership (component-membership document)
+          old-membership (delay (when before (component-membership before)))
+          participants (fn [atoms]
+                         (let [parts (distinct (keep membership atoms))
+                               old (when (next parts) (get @old-membership (first atoms)))]
+                           (cond
+                             ;; Keep imported multicomponent assignments. Split a formerly connected molecule at the cut.
+                             (and old (every? old atoms)) (mapv #(vec (sort %)) parts)
+                             (seq parts) [(vec (into (sorted-set) cat parts))]
+                             :else [])))
+          molecule-list (fn [molecules] (into [] (comp (mapcat participants) (distinct)) molecules))
           object-list (fn [ids] (filterv (:objects document) ids))
           condition-list (fn [items]
-                           (into [] (keep (fn [{:keys [atoms object] :as item}]
-                                           (if atoms (when-let [atoms (seq (participants atoms))] {:atoms (vec atoms)})
-                                             (when (get-in document [:objects object]) item)))) items))
+                           (into [] (mapcat (fn [{:keys [atoms object] :as item}]
+                                             (if atoms (map #(hash-map :atoms %) (participants atoms))
+                                               (when (get-in document [:objects object]) [item])))) items))
           roles [[reaction-molecule-roles molecule-list] [reaction-object-roles object-list]
                  [reaction-condition-roles condition-list]
                  [reaction-map-roles (fn [pairs] (filterv #(every? (:nodes document) %) pairs))]]]
@@ -434,7 +445,8 @@
         (update :objects #(apply dissoc % (map second (:objects selected))))
         (cond-> (and (seq ids) (drawing-records document))
           (assoc :records (records-for-nodes document (into #{} (remove ids) (keys (:nodes document))))))
-        retain-arrow-anchors retain-brackets retain-groups retain-warnings retain-aromatic ring-fills/retain reconcile-schemes)))
+        retain-arrow-anchors retain-brackets retain-groups retain-warnings retain-aromatic ring-fills/retain
+        (reconcile-schemes document))))
 
 (defn- skeletal-carbon? [{:keys [elem charge radical label-visibility] :as node}]
   (and (= :C (or elem :C))

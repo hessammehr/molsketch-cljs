@@ -7825,6 +7825,133 @@ test("grow a reaction intermediate through the space used by its conditions", as
   }
 });
 
+test("split a linked intermediate with the eraser and move each new participant", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  await tool("Benzene");
+  for (const x of [145, 475]) await click(x, 288);
+  await tool("5-ring");
+  await click(810, 288);
+  await tool("Bond");
+  await drag([439, 288], [403, 288]);
+  await drag([403, 288], [385, 257]);
+  await countBonds(19);
+  await tool("Arrow");
+  for (const x of [145, 475]) await drag([x, 288], [x === 145 ? 475 : 810, 288]);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  await shafts.nth(1).waitFor({ state: "attached" });
+  const geometry = () => shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+  const mid = index => shafts.nth(index).evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+
+  await tool("Text");
+  for (const [i, text] of [[0, "Heat"], [1, "Workup"]]) {
+    await page.mouse.click(...await mid(i));
+    const condition = page.getByRole("dialog", { name: "Add reaction condition" });
+    await condition.getByRole("textbox", { name: "Reaction condition" }).fill(text);
+    await condition.getByRole("button", { name: "Place", exact: true }).click();
+    await condition.waitFor({ state: "detached" });
+  }
+  await tool("Select");
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const steps = async () => {
+    await canvas.press("Control+Shift+k");
+    const snapshot = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+    await commands.getByRole("button", { name: "Close drawing commands" }).click();
+    return snapshot.schemes[0].steps;
+  };
+  const original = await steps();
+  assert.equal(original[0].products[0].length, 8);
+  assert.deepEqual(original[0].products, original[1].reactants);
+  const arrows = await geometry();
+
+  await tool("Eraser");
+  await page.mouse.move(...await point([421, 288]));
+  await page.mouse.down();
+  await countBonds(18);
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await countBonds(19);
+  await tool("Eraser");
+  await click(421, 288);
+  await countBonds(18);
+  await tool("Select");
+  const separated = await steps();
+  assert.deepEqual(separated[0].products.map(atoms => atoms.length).sort(), [2, 6]);
+  assert.deepEqual(separated[0].products, separated[1].reactants);
+  assert.deepEqual(separated.map(step => step.above), original.map(step => step.above));
+  const detached = await geometry();
+
+  const heat = canvas.getByText("Heat", { exact: true });
+  const workup = canvas.getByText("Workup", { exact: true });
+  const heatBefore = await heat.boundingBox();
+  const workupBefore = await workup.boundingBox();
+  await page.mouse.dblclick(...await point([394, 272.5]));
+  await drag([394, 272.5], [385, 214]);
+  const moved = await geometry();
+  assert.notEqual(moved[0], detached[0]);
+  assert.equal(moved[1], detached[1]);
+  assert.notDeepEqual(await heat.boundingBox(), heatBefore);
+  assert.deepEqual(await workup.boundingBox(), workupBefore);
+  const movedHeat = await heat.boundingBox();
+  await page.mouse.dblclick(...await point([475, 257]));
+  await drag([475, 257], [514, 303]);
+  const rearranged = await geometry();
+  assert.equal(rearranged[0], moved[0]);
+  assert.notEqual(rearranged[1], moved[1]);
+  assert.deepEqual(await heat.boundingBox(), movedHeat);
+  assert.notDeepEqual(await workup.boundingBox(), workupBefore);
+  await canvas.press("Control+z");
+  assert.deepEqual(await steps(), separated);
+  assert.deepEqual(await geometry(), moved);
+  await canvas.press("Control+z");
+  assert.deepEqual(await steps(), separated);
+  assert.deepEqual(await geometry(), detached);
+  await canvas.press("Control+z");
+  await countBonds(19);
+  assert.deepEqual(await steps(), original);
+  assert.deepEqual(await geometry(), arrows);
+  await canvas.press("Control+Shift+z");
+  await countBonds(18);
+  await canvas.press("Control+Shift+z");
+  await canvas.press("Control+Shift+z");
+  assert.deepEqual(await steps(), separated);
+  assert.deepEqual(await geometry(), rearranged);
+  await click(1080, 500);
+  await screenshot(page, "split-reaction-intermediate.png");
+
+  const save = async (format, artifact = false) => {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [file] = await Promise.all([page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
+    const name = `split-intermediate.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder && artifact) await file.saveAs(resolve(folder, name));
+    return { name, mimeType: "application/octet-stream", buffer: await readFile(await file.path()) };
+  };
+  const identity = async () => (await save("smiles")).buffer.toString().trim();
+  const reaction = "c1ccccc1>>CC.c1ccccc1\nCC.c1ccccc1>>C1CCCC1";
+  assert.equal(await identity(), reaction);
+  const files = [await save("cdxml", true), await save("cdx", true), {
+    name: "split-intermediate-native.cdx", mimeType: "application/octet-stream",
+    buffer: await readFile(new URL("../fixtures/native/split-intermediate.cdx", import.meta.url)),
+  }];
+  for (const file of files) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await countBonds(18);
+    assert.equal(await identity(), reaction);
+    const reopened = await steps();
+    assert.deepEqual(reopened[0].products.map(atoms => atoms.length).sort(), [2, 6]);
+    assert.deepEqual(reopened[0].products, reopened[1].reactants);
+  }
+});
+
 test("edit an intermediate without drawing through its linked arrow", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Benzene");

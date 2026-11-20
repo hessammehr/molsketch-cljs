@@ -560,7 +560,7 @@
             groups (layout/read-groups tree document)
             document (cond-> document (seq groups) (assoc :groups groups))
             document (anchors/restore tree (attach-brackets document tree fonts))
-            {:keys [schemes corrected-arrows restored-captions reoriented-maps?]} (reactions/read-schemes tree document)
+            {:keys [schemes corrected-arrows restored-captions reoriented-maps? merged-routes?]} (reactions/read-schemes tree document)
             document (cond-> document
                        (seq schemes) (assoc :schemes schemes)
                        (seq corrected-arrows)
@@ -574,7 +574,8 @@
                                 :items (into #{} (map #(vector :objects %)) restored-captions)
                                 :message "Restored saved links between reaction captions and their arrows."}))]
         (assoc document :cdx-source (cond-> {:tree tree :baseline document}
-                                      (or (seq corrected-arrows) (seq restored-captions)) (assoc :restored-reaction-roles? true)
+                                      (or merged-routes? (seq corrected-arrows) (seq restored-captions))
+                                      (assoc :restored-reaction-roles? true)
                                       reoriented-maps? (assoc :reoriented-reaction-maps? true)
                                       (seq graphics) (assoc :aromatic-graphics graphics)
                                       (seq fill-graphics) (assoc :ring-fill-graphics fill-graphics)))))))

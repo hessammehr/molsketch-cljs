@@ -954,7 +954,9 @@
         radius (pointer-radius (:view state))
         items (into erased (keep #(hit base % radius)) points)]
     (if (= items erased) state
-      (update state :gesture assoc :erased items :preview (m/erase-selection base items)))))
+      (let [{:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base (m/erase-selection base items))]
+        (update state :gesture assoc :erased items :preview document
+                :reaction-spacing-message (reaction-spacing-message reflow))))))
 
 (defn- begin-erase [state point modifiers]
   (-> state (track-pointer point modifiers)
