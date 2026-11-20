@@ -1047,35 +1047,56 @@
   (let [state (cancel state)
         base (document state)
         sites (alternatives/alternative-sites base query)
-        name (alternatives/next-name base)]
-    (if (< (count (distinct (vals sites))) 2)
-      (assoc state :message "Draw at least two separate alternatives, each with a free single bond end")
-      (assoc state :alternative-edit {:base base :query query :sites sites :ports [] :name name
-                                     :preview (alternatives/preview base query [] name)}
+        bonds (alternatives/query-bonds base query)
+        valence (count bonds)
+        order (if (= 1 valence) (vec bonds) [])
+        name (alternatives/next-name base)
+        eligible (into #{} (keep (fn [[component n]] (when (<= valence n) component))) (frequencies (vals sites)))
+        sites (into {} (filter (comp eligible val)) sites)]
+    (if (< (count eligible) 2)
+      (assoc state :message (str "Draw at least two separate alternatives with " valence
+                                 (if (= 1 valence) " free single bond end each" " free single bond ends each")))
+      (assoc state :alternative-edit {:base base :query query :bonds bonds :valence valence :order order
+                                     :sites sites :ports [] :counts {} :name name
+                                     :preview (alternatives/preview base query [] name (vec bonds) {})}
                    :selection #{} :hover nil :tool :select :message nil))))
 
-(defn- alternative-port-at [state point]
-  (let [[kind id] (target (dissoc state :alternative-edit) point)]
-    (when (and (= :nodes kind) (get-in state [:alternative-edit :sites id])) id)))
+(defn ranking-query? [{:keys [valence order]}]
+  (< (count order) valence))
+
+(defn- alternative-pick-at [state point]
+  (let [{:keys [bonds sites] :as edit} (:alternative-edit state)
+        [kind id] (target (dissoc state :alternative-edit) point)]
+    (if (ranking-query? edit)
+      (when (and (= :bonds kind) (bonds id)) id)
+      (when (and (= :nodes kind) (sites id)) id))))
 
 (defn- pick-alternative-port [state point]
-  (let [{:keys [base query sites ports name]} (:alternative-edit state)]
-    (if-let [id (alternative-port-at state point)]
-      (let [remaining (filterv #(not= (sites id) (sites %)) ports)
-            ports (cond-> remaining (not (some #{id} ports)) (conj id))]
-        (update state :alternative-edit assoc :ports ports :hover id
-                :preview (alternatives/preview base query ports name)))
+  (let [{:keys [base query sites ports name order counts valence] :as edit} (:alternative-edit state)]
+    (if-let [id (alternative-pick-at state point)]
+      (if (ranking-query? edit)
+        (update-in state [:alternative-edit :order]
+                   (fn [order] (if (some #{id} order) (filterv #(not= id %) order) (conj order id))))
+        (let [component (sites id)
+              ports (cond
+                      (some #{id} ports) (filterv #(not= id %) ports)
+                      (= 1 valence) (conj (filterv #(not= component (sites %)) ports) id)
+                      (= valence (counts component)) ports
+                      :else (conj ports id))
+              {:keys [counts ranks]} (alternatives/port-ranks sites ports)]
+          (update state :alternative-edit assoc :ports ports :counts counts :hover id
+                  :preview (alternatives/preview base query ports name order ranks))))
       state)))
 
 (defn place-alternative-group [state]
-  (let [{:keys [base query ports name]} (:alternative-edit state)]
+  (let [{:keys [base query ports name counts valence order]} (:alternative-edit state)]
     (cond
       (not= base (get-in state [:history :present])) (assoc (cancel state) :message "The drawing changed. Define the R-group again.")
-      (< (count ports) 2) state
+      (not (alternatives/ready? valence counts)) state
       :else
-      (let [{:keys [document title]} (alternatives/define-group base query ports name)]
+      (let [{:keys [document title]} (alternatives/define-group base query ports name order)]
         (assoc (commit state document) :selection (m/expand-selection document #{title})
-               :message (str "Defined " name " with " (count ports) " alternatives"))))))
+               :message (str "Defined " name " with " (count counts) " alternatives"))))))
 
 (defn pointer-down [state point modifiers]
   (cond
@@ -1702,7 +1723,7 @@
         state))
     (let [state (track-pointer state point modifiers)]
       (cond
-        (:alternative-edit state) (assoc-in state [:alternative-edit :hover] (alternative-port-at state point))
+        (:alternative-edit state) (assoc-in state [:alternative-edit :hover] (alternative-pick-at state point))
         (:alignment state) (preview-alignment state point)
         (:branch-edit state) (preview-branch state point modifiers)
         (:reaction-extension state) (preview-extension state point modifiers)

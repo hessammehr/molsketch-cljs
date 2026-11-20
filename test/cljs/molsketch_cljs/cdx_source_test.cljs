@@ -119,6 +119,37 @@
       (is (= 2 (count (frames document))))
       (is (every? #(< (abs %) 0.005) (map - (mapcat identity (frames authored)) (mapcat identity (frames document))))))))
 
+(deftest ranked-r-group-preserves-correspondence-through-both-native-resaves
+  (let [authored (cdxml/read (fs/readFileSync "test/fixtures/transfer/ranked-r-group.cdxml" "utf8"))
+        xml (cdxml/read (fs/readFileSync "test/fixtures/native/ranked-r-group-resaved.cdxml" "utf8"))
+        binary (-> (fs/readFileSync "test/fixtures/native/ranked-r-group-resaved.cdx") cdx/read chemdraw/read)
+        connections (fn [tree]
+                      (into {} (keep (fn [fragment]
+                                       (when-let [order (get-in fragment [:properties 0x505])]
+                                         [(:id fragment) (mapv #(cdx/integer (vec %) false) (partition 4 order))])))
+                            (tagged tree 0x8003)))
+        graph #(update-vals (:bonds %) (fn [bond] [(:nodes bond) (:order bond 1)]))]
+    (doseq [document [authored xml binary]]
+      (is (= {2 [5 3]} (get-in document [:alternative-definitions 0 :query-bonds])))
+      (is (= #{2} (get-in document [:alternative-definitions 0 :queries])))
+      (is (= {21 [6 9] 22 [16 11]} (connections (get-in document [:cdx-source :tree]))))
+      (is (= [1 2 2 1] (mapv #(get-in document [:nodes % :attachment-point]) [6 9 11 16])))
+      (is (= (graph authored) (graph document))))
+    (doseq [document [xml binary]
+            :let [shift (v/displacement (get-in authored [:nodes 1 :pos]) (get-in document [:nodes 1 :pos]))]]
+      (is (> (v/len shift) 3))
+      (is (every? (fn [[id {:keys [pos]}]]
+                    (< (v/distance (v/translate pos shift) (get-in document [:nodes id :pos])) 0.012))
+                  (:nodes authored))))))
+
+(deftest native-r-group-expansion-has-the-intended-connectivity
+  (async done
+    (let [expanded (-> (fs/readFileSync "test/fixtures/native/ranked-r-group-expanded.cdx")
+                       cdx/read chemdraw/read)]
+      (-> (chemistry/write-smiles expanded)
+          (.then (fn [smiles] (is (= "CCN.COCN" smiles)) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
 (deftest fusion-of-a-saved-native-fragment-creates-one-connection-table
   (let [host (cdxml/read (str "<CDXML><page id='50'><fragment id='20' custom='host'>"
                               "<n id='1' p='50 50'/><n id='2' p='50 70'/>"

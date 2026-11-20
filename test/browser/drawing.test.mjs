@@ -3473,6 +3473,123 @@ test("define a named R-group from a drawn query and two detached alternatives", 
   }
 });
 
+test("rank both attachments on an R-group query and its drawn alternatives", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const picker = page.getByRole("region", { name: "Define R-group" });
+  const apply = picker.getByRole("button", { name: "Define R-group", exact: true });
+  const file = tools.getByText("File", { exact: true });
+  const status = page.getByRole("status");
+  const frame = canvas.locator("[data-alternative-frame]");
+  const queryRanks = canvas.locator("[data-query-attachment-rank]");
+  const alternativeRanks = canvas.locator("[data-attachment-point]");
+  const menu = name => page.getByRole("menuitem", { name, exact: true });
+  const end = (index, n) => lineEnd(canvas, index, n);
+  const add = async (x, y, index) => {
+    await drag([x, y], [x + 36, y]);
+    await countBonds(index + 1);
+    await page.mouse.click(...await end(index, 2));
+    await countBonds(index + 2);
+  };
+
+  await tool("Bond");
+  await add(225, 300, 0);
+  await add(525, 300, 2);
+  await add(525, 385, 4);
+  await page.mouse.click(...await end(5, 2));
+  await countBonds(7);
+  await tool("Select");
+  for (const [index, n, name] of [[1, 2, "Nitrogen"], [4, 2, "Oxygen"]]) {
+    await page.mouse.click(...await end(index, n), { button: "right" });
+    await menu(name).click();
+  }
+  const queryPoint = await end(0, 2);
+  const endpoints = await Promise.all([[2, 1], [3, 2], [4, 1], [6, 2]].map(([i, n]) => end(i, n)));
+  const queryBonds = await canvas.locator("[data-bond]").evaluateAll(bonds => bonds.slice(0, 2).map(b => b.getAttribute("data-bond")));
+  const start = async () => {
+    await page.mouse.click(...queryPoint, { button: "right" });
+    await menu("Define R-group…").click();
+    await picker.waitFor();
+  };
+  const rank = id => canvas.locator(`[data-r-group-query-bond="${id}"]`).evaluate(line => {
+    const middle = n => (line[`${n}1`].baseVal.value + line[`${n}2`].baseVal.value) / 2;
+    const p = new DOMPoint(middle("x"), middle("y")).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  }).then(p => page.mouse.click(...p));
+  await start();
+  await status.getByText("pick bond 1", { exact: false }).waitFor();
+  await rank(queryBonds[0]);
+  await status.getByText("pick bond 2", { exact: false }).waitFor();
+  await picker.getByRole("button", { name: "Reset ranks" }).click();
+  await status.getByText("pick bond 1", { exact: false }).waitFor();
+  await rank(queryBonds[1]);
+  await rank(queryBonds[0]);
+  await status.getByText("0 complete", { exact: false }).waitFor();
+  assert.deepEqual(await queryRanks.allTextContents(), ["1", "2"]);
+
+  for (const i of [0, 3, 1]) await page.mouse.click(...endpoints[i]);
+  await status.getByText("1 complete", { exact: false }).waitFor();
+  assert.ok(await apply.isDisabled());
+  await page.mouse.click(...endpoints[2]);
+  await status.getByText("2 complete", { exact: false }).waitFor();
+  assert.ok(await apply.isEnabled());
+  await screenshot(page, "r-group-rank-preview.png");
+  await canvas.press("Escape");
+  await picker.waitFor({ state: "detached" });
+  assert.equal(await frame.count(), 0);
+
+  await start();
+  await rank(queryBonds[1]);
+  await rank(queryBonds[0]);
+  for (const i of [0, 3, 1, 2]) await page.mouse.click(...endpoints[i]);
+  await canvas.press("Enter");
+  await status.getByText("Defined R1 with 2 alternatives", { exact: true }).waitFor();
+  assert.deepEqual(await queryRanks.allTextContents(), ["1", "2"]);
+  assert.deepEqual(await alternativeRanks.allTextContents(), ["1", "2", "2", "1"]);
+  await canvas.press("Control+z");
+  await frame.waitFor({ state: "detached" });
+  await canvas.press("Control+Shift+z");
+  await frame.waitFor();
+  await click(970, 500);
+  await screenshot(page, "ranked-r-group.png");
+
+  const downloads = [];
+  for (const format of ["cdxml", "cdx", "svg"]) {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"), tools.getByRole("button", {
+      name: `Save ${format.toUpperCase()}`, exact: true,
+    }).click()]);
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, `ranked-r-group.${format}`));
+    downloads.push([format, await readFile(await download.path())]);
+  }
+  const doc = new DOMParser().parseFromString(downloads[0][1].toString(), "application/xml");
+  const group = doc.getElementsByTagName("altgroup")[0];
+  const query = Array.from(doc.getElementsByTagName("n")).find(n => n.hasAttribute("AltGroupID"));
+  const savedQueryBonds = Array.from(query.parentNode.getElementsByTagName("b")).map(b => b.getAttribute("id"));
+  assert.equal(group.getAttribute("Valence"), "2");
+  assert.equal(query.getAttribute("BondOrdering"), `${queryBonds[1]} ${queryBonds[0]}`);
+  assert.deepEqual(savedQueryBonds, queryBonds.toReversed());
+  for (const fragment of Array.from(group.getElementsByTagName("fragment"))) {
+    const ports = Array.from(fragment.getElementsByTagName("n"))
+      .filter(n => n.hasAttribute("ExternalConnectionNum"));
+    assert.deepEqual(ports.map(n => n.getAttribute("ExternalConnectionNum")), ["1", "2"]);
+    assert.equal(fragment.getAttribute("ConnectionOrder"), ports.map(n => n.getAttribute("id")).join(" "));
+  }
+
+  for (const [format, buffer] of downloads) {
+    await file.click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await file.click();
+    await tools.locator('input[type=file]').setInputFiles({ name: `ranked-r-group.${format}`, mimeType: "application/octet-stream", buffer });
+    await countBonds(7);
+    await frame.waitFor();
+    assert.deepEqual(await queryRanks.allTextContents(), ["1", "2"]);
+    assert.deepEqual(await alternativeRanks.allTextContents(), ["1", "2", "2", "1"]);
+  }
+});
+
 test("a selected ChemDraw query carries its R-group definition through copy and drop", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const file = tools.getByText("File", { exact: true });
@@ -3938,6 +4055,8 @@ test("assemble three chairs without overlapping neighbouring rings", async t => 
   await page.keyboard.up("Control");
   await blocked.waitFor();
   await page.mouse.up();
+  // The selected template may preview on the pointer after a rejected drag.
+  await page.mouse.move(10, 10);
   await countBonds(20);
   assert.deepEqual(await lineGeometry(canvas), original);
 

@@ -2,6 +2,7 @@
   (:require [clojure.string :as str]
             [reagent.core :as r]
             [molsketch-cljs.abbreviations :as abbreviations]
+            [molsketch-cljs.alternative-groups :as alternatives]
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.bridges :as bridges]
@@ -1824,24 +1825,51 @@
     #(swap! app-state editor/set-alignment-mode (keyword %))]
    [:button {:type "button" :title "Esc" :on-click #(finish-alignment! session false)} "Cancel"]])
 
-(defn alternative-controls [session {:keys [name ports]}]
+(defn alternative-controls [{:keys [app-state svg-element] :as session} {:keys [name query valence order counts]}]
   [:section.reaction-panel.reaction-row {:aria-label "Define R-group"}
    [:strong name]
    [:div.reaction-actions
+    (when (and (< 1 valence) (seq order))
+      [:button {:type "button" :title "Clear the ranks and alternative picks"
+                :on-click #(do (swap! app-state editor/begin-alternative-group query)
+                               (some-> @svg-element .focus))}
+       "Reset ranks"])
     [:button {:type "button" :title "Esc" :on-click #(finish-alternative-group! session false)} "Cancel"]
-    [:button {:type "button" :title "Enter" :disabled (< (count ports) 2)
+    [:button {:type "button" :title "Enter" :disabled (not (alternatives/ready? valence counts))
               :on-click #(finish-alternative-group! session true)} "Define R-group"]]])
 
-(defn alternative-overlay [document {:keys [query sites ports hover]} zoom]
-  (let [chosen (conj (set ports) query)]
-    [:g {:pointer-events "none" :stroke "#178478" :stroke-width (/ 1.3 zoom)}
-     (for [id (cons query (keys sites))
+(defn alternative-overlay [document {:keys [query sites ports hover order bonds] :as edit} zoom]
+  (let [chosen (conj (set ports) query)
+        ranking? (editor/ranking-query? edit)
+        colour "#178478"]
+    [:g {:pointer-events "none"}
+     (when ranking?
+       (for [id (sort bonds)
+             :let [[a b] (map #(get-in document [:nodes % :pos]) (m/ends (get-in document [:bonds id])))]]
+         ^{:key id}
+         (drawing/line a b {:data-r-group-query-bond id :stroke colour :stroke-linecap "round"
+                            :stroke-width (/ (if (= id hover) 5 3) zoom) :opacity 0.6})))
+     (when (and (empty? ports) (< 1 (:valence edit)))
+       (drawing/query-rank-marks document query order))
+     (for [id (if ranking? [query] (cons query (keys sites)))
            :let [[x y] (get-in document [:nodes id :pos])
-                 highlighted? (or (chosen id) (= id hover))]]
+                 highlighted? (or (chosen id) (and (not ranking?) (= id hover)))]]
        ^{:key id}
        [:circle {:data-r-group-site id :cx x :cy y :r (/ (if highlighted? 7 4) zoom)
-                 :fill (if highlighted? "none" "#178478") :fill-opacity 0.12
+                 :stroke colour :stroke-width (/ 1.3 zoom)
+                 :fill (if highlighted? "none" colour) :fill-opacity 0.12
                  :opacity (if highlighted? 1 0.45)}])]))
+
+(defn- alternative-hint [{:keys [valence order ports counts sites hover] :as edit}]
+  (cond
+    (editor/ranking-query? edit) (str "Click query bonds in attachment order · pick bond " (inc (count order)))
+    (= 1 valence) (str "Click one free bond end on each alternative · " (count ports) " picked"
+                       (when (alternatives/ready? valence counts) " · Enter to define"))
+    :else (let [complete (count (filter #{valence} (vals counts)))
+                rank (inc (get counts (sites hover) 0))]
+            (str "Pick " valence " ends on each alternative in rank order · " complete " complete"
+                 (when (and hover (<= rank valence) (not (some #{hover} ports))) (str " · next rank " rank))
+                 (when (alternatives/ready? valence counts) " · Enter to define")))))
 
 (defn branch-controls [{:keys [app-state svg-element] :as session} {:keys [sides angle flip-alkene? preview]}]
   [:div.tool-controls {:role "group" :aria-label (if flip-alkene? "Flip alkene geometry" "Rotate branch")}
@@ -2264,9 +2292,7 @@
                 branch [branch-controls session branch]
                 :else [active-tool-controls session state]))
         [:span {:role "status"}
-         (or (when-let [edit (:alternative-edit state)]
-               (str "Click one free bond end on each alternative · " (count (:ports edit)) " picked"
-                    (when (<= 2 (count (:ports edit))) " · Enter to define")))
+         (or (when-let [edit (:alternative-edit state)] (alternative-hint edit))
              (:error alignment)
              (when alignment (if aligned "Click or press Enter to align · Esc cancels"
                                  "Point at stationary artwork to preview alignment"))

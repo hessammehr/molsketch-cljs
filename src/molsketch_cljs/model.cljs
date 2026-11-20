@@ -469,18 +469,24 @@
     (loop [items (set selection)]
       (let [nodes (selection-nodes document items)
             active-query? #(and (nodes %) (not (get-in document [:nodes % :replace-source-atom?])))
-            expanded (reduce (fn [items {:keys [queries] members :items}]
-                               (if (or (some active-query? queries) (some items members))
-                                 (into items members) items)) items definitions)]
+            expanded (reduce (fn [items {:keys [queries query-bonds] members :items}]
+                               (let [chosen (filter active-query? queries)]
+                                 (cond-> items
+                                   (or (seq chosen) (some items members)) (into members)
+                                   (seq chosen) (into (comp (mapcat #(get query-bonds %))
+                                                            (map #(vector :bonds %))
+                                                            (filter #(get-in document %))) chosen))))
+                             items definitions)]
         (if (= expanded items) items (recur expanded))))))
 
 (defn- retain-alternative-definitions [document]
   (if-not (seq (:alternative-definitions document)) document
     (let [definitions (keep (fn [{:keys [items queries] :as definition}]
                               (when-let [items (not-empty (into #{} (filter #(get-in document %)) items))]
-                                (assoc definition :items items
-                                       :queries (into #{} (filter #(when-let [node (get-in document [:nodes %])]
-                                                                     (not (:replace-source-atom? node)))) queries))))
+                                (let [queries (into #{} (filter #(when-let [node (get-in document [:nodes %])]
+                                                                  (not (:replace-source-atom? node)))) queries)]
+                                  (cond-> (assoc definition :items items :queries queries)
+                                    (:query-bonds definition) (update :query-bonds select-keys queries)))))
                             (:alternative-definitions document))]
       (if (seq definitions) (assoc document :alternative-definitions (vec definitions))
         (dissoc document :alternative-definitions)))))
@@ -1003,10 +1009,16 @@
         fills (ring-fills/remap (:ring-fills fragment) node-id)
         item-id (fn [[kind :as item]] (when-let [id (ids item)] [kind id]))
         definitions (mapv (fn [definition]
-                            (-> definition
-                                (update :items #(into #{} (keep item-id) %))
-                                (update :queries #(into #{} (keep node-id) %))
-                                (update :title item-id)))
+                            (cond-> (-> definition
+                                        (update :items #(into #{} (keep item-id) %))
+                                        (update :queries #(into #{} (keep node-id) %))
+                                        (update :title item-id))
+                              (:query-bonds definition)
+                              (update :query-bonds
+                                      (fn [orders]
+                                        (into {} (keep (fn [[id bonds]]
+                                                         (when-let [query (node-id id)]
+                                                           [query (mapv #(ids [:bonds %]) bonds)]))) orders)))))
                           (:alternative-definitions fragment))
         schemes (into {} (map (fn [[id steps]] [(ids [:schemes id]) (mapv #(remap-step % ids) steps)])) (:schemes fragment))
         records (or (drawing-records fragment) [(drawing-record fragment)])]

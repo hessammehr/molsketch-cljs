@@ -1,5 +1,6 @@
 (ns molsketch-cljs.formats.cdx-alternatives
   (:require [clojure.set :as set]
+            [molsketch-cljs.alternative-groups :as alternatives]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-source :as source]
             [molsketch-cljs.formats.cdxml-schema :as schema]
@@ -15,6 +16,12 @@
 
 (defn- frame-properties [frames]
   (zipmap frame-tags (map #(into [] (mapcat cdx/point) (partition 2 %)) frames)))
+
+(defn- ids [bytes]
+  (mapv #(cdx/integer (vec %) false) (partition 4 bytes)))
+
+(defn- id-bytes [ids]
+  (into [] (mapcat #(cdx/bytes % 4)) ids))
 
 (defn- rectangle [bytes]
   (when (= 16 (count bytes))
@@ -60,12 +67,14 @@
                                          props (:properties object)
                                          atom-type (when (= kind :nodes) (cdx/integer (get props 0x400 []) false))
                                          link (when (and (= 9 atom-type) (get props 0x434)) (cdx/integer (props 0x434) false))
+                                         order (when (groups link) (ids (props 0x431)))
                                          title? (and owner (= kind :objects)
                                                      (identical? object (first (filter #(= 0x8006 (:tag %)) (:children (groups owner))))))]
                                      [(cond-> definitions
                                         owner (update-in [owner :items] conj item)
                                         title? (assoc-in [owner :title] item)
-                                        (groups link) (update-in [link :queries] conj id))
+                                        (groups link) (update-in [link :queries] conj id)
+                                        (< 1 (count order)) (assoc-in [link :query-bonds id] order))
                                       (cond-> ports
                                         (and owner (= 12 atom-type)) (assoc id (cdx/integer (get props 0x44b [0]) false)))]))
                                  [empty-definitions {}] (m/all-items document))
@@ -109,27 +118,55 @@
 (defn- fragment-atoms [object]
   (into #{} (keep #(when (= 0x8004 (:tag %)) (:id %))) (:children object)))
 
-(defn- add-definition [tree document id {:keys [title items] :as definition}]
+(defn- order-records [children tag order]
+  ;; ChemDraw reads these ranks from bond record order on import. Preserve all
+  ;; other positions, including the slots used by CDXML's original markup.
+  (let [by-id (into {} (keep #(when (= tag (:tag %)) [(:id %) %])) children)
+        ordered (select-keys by-id order)]
+    (if (< (count ordered) (count order)) children
+      (loop [children children result [] ids order]
+        (if-let [child (first children)]
+          (if (and (= tag (:tag child)) (ordered (:id child)))
+            (let [replacement (dissoc (ordered (first ids)) :xml-index)]
+              (recur (rest children)
+                     (conj result (cond-> replacement (some? (:xml-index child)) (assoc :xml-index (:xml-index child))))
+                     (rest ids)))
+            (recur (rest children) (conj result child) ids))
+          result)))))
+
+(defn- add-definition [tree document id {:keys [title items query-bonds] :as definition}]
   (let [seeds (m/selection-nodes document items)
         atoms (into #{} (mapcat #(m/component document %)) seeds)
         ports (filter #(m/attachment-point? (get-in document [:nodes %])) atoms)
-        components (set (map #(m/component document %) ports))
+        rank #(get-in document [:nodes % :attachment-point])
+        alternatives (group-by #(m/component document %) ports)
+        valence (if-let [order (first (vals query-bonds))] (count order) 1)
         title-id (second title)
         pages (filter #(= 0x8001 (:tag %)) (:children tree))
         scene (mapcat :children pages)
         label (some #(when (and (= 0x8006 (:tag %)) (= title-id (:id %))) %) scene)
         candidates (filter #(and (= 0x8003 (:tag %)) (some atoms (fragment-atoms %))) scene)
-        home (some #(when (some #{(first candidates)} (:children %)) (:id %)) pages)]
-    (when-not (and label home (= (count ports) (count components) (count candidates))
-                   (<= 2 (count ports)) (= components (set (map fragment-atoms candidates)))
+        home (some #(when (some #{(first candidates)} (:children %)) (:id %)) pages)
+        components (set (keys alternatives))]
+    (when-not (and label home (<= 2 (count alternatives)) (= (count alternatives) (count candidates))
+                   (= components (set (map fragment-atoms candidates)))
                    (= atoms (reduce set/union components))
+                   (every? #(= (range 1 (inc valence)) (sort (map rank %))) (vals alternatives))
                    (some #(and (= home (:id %)) (every? (set (:children %)) candidates)) pages))
-      (throw (ex-info "An R-group needs separate alternatives on one page, each with one attachment point"
+      (throw (ex-info (str "An R-group needs separate alternatives on one page, each with "
+                           valence (if (= 1 valence) " attachment point" " ranked attachment points"))
                       {:title title-id})))
     (let [moved (into #{label} candidates)
+          children (mapv (fn [fragment]
+                           (let [ports (sort-by rank (alternatives (fragment-atoms fragment)))]
+                             (cond-> fragment
+                               (< 1 valence) (-> (assoc-in [:properties 0x505] (id-bytes ports))
+                                                 (update :children order-records 0x8004 ports)))))
+                         candidates)
           group {:tag 0x800a :id id
-                 :properties (assoc (frame-properties (m/alternative-frames document definition)) 0xb02 [1 0])
-                 :children (mapv #(dissoc % :xml-index) (conj (vec candidates) label))}]
+                 :properties (assoc (frame-properties (m/alternative-frames document definition))
+                                    0xb02 (cdx/bytes valence 2))
+                 :children (mapv #(dissoc % :xml-index) (conj children label))}]
       (update tree :children
               (fn [pages]
                 (mapv (fn [page]
@@ -140,20 +177,31 @@
 (defn write-definitions [tree document]
   (if-not (seq (:alternative-definitions document)) tree
     (let [existing (into {} (keep #(when-let [title (group-title %)] [(:id title) (:id %)])) (source/objects tree))
-          [tree links] (reduce (fn [[tree links] {:keys [title queries] :as definition}]
+          [tree links] (reduce (fn [[tree links] {:keys [title queries query-bonds] :as definition}]
                                  (if-not (and title (get-in document title)) [tree links]
-                                   (if-let [id (existing (second title))]
-                                     [tree (into links (map #(vector % id)) queries)]
-                                     (let [id (max (m/next-id document) (inc (source/maximum-id tree)))]
-                                       [(add-definition tree document id definition)
-                                        (into links (map #(vector % id)) queries)]))))
-                               [tree {}] (:alternative-definitions document))]
+                                   (let [id (or (existing (second title))
+                                                (max (m/next-id document) (inc (source/maximum-id tree))))
+                                         tree (if (existing (second title)) tree (add-definition tree document id definition))]
+                                     [tree (into links (map (fn [query] [query {:group id :order (get query-bonds query)}]))
+                                                 queries)])))
+                               [tree {}] (:alternative-definitions document))
+          orders (into {} (keep (fn [[query {:keys [order]}]]
+                                  (when (seq order)
+                                    (when-not (let [actual (alternatives/query-bonds document query)]
+                                                (and (= (count order) (count actual)) (= actual (set order))))
+                                      (throw (ex-info "An R-group query no longer has all its ranked bonds"
+                                                      {:atom query :bonds order})))
+                                    [query order]))) links)]
       (letfn [(visit [{:keys [id tag children] :as object}]
                 (let [group (when (and (= 0x8004 tag) (not (get-in document [:nodes id :replace-source-atom?])))
-                              (some-> (links id) (cdx/bytes 4)))
+                              (some-> (get-in links [id :group]) (cdx/bytes 4)))
+                      order (orders id)
+                      ranks (when (= 0x8003 tag) (keep #(orders (:id %)) (filter #(= 0x8004 (:tag %)) children)))
                       properties (:properties object)]
                   (cond-> object
                     (and group (not= [[9 0] group] [(properties 0x400) (properties 0x434)]))
                     (assoc :properties (assoc (dissoc properties 0x402 0x433) 0x400 [9 0] 0x434 group))
-                    (seq children) (update :children #(mapv visit %)))))]
+                    (seq order) (assoc-in [:properties 0x431] (id-bytes order))
+                    (seq children) (update :children #(mapv visit %))
+                    (seq ranks) (update :children #(reduce (fn [children order] (order-records children 0x8005 order)) % ranks)))))]
         (visit tree)))))

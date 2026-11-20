@@ -58,10 +58,11 @@
                                      :id id :ends (m/ends bond))) (sort-by key (:bonds document)))
    :objects (mapv (fn [[id object]] (assoc (dissoc object :cdx-path) :id id)) (sort-by key (:objects document)))
    :groups (mapv (fn [[id members]] {:id id :members (vec (sort members))}) (sort-by key (:groups document)))
-   :r-groups (mapv (fn [{:keys [title queries items] :as definition}]
-                     {:title title :name (get-in document (conj title :text))
-                      :queries (vec (sort queries)) :members (vec (sort items))
-                      :frames (m/alternative-frames document definition)})
+   :r-groups (mapv (fn [{:keys [title queries items query-bonds] :as definition}]
+                     (cond-> {:title title :name (get-in document (conj title :text))
+                              :queries (vec (sort queries)) :members (vec (sort items))
+                              :frames (m/alternative-frames document definition)}
+                       (seq query-bonds) (assoc :query-bonds (into (sorted-map) query-bonds))))
                    (:alternative-definitions document))
    :schemes (mapv (fn [[id steps]] {:id id :steps steps}) (sort-by key (:schemes document)))
    :aromatic (mapv (fn [{:keys [boundary fused?]}] {:boundary boundary :fused? fused?})
@@ -243,7 +244,7 @@
    "mark-stereo-unknown" [:id]
    "stereo-group" [:items :group :show-label]
    "condense" [:id :items :label :atom] "expand" [:items] "replace-group" [:id :label]
-   "define-r-group" [:id :query :ports :name]
+   "define-r-group" [:id :query :query-bonds :ports :name]
    "caption" [:id :pos :text :runs :style :text-anchor] "set-caption" [:id :text :runs :style :text-anchor]
    "plus" [:id :pos :style]
    "shape" [:id :shape :from :to :style]
@@ -382,7 +383,10 @@
       "define-r-group" (let [query (reference context :nodes (:query command))
                              _ (require! (vector? (:ports command)) "Supply an array of alternative attachment atoms")
                              ports (mapv #(reference context :nodes %) (:ports command))
-                             {:keys [document title]} (alternatives/define-group document query ports (:name command))]
+                             order (when-some [order (:query-bonds command)]
+                                     (require! (vector? order) "Supply query bonds in attachment order")
+                                     (mapv #(reference context :bonds %) order))
+                             {:keys [document title]} (alternatives/define-group document query ports (:name command) order)]
                          (-> context (assoc :document document :selection (m/expand-selection document #{title}))
                              (bind-id id :objects (second title))))
       "copy-branch" (let [bond (reference context :bonds (:bond command))

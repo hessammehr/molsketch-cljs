@@ -103,6 +103,33 @@
       (is (not= group-id (:id alternative)))
       (is (some #{alternative} (:children wrapper))))))
 
+(deftest define-ranked-r-groups-and-copy-a-query-with-its-ordered-bonds
+  (let [base (-> m/blank
+                 (assoc :nodes {1 {:pos [36 80]} 2 {:pos [50 80]} 3 {:pos [57 68] :elem :N}
+                                4 {:pos [100 80]} 5 {:pos [114 80]} 6 {:pos [121 68]}
+                                7 {:pos [100 116]} 8 {:pos [114 116] :elem :O}
+                                9 {:pos [121 104]} 10 {:pos [135 104]}})
+                 (m/connect 1 2) (m/connect 2 3)
+                 (m/connect 4 5) (m/connect 5 6)
+                 (m/connect 7 8) (m/connect 8 9) (m/connect 9 10))
+        context {:document base :selection #{} :ids {"towards-amine" [:bonds 12]}}
+        op {:op "define-r-group" :query 2 :query-bonds ["towards-amine" 11] :ports [4 10 6 7]}
+        document (:document (agent/execute context op))
+        copied (m/copy-document document #{[:nodes 2]})
+        [duplicate _ ids] (m/append-document m/blank copied [5 15])
+        [query-order] (map :query-bonds (:r-groups (agent/inspect document #{})))]
+    (is (thrown-with-msg? js/Error #"Rank each bond" (agent/execute context (dissoc op :query-bonds))))
+    (is (thrown-with-msg? js/Error #"Rank each bond" (agent/execute context (assoc op :query-bonds [11 11]))))
+    (is (thrown-with-msg? js/Error #"two separate alternatives" (agent/execute context (assoc op :ports [4 10 6]))))
+    (is (= (update-vals (:nodes base) :pos) (update-vals (:nodes document) :pos)))
+    (is (= {2 [12 11]} query-order))
+    (is (= [1 2 2 1] (mapv #(get-in document [:nodes % :attachment-point]) [4 6 7 10])))
+    (is (= (set (keys (:nodes base))) (set (keys (:nodes copied)))))
+    (doseq [reopened [duplicate (cdxml/read (cdxml/write duplicate))
+                      (chemdraw/read (cdx/read (chemdraw/write-binary duplicate)))]]
+      (is (= {(ids [:nodes 2]) [(ids [:bonds 12]) (ids [:bonds 11])]}
+             (get-in reopened [:alternative-definitions 0 :query-bonds]))))))
+
 (deftest shape-command-authors-a-native-editable-oval
   (let [context {:document m/blank :selection #{} :ids {}}
         operation {:op "shape" :shape "oval" :from [42 68] :to [18 20]

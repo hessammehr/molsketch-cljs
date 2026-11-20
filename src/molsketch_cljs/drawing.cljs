@@ -96,7 +96,8 @@
 (defn- layout-label [document id canonical-runs]
   (let [node (get-in document [:nodes id])
         centered? (and (nil? (:label-pos node))
-                       (or (seq (get-in node [:abbreviation :ports]))
+                       (or (= :center (:label-alignment node))
+                           (seq (get-in node [:abbreviation :ports]))
                            (and (:element-list node) (not (:label-alignment node))
                                 (not= 1 (count (m/neighbours document id))))))
         alignment (or (:label-alignment node)
@@ -243,6 +244,42 @@
          [:polygon {:points (points [[(- x d) y] [x (- y d)] [(+ x d) y] [x (+ y d)]]) :fill (:color ink)}]
          (when (pos? number)
            (typography/text lettering {:text-anchor "middle"} [{:text (str number)}] [x (+ y 2.05)]))]))))
+
+(defn query-rank-layout [document id order]
+  (let [from (get-in document [:nodes id :pos])]
+    (keep-indexed (fn [i bond-id]
+                    (let [bond (get-in document [:bonds bond-id])
+                          other (when ((:nodes bond #{}) id) (first (disj (:nodes bond) id)))
+                          to (get-in document [:nodes other :pos])]
+                      (when (and from to)
+                        (let [[p q] (or (visible-bond-axis document id other) [from to])
+                              axis (v/displacement from to)
+                              mid (mapv #(/ % 2) (v/translate p q))
+                              d (min 3.2 (/ (v/len axis) 4))
+                              box (fn [[x y]] [(- x d) (- y d) (+ x d) (+ y d)])
+                              labels (keep (fn [atom]
+                                             (let [{:keys [runs box]} (label-layout document atom)]
+                                               (when (seq runs) (into (box 0) (box 1)))))
+                                           [id other])
+                              normal (v/normalize [(- (second axis)) (first axis)] 1)
+                              candidates (cons mid (map #(v/translate mid (v/scale normal %)) [5 -5 9 -9]))
+                              pos (or (some (fn [point]
+                                              (when-not (some #(v/boxes-intersect? (box point) %) labels) point))
+                                            candidates)
+                                      mid)
+                              [l t r b] (box pos)]
+                          {:bond bond-id :rank (inc i) :pos pos :radius d :box [[l t] [r b]]})))) order)))
+
+(defn query-rank-marks [document id order]
+  (let [ink (style document (get-in document [:nodes id]))]
+    (for [{:keys [bond rank pos radius]} (query-rank-layout document id order)
+          :let [[x y] pos d radius]]
+      ^{:key bond}
+      [:g {:data-query-attachment-rank bond}
+       [:polygon {:points (points [[(- x d) y] [x (- y d)] [(+ x d) y] [x (+ y d)]])
+                  :fill "#ffffff" :stroke (:color ink) :stroke-width 0.55}]
+       (typography/text (assoc ink :font-size (* 1.5 d)) {:text-anchor "middle"}
+                        [{:text (str rank)}] [x (+ y (* 0.52 d))])])))
 
 (defn alternative-frame-edges [document definition]
   (distinct
@@ -831,6 +868,9 @@
                     (sort-by (fn [[[_ id :as item]]] [(get-in document (conj item :z-order) id) id]) shapes)
                     shapes)]
        (if-let [groups (not-empty (:groups document))] (grouped-shapes groups shapes) (map second shapes)))
+     (for [{:keys [query-bonds]} (:alternative-definitions document)
+           [id order] (sort-by key query-bonds)]
+       ^{:key id} [:g (query-rank-marks document id order)])
      (for [definition (:alternative-definitions document)
            :let [frame (alternative-frame document definition nil)] :when frame]
        (with-meta frame {:key (:title definition)}))]))
@@ -839,6 +879,12 @@
   ([document] (bounds document (keys (:nodes document)) (keys (:objects document))))
   ([document atom-ids object-ids]
    (let [annotations (when (seq atom-ids) (stereo-label-layouts document))
+         query-ranks (when (seq atom-ids)
+                       (let [ids (set atom-ids)]
+                         (for [{:keys [query-bonds]} (:alternative-definitions document)
+                               [id order] query-bonds :when (ids id)
+                               rank (query-rank-layout document id order)]
+                           rank)))
          definitions (when (and (seq atom-ids) (seq (:alternative-definitions document)))
                        (let [captions (set (map #(vector :objects %) object-ids))]
                          (filter #(captions (:title %)) (:alternative-definitions document))))
@@ -852,6 +898,7 @@
                     (for [definition definitions box (m/alternative-frames document definition)
                           :let [pad (/ (:line-width (style document definition)) 2)]
                           point (v/box-corners (mapv + box [(- pad) (- pad) pad pad]))] point)
+                    (mapcat :box query-ranks)
                     (mapcat #(:box (annotations %)) (when annotations atom-ids))
                     (mapcat (fn [id]
                               (let [object (get-in document [:objects id])

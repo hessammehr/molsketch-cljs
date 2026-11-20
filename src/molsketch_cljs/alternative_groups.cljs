@@ -8,15 +8,19 @@
             [molsketch-cljs.typography :as typography]
             [molsketch-cljs.util :as v]))
 
+(defn- plain-bond? [bond]
+  (and (= 1 (:order bond 1)) (= :solid (:display bond :solid))
+       (not (m/dative-bond? bond)) (empty? (:abbreviation-ports bond))))
+
+(defn- placeholder? [node]
+  (and node (= :C (:elem node :C))
+       (or (nil? (:label node)) (= "R" (:label node) (:generic-nickname node)))
+       (not-any? node [:abbreviation :charge :isotope :radical :hydrogen-count :valence :mass-difference
+                       :stereo-group :mol-parity :atom-map :attachment-point :element-list :tetrahedral-order])))
+
 (defn- terminal-placeholder? [document id]
-  (let [node (get-in document [:nodes id])
-        [bond & other] (m/incident-bonds document id)]
-    (and node bond (empty? other) (= 1 (:order bond 1)) (= :solid (:display bond :solid))
-         (not (m/dative-bond? bond))
-         (= :C (:elem node :C))
-         (or (nil? (:label node)) (= "R" (:label node) (:generic-nickname node)))
-         (not-any? node [:abbreviation :charge :isotope :radical :hydrogen-count :valence :mass-difference
-                         :stereo-group :mol-parity :atom-map :attachment-point]))))
+  (let [[bond & more] (m/incident-bonds document id)]
+    (and bond (empty? more) (plain-bond? bond) (placeholder? (get-in document [:nodes id])))))
 
 (defn- reserved-atoms [document]
   (into (into #{} (mapcat m/step-atoms) (mapcat val (:schemes document)))
@@ -27,9 +31,14 @@
                                                                    (:warnings document))))
                 (keep (fn [[id node]] (when (m/attachment-point? node) id)) (:nodes document)))))
 
+(defn query-bonds [document id]
+  (into #{} (keep (fn [[bond-id bond]] (when ((:nodes bond) id) bond-id))) (:bonds document)))
+
 (defn query-site? [document id]
-  (and (terminal-placeholder? document id)
-       (not-any? (reserved-atoms document) (m/component document id))))
+  (let [bonds (m/incident-bonds document id)]
+    (and (placeholder? (get-in document [:nodes id]))
+         (<= 1 (count bonds) 4) (every? plain-bond? bonds)
+         (not-any? (reserved-atoms document) (m/component document id)))))
 
 (defn alternative-sites [document query]
   (let [reserved (conj (reserved-atoms document) query)
@@ -55,44 +64,62 @@
         l (- left pad) r (+ (max right name-right) pad)]
     {:pos pos :frames [[l (- seam font-size pad) r seam] [l seam r (+ bottom pad)]]}))
 
-(defn preview [document query ports name]
-  (let [query-node (get-in document [:nodes query])
-        document (assoc-in document [:nodes query]
-                           (-> query-node
-                               (dissoc :label-pos :label-box :label-anchor :label-reverse? :replace-source-atom?)
-                               (assoc :label name :generic-nickname "R"
-                                      :label-runs (mapv #(assoc % :formula? true) (drawing/formula-runs name)))))
-        document (reduce (fn [doc id]
-                           (update-in doc [:nodes id]
-                                      #(-> % (dissoc :label :generic-nickname :label-runs :label-pos :label-box
-                                                      :replace-source-atom?)
-                                           (assoc :attachment-point 1))))
-                         document ports)]
+(defn port-ranks [sites ports]
+  (reduce (fn [{:keys [counts] :as result} id]
+            (let [component (sites id) rank (inc (get counts component 0))]
+              (-> result (assoc-in [:counts component] rank) (assoc-in [:ranks id] rank))))
+          {:counts {} :ranks {}} ports))
+
+(defn ready? [valence counts]
+  (and (<= 2 (count counts)) (every? #(= valence %) (vals counts))))
+
+(defn preview [document query ports name order ranks]
+  (let [document (update-in document [:nodes query]
+                            #(cond-> (-> %
+                                         (dissoc :label-pos :label-box :label-anchor :label-reverse? :replace-source-atom?)
+                                         (assoc :label name :generic-nickname "R"
+                                                :label-runs (mapv (fn [run] (assoc run :formula? true))
+                                                                  (drawing/formula-runs name))))
+                               (< 1 (count order)) (assoc :label-alignment :center)))
+        document (reduce-kv (fn [doc id rank]
+                              (update-in doc [:nodes id]
+                                         #(-> % (dissoc :label :generic-nickname :label-runs :label-pos :label-box
+                                                         :replace-source-atom?)
+                                              (assoc :attachment-point rank))))
+                            document ranks)]
     (if (empty? ports)
       {:document document}
       (let [atoms (into #{} (mapcat #(m/component document %)) ports)
             title [:objects (m/next-id document)]
             caption {:kind :text :text name}
             {:keys [pos frames]} (frame-layout document caption atoms)
-            definition {:title title :items (conj (m/molecular-items document atoms) title)
-                        :queries #{query} :frames (mapv #(v/offset-box % (v/invert pos)) frames)}]
+            definition (cond-> {:title title :items (conj (m/molecular-items document atoms) title)
+                                :queries #{query} :frames (mapv #(v/offset-box % (v/invert pos)) frames)}
+                         (< 1 (count order)) (assoc :query-bonds {query order}))]
         {:document (-> document
                        (assoc-in title (assoc caption :pos pos))
                        (update :alternative-definitions (fnil conj []) definition))
          :title title}))))
 
-(defn define-group [document query ports name]
-  (let [sites (alternative-sites document query)
-        fragments (map sites ports)
-        name (or name (next-name document))]
-    (when-not (query-site? document query)
-      (throw (ex-info "Choose a terminal carbon or R on the query molecule" {:atom query})))
-    (when-not (and (<= 2 (count ports)) (every? some? fragments) (apply distinct? fragments))
-      (throw (ex-info "Choose one terminal carbon or R on each of at least two separate alternatives" {:ports ports})))
-    (when-not (and (string? name) (re-matches #"R[1-9][0-9]*" name)
-                   (not-any? #(= name (get-in document (conj (:title %) :text))) (:alternative-definitions document)))
-      (throw (ex-info "Choose a unique R-group name, such as R1" {:name name})))
-    (preview document query ports name)))
+(defn define-group
+  ([document query ports name] (define-group document query ports name nil))
+  ([document query ports name order]
+   (let [sites (alternative-sites document query)
+         bonds (query-bonds document query)
+         order (or order (when (= 1 (count bonds)) (vec bonds)))
+         {:keys [counts ranks]} (port-ranks sites ports)
+         name (or name (next-name document))]
+     (when-not (query-site? document query)
+       (throw (ex-info "Choose an unlabelled carbon or R joined by plain single bonds on the query molecule" {:atom query})))
+     (when-not (and (= (count bonds) (count order)) (= bonds (set order)))
+       (throw (ex-info "Rank each bond of the query atom once" {:atom query :bonds order})))
+     (when-not (and (every? sites ports) (= (count ports) (count ranks)) (ready? (count order) counts))
+       (throw (ex-info (str "Choose " (count order) " free bond " (if (= 1 (count order)) "end" "ends")
+                            " on each of at least two separate alternatives") {:ports ports})))
+     (when-not (and (string? name) (re-matches #"R[1-9][0-9]*" name)
+                    (not-any? #(= name (get-in document (conj (:title %) :text))) (:alternative-definitions document)))
+       (throw (ex-info "Choose a unique R-group name, such as R1" {:name name})))
+     (preview document query ports name order ranks))))
 
 (defn update-title [document {:keys [title queries]} caption]
   (let [name (captions/text (captions/editing-runs caption))

@@ -10,6 +10,8 @@ The moved-condition fixture compares the standalone CDXML export with a ChemDraw
 
 The authored R-group fixture comes from a blank-canvas pointer walkthrough. A phenyl query links to fluoro and methoxy alternatives, with a numbered attachment site on each. The walkthrough checks live preview, cancellation, history, and CDX, CDXML and editable SVG reopens.
 
+The ranked R-group fixture pairs a two-bond query with two detached alternatives. The query ranks reverse bond creation order, and the second alternative reverses its own end order. The browser walkthrough checks the previews, an incomplete choice, cancellation, Undo and Redo, and both native formats plus editable SVG. Both ChemDraw re-saves preserve the ordered bonds, both pairs of external connection points, and their reference links. The native expanded control contains `CCN` and `COCN`, matching the products ChemDraw generates from either file.
+
 The terminal functional group fixtures pair the condensed and expanded drawings from the standalone label walkthrough. They check left-facing nitro subscripts, clearance around a linear azide, and chemical identity after replacing a nitrile and expanding the three editable formats.
 
 The linked SMILES route fixture comes from a multiline paste. The two records share one ethanol and have independent reagents over their arrows. The expected render captures the gap on either side of the co-reactant separator. The walkthrough checks drag following, atom pairs and three editable file reopens.
