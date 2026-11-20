@@ -41,6 +41,30 @@
     (is (seq (chemdraw/export-warnings document)))
     (is (empty? (cdxml/export-warnings document)))))
 
+(deftest removing-a-condition-retains-the-surviving-native-step
+  (let [source (str "<CDXML><page id='1'><fragment id='2'><n id='3' p='10 40' Element='7'/></fragment>"
+                    "<fragment id='4'><n id='5' p='90 40' Element='8'/></fragment>"
+                    "<graphic id='7' GraphicType='Line' SupersededBy='8' BoundingBox='30 40 70 40'/>"
+                    "<arrow id='8' Tail3D='30 40 0' Head3D='70 40 0' ArrowheadHead='Full'/>"
+                    "<t id='9' p='42 22'><s>Heat</s></t>"
+                    "<scheme id='10' VendorNote='scheme'><step id='11' VendorNote='step' ReactionStepReactants='2' "
+                    "ReactionStepProducts='4' ReactionStepArrows='7' ReactionStepObjectsAboveArrow='9'>"
+                    "<!-- keep native step metadata --></step></scheme></page></CDXML>")
+        document (cdxml/read source)
+        removed (m/delete-selection document #{[:objects 9]})
+        exported (cdxml/write removed)
+        tree (parsed exported)
+        step (find-element tree "step" 11)]
+    (is (= [{:object 9}] (get-in document [:schemes 10 0 :above])))
+    (is (= [8] (get-in document [:schemes 10 0 :arrows])))
+    (is (empty? (get-in (cdxml/read exported) [:schemes 10 0 :above])))
+    (is (= "7" (get-in step [:attrs "ReactionStepArrows"])))
+    (is (= "step" (get-in step [:attrs "VendorNote"])))
+    (is (= "scheme" (get-in (find-element tree "scheme" 10) [:attrs "VendorNote"])))
+    (is (str/includes? exported "<!-- keep native step metadata -->"))
+    (is (nil? (find-element tree "t" 9)))
+    (is (nil? (find-element (parsed (cdxml/write (m/delete-selection removed #{[:nodes 5]}))) "step" 11)))))
+
 (deftest explicit-abnormal-valence-survives-binary-interchange
   (let [original (str/replace source "Z='-1'" "Z='-1' AbnormalValence='yes'")
         document (cdxml/read original)
@@ -336,11 +360,21 @@
           id (first (sort (keys (:nodes document))))
           moved (m/transform-selection document #{[:nodes id]} #(v/translate % [5 2]))
           result (cdxml/write moved) restored (cdxml/read result)
-          counts #(frequencies (keep :name (tree-seq (comp seq :children) :children (parsed %))))]
+          cleared (cdxml/write (m/delete-selection document #{[:objects 192]}))
+          steps (fn [text] (into {} (keep (fn [{:keys [name attrs]}]
+                                          (when (= "step" name) [(get attrs "id") attrs])))
+                                 (tree-seq #(seq (:children %)) :children (parsed text))))
+          counts #(frequencies (keep :name (tree-seq (comp seq :children) :children %)))
+          original-tree (parsed original)
+          condition-tree (find-element original-tree "t" 192)]
       (is (= original (cdxml/write document)))
       (is (= 512 (count (:nodes document))))
       (is (= 519 (count (:bonds document))))
       (is (= 17 (count (:objects document))))
-      (is (= (counts original) (counts result)))
+      (is (= (counts original-tree) (counts (parsed result))))
+      (is (= (merge-with - (counts original-tree) (counts condition-tree)) (counts (parsed cleared))))
+      (is (= (update (steps original) "5874" dissoc "ReactionStepObjectsBelowArrow")
+             (update (steps cleared) "5874" dissoc "ReactionStepObjectsBelowArrow")))
+      (is (empty? (get-in (cdxml/read cleared) [:schemes 5873 0 :below])))
       (is (= (get-in moved [:nodes id :pos]) (get-in restored [:nodes id :pos])))
       (is (= (get-in document [:objects 192 :text]) (get-in restored [:objects 192 :text]))))))

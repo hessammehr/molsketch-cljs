@@ -197,6 +197,7 @@ The standalone Chromium route walkthrough measured main toolbar heights of 43, 4
 - [x] CDXML Open/Save, paste/drop, exact untouched-source retention, typed property conversion, and preservation/loss diagnostics.
 - [x] Preserve unrelated XML, comments, label metadata, font/palette metadata, and styled Unicode through tested edits.
 - [x] Native CDXML typography workflow, including charged/isotopic formula styling, caption alignment, and safe page placement for new/selected artwork.
+- [x] Clear a linked condition in place with Cancel and one-step Undo. The full-reference browser exports preserve all nine reaction steps and the original arrow references. ChemDraw re-saves the cleared CDX with all 573 source nodes and 557 bonds. It retains the corrected H₂O subscript and linkage in CDXML by converting the caption to a water fragment.
 - [ ] Native full-reference CDXML edit round trips, fragment merges/deletion references, and broader cross-format property coverage.
 - [x] Retain explicit V3000 absolute, relative and mixture groups per atom in MOL/SDF, in editable SVG and through CXSMILES copy and paste. Keep independently imported group numbers distinct. Keep disconnected members of a relative or mixture group in the same SDF record.
 - [x] Import and export enhanced stereo on wedged tetrahedral atoms through the CDX/CDXML codecs. Preserve group membership across copies and scopes. Verify the saved native lactic-acid control and CDX/CDXML readback of the mixed V3000 fixture.

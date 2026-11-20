@@ -4449,14 +4449,14 @@ test("place a condition directly on each step of a drawn route", async t => {
     if (artifact && folder) await download.saveAs(resolve(folder, `condition-linked-route.${format}`));
     return readFile(await download.path());
   }
-  function checkLinks(buffer, carbonate) {
+  function checkLinks(buffer, carbonate, oxidation = "Oxidation") {
     const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
     const steps = Array.from(xml.getElementsByTagName("step"));
     const captions = new Map(Array.from(xml.getElementsByTagName("t")).filter(t => t.hasAttribute("id"))
       .map(t => [t.getAttribute("id"), t.textContent]));
     assert.deepEqual(steps.map(step => ["Above", "Below"].map(side =>
       captions.get(step.getAttribute(`ReactionStepObjects${side}Arrow`)) ?? null)),
-    [["Oxidation", null], [null, carbonate]]);
+    [[oxidation, null], [null, carbonate]]);
     assert.equal(steps[0].getAttribute("ReactionStepProducts"), steps[1].getAttribute("ReactionStepReactants"));
   }
   const xml = await save("cdxml", true);
@@ -4474,6 +4474,28 @@ test("place a condition directly on each step of a drawn route", async t => {
     checkLinks(await save("cdxml"), carbonate);
     assert.deepEqual((await save("smiles")).toString().trim().split(/\r?\n/), expected);
   }
+
+  const edit = page.getByRole("dialog", { name: "Edit caption", exact: true });
+  const caption = edit.getByRole("textbox", { name: "Caption", exact: true });
+  const clearCondition = async () => {
+    await first.hover();
+    await canvas.press("t");
+    await caption.fill("");
+    await edit.getByRole("button", { name: "Remove", exact: true }).waitFor();
+    await first.waitFor({ state: "detached" });
+  };
+  await clearCondition();
+  await caption.press("Escape");
+  await first.waitFor();
+  await clearCondition();
+  await page.mouse.click(...await point([1120, 440]));
+  await edit.waitFor({ state: "detached" });
+  await first.waitFor({ state: "detached" });
+  checkLinks(await save("cdxml"), "K2CO3", null);
+  assert.deepEqual((await save("smiles")).toString().trim().split(/\r?\n/), expected);
+  await canvas.press("Control+z");
+  await first.waitFor();
+  checkLinks(await save("cdxml"), "K2CO3");
 });
 
 test("keep neighbouring arrows and conditions with a moved reaction intermediate", async t => {

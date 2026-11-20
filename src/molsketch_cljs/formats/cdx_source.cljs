@@ -71,8 +71,8 @@
 
 (defn restrict-tree
   "Select visible source paths and their owned subtrees. Retain complete source
-  contexts and referenced metadata; discard incomplete reaction steps."
-  [tree baseline present partial?]
+  contexts and referenced metadata. Modelled steps can have their roles patched."
+  [tree baseline present partial? retained-steps]
   (let [original-paths (into {} (for [kind [:nodes :bonds :objects] [id entity] (kind baseline)
                                       :when (:cdx-path entity)] [(:cdx-path entity) [kind id]]))
         original-items (set (vals original-paths))
@@ -119,7 +119,7 @@
                                       (assoc props tag data) props)
                                     (assoc props tag data))) {} (:properties object))
                     children (vec (keep #(clean % ids graphics) (:children object)))]
-                (when-not (or (and (= 0x800e (:tag object)) (seq missing))
+                (when-not (or (and (= 0x800e (:tag object)) (seq missing) (not (retained-steps (:id object))))
                               ;; A partially retained repeat would describe different chemistry.
                               (and (bracket-parts (:tag object))
                                    (or (seq missing) (not= (count children) (count (:children object)))))

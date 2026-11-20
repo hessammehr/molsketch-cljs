@@ -1755,6 +1755,8 @@
         valid? (and (js/Number.isFinite size) (pos? size))
         resized? (and valid? (not= initial-size size))
         value (captions/text runs)
+        blank? (str/blank? value)
+        remove? (and existing? blank?)
         caption (cond-> caption
                   (not= runs initial-runs) (captions/with-runs runs)
                   (not= anchor (:text-anchor caption "start")) (assoc :text-anchor anchor)
@@ -1764,10 +1766,10 @@
         object (if (and (not existing?) (nil? condition) (nil? (:runs caption)) (= "start" anchor) (= "+" (str/trim value)))
                  (m/plus-mark base (:pos caption))
                  (position-caption base caption condition))
-        preview (when-not (str/blank? value)
-                  (cond-> (assoc-in base [:objects id] object)
-                    condition (update-in (conj (:step condition) (:side condition)) (fnil conj []) {:object id})))]
-    (update state :text-edit assoc :runs runs :anchor anchor
+        preview (cond remove? (m/delete-selection base #{[:objects id]})
+                      (not blank?) (cond-> (assoc-in base [:objects id] object)
+                                     condition (update-in (conj (:step condition) (:side condition)) (fnil conj []) {:object id})))]
+    (update state :text-edit assoc :runs runs :anchor anchor :remove? remove?
             :error (when-not valid? "Enter a positive text size")
             :preview preview :positioned (if condition object caption))))
 
@@ -1783,7 +1785,9 @@
     (preview-caption (assoc-in state [:text-edit :condition :side] side) runs anchor)))
 
 (defn change-caption-text [state value]
-  (let [{:keys [runs anchor]} (:text-edit state)]
+  (let [{:keys [runs anchor initial-runs]} (:text-edit state)
+        runs (if-let [style (when (empty? runs) (first initial-runs))]
+               [(assoc style :text "")] runs)]
     (preview-caption state (captions/change-text runs value) anchor)))
 
 (defn format-caption [state start end face]
@@ -1791,15 +1795,16 @@
     (preview-caption state (captions/toggle-face runs start end face) anchor)))
 
 (defn apply-caption [state]
-  (let [{:keys [base id preview existing? runs error condition]} (:text-edit state)]
+  (let [{:keys [base id preview existing? remove? runs error condition]} (:text-edit state)]
     (cond
       (not= base (get-in state [:history :present])) (assoc (cancel state) :message "The drawing changed. Start the caption again.")
-      (or error (str/blank? (captions/text runs))) state
+      (or error (and (not remove?) (str/blank? (captions/text runs)))) state
       :else
       (let [updated (or preview base)]
         (-> state (commit updated)
-            (assoc :selection (m/expand-selection updated #{[:objects id]}) :hover nil
-                   :message (cond condition "Reaction condition placed" existing? "Caption updated" :else "Caption placed")))))))
+            (assoc :selection (if remove? #{} (m/expand-selection updated #{[:objects id]})) :hover nil
+                   :message (cond remove? "Caption removed" condition "Reaction condition placed"
+                                  existing? "Caption updated" :else "Caption placed")))))))
 
 (defn stereo-selection [state]
   (m/stereo-targets (document state) (or (seq (:selection state)) (active-selection state))))

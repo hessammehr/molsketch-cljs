@@ -1421,7 +1421,8 @@
         present (m/all-items document)
         rewired (rewired-atom-references document baseline)
         tree (reduce-kv source/replace-reference (write-abbreviations document resources tree) rewired)
-        tree (source/restrict-tree tree baseline present partial?)
+        retained-steps (into #{} (map :id) (mapcat val (:schemes (m/retain-schemes document))))
+        tree (source/restrict-tree tree baseline present partial? retained-steps)
         tree (move-bracket-graphics tree baseline document)
         tree (if (seq rewired) (coalesce-rewired-fragments tree document (set (vals rewired))) tree)]
     (-> (reactions/write-schemes tree document (:schemes baseline)

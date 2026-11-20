@@ -905,7 +905,7 @@
      [:button {:type "submit" :disabled (boolean pending)} (if pending "Checking…" "Apply")]]]])
 
 (defn caption-editor [{:keys [app-state caption-element] :as session}
-                      {:keys [runs anchor existing? positioned condition size-input error base id preview]}]
+                      {:keys [runs anchor existing? positioned condition size-input error base id preview remove?]}]
   (let [value (captions/text runs)
         style (drawing/style base positioned)
         [x y] (:pos positioned)
@@ -951,7 +951,8 @@
       (when error [:p.atom-error {:role "alert"} error])
       [:div.atom-actions
        [:button {:type "button" :on-click #(finish-caption! session false)} "Cancel"]
-       [:button {:type "submit" :disabled (or (str/blank? value) (boolean error))} (if existing? "Apply" "Place")]]]]))
+       [:button {:type "submit" :disabled (or (and (not remove?) (str/blank? value)) (boolean error))}
+        (cond remove? "Remove" existing? "Apply" :else "Place")]]]]))
 
 (def bond-display-options
   [[:solid "Solid"] [:bold "Bold"] [:dash "Dashed"]

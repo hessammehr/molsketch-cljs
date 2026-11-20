@@ -85,3 +85,21 @@
     (is (not (str/includes? exported "LineStarts")))
     (is (= "longer\ntwo" (:text object)))
     (is (= [2] (mapv :face (:runs object))))))
+
+(deftest clearing-a-caption-previews-removal-and-keeps-its-typing-style
+  (let [caption {:kind :text :text "Heat" :pos [30 40] :runs [{:text "Heat" :font "Arial" :size 9 :face 2}]}
+        document (assoc-in m/blank [:objects 1] caption)
+        state (editor/create document)
+        editing (editor/begin-caption state nil 1)
+        cleared (editor/change-caption-text editing "")
+        retyped (editor/change-caption-text cleared "Cool")
+        removed (editor/apply-caption cleared)
+        blank (-> state (editor/begin-caption [40 50] nil) (editor/change-caption-text "   "))]
+    (is (nil? (get-in (editor/document cleared) [:objects 1])))
+    (is (= document (editor/document (editor/cancel cleared))))
+    (is (= [{:text "Cool" :font "Arial" :size 9 :face 2}]
+           (get-in (editor/document retyped) [:objects 1 :runs])))
+    (is (empty? (:objects (editor/document removed))))
+    (is (empty? (:selection removed)))
+    (is (= document (editor/document (editor/undo removed))))
+    (is (= document (editor/document (editor/dismiss-item-edit blank :text-edit))))))
