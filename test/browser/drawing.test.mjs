@@ -5605,6 +5605,149 @@ test("place a condition directly on each step of a drawn route", async t => {
   assert.deepEqual(Array.from(selected.getElementsByTagName("t"), t => t.textContent), ["H2O"]);
 });
 
+test("drag a linked condition to another side or step and reopen its new role", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  for (const [name, x] of [["Benzene", 180], ["Ring", 500], ["5-ring", 820]]) {
+    await tool(name);
+    await click(x, 300);
+  }
+  await countBonds(17);
+  const bonds = await lineGeometry(canvas);
+  await tool("Arrow");
+  for (const x of [180, 500]) await drag([x, 300], [x + 320, 300]);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const midpoint = index => shafts.nth(index).evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const shaftPoints = await Promise.all([midpoint(0), midpoint(1)]);
+  const dialog = page.getByRole("dialog", { name: "Add reaction condition" });
+  const entry = dialog.getByRole("textbox", { name: "Reaction condition" });
+  await tool("Text");
+  for (const [index, text, side] of [[0, "Heat", "above"], [1, "H2O", "below"]]) {
+    await page.mouse.click(...shaftPoints[index]);
+    await entry.fill(text);
+    await dialog.getByRole("combobox", { name: "Condition position" }).selectOption(side);
+    await entry.press("Enter");
+    await dialog.waitFor({ state: "detached" });
+  }
+  await tool("Select");
+  const heat = canvas.getByText("Heat", { exact: true });
+  const water = canvas.getByText("H2O", { exact: true });
+  const heatY = async () => (await heat.boundingBox()).y;
+  const initialY = await heatY();
+  const moveHeat = async (index, offset) => {
+    const { x, y, width, height } = await heat.boundingBox();
+    await page.mouse.move(x + width / 2, y + height / 2);
+    await page.mouse.down();
+    await page.mouse.move(shaftPoints[index][0], shaftPoints[index][1] + offset, { steps: 8 });
+  };
+  const save = async (format, artifact = false) => {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder && artifact) await download.saveAs(resolve(folder, `moved-reaction-condition.${format}`));
+    return readFile(await download.path());
+  };
+  const roles = buffer => {
+    const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+    const text = new Map(Array.from(xml.getElementsByTagName("t"), node => [node.getAttribute("id"), node.textContent]));
+    return Array.from(xml.getElementsByTagName("step"), step =>
+      ["Above", "Below"].map(side => (step.getAttribute(`ReactionStepObjects${side}Arrow`) ?? "")
+        .split(/\s+/).filter(Boolean).map(id => text.get(id))));
+  };
+  const original = [[["Heat"], []], [[], ["H2O"]]];
+  await moveHeat(0, 29);
+  await page.mouse.up();
+  assert.deepEqual(roles(await save("cdxml")), [[[], ["Heat"]], [[], ["H2O"]]]);
+  assert.ok(await heatY() > shaftPoints[0][1]);
+  await canvas.press("Control+z");
+  assert.deepEqual(roles(await save("cdxml")), original);
+  near(await heatY(), initialY, 0.05);
+
+  const marker = canvas.locator("[data-condition-drop]");
+  await moveHeat(0, 118);
+  await marker.waitFor({ state: "detached" });
+  await page.mouse.up();
+  assert.deepEqual(roles(await save("cdxml")), original);
+  assert.ok(await heatY() > shaftPoints[0][1] + 90);
+  await canvas.press("Control+z");
+  assert.deepEqual(roles(await save("cdxml")), original);
+
+  await moveHeat(1, -29);
+  await marker.waitFor();
+  assert.equal(await marker.getAttribute("data-condition-drop"), "above");
+  await page.keyboard.down("Alt");
+  await marker.waitFor({ state: "detached" });
+  await heat.nth(1).waitFor();
+  await page.keyboard.up("Alt");
+  await marker.waitFor();
+  await canvas.press("Escape");
+  await marker.waitFor({ state: "detached" });
+  await page.mouse.up();
+  assert.deepEqual(roles(await save("cdxml")), original);
+
+  await moveHeat(1, 29);
+  await marker.waitFor();
+  assert.equal(await marker.getAttribute("data-condition-drop"), "below");
+  const waterBox = await water.boundingBox();
+  await screenshot(page, "move-reaction-condition-preview.png");
+  const waterBottom = waterBox.y + waterBox.height;
+  const stackedY = await heatY();
+  assert.ok(stackedY > waterBottom, `Heat starts at ${stackedY}, H2O ends at ${waterBottom}`);
+  await page.mouse.up();
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  assert.deepEqual(await Promise.all([midpoint(0), midpoint(1)]), shaftPoints);
+  const updated = [[[], []], [[], ["H2O", "Heat"]]];
+  await canvas.press("Control+z");
+  assert.deepEqual(roles(await save("cdxml")), original);
+  await canvas.press("Control+Shift+z");
+  const xml = await save("cdxml", true);
+  assert.deepEqual(roles(xml), updated);
+  const smiles = "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1";
+  assert.equal((await save("smiles")).toString().trim(), smiles);
+  const files = [["cdxml", xml], ["cdx", await save("cdx", true)]];
+  for (const [format, buffer] of files) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles({ name: `condition-drop.${format}`,
+      mimeType: "application/octet-stream", buffer });
+    await countBonds(17);
+    assert.deepEqual(roles(await save("cdxml")), updated);
+    assert.equal((await save("smiles")).toString().trim(), smiles);
+  }
+
+  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByRole("button", { name: "Commands…" }).click();
+  const panel = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = panel.getByRole("textbox", { name: "Drawing snapshot" });
+  const before = JSON.parse(await snapshot.inputValue());
+  const id = before.objects.find(object => object.text === "Heat").id;
+  const [arrow] = before.schemes[0].steps[0].arrows;
+  await panel.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: before.revision,
+    commands: [{ op: "move-reaction-condition", id, arrow, side: "above" }],
+  }));
+  await panel.getByRole("button", { name: "Preview commands" }).click();
+  await panel.getByRole("img", { name: "After commands" }).waitFor();
+  await panel.getByText("Preview snapshot", { exact: true }).click();
+  const after = JSON.parse(await panel.getByRole("textbox", { name: "Preview snapshot" }).inputValue());
+  assert.deepEqual(after.nodes, before.nodes);
+  assert.deepEqual(after.bonds, before.bonds);
+  assert.deepEqual(after.schemes[0].steps[0].above, [{ object: id }]);
+  assert.ok(after.objects.find(object => object.id === id).pos[1] < before.objects.find(object => object.id === arrow).from[1]);
+  assert.deepEqual(JSON.parse(await snapshot.inputValue()).schemes, before.schemes);
+  await panel.getByRole("button", { name: "Apply commands" }).click();
+  await panel.getByRole("button", { name: "Close drawing commands" }).click();
+  assert.deepEqual(roles(await save("cdxml")), original);
+  await canvas.press("Control+z");
+  assert.deepEqual(roles(await save("cdxml")), updated);
+});
+
 test("move a selected fused reaction intermediate by its shared bond without stretching", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const arrows = canvas.locator('path[fill="none"][stroke-width]');

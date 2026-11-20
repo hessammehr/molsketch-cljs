@@ -706,6 +706,12 @@
                :data-arrow-participant (when (not= :separator kind) (name kind))
                :data-arrow-separator (when (= :separator kind) item)
                :stroke (when error "#A86B00") :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))}]))
+   (when-let [{:keys [arrow role]} (get-in state [:gesture :condition-drop])]
+     (let [[l t r b] (picking/object-box document arrow)
+           pad (/ 5 zoom)]
+       [:rect {:x (- l pad) :y (- t pad) :width (+ (- r l) (* 2 pad))
+               :height (+ (- b t) (* 2 pad)) :rx pad
+               :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom)) :data-condition-drop (name role)}]))
    (when-let [id (get-in state [:gesture :connect-to])]
      (let [zoom (get-in state [:view :zoom])
            {:keys [runs] [[left top] [right bottom]] :box} (drawing/label-layout document id)

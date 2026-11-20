@@ -205,6 +205,24 @@
                    (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest native-resave-keeps-a-condition-moved-to-another-arrow
+  (async done
+    (let [source (cdxml/read (fs/readFileSync "test/fixtures/transfer/moved-reaction-condition.cdxml" "utf8"))
+          native (-> (fs/readFileSync "test/fixtures/native/moved-reaction-condition.cdx") cdx/read chemdraw/read)
+          placements (fn [document]
+                       (let [[first-step second-step] (first (vals (:schemes document)))
+                             captions (mapv (comp (:objects document) :object) (:below second-step))]
+                         (is (every? empty? [(:above first-step) (:below first-step) (:above second-step)]))
+                         (is (= (:products first-step) (:reactants second-step)))
+                         (is (= ["H2O" "Heat"] (mapv :text captions)))
+                         (mapv :pos captions)))]
+      (is (every? #(< % 0.01) (map v/distance (placements source) (placements native))))
+      (-> (js/Promise.all #js [(reaction-smiles/write source) (reaction-smiles/write native)])
+          (.then (fn [values]
+                   (is (= "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1" (aget values 0) (aget values 1)))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
 (deftest native-resave-keeps-a-moved-plus-separated-step
   (async done
     (let [source (cdxml/read (fs/readFileSync "test/fixtures/transfer/moved-esterification.cdxml" "utf8"))

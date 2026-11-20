@@ -101,13 +101,14 @@
         length (v/len chord)]
     (when (> length 1e-8)
       (let [axis (v/scale chord (/ 1 length))
-            normal (arrows/normal axis)
+            [nx ny :as normal] (arrows/normal axis)
+            above-side (if (or (neg? ny) (and (zero? ny) (neg? nx))) 1 -1)
             local (fn [p] (let [offset (v/displacement from p)]
                             [(v/inner-product axis offset) (v/inner-product normal offset)]))
             style (drawing/style document arrow)
             heights (map second (arrows/bounds-points (m/transform-object arrow local) style))
             width (if (= :bold (:line-type arrow)) (:bold-width style) (:line-width style))]
-        {:origin from :length length :axis axis :normal normal
+        {:origin from :length length :axis axis :normal normal :above-side above-side
          :extent [(- (reduce min 0 heights) (/ width 2)) (+ (reduce max 0 heights) (/ width 2))]}))))
 
 (defn- row-clearance [{:keys [normal extent]} half-size side]
@@ -119,10 +120,8 @@
 
 (defn place-condition [document arrow-id step role caption]
   (let [arrow (get-in document [:objects arrow-id])
-        {:keys [origin length axis normal extent]} (arrow-frame document arrow)
+        {:keys [origin length axis normal extent above-side]} (arrow-frame document arrow)
         center (v/translate origin (v/scale axis (/ length 2)))
-        [nx ny] normal
-        above-side (if (or (neg? ny) (and (zero? ny) (neg? nx))) 1 -1)
         side (if (= :above role) above-side (- above-side))
         outward (v/scale normal side)
         caption-style (drawing/style document caption)
@@ -139,6 +138,74 @@
         distance (+ (reduce max shaft-edge obstacle-edges) gap (box-radius box outward))
         ink-center (v/translate center (v/scale outward distance))]
     (assoc caption :pos (v/displacement (v/box-center box) ink-center))))
+
+(defn- condition-steps [document]
+  (for [[scheme steps] (:schemes document)
+        [index step] (map-indexed vector steps)]
+    [[:schemes scheme index] step]))
+
+(defn- condition-owner [document steps id]
+  (let [item [:objects id]]
+    (when (and (= :text (get-in document (conj item :kind)))
+               (= #{item} (m/expand-selection document #{item})))
+      (let [[[path step] & others] (for [[path step] steps
+                                        object (m/step-objects step)
+                                        :when (= id object)]
+                                    [path step])]
+        (when-not (seq others)
+          (some (fn [role]
+                  (when-let [entry (first (filter #(= id (:object %)) (get step role)))]
+                    {:path path :role role :entry entry}))
+                m/reaction-condition-roles))))))
+
+(defn- condition-destinations [document steps]
+  (let [uses (frequencies (mapcat (comp :arrows second) steps))]
+    (for [[path step] steps
+          :let [arrow (reactions/single-straight-arrow document step)]
+          :when (= 1 (uses arrow))
+          :let [frame (arrow-frame document (get-in document [:objects arrow]))]
+          :when frame]
+      {:path path :arrow arrow :frame frame})))
+
+(defn- place-linked-condition [document {:keys [path role entry]} destination side]
+  (if (= [path role] [(:path destination) side])
+    document
+    (let [id (:object entry)
+          document (update-in document (conj path role) #(filterv (partial not= entry) %))
+          caption (get-in document [:objects id])
+          placed (place-condition document (:arrow destination) (get-in document (:path destination)) side caption)]
+      (-> document (assoc-in [:objects id] placed)
+          (update-in (conj (:path destination) side) (fnil conj []) entry)))))
+
+(defn move-condition [document id arrow side]
+  (let [steps (condition-steps document)
+        owner (condition-owner document steps id)
+        destination (first (filter #(= arrow (:arrow %)) (condition-destinations document steps)))]
+    (when (and owner destination (#{:above :below} side))
+      (place-linked-condition document owner destination side))))
+
+(defn condition-drag [document id]
+  (let [steps (condition-steps document)]
+    (when-let [owner (condition-owner document steps id)]
+      {:owner owner :center (v/box-center (drawing/bounds document [] [id]))
+       :destinations (delay (vec (condition-destinations document steps)))})))
+
+(defn condition-drop [document {:keys [owner center destinations]} offset]
+  (let [point (v/translate center offset)
+        unit (get-in document [:style :bond-length])
+        margin (* 0.2 unit)
+        nearby (for [{:keys [frame] :as target} @destinations
+                     :let [{:keys [origin length axis normal above-side]} frame
+                           delta (v/displacement origin point)
+                           along (v/inner-product axis delta)
+                           height (v/inner-product normal delta)
+                           distance (abs height)]
+                     :when (and (< 0 along length) (<= margin distance (* 1.8 unit)))]
+                 (assoc target :distance distance :role (if (pos? (* above-side height)) :above :below)))
+        [{:keys [path role arrow distance] :as target} other] (sort-by :distance nearby)]
+    (when (and target (not= [path role] ((juxt :path :role) owner))
+               (or (nil? other) (> (- (:distance other) distance) margin)))
+      {:arrow arrow :role role :document (place-linked-condition document owner target role)})))
 
 (defn- row-offset [before after [l t r b :as box]]
   (let [center (v/box-center box)

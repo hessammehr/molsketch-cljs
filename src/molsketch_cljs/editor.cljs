@@ -848,6 +848,8 @@
         moving (if (= mode :move) (reaction-geometry/with-conditions doc selection) selection)
         atom (when (= mode :move) (atom-drag doc moving target))
         bond-only? (and (= :bonds (first target)) (= #{target} moving))
+        condition (when (and (= mode :move) (= :objects (first target)) (= #{target} moving))
+                    (reaction-geometry/condition-drag doc (second target)))
         branch (when (and (= mode :move) (not atom) (not bond-only?))
                  (arrange/selected-branch doc moving))
         reaction-source (when (and (= :arrow mode (:tool state)) (not (curved-arrow-tool? state))
@@ -865,6 +867,7 @@
                                   (and (= mode :move) (= :bonds (first target)) (> (count selection) 1))
                                   (assoc :moving-ring (delay (templates/moving-ring doc (second target) moving)))
                                   branch (assoc :branch-side branch)
+                                  condition (assoc :condition-drag condition)
                                   (and (= mode :move) (not atom))
                                   (assoc :duplicate (delay (let [[drawing items] (arrange/duplicate doc selection [0 0])]
                                                              {:document drawing :selection items
@@ -997,7 +1000,8 @@
               (merge joined (reaction-geometry/reflow-edited-participants base (:document joined))))
             (catch :default error {:kind :bonds :target target :error (.-message error)})))))))
 
-(defn preview-translation [state {:keys [base selection alignment join-anchor join-preview atom-drag bond-only? duplicate moving-ring]} delta modifiers]
+(defn preview-translation [state {:keys [base selection alignment join-anchor join-preview atom-drag bond-only?
+                                        duplicate moving-ring condition-drag]} delta modifiers]
   (let [free? (:alt modifiers)
         copy (when (and free? duplicate (not= [0 0] delta)) @duplicate)
         working (:document copy base)
@@ -1016,9 +1020,12 @@
         join (when-not (or (:align modifiers) free?)
                (if ring (preview-ring-join base ring delta zoom join-preview)
                  (preview-join working moving join-anchor delta zoom fixed-axis join-preview terminal)))
-        motion (or (when (:document join) join) (arrange/translation working moving offset))
+        drop (when (and condition-drag (not (or free? (:align modifiers) (:shift modifiers))) (> (* zoom (v/len delta)) 3))
+               (reaction-geometry/condition-drop base condition-drag delta))
+        motion (or drop (when (:document join) join) (arrange/translation working moving offset))
         spacing (reaction-spacing-message motion)]
     (update state :gesture assoc :branch-preview nil :guides (:guides snap) :join-preview join
+            :condition-drop (when drop (dissoc drop :document))
             :selection-preview (or (:selection join) (:selection copy) (:molecule whole)) :reaction-spacing-message spacing
             :drag-hint (or spacing
                            (cond copy "Duplicating artwork · Release Alt to move the original"
@@ -1028,6 +1035,8 @@
                                  bond-only? "Moving both bond ends · Alt to duplicate"
                                  whole "Moving the molecule · Alt to reshape one atom"
                                  ring "Drag this edge onto another ring to fuse · Alt duplicates"
+                                 drop (str "Release to move condition " (name (:role drop)) " the highlighted arrow")
+                                 condition-drag "Drag near a reaction arrow to move the condition · Alt duplicates"
                                  duplicate "Moving artwork · Alt to duplicate"))
             :preview (:document motion))))
 
@@ -1617,6 +1626,7 @@
                                         (assoc :selection (m/expand-selection doc selection) :hover nil
                                                :message (if (= kind :bonds) "Rings fused" "Atoms joined")))
                 moved? (cond-> (commit state doc)
+                         (get-in state [:gesture :condition-drop]) (assoc :message "Reaction condition moved")
                          (get-in state [:gesture :selection-preview]) (assoc :selection (get-in state [:gesture :selection-preview])))
                 :else (cond-> (cancel state)
                         (and (get-in gesture [:modifiers :shift]) (contains? (:before-selection gesture) (:target gesture)))

@@ -232,7 +232,7 @@
    "arrow" [:id :from :to :control :control2 :bend :arrow-type :style :equilibrium-ratio :shaft-spacing :head-profile]
    "set-arrow" [:id :properties]
    "set-arrow-handle" [:id :handle :at :follow-conditions]
-   "retarget-reaction-end" [:id :end :atom]
+   "retarget-reaction-end" [:id :end :atom] "move-reaction-condition" [:id :arrow :side]
    "set-equilibrium" [:id :equilibrium-ratio :shaft-spacing]
    "translate" [:items :delta :follow-conditions] "rotate" [:items :center :angle] "scale" [:items :center :factor]
    "rotate-branch" [:bond :fixed :angle]
@@ -419,6 +419,12 @@
                                     {:keys [document error]} (reaction-geometry/retarget-end document target (m/component document atom))]
                                 (require! (nil? error) error)
                                 (assoc context :document document))
+      "move-reaction-condition" (let [caption (reference context :objects id)
+                                       arrow (reference context :objects (:arrow command))
+                                       side (choice (:side command) #{:above :below} "condition side")
+                                       moved (reaction-geometry/move-condition document caption arrow side)]
+                                   (require! moved "Choose an individually linked caption and one straight reaction arrow")
+                                   (assoc context :document moved))
       "translate" (let [selection (targets context command) delta (point (:delta command))
                         follow? (:follow-conditions command false)
                         _ (require! (boolean? follow?) "follow-conditions must be true or false")

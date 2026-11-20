@@ -120,6 +120,38 @@
     (is (> (second (from-after 15)) (+ 10 (second (from-before 15)))))
     (is (thrown-with-msg? js/Error #"already has a role" (agent/execute context (assoc operation :atom 1))))))
 
+(deftest move-a-condition-past-an-existing-caption-on-a-reversed-arrow
+  (let [caption {:kind :text :text "Heat" :pos [46 55] :text-anchor "middle"
+                 :style {:font-size 9 :color "#21773F"} :runs [{:text "Heat" :face 1}]}
+        document (assoc m/blank
+                        :nodes {1 {:pos [10 70]} 2 {:pos [90 70]} 3 {:pos [190 105]}}
+                        :objects {4 {:kind :arrow :from [24 70] :to [77 70]}
+                                  5 {:kind :arrow :from [174 105] :to [108 105]}
+                                  6 caption
+                                  7 {:kind :text :text "H2O" :pos [141 122] :text-anchor "middle"
+                                     :style {:font-size 9}
+                                     :runs [{:text "H"} {:text "2" :face 32} {:text "O"}]}}
+                        :schemes {10 [{:id 8 :reactants [[1]] :products [[2]] :arrows [4] :above [{:object 6}]}
+                                      {:id 9 :reactants [[2]] :products [[3]] :arrows [5] :below [{:object 7}]
+                                       :atom-map [[2 3]] :manual-map [[2 3]]}]})
+        context {:document document :selection #{[:nodes 2]} :ids {"caption" [:objects 6] "arrow" [:objects 5]}}
+        operation {:op "move-reaction-condition" :id "caption" :arrow "arrow" :side "below"}
+        {moved :document :keys [selection]} (agent/execute context operation)
+        heat (get-in moved [:objects 6])
+        water-bottom (last (drawing/bounds moved [] [7]))
+        [_ heat-top] (drawing/bounds moved [] [6])]
+    (is (= (:selection context) selection))
+    (is (= (:nodes document) (:nodes moved)))
+    (is (= (dissoc (:objects document) 6) (dissoc (:objects moved) 6)))
+    (is (= (dissoc caption :pos) (dissoc heat :pos)))
+    (is (every? empty? ((juxt :above :below) (get-in moved [:schemes 10 0]))))
+    (is (= [{:object 7} {:object 6}] (get-in moved [:schemes 10 1 :below])))
+    (is (= [[2 3]] (get-in moved [:schemes 10 1 :manual-map])))
+    (is (< (abs (- heat-top water-bottom (* 0.3 (get-in moved [:style :bond-length])))) 1e-8))
+    (is (= moved (:document (agent/execute (assoc context :document moved) operation))))
+    (is (thrown-with-msg? js/Error #"individually linked"
+          (agent/execute (update-in context [:document :schemes 10 1 :below] conj {:object 6}) operation)))))
+
 (deftest command-comparison-frames-follow-edits-and-reaction-metadata
   (let [before (-> ethanol
                    (assoc-in [:objects 10] {:kind :text :text "Unrelated caption" :pos [700 700]})
