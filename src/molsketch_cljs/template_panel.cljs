@@ -42,7 +42,7 @@
     (cond
       (or (str/blank? name) (empty? selection)) nil
       (contains? @library name) (swap! app-state assoc :template-message "A saved template already has that name.")
-      :else (let [fragment (m/selected-document (editor/document snapshot) selection)]
+      :else (let [fragment (m/copy-document (editor/document snapshot) selection)]
               (persist! session (assoc @library name fragment) (str "Saved " name))))))
 
 (defn thumbnail [fragment & [attrs targets]]

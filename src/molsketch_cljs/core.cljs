@@ -35,7 +35,7 @@
 
 (defn message! [{:keys [app-state]} text] (swap! app-state assoc :message text))
 (defn current [{:keys [app-state]}] (editor/document @app-state))
-(defn exported [{:keys [app-state] :as session}] (m/selected-document (current session) (:selection @app-state)))
+(defn exported [{:keys [app-state] :as session}] (m/copy-document (current session) (:selection @app-state)))
 (defn exported-smiles [{:keys [app-state] :as session}]
   (reaction-smiles/selection-document (current session) (:selection @app-state)))
 
@@ -125,7 +125,7 @@
         (try
           (let [document (editor/document state)
                 selection (m/expand-selection document (:selection state))]
-            (-> (transfer/copy-svg (m/selected-document document selection))
+            (-> (transfer/copy-svg (m/copy-document document selection))
                 (.then #(finish! true (str "Selection cut · " %)))
                 (.catch failed!)))
           (catch :default error (failed! error)))))))

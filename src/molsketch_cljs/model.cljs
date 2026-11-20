@@ -416,6 +416,33 @@
                                       anchor))))
       document)))
 
+(defn- with-alternative-definitions [document selection]
+  (let [components (components document)
+        definitions (mapv (fn [{:keys [items] :as definition}]
+                            (let [seeds (selection-nodes document items)
+                                  atoms (into #{} cat (filter #(some seeds %) components))]
+                              (assoc definition :items (into (molecular-items document atoms)
+                                                            (filter #(get-in document %)) items))))
+                          (:alternative-definitions document))]
+    (loop [items (set selection)]
+      (let [nodes (selection-nodes document items)
+            active-query? #(and (nodes %) (not (get-in document [:nodes % :replace-source-atom?])))
+            expanded (reduce (fn [items {:keys [queries] members :items}]
+                               (if (or (some active-query? queries) (some items members))
+                                 (into items members) items)) items definitions)]
+        (if (= expanded items) items (recur expanded))))))
+
+(defn- retain-alternative-definitions [document]
+  (if-not (seq (:alternative-definitions document)) document
+    (let [definitions (keep (fn [{:keys [items queries]}]
+                              (when-let [items (not-empty (into #{} (filter #(get-in document %)) items))]
+                                {:items items
+                                 :queries (into #{} (filter #(when-let [node (get-in document [:nodes %])]
+                                                                (not (:replace-source-atom? node)))) queries)}))
+                            (:alternative-definitions document))]
+      (if (seq definitions) (assoc document :alternative-definitions (vec definitions))
+        (dissoc document :alternative-definitions)))))
+
 (defn selected-document [document selection]
   (if (empty? selection)
     document
@@ -432,7 +459,14 @@
           (dissoc :source :mol-source)
           (cond-> (or (:cdx-source document) (seq (:cdx-imports document)))
             (assoc-in [:cdx-source :partial?] true))
-          retain-arrow-anchors retain-brackets retain-groups retain-warnings retain-aromatic ring-fills/retain retain-schemes))))
+          retain-alternative-definitions retain-arrow-anchors retain-brackets retain-groups retain-warnings
+          retain-aromatic ring-fills/retain retain-schemes))))
+
+(defn copy-document [document selection]
+  ;; Include the definitions needed by a query when the drawing leaves its
+  ;; source. Selection geometry and edits continue to use the selected items.
+  (selected-document document (if (and (seq selection) (seq (:alternative-definitions document)))
+                                (with-alternative-definitions document selection) selection)))
 
 (defn delete-selection [document selection]
   (let [ids (into #{} (keep (fn [[k id]] (when (= k :nodes) id))) selection)
@@ -445,7 +479,7 @@
         (update :objects #(apply dissoc % (map second (:objects selected))))
         (cond-> (and (seq ids) (drawing-records document))
           (assoc :records (records-for-nodes document (into #{} (remove ids) (keys (:nodes document))))))
-        retain-arrow-anchors retain-brackets retain-groups retain-warnings retain-aromatic ring-fills/retain
+        retain-alternative-definitions retain-arrow-anchors retain-brackets retain-groups retain-warnings retain-aromatic ring-fills/retain
         (reconcile-schemes document))))
 
 (defn- skeletal-carbon? [{:keys [elem charge radical label-visibility] :as node}]
@@ -900,6 +934,10 @@
                                                             (update :bonds #(into #{} (map (fn [id] (ids [:bonds id]))) %)))) systems)))))
                        (current-aromatic fragment))
         fills (ring-fills/remap (:ring-fills fragment) node-id)
+        definitions (mapv (fn [{:keys [items queries]}]
+                            {:items (into #{} (keep (fn [[kind :as item]] (when-let [id (ids item)] [kind id]))) items)
+                             :queries (into #{} (keep node-id) queries)})
+                          (:alternative-definitions fragment))
         schemes (into {} (map (fn [[id steps]] [(ids [:schemes id]) (mapv #(remap-step % ids) steps)])) (:schemes fragment))
         records (or (drawing-records fragment) [(drawing-record fragment)])]
     [(-> result
@@ -907,6 +945,7 @@
            (assoc :style (:style fragment)))
          (cond-> (seq aromatic) (update :aromatic (fnil into []) aromatic))
          (cond-> (seq fills) (update :ring-fills merge fills))
+         (cond-> (seq definitions) (update :alternative-definitions (fnil into []) definitions))
          (cond-> (seq schemes) (update :schemes merge schemes))
          (cond-> (or (:cdx-source fragment) (seq (:cdx-imports fragment)))
            (update :cdx-imports (fnil conj []) (cond-> {:document fragment :ids ids :offset offset}

@@ -16,6 +16,8 @@
         (throw (ex-info "The drawing contains invalid group membership" {}))))
     (when-not (ring-fills/valid? document)
       (throw (ex-info "The drawing contains an invalid ring fill" {})))
-    (molfile/validate (model/retain-arrow-anchors (chemdraw/restore-legacy-brackets (merge model/blank document))))))
+    (molfile/validate (-> (merge model/blank document)
+                          chemdraw/restore-legacy-brackets chemdraw/restore-legacy-alternatives
+                          model/retain-arrow-anchors))))
 
 (defn write [document] (pr-str (chemdraw/compact-source document)))

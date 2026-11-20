@@ -50,6 +50,7 @@
    [0x442 "ShowTerminalCarbonLabels" :implied] [0x443 "ShowNonTerminalCarbonLabels" :implied]
    [0x444 "HideImplicitHydrogens" :implied] [0x445 "ShowAtomEnhancedStereo" :bool]
    [0x446 "EnhancedStereoType" :enum8 stereo/xml-names] [0x447 "EnhancedStereoGroupNum" :u16]
+   [0x44b "ExternalConnectionNum" :u8]
    [0x500 "Racemic" :bool] [0x501 "Absolute" :bool] [0x502 "Relative" :bool] [0x505 "ConnectionOrder" :ids]
    [0x600 "Order" :enum {1 "1" 2 "2" 4 "3" 8 "4" 16 "5" 32 "6" 64 "0.5" 128 "1.5" 256 "2.5" 512 "3.5"
                              1024 "4.5" 2048 "5.5" 4096 "dative" 8192 "ionic" 16384 "hydrogen" 32768 "threecenter"}]
@@ -87,6 +88,7 @@
    [0xa37 "FillType" :enum {0 "Unspecified" 1 "None" 2 "Solid" 3 "Shaded" 4 "Hatched"}]
    [0xa38 "Closed" :bool] [0xa3b "NoGo" :enum8 {0 "Unspecified" 1 "None" 2 "Cross" 3 "Hash"}]
    [0xa3c "CornerRadius" :i16]
+   [0xb00 "TextFrame" :rectangle] [0xb01 "GroupFrame" :rectangle] [0xb02 "Valence" :i16]
    [0xb82 "BasisObjects" :ids] [0xbb1 "ChemicalPropertyDisplayID" :u32]
    [0xc00 "ReactionStepAtomMap" :ids]
    [0xc01 "ReactionStepReactants" :ids] [0xc02 "ReactionStepProducts" :ids] [0xc03 "ReactionStepPlusses" :ids]

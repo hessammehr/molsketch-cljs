@@ -4,6 +4,7 @@
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.cdx-alternatives :as alternatives]
             [molsketch-cljs.formats.cdx-anchors :as anchors]
             [molsketch-cljs.formats.cdx-arc :as arc]
             [molsketch-cljs.formats.cdx-aromatic :as circular]
@@ -560,6 +561,7 @@
             groups (layout/read-groups tree document)
             document (cond-> document (seq groups) (assoc :groups groups))
             document (anchors/restore tree (attach-brackets document tree fonts))
+            document (alternatives/read-definitions tree document)
             {:keys [schemes corrected-arrows restored-captions reoriented-maps? merged-routes? ignored-mechanism-steps]}
             (reactions/read-schemes tree document)
             document (cond-> document
@@ -1491,6 +1493,7 @@
         tree (reduce-kv source/replace-reference (write-abbreviations document resources tree) rewired)
         retained-steps (into #{} (map :id) (mapcat val (:schemes (m/retain-schemes document))))
         tree (source/restrict-tree tree baseline present partial? retained-steps)
+        tree (alternatives/move-frames tree baseline document)
         tree (move-bracket-graphics tree baseline document)
         tree (if (seq rewired) (coalesce-rewired-fragments tree document (set (vals rewired))) tree)]
     (-> (reactions/write-schemes tree document (:schemes baseline)
@@ -1562,6 +1565,15 @@
             (update :objects merge current)
             (update-in [:cdx-source :baseline :objects] merge original)))
       document)))
+
+(defn restore-legacy-alternatives [document]
+  (if-let [tree (and (not (contains? document :alternative-definitions)) (get-in document [:cdx-source :tree]))]
+    (let [restored (alternatives/read-definitions tree document)]
+      (cond-> restored
+        (:alternative-definitions restored)
+        (-> (update-in [:cdx-source :tree] alternatives/project-legacy-properties)
+            (update-in [:cdx-source :baseline] #(alternatives/read-definitions tree %)))))
+    document))
 
 (defn place-on-page
   "Keep new/selected artwork inside the native page; retain imported page layouts."

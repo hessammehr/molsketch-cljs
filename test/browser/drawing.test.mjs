@@ -3357,6 +3357,117 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
   }
 });
 
+test("a selected ChemDraw query carries its R-group definition through copy and drop", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  const original = await readFile(new URL("../fixtures/native/named-r-group.cdxml", import.meta.url));
+  const open = async (name, buffer) => {
+    await file.click();
+    await tools.locator('input[type=file]').setInputFiles({ name, mimeType: "application/octet-stream", buffer });
+  };
+  const save = async (stem, format, selection = false) => {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${selection ? "selection as " : ""}${format.toUpperCase()}`, exact: true }).click()]);
+    const name = `${stem}.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    return { name, buffer: await readFile(await download.path()) };
+  };
+  const checkGroups = (buffer, count) => {
+    const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+    const groups = Array.from(xml.getElementsByTagName("altgroup"));
+    const atoms = Array.from(xml.getElementsByTagName("n"));
+    const queries = atoms.filter(atom => atom.getAttribute("NodeType") === "NamedAlternativeGroup");
+    assert.equal(groups.length, count);
+    assert.equal(queries.length, count);
+    assert.deepEqual(queries.map(atom => atom.getAttribute("AltGroupID")).sort(),
+      groups.map(group => group.getAttribute("id")).sort());
+    return groups.map(group => {
+      const query = queries.find(atom => atom.getAttribute("AltGroupID") === group.getAttribute("id"));
+      const pair = attribute => group.getAttribute(attribute).split(/\s+/).map(Number);
+      const [x, y] = query.getAttribute("p").split(/\s+/).map(Number);
+      assert.equal(group.getElementsByTagName("fragment").length, 2);
+      const ports = Array.from(group.getElementsByTagName("n"))
+        .filter(atom => atom.getAttribute("NodeType") === "ExternalConnectionPoint");
+      assert.deepEqual(ports.map(atom => atom.getAttribute("ExternalConnectionNum")), ["1", "1"]);
+      assert.equal(group.getAttribute("Valence"), "1");
+      const title = Array.from(group.childNodes).find(node => node.nodeName === "t");
+      assert.equal(title?.textContent, "R1");
+      const textFrame = pair("TextFrame");
+      const groupFrame = pair("GroupFrame");
+      for (const [actual, expected] of [[textFrame, [50.06, -19, 140.06, -1]],
+        [groupFrame, [50.06, -1, 140.06, 36]]]) {
+        for (let i = 0; i < expected.length; i++) near(actual[i] - (i % 2 ? y : x), expected[i], 0.002);
+      }
+      return textFrame[0];
+    });
+  };
+
+  await open("named-r-group.cdxml", original);
+  await countBonds(5);
+  await canvas.getByText("Unrelated caption", { exact: true }).waitFor();
+  const parentBond = canvas.locator('[data-bond="5"] line').first();
+  const target = await parentBond.evaluate(line => {
+    const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.dblclick(...target);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await file.click();
+  await tools.getByRole("button", { name: "Copy vector artwork", exact: true }).click();
+  await page.getByRole("status").getByText(/SVG (artwork|link) copied/).waitFor();
+  assert.match(await page.evaluate(() => navigator.clipboard.readText()), /^data:image\/svg\+xml;base64,/);
+  const xml = await save("selected-r-group", "cdxml", true);
+  checkGroups(xml.buffer, 1);
+  assert.doesNotMatch(xml.buffer.toString(), /Unrelated caption/);
+  const cdx = await save("selected-r-group", "cdx", true);
+  await open(cdx.name, cdx.buffer);
+  await countBonds(5);
+  await canvas.getByText("Unrelated caption", { exact: true }).waitFor({ state: "detached" });
+  checkGroups((await save("reopened-r-group", "cdxml")).buffer, 1);
+
+  await file.click();
+  await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+  await countBonds(0);
+  await tool("Bond");
+  await click(100, 170);
+  await countBonds(1);
+  await tool("Select");
+  for (const [index, sample] of [cdx, xml].entries()) {
+    const at = [400 + index * 540, 350];
+    const [clientX, clientY] = await point(at);
+    await canvas.evaluate((element, { name, bytes, clientX, clientY }) => {
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File([new Uint8Array(bytes)], name, { type: "application/octet-stream" }));
+      element.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true,
+        dataTransfer, clientX, clientY, shiftKey: true }));
+    }, { name: sample.name, bytes: [...sample.buffer], clientX, clientY });
+    await page.getByRole("status").getByText(/Click or press Enter to place/).waitFor();
+    await click(...at);
+    await countBonds(6 + index * 5);
+  }
+  await canvas.press("Control+z");
+  await countBonds(6);
+  await canvas.press("Control+Shift+z");
+  await countBonds(11);
+  await click(1130, 450);
+  await screenshot(page, "composed-r-group-queries.png");
+  const placed = await save("composed-r-group-queries", "cdxml");
+  const [first, second] = checkGroups(placed.buffer, 2).sort((a, b) => a - b);
+  near(second - first, 216, 0.01);
+  const compound = await save("composed-r-group-queries", "cdx");
+  await open(compound.name, compound.buffer);
+  await countBonds(11);
+  checkGroups((await save("reopened-composed-r-groups", "cdxml")).buffer, 2);
+  await page.mouse.move(...await point([670, 548]));
+  await canvas.press(process.platform === "darwin" ? "Meta+v" : "Control+v");
+  await countBonds(16);
+  checkGroups((await save("pasted-r-group", "cdxml")).buffer, 3);
+});
+
 test("choose an imported atom and ring bond to attach and fuse native drawings", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   await tool("Benzene");

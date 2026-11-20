@@ -79,7 +79,7 @@
 
 (defn duplicate [document selection offset]
   (when-not (seq selection) (throw (ex-info "Select something to duplicate" {})))
-  (m/append-document document (m/selected-document document selection) offset))
+  (m/append-document document (m/copy-document document selection) offset))
 
 (defn translation [document selection offset]
   (reaction-geometry/reflow-participants document

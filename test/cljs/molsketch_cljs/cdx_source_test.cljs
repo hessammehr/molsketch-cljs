@@ -40,6 +40,54 @@
   (let [ids (set (map :id (source/objects tree)))]
     (every? #(or (zero? %) (ids %)) (mapcat source/references (source/objects tree)))))
 
+(deftest named-alternative-definitions-stay-with-their-query
+  (letfn [(older-tree [object]
+            (let [tags [0xb00 0xb01 0xb02 0x44b]]
+              (cond-> (update object :properties #(apply dissoc % tags))
+                (:xml object) (update-in [:xml :properties] #(apply dissoc % tags))
+                (seq (:children object)) (update :children #(mapv older-tree %)))))]
+    (let [document (cdxml/read (fs/readFileSync "test/fixtures/native/named-r-group.cdxml" "utf8"))
+          selection #{[:nodes 1] [:nodes 2] [:nodes 3]}
+          scope #(m/copy-document % selection)
+          selected (scope document)
+          older (-> document (dissoc :alternative-definitions)
+                    (update-in [:cdx-source :tree] older-tree)
+                    (update-in [:cdx-source :baseline] dissoc :alternative-definitions))
+          restored (scope (native/read (pr-str older)))
+          [edited new-atom] (m/add-atom document [210 80])
+          edited (m/connect edited 29 new-atom)
+          delta [11 -7]
+          moved (m/transform-selection selected (m/all-items selected) #(v/translate % delta))
+          native-tree (cdx/read (fs/readFileSync "test/fixtures/native/named-r-group-selection.cdx"))
+          frame-tags [0xb00 0xb01]
+          group #(first (tagged % 0x800a))
+          frames #(mapv (fn [tag] (chemdraw/prop (group %) tag)) frame-tags)
+          expected (frames native-tree)]
+      (is (= (:alternative-definitions selected) (:alternative-definitions restored)))
+      (is (= #{105} (set (keys (:objects selected))))
+          "The selected artwork contains the definition title and excludes the neighbouring caption")
+      (is (= 2 (count (:bonds (m/selected-document document selection)))))
+      (is (= 3 (count (:bonds (m/copy-document document #{[:bonds 25]}))))
+          "Selecting part of a definition retains the full definition")
+      (is (= 2 (count (:bonds (scope (assoc-in document [:nodes 3 :replace-source-atom?] true)))))
+          "Replacing a query node removes its dependency")
+      (let [tree (chemdraw/write (scope edited))]
+        (is (some #(= new-atom (:id %)) (tagged (group tree) 0x8004))
+            "New atoms attached to an alternative survive the query copy"))
+      (doseq [tree [(chemdraw/write selected) native-tree (chemdraw/write restored)
+                    (chemdraw/write (svg/read (svg/write selected)))]]
+        (let [{group-id :id} (group tree)
+              nodes (tagged tree 0x8004)
+              endpoints (filter #(= 12 (chemdraw/number-prop % 0x400 0)) nodes)
+              query (first (filter #(= 9 (chemdraw/number-prop % 0x400 0)) nodes))]
+          (is (no-dangling-references? tree))
+          (is (= expected (frames tree)))
+          (is (= group-id (chemdraw/number-prop query 0x434 0)))
+          (is (= 1 (chemdraw/number-prop (group tree) 0xb02 0)))
+          (is (= [1 1] (mapv #(chemdraw/number-prop % 0x44b 0) endpoints)))))
+      (is (= (mapv #(source/translate %1 %2 delta) frame-tags expected)
+             (frames (chemdraw/write moved)))))))
+
 (deftest fusion-of-a-saved-native-fragment-creates-one-connection-table
   (let [host (cdxml/read (str "<CDXML><page id='50'><fragment id='20' custom='host'>"
                               "<n id='1' p='50 50'/><n id='2' p='50 70'/>"
