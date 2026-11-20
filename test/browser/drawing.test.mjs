@@ -2367,6 +2367,8 @@ test("choose a pictured arrow style and bend through straight with a live snap o
   assert.equal(await focusedStyle(), "Curved arrow");
   await page.keyboard.press("Enter");
   await drawer.waitFor({ state: "hidden" });
+  const bendControl = page.getByRole("slider", { name: "New arrow bend" });
+  await bendControl.waitFor();
   await arrow.press("ArrowDown");
   assert.equal(await focusedStyle(), "Curved arrow");
   await page.keyboard.press("Escape");
@@ -2376,7 +2378,7 @@ test("choose a pictured arrow style and bend through straight with a live snap o
   await arrowStyle(tools, "Curved arrow");
   await tool("Select");
   await tool("Arrow");
-  await page.getByRole("slider", { name: "New arrow bend" }).waitFor();
+  await bendControl.waitFor();
   await drag([350, 250], [510, 250]);
   const handle = key => canvas.locator(`[data-arrow-handle=":${key}"]`);
   const position = key => handle(key).evaluate(handle => {
@@ -3215,7 +3217,7 @@ test("draw, link and reopen a two-step route with a fused ring and a mechanism a
   });
   const grip = [onShaft[0] - box.x, onShaft[1] - box.y];
   await page.mouse.move(...onShaft);
-  await page.getByText("Drag the shaft to change the bend", { exact: true }).waitFor();
+  await page.getByText("Drag the shaft to bend · ⌘/Ctrl bypasses snap", { exact: true }).waitFor();
   await drag(grip, [grip[0], grip[1] - 42]);
   await page.waitForFunction(y => {
     const handle = document.querySelector('[data-arrow-handle=":bend"]');
