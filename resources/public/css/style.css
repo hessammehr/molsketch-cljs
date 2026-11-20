@@ -214,6 +214,7 @@
 :where(.molsketch-editor) .dialog-shade { position: absolute; inset: 0; z-index: 10; background: #26383b40; display: grid; place-items: center; }
 :where(.molsketch-editor) .structure-dialog { width: min(520px, calc(100% - 32px)); padding: 24px; background: #f5f5f2; border-radius: 8px; box-shadow: 0 8px 40px #0003; }
 :where(.molsketch-editor) .structure-dialog label { display: block; font-size: 17px; font-weight: 600; margin-bottom: 14px; }
+:where(.molsketch-editor) .structure-dialog .link-reaction-steps { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; }
 :where(.molsketch-editor) .structure-dialog textarea { display: block; width: 100%; min-height: 140px; margin-bottom: 16px; padding: 12px; border: 1px solid #d5ded9; font: 12px/1.5 monospace; resize: vertical; }
 :where(.molsketch-editor) .structure-dialog > div { display: flex; justify-content: flex-end; gap: 8px; }
 :where(.molsketch-editor) .condensation-dialog input { width: 100%; padding: 9px; border: 1px solid #d5ded9; border-radius: 4px; font: inherit; }

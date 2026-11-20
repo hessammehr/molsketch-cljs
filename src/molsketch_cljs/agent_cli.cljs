@@ -15,13 +15,14 @@
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.chemistry :as chemistry]))
 
-(def usage "molsketch agent — --input FILE | --new, [--plan JSON_FILE | -], [--inspect JSON_FILE], [--write FILE]…\nOutputs: .molsketch .svg .emf .cdx .cdxml .mol .sdf .smi. Without --inspect, prints the drawing snapshot.")
+(def usage "molsketch agent — --input FILE | --new, [--link-steps], [--plan JSON_FILE | -], [--inspect JSON_FILE], [--write FILE]…\nOutputs: .molsketch .svg .emf .cdx .cdxml .mol .sdf .smi. Without --inspect, prints the drawing snapshot.")
 
 (defn options [args]
   (loop [args args result {:write []}]
     (if-let [flag (first args)]
       (cond
         (= flag "--new") (recur (rest args) (assoc result :new true))
+        (= flag "--link-steps") (recur (rest args) (assoc result :link-steps? true))
         (= flag "--help") (assoc result :help true)
         (#{"--input" "--plan" "--inspect" "--write"} flag)
         (do (agent/require! (and (second args) (not (str/starts-with? (second args) "--"))) (str "Missing value for " flag))
@@ -29,11 +30,11 @@
                                    (assoc result (keyword (subs flag 2)) (second args)))))
         :else (throw (ex-info (str "Unknown option " flag) {}))) result)))
 
-(defn read-input [filename]
+(defn read-input [filename link-steps?]
   (case (str/lower-case (path/extname filename))
     ".cdx" (transfer/read-binary (fs/readFileSync filename))
     ".ket" (js/Promise.resolve (ket/read (fs/readFileSync filename "utf8")))
-    (transfer/read-text (fs/readFileSync filename "utf8") filename)))
+    (transfer/read-text (fs/readFileSync filename "utf8") filename nil {:link-steps? link-steps?})))
 
 (defn encode [document filename]
   (case (str/lower-case (path/extname filename))
@@ -64,14 +65,14 @@
       (-> (js/Promise.resolve (encode document filename))
           (.then (fn [content] {:path filename :content content :warnings warnings}))))))
 
-(defn run [{:keys [input new plan inspect write]}]
+(defn run [{:keys [input new plan inspect write link-steps?]}]
   (agent/require! (not= (boolean input) (boolean new)) "Choose --input FILE or --new")
   (let [outputs (cond-> write inspect (conj inspect))
         resolved (mapv #(path/resolve %) outputs)
         protected (set (map #(path/resolve %) (remove #(or (nil? %) (= "-" %)) [input plan])))]
     (agent/require! (= (count resolved) (count (set resolved))) "Output paths must be distinct")
     (agent/require! (not-any? protected resolved) "An output must not overwrite its input or command plan")
-    (-> (if input (read-input input) (js/Promise.resolve m/blank))
+    (-> (if input (read-input input link-steps?) (js/Promise.resolve m/blank))
         (.then (fn [document]
                  (if plan (agent/apply-plan document #{} (agent/parse (fs/readFileSync (if (= plan "-") 0 plan) "utf8")))
                    {:document document :selection #{} :ids {}})))

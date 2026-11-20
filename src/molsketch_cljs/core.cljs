@@ -176,10 +176,11 @@
     (some-> @svg-element .focus)
     (receive-import! session source (point session event) (.-shiftKey event) "Could not drop drawing: ")))
 
-(defn submit-structure! [{:keys [app-state svg-element] :as session} value position preview?]
+(defn submit-structure! [{:keys [app-state svg-element] :as session} {:keys [value position link-steps?]} preview?]
   (swap! app-state dissoc :structure-input)
   (some-> @svg-element .focus)
-  (receive-import! session (transfer/read-text value nil (:style (current session))) position preview? "Could not insert structure: "))
+  (receive-import! session (transfer/read-text value nil (:style (current session)) {:link-steps? link-steps?})
+                   position preview? "Could not insert structure: "))
 
 (defn finish-cleanup! [{:keys [app-state svg-element]} apply?]
   (swap! app-state editor/finish-cleanup apply?)
@@ -2208,19 +2209,25 @@
        [template-panel/join-site-picker session (:template state)])
      (when-let [edit (:stereo-edit state)] [stereo-editor session edit])
      (when-let [edit (:condense-edit state)] [condensation-dialog session edit])
-     (when-let [{:keys [value position]} (:structure-input state)]
+     (when-let [{:keys [value link-steps?] :as input} (:structure-input state)]
        [:div.dialog-shade
         [:form.structure-dialog {:role "dialog" :aria-label "Insert a structure"
-                                  :on-submit #(do (.preventDefault %) (submit-structure! session value position false))}
+                                  :on-submit #(do (.preventDefault %) (submit-structure! session input false))
+                                  :on-key-down #(when (= "Escape" (.-key %))
+                                                  (.preventDefault %) (.stopPropagation %)
+                                                  (swap! app-state dissoc :structure-input)
+                                                  (some-> @svg-element .focus))}
          [:label {:for (str id-prefix "-chemical-input")} "Insert a structure"]
          [:textarea {:id (str id-prefix "-chemical-input") :auto-focus true :value value :placeholder "Paste molecule or reaction SMILES, a MOL/SDF record, or molsketch SVG"
-                     :on-change #(swap! app-state assoc-in [:structure-input :value] (.-value (.-target %)))
-                     :on-key-down #(when (= "Escape" (.-key %))
-                                     (.preventDefault %) (.stopPropagation %)
-                                     (swap! app-state dissoc :structure-input) (some-> @svg-element .focus))}]
+                     :on-change #(swap! app-state assoc-in [:structure-input :value] (.-value (.-target %)))}]
+         (when (reaction-smiles/multiple-reaction-records? value)
+           [:label.link-reaction-steps {:title "Reuse intermediates with matching structure, stereochemistry and atom maps"}
+            [:input {:type "checkbox" :checked (boolean link-steps?)
+                     :on-change #(swap! app-state assoc-in [:structure-input :link-steps?] (.-checked (.-target %)))}]
+            "Link matching reaction steps"])
          [:div [:button {:type "button" :on-click #(do (swap! app-state dissoc :structure-input) (some-> @svg-element .focus))} "Cancel"]
           [:button {:type "button" :disabled (str/blank? value)
-                    :on-click #(submit-structure! session value position true)} "Preview placement"]
+                    :on-click #(submit-structure! session input true)} "Preview placement"]
           [:button {:type "submit" :disabled (str/blank? value)} "Insert"]]]])
      (when-not (:reaction-edit state)
        [:footer

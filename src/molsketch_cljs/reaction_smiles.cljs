@@ -1,5 +1,5 @@
 (ns molsketch-cljs.reaction-smiles
-  "Daylight reaction SMILES with one independent reaction step per record."
+  "Daylight reaction SMILES and optional assembly of matching records into routes."
   (:require [clojure.set :as set]
             [clojure.string :as str]
             [molsketch-cljs.arrange :as arrange]
@@ -22,6 +22,11 @@
         (when (and (empty? (first parts)) (empty? (peek parts)))
           (throw (ex-info "Reaction SMILES needs at least one reactant or product" {})))
         parts))))
+
+(defn multiple-reaction-records? [text]
+  (try
+    (= 2 (count (take 2 (keep sections (remove str/blank? (str/split-lines text))))))
+    (catch :default _ false)))
 
 (defn place-component [document fragment x y]
   (if-not fragment
@@ -125,6 +130,95 @@
                      (throw (ex-info "Use CDXML to keep enhanced stereochemistry in a reaction" {})))
                    text))))))
 
+(defn- component-signatures [document]
+  (let [entries (for [[scheme [step]] (sort-by key (:schemes document))
+                      role m/reaction-molecule-roles atoms (role step)]
+                  {:scheme scheme :role role :atoms atoms
+                   :numbers (into {} (keep (fn [id] (when-let [number (get-in document [:nodes id :atom-map])]
+                                                       [id number]))) atoms)})]
+    (-> (js/Promise.all (into-array (for [{:keys [atoms numbers] :as entry} entries]
+                                         (-> (write-role document atoms numbers)
+                                             (.then #(assoc entry :signature [% (count atoms)]))))))
+        (.then #(group-by :signature (array-seq %))))))
+
+(defn- shared-intermediate [entries]
+  (let [{left :reactants right :products} (group-by :role entries)]
+    (when (and (seq left) (seq right) (= 1 (min (count left) (count right)))
+               (apply distinct? (map :scheme entries))
+               (every? (fn [{:keys [numbers]}] (= (count numbers) (count (set (vals numbers))))) entries))
+      {:keep (first right) :replace (remove #{(first right)} entries)
+       :schemes (set (map :scheme entries))})))
+
+(defn- remap-intermediates [document matches steps]
+  (let [roles (into {} (for [{:keys [keep replace]} matches entry replace] [(:atoms entry) (:atoms keep)]))
+        atoms (into {} (for [{:keys [keep replace]} matches
+                             :let [retained (set/map-invert (:numbers keep))]
+                             entry replace [id number] (:numbers entry)]
+                         [id (retained number)]))
+        remap (fn [step]
+                (-> (reduce #(update %1 %2 (fn [side] (mapv (fn [mol] (roles mol mol)) side))) step m/reaction-molecule-roles)
+                    (reactions/update-maps (fn [pairs] (mapv #(mapv (fn [id] (atoms id id)) %) pairs)))
+                    (assoc :pluses [])))
+        removed (into (into #{} (comp (mapcat identity) (map #(vector :nodes %))) (keys roles))
+                      (comp (mapcat :pluses) (map #(vector :objects %))) steps)]
+    [(m/delete-selection (dissoc document :schemes) removed) (mapv remap steps)]))
+
+(defn- route-separators [document step]
+  (for [role m/reaction-molecule-roles
+        :let [molecules (sort-by second (map (fn [atoms]
+                                               [atoms (arrange/bounds document (layout/atom-items document atoms))])
+                                             (role step)))]
+        [[a [_ t r b]] [z [l tt _ bb]]] (partition 2 1 molecules)]
+    [#{a z} [(/ (+ r l) 2) (/ (+ t b tt bb) 4)]]))
+
+(defn- add-route-separators [document steps]
+  (let [slots (mapv #(route-separators document %) steps)
+        first-id (m/next-id document)
+        slots-by-pair (into {} cat slots)
+        ids (zipmap (sort-by (comp vec sort) (keys slots-by-pair)) (iterate inc first-id))
+        objects (into {} (map (fn [[pair pos]] [(ids pair) (m/plus-mark document pos)])) slots-by-pair)]
+    [(update document :objects merge objects)
+     (mapv #(assoc %1 :pluses (mapv (comp ids first) %2) :follow-participants? true) steps slots)]))
+
+(defn- linked-route [document schemes matches]
+  (let [steps (vec (mapcat (:schemes document) schemes))
+        original (m/selected-document document (into #{} (mapcat reactions/step-items) steps))]
+    (if (= 1 (count schemes)) original
+      (try
+        (let [[route steps] (remap-intermediates original matches steps)
+              scheme (first schemes)
+              placed (reactions/apply-draft (layout/arrange-reaction route steps) scheme steps)
+              [placed steps] (add-route-separators placed steps)
+              placed (assoc-in placed [:schemes scheme] steps)]
+          ;; Include the separators' own widths in the final row spacing.
+          (if (some (comp seq :pluses) steps) (layout/arrange-reaction placed steps) placed))
+        (catch :default error
+          (update original :warnings (fnil conj [])
+                  {:kind :smiles-route-layout :message (str "Kept these steps separate. " (.-message error))}))))))
+
+(defn connect-records
+  "Share a molecule when its isomeric SMILES and atom-map assignments agree across records."
+  [document]
+  (if (< (count (:schemes document)) 2)
+    (js/Promise.resolve document)
+    (-> (component-signatures document)
+        (.then
+         (fn [by-signature]
+           (let [matches (into [] (keep (comp shared-intermediate val)) (sort-by key by-signature))]
+             (if (empty? matches)
+               (update document :warnings (fnil conj [])
+                       {:kind :smiles-route-layout :message "Inserted separate records. No unambiguous shared intermediate was found."})
+               (let [schemes (:schemes document)
+                     groups (map sort (m/coalesce-components (mapv hash-set (sort (keys schemes))) (map :schemes matches)))
+                     routes (for [group (sort-by first groups)
+                                  :let [ids (set group)]]
+                              (linked-route document group (filter #(some ids (:schemes %)) matches)))
+                     occupied (into #{} (mapcat reactions/step-items) (steps document))
+                     occupied (into occupied (m/molecular-items document (m/selection-nodes document occupied)))
+                     free (set/difference (m/all-items document) occupied)]
+                 (chemistry/combine-records
+                  (cond-> (vec routes) (seq free) (conj (m/selected-document document free))))))))))))
+
 (defn write-step [document step]
   (when-let [error (reactions/step-error document step)] (throw (ex-info error {})))
   (let [[left right :as sides] (reactions/atom-roles step)
@@ -146,5 +240,5 @@
   (let [records (steps document)]
     (cond-> (vec (chemistry/smiles-warnings document))
       (seq records) (conj "Reaction SMILES omits drawing geometry, captions and the distinction between manual and automatic pairs.")
-      (> (count records) 1) (conj "Each step reopens as its own reaction with its own copy of any shared intermediate.")
+      (> (count records) 1) (conj "Reaction SMILES stores separate steps. Use Link matching reaction steps when inserting a route.")
       (and (empty? records) (seq (:objects document))) (conj "Molecule SMILES omits drawing objects."))))

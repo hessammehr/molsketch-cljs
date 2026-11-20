@@ -8416,6 +8416,133 @@ test("resize a drawn reaction route without bringing its conditions onto the sha
   }
 });
 
+test("paste a mapped route with one editable intermediate and reopen its file exports", async t => {
+  const { page, canvas, tools, click, countBonds } = await drawing(t);
+  const input = "[CH3:1001][CH2:2]Br>O>[CH3:1001][CH2:2]O\n"
+    + "O[CH2:2][CH3:1001].CC(=O)O>O=S(=O)(O)O>CC(=O)O[CH2:2][CH3:1001]";
+  const dialog = page.getByRole("dialog", {name: "Insert a structure"});
+  const checkbox = dialog.getByRole("checkbox", {name: "Link matching reaction steps"});
+  const status = page.getByRole("status");
+  const file = tools.getByText("File", {exact: true});
+  const frame = canvas.locator("[data-transform-frame]");
+  const shafts = () => canvas.locator('path[fill="none"][stroke-width]').evaluateAll(paths =>
+    paths.map(path => path.getAttribute("d")));
+  async function insert(link) {
+    await canvas.press("Control+k");
+    const field = dialog.getByRole("textbox");
+    await field.fill(input.split("\n")[0]);
+    assert.equal(await checkbox.count(), 0);
+    await field.fill(input);
+    await checkbox.waitFor();
+    assert.equal(await checkbox.isChecked(), false);
+    if (link) {
+      await checkbox.click();
+      await dialog.locator("input:checked").waitFor();
+    }
+    await dialog.getByRole("button", {name: link ? "Preview placement" : "Insert", exact: true}).click();
+    await dialog.waitFor({state: "detached"});
+  }
+  async function inspect() {
+    await tools.getByText("Tools", {exact: true}).click();
+    await tools.getByRole("button", {name: "Commands…", exact: true}).click();
+    const panel = page.getByRole("dialog", {name: "Drawing commands"});
+    const drawing = JSON.parse(await panel.getByRole("textbox", {name: "Drawing snapshot"}).inputValue());
+    await panel.getByRole("button", {name: "Close drawing commands"}).click();
+    return drawing;
+  }
+  function checkRoute(drawing) {
+    assert.equal(drawing.nodes.length, 22);
+    assert.equal(drawing.schemes.length, 1);
+    const [a, b] = drawing.schemes[0].steps;
+    const middle = a.products[0];
+    assert.deepEqual(b.reactants.find(atoms => atoms.includes(middle[0])), middle);
+    assert.equal(a.above.length, 1);
+    assert.equal(b.above.length, 1);
+    assert.equal(b.pluses.length, 1);
+    assert.deepEqual(a["atom-map"].map(pair => pair[1]).sort(), b["atom-map"].map(pair => pair[0]).sort());
+    assert.equal(a["atom-map"].length, 2);
+    assert.ok(a["follow-participants?"] && b["follow-participants?"]);
+    return middle;
+  }
+  async function save(format, artifact) {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"),
+      tools.getByRole("button", {name: `Save ${format.toUpperCase()}`, exact: true}).click()]);
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder && artifact) await download.saveAs(resolve(folder, `linked-smiles-route.${format}`));
+    return readFile(await download.path());
+  }
+
+  await insert(false);
+  await countBonds(18);
+  assert.equal((await inspect()).schemes.length, 2);
+  const originalSmiles = (await save("smiles")).toString();
+  await canvas.press("Control+z");
+  await countBonds(0);
+
+  await canvas.press("Control+k");
+  await dialog.getByRole("textbox").fill(input);
+  await checkbox.press("Escape");
+  await dialog.waitFor({state: "detached"});
+  await insert(true);
+  await status.getByText("Click or press Enter to place", {exact: false}).waitFor();
+  await canvas.press("Escape");
+  await countBonds(0);
+  await insert(true);
+  await status.getByText("Click or press Enter to place", {exact: false}).waitFor();
+  await canvas.press("Enter");
+  await status.getByText("Placed imported drawing", {exact: false}).waitFor();
+  await countBonds(16);
+  await canvas.press("f");
+  await click(16, 16);
+  await frame.waitFor({state: "detached"});
+  const before = await inspect();
+  const middle = checkRoute(before);
+  assert.equal((await save("smiles")).toString(), originalSmiles);
+  await screenshot(page, "linked-smiles-route.png");
+
+  const bond = before.bonds.find(({ends}) => ends.every(id => middle.includes(id)));
+  const contact = await canvas.locator(`[data-bond="${bond.id}"] line`).first().evaluate(line => {
+    const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const beforeMove = await shafts();
+  assert.equal(beforeMove.length, 2);
+  await page.mouse.dblclick(...contact);
+  await frame.waitFor();
+  await page.mouse.move(...contact);
+  await page.mouse.down();
+  await page.mouse.move(contact[0] + 10, contact[1] + 45, {steps: 6});
+  await page.waitForFunction(before => {
+    const paths = Array.from(document.querySelectorAll('svg.canvas path[fill="none"][stroke-width]'));
+    return paths.length === 2 && paths[0].getAttribute("d") !== before[0];
+  }, beforeMove);
+  await page.mouse.up();
+  assert.equal((await shafts())[1], beforeMove[1]);
+  const moved = await inspect();
+  checkRoute(moved);
+  const plusId = before.schemes[0].steps[1].pluses[0];
+  const plusPosition = document => document.objects.find(object => object.id === plusId).pos;
+  assert.notDeepEqual(plusPosition(moved), plusPosition(before));
+  await canvas.press("Control+z");
+  await status.getByText("Undone", {exact: true}).waitFor();
+  assert.deepEqual(await shafts(), beforeMove);
+
+  const outputs = new Map();
+  for (const format of ["cdxml", "cdx", "svg"]) outputs.set(format, await save(format, true));
+  for (const [format, buffer] of outputs) {
+    await file.click();
+    await tools.getByRole("button", {name: "New drawing", exact: true}).click();
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles({name: `linked-smiles-route.${format}`, mimeType: "application/octet-stream", buffer});
+    await countBonds(16);
+    checkRoute(await inspect());
+  }
+});
+
 test("move a selected fused reaction intermediate by its shared bond without stretching", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const arrows = canvas.locator('path[fill="none"][stroke-width]');

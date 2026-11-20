@@ -21,12 +21,12 @@
     (.click a)
     (js/setTimeout #(.revokeObjectURL js/URL url) 10000)))
 
-(defn read-smiles-input [lines style]
+(defn read-smiles-input [lines style link-steps?]
   (let [read-line #(-> (reaction-smiles/read-record % style) (.then (fn [fragment] (m/with-import-style-mode fragment :generated))))]
     (-> (js/Promise.all (into-array (map read-line lines)))
-        (.then (fn [fragments]
-                 (cond-> (chemistry/combine-records (vec fragments))
-                   (nil? style) (m/with-import-style-mode nil)))))))
+        (.then #(chemistry/combine-records (vec %)))
+        (.then #(if link-steps? (reaction-smiles/connect-records %) %))
+        (.then #(cond-> % (nil? style) (m/with-import-style-mode nil))))))
 
 (defn- restore-native-aromatic [document]
   (let [marked (aromatic/marked-bond-styles document)]
@@ -53,7 +53,7 @@
 (defn read-binary [bytes]
   (restore-native-aromatic (chemdraw/read (cdx/read bytes))))
 
-(defn read-text [text & [filename style]]
+(defn read-text [text & [filename style {:keys [link-steps?]}]]
   (let [source text text (str/trimr text) name (str/lower-case (or filename ""))]
     (try
       (cond
@@ -66,8 +66,8 @@
         (re-find #"V(?:2000|3000)" text) (js/Promise.resolve (chemistry/read-mol source))
         (or (str/ends-with? name ".smi") (str/ends-with? name ".smiles")
             (> (count (remove str/blank? (str/split-lines text))) 1))
-        (read-smiles-input (remove str/blank? (str/split-lines text)) style)
-        :else (read-smiles-input [text] style))
+        (read-smiles-input (remove str/blank? (str/split-lines text)) style link-steps?)
+        :else (read-smiles-input [text] style link-steps?))
       (catch :default error (js/Promise.reject error)))))
 
 (defn read-file [file & [style]]

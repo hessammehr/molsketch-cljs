@@ -1,4 +1,5 @@
 [
+  {"id":"linked-smiles-route","cdxml":"transfer/linked-smiles-route.cdxml","covers":["two mapped records linked through one ethanol","spaced separator on the co-reactant lane","water and sulphuric acid above their respective shafts"]},
   {"id":"terminal-functional-groups","cdxml":"transfer/terminal-functional-groups.cdxml","identity":"CS(C)(=O)=O.[N-]=[N+]=Nc1ccc([N+](=O)[O-])cc1","covers":["left-facing nitro label with attached nitrogen","typed azido and methylsulfonyl labels","retained chemistry after in-place group replacement"]},
   {"id":"terminal-functional-groups-expanded","cdxml":"transfer/terminal-functional-groups-expanded.cdxml","identity":"CS(C)(=O)=O.[N-]=[N+]=Nc1ccc([N+](=O)[O-])cc1","covers":["expanded positions through CDXML","azide double strokes between charged nitrogens","separate nitro and sulfone oxygen labels"]},
   {"id":"dragged-reagent","cdxml":"transfer/dragged-reagent.cdxml","covers":["reagent dragged from one reaction step to another","upright pyridine below the destination arrow","shared intermediate and open reagent clearance"]},

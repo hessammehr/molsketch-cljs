@@ -12,6 +12,8 @@ The authored R-group fixture comes from a blank-canvas pointer walkthrough. A ph
 
 The terminal functional group fixtures pair the condensed and expanded drawings from the standalone label walkthrough. They check left-facing nitro subscripts, clearance around a linear azide, and chemical identity after replacing a nitrile and expanding the three editable formats.
 
+The linked SMILES route fixture comes from a multiline paste. The two records share one ethanol and have independent reagents over their arrows. The expected render captures the gap on either side of the co-reactant separator. The walkthrough checks drag following, atom pairs and three editable file reopens.
+
 The transformed-route fixture captures a standalone reaction at 45% of its original scale, after a half-turn. Its three upright captions clear their shafts. The ChemDraw 18 CDX re-save retains the caption positions, new sides and both reaction steps.
 
 The precursor fixture records a step added upstream of two pointer-drawn arrows. ChemDraw 18 re-saves all three steps and their coordinates, with the product IDs first in the six atom pairs of the new step. Reopen tests check pair orientation, reaction SMILES and the expected render.

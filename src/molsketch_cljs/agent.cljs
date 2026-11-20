@@ -257,7 +257,7 @@
    "repeat-unit" [:items :shape :label :connectivity]
    "aromatic" [:mode :items] "template" [:name :at :atom :bond :anchor :edge :side :angle :atoms :bonds :attachment]
    "duplicate" [:items :offset] "reflect" [:items :axis] "align" [:items :mode :to] "distribute" [:items :axis :gap]
-   "style" [:items :scope :properties] "delete" [:items] "insert" [:text :filename :offset :atoms :bonds :match-style] "clean" [:items]})
+   "style" [:items :scope :properties] "delete" [:items] "insert" [:text :filename :offset :atoms :bonds :match-style :link-steps] "clean" [:items]})
 
 (defn execute [context {:keys [op id properties] :as command}]
   (let [document (:document context)]
@@ -623,7 +623,9 @@
                  (require! (and (string? text) (not (str/blank? text))) "Insert needs chemical text")
                  (when (contains? command :match-style)
                    (require! (boolean? (:match-style command)) "match-style must be true or false"))
-                 (-> (transfer/read-text text (:filename command) (:style document))
+                 (when (contains? command :link-steps)
+                   (require! (boolean? (:link-steps command)) "link-steps must be true or false"))
+                 (-> (transfer/read-text text (:filename command) (:style document) {:link-steps? (:link-steps command)})
                      (.then (fn [fragment]
                               (let [fragment (if (:match-style command) (templates/match-import-style document fragment) fragment)
                                     [document selection] (m/append-document document fragment (point (:offset command [0 0])))]
