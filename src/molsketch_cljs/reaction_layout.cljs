@@ -7,6 +7,7 @@
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reactions :as reactions]
+            [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.util :as v]))
 
 (defn atom-items [document atoms]
@@ -371,17 +372,18 @@
 (defn overlap? [gap [l1 t1 r1 b1] [l2 t2 r2 b2]]
   (and (< l1 (+ r2 gap)) (< l2 (+ r1 gap)) (< t1 (+ b2 gap)) (< t2 (+ b1 gap))))
 
+(defn- path-ink-boxes [segments half-width]
+  (for [segment segments i (range 8)
+        :let [points (curves/bounds-points [(curves/section segment (/ i 8) (/ (inc i) 8))])
+              [l t r b] (v/points-box points)]]
+    [(- l half-width) (- t half-width) (+ r half-width) (+ b half-width)]))
+
 (defn arrow-ink-boxes [document id]
   (let [object (get-in document [:objects id])
         style (drawing/style document object)
         {:keys [shafts heads decoration]} (arrows/layout object style)
         stroke (/ (if (= :bold (:line-type object)) (:bold-width style) (:line-width style)) 2)]
-    (for [segment (mapcat identity (concat (map :path shafts) (map :contour heads) decoration))
-          i (range 8)
-          :let [points (curves/bounds-points [(curves/section segment (/ i 8) (/ (inc i) 8))])
-                xs (map first points) ys (map second points)]]
-      [(- (apply min xs) stroke) (- (apply min ys) stroke)
-       (+ (apply max xs) stroke) (+ (apply max ys) stroke)])))
+    (path-ink-boxes (mapcat identity (concat (map :path shafts) (map :contour heads) decoration)) stroke)))
 
 (defn route-clear? [document {:keys [rows edges cycle]} unit]
   (let [gap (* 0.22 unit)
@@ -486,7 +488,69 @@
          (every? (fn [[a b]] (and (seq (:products a)) (= (members (:products a)) (members (:reactants b)))))
                  (partition 2 1 steps)))))
 
-(defn arrange-reaction [document steps]
+(defn- object-ink-boxes [document id]
+  (let [{:keys [kind filled?] :as object} (get-in document [:objects id])
+        style (drawing/style document object)]
+    (cond
+      (= :arrow kind) (arrow-ink-boxes document id)
+      (and (= :shape kind) (not filled?))
+      (path-ink-boxes (shapes/path object style) (/ (shapes/stroke-width object style) 2))
+      (#{:shape :text :plus :bracket} kind) [(drawing/bounds document [] [id])])))
+
+(defn- placement-ink [document items]
+  (let [atoms (m/selection-nodes document items)
+        ownership (fn [[id {:keys [anchors]}]]
+                    (if (items [:objects id]) :moving
+                      (let [ends (map #(m/selection-nodes document [(:item %)]) (vals anchors))]
+                        (cond
+                          (and (= 2 (count ends)) (every? #(and (seq %) (every? atoms %)) ends)) :moving
+                          (some #(some atoms %) ends) :attached
+                          :else :stationary))))
+        objects (group-by ownership (:objects document))
+        molecules (group-by #(if (some atoms %) :moving :stationary) (m/components document))]
+    (mapv (fn [key]
+            (into (mapv #(drawing/bounds document % []) (molecules key))
+                  (mapcat #(object-ink-boxes document (first %))) (objects key)))
+          [:moving :stationary])))
+
+(defn- collision-offsets [[l t r b] [x y xx yy] gap]
+  [(- x r gap) (- y b gap) (+ (- xx l) gap) (+ (- yy t) gap)])
+
+(defn- clear-offset-on-ray [boxes direction limit]
+  (let [end (v/scale direction limit)
+        intervals (sort-by first (keep #(v/segment-box-interval [0 0] end %) boxes))]
+    (loop [position 0 [[enter leave] & more] intervals]
+      (if (or (nil? enter) (> enter position))
+        (when (<= 0 position 1) (v/scale end position))
+        (recur (max position (+ leave (/ 0.01 limit))) more)))))
+
+(defn- nearby-clear-offset [moving stationary unit]
+  (let [gap (* 0.32 unit)
+        overlaps (fn [box] (some #(overlap? gap box %) stationary))]
+    (if-not (some overlaps moving) [0 0]
+      (let [[l t r b] (v/points-box (mapcat v/box-corners moving))
+            [x y xx yy] (v/points-box (mapcat v/box-corners stationary))
+            ;; At least one cardinal direction can clear the full stationary envelope.
+            limit (+ unit gap (min (- xx l) (- r x) (- yy t) (- b y)))
+            blockers (vec (for [box moving other stationary :when (overlap? (+ gap limit) box other)]
+                            (collision-offsets box other gap)))
+            directions [[0 1] [0 -1] [1 0] [-1 0] [1 1] [-1 1] [1 -1] [-1 -1]]]
+        (->> directions
+             (keep #(clear-offset-on-ray blockers (v/normalize % 1) limit))
+             (sort-by v/len)
+             first)))))
+
+(defn- retain-arrow-endpoints [before after steps]
+  (reduce (fn [document id]
+            (reduce (fn [document end]
+                      (let [path [:objects id end]
+                            original (get-in before path)]
+                        (if (< (v/distance-squared original (get-in document path)) 1e-16)
+                          (assoc-in document path original) document)))
+                    document [:from :to]))
+          after (mapcat :arrows steps)))
+
+(defn preview-reaction [document steps]
   (let [steps (vec steps)]
     (when-not (seq steps) (throw (ex-info "Add a step before arranging the reaction" {})))
     (doseq [step steps]
@@ -495,5 +559,14 @@
                           (let [{:keys [from to]} (get-in document [:objects id])]
                             (and from to (> (v/distance from to) 1e-8)))) (:arrows step))
         (throw (ex-info "Give each arrow a tail and head before arranging the reaction" {}))))
-    (let [unit (:bond-length (drawing/style document {}))]
-      (if (sequence? steps) (place-sequence document steps unit) (arrange-route document steps unit)))))
+    (let [unit (:bond-length (drawing/style document {}))
+          arranged (if (sequence? steps) (place-sequence document steps unit) (arrange-route document steps unit))
+          items (into #{} (mapcat reactions/step-items) steps)
+          items (into items (m/attached-bracket-items arranged (m/selection-nodes arranged items)))
+          [moving stationary] (placement-ink arranged items)
+          offset (nearby-clear-offset moving stationary unit)]
+      {:document (retain-arrow-endpoints document (move-items arranged items offset) steps)
+       :offset offset})))
+
+(defn arrange-reaction [document steps]
+  (:document (preview-reaction document steps)))

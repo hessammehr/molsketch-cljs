@@ -20,6 +20,7 @@
             [molsketch-cljs.reaction-suggestions :as suggestions]
             [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.visual-fixtures :as fixtures]
             [molsketch-cljs.util :as v]
             ["fs" :as fs]))
@@ -719,6 +720,42 @@
     (is (= :equilibrium (get-in restored [:objects 11 :arrow-type])))
     (is (= [[4 5]] (get-in restored [:schemes 16 0 :products]) (get-in restored [:schemes 16 1 :reactants])))
     (is (= [[2 5]] (get-in restored [:schemes 16 0 :manual-map])))))
+
+(deftest a-crowded-route-keeps-its-layout-and-mapping-through-native-saves
+  (let [xml #(cdxml/read (fs/readFileSync (str "test/fixtures/" % ".cdxml") "utf8"))
+        original (xml "transfer/crowded-route-unarranged")
+        authored (xml "transfer/crowded-route")
+        resaved-xml (xml "native/crowded-route-resaved")
+        resaved-cdx (-> (fs/readFileSync "test/fixtures/native/crowded-route-resaved.cdx") cdx/read chemdraw/read)
+        steps #(into [] (mapcat val) (:schemes %))
+        roles #(mapv (fn [step] (select-keys step [:reactants :products :above :manual-map :follow-participants?]))
+                     (steps %))
+        nearby #{48 49 50 51 52 53}
+        position-drift (fn [document key fields]
+                         (let [saved-ids (when (= key :objects)
+                                           (zipmap (mapcat :arrows (steps authored)) (mapcat :arrows (steps document))))]
+                           (for [[id item] (key authored) field fields :when (contains? item field)
+                                 :let [saved (get-in document [key (get saved-ids id id) field])]]
+                             (if saved (v/distance (item field) saved) js/Infinity))))]
+    (is (= (select-keys (:nodes original) nearby) (select-keys (:nodes authored) nearby)))
+    (is (= (get-in original [:objects 60 :pos]) (get-in authored [:objects 60 :pos])))
+    (is (= (roles original) (roles authored) (roles resaved-cdx) (roles resaved-xml)))
+    (is (every? zero? (concat (position-drift resaved-cdx :nodes [:pos])
+                              (position-drift resaved-cdx :objects [:pos :from :to]))))
+    (is (every? #(< % 0.007) (concat (position-drift resaved-xml :nodes [:pos])
+                                    (position-drift resaved-xml :objects [:pos :from :to]))))))
+
+(deftest a-route-can-stay-inside-an-unfilled-frame
+  (let [steps (get-in layout-document [:schemes 16])
+        selected (into #{} (mapcat reactions/step-items) steps)
+        original (m/selected-document layout-document selected)
+        expected (layout/arrange-reaction original steps)
+        [l t r b] (arrange/bounds expected selected)
+        frame (shapes/from-corners :rectangle [(- l 20) (- t 20)] [(+ r 20) (+ b 20)])
+        {:keys [document offset]} (layout/preview-reaction (assoc-in original [:objects 25] frame) steps)]
+    (is (= [0 0] offset))
+    (is (= expected (update document :objects dissoc 25)))
+    (is (= frame (get-in document [:objects 25])))))
 
 (deftest a-preview-is-recomputed-or-removed-after-a-role-change
   (let [document (assoc-in layout-document [:objects 25] (m/plus-mark layout-document [159 48]))

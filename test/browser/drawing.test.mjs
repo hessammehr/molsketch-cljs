@@ -10015,3 +10015,161 @@ async function stampReferenceBranches(t, example) {
 for (const example of ["triformyl", "tricarbohydrazide"]) {
   test(`stamp the reference ${example} branches from a blank canvas`, t => stampReferenceBranches(t, example));
 }
+
+test("arrange a two-step route around neighbouring artwork", async t => {
+  const {page, canvas, tools, tool, click, drag, countBonds} = await drawing(t);
+  const centres = [[160,180],[470,360],[800,305]];
+  await tool("Ring");
+  for (const p of centres) await click(...p);
+  await countBonds(18);
+  await tool("Double bond");
+  await drag([196,180],[232,180]);
+  await click(827,321);
+  await tool("Bond");
+  await drag([506,360],[542,360]);
+  await tool("Oxygen (O)");
+  await click(232,180);
+  await click(542,360);
+  await countBonds(20);
+  await tool("Arrow");
+  await drag(centres[0],centres[1]);
+  await drag(centres[1],centres[2]);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const midpoint = i => shafts.nth(i).evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength()/2).matrixTransform(path.getScreenCTM());
+    return [p.x,p.y];
+  });
+  const condition = page.getByRole("dialog", {name:"Add reaction condition"});
+  for (const [i, value] of ["NaBH₄","−H₂O"].entries()) {
+    await page.mouse.move(...await midpoint(i));
+    await canvas.press("t");
+    await condition.getByRole("textbox",{name:"Reaction condition"}).fill(value);
+    await condition.getByRole("button",{name:"Place",exact:true}).click();
+    await condition.waitFor({state:"detached"});
+  }
+  await tool("Benzene");
+  await click(413,267);
+  await countBonds(26);
+  await tool("Text");
+  await click(637,269);
+  const caption = page.getByRole("dialog",{name:"Place caption"});
+  await caption.getByRole("textbox",{name:"Caption"}).fill("Comparison standard");
+  await caption.getByRole("button",{name:"Place",exact:true}).click();
+  await caption.waitFor({state:"detached"});
+  await tool("Select");
+
+  const bondBoxes = () => canvas.locator("[data-bond]").evaluateAll(groups => Object.fromEntries(
+    groups.map(g => {
+      const {x,y,width,height} = g.getBBox();
+      return [g.getAttribute("data-bond"),[x,y,x+width,y+height]];
+    })
+  ));
+  const union = boxes => [0,1,2,3].map(i => (i<2?Math.min:Math.max)(...boxes.map(b=>b[i])));
+  const textBox = text => canvas.getByText(text,{exact:true}).evaluate(node => {
+    const {x,y,width,height} = node.closest("text").getBBox();
+    return [x,y,x+width,y+height];
+  });
+  const routeGeometry = async () => ({
+    bonds:await bondBoxes(),
+    shafts:await shafts.evaluateAll(paths=>paths.map(path=>path.getAttribute("d"))),
+    caption:await textBox("Comparison standard"),
+  });
+  const drawn = await routeGeometry();
+  const obstacle = Object.keys(drawn.bonds).slice(-6);
+  const staticRing = union(obstacle.map(id=>drawn.bonds[id]));
+  const staticCaption = drawn.caption;
+  const bounds = (geometry, ids) => union(ids.map(id=>geometry.bonds[id]));
+  const parts = Object.keys(drawn.bonds).filter(id=>!obstacle.includes(id));
+  const overlaps = ([l,t,r,b],[a,d,c,h]) => l<c && a<r && t<h && d<b;
+  const scheme = page.getByRole("region",{name:"Reaction scheme editor"});
+  const open = page.getByRole("button",{name:"Reaction steps…",exact:true});
+  const arrange = scheme.getByRole("button",{name:"Arrange reaction",exact:true});
+  async function arrangeRoute() {
+    await page.mouse.click(...await midpoint(0));
+    await open.click();
+    await arrange.click();
+    await scheme.getByRole("button",{name:"Arrange reaction",exact:true,pressed:true}).waitFor();
+  }
+
+  const fileMenu = tools.getByText("File",{exact:true});
+  async function save(format, base = "crowded-route") {
+    await fileMenu.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"),
+      tools.getByRole("button",{name:`Save ${format.toUpperCase()}`,exact:true}).click()]);
+    const name = `${base}.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder,name));
+    return {name,buffer:await readFile(await download.path()),mimeType:"application/octet-stream"};
+  }
+  await page.mouse.click(...await midpoint(0));
+  await open.click();
+  await scheme.getByLabel("Pick reaction role").selectOption("atom-map");
+  for (const symbol of [/^O$/, /^(OH|HO)$/]) {
+    await canvas.locator("text").filter({hasText:symbol}).click();
+  }
+  await scheme.getByRole("button",{name:"Apply scheme",exact:true}).click();
+  await scheme.waitFor({state:"detached"});
+  await save("cdxml","crowded-route-unarranged");
+  await arrangeRoute();
+  await scheme.getByRole("status").getByText("Shifted to clear nearby artwork",{exact:false}).waitFor();
+  const arranged = await routeGeometry();
+  assert.notDeepEqual(arranged.shafts,drawn.shafts);
+  assert.deepEqual(bounds(arranged,obstacle),staticRing);
+  assert.deepEqual(arranged.caption,staticCaption);
+  await screenshot(page,"crowded-route-preview.png");
+  for (const id of parts) {
+    assert.ok(!overlaps(arranged.bonds[id],staticRing),`bond ${id} overlaps the neighbouring ring`);
+    assert.ok(!overlaps(arranged.bonds[id],staticCaption),`bond ${id} overlaps the neighbouring caption`);
+  }
+  const inkBoxes = await shafts.evaluateAll(paths=>paths.map(path=>{
+    const {x,y,width,height} = path.getBBox();
+    const pad = Number(path.getAttribute("stroke-width"))/2;
+    return [x-pad,y-pad,x+width+pad,y+height+pad];
+  }));
+  for (const ink of inkBoxes) {
+    assert.ok(!overlaps(ink,staticRing));
+    assert.ok(!overlaps(ink,staticCaption));
+  }
+
+  await scheme.getByRole("button",{name:"Cancel",exact:true}).click();
+  await scheme.waitFor({state:"detached"});
+  assert.deepEqual(await routeGeometry(),drawn);
+  await arrangeRoute();
+  await scheme.getByRole("button",{name:"Apply scheme",exact:true}).click();
+  await scheme.waitFor({state:"detached"});
+  assert.deepEqual(await routeGeometry(),arranged);
+  await canvas.press("Control+z");
+  await page.waitForFunction(initial=>Array.from(document.querySelectorAll('svg.canvas path[fill="none"][stroke-width]'),
+    p=>p.getAttribute("d")).every((path,i)=>path===initial[i]),drawn.shafts);
+  assert.deepEqual(await routeGeometry(),drawn);
+  await canvas.press("Control+Shift+z");
+  await page.waitForFunction(layout=>Array.from(document.querySelectorAll('svg.canvas path[fill="none"][stroke-width]'),
+    p=>p.getAttribute("d")).every((path,i)=>path===layout[i]),arranged.shafts);
+  assert.deepEqual(await routeGeometry(),arranged);
+
+  const expected = ["C1CCC(=[O:1])CC1>>C1CCC([OH:1])CC1","OC1CCCCC1>>C1=CCCCC1","c1ccccc1"];
+  const checkIdentity = async () => assert.deepEqual((await save("smiles")).buffer.toString().trim().split(/\r?\n/),expected);
+  function checkScheme(buffer) {
+    const xml = new DOMParser().parseFromString(buffer.toString(),"application/xml");
+    const [first,second,...other] = Array.from(xml.getElementsByTagName("step"));
+    assert.equal(other.length,0);
+    assert.equal(first.getAttribute("ReactionStepProducts"),second.getAttribute("ReactionStepReactants"));
+    assert.equal(first.getAttribute("ReactionStepAtomMapManual").trim().split(/\s+/).length,2);
+    assert.ok(first.getAttribute("ReactionStepObjectsAboveArrow"));
+    assert.ok(second.getAttribute("ReactionStepObjectsAboveArrow"));
+  }
+  await checkIdentity();
+  const xml = await save("cdxml"), binary = await save("cdx");
+  checkScheme(xml.buffer);
+  for (const drawingFile of [xml,binary]) {
+    await fileMenu.click();
+    await tools.getByRole("button",{name:"New drawing",exact:true}).click();
+    await countBonds(0);
+    await fileMenu.click();
+    await tools.locator('input[type="file"]').setInputFiles(drawingFile);
+    await countBonds(26);
+    await checkIdentity();
+    checkScheme((await save("cdxml","crowded-route-reopened")).buffer);
+  }
+});

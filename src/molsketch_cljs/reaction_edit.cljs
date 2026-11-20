@@ -253,8 +253,9 @@
   (let [next (apply f draft args)]
     (if (and (= (:layout? draft) (:layout? next)) (= (:steps draft) (:steps next)))
       next
-      (let [next (dissoc next :layout-preview :layout-error)]
+      (let [next (dissoc next :layout-preview :layout-error :layout-offset)]
         (if (:layout? next)
-          (try (assoc next :layout-preview (layout/arrange-reaction (:base next) (:steps next)))
+          (try (let [{:keys [document offset]} (layout/preview-reaction (:base next) (:steps next))]
+                 (assoc next :layout-preview document :layout-offset offset))
                (catch :default error (assoc next :layout-error (.-message error))))
           next)))))

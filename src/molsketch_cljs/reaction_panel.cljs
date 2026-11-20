@@ -19,14 +19,15 @@
 
 (defn pressed [value] {:aria-pressed value :class (when value "active")})
 
-(defn panel [{:keys [steps active role error map-start scheme layout? layout-error suggestion attachment-warning] :as draft} change! finish! fit!]
+(defn panel [{:keys [steps active role error map-start scheme layout? layout-error layout-offset suggestion attachment-warning] :as draft} change! finish! fit!]
   (let [step (edit/current-step draft)
         prompt (cond
                  (or error layout-error) (or error layout-error)
                  attachment-warning attachment-warning
-                 suggestion suggestion
                  (= role :new-step) "Click an arrow to add a step"
                  map-start "Click the corresponding product atom"
+                 (and layout-offset (not= [0 0] layout-offset)) "Shifted to clear nearby artwork · Apply scheme to keep it"
+                 suggestion suggestion
                  :else (nth (first (filter #(= role (first %)) role-controls)) 3 nil))]
     [:section.reaction-panel {:aria-label "Reaction scheme editor"}
      [:div.reaction-row
