@@ -2225,6 +2225,10 @@ test("an empty selection sets the colour for new strokes", async t => {
   const swatch = (palette, name) => palette.getByRole("button", { name, exact: true });
   async function chooseCustom(palette, colour) {
     const hex = palette.getByRole("textbox", { name: "Hex colour", exact: true });
+    await hex.fill("#");
+    await palette.locator("button[type=submit]:disabled").waitFor();
+    await hex.press("Enter");
+    assert.equal(await palette.isVisible(), true);
     await hex.fill(colour);
     await hex.press("Enter");
     await palette.waitFor({ state: "hidden" });

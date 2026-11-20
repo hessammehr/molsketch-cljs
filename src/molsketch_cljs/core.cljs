@@ -1371,7 +1371,11 @@
           choose! (fn [event colour custom?]
                     (close-menu! (.closest (.-currentTarget event) "details"))
                     (apply! colour custom?)
-                    (some-> @svg-element .focus))]
+                    (some-> @svg-element .focus))
+          submit! (fn [event]
+                    (.preventDefault event)
+                    (when-let [colour (hex-colour (or @draft value))]
+                      (choose! event colour true)))]
       [toolbox-menu trigger class
        [:div.toolbox-popover.colour-popover {:role "group" :aria-label label}
         (when scope [:div.colour-scope scope])
@@ -1382,17 +1386,15 @@
                                    :aria-pressed (= colour current) :title (or colour "Clear fill")
                                    :on-click #(choose! % colour false)}
             [colour-chip colour (when-not colour "clear-colour")]])]
-        [:form.custom-colour {:on-submit (fn [event]
-                                           (.preventDefault event)
-                                           (when-let [colour (hex-colour (.-value (.namedItem (.-elements (.-currentTarget event)) "hex")))]
-                                             (choose! event colour true)))}
+        [:form.custom-colour {:on-submit submit!}
          [:span.custom-colour-label "Custom"]
          [:input {:type "color" :aria-label "Custom colour" :title "Choose a custom colour"
                   :value (or hex (first colours))
                   :on-input #(reset! draft (.-value (.-currentTarget %)))}]
-         [:input {:type "text" :name "hex" :aria-label "Hex colour" :placeholder "#RRGGBB" :spell-check false
+         [:input {:type "text" :aria-label "Hex colour" :placeholder "#RRGGBB" :spell-check false
                   :auto-capitalize "none" :auto-complete "off" :value value
-                  :on-change #(reset! draft (.-value (.-currentTarget %)))}]
+                  :on-change #(reset! draft (.-value (.-currentTarget %)))
+                  :on-key-down #(when (= "Enter" (.-key %)) (submit! %))}]
          [:button {:type "submit" :disabled (nil? hex)} "Apply"]]]
        {:aria-label label :title label}
        {:on-toggle #(when-not (.-open (.-currentTarget %)) (reset! draft nil))}])))
