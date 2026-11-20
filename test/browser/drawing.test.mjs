@@ -1561,6 +1561,103 @@ test("all element keys from ChemDraw act at the atom hotspot", async t => {
   await page.waitForFunction(view => document.querySelector("[data-canvas-layer]")?.getAttribute("transform") !== view, before);
 });
 
+test("a delayed Open cannot replace newer artwork or a newer file", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  await page.evaluate(() => {
+    const read = File.prototype.text;
+    window.delayedFiles = new Map();
+    File.prototype.text = function () {
+      if (!this.name.startsWith("paused-")) return read.call(this);
+      return read.call(this).then(text => new Promise(resolve => {
+        window.delayedFiles.set(this.name, () => resolve(text));
+      }));
+    };
+  });
+  function chainCDXML(chainLength) {
+    const atoms = Array.from({ length: chainLength }, (_, i) => `<n id="${i + 1}" p="${40 + 14.4 * i} 40"/>`);
+    const bonds = atoms.slice(1).map((_, i) => `<b id="${i + 100}" B="${i + 1}" E="${i + 2}"/>`);
+    return `<CDXML><page id="1000"><fragment id="1001">${atoms.join("")}${bonds.join("")}</fragment></page></CDXML>`;
+  }
+  async function open(name, chainLength) {
+    const buffer = Buffer.from(chainCDXML(chainLength));
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/xml", buffer });
+    await page.waitForFunction(name => window.delayedFiles.has(name), name);
+  }
+  const finish = name => page.evaluate(name => {
+    window.delayedFiles.get(name)();
+    return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  }, name);
+
+  await tool("Benzene");
+  await click(210, 210);
+  await countBonds(6);
+  await open("paused-first.cdxml", 2);
+  await status.getByText("Opening paused-first.cdxml…", { exact: true }).waitFor();
+  await open("paused-second.cdxml", 3);
+  await finish("paused-second.cdxml");
+  await status.getByText("Opened paused-second.cdxml", { exact: true }).waitFor();
+  await finish("paused-first.cdxml");
+  assert.equal(await canvas.locator("[data-bond]").count(), 2);
+  assert.equal(await status.textContent(), "Opened paused-second.cdxml");
+  await canvas.press("Control+z");
+  await countBonds(6);
+
+  await open("paused-while-drawing.cdxml", 5);
+  await tool("Bond");
+  await drag([380, 380], [416, 380]);
+  await countBonds(7);
+  await finish("paused-while-drawing.cdxml");
+  assert.equal(await canvas.locator("[data-bond]").count(), 7);
+  await status.getByText("Drawing changed while opening paused-while-drawing.cdxml", { exact: true }).waitFor();
+  await canvas.press("Control+z");
+  await countBonds(6);
+
+  await open("paused-during-drag.cdxml", 5);
+  await tool("Bond");
+  await page.mouse.move(...await point([450, 380]));
+  await page.mouse.down();
+  await page.mouse.move(...await point([486, 380]));
+  await countBonds(7);
+  await finish("paused-during-drag.cdxml");
+  assert.equal(await canvas.locator("[data-bond]").count(), 7);
+  await status.getByText("Finish the current edit, then open paused-during-drag.cdxml again", { exact: true }).waitFor();
+  await page.mouse.up();
+  await countBonds(7);
+  await canvas.press("Control+z");
+  await countBonds(6);
+
+  await open("paused-before-escape.cdxml", 5);
+  await canvas.press("Escape");
+  await status.getByText("Open cancelled", { exact: true }).waitFor();
+  await finish("paused-before-escape.cdxml");
+  assert.equal(await canvas.locator("[data-bond]").count(), 6);
+
+  await open("paused-before-drop.cdxml", 5);
+  const [clientX, clientY] = await point([735, 350]);
+  await canvas.evaluate((element, { source, clientX, clientY }) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File([source], "paused-dropped.cdxml", { type: "application/xml" }));
+    element.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer, clientX, clientY }));
+  }, { source: chainCDXML(3), clientX, clientY });
+  await page.waitForFunction(() => window.delayedFiles.has("paused-dropped.cdxml"));
+  await finish("paused-before-drop.cdxml");
+  assert.equal(await canvas.locator("[data-bond]").count(), 6);
+  await finish("paused-dropped.cdxml");
+  await countBonds(8);
+  await canvas.press("Control+z");
+  await countBonds(6);
+
+  await open("paused-before-new.cdxml", 5);
+  await tools.getByText("File", { exact: true }).click();
+  await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+  await countBonds(0);
+  await finish("paused-before-new.cdxml");
+  assert.equal(await canvas.locator("[data-bond]").count(), 0);
+  assert.equal(await status.textContent(), "New drawing");
+});
+
 test("resizing the drawing area keeps the artwork and pointer at the same scale", async t => {
   const { page, canvas, tool, point, drag, countBonds } = await drawing(t);
   await tool("Bond");

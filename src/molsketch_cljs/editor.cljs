@@ -655,7 +655,8 @@
         (assoc :message (import-placement-hint snap?)))))
 
 (defn enqueue-import [state request]
-  (-> state (update :pending-imports (fnil conj []) request) (assoc :message "Reading drawing…")))
+  (-> state (dissoc :pending-open) (update :pending-imports (fnil conj []) request)
+      (assoc :message "Reading drawing…")))
 
 (defn receive-import [state token result]
   (if (some #(identical? token (:token %)) (:pending-imports state))

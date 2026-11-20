@@ -39,8 +39,9 @@
   (reaction-smiles/selection-document (current session) (:selection @app-state)))
 
 (defn new-drawing! [{:keys [app-state] :as session}]
-  (swap! app-state #(-> % (editor/commit m/blank) (dissoc :cursor :last-insert :template :template-point :pending-imports) (assoc :selection #{} :hover nil :tool :select
-                                                       :view {:x -20 :y -20 :zoom 2.5})))
+  (swap! app-state #(-> % (editor/commit m/blank)
+                       (dissoc :cursor :last-insert :template :template-point :pending-imports :pending-open)
+                       (assoc :selection #{} :hover nil :tool :select :view {:x -20 :y -20 :zoom 2.5})))
   (message! session "New drawing"))
 
 (defn update-viewport [state svg view size]
@@ -75,17 +76,35 @@
   (assoc (drawing-modifiers event) :client [(.-clientX event) (.-clientY event)]
          :pan (or (= 1 (.-button event)) (:space @app-state))))
 
-(defn load-file! [{:keys [app-state] :as session} file]
-  (when file
-    (-> (transfer/read-file file)
-        (.then (fn [document]
-                 (swap! app-state #(-> % (editor/commit document) (dissoc :cursor :last-insert :template :template-point :pending-imports)
-                                       (cond-> (= :template (:tool %)) (assoc :tool :select))
-                                       (assoc :selection #{} :hover nil)))
-                 (message! session (str "Opened " (.-name file)
-                                (when-let [warning (first (:warnings document))] (str " · " (:message warning)))))
-                 (fit! session)))
-        (.catch #(message! session (str "Could not open drawing: " (.-message %)))))))
+(defn- finish-file-open! [{:keys [app-state svg-element] :as session} {:keys [history filename] :as request}
+                          document error]
+  (let [state @app-state]
+    (when (and @svg-element (identical? request (:pending-open state)))
+      (let [state (dissoc state :pending-open)
+            failure (cond
+                      (not (identical? history (:history state))) (str "Drawing changed while opening " filename)
+                      (or (editor/editing? state) (some state [:agent-edit :cut-request]))
+                      (str "Finish the current edit, then open " filename " again")
+                      error (str "Could not open drawing: " (.-message error)))]
+        (if failure
+          (reset! app-state (assoc state :message failure))
+          (do (reset! app-state
+                      (-> state (editor/commit document)
+                          (dissoc :cursor :last-insert :template :template-point :pending-imports)
+                          (cond-> (= :template (:tool state)) (assoc :tool :select))
+                          (assoc :selection #{} :hover nil
+                                 :message (str "Opened " filename (when-let [warning (first (:warnings document))]
+                                                                   (str " · " (:message warning)))))))
+              (fit! session)))))))
+
+(defn load-file! [{:keys [app-state svg-element] :as session} file]
+  (let [filename (.-name file)
+        request {:history (:history @app-state) :filename filename}]
+    (swap! app-state assoc :pending-open request :message (str "Opening " filename "…"))
+    (some-> @svg-element .focus)
+    (.then (transfer/read-file file)
+           #(finish-file-open! session request % nil)
+           #(finish-file-open! session request nil %))))
 
 (defn copy! [session]
   (-> (transfer/copy-svg (exported session))
@@ -439,6 +458,8 @@
                                        (get-in state [:gesture :branch-side]) (get-in state [:gesture :moving-ring]))
                                    #(assoc (editor/cancel %) :selection (get-in % [:gesture :before-selection]))
                                    (= :transform (get-in state [:gesture :mode])) #(assoc (editor/cancel %) :message "Transform cancelled")
+                                   (and (:pending-open state) (nil? (:gesture state)))
+                                   #(-> % (dissoc :pending-open) (assoc :message "Open cancelled"))
                                    (= :template (:tool state)) editor/disarm-template
                                    (= :bridge (:tool state)) editor/cancel-bridge
                                    (= :plus (:tool state)) #(assoc % :tool :arrow :hover nil :message nil)
