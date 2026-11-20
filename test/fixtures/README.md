@@ -28,6 +28,8 @@ The flipped alkene sample reflects the branch with the stereocentre across the d
 
 The authored stereo-group sample uses two relative centres and a separate mixture centre. The native binary re-save establishes the actual enhanced-stereo bytes and marker tag names. Both native saves retain all three markers and the original CXSMILES. The older browser CDX is retained to check migration of the shifted codes and prefixed marker names.
 
+The oxonium and pyridinium sample comes from a standalone drawing. A five-membered ring shares the oxygen of a written alcohol, and a methyl sprout alkylates a pyridine nitrogen. The visual baseline captures both superscript charges and their surrounding bonds. The ChemDraw binary re-save verifies the charges, hydrogen counts and canonical identities.
+
 The N-Boc-glycine sheet checks the specimen's regular 120° backbone. The same attachment rule used during editing gives the Boc label room along its existing axis.
 
 The compact label clearance sheet checks two 9pt bonds and a 12pt N–O link. It captures both atom-label gaps and the remaining visible shafts at the reference font size.

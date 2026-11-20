@@ -528,10 +528,7 @@
                     (swap! app-state editor/bond-shortcut {:display display :order 1}))) true)
             ring-key
             (do (when-not (.-repeat event)
-                  (let [size (js/parseInt ring-key)]
-                    (if (#{:nodes :bonds} (first (:hover state)))
-                      (swap! app-state editor/graft-ring size (.-shiftKey event) (.-altKey event))
-                      (swap! app-state editor/arm-ring size (.-shiftKey event))))) true)
+                  (swap! app-state editor/graft-ring (js/parseInt ring-key) (.-shiftKey event) (.-altKey event))) true)
             (#{"c" "n" "o" "s" "p" "i"} lower)
             (let [element (if (and (= lower "c") (.-shiftKey event)) :Cl (keyword (str/upper-case lower)))]
               (swap! app-state editor/set-element element (insert-position session)) true)

@@ -1153,7 +1153,7 @@
                            (construction/ring-layout base options))
                 layout (select-keys result [:points :link :replaced-hydrogens])]
             (cond
-              (and (:hover state) (seq (:replaced-hydrogens result)))
+              (and (:hover state) (or (seq (:replaced-hydrogens result)) (seq (:inferred-charges result))))
               (let [{:keys [document bonds attachment]}
                     (if (:document result) result (construction/ring base options))]
                 (assoc layout :document document :attachment attachment
@@ -1398,20 +1398,22 @@
                              curve-end? "Drag onto an atom or bond to attach this arrow end"))))
 
 (defn graft-ring [state size alternating? flip?]
-  (let [base (document state) [kind id] (:hover state)]
-    (try
-      (let [options (merge {:size size :alternating? alternating?}
-                           (case kind :nodes {(ring-atom-option state base id) id} :bonds {:bond id}))
-            options (cond-> options
-                      (and flip? (= kind :bonds))
-                      (assoc :side (if (= :left (construction/preferred-side base id size)) :right :left))
-                      (and flip? (= kind :nodes))
-                      (assoc :angle (+ 180 (if (:attach-to options)
-                                            (construction/ring-link-angle base id)
-                                            (construction/open-direction base id)))))
-            {:keys [document selection]} (construction/ring base options)]
-        (-> state (commit document) (assoc :selection selection :hover nil :message "Ring added")))
-      (catch :default error (assoc state :message (.-message error))))))
+  (if-let [[kind id] (some->> (pointer-position state) (ring-target state))]
+    (let [base (document state)]
+      (try
+        (let [options (merge {:size size :alternating? alternating?}
+                             (case kind :nodes {(ring-atom-option state base id) id} :bonds {:bond id}))
+              options (cond-> options
+                        (and flip? (= kind :bonds))
+                        (assoc :side (if (= :left (construction/preferred-side base id size)) :right :left))
+                        (and flip? (= kind :nodes))
+                        (assoc :angle (+ 180 (if (:attach-to options)
+                                              (construction/ring-link-angle base id)
+                                              (construction/open-direction base id)))))
+              {:keys [document selection]} (construction/ring base options)]
+          (-> state (commit document) (assoc :selection selection :hover nil :message "Ring added")))
+        (catch :default error (assoc state :message (.-message error)))))
+    (arm-ring state size alternating?)))
 
 (defn preview-construction [state build]
   (try

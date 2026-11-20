@@ -718,7 +718,7 @@
 (defn bond-order [document id]
   (reduce + 0 (map #(bond-valence % id) (incident-bonds document id))))
 
-(def valences {:C [4] :N [3 5] :O [2] :S [2 4 6] :P [3 5]
+(def valences {:C [4] :N [3] :O [2] :S [2 4 6] :P [3 5]
                :F [1] :Cl [1] :Br [1] :I [1] :B [3] :Si [4]})
 
 (def charged-valences

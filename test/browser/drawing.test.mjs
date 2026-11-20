@@ -1077,6 +1077,113 @@ test("a ring placed over a drawn NH2 label replaces its hydrogens", async t => {
   }
 });
 
+test("ring placement on an alcohol and a methyl sprout on pyridine assign the formal charges", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const label = pattern => canvas.locator("text").filter({ hasText: pattern });
+  const oxygen = label(/^(O\+|\+O)$/);
+  const nitrogen = label(/^(N\+|\+N)$/);
+  const alcohol = label(/^(OH|HO)$/);
+  const neutralN = label(/^N$/);
+  const hover = async locator => {
+    const { x, y, width, height } = await locator.boundingBox();
+    await page.mouse.move(x + width / 2, y + height / 2);
+  };
+
+  await tool("Bond");
+  await drag([220, 245], [256, 245]);
+  await countBonds(1);
+  await page.mouse.move(...await point([256, 245]));
+  await canvas.press("t");
+  const formula = page.getByRole("textbox", { name: "Atom or label" });
+  await formula.fill("OH");
+  await formula.press("Enter");
+  await formula.waitFor({ state: "detached" });
+  await alcohol.waitFor();
+  await hover(alcohol);
+  await canvas.press("5");
+  await countBonds(6);
+  await oxygen.waitFor();
+  await canvas.press("Control+z");
+  await countBonds(1);
+  await alcohol.waitFor();
+  await tool("5-ring");
+  await hover(alcohol);
+  const ring = canvas.locator("[data-ring-preview]");
+  await ring.locator("[data-bond-highlight]").nth(4).waitFor();
+  await oxygen.waitFor();
+  assert.equal(await canvas.locator("[data-ring-link-preview]").count(), 0);
+  await page.mouse.down();
+  await page.mouse.up();
+  await countBonds(6);
+  await oxygen.waitFor();
+
+  await tool("Benzene");
+  await click(710, 245);
+  await countBonds(12);
+  await tool("Select");
+  await page.mouse.move(...await point([674, 245]));
+  await canvas.press("n");
+  await screenshot(page, "pyridine-before-sprout.png");
+  await neutralN.waitFor();
+  await hover(neutralN);
+  await canvas.press("0");
+  await countBonds(13);
+  await nitrogen.waitFor();
+  await canvas.press("Control+z");
+  await countBonds(12);
+  await neutralN.waitFor();
+  await canvas.press("Control+Shift+z");
+  await countBonds(13);
+  await nitrogen.waitFor();
+  await canvas.press("Control+z");
+  await countBonds(12);
+  await neutralN.waitFor();
+  await tool("Bond");
+  await hover(neutralN);
+  await page.mouse.down();
+  await page.mouse.up();
+  await countBonds(13);
+  await nitrogen.waitFor();
+  await tool("Select");
+  await click(990, 460);
+  await screenshot(page, "oxonium-and-pyridinium.png");
+
+  const save = async format => {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
+    const name = `oxonium-and-pyridinium.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    return { name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) };
+  };
+  const checkSmiles = async () =>
+    assert.deepEqual((await save("smiles")).buffer.toString().trim().split(".").sort(), ["C[O+]1CCCC1", "C[n+]1ccccc1"]);
+  await checkSmiles();
+  const files = [await save("cdxml"), await save("cdx")];
+  const xml = new DOMParser().parseFromString(files[0].buffer.toString(), "application/xml");
+  const charged = Array.from(xml.getElementsByTagName("n")).filter(node => node.getAttribute("Charge") === "1");
+  assert.deepEqual(charged.map(node => node.getAttribute("Element")).sort(), ["7", "8"]);
+  for (const node of charged) {
+    const id = node.getAttribute("id");
+    const incident = Array.from(xml.getElementsByTagName("b")).filter(bond =>
+      ["B", "E"].some(end => bond.getAttribute(end) === id));
+    assert.equal(incident.length, 3);
+  }
+  for (const file of files) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await countBonds(13);
+    await oxygen.waitFor();
+    await nitrogen.waitFor();
+    await checkSmiles();
+  }
+});
+
 test("text opens at the drawing and selection follows the connected molecule", async t => {
   const { page, canvas, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Ring");

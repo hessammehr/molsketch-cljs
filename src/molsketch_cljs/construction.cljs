@@ -61,6 +61,35 @@
                    (atoms/update-node node {:hydrogen-count (max 0 (- hydrogen-count (js/Math.ceil order)))}))
       document)))
 
+(defn- inferred-bond-charge [document id added replaced]
+  (let [{:keys [elem charge valence radical hydrogen-count abbreviation]
+         :or {charge 0 hydrogen-count 0} :as node} (get-in document [:nodes id])
+        candidate ({:B -1 :N 1 :O 1} elem)]
+    (when (and (pos? added) candidate (zero? charge) (nil? valence) (nil? abbreviation)
+               (zero? (or radical 0)) (atoms/simple-label? node))
+      (let [bonds (m/incident-bonds document id)
+            order (reduce + (map #(m/bond-valence % id) bonds))
+            ;; In an aromatic connection table the two 1.5 bonds at a lone-pair donor
+            ;; contribute two to its covalent valence. Pyridine N has no written H.
+            donor? (or (= elem :O) (and (= elem :N) (pos? hydrogen-count)))
+            order (if (and donor? (= 2 (count (filter #(= 1.5 (:order %)) bonds)))) (dec order) order)
+            before (+ order hydrogen-count)
+            after (+ before added (- replaced))
+            neutral-limit (peek (m/valences elem))]
+        (when (and (<= before neutral-limit) (> after neutral-limit)
+                   (some #{after} (m/charged-valences [elem candidate])))
+          candidate)))))
+
+(defn- set-inferred-charge [document id charge]
+  (m/edit-atom document id (atoms/update-node (get-in document [:nodes id]) {:charge charge})))
+
+(defn- add-valence [before document id added covalent?]
+  (let [changed (consume-hydrogens document id added)
+        replaced (- (get-in before [:nodes id :hydrogen-count] 0)
+                    (get-in changed [:nodes id :hydrogen-count] 0))
+        charge (when covalent? (inferred-bond-charge before id added replaced))]
+    (cond-> changed charge (set-inferred-charge id charge))))
+
 (defn restore-hydrogens [before document id increase]
   (let [{:keys [hydrogen-count radical] :as node} (get-in before [:nodes id])]
     (if (and (neg? increase) (int? increase) (some? hydrogen-count) (not (pos? (or radical 0)))
@@ -91,7 +120,8 @@
       document
       (let [order (:order properties 1)
             bond (get-in connected [:bonds (m/next-id document)])
-            changed (reduce #(consume-hydrogens %1 %2 (m/bond-valence bond %2)) connected [a b])]
+            changed (reduce #(add-valence document %1 %2 (m/bond-valence bond %2) (not (m/dative-bond? bond)))
+                            connected [a b])]
         (if (> order 1) (clear-planar-carbon-stereo document changed [a b]) changed)))))
 
 (defn change-bond [document id properties]
@@ -109,7 +139,7 @@
         changed (reduce (fn [doc atom]
                           (let [increase (- (m/bond-valence after atom) (m/bond-valence before atom))]
                             (cond
-                              (pos? increase) (consume-hydrogens doc atom increase)
+                              (pos? increase) (add-valence document doc atom increase (not (m/dative-bond? after)))
                               (neg? increase) (restore-hydrogens document doc atom increase)
                               :else doc))) changed endpoints)]
     (if (and (= old-order 1) (> order 1))
@@ -177,20 +207,27 @@
       (inferred-hydrogens document id)
       (available-hydrogens document id))))
 
+(defn- explicit-hydrogens-to-replace [document id added]
+  (let [{:keys [hydrogen-count abbreviation] :as node} (get-in document [:nodes id])]
+    (when (and (pos? (or hydrogen-count 0)) (nil? abbreviation) (atoms/simple-label? node))
+      (let [replaced (- added (available-hydrogens document id))]
+        (when (pos? replaced) (min hydrogen-count (js/Math.ceil replaced)))))))
+
+(defn hydrogen-replacements [document attachments]
+  (into {} (keep (fn [[id added]]
+                   (when-let [replaced (explicit-hydrogens-to-replace document id added)] [id replaced])))
+        attachments))
+
+(defn- ring-attachment-charge [document id added]
+  (inferred-bond-charge document id added (or (explicit-hydrogens-to-replace document id added) 0)))
+
 (defn ring-bond-room? [document id bonds]
   (let [{:keys [abbreviation] :as node} (get-in document [:nodes id])]
     (if abbreviation
       (<= (+ (count (m/neighbours document id)) bonds) (count (:ports abbreviation [nil])))
       (or (nil? (m/allowed-valences node))
-          (>= (substitutable-bond-room document id) bonds)))))
-
-(defn hydrogen-replacements [document attachments]
-  (into {} (keep (fn [[id added]]
-                   (let [{:keys [hydrogen-count abbreviation] :as node} (get-in document [:nodes id])]
-                     (when (and (pos? (or hydrogen-count 0)) (nil? abbreviation) (atoms/simple-label? node))
-                       (let [replaced (- added (available-hydrogens document id))]
-                         (when (pos? replaced) [id (min hydrogen-count (js/Math.ceil replaced))]))))))
-        attachments))
+          (>= (substitutable-bond-room document id) bonds)
+          (some? (ring-attachment-charge document id bonds))))))
 
 (defn alternate-ring [document bonds existing]
   (let [size (count bonds)
@@ -221,6 +258,9 @@
     (when-let [id (some (fn [[id added]] (when-not (ring-bond-room? document id added) id)) attachments)]
       (throw (ex-info "This atom has no room for the additional ring bonds; check its charge and explicit hydrogens" {:atom id})))
     (let [replaced (hydrogen-replacements document attachments)
+          charges (into {} (keep (fn [[id added]]
+                                   (when-let [charge (inferred-bond-charge document id added (get replaced id 0))]
+                                     [id charge]))) attachments)
           layout (if bond
                    {:points (fused-points document bond size (or side (preferred-side document bond size)))}
                    (let [length (get-in document [:style :bond-length])
@@ -229,12 +269,14 @@
                          anchor (if attach-to (v/translate origin (v/rotate-degrees [length 0] direction)) origin)]
                      (cond-> {:points (ring-points anchor size length direction)}
                        attach-to (assoc :link [origin anchor]))))]
-      (cond-> layout (seq replaced) (assoc :replaced-hydrogens replaced)))))
+      (cond-> layout
+        (seq replaced) (assoc :replaced-hydrogens replaced)
+        (seq charges) (assoc :inferred-charges charges)))))
 
 (defn ring
   "Place a regular ring, optionally sharing an atom or bond, or adding one attachment bond."
   [document {:keys [atom bond attach-to alternating?] :as options}]
-  (let [{:keys [points replaced-hydrogens] :as layout} (ring-layout document options)
+  (let [{:keys [points replaced-hydrogens inferred-charges] :as layout} (ring-layout document options)
         existing-bonds (:bonds document)
         shared (cond bond (m/ends (get-in document [:bonds bond])) atom [atom] :else [])
         [document ids] (reduce (fn [[doc ids] [i p]]
@@ -246,7 +288,8 @@
                                    (let [id (or (edge-id doc a b) (m/next-id doc))]
                                      [(m/connect doc a b) (conj bonds id)])) [document []] pairs)
         attachment (when attach-to (m/next-id document))
-        document (cond-> (reduce-kv consume-hydrogens document replaced-hydrogens)
+        document (reduce-kv consume-hydrogens document replaced-hydrogens)
+        document (cond-> (reduce-kv set-inferred-charge document inferred-charges)
                    attach-to (m/connect attach-to (first ids))
                    alternating? (alternate-ring bonds existing-bonds))]
     (cond-> (assoc layout :document document :atoms ids :bonds bonds

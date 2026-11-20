@@ -73,13 +73,17 @@
                       (editor/pointer-move position {}))
           preview (editor/ring-preview hovered)
           placed (-> hovered (editor/pointer-down position {}) (editor/pointer-up position {}))
-          shortcut (editor/graft-ring hovered 5 false false)
+          shortcut (editor/graft-ring (dissoc hovered :hover) 5 false false)
+          linked (editor/graft-ring (assoc hovered :ring-atom-mode :link) 5 false false)
           document (editor/document placed)]
-      (is (some? (:link preview)))
+      (is (nil? (:link preview)))
       (is (= {2 1} (:replaced-hydrogens preview)))
-      (is (= 2 (m/bond-order document 2)))
+      (is (= 3 (m/bond-order document 2)))
+      (is (= 1 (get-in document [:nodes 2 :charge])))
       (is (= 0 (get-in document [:nodes 2 :hydrogen-count])))
       (is (= document (editor/document shortcut)))
+      (is (= 2 (m/bond-order (editor/document linked) 2)))
+      (is (nil? (get-in (editor/document linked) [:nodes 2 :charge])))
       (is (= alcohol (editor/document (editor/undo placed))))))
   (let [{before :document [seam] :bonds} (construction/ring m/blank {:at [0 0]})
         ends (m/ends (get-in before [:bonds seam]))
@@ -90,6 +94,49 @@
     (doseq [id ends]
       (is (= 3 (m/bond-order fused id)))
       (is (= 1 (get-in fused [:nodes id :hydrogen-count]))))))
+
+(deftest covalent-bond-addition-uses-the-supported-ionic-valence
+  (doseq [[node orders expected-charge]
+          [[{:elem :N} [2 1] 1]
+           [{:elem :N} [1.5 1.5] 1]
+           [{:elem :N :hydrogen-count 1} [1.5 1.5] 0]
+           [{:elem :N :hydrogen-count 1} [1 1] 0]
+           [{:elem :N} [1 1 1] 1]
+           [{:elem :N :hydrogen-count 1 :charge 1} [2 1] 1]
+           [{:elem :O :hydrogen-count 1} [1] 0]
+           [{:elem :O} [1 1] 1]
+           [{:elem :B} [1 1 1] -1]]]
+    (let [ids (range 2 (+ 2 (count orders)))
+          nodes (into {1 (assoc node :pos [0 0])} (map #(vector % {:pos [(* 14 %) 10]})) ids)
+          document (reduce (fn [doc [id order]] (m/connect doc 1 id {:order order}))
+                           (assoc m/blank :nodes nodes) (map vector ids orders))
+          [document carbon] (m/add-atom document [-14 0])
+          bonded (construction/draw-bond document 1 carbon {})]
+      (is (= expected-charge (get-in bonded [:nodes 1 :charge] 0)) (str node " " orders))
+      (is (= 0 (m/hydrogens bonded 1)) (str node " " orders))))
+  (let [before (-> (assoc m/blank :nodes {1 {:elem :N :pos [0 0]}
+                                         2 {:pos [-14 0]} 3 {:pos [14 0]} 4 {:pos [0 14]}
+                                         5 {:elem :Cu :charge 1 :pos [0 -14]}})
+                   (m/connect 1 2) (m/connect 1 3) (m/connect 1 4))
+        multiple (construction/change-bond before 6 {:order 2})
+        dative (construction/draw-bond before 1 5 {:display :dative})]
+    (is (= [1 0] [(get-in multiple [:nodes 1 :charge]) (m/hydrogens multiple 1)]))
+    (is (= [nil 1 3] [(get-in dative [:nodes 1 :charge]) (get-in dative [:nodes 5 :charge])
+                      (m/bond-order dative 1)]))))
+
+(deftest covalent-ion-labels-survive-the-chemdraw-resave
+  (async done
+    (let [browser (cdxml/read (fs/readFileSync "test/fixtures/transfer/oxonium-and-pyridinium.cdxml" "utf8"))
+          native (chemdraw/read (cdx/read (fs/readFileSync "test/fixtures/native/oxonium-and-pyridinium.cdx")))
+          charges (fn [document]
+                    (sort (for [[id {:keys [elem charge]}] (:nodes document) :when (pos? (or charge 0))]
+                            [elem charge (m/hydrogens document id) (m/bond-order document id)])))]
+      (is (= [[:N 1 0 4] [:O 1 0 3]] (charges browser) (charges native)))
+      (-> (js/Promise.all #js [(chemistry/write-smiles browser) (chemistry/write-smiles native)])
+          (.then (fn [smiles]
+                   (is (= ["C[O+]1CCCC1.C[n+]1ccccc1" "C[O+]1CCCC1.C[n+]1ccccc1"] (vec smiles)))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
 
 (deftest a-linked-ring-preserves-both-rings-and-adds-one-single-bond
   (let [{base :document [host] :atoms} (construction/ring m/blank {:at [30 55] :alternating? true})
