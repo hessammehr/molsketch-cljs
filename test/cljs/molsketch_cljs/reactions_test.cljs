@@ -264,6 +264,30 @@
                    (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest dragging-a-coproduct-separator-retains-the-native-roles-and-style
+  (async done
+    (let [drawn (cdxml/read (fs/readFileSync "test/fixtures/transfer/dragged-coproduct.cdxml" "utf8"))
+          saved (-> (fs/readFileSync "test/fixtures/native/dragged-coproduct.cdx") cdx/read chemdraw/read)
+          coordinates #(sort (map :pos (vals (:nodes %))))
+          separator (fn [document]
+                      (let [[incoming outgoing] (first (vals (:schemes document)))
+                            [sign] (:pluses outgoing)
+                            object (get-in document [:objects sign])]
+                        (is (empty? (:pluses incoming)))
+                        (is (= 1 (count (:pluses outgoing))))
+                        (is (= (:products incoming) (:reactants outgoing)))
+                        (is (= "+" (:text object)))
+                        (is (= [12] (mapv :size (:runs object))))
+                        (:pos object)))]
+      (is (= (coordinates drawn) (coordinates saved)))
+      (is (= (separator drawn) (separator saved)))
+      (-> (js/Promise.all #js [(reaction-smiles/write drawn) (reaction-smiles/write saved)])
+          (.then (fn [values]
+                   (is (= "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1.c1ccccc1"
+                          (aget values 0) (aget values 1)))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
 (deftest compact-reaction-retains-its-shaft-and-links-in-a-native-resave
   (async done
     (let [source (-> (fs/readFileSync "test/fixtures/transfer/compact-reaction.cdx") cdx/read chemdraw/read)
@@ -400,11 +424,12 @@
                  (assoc :schemes {20 [step]}))
         link (fn [document point]
                (suggestions/separator-link (suggestions/separator-context document (geometry/participant-boxes document))
-                                            40 (m/plus-mark document point)))
+                                            40 (into [] cat (drawing/plus-corners (m/plus-mark document point)))))
         opposite (-> base
                      (assoc-in [:schemes 20 0] (reactions/reverse-step step))
                      (assoc-in [:objects 8 :from] [157 90])
                      (assoc-in [:objects 8 :to] [90 90]))
+        with-free-sign (assoc-in base [:objects 9] (m/plus-mark base [63 90]))
         two-shafts (-> base
                        (assoc-in [:objects 23] (get-in base [:objects 8]))
                        (update-in [:schemes 20] conj (assoc step :id 22 :arrows [23])))]
@@ -412,6 +437,9 @@
            (select-keys (link base [43 90]) [:path :arrow :role :molecule])))
     (is (= [1] (:molecule (link opposite [43 90]))))
     (is (= :products (:role (link opposite [43 90]))))
+    (is (= [1] (:molecule (suggestions/separator-link
+                            (suggestions/separator-context with-free-sign (geometry/participant-boxes with-free-sign))
+                            9 (into [] cat (drawing/plus-corners (m/plus-mark base [43 90])))))))
     (is (= :reactants (:role (link (assoc-in base [:schemes 20 0 :reactants] [[1] [2]]) [43 90]))))
     (is (nil? (:molecule (link (assoc-in base [:schemes 20 0 :reactants] [[1] [2]]) [43 90]))))
     (is (nil? (link two-shafts [43 90])))

@@ -734,6 +734,15 @@
                    nil))
       nil)))
 
+(defn separator-highlights [document {:keys [arrow box]} zoom]
+  (when arrow
+    (let [padding (/ 5 zoom)
+          boxes (cond-> [(picking/object-box document arrow)] box (conj box))]
+      (for [[i [l t r b]] (map-indexed vector boxes)]
+        ^{:key i} [:rect {:x (- l padding) :y (- t padding) :width (+ (- r l) (* 2 padding))
+                          :height (+ (- b t) (* 2 padding)) :rx padding
+                          :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))}]))))
+
 (defn overlay [document state]
   (let [bridge? (= :bridge (:tool state))
         erase? (= :erase (:tool state))
@@ -778,15 +787,12 @@
           ^{:key id}
           [:g {:data-ring-crossing id} (bond-highlight document id colour)])]))
    (when-let [{:keys [mark link]} (:plus-preview state)]
-     (let [{:keys [arrow role box]} link
-           bounds (when arrow (cond-> [(picking/object-box document arrow)] box (conj box)))]
-       [:g {:opacity 0.65 :data-plus-preview true :data-plus-link (some-> role name)}
-        (drawing/plus-artwork mark (assoc (drawing/style document mark) :color "#367d80"))
-        (for [[l t r b] bounds
-              :let [padding (/ 5 zoom)]]
-          ^{:key l} [:rect {:x (- l padding) :y (- t padding) :width (+ (- r l) (* 2 padding))
-                            :height (+ (- b t) (* 2 padding)) :rx padding
-                            :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))}])]))
+     [:g {:opacity 0.65 :data-plus-preview true :data-plus-link (some-> link :role name)}
+      (drawing/plus-artwork mark (assoc (drawing/style document mark) :color "#367d80"))
+      (separator-highlights document link zoom)])
+   (when-let [link (get-in state [:gesture :plus-drop])]
+     [:g {:opacity 0.65 :data-plus-drop (name (:role link))}
+      (separator-highlights document link zoom)])
    (when (and (= :ring-fill (:tool state)) (nil? (:gesture state)))
      (when-let [point (editor/pointer-position state)]
        (when-let [points (:points (ring-fills/shape-at document point))]

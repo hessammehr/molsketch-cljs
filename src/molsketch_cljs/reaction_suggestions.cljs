@@ -116,14 +116,15 @@
         uses (frequencies (mapcat :arrows steps))]
     (assoc (direct-context document boxes)
            :boxes boxes :claimed (into #{} (mapcat m/step-atoms) steps)
+           :claimed-objects (into #{} (mapcat m/step-objects) steps)
            :steps (vec (for [[scheme steps] (:schemes document)
                              [index step] (map-indexed vector steps)
                              :let [arrow (reactions/single-straight-arrow document step)]
                              :when (= 1 (uses arrow))]
                          [[:schemes scheme index] arrow step])))))
 
-(defn separator-link [{:keys [boxes claimed steps entries unit shafts]} id mark]
-  (let [box (into [] cat (drawing/plus-corners mark))
+(defn separator-link [{:keys [boxes claimed steps entries plus-boxes unit shafts]} id box]
+  (let [entries (cond->> entries (contains? plus-boxes id) (filterv #(not= id (:object %))))
         entries (conj entries (positioned {:kind :plus :object id} box))
         [target other]
         (take 2

@@ -6620,6 +6620,119 @@ test("place a plus sign to add a co-reactant to an existing two-step route", asy
   }
 });
 
+test("drag a free plus sign to add a coproduct without redrawing the route", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  for (const [name, x] of [["Benzene", 140], ["Ring", 420], ["5-ring", 700], ["Benzene", 880]]) {
+    await tool(name);
+    await click(x, 258);
+  }
+  await countBonds(23);
+  const bonds = await lineGeometry(canvas);
+  await tool("Arrow");
+  await drag([140, 258], [420, 258]);
+  await drag([420, 258], [700, 258]);
+
+  await tool("Text");
+  await click(792, 410);
+  const caption = page.getByRole("dialog", { name: "Place caption", exact: true });
+  await caption.getByRole("textbox", { name: "Caption", exact: true }).fill("+");
+  await caption.getByRole("spinbutton", { name: "Caption size in points" }).fill("12");
+  await caption.getByRole("combobox", { name: "Caption alignment" }).selectOption("middle");
+  await caption.getByRole("button", { name: "Place", exact: true }).click();
+  await tool("Select");
+  const sign = canvas.getByText("+", { exact: true });
+  const ink = await sign.getAttribute("font-size");
+  assert.equal(ink, "12");
+  const signCenter = async () => {
+    const { x, y, width, height } = await sign.boundingBox();
+    return [x + width / 2, y + height / 2];
+  };
+  const waitForSign = ([x, y]) => page.waitForFunction(([x, y]) => {
+    const glyph = [...document.querySelectorAll("svg.canvas tspan")].find(element => element.textContent === "+");
+    if (!glyph) return false;
+    const box = glyph.getBoundingClientRect();
+    return Math.abs(box.x + box.width / 2 - x) < 0.05 && Math.abs(box.y + box.height / 2 - y) < 0.05;
+  }, [x, y]);
+  const start = await signCenter();
+  const gap = await point([788, 254]);
+  const preview = canvas.locator('[data-plus-drop="products"]');
+  const moveToGap = async () => {
+    await page.mouse.move(...await signCenter());
+    await page.mouse.down();
+    await page.mouse.move(...gap, { steps: 8 });
+    await preview.waitFor();
+  };
+  const save = async (format, artifact = false) => {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [file] = await Promise.all([page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
+    const name = `dragged-coproduct.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder && artifact) await file.saveAs(resolve(folder, name));
+    return { name, mimeType: "application/octet-stream", buffer: await readFile(await file.path()) };
+  };
+  const identity = async () => (await save("smiles")).buffer.toString().trim().split(/\n/);
+  const before = ["c1ccccc1>>C1CCCCC1", "C1CCCCC1>>C1CCCC1", "c1ccccc1"];
+  assert.deepEqual(await identity(), before);
+
+  await moveToGap();
+  await screenshot(page, "drag-coproduct-preview.png");
+  await page.keyboard.down("Shift");
+  await preview.waitFor({ state: "detached" });
+  await page.keyboard.up("Shift");
+  await preview.waitFor();
+  await canvas.press("Escape");
+  await preview.waitFor({ state: "detached" });
+  await page.mouse.up();
+  await waitForSign(start);
+  assert.deepEqual(await identity(), before);
+
+  await moveToGap();
+  await page.mouse.move(...await point([999, 378]));
+  await preview.waitFor({ state: "detached" });
+  await page.mouse.up();
+  assert.deepEqual(await identity(), before);
+  await canvas.press("Control+z");
+  await waitForSign(start);
+
+  await moveToGap();
+  await page.mouse.up();
+  await page.getByRole("status").getByText("Product and plus sign linked", { exact: true }).waitFor();
+  assert.equal(await sign.getAttribute("font-size"), ink);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  const after = ["c1ccccc1>>C1CCCCC1", "C1CCCCC1>>C1CCCC1.c1ccccc1"];
+  assert.deepEqual(await identity(), after);
+  const centered = await signCenter();
+  near(centered[1], (await point([788, 258]))[1], 3);
+  await canvas.press("Control+z");
+  assert.deepEqual(await identity(), before);
+  assert.deepEqual(await signCenter(), start);
+  await canvas.press("Control+Shift+z");
+  assert.deepEqual(await identity(), after);
+  assert.deepEqual(await signCenter(), centered);
+  await click(1080, 460);
+  await screenshot(page, "dragged-coproduct.png");
+
+  const files = [await save("cdxml", true), await save("cdx", true)];
+  const xml = new DOMParser().parseFromString(files[0].buffer.toString(), "application/xml");
+  const steps = Array.from(xml.getElementsByTagName("step"));
+  const plusId = steps[1].getAttribute("ReactionStepPlusses");
+  assert.ok(!steps[0].getAttribute("ReactionStepPlusses"));
+  assert.ok(plusId);
+  assert.equal(Array.from(xml.getElementsByTagName("t")).find(t => t.getAttribute("id") === plusId)?.textContent, "+");
+  for (const file of files) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await countBonds(23);
+    assert.deepEqual(await identity(), after);
+    await sign.waitFor();
+  }
+});
+
 test("link and move the molecules on both plus-separated sides of a reaction", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Bond");

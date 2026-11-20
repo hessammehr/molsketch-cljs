@@ -840,6 +840,19 @@
         (let [molecule (m/molecular-items document (m/component document id))]
           {:molecule molecule :alignment (delay (arrange/alignment-geometry document molecule))})))))
 
+(defonce ^:private separator-contexts (js/WeakMap.))
+
+(defn- separator-context [document]
+  (or (.get separator-contexts document)
+      (let [context (reaction-suggestions/separator-context document (reaction-geometry/participant-boxes document))]
+        (.set separator-contexts document context)
+        context)))
+
+(defn- free-plus-drag [document id]
+  (when (and (seq (:schemes document)) (reactions/plus-sign? (get-in document [:objects id]))
+             (not ((:claimed-objects (separator-context document)) id)))
+    {:id id :box (drawing/bounds document [] [id])}))
+
 (defn begin-gesture [state point modifiers]
   (let [doc (document state)
         frame (when-not (:pan modifiers) (selection-frame state))
@@ -872,8 +885,10 @@
         moving (if (= mode :move) (reaction-geometry/with-conditions doc selection) selection)
         atom (when (= mode :move) (atom-drag doc moving target))
         bond-only? (and (= :bonds (first target)) (= #{target} moving))
-        condition (when (and (= mode :move) (= :objects (first target)) (= #{target} moving))
-                    (reaction-geometry/condition-drag doc (second target)))
+        single-object (when (and (= mode :move) (= :objects (first target)) (= #{target} moving)) (second target))
+        plus-drag (when single-object (free-plus-drag doc single-object))
+        condition (when (and single-object (nil? plus-drag))
+                    (reaction-geometry/condition-drag doc single-object))
         branch (when (and (= mode :move) (not atom) (not bond-only?))
                  (arrange/selected-branch doc moving))
         reaction-source (when (and (= :arrow mode (:tool state)) (not (curved-arrow-tool? state))
@@ -892,6 +907,7 @@
                                   (assoc :moving-ring (delay (templates/moving-ring doc (second target) moving)))
                                   branch (assoc :branch-side branch)
                                   condition (assoc :condition-drag condition)
+                                  plus-drag (assoc :plus-drag plus-drag)
                                   (and (= mode :move) (not atom))
                                   (assoc :duplicate (delay (let [[drawing items] (arrange/duplicate doc selection [0 0])]
                                                              {:document drawing :selection items
@@ -954,22 +970,29 @@
       :bonds (assoc state :message "Click a bond end to change its atom")
       (set-element (assoc state :hover nil :selection #{}) element point))))
 
-(defonce ^:private separator-contexts (js/WeakMap.))
+(defn- centered-separator [mark box link]
+  (if-let [center (when link (apply reaction-geometry/gap-center (:gap link)))]
+    (update mark :pos v/translate (v/displacement (v/box-center box) center))
+    mark))
 
-(defn- separator-context [document]
-  (or (.get separator-contexts document)
-      (let [context (reaction-suggestions/separator-context document (reaction-geometry/participant-boxes document))]
-        (.set separator-contexts document context)
-        context)))
+(defn- attach-separator [document id mark {:keys [path role molecule] :as link}]
+  (cond-> (assoc-in document [:objects id] mark)
+    link (update-in (conj path :pluses) (fnil conj []) id)
+    molecule (update-in (conj path role) conj molecule)))
+
+(defn- separator-message [{:keys [role molecule] :as link}]
+  (cond
+    molecule (if (= role :reactants) "Reactant and plus sign linked" "Product and plus sign linked")
+    link "Plus sign linked"))
 
 (defn- plus-placement [state point modifiers]
   (let [doc (document state)
         id (m/next-id doc)
         mark (with-drawing-colour state (m/plus-mark doc point))
+        box (into [] cat (drawing/plus-corners mark))
         link (when (and (seq (:schemes doc)) (not (:shift modifiers)))
-               (reaction-suggestions/separator-link (separator-context doc) id mark))
-        center (when link (apply reaction-geometry/gap-center (:gap link)))]
-    {:id id :mark (cond-> mark center (assoc :pos center)) :link link}))
+               (reaction-suggestions/separator-link (separator-context doc) id box))]
+    {:id id :mark (centered-separator mark box link) :link link}))
 
 (defn plus-preview [state]
   (when (and (= :plus (:tool state)) (nil? (:gesture state)))
@@ -978,14 +1001,14 @@
 
 (defn place-plus [state point modifiers]
   (let [{:keys [id mark link]} (plus-placement state point modifiers)
-        {:keys [path role molecule]} link
-        doc (cond-> (assoc-in (document state) [:objects id] mark)
-              link (update-in (conj path :pluses) (fnil conj []) id)
-              molecule (update-in (conj path role) conj molecule))
-        message (cond
-                  molecule (if (= role :reactants) "Reactant and plus sign linked" "Product and plus sign linked")
-                  link "Plus sign linked")]
-    (-> state (commit doc) (assoc :tool :arrow :selection #{} :hover nil :message message))))
+        doc (attach-separator (document state) id mark link)]
+    (-> state (commit doc) (assoc :tool :arrow :selection #{} :hover nil :message (separator-message link)))))
+
+(defn- separator-drop [document {:keys [id box]} offset]
+  (let [box (arrange/translated-box box offset)]
+    (when-let [link (reaction-suggestions/separator-link (separator-context document) id box)]
+      (let [mark (update (get-in document [:objects id]) :pos v/translate offset)]
+        {:link link :document (attach-separator document id (centered-separator mark box link) link)}))))
 
 (defn pointer-down [state point modifiers]
   (cond
@@ -1054,7 +1077,7 @@
             (catch :default error {:kind :bonds :target target :error (.-message error)})))))))
 
 (defn preview-translation [state {:keys [base selection alignment join-anchor join-preview atom-drag bond-only?
-                                        duplicate moving-ring condition-drag]} delta modifiers]
+                                        duplicate moving-ring condition-drag plus-drag]} delta modifiers]
   (let [free? (:alt modifiers)
         copy (when (and free? duplicate (not= [0 0] delta)) @duplicate)
         working (:document copy base)
@@ -1073,12 +1096,15 @@
         join (when-not (or (:align modifiers) free?)
                (if ring (preview-ring-join base ring delta zoom join-preview)
                  (preview-join working moving join-anchor delta zoom fixed-axis join-preview terminal)))
-        drop (when (and condition-drag (not (or free? (:align modifiers) (:shift modifiers))) (> (* zoom (v/len delta)) 3))
-               (reaction-geometry/condition-drop base condition-drag delta))
-        motion (or drop (when (:document join) join) (arrange/translation working moving offset))
+        drop? (and (or condition-drag plus-drag)
+                   (not (or free? (:align modifiers) (:shift modifiers))) (> (* zoom (v/len delta)) 3))
+        drop (when (and drop? condition-drag) (reaction-geometry/condition-drop base condition-drag delta))
+        separator (when (and drop? plus-drag) (separator-drop base plus-drag delta))
+        motion (or drop separator (when (:document join) join) (arrange/translation working moving offset))
         spacing (reaction-spacing-message motion)]
     (update state :gesture assoc :branch-preview nil :guides (:guides snap) :join-preview join
             :condition-drop (when drop (dissoc drop :document))
+            :plus-drop (:link separator)
             :selection-preview (or (:selection join) (:selection copy) (:molecule whole)) :reaction-spacing-message spacing
             :drag-hint (or spacing
                            (cond copy "Duplicating artwork · Release Alt to move the original"
@@ -1090,6 +1116,8 @@
                                  ring "Drag this edge onto another ring to fuse · Alt duplicates"
                                  drop (str "Release to " (if (:link? drop) "link caption " "move condition ")
                                            (name (:role drop)) " the highlighted arrow")
+                                 separator "Release to link the plus sign · Shift bypasses linking"
+                                 plus-drag "Drag between molecules to link the plus sign · Alt duplicates"
                                  condition-drag (if (get-in condition-drag [:source :path])
                                                   "Drag near a reaction arrow to move the condition · Alt duplicates"
                                                   "Drag near a reaction arrow to link the caption · Shift bypasses")
@@ -1738,16 +1766,17 @@
     (case mode
       :pan (repoint (if (some state [:reaction-extension :alignment :cleanup-edit :branch-edit])
                       (dissoc state :gesture) (cancel state)))
-      :move (let [{:keys [target error selection kind]} (get-in state [:gesture :join-preview])
-                  drop (get-in state [:gesture :condition-drop])]
+      :move (let [{:keys [join-preview condition-drop plus-drop selection-preview]} (:gesture state)
+                  {:keys [target error selection kind]} join-preview]
               (cond
                 (and moved? error) (assoc (cancel state) :message error)
                 (and moved? target) (-> state (commit doc)
                                         (assoc :selection (m/expand-selection doc selection) :hover nil
                                                :message (if (= kind :bonds) "Rings fused" "Atoms joined")))
                 moved? (cond-> (commit state doc)
-                         drop (assoc :message (if (:link? drop) "Reaction condition linked" "Reaction condition moved"))
-                         (get-in state [:gesture :selection-preview]) (assoc :selection (get-in state [:gesture :selection-preview])))
+                         condition-drop (assoc :message (if (:link? condition-drop) "Reaction condition linked" "Reaction condition moved"))
+                         plus-drop (assoc :message (separator-message plus-drop))
+                         selection-preview (assoc :selection selection-preview))
                 :else (cond-> (cancel state)
                         (and (get-in gesture [:modifiers :shift]) (contains? (:before-selection gesture) (:target gesture)))
                         (update :selection set/difference (:target-items gesture)))))
