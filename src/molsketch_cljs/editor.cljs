@@ -766,9 +766,12 @@
           position (get-in document [:nodes id :pos])]
       (case (count neighbours)
         0 {:position position}
-        1 (let [pivot (get-in document [:nodes (first neighbours) :pos])
+        1 (let [fixed (first neighbours)
+                pivot (get-in document [:nodes fixed :pos])
                 length (v/distance position pivot)]
-            (cond-> {:position position} (> length 1e-8) (assoc :pivot pivot :length length)))
+            (cond-> {:position position}
+              (> length 1e-8) (assoc :pivot pivot :length length
+                                     :limits (arrange/rotation-limits document fixed id 30))))
         (molecule-drag document id)))))
 
 (defn begin-gesture [state point modifiers]
@@ -901,6 +904,18 @@
   (let [[dx dy :as delta] (v/displacement start end)]
     (if (:shift modifiers) (if (> (abs dx) (abs dy)) [dx 0] [0 dy]) delta)))
 
+(defn- pivot-motion [{:keys [pivot length position limits]} delta]
+  (let [direction (v/displacement pivot (v/translate position delta))]
+    (if (< (v/len-squared direction) 1e-16) {:delta [0 0]}
+      (let [axis (v/displacement pivot position)
+            requested (v/signed-angle (- (v/angle direction) (v/angle axis)))
+            angle (arrange/branch-rotation-angle requested limits)
+            limited? (> (abs (v/signed-angle (- requested angle))) 1e-6)
+            offset (if limited? (v/rotate-degrees axis angle) (v/normalize direction length))
+            end (v/translate pivot offset)]
+        {:delta (if (< (v/distance-squared position end) 1e-16) [0 0] (v/displacement position end))
+         :limited? limited?}))))
+
 (defn preview-join [document selection anchor delta zoom fixed-axis previous terminal]
   (when (and anchor (> (* zoom (v/len delta)) 3))
     (let [moving (m/selection-nodes document selection)
@@ -911,7 +926,9 @@
                                     on-axis? (or (nil? fixed-axis)
                                                  (<= (abs (- (nth proposed fixed-axis) (nth pos fixed-axis))) 1e-8))
                                     reachable? (or (nil? terminal)
-                                                   (<= (abs (- (v/distance (:pivot terminal) pos) (:length terminal))) 1e-6))]
+                                                   (and (<= (abs (- (v/distance (:pivot terminal) pos) (:length terminal))) 1e-6)
+                                                        (or (nil? (:limits terminal))
+                                                            (not (:limited? (pivot-motion terminal (v/displacement (:position terminal) pos)))))))]
                                 (when (and (not (moving id)) on-axis? reachable? (<= (* distance zoom) 8)) [distance id]))))
                       sort first second)]
       (when target
@@ -920,13 +937,6 @@
             (let [joined (construction/join-atoms document anchor target selection)]
               {:target target :document joined :selection (m/molecular-items joined (m/component joined target))})
             (catch :default error {:target target :error (.-message error)})))))))
-
-(defn- pivot-offset [{:keys [pivot length position]} delta]
-  (let [direction (v/displacement pivot (v/translate position delta))]
-    (if (< (v/len-squared direction) 1e-16) [0 0]
-      (let [end (v/translate pivot (v/normalize direction length))]
-        (if (< (v/distance-squared position end) 1e-16) [0 0]
-          (v/displacement position end))))))
 
 (defn- preview-ring-join [base {:keys [stationary midpoint] :as ring} delta zoom previous]
   (when (> (* zoom (v/len delta)) 3)
@@ -952,7 +962,8 @@
         zoom (get-in state [:view :zoom])
         snap (when (and (:align modifiers) (not terminal) (not= [0 0] delta))
                (arrange/alignment-snap @alignment delta axes (/ 7 zoom)))
-        offset (if terminal (pivot-offset terminal delta) (:delta snap delta))
+        pivot (when terminal (pivot-motion terminal delta))
+        offset (or (:delta pivot) (:delta snap) delta)
         ring (when (and moving-ring (not (or (:align modifiers) free? (:shift modifiers)))) @moving-ring)
         join (when-not (or (:align modifiers) free?)
                (if ring (preview-ring-join base ring delta zoom join-preview)
@@ -964,6 +975,7 @@
             :drag-hint (or spacing
                            (cond copy "Duplicating artwork · Release Alt to move the original"
                                  (and free? atom-drag) "Moving atom freely"
+                                 (:limited? pivot) "Rotation limited by stereochemistry · Alt to reshape"
                                  terminal "Bond length locked · Alt to resize"
                                  bond-drag "Moving the molecule · Alt to duplicate"
                                  whole "Moving the molecule · Alt to reshape one atom"

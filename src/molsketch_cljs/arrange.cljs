@@ -109,29 +109,35 @@
           ids (m/selection-nodes document (if (seq selection) selection (m/all-items document)))]
       (drawing/reflow-imported-labels document rotated ids))))
 
-(defn- rotation-limits [document attachment fixed moving]
+(defn rotation-limits [document fixed moving margin]
   (let [pivot (get-in document [:nodes fixed :pos])
         direction #(v/angle (v/displacement pivot (get-in document [:nodes % :pos])))
         start (direction moving)
         incident (m/incident-bonds document fixed)
+        neighbour #(first (disj (:nodes %) fixed))
+        wedges (into #{} (keep #(when (= fixed (m/wedged-atom %)) (neighbour %))) incident)
         atom (get-in document [:nodes fixed])
-        tetrahedral? (and (<= 3 (count incident))
-                          (or (:mol-parity atom) (:stereo-group atom)
-                              (some #(= fixed (m/wedged-atom %)) incident)))
+        tetrahedral? (and (<= (count incident) 4)
+                          (or (:mol-parity atom) (:stereo-group atom) (seq wedges)))
         barriers (mapcat (fn [bond]
-                           (when-not (= bond attachment)
-                             (let [[a b] (m/ends bond)
-                                   angle (direction (if (= fixed a) b a))]
-                               (if (= 2 (:order bond))
-                                 [angle (+ angle 180)]
-                                 (when tetrahedral? [angle])))))
+                           (let [other (neighbour bond)]
+                             (when-not (= other moving)
+                               (let [angle (direction other)
+                                     stereo-double? (and (= 2 (:order bond)) (not (m/crossed-double? bond))
+                                                         (or (= :N (get-in document [:nodes other :elem]))
+                                                             (some #(not= fixed %) (m/neighbours document other))))
+                                     ;; The projected volume also changes at opposed rays
+                                     ;; when another bond supplies the wedge.
+                                     planar-axis? (and tetrahedral? (seq (disj wedges moving other)))]
+                                 (cond (or stereo-double? planar-axis?) [angle (+ angle 180)]
+                                       tetrahedral? [angle])))))
                          incident)
         offsets (map #(mod (- % start) 360) barriers)]
     (when (seq offsets)
       ;; Keep the order of the spokes at a stereocentre and the side of a double bond.
       (if (some #(or (< % 1e-6) (> % (- 360 1e-6))) offsets) [0 0]
-        [(min 0 (+ (- (apply max offsets) 360) 6))
-         (max 0 (- (apply min offsets) 6))]))))
+        [(min 0 (+ (- (apply max offsets) 360) margin))
+         (max 0 (- (apply min offsets) margin))]))))
 
 (defn- pivot-sides [document id]
   (let [bond (get-in document [:bonds id])
@@ -146,7 +152,7 @@
             (->> [[a b side-b] [b a side-a]]
                  (map (fn [[fixed moving atoms]]
                         {:fixed fixed :moving moving :atoms atoms
-                         :limits (rotation-limits document bond fixed moving)}))
+                         :limits (rotation-limits document fixed moving 6)}))
                  (sort-by (comp count :atoms))
                  vec)))))))
 

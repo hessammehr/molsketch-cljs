@@ -22,6 +22,8 @@ The branched alkene sheet checks automatic stroke placement and explicit centrin
 
 The reflected fused artwork comes from a standalone indane and fishhook. An independent ChemDraw Flip Horizontal gives the same explicit double-stroke side, barb and angular sweep. The format tests compare its atom and arrow endpoint positions with the browser result after aligning their origins. The native SVG puts the shared inner stroke endpoints within 0.003 pt of the browser render.
 
+The terminal stereo sample preserves both the alkene configuration and the wedge while the halogens pivot. Its ChemDraw CDXML re-save retains the same stereochemical SMILES and wedge direction, with atom coordinates within 0.003 pt of the browser export.
+
 The N-Boc-glycine sheet checks the specimen's regular 120° backbone. The same attachment rule used during editing gives the Boc label room along its existing axis.
 
 The compact label clearance sheet checks two 9pt bonds and a 12pt N–O link. It captures both atom-label gaps and the remaining visible shafts at the reference font size.

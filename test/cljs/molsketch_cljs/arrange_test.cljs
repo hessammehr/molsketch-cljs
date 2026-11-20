@@ -38,7 +38,7 @@
         position #(get-in %1 [:nodes %2 :pos])
         length (fn [document [a b]] (v/distance (position document a) (position document b)))]
     (is (= #{3 4} (get-in branch [:branch-edit :side :atoms])))
-    (is (= [-174 84] (get-in branch [:branch-edit :side :limits])))
+    (is (= [-84 84] (get-in branch [:branch-edit :side :limits])))
     (is (= 84 (get-in preview [:branch-edit :angle])))
     (is (get-in preview [:branch-edit :limited?]))
     (is (= (:bonds source) (:bonds rotated)))
@@ -62,6 +62,40 @@
           side (first (filter #(= 2 (:fixed %)) (arrange/branch-sides alkene attachment)))]
       (is (= [-84 84] (:limits side)))
       (is (= -84 (arrange/branch-rotation-angle -120 (:limits side)))))))
+
+(deftest branch-rotation-preserves-a-four-coordinate-stereocentre
+  (async done
+    (let [source (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [16 3] :elem :F}
+                                              3 {:pos [0 -16] :elem :Cl} 4 {:pos [-16 5] :elem :Br}
+                                              5 {:pos [-4 15] :elem :O}})
+                     (m/connect 1 2) (m/connect 1 3) (m/connect 1 4) (m/connect 1 5 {:display :wedge}))
+          side (first (arrange/branch-sides source 6))
+          angles (map #(arrange/branch-rotation-angle % (:limits side)) [-137 137])]
+      (is (= #{2} (:atoms side)))
+      (is (every? #(and (< 0 (abs %)) (< (abs %) 137)) angles))
+      (-> (js/Promise.all (into-array (map chemistry/write-smiles
+                                           (cons source (map #(arrange/rotate-branch source side %) angles)))))
+          (.then (fn [results]
+                   (is (re-find #"@" (aget results 0)))
+                   (is (apply = (array-seq results)))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest terminal-stereochemistry-survives-a-native-resave
+  (async done
+    (let [read-fixture #(cdxml/read (fs/readFileSync (str "test/fixtures/" % "/terminal-stereo.cdxml") "utf8"))
+          browser (read-fixture "transfer")
+          native (read-fixture "native")
+          position #(get-in %1 [:nodes %2 :pos])]
+      (is (= 6 (count (:nodes native))))
+      (is (= #{4} (set (keep m/wedged-atom (vals (:bonds native))))))
+      (doseq [id (keys (:nodes browser))]
+        (is (< (v/distance (position browser id) (position native id)) 0.003)))
+      (-> (chemistry/write-smiles native)
+          (.then (fn [smiles]
+                   (is (= "O[C@H](Cl)/C=C/F" smiles))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
 
 (deftest selection-follows-the-lasso-rather-than-its-bounding-box
   (is (= #{[:nodes 1] [:nodes 2] [:nodes 3]} (selection/lasso area-document concave)))

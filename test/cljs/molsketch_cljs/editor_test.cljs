@@ -446,6 +446,30 @@
     (is (= base (e/document released)))
     (is (empty? (get-in released [:history :past])))))
 
+(deftest terminal-join-respects-the-locked-alkene-side
+  (let [rise (* 10 (js/Math.sqrt 3))
+        before [30 rise]
+        opposite [30 (- rise)]
+        base (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [20 0]}
+                                        3 {:pos [-10 (- rise)] :elem :Cl}
+                                        4 {:pos before :elem :F} 5 {:pos opposite :elem :F}})
+                 (m/connect 1 2 {:order 2}) (m/connect 1 3) (m/connect 2 4))
+        down (e/pointer-down (e/create base) before {})
+        preview (e/pointer-move down opposite {})
+        free (e/refresh-modifiers preview {:alt true})
+        placed (e/pointer-up preview opposite {})
+        position (get-in (e/document placed) [:nodes 4 :pos])]
+    (is (nil? (get-in preview [:gesture :join-preview])))
+    (is (< 0 (second position)))
+    (is (< (abs (- 20 (v/distance position [20 0]))) 1e-8))
+    (is (= (keys (:nodes base)) (keys (:nodes (e/document placed)))))
+    (is (= opposite (get-in (e/document free) [:nodes 4 :pos])))
+    (is (= base (e/document (e/undo placed))))
+    (let [crossed (assoc-in base [:bonds 6 :display] :wavy)
+          other (update base :bonds dissoc 7)]
+      (is (nil? (arrange/rotation-limits crossed 2 4 30)))
+      (is (nil? (arrange/rotation-limits other 2 4 30))))))
+
 (deftest live-modifiers-switch-between-joining-aligning-and-free-placement
   (let [base (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [25 1]}})
         aim [24 1]

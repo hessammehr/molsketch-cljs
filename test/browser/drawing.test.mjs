@@ -156,6 +156,108 @@ test("a terminal atom pivots and an internal atom moves the molecule", async t =
   await canvas.locator("[data-transform-frame]").waitFor();
 });
 
+test("pivot terminal substituents without losing alkene or wedge stereochemistry", async t => {
+  const { page, canvas, tools, tool, point, drag, click, countBonds } = await drawing(t);
+  const mark = async (coordinate, key) => {
+    await page.mouse.move(...await point(coordinate));
+    await canvas.press(key);
+  };
+  await tool("Double bond");
+  await drag([310, 290], [346, 290]);
+  await countBonds(1);
+  await tool("Bond");
+  await drag([310, 290], [292, 259]);
+  await drag([346, 290], [364, 321]);
+  await drag([292, 259], [256, 259]);
+  await drag([292, 259], [310, 228]);
+  await countBonds(5);
+  await tool("Select");
+  await mark([256, 259], "Shift+c");
+  await mark([310, 228], "o");
+  await mark([364, 321], "f");
+  await mark([301, 244], "w");
+  await canvas.getByText("F", { exact: true }).waitFor();
+  const save = async (format, name) => {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder && name) await download.saveAs(resolve(folder, name));
+    return readFile(await download.path());
+  };
+  const identity = async () => (await save("smiles")).toString().trim();
+  const before = await identity();
+  assert.equal(before, "O[C@H](Cl)/C=C/F");
+  const geometry = buffer => {
+    const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+    return {
+      atoms: Array.from(xml.getElementsByTagName("n"), node => ({
+        id: node.getAttribute("id"), element: Number(node.getAttribute("Element")),
+        position: node.getAttribute("p").split(" ").map(Number),
+      })),
+      bonds: Array.from(xml.getElementsByTagName("b"), bond => [bond.getAttribute("B"), bond.getAttribute("E")]),
+    };
+  };
+  const compare = (before, after, element) => {
+    const distance = ([x, y], [u, v]) => Math.hypot(x - u, y - v);
+    for (const [i, atom] of before.atoms.entries()) {
+      assert.equal(after.atoms[i].id, atom.id);
+      const moved = distance(atom.position, after.atoms[i].position);
+      if (atom.element === element) assert.ok(moved > 2);
+      else near(moved, 0, 0.00003);
+    }
+    assert.deepEqual(after.bonds, before.bonds);
+    const atom = (drawing, id) => drawing.atoms.find(atom => atom.id === id).position;
+    for (const [a, b] of before.bonds) {
+      near(distance(atom(before, a), atom(before, b)), distance(atom(after, a), atom(after, b)), 0.00003);
+    }
+  };
+  const original = geometry(await save("cdxml", "terminal-stereo-before.cdxml"));
+  await screenshot(page, "terminal-stereo-before.png");
+  const lip = page.getByText("Rotation limited by stereochemistry · Alt to reshape", { exact: true });
+  await page.mouse.move(...await point([364, 321]));
+  await page.mouse.down();
+  await page.mouse.move(...await point([372, 264]), { steps: 4 });
+  await lip.waitFor();
+  const guarded = await lineGeometry(canvas);
+  await page.keyboard.down("Alt");
+  await page.getByText("Moving atom freely", { exact: true }).waitFor();
+  assert.notDeepEqual(await lineGeometry(canvas), guarded);
+  await page.keyboard.up("Alt");
+  await lip.waitFor();
+  assert.deepEqual(await lineGeometry(canvas), guarded);
+  await page.mouse.up();
+  assert.equal(await identity(), before, "dragging fluorine must preserve the alkene configuration");
+  const fluorineMoved = geometry(await save("cdxml"));
+  compare(original, fluorineMoved, 9);
+  await canvas.press("Control+z");
+  assert.deepEqual(geometry(await save("cdxml")), original);
+  await canvas.press("Control+Shift+z");
+  assert.equal(await identity(), before);
+  await drag([256, 259], [326, 252]);
+  assert.equal(await identity(), before, "dragging chlorine must preserve the adjacent stereocentre");
+  compare(fluorineMoved, geometry(await save("cdxml")), 17);
+  await click(730, 420);
+  await screenshot(page, "terminal-stereo-after.png");
+  const files = [];
+  for (const format of ["cdxml", "cdx"]) {
+    const name = `terminal-stereo.${format}`;
+    files.push({ name, mimeType: "application/octet-stream", buffer: await save(format, name) });
+  }
+  for (const file of files) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await countBonds(5);
+    assert.equal(await identity(), before);
+  }
+});
+
 test("drag a selected ethyl branch without stretching its attachment", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Ring");
