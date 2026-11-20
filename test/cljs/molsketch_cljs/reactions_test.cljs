@@ -2,7 +2,9 @@
   (:require [clojure.string :as str]
             [cljs.test :refer-macros [async deftest is]]
             [molsketch-cljs.arrange :as arrange]
+            [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.atom-mapping :as mapping]
+            [molsketch-cljs.curves :as curves]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.formats.cdx :as cdx]
@@ -65,6 +67,59 @@
     (is (< (v/distance (:from forward) (:to backward)) 1e-8))
     (is (< (v/distance (:to forward) (:from backward)) 1e-8))
     (is (= {:arrow nil :error "Another molecule is between the arrow ends"} blocked))))
+
+(deftest a-linked-curve-checks-its-painted-path-for-obstructions
+  (let [source #{1} product #{2}
+        boxes {source [10 65 20 75] product [145 65 155 75]}
+        straight {:kind :arrow :from [15 70] :to [150 70]}
+        curved (arrows/set-handle straight :bend [82.5 35])
+        fit #(geometry/arrow-between m/blank %1 source product %2)
+        clear (:arrow (fit boxes curved))
+        [x y] (curves/point (arrows/path clear) 0.5)
+        at-bend (assoc boxes #{3} [(- x 2) (- y 2) (+ x 2) (+ y 2)])
+        at-chord (assoc boxes #{3} [(- x 2) 68 (+ x 2) 72])]
+    (is (= (get-in curved [:arc :angle]) (get-in clear [:arc :angle])))
+    (is (= "The curved arrow would cross a molecule" (:error (fit at-bend curved))))
+    (is (some? (:arrow (fit at-bend straight))))
+    (is (= "Another molecule is between the arrow ends" (:error (fit at-chord straight))))
+    (is (= clear (:arrow (fit at-chord curved))))))
+
+(deftest moving-a-curved-reaction-preserves-its-shape-and-condition
+  (let [arrow {:kind :arrow :arrow-type :equilibrium :from [52 80] :to [122 80]
+               :beziers [[[52 80] [74 55] [100 94] [122 80]]]
+               :shaft-spacing 3.8 :equilibrium-ratio 0.65}
+        drawing (-> m/blank
+                    (assoc :nodes {1 {:pos [24 80]} 2 {:pos [38 80]}
+                                   3 {:pos [136 80]} 4 {:pos [150 80]}}
+                           :objects {7 arrow})
+                    (connected 5 [[1 2] [3 4]]))
+        caption (geometry/place-condition drawing 7 :above {:kind :text :text "EtOH" :text-anchor "middle"} nil)
+        [document scheme] (reactions/save-scheme (assoc-in drawing [:objects 8] caption) nil
+                            [{:reactants [[1 2]] :products [[3 4]] :arrows [7] :above [{:object 8}]}])
+        fitted (:document (geometry/refit-reaction-arrow document 7))
+        move #{[:nodes 3] [:nodes 4]}
+        shifted (arrange/translate fitted move [20 24])
+        bent (geometry/set-arrow-handle shifted 7 [:beziers 0 1] [77 43] true)
+        manual (arrange/translate bent #{[:objects 7]} [0 4])
+        arrow-in #(get-in % [:objects 7])
+        follow? #(get-in % [:schemes scheme 0 :follow-participants?])
+        moved (arrow-in shifted)
+        above-clearance (fn [document]
+                          (let [{:keys [from to] :as arrow} (arrow-in document)
+                                up (v/normalize (arrows/normal (v/displacement to from)) 1)
+                                [l t r b] (drawing/bounds document [] [8])
+                                project #(v/inner-product up %)]
+                            (- (apply min (map project [[l t] [l b] [r t] [r b]]))
+                               (apply max (map project (arrows/bounds-points arrow (:style document)))))))]
+    (is (every? follow? [fitted shifted bent]))
+    (is (not (follow? manual)))
+    (is (< (second (:from moved)) (second (:to moved))))
+    (is (= moved (m/fit-arrow-ends (arrow-in fitted) ((juxt :from :to) moved))))
+    (is (= [3.8 0.65] ((juxt :shaft-spacing :equilibrium-ratio) moved)))
+    (is (not= (get-in fitted [:objects 8 :pos]) (get-in shifted [:objects 8 :pos])))
+    (is (not= (get-in shifted [:objects 8 :pos]) (get-in bent [:objects 8 :pos])))
+    (is (every? #(> (above-clearance %) 4) [fitted shifted bent]))
+    (is (= [{:object 8}] (get-in bent [:schemes scheme 0 :above])))))
 
 (deftest molecular-edits-move-only-the-neighbouring-separator-or-shaft-end
   (let [drawing (-> m/blank

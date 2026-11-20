@@ -378,9 +378,9 @@
           arrow (get-in base [:objects id])]
       (if (= ratio (:equilibrium-ratio arrow 1))
         state
-        (commit state (assoc-in base [:objects id]
-                               (arrows/equilibrium-settings arrow (drawing/style base arrow)
-                                                            {:equilibrium-ratio ratio})))))
+        (commit state (reaction-geometry/update-arrow
+                       base id (arrows/equilibrium-settings arrow (drawing/style base arrow)
+                                                            {:equilibrium-ratio ratio}) true))))
     state))
 
 (defn arm-arrow [state type shape]
@@ -401,7 +401,7 @@
     (let [document (document state)
           {:keys [scheme active] :as linked} (some->> (selected-arrow state) (reactions/linked-step document))
           step (reaction-edit/current-step linked)]
-      (when-let [id (reactions/single-straight-arrow document step)]
+      (when-let [id (reactions/single-participant-arrow document step)]
         {:id id :path [:schemes scheme active] :following? (boolean (:follow-participants? step))}))))
 
 (defn toggle-following-step [state]
@@ -462,7 +462,8 @@
                                         [key (if (arrows/appearance-options key) value (js/Number value))])))
                            (dissoc fields :path-kind))
             shape (if-let [kind (:path-kind fields)] (edit-arrow-path object kind) object)
-            preview (assoc-in base [:objects id] (arrows/edit-appearance shape (drawing/style base shape) settings))]
+            updated (arrows/edit-appearance shape (drawing/style base shape) settings)
+            preview (reaction-geometry/update-arrow base id updated true)]
         (update state :arrow-edit #(-> % (assoc :preview preview) (dissoc :error))))
       (catch :default error
         (update state :arrow-edit #(-> % (dissoc :preview) (assoc :error (.-message error))))))))
@@ -1627,7 +1628,7 @@
                    (assoc (reaction-geometry/retarget-end base reaction-end replacement) :replacement replacement)))
         snap (if (:align modifiers) identity #(snap-rise % (:zoom view)))
         opposite (arrow (if (= end :from) :to :from))
-        curve-end? (and (#{:from :to} end)
+        curve-end? (and (not reaction-end) (#{:from :to} end)
                         (or (:anchors arrow) (:arc arrow) (:beziers arrow) (:control arrow))
                         (#{:normal :fishhook :both} (:arrow-type arrow)))
         contact (when (and curve-end? (not (or (:shift modifiers) (:align modifiers))))
@@ -1870,7 +1871,7 @@
 
 (defn- commit-reaction-arrow [state document id {:keys [roles]}]
   (let [step (reactions/normalize-step (assoc roles :arrows [id]))
-        step (cond-> step (reactions/single-straight-arrow document step) (assoc :follow-participants? true))
+        step (cond-> step (reactions/single-participant-arrow document step) (assoc :follow-participants? true))
         {:keys [scheme steps attachment-warning]}
         (reaction-edit/attach-inferred {:base document :steps [step] :active 0})]
     (assoc (commit state (reactions/apply-draft document scheme steps))

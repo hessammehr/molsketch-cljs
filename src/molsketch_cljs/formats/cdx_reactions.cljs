@@ -95,7 +95,7 @@
 
 (defn- tags-for-step [document scheme rank ordered? tag-participants? {:keys [id arrows pluses follow-participants?] :as step}]
   (let [separator (str separator-tag-prefix id)
-        arrow (reactions/single-straight-arrow document step)]
+        arrow (reactions/single-participant-arrow document step)]
     (concat (when ordered? (map #(vector % (str step-order-tag-prefix scheme "/" rank)) arrows))
             (when (and arrow follow-participants?) [[arrow follow-participants-tag]])
             (when (and arrow tag-participants?) (participant-tags document arrow step))
@@ -287,7 +287,7 @@
       (update-vals schemes
                    (fn [steps]
                      (mapv #(cond-> %
-                              (tagged (reactions/single-straight-arrow document %)) (assoc :follow-participants? true))
+                              (tagged (reactions/single-participant-arrow document %)) (assoc :follow-participants? true))
                            steps)))
       schemes)))
 
@@ -555,7 +555,7 @@
             previous-participants (into #{} (keep :arrow) (participant-marks arranged document index))
             roles #(select-keys % m/reaction-molecule-roles)
             participant-steps (into #{} (keep (fn [{:keys [id arrows follow-participants?] :as step}]
-                                                 (when (and (reactions/single-straight-arrow document step)
+                                                 (when (and (reactions/single-participant-arrow document step)
                                                             (or follow-participants? (some previous-participants arrows)
                                                                 (not= (roles step) (roles (previous-steps id)))))
                                                    id))) (mapcat val schemes))

@@ -7157,6 +7157,7 @@ test("save a mapped reaction with both shafts of its Bézier equilibrium arrow",
   await move(1, 78);
   const final = await lengths();
   assert.ok(final[0] < final[1] && Math.abs(final[1] - first[1]) > 1);
+  assert.equal(await page.getByRole("button", { name: "Follow molecules", exact: true }).getAttribute("aria-pressed"), "true");
   await canvas.press("Control+z");
   await page.waitForFunction(length => {
     const path = document.querySelectorAll('svg.canvas path[fill="none"][stroke-width]')[1];
@@ -7198,6 +7199,110 @@ test("save a mapped reaction with both shafts of its Bézier equilibrium arrow",
     await shafts.nth(1).waitFor();
     assert.equal(await shafts.count(), 2);
     (await lengths()).forEach((length, i) => near(length, final[i], 0.03));
+    assert.equal((await save("smiles")).buffer.toString().trim(), expected);
+  }
+});
+
+test("a curved reaction follows a dragged product after toggling and reopening", async t => {
+  const { page, canvas, tools, countBonds, point } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  const follow = page.getByRole("button", { name: "Follow molecules", exact: true });
+  const shaftSelector = 'path[fill="none"][stroke-width]';
+  const shafts = canvas.locator(shaftSelector);
+  const caption = canvas.locator("text").filter({ hasText: /^EtOH$/ });
+  const product = canvas.locator("text").filter({ hasText: /^(HO|OH)$/ });
+  const control = canvas.locator('[data-arrow-handle^="[:beziers"]').nth(1);
+  const paths = () => shafts.evaluateAll(items => items.map(path => path.getAttribute("d")));
+  const waitForPaths = values => page.waitForFunction(({ selector, values }) => {
+    const items = [...document.querySelectorAll(`svg.canvas ${selector}`)];
+    return items.length === values.length && items.every((path, i) => path.getAttribute("d") === values[i]);
+  }, { selector: shaftSelector, values });
+  const fit = async () => {
+    await page.mouse.move(...await point([16, 80]));
+    await canvas.press("f");
+  };
+
+  const open = async input => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await countBonds(14);
+    await caption.waitFor();
+    await shafts.nth(1).waitFor();
+    await fit();
+  };
+  const selectArrow = async pressed => {
+    await page.mouse.click(...await shafts.first().evaluate(path => {
+      const pt = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+      return [pt.x, pt.y];
+    }));
+    await control.waitFor();
+    await follow.waitFor();
+    assert.equal(await follow.getAttribute("aria-pressed"), pressed);
+  };
+  const moveProduct = async delta => {
+    const [x, y] = await product.evaluate(label => {
+      const bounds = label.getExtentOfChar(label.textContent.indexOf("O"));
+      const center = new DOMPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)
+        .matrixTransform(label.getScreenCTM());
+      return [center.x, center.y];
+    });
+    const before = await paths();
+    const start = await product.boundingBox();
+    const label = await caption.boundingBox();
+    await page.mouse.dblclick(x, y);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + delta[0], y + delta[1], { steps: 5 });
+    await page.waitForFunction(({ selector, before }) => {
+      const items = [...document.querySelectorAll(`svg.canvas ${selector}`)];
+      return items.length === before.length && items.every((path, i) => path.getAttribute("d") !== before[i]);
+    }, { selector: shaftSelector, before });
+    const preview = await paths();
+    await page.mouse.up();
+    await waitForPaths(preview);
+    const end = await product.boundingBox();
+    near(end.x - start.x, delta[0], 1);
+    near(end.y - start.y, delta[1], 1);
+    const updatedLabel = await caption.boundingBox();
+    assert.ok(Math.hypot(updatedLabel.x - label.x, updatedLabel.y - label.y) > 8);
+    return preview;
+  };
+  const save = async format => {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
+    const name = `following-curved-reaction.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder && format !== "smiles") await download.saveAs(resolve(folder, name));
+    return { name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) };
+  };
+
+  await open(resolve(import.meta.dirname, "../fixtures/transfer/linked-bezier-equilibrium.cdxml"));
+  await selectArrow("false");
+  await follow.click();
+  await page.locator('button[aria-pressed="true"]').and(follow).waitFor();
+  const before = await paths();
+  const after = await moveProduct([74, 95]);
+  await canvas.press("Control+z");
+  await waitForPaths(before);
+  await canvas.press("Control+Shift+z");
+  await waitForPaths(after);
+  await canvas.press("Escape");
+  await fit();
+  await screenshot(page, "following-curved-reaction.png");
+  const expected = "C1CCC(=[O:1])CC1>>C1=C([OH:1])CCCC1";
+  assert.equal((await save("smiles")).buffer.toString().trim(), expected);
+  const exports = [await save("cdxml"), await save("cdx")];
+  const nativeSaves = ["cdxml", "cdx"].map(format =>
+    resolve(import.meta.dirname, `../fixtures/native/following-curved-reaction.${format}`));
+  for (const payload of [...exports, ...nativeSaves]) {
+    await file.click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await open(payload);
+    await selectArrow("true");
+    await moveProduct([-55, -70]);
     assert.equal((await save("smiles")).buffer.toString().trim(), expected);
   }
 });

@@ -29,12 +29,17 @@
     (m/expand-selection document
                         (into #{} (mapcat step-items) (if (= scope :route) steps [(steps active)])))))
 
-(defn single-straight-arrow [document {:keys [reactants products arrows]}]
+(defn single-participant-arrow [document {:keys [reactants products arrows]}]
   (let [[id] arrows
         arrow (get-in document [:objects id])]
     (when (and (= 1 (count arrows)) (seq reactants) (seq products)
                (= :arrow (:kind arrow)) (#{:normal :equilibrium} (:arrow-type arrow :normal))
-               (not-any? arrow [:arc :control :control2 :beziers :anchors]))
+               (not (:anchors arrow)))
+      id)))
+
+(defn single-straight-arrow [document step]
+  (when-let [id (single-participant-arrow document step)]
+    (when-not (some (get-in document [:objects id]) [:arc :control :control2 :beziers])
       id)))
 
 (defn save-scheme [document id steps]

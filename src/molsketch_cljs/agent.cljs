@@ -224,8 +224,8 @@
     (when-let [error (reactions/step-error document step)]
       (throw (ex-info error {})))
     (if following?
-      (do (require! (reactions/single-straight-arrow document step)
-                    "Follow participants needs one straight arrow and molecules on both sides")
+      (do (require! (reactions/single-participant-arrow document step)
+                    "Follow participants needs one reaction arrow and molecules on both sides")
           (assoc step :follow-participants? true))
       step)))
 
@@ -459,13 +459,16 @@
                         settings (into {} (map (fn [[key value]]
                                                 [key (if-let [choices (arrows/appearance-options key)]
                                                        (choice value choices (str "arrow " (name key))) value)])) properties)]
-                    (assoc-in context [:document :objects id] (arrows/edit-appearance object (drawing/style document object) settings)))
+                    (assoc context :document
+                           (reaction-geometry/update-arrow
+                            document id (arrows/edit-appearance object (drawing/style document object) settings) true)))
       "set-equilibrium" (let [id (reference context :objects id)
                               object (get-in document [:objects id])
                               settings (select-keys command [:equilibrium-ratio :shaft-spacing])]
                           (require! (seq settings) "Supply an equilibrium ratio or shaft gap")
-                          (assoc-in context [:document :objects id]
-                                    (arrows/equilibrium-settings object (drawing/style document object) settings)))
+                          (assoc context :document
+                                 (reaction-geometry/update-arrow
+                                  document id (arrows/equilibrium-settings object (drawing/style document object) settings) true)))
       "set-arrow-handle" (let [id (reference context :objects id)
                                object (get-in document [:objects id])
                                handle (:handle command)
