@@ -98,6 +98,27 @@
         (is (= [[156.25 58.75 268.75 81.25] [156.25 81.25 268.75 127.5]]
                (m/alternative-frames reopened (first (:alternative-definitions reopened)))))))))
 
+(deftest authored-r-group-survives-both-chemdraw-resaves
+  (let [authored (cdxml/read (fs/readFileSync "test/fixtures/transfer/authored-r-group.cdxml" "utf8"))
+        xml (cdxml/read (fs/readFileSync "test/fixtures/native/authored-r-group-resaved.cdxml" "utf8"))
+        binary (-> (fs/readFileSync "test/fixtures/native/authored-r-group-resaved.cdx") cdx/read chemdraw/read)
+        definition #(first (:alternative-definitions %))
+        members (fn [document]
+                  (let [{:keys [items title]} (definition document)] (disj items title)))
+        graph #(update-vals (:bonds %) (fn [bond] (select-keys bond [:ends :order])))
+        frames #(m/alternative-frames % (definition %))]
+    (is (= (frames authored) (frames binary)))
+    (doseq [document [xml binary]
+            :let [{:keys [title queries]} (definition document)]]
+      (is (= 1 (count (:alternative-definitions document))))
+      (is (= "R1" (get-in document (conj title :text))))
+      (is (= (:queries (definition authored)) queries))
+      (is (= (members authored) (members document)))
+      (is (= [1 1] (sort (keep :attachment-point (vals (:nodes document))))))
+      (is (= (graph authored) (graph document)))
+      (is (= 2 (count (frames document))))
+      (is (every? #(< (abs %) 0.005) (map - (mapcat identity (frames authored)) (mapcat identity (frames document))))))))
+
 (deftest fusion-of-a-saved-native-fragment-creates-one-connection-table
   (let [host (cdxml/read (str "<CDXML><page id='50'><fragment id='20' custom='host'>"
                               "<n id='1' p='50 50'/><n id='2' p='50 70'/>"
