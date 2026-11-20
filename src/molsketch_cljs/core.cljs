@@ -1175,11 +1175,11 @@
          (fn [state]
            (let [document (editor/document state)
                  selection (selection-colour-items document (:selection state))]
-             (if (seq selection)
-               (cond-> (-> state (editor/commit (m/style-items document selection {:color colour}))
+             (cond-> (if (seq selection)
+                       (-> state (editor/commit (m/style-items document selection {:color colour}))
                            (assoc :message "Colour applied to selection"))
-                 custom? (assoc :custom-drawing-colour colour))
-               state)))))
+                       (editor/set-drawing-colour state colour))
+               custom? (assoc :custom-drawing-colour colour))))))
 
 (defn close-menu! [menu]
   (set! (.-open menu) false)
@@ -1222,7 +1222,7 @@
     (when (ring-fills/colour? hex) hex)))
 
 (defn colour-menu [{:keys [svg-element]}
-                   {:keys [label trigger class colours current recent clear? disabled? apply!]}]
+                   {:keys [label trigger class colours current recent clear? apply!]}]
   (r/with-let [draft (r/atom nil)]
     (let [value (or @draft (when (ring-fills/colour? current) current) recent (first colours))
           hex (hex-colour value)
@@ -1232,41 +1232,39 @@
                     (some-> @svg-element .focus))]
       [toolbox-menu trigger class
        [:div.toolbox-popover.colour-popover {:role "group" :aria-label label}
-        (if disabled?
-          [:p.colour-help "Select artwork to colour"]
-          [:<>
-           [:div.colour-swatches
-            (for [colour (distinct (cond-> (vec colours) recent (conj recent) clear? (conj nil)))]
-              ^{:key (or colour "clear")}
-              [:button.colour-swatch {:type "button" :aria-label (or colour "Clear fill")
-                                      :aria-pressed (= colour current) :title (or colour "Clear fill")
-                                      :on-click #(choose! % colour false)}
-               [colour-chip colour (when-not colour "clear-colour")]])]
-           [:form.custom-colour {:on-submit (fn [event]
-                                              (.preventDefault event)
-                                              (when-let [colour (hex-colour (.-value (.namedItem (.-elements (.-currentTarget event)) "hex")))]
-                                                (choose! event colour true)))}
-            [:span.custom-colour-label "Custom"]
-            [:input {:type "color" :aria-label "Custom colour" :title "Choose a custom colour"
-                     :value (or hex (first colours))
-                     :on-input #(reset! draft (.-value (.-currentTarget %)))}]
-            [:input {:type "text" :name "hex" :aria-label "Hex colour" :placeholder "#RRGGBB" :spell-check false
-                     :auto-capitalize "none" :auto-complete "off" :value value
-                     :on-change #(reset! draft (.-value (.-currentTarget %)))}]
-            [:button {:type "submit" :disabled (nil? hex)} "Apply"]]])]
+        [:div.colour-swatches
+         (for [colour (distinct (cond-> (vec colours) recent (conj recent) clear? (conj nil)))]
+           ^{:key (or colour "clear")}
+           [:button.colour-swatch {:type "button" :aria-label (or colour "Clear fill")
+                                   :aria-pressed (= colour current) :title (or colour "Clear fill")
+                                   :on-click #(choose! % colour false)}
+            [colour-chip colour (when-not colour "clear-colour")]])]
+        [:form.custom-colour {:on-submit (fn [event]
+                                           (.preventDefault event)
+                                           (when-let [colour (hex-colour (.-value (.namedItem (.-elements (.-currentTarget event)) "hex")))]
+                                             (choose! event colour true)))}
+         [:span.custom-colour-label "Custom"]
+         [:input {:type "color" :aria-label "Custom colour" :title "Choose a custom colour"
+                  :value (or hex (first colours))
+                  :on-input #(reset! draft (.-value (.-currentTarget %)))}]
+         [:input {:type "text" :name "hex" :aria-label "Hex colour" :placeholder "#RRGGBB" :spell-check false
+                  :auto-capitalize "none" :auto-complete "off" :value value
+                  :on-change #(reset! draft (.-value (.-currentTarget %)))}]
+         [:button {:type "submit" :disabled (nil? hex)} "Apply"]]]
        {:aria-label label :title label}
        {:on-toggle #(when-not (.-open (.-currentTarget %)) (reset! draft nil))}])))
 
 (defn selection-colour-menu [session state document]
   (let [items (selection-colour-items document (:selection state))
-        foreground (:color (drawing/style document {}))
+        foreground (str/upper-case (:color (drawing/style document {})))
         colours (into #{} (map #(str/upper-case (or (get-in document (into % [:style :color])) foreground))) items)
-        current (when (= 1 (count colours)) (first colours))
+        ink (str/upper-case (editor/drawing-colour state))
+        current (if (empty? items) ink (when (= 1 (count colours)) (first colours)))
         chip (colour-chip (or current foreground) (when (> (count colours) 1) "mixed-colour"))]
-    [colour-menu session {:label "Selection colour" :class "selection-colour-menu"
+    [colour-menu session {:label (if (seq items) "Selection colour" "Drawing colour") :class "selection-colour-menu"
                           :trigger (adaptive-label [:<> chip "Colour"] chip)
-                          :colours (map second m/drawing-colours) :current current :recent (:custom-drawing-colour state)
-                          :disabled? (empty? items) :apply! #(apply-colour! session %1 %2)}]))
+                          :colours (cons foreground (map second m/drawing-colours)) :current current
+                          :recent (:custom-drawing-colour state) :apply! #(apply-colour! session %1 %2)}]))
 
 (defn ring-fill-tool [{:keys [app-state] :as session} state]
   (let [current (editor/ring-fill-colour state)

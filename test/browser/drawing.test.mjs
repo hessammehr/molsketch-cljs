@@ -1758,6 +1758,86 @@ test("stretching double and triple bonds keeps the stroke spacing fixed", async 
   await countBonds(2);
 });
 
+test("an empty selection sets the colour for new strokes", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const preset = "#E54438", selectionColour = "#21773F", custom = "#873D91";
+  const openDrawingColour = () => openColours(tools, "Drawing colour");
+  const swatch = (palette, name) => palette.getByRole("button", { name, exact: true });
+  const strokes = canvas.locator("[data-bond] line");
+  const inColour = colour => canvas.locator(`[data-bond] line[stroke="${colour}"]`);
+  await tool("Bond");
+  await drag([200, 200], [236, 200]);
+  await countBonds(1);
+
+  await swatch(await openDrawingColour(), preset).click();
+  assert.equal(await strokes.first().getAttribute("stroke"), "#000000");
+  await canvas.press("Control+z");
+  await countBonds(0);
+  await canvas.press("Control+Shift+z");
+  await countBonds(1);
+  const start = await point([310, 200]);
+  const end = await point([346, 200]);
+  await page.mouse.move(...start);
+  await page.mouse.down();
+  await page.mouse.move(...end, { steps: 4 });
+  await inColour(preset).first().waitFor({ state: "attached" });
+  await page.mouse.up();
+  await countBonds(2);
+  await page.mouse.move(...end);
+  await canvas.press("0");
+  await countBonds(3);
+  await inColour(preset).nth(1).waitFor({ state: "attached" });
+
+  await tool("Ring");
+  await click(570, 240);
+  await countBonds(9);
+  assert.equal(await inColour(preset).count(), 8);
+  await tool("Chain");
+  await drag([180, 336], [273, 336]);
+  await countBonds(12);
+  assert.equal(await inColour(preset).count(), 11);
+
+  await tool("Select");
+  const a = await lineEnd(canvas, 0, 1), b = await lineEnd(canvas, 0, 2);
+  await page.mouse.click((a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+  await swatch(await openColours(tools, "Selection colour"), selectionColour).click();
+  await inColour(selectionColour).waitFor({ state: "attached" });
+  assert.equal(await inColour(preset).count(), 11);
+  await click(890, 490);
+  const drawingPalette = await openDrawingColour();
+  assert.equal(await swatch(drawingPalette, preset).getAttribute("aria-pressed"), "true");
+  const hex = drawingPalette.getByRole("textbox", { name: "Hex colour", exact: true });
+  await hex.fill(custom);
+  await hex.press("Enter");
+  await drawingPalette.waitFor({ state: "hidden" });
+
+  await tool("Arrow");
+  await drag([430, 340], [535, 340]);
+  const shaft = canvas.locator(`path[fill="none"][stroke="${custom}"]`);
+  await shaft.waitFor({ state: "attached" });
+  await tool("Text");
+  await click(420, 390);
+  const caption = page.getByRole("dialog", { name: "Place caption" });
+  await caption.getByRole("textbox", { name: "Caption" }).fill("Heat");
+  await caption.getByRole("button", { name: "Place", exact: true }).click();
+  await canvas.locator(`text[fill="${custom}"]`).filter({ hasText: "Heat" }).waitFor();
+  await canvas.press("Control+z");
+  await canvas.getByText("Heat", { exact: true }).waitFor({ state: "detached" });
+  assert.equal(await shaft.count(), 1);
+  await tool("Select");
+  await click(890, 490);
+  const reset = await openDrawingColour();
+  assert.equal(await swatch(reset, custom).getAttribute("aria-pressed"), "true");
+  await swatch(reset, "#000000").click();
+  await tool("Bond");
+  await drag([650, 400], [686, 400]);
+  await countBonds(13);
+  await inColour("#000000").waitFor({ state: "attached" });
+  assert.equal(await inColour(preset).count(), 11);
+  assert.equal(await inColour(selectionColour).count(), 1);
+  await screenshot(page, "drawing-colour-workflow.png");
+});
+
 test("colour a whole molecule, one bond, and a ring interior from the two palettes", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   const stroke = canvas.locator("[data-bond] line");
@@ -1791,14 +1871,13 @@ test("colour a whole molecule, one bond, and a ring interior from the two palett
   await countBonds(12);
   await tool("Select");
   await click(500, 390);
-  const empty = await selectionPalette();
-  await empty.getByText("Select artwork to colour", { exact: true }).waitFor();
-  await page.keyboard.press("Escape");
+  const empty = await openColours(tools, "Drawing colour");
+  await paint(empty, "#000000");
   await page.mouse.dblclick(...await bondsAt(0));
   const palette = await selectionPalette();
   const swatches = palette.locator(".colour-swatch");
-  assert.equal(await swatches.count(), 8);
-  assert.deepEqual(await swatches.allTextContents(), Array(8).fill(""));
+  assert.equal(await swatches.count(), 9);
+  assert.deepEqual(await swatches.allTextContents(), Array(9).fill(""));
   await verifySwatches(palette);
   await screenshot(page, "selection-colour-palette.png");
   await paint(palette, "#E54438");

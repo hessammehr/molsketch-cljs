@@ -62,6 +62,22 @@
       (get-in state [:transform-edit :preview]) (get-in state [:reaction-edit :layout-preview])
       (get-in state [:gesture :preview]) (get-in state [:nudge :preview]) (get-in state [:history :present])))
 
+(defn drawing-colour [state]
+  (or (:drawing-colour state) (:color (drawing/style (document state) {}))))
+
+(defn- with-drawing-colour [state item]
+  (if-let [colour (:drawing-colour state)] (m/restyle item {:color colour}) item))
+
+(defn- colour-new-items [state before after]
+  (if-let [colour (:drawing-colour state)]
+    (let [items (for [kind [:nodes :bonds :objects]
+                      :let [previous (kind before) current (kind after)]
+                      :when (not (identical? previous current))
+                      id (keys current) :when (not (contains? previous id))]
+                  [kind id])]
+      (m/style-items after items {:color colour}))
+    after))
+
 (defn- reaction-spacing-message [{:keys [blocked? separator-blocked?]}]
   (cond blocked? "Leave more space between the molecules for the linked arrow"
         separator-blocked? "Leave more space between the molecules for the linked plus sign"))
@@ -190,7 +206,8 @@
   (let [state (cancel state)
         selection (or (seq (:selection state)) (when-let [item (:hover state)] [item]))]
     (try
-      (let [plan (extension/prepare (document state) (set selection))]
+      (let [plan (cond-> (extension/prepare (document state) (set selection))
+                   (:drawing-colour state) (assoc-in [:style :color] (:drawing-colour state)))]
         (-> state (dissoc :reaction-edit :template :template-point)
             (assoc :reaction-extension plan :tool :select :hover nil
                    :message "Click or press Enter to place the product · Shift snaps the arrow · Esc cancels")
@@ -682,10 +699,11 @@
           options {:ends [from to] :length length
                    :elements (vec (repeat length (:bridge-element state :C)))
                    :flip? (not= (boolean (:bridge-flip? state)) (boolean (:shift modifiers)))}]
-      (if (and (identical? base (:base previous)) (= options (:options previous))) previous
-        (assoc (try (bridges/bridge base options)
+      (if (and (identical? base (:base previous)) (= options (:options previous))
+               (= (:drawing-colour state) (:drawing-colour previous))) previous
+        (assoc (try (update (bridges/bridge base options) :document #(colour-new-items state base %))
                     (catch :default error {:error (.-message error)}))
-               :base base :options options)))))
+               :base base :options options :drawing-colour (:drawing-colour state))))))
 
 (defn preview-bridge [state point modifiers]
   (let [{:keys [start end result] :as draft} (:bridge state)
@@ -705,6 +723,12 @@
 
 (defn refresh-bridge [state modifiers]
   (preview-bridge state (get-in state [:bridge :point]) modifiers))
+
+(defn set-drawing-colour [state colour]
+  (let [foreground (str/upper-case (:color (drawing/style (document state) {})))
+        state (if (= colour foreground) (dissoc state :drawing-colour) (assoc state :drawing-colour colour))]
+    (cond-> (assoc state :message "Colour set for new artwork")
+      (= :bridge (:tool state)) (refresh-bridge (get-in state [:bridge :modifiers])))))
 
 (defn bridge-option [state key value]
   (refresh-bridge (assoc state key value) (get-in state [:bridge :modifiers])))
@@ -905,7 +929,7 @@
 
 (defn place-plus [state point]
   (let [doc (document state) id (m/next-id doc)]
-    (-> state (commit (assoc-in doc [:objects id] (m/plus-mark doc point)))
+    (-> state (commit (assoc-in doc [:objects id] (with-drawing-colour state (m/plus-mark doc point))))
         (assoc :tool :arrow :selection #{} :hover nil :message nil))))
 
 (defn pointer-down [state point modifiers]
@@ -1315,7 +1339,7 @@
 (defn- preview-arrow-drag [state base start end modifiers view]
   (let [id (m/next-id base)
         type (:arrow-style state :normal)
-        arrow (arrow-draft type start end)
+        arrow (with-drawing-colour state (arrow-draft type start end))
         curved? (curved-arrow-tool? state)
         bezier? (or (:alt modifiers) (= :bezier (:curve-shape state)))
         bend (curve-bend state)
@@ -1411,14 +1435,16 @@
                                               (construction/ring-link-angle base id)
                                               (construction/open-direction base id)))))
               {:keys [document selection]} (construction/ring base options)]
-          (-> state (commit document) (assoc :selection selection :hover nil :message "Ring added")))
+          (-> state (commit (colour-new-items state base document)) (assoc :selection selection :hover nil :message "Ring added")))
         (catch :default error (assoc state :message (.-message error)))))
     (arm-ring state size alternating?)))
 
 (defn preview-construction [state build]
   (try
     (let [{:keys [document selection attachment fusion connect-to replaced-hydrogens]} (build)
-          {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants (get-in state [:gesture :base]) document)]
+          {:keys [mode base]} (:gesture state)
+          document (if (#{:bond :chain :ring} mode) (colour-new-items state base document) document)
+          {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base document)]
       (cond-> (update state :gesture #(-> % (assoc :preview document :reaction-spacing-message (reaction-spacing-message reflow))
                                          (dissoc :error :attachment :fusion :connect-to :replaced-hydrogens)))
         selection (assoc-in [:gesture :selection] selection)
@@ -1794,7 +1820,7 @@
          base (document state)
          fresh (cond-> {:kind :text :pos position :text "" :style {:font-size 13}}
                  condition (assoc :text-anchor "middle" :style {:font-size 9}))
-         caption (get-in base [:objects id] fresh)
+         caption (get-in base [:objects id] (with-drawing-colour state fresh))
          runs (captions/editing-runs caption)
          size (or (some :size runs) (:font-size (drawing/style base caption)))]
      (assoc state :text-edit {:base base :caption caption :id (or id (m/next-id base)) :existing? (some? id)
@@ -1823,7 +1849,7 @@
                   (and resized? (some :size runs))
                   (captions/with-runs (mapv #(cond-> % (:size %) (update :size * (/ size initial-size))) runs)))
         object (if (and (not existing?) (nil? condition) (nil? (:runs caption)) (= "start" anchor) (= "+" (str/trim value)))
-                 (m/plus-mark base (:pos caption))
+                 (with-drawing-colour state (m/plus-mark base (:pos caption)))
                  (position-caption base caption condition))
         preview (cond remove? (m/delete-selection base #{[:objects id]})
                       (not blank?) (cond-> (assoc-in base [:objects id] object)
@@ -1971,7 +1997,7 @@
 
 (defn set-element [state element & [position]]
   (if (and position (empty? (m/selection-nodes (document state) (active-selection state))))
-    (let [[document id] (m/add-atom (document state) position {:elem element})]
+    (let [[document id] (m/add-atom (document state) position (with-drawing-colour state {:elem element}))]
       (-> state (commit document) (assoc :selection #{[:nodes id]} :hover nil)))
     (change-atoms state #(atoms/choose-element % element))))
 
@@ -1994,7 +2020,7 @@
         node (get-in base [:nodes id] {:elem :C})
         abbreviation? (boolean (:abbreviation node))
         fields (cond-> (atoms/fields node) abbreviation? (assoc :label (:label node)))
-        [preview result-id] (if id [base id] (m/add-atom base position {:elem :C}))]
+        [preview result-id] (if id [base id] (m/add-atom base position (with-drawing-colour state {:elem :C})))]
     (if (> (count ids) 1) (assoc state :message "Select one atom to edit its label; +/− edits selected charges")
       (assoc (cancel state) :atom-edit {:base base :id id :position position :fields fields :initial fields
                                       :preview preview :result-id result-id :abbreviation? abbreviation?}))))
@@ -2034,7 +2060,7 @@
                            (if id (select-keys parsed (mapcat atom-field-properties changed)) parsed)))
             properties (merge properties (atoms/typography-properties fields))
             node (atoms/update-node (get-in base [:nodes id] {}) properties (get-in base [:style :font]))
-            [preview id] (if id [(m/edit-atom base id node) id] (m/add-atom base position node))
+            [preview id] (if id [(m/edit-atom base id node) id] (m/add-atom base position (with-drawing-colour state node)))
             preview (if abbreviation?
                       (first (condense-selection preview #{[:nodes id]} (:label fields) id))
                       (reflow-atom-label preview id properties))
@@ -2194,9 +2220,10 @@
 
 (defn sprout-bond [state id & [properties]]
   (try
-    (let [document (document state)
-          properties (or properties {:order 1 :display :solid})]
-      (commit state (extend-bond document id (m/sprout-position document id (:order properties)) properties true)))
+    (let [base (document state)
+          properties (or properties {:order 1 :display :solid})
+          document (extend-bond base id (m/sprout-position base id (:order properties)) properties true)]
+      (commit state (colour-new-items state base document)))
     (catch :default error (assoc state :message (.-message error)))))
 
 (defn bond-shortcut [state properties]

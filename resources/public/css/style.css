@@ -78,7 +78,6 @@
 :where(.molsketch-editor) .custom-colour input[type=color] { padding: 2px; cursor: pointer; }
 :where(.molsketch-editor) .custom-colour input[type=text] { padding: 4px 6px; font-family: ui-monospace, monospace; font-size: 12px; }
 :where(.molsketch-editor) .custom-colour button { min-height: 30px; border-color: #cdd6d2; background: #edf3ef; padding: 4px 8px; font-size: 13px; }
-:where(.molsketch-editor) .colour-help { margin: 4px; color: #52605c; font-size: 13px; }
 :where(.molsketch-editor) .tool-compact { display: none; }
 :where(.molsketch-editor) .tool-icon { display: block; width: 18px; height: 18px; }
 @container (max-width: 1350px) {
