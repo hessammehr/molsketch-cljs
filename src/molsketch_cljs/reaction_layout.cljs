@@ -36,6 +36,9 @@
      :height (reduce max 0 (map :height elements))
      :gap gap}))
 
+(defn- row-items [row]
+  (into #{} (mapcat :items) (:elements row)))
+
 (defn move-items [document items delta]
   (if (every? #(< (abs %) 1e-8) delta)
     document
@@ -195,6 +198,24 @@
       (let [order (vec (take n (iterate next-block (:from (first edges)))))]
         (when (= n (count (set order))) order)))))
 
+(defn- connected-blocks [edges start]
+  (loop [pending [start] seen #{}]
+    (if-let [block (peek pending)]
+      (if (seen block)
+        (recur (pop pending) seen)
+        (recur (into (pop pending) (edges block)) (conj seen block)))
+      seen)))
+
+(defn- strongly-connected [blocks edges]
+  (let [links (fn [from to] (reduce (fn [result edge] (update result (from edge) (fnil conj []) (to edge))) {} edges))
+        forwards (links :from :to)
+        backwards (links :to :from)]
+    (loop [remaining (into (sorted-set) blocks) components []]
+      (if-let [start (first remaining)]
+        (let [component (set/intersection (connected-blocks forwards start) (connected-blocks backwards start))]
+          (recur (reduce disj remaining component) (conj components component)))
+        components))))
+
 (defn route-geometry [document steps unit]
   (let [sides (mapv (fn [step] (mapv (fn [role] (into #{} (map #(vec (sort %))) (role step)))
                                     m/reaction-molecule-roles)) steps)
@@ -207,7 +228,6 @@
         edges (mapv (fn [step [left right]]
                       {:step step :from (owner (first left)) :to (owner (first right))
                        :reactants left :products right :conditions (step-conditions document step gap)}) steps sides)
-        cycle (cycle-order edges)
         separators (reduce (fn [result {:keys [step from to reactants products]}]
                              (let [lanes (plus-lanes document [step])]
                                (reduce (fn [result [block ids side]]
@@ -217,17 +237,17 @@
                             :let [order (ordered-members members edges id appearances)]]
                         [id (row document (block-items document order appearances (separators id)) gap)]))
         caps (mapcat (comp vals :conditions) edges)
-        _ (distinct-artwork! (concat (vals rows) caps) (mapcat :arrows steps))
-        old-box (fn [id] (arrange/bounds document (into #{} (mapcat :items) (:elements (rows id)))))
-        geometry {:rows rows :edges edges :caption-height (reduce max 0 (map :height caps))}]
-    (if cycle
-      (assoc geometry :cycle cycle :centres (mapv (comp arrange/center old-box) cycle))
-      (let [needs (reduce (fn [result {:keys [from to]}] (update result to conj from))
-                          (zipmap (keys blocks) (repeat #{})) edges)
-            columns (rank-layers needs "This scheme combines a cycle with other routes. Arrange those sections separately.")
-            columns (mapv #(sort-by (fn [id] [(second (arrange/center (old-box id))) id]) %) columns)
-            origin (arrange/bounds document (into #{} (mapcat :items) (mapcat (comp :elements rows) (first columns))))]
-        (assoc geometry :columns columns :origin origin)))))
+        _ (distinct-artwork! (concat (vals rows) caps) (mapcat :arrows steps))]
+    {:rows rows :edges edges :caption-height (reduce max 0 (map :height caps))}))
+
+(defn- column-layout [document {:keys [rows edges] :as geometry}]
+  (let [box (fn [id] (arrange/bounds document (row-items (rows id))))
+        needs (reduce (fn [result {:keys [from to]}] (update result to conj from))
+                      (zipmap (keys rows) (repeat #{})) edges)
+        columns (rank-layers needs "Arrange the steps around a shared intermediate separately")
+        columns (mapv #(sort-by (fn [id] [(second (arrange/center (box id))) id]) %) columns)
+        origin (arrange/bounds document (into #{} (mapcat (comp row-items rows)) (first columns)))]
+    (assoc geometry :columns columns :origin origin)))
 
 (defn column-heights [rows ids center gap]
   (let [total (+ (reduce + (map (comp :height rows) ids)) (* gap (dec (count ids))))]
@@ -244,7 +264,7 @@
               [position [index _]] (map-indexed vector (sort-by (juxt (comp heights opposite second) first) connected))]
           [index (+ (heights id) (* gap (- position (/ (dec n) 2))))])))
 
-(defn place-route-step [document {:keys [step conditions]} from to unit & [cycle?]]
+(defn place-route-step [document {:keys [step conditions]} from to unit & [normal-offset?]]
   (let [length (v/distance from to)
         [cosine sine] (v/normalize (v/displacement from to) 1)
         gap (* 0.62 unit)
@@ -259,7 +279,7 @@
                         (let [side (if (= role :above) above-side (- above-side))
                               extent (+ (* (abs sine) (/ width 2)) (* (abs cosine) (/ height 2)))
                               clearance (+ gap extent (if (neg? side) (- top) bottom))
-                              [x y] (if cycle?
+                              [x y] (if normal-offset?
                                       (v/translate [cx cy] (v/scale normal (* side clearance)))
                                       [cx (+ cy (* side (/ clearance cosine)))])]
                           (place-row document caption (- x (/ width 2)) y)))]
@@ -267,7 +287,7 @@
             (update document :objects merge (update-vals shafts #(m/transform-object % into-drawing)))
             conditions)))
 
-(defn place-route [document {:keys [rows edges columns origin caption-height]} unit spacing]
+(defn- column-positions [{:keys [rows edges columns origin caption-height]} unit spacing]
   (let [[left _ :as origin] origin
         center (second (arrange/center origin))
         lane-gap (* spacing (+ (* 2.5 unit) (* 3.5 caption-height)))
@@ -275,7 +295,6 @@
         from-y (arrow-ports edges rows heights :from :to unit)
         to-y (arrow-ports edges rows heights :to :from unit)
         ranks (into {} (for [[i ids] (map-indexed vector columns) id ids] [id i]))
-        margin (* unit 0.9)
         column-gap (fn [rank]
                      (reduce max (* 5 unit)
                              (for [[i {:keys [from to conditions]}] (map-indexed vector edges)
@@ -284,10 +303,19 @@
                                (max (+ width (* 3 unit)) (* 1.3 (abs (- (from-y i) (to-y i))))))))
         widths (mapv #(reduce max (map (comp :width rows) %)) columns)
         starts (vec (reductions + left (map-indexed #(+ %2 (* spacing (column-gap %1))) widths)))
-        placed (reduce (fn [doc [id rank]] (place-row doc (rows id) (starts rank) (heights id))) document ranks)]
+        positions (update-vals ranks (fn [rank] (starts rank)))]
+    {:lefts positions :heights heights :from-y from-y :to-y to-y}))
+
+(defn- place-column-rows [document rows {:keys [lefts heights]}]
+  (reduce (fn [doc [id x]] (place-row doc (rows id) x (heights id))) document lefts))
+
+(defn place-route [document {:keys [rows edges] :as geometry} unit spacing]
+  (let [{:keys [lefts from-y to-y] :as positions} (column-positions geometry unit spacing)
+        margin (* unit 0.9)
+        placed (place-column-rows document rows positions)]
     (reduce (fn [doc [i {:keys [from to] :as edge}]]
-              (let [tail [(+ (starts (ranks from)) (:width (rows from)) margin) (from-y i)]
-                    head [(- (starts (ranks to)) margin) (to-y i)]]
+              (let [tail [(+ (lefts from) (:width (rows from)) margin) (from-y i)]
+                    head [(- (lefts to) margin) (to-y i)]]
                 (place-route-step doc edge tail head unit)))
             placed (map-indexed vector edges))))
 
@@ -303,9 +331,13 @@
 (defn- row-radius [{:keys [width height]} axis]
   (v/inner-product [(/ width 2) (/ height 2)] (mapv abs axis)))
 
-(defn- cycle-layout [{:keys [rows edges cycle centres]} unit]
+(defn- cycle-geometry [document {:keys [rows] :as geometry} cycle]
+  (assoc geometry :cycle cycle
+         :centres (mapv #(arrange/center (arrange/bounds document (row-items (rows %)))) cycle)))
+
+(defn- cycle-layout [{:keys [rows edges cycle centres]} unit rotation]
   (let [paired? (= 2 (count cycle))
-        directions (zipmap cycle (cycle-directions centres))
+        directions (zipmap cycle (map #(v/rotate-degrees % rotation) (cycle-directions centres)))
         margin (* 0.85 unit)
         ports (for [{:keys [from to conditions] :as edge} edges
                     :let [chord (v/displacement (directions from) (directions to))
@@ -355,7 +387,7 @@
   (let [gap (* 0.22 unit)
         boxes (vec (for [row (concat (vals rows) (mapcat (comp vals :conditions) edges))
                          :when (seq (:elements row))]
-                     (arrange/bounds document (into #{} (mapcat :items) (:elements row)))))
+                     (arrange/bounds document (row-items row))))
         ink (mapv (fn [{:keys [step]}] (into [] (mapcat #(arrow-ink-boxes document %)) (:arrows step))) edges)]
     (and (not-any? true? (for [i (range (count boxes)) j (range (inc i) (count boxes))]
                            (overlap? gap (boxes i) (boxes j))))
@@ -365,13 +397,86 @@
                                    a (ink i) b (ink j)]
                                (overlap? gap a b)))))))
 
+(defn- cycle-orientations [{:keys [cycle centres]} external]
+  (let [directions (zipmap cycle (cycle-directions centres))
+        ports (concat (for [{:keys [from]} external :when (directions from)] [from 1])
+                      (for [{:keys [to]} external :when (directions to)] [to -1]))
+        angles (if (= 2 (count cycle)) [0 180] [0 30 -30 60 -60 90 -90 120 -120 150 -150 180])
+        score (fn [angle]
+                (let [facing (map (fn [[id side]] (* side (first (v/rotate-degrees (directions id) angle)))) ports)]
+                  [(- (reduce min 1 facing)) (- (reduce + facing)) (abs angle)]))]
+    (vec (sort-by score angles))))
+
+(defn- connected-layout [document {:keys [rows edges]} components]
+  (let [owners (into {} (for [component components :let [owner (first (sort component))] id component] [id owner]))
+        {:keys [internal external]} (group-by (fn [{:keys [from to]}]
+                                                (if (= (owners from) (owners to)) :internal :external)) edges)
+        cycles (into {} (for [[id edges] (group-by (comp owners :from) internal)
+                              :let [cycle (cycle-order edges)
+                                    _ (when-not cycle
+                                        (throw (ex-info "This scheme has interlocking loops. Arrange their steps on the canvas." {})))
+                                    geometry (cycle-geometry document {:rows (select-keys rows cycle) :edges edges} cycle)]]
+                          [id {:geometry geometry :orientations (cycle-orientations geometry external)}]))]
+    {:owners owners :cycles cycles :external (vec external)}))
+
+(defn- clear-row-end [row centre port axis unit]
+  (v/translate port (v/scale axis (+ (* 0.85 unit) (row-radius row axis)
+                                     (v/inner-product axis (v/displacement port centre))))))
+
+(defn- place-external-steps [document rows edges unit]
+  (let [centres (update-vals rows #(arrange/center (arrange/bounds document (row-items %))))
+        heights (update-vals centres second)
+        from-y (arrow-ports edges rows heights :from :to unit)
+        to-y (arrow-ports edges rows heights :to :from unit)]
+    (reduce (fn [doc [i {:keys [from to] :as edge}]]
+              (let [source [(first (centres from)) (from-y i)]
+                    destination [(first (centres to)) (to-y i)]
+                    axis (v/normalize (v/displacement source destination) 1)]
+                (place-route-step doc edge
+                                  (clear-row-end (rows from) (centres from) source axis unit)
+                                  (clear-row-end (rows to) (centres to) destination (v/invert axis) unit)
+                                  unit true)))
+            document (map-indexed vector edges))))
+
+(defn- place-connected [document {:keys [rows caption-height]} {:keys [owners cycles external]} unit spacing candidate]
+  ;; Place each loop once. Its full drawn extent controls column spacing,
+  ;; while each branch still connects to the actual participant inside it.
+  (let [local (reduce (fn [doc {:keys [geometry orientations]}]
+                        (let [angle (orientations (mod candidate (count orientations)))]
+                          (place-cycle doc geometry (cycle-layout geometry unit angle) unit spacing)))
+                      document (vals cycles))
+        blocks (into {} (for [[id members] (group-by owners (keys rows))]
+                          [id (if-let [{:keys [geometry]} (cycles id)]
+                                (let [items (concat (map row-items (vals (:rows geometry)))
+                                                    (map row-items (mapcat (comp vals :conditions) (:edges geometry)))
+                                                    [(into #{} (map #(vector :objects %)) (mapcat (comp :arrows :step) (:edges geometry)))])]
+                                  (row local [(into #{} cat items)] 0))
+                                (rows (first members)))]))
+        edges (mapv #(-> % (update :from owners) (update :to owners)) external)
+        columns (column-layout local {:rows blocks :edges edges :caption-height caption-height})
+        placed (place-column-rows local blocks (column-positions columns unit spacing))]
+    (place-external-steps placed rows external unit)))
+
 (defn arrange-route [document steps unit]
-  (let [geometry (route-geometry document steps unit)
-        cycle (when (:cycle geometry) (cycle-layout geometry unit))]
-    (or (some (fn [spacing]
-                (let [placed (if cycle (place-cycle document geometry cycle unit spacing)
-                                       (place-route document geometry unit spacing))]
-                  (when (route-clear? placed geometry unit) placed))) (if cycle [1 1.25 1.6 2 2.6] [1 1.25 1.6]))
+  (let [{:keys [rows edges] :as geometry} (route-geometry document steps unit)
+        cycle (cycle-order edges)
+        components (when-not cycle (strongly-connected (keys rows) edges))
+        loops? (or cycle (some #(> (count %) 1) components))
+        try-spacing (fn [positions options verify]
+                      (some (fn [args] (let [drawing (apply positions args)]
+                                         (when (route-clear? drawing verify unit) drawing))) options))
+        spacings [1 1.25 1.6 2 2.6]]
+    (or (cond
+          cycle (let [geometry (cycle-geometry document geometry cycle)
+                      loop (cycle-layout geometry unit 0)]
+                  (try-spacing #(place-cycle document geometry loop unit %) (map vector spacings) geometry))
+          loops? (let [layout (connected-layout document geometry components)
+                       attempts (reduce max (map #(count (:orientations %)) (vals (:cycles layout))))]
+                   (try-spacing #(place-connected document geometry layout unit %1 %2)
+                                (for [spacing spacings candidate (range attempts)] [spacing candidate])
+                                (assoc geometry :cycle true)))
+          :else (let [columns (column-layout document geometry)]
+                  (try-spacing #(place-route document columns unit %) [[1] [1.25] [1.6]] geometry)))
         (throw (ex-info "This route still overlaps after arrangement. Move the crossing part of the drawing manually." {})))))
 
 (defn sequence? [steps]

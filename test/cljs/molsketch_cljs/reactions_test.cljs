@@ -655,18 +655,43 @@
     (is (= original (editor/document (editor/finish-reaction preview false))))
     (is (= original (editor/document (editor/undo applied))))))
 
-(deftest an-interlaced-cycle-can-still-be-edited-manually
+(deftest connected-two-state-cycles-have-a-clear-joining-arrow
+  (let [steps [{:id 17 :arrows [10] :reactants [[1 2]] :products [[4 5]] :above [{:object 13}]}
+               {:id 18 :arrows [11] :reactants [[4 5]] :products [[1 2]]}
+               {:id 20 :arrows [19] :reactants [[4 5]] :products [[6]] :below [{:object 14}]}
+               {:id 22 :arrows [21] :reactants [[6]] :products [[7]]}
+               {:id 24 :arrows [23] :reactants [[7]] :products [[6]]}]
+        original (-> layout-document
+                     (update :objects merge {19 {:kind :arrow :from [151 74] :to [204 54]}
+                                             21 {:kind :arrow :from [209 39] :to [89 94]}
+                                             23 {:kind :arrow :from [93 115] :to [218 51]}})
+                     (assoc-in [:schemes 16] steps))
+        drawing (layout/arrange-reaction original steps)
+        again (layout/arrange-reaction drawing steps)
+        arrow (get-in drawing [:objects 19])
+        source-right (nth (arrange/bounds drawing #{[:nodes 4] [:nodes 5]}) 2)
+        target-left (first (arrange/bounds drawing #{[:nodes 6]}))]
+    (is (< source-right (first (:from arrow)) (first (:to arrow)) target-left))
+    (is (= (:schemes original) (:schemes drawing)))
+    (is (= (:bonds original) (:bonds drawing)))
+    (is (= (get-in original [:objects 15]) (get-in drawing [:objects 15])))
+    (doseq [[id node] (:nodes drawing)]
+      (is (< (v/distance (:pos node) (get-in again [:nodes id :pos])) 1e-8)))))
+
+(deftest interlocking-loops-can-still-be-edited-manually
   (let [steps [{:id 17 :arrows [10] :reactants [[1 2]] :products [[4 5]]}
                {:id 18 :arrows [11] :reactants [[4 5]] :products [[1 2]]}
-               {:id 20 :arrows [19] :reactants [[1 2]] :products [[6]]}]
+               {:id 20 :arrows [19] :reactants [[1 2]] :products [[6]]}
+               {:id 22 :arrows [21] :reactants [[6]] :products [[1 2]]}]
         original (-> layout-document
-                     (assoc-in [:objects 19] {:kind :arrow :from [35 80] :to [190 52]})
+                     (update :objects merge {19 {:kind :arrow :from [35 80] :to [190 52]}
+                                             21 {:kind :arrow :from [193 64] :to [50 105]}})
                      (assoc-in [:schemes 16] steps))
         draft (edit/start original #{[:objects 10]})
         preview (edit/change draft edit/toggle-layout)]
     (is (= original (:base preview)))
     (is (nil? (:layout-preview preview)))
-    (is (re-find #"combines a cycle with other routes" (:layout-error preview)))
+    (is (re-find #"has interlocking loops" (:layout-error preview)))
     (is (nil? (:layout-error (edit/change preview edit/toggle-layout))))))
 
 (deftest a-vertical-cycle-shaft-keeps-its-condition-upright-beside-it
@@ -687,31 +712,39 @@
     (is (< right fx))
     (is (< (first (get-in drawing [:nodes 2 :pos])) (first (get-in drawing [:nodes 1 :pos]))))))
 
-(deftest chemdraw-preserves-the-arranged-cycle
+(defn- compare-native-cycle [{:keys [name atoms mapping tolerance identities]}]
+  (let [load-drawing #(cdxml/read (fs/readFileSync (str "test/fixtures/" %) "utf8"))
+        drawn (load-drawing (str "transfer/" name ".cdxml"))
+        native (load-drawing (str "native/" name "-native.cdxml"))
+        before (vec (reaction-smiles/steps drawn))
+        after (vec (reaction-smiles/steps native))
+        [mapped-step pair] mapping
+        roles #(mapv (fn [step] (select-keys step [:reactants :products :above :below :manual-map :follow-participants?])) %)
+        endpoints (fn [doc step] ((juxt :from :to) (get-in doc [:objects (first (:arrows step))])))
+        expected (str/join "\n" identities)]
+    (is (= (count identities) (count before) (count after)))
+    (is (= atoms (count (:nodes drawn)) (count (:nodes native)) (count (:bonds drawn)) (count (:bonds native))))
+    (is (= (roles before) (roles after)))
+    (is (= [pair] (:manual-map (after mapped-step))))
+    (is (every? :follow-participants? after))
+    (doseq [[a b] (map vector before after)
+            [from to] (map vector (endpoints drawn a) (endpoints native b))]
+      (is (< (v/distance from to) tolerance)))
+    (doseq [kind [:nodes :objects] [id {:keys [pos]}] (get drawn kind) :when pos]
+      (is (< (v/distance pos (get-in native [kind id :pos])) tolerance)))
+    (-> (js/Promise.all #js [(reaction-smiles/write drawn) (reaction-smiles/write native)])
+        (.then (fn [values] (is (= [expected expected] (vec values))))))))
+
+(deftest chemdraw-preserves-arranged-cycles-and-branches
   (async done
-    (let [load-drawing #(cdxml/read (fs/readFileSync (str "test/fixtures/" %) "utf8"))
-          drawn (load-drawing "transfer/cyclic-reaction.cdxml")
-          native (load-drawing "native/cyclic-reaction-native.cdxml")
-          before (vec (reaction-smiles/steps drawn))
-          after (vec (reaction-smiles/steps native))
-          roles #(mapv (fn [step] (select-keys step [:reactants :products :above :below :manual-map :follow-participants?])) %)
-          endpoints (fn [doc step] ((juxt :from :to) (get-in doc [:objects (first (:arrows step))])))
-          expected (str/join "\n" ["C1CCC(=[O:1])CC1>>C1CCC([OH:1])CC1" "OC1CCCCC1>>C1=CCCCC1" "C1=CCCCC1>>O=C1CCCCC1"])]
-      (is (= 3 (count before) (count after)))
-      (is (= 20 (count (:nodes drawn)) (count (:nodes native)) (count (:bonds drawn)) (count (:bonds native))))
-      (is (= (roles before) (roles after)))
-      (is (= [[37 39]] (:manual-map (first after))))
-      (is (every? :follow-participants? after))
-      (doseq [[a b] (map vector before after)
-              [from to] (map vector (endpoints drawn a) (endpoints native b))]
-        (is (< (v/distance from to) 0.007)))
-      (doseq [kind [:nodes :objects] [id {:keys [pos]}] (get drawn kind) :when pos]
-        (is (< (v/distance pos (get-in native [kind id :pos])) 0.007)))
-      (-> (js/Promise.all #js [(reaction-smiles/write drawn) (reaction-smiles/write native)])
-          (.then (fn [values]
-                   (is (= [expected expected] (vec values)))
-                   (done)))
-          (.catch (fn [error] (is false (str error)) (done)))))))
+    (-> (js/Promise.all
+         #js [(compare-native-cycle {:name "cyclic-reaction" :atoms 20 :mapping [0 [37 39]] :tolerance 0.007
+                                      :identities ["C1CCC(=[O:1])CC1>>C1CCC([OH:1])CC1" "OC1CCCCC1>>C1=CCCCC1" "C1=CCCCC1>>O=C1CCCCC1"]})
+              (compare-native-cycle {:name "branched-cycle" :atoms 33 :mapping [4 [29 40]] :tolerance 0.006
+                                      :identities ["C1CCCCC1>>O=C1CCCCC1" "O=C1CCCCC1>>OC1CCCCC1" "OC1CCCCC1>>C1=CCCCC1"
+                                                   "C1=CCCCC1>>O=C1CCCCC1" "C1=[CH:1]CCCC1>>Br[CH:1]1CCCCC1"]})])
+        (.then (fn [_] (done)))
+        (.catch (fn [error] (is false (str error)) (done))))))
 
 (deftest arranging-parallel-arrows-twice-preserves-the-baseline
   (let [original (-> layout-document

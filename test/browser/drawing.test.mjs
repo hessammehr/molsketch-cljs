@@ -4703,6 +4703,129 @@ test("draw, arrange, and reopen a mapped three-step cycle", async t => {
   }
 });
 
+test("arrange a hand-drawn cycle with an incoming step and a branch", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const sites = [[450, 170], [697, 340], [305, 400], [264, 618], [125, 125]];
+  await tool("Ring");
+  for (const [x, y] of sites) await click(x, y);
+  await countBonds(30);
+  await tool("Double bond");
+  await drag([486, 170], [522, 170]);
+  await click(305, 369);
+  await tool("Bond");
+  await drag([733, 340], [769, 340]);
+  await drag([300, 618], [336, 618]);
+  await tool("Oxygen (O)");
+  await click(522, 170);
+  await click(769, 340);
+  await page.mouse.move(...await point([336, 618]));
+  await canvas.press("b");
+  await canvas.getByText("Br", { exact: true }).waitFor();
+  await countBonds(33);
+
+  await tool("Arrow");
+  for (const [a, b] of [[0, 1], [1, 2], [2, 0], [2, 3], [4, 0]]) await drag(sites[a], sites[b]);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const midpoint = i => shafts.nth(i).evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const geometry = () => shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+  const condition = page.getByRole("dialog", { name: "Add reaction condition" });
+  for (const [i, text] of [[0, "Ring reduction"], [3, "Side product"], [4, "Starting material"]]) {
+    await page.mouse.move(...await midpoint(i));
+    await canvas.press("t");
+    await condition.getByRole("textbox", { name: "Reaction condition" }).fill(text);
+    if (i === 3) await condition.getByLabel("Condition position").selectOption("below");
+    await condition.getByRole("button", { name: "Place", exact: true }).click();
+    await condition.waitFor({ state: "detached" });
+  }
+
+  const open = page.getByRole("button", { name: "Reaction steps…", exact: true });
+  const panel = page.getByRole("region", { name: "Reaction scheme editor" });
+  const step = panel.getByLabel("Reaction step", { exact: true });
+  const apply = panel.getByRole("button", { name: "Apply scheme", exact: true });
+  await tool("Select");
+  await page.mouse.click(...await midpoint(0));
+  await open.click();
+  await step.waitFor();
+  assert.equal(await step.locator("option").count(), 5);
+  await step.selectOption("4");
+  await panel.getByLabel("Pick reaction role").selectOption("atom-map");
+  await click(323, 369);
+  await click(300, 618);
+  await apply.click();
+  await panel.waitFor({ state: "detached" });
+
+  const before = await geometry();
+  await open.click();
+  await panel.getByRole("button", { name: "Arrange reaction", exact: true }).click();
+  await panel.getByRole("button", { name: "Arrange reaction", exact: true, pressed: true }).waitFor();
+  await canvas.press("f");
+  const preview = await geometry();
+  assert.notDeepEqual(preview, before);
+  await screenshot(page, "branched-cycle-preview.png");
+  await apply.click();
+  await panel.waitFor({ state: "detached" });
+  assert.deepEqual(await geometry(), preview);
+  const expectGeometry = async expected => page.waitForFunction(expected => {
+    const paths = Array.from(document.querySelectorAll('svg.canvas path[fill="none"][stroke-width]'), path => path.getAttribute("d"));
+    return paths.length === expected.length && paths.every((path, i) => path === expected[i]);
+  }, expected);
+  await canvas.press("Control+z");
+  await expectGeometry(before);
+  await canvas.press("Control+Shift+z");
+  await expectGeometry(preview);
+  await canvas.press("Escape");
+  await screenshot(page, "branched-cycle.png");
+
+  async function save(format) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const name = `branched-cycle.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    return { name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) };
+  }
+  function checkSteps(buffer) {
+    const xml = new DOMParser().parseFromString(buffer.toString("utf8"), "application/xml");
+    const steps = Array.from(xml.getElementsByTagName("step"));
+    const reactants = steps.map(step => step.getAttribute("ReactionStepReactants"));
+    const products = steps.map(step => step.getAttribute("ReactionStepProducts"));
+    assert.equal(steps.length, 5);
+    assert.equal(new Set([...reactants, ...products]).size, 5);
+    assert.deepEqual(products.slice(0, 4), [reactants[1], reactants[2], reactants[3], reactants[1]]);
+    assert.equal(reactants[4], reactants[3]);
+    assert.equal(steps[4].getAttribute("ReactionStepAtomMapManual").trim().split(/\s+/).length, 2);
+    const captions = new Map(Array.from(xml.getElementsByTagName("t"), text => [text.getAttribute("id"), text.textContent]));
+    for (const [i, side, label] of [[0, "Above", "Starting material"], [1, "Above", "Ring reduction"], [4, "Below", "Side product"]]) {
+      assert.equal(captions.get(steps[i].getAttribute(`ReactionStepObjects${side}Arrow`)), label);
+    }
+  }
+  const xml = await save("cdxml");
+  const binary = await save("cdx");
+  checkSteps(xml.buffer);
+  const identities = (await save("smiles")).buffer.toString("utf8").trim().split(/\r?\n/);
+  assert.equal(identities.length, 5);
+  assert.deepEqual(identities.slice(0, 4), ["C1CCCCC1>>O=C1CCCCC1", "O=C1CCCCC1>>OC1CCCCC1",
+    "OC1CCCCC1>>C1=CCCCC1", "C1=CCCCC1>>O=C1CCCCC1"]);
+  assert.match(identities[4], /\[CH:1\].*>>.*\[CH:1\]/);
+  for (const file of [xml, binary]) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await countBonds(33);
+    checkSteps((await save("cdxml")).buffer);
+    assert.deepEqual((await save("smiles")).buffer.toString("utf8").trim().split(/\r?\n/), identities);
+  }
+});
+
 test("draw and export a reductive amination with a co-reactant", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Benzene");
