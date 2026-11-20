@@ -511,7 +511,11 @@
             (:cleanup-edit state) (placement-key session event key lower command finish-cleanup!)
             (:reaction-edit state) (reaction-key session event state key lower command)
             (:reaction-extension state) (placement-key session event key lower command finish-extension!)
-            (:alignment state) (placement-key session event key lower command finish-alignment!)
+            (:alignment state)
+            (if-let [orientation (when (and (not command) (get-in state [:alignment :bond]))
+                                   ({"h" :horizontal "v" :vertical "p" :parallel} lower))]
+              (do (swap! app-state editor/set-alignment-mode orientation) true)
+              (placement-key session event key lower command finish-alignment!))
             (:alternative-edit state) (placement-key session event key lower command finish-alternative-group!)
             (:branch-edit state)
             (if-let [direction (when-not command ({"ArrowLeft" 1 "ArrowRight" -1} key))]
@@ -672,11 +676,15 @@
                                                         :fill "white" :data-transform-handle id}
                          [:title "Drag to resize · Alt from centre · Shift for 10% steps"]]))])]))
 
-(defn alignment-overlay [{[left top right bottom] :reference-box {[a b] :ends} :guide} zoom]
+(defn alignment-overlay [{:keys [reference-box reference-bond] {[a b] :ends} :guide} zoom]
   (let [pad (/ 3 zoom)]
     [:g {:pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.25 zoom) :fill "none"}
-     [:rect {:x (- left pad) :y (- top pad) :width (+ (- right left) (* 2 pad))
-             :height (+ (- bottom top) (* 2 pad)) :rx pad :data-alignment-target true}]
+     (when-let [[left top right bottom] reference-box]
+       [:rect {:x (- left pad) :y (- top pad) :width (+ (- right left) (* 2 pad))
+               :height (+ (- bottom top) (* 2 pad)) :rx pad :data-alignment-target true}])
+     (when-let [[from to] reference-bond]
+       (drawing/line from to {:stroke-width (/ 5 zoom) :stroke-linecap "round" :opacity 0.45
+                              :data-orientation-reference true}))
      (drawing/line a b {:stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom)) :data-alignment-guide true})]))
 
 (defn spacing-overlay [{:keys [axis guides]} zoom]
@@ -1888,12 +1896,21 @@
     [tools-menu session state document]
     [shortcuts-menu]]])
 
-(defn alignment-controls [{:keys [app-state] :as session} {:keys [mode]}]
-  [:div.tool-controls {:role "group" :aria-label "Align to artwork"}
-   [menu-choice "Align by" (name mode)
-    [["center" "Horizontal centres"] ["left" "Left edges"] ["right" "Right edges"]
-     ["middle" "Vertical centres"] ["top" "Top edges"] ["bottom" "Bottom edges"]]
-    #(swap! app-state editor/set-alignment-mode (keyword %))]
+(defn alignment-controls [{:keys [app-state svg-element] :as session} {:keys [mode bond preview]}]
+  [:div.tool-controls {:role "group" :aria-label (if bond "Orient by bond" "Align to artwork")}
+   (if bond
+     (for [[axis label key] [[:horizontal "Horizontal" "H"] [:vertical "Vertical" "V"] [:parallel "Parallel to bond" "P"]]]
+       ^{:key axis}
+       [:button {:type "button" :aria-label label :aria-pressed (= mode axis) :title (str label " (" key ")")
+                 :on-click #(do (swap! app-state editor/set-alignment-mode axis) (some-> @svg-element .focus))}
+        [tool-icons/icon axis]])
+     [menu-choice "Align by" (name mode)
+      [["center" "Horizontal centres"] ["left" "Left edges"] ["right" "Right edges"]
+       ["middle" "Vertical centres"] ["top" "Top edges"] ["bottom" "Bottom edges"]]
+      #(swap! app-state editor/set-alignment-mode (keyword %))])
+   (when (and bond (not= :parallel mode))
+     [:button {:type "button" :title "Enter" :disabled (nil? preview)
+               :on-click #(finish-alignment! session true)} "Apply"])
    [:button {:type "button" :title "Esc" :on-click #(finish-alignment! session false)} "Cancel"]])
 
 (defn alternative-controls [{:keys [app-state svg-element] :as session} {:keys [name query valence order counts]}]
@@ -2380,8 +2397,12 @@
         [:span {:role "status"}
          (or (when-let [edit (:alternative-edit state)] (alternative-hint edit))
              (:error alignment)
-             (when alignment (if aligned "Click or press Enter to align · Esc cancels"
-                                 "Point at stationary artwork to preview alignment"))
+             (when alignment
+               (cond
+                 (and (:bond alignment) (not= :parallel (:mode alignment))) "Apply or press Enter to orient the molecule"
+                 aligned "Click or press Enter to align · Esc cancels"
+                 (:bond alignment) "Point at a stationary bond to preview matching its angle"
+                 :else "Point at stationary artwork to preview alignment"))
              (:reaction-spacing-message branch)
              (when branch
                (cond

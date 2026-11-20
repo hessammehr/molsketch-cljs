@@ -128,6 +128,7 @@
 :where(.molsketch-editor) .tool-controls .toolbox-choice { display: flex; align-items: center; gap: 5px; padding: 0; }
 :where(.molsketch-editor) .tool-controls .toolbox-choice select { width: auto; }
 :where(.molsketch-editor) .tool-controls button { padding: 4px 7px; font-size: 13px; }
+:where(.molsketch-editor) .tool-controls button[aria-pressed="true"] { color: #23544e; background: #e1ece6; }
 :where(.molsketch-editor) .tool-controls button kbd { margin-left: 5px; font-size: 10px; opacity: .72; }
 @container (max-width: 600px) {
   :where(.molsketch-editor) .reaction-controls { gap: 4px; }

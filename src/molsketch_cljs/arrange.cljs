@@ -94,7 +94,7 @@
 (defn translate [document selection offset]
   (:document (translation document selection offset)))
 
-(defn transform-artwork [document selection f]
+(defn transform-artwork [document selection f & [stationary]]
   ;; Move the visible centre of a caption while keeping its type upright.
   (let [selection (if (seq selection) selection (m/all-items document))
         transformed (reduce (fn [result [kind id]]
@@ -105,16 +105,49 @@
                                     (assoc-in result [:objects id] (m/transform-object object #(v/translate % delta))))
                                   result)))
                             (m/transform-selection document selection f) selection)
-        followed (reaction-geometry/follow-participants document transformed selection)]
+        followed (reaction-geometry/follow-participants document transformed (into selection stationary))]
     (reaction-geometry/fit-transformed-conditions document followed selection)))
 
-(defn rotate [document selection angle origin]
+(defn rotate [document selection angle origin & [stationary]]
   (if (zero? angle) document
     (let [origin (or origin (center (bounds document selection)))
           f #(v/transform-with-origin (fn [p] (v/rotate-degrees p angle)) % origin)
-          rotated (transform-artwork document selection f)
+          rotated (transform-artwork document selection f stationary)
           ids (m/selection-nodes document (if (seq selection) selection (m/all-items document)))]
       (drawing/reflow-imported-labels document rotated ids))))
+
+(defn- complete-bond-artwork [document bond components]
+  (loop [selection (m/expand-selection document #{[:bonds bond]})]
+    (let [nodes (m/selection-nodes document selection)
+          atoms (into #{} cat (filter #(some nodes %) components))
+          expanded (m/expand-selection document (into selection (m/molecular-items document atoms)))]
+      (if (= selection expanded) selection (recur expanded)))))
+
+(defn- bond-frame [document id]
+  (when-let [bond (get-in document [:bonds id])]
+    (let [[a b] (mapv #(get-in document [:nodes % :pos]) (m/ends bond))
+          axis (v/displacement a b)]
+      (when (> (v/len axis) 1e-6)
+        {:midpoint (v/scale (v/translate a b) 0.5)
+         :angle (v/angle axis) :ends [a b] :axis axis}))))
+
+(defn bond-alignment [document bond mode reference]
+  (let [{:keys [midpoint angle axis] :as source} (bond-frame document bond)
+        target (when (= :parallel mode) (bond-frame document reference))
+        components (m/components document)
+        selected (complete-bond-artwork document bond components)
+        stationary (when target (complete-bond-artwork document reference components))]
+    (when-not source (throw (ex-info "Choose a bond with a visible length" {})))
+    (when (and (= :parallel mode) (or (nil? target) (some selected stationary)))
+      (throw (ex-info "Choose a bond in stationary artwork outside the moving molecule" {})))
+    (let [direction (case mode :horizontal 0 :vertical 90 :parallel (:angle target))
+          ;; A bond axis is undirected. Rotate by the nearer of two angles 180° apart.
+          turn (/ (v/signed-angle (* 2 (- direction angle))) 2)
+          reach (-> axis (v/rotate-degrees turn) (v/scale 0.8))]
+      {:document (if (< (abs turn) 1e-9) document (rotate document selected turn midpoint stationary))
+       :selection selected
+       :reference-bond (:ends target)
+       :guide {:ends [(v/displacement reach midpoint) (v/translate midpoint reach)]}})))
 
 (defn rotation-limits [document fixed moving margin]
   (let [pivot (get-in document [:nodes fixed :pos])

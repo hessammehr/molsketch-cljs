@@ -318,6 +318,72 @@
     (is (= ethanol (editor/document unchanged)))
     (is (empty? (get-in unchanged [:history :past])))))
 
+(deftest orienting-a-bond-rotates-complete-grouped-molecules
+  (let [document (assoc m/blank
+                        :nodes {1 {:pos [0 0]} 2 {:pos [10 10]} 3 {:pos [18 12]}
+                                4 {:pos [40 0]} 5 {:pos [50 0]} 6 {:pos [110 0]} 7 {:pos [100 2]}}
+                        :bonds {8 {:ends [1 2] :nodes #{1 2}} 9 {:nodes #{2 3}}
+                                10 {:nodes #{4 5}} 11 {:ends [6 7] :nodes #{6 7}}}
+                        :groups {12 #{[:nodes 3] [:nodes 4] [:objects 13]}}
+                        :objects {13 {:kind :text :text "A" :pos [67 12]}})
+        {:keys [selection] oriented :document} (arrange/bond-alignment document 8 :parallel 11)
+        position #(get-in %1 [:nodes %2 :pos])
+        [dx dy] (v/displacement (position oriented 1) (position oriented 2))
+        [ex ey] (v/displacement (position document 6) (position document 7))]
+    (is (= #{1 2 3 4 5} (m/selection-nodes document selection)))
+    (is (= [5 5] (v/scale (v/translate (position oriented 1) (position oriented 2)) 0.5)))
+    (is (close? (* dx ey) (* dy ex)))
+    (is (pos? dx) "The shortest turn keeps the bond facing right")
+    (is (= (mapv (partial position document) [6 7]) (mapv (partial position oriented) [6 7])))
+    (is (close? 10 (v/distance (position oriented 4) (position oriented 5))))
+    (is (not= (get-in document [:objects 13 :pos]) (get-in oriented [:objects 13 :pos])))
+    (is (thrown-with-msg? js/Error #"stationary" (arrange/bond-alignment document 8 :parallel 10)))))
+
+(deftest orienting-to-a-linked-reagent-keeps-its-reference-bond-fixed
+  (let [document (assoc m/blank
+                        :nodes {1 {:pos [10 54]} 2 {:pos [17 71]}
+                                3 {:pos [190 50]} 4 {:pos [205 48]}
+                                5 {:pos [91 27]} 6 {:pos [115 20]}}
+                        :bonds {7 {:nodes #{1 2}} 8 {:nodes #{3 4}} 9 {:nodes #{5 6}}}
+                        :objects {10 {:kind :arrow :from [35 61] :to [175 50]}}
+                        :schemes {11 [{:id 12 :arrows [10] :follow-participants? true
+                                       :reactants [[1 2]] :products [[3 4]] :above [{:atoms [5 6]}]}]})
+        result (:document (arrange/bond-alignment document 7 :parallel 9))
+        state (-> (editor/create document) (editor/begin-bond-alignment 7)
+                  (editor/set-alignment-mode :parallel)
+                  (editor/pointer-move [103 23.5] {}))
+        posed (editor/document (editor/place-alignment state))]
+    (is (= (select-keys (:nodes document) [3 4 5 6]) (select-keys (:nodes result) [3 4 5 6])))
+    (is (not= (get-in document [:objects 10 :from]) (get-in result [:objects 10 :from])))
+    (is (= (:nodes result) (:nodes posed)))
+    (is (= (get-in document [:schemes 11 0 :above]) (get-in posed [:schemes 11 0 :above])))))
+
+(deftest native-saves-preserve-the-oriented-reactant-and-its-stationary-product
+  (let [read-xml #(cdxml/read (fs/readFileSync % "utf8"))
+        before (read-xml "test/fixtures/transfer/orient-reactant-before.cdxml")
+        browser (read-xml "test/fixtures/transfer/oriented-reactant.cdxml")
+        native (read-xml "test/fixtures/native/oriented-reactant-rotate.cdxml")
+        xml (read-xml "test/fixtures/native/oriented-reactant.cdxml")
+        binary (-> (fs/readFileSync "test/fixtures/native/oriented-reactant.cdx") cdx/read chemdraw/read)
+        headless (:document (arrange/bond-alignment before 10 :parallel 20))
+        moving (m/component before 4)
+        all (keys (:nodes before))
+        stationary (remove moving all)
+        pos #(get-in %1 [:nodes %2 :pos])
+        pivot #(v/scale (v/translate (pos % 4) (pos % 5)) 0.5)
+        error (fn [expected actual atoms shift]
+                (apply max (map #(v/distance (v/translate (pos expected %) shift) (pos actual %)) atoms)))]
+    (is (zero? (error before browser stationary [0 0])))
+    (is (< (v/distance (pivot before) (pivot browser)) 0.00002))
+    (is (< (error browser headless all [0 0]) 0.00002))
+    (is (> (v/distance (pivot before) (pivot native)) 20))
+    (is (< (error browser native moving (v/displacement (pos browser 4) (pos native 4))) 0.01))
+    (doseq [document [xml binary]]
+      (is (< (error browser document all (v/displacement (pos browser 4) (pos document 4))) 0.012))
+      (is (= 12 (count (:bonds document))))
+      (is (= 1 (count (filter m/wedged-atom (vals (:bonds document))))))
+      (is (= 1 (count (mapcat val (:schemes document))))))))
+
 (deftest alignment-snapping-honours-axes-and-a-screen-sized-distance
   (let [geometry {:box [0 0 40 20] :fixed [[100 40 160 70]]}
         both (arrange/alignment-snap geometry [108 43] [0 1] 3)

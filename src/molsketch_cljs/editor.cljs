@@ -588,27 +588,41 @@
       (assoc state :message "Select complete molecules to align them"))))
 
 (defn- preview-alignment [state point]
-  (let [{:keys [base selection mode target] :as draft} (:alignment state)
-        pointed (when point (hit base point (pointer-radius (:view state))))]
+  (let [{:keys [base selection mode target bond] :as draft} (:alignment state)
+        radius (pointer-radius (:view state))
+        pointed (cond
+                  (and bond (not= mode :parallel)) :axis
+                  (and bond point) (when-let [id (selection/bond-at base point radius)] [:bonds id])
+                  point (hit base point radius))]
     (if (= pointed target) state
       (let [draft (assoc (dissoc draft :preview :error) :target pointed)]
         (assoc state :alignment
                (if pointed
                  (try
-                   (assoc draft :preview (arrange/alignment base selection mode #{pointed}))
+                   (assoc draft :preview
+                          (if bond
+                            (arrange/bond-alignment base bond mode (when (vector? pointed) (second pointed)))
+                            (arrange/alignment base selection mode #{pointed})))
                    (catch :default error (assoc draft :error (.-message error))))
                  draft))))))
+
+(defn begin-bond-alignment [state bond]
+  (-> (cancel state)
+      (assoc :alignment {:base (document state) :bond bond :mode :horizontal}
+             :tool :select :hover nil :message nil)
+      (preview-alignment nil)))
 
 (defn set-alignment-mode [state mode]
   (-> state (update :alignment #(assoc (dissoc % :target :preview :error) :mode mode))
       (preview-alignment (pointer-position state))))
 
 (defn place-alignment [state]
-  (let [{:keys [base preview]} (:alignment state)]
+  (let [{:keys [base preview bond]} (:alignment state)]
     (cond
       (not= base (get-in state [:history :present]))
       (assoc (cancel state) :message "The drawing changed. Start alignment again.")
-      preview (assoc (commit state (:document preview)) :message "Selection aligned")
+      preview (cond-> (assoc (commit state (:document preview)) :message (if bond "Molecule oriented" "Selection aligned"))
+                bond (assoc :selection (:selection preview)))
       :else state)))
 
 (defn begin-branch-edit [state id]
@@ -1226,7 +1240,9 @@
     (:transform-edit state) (cancel (track-pointer state point modifiers))
     (:alignment state)
     (let [state (preview-alignment (track-pointer state point modifiers) point)]
-      (if (get-in state [:alignment :target]) (place-alignment state) (cancel state)))
+      (if-let [target (get-in state [:alignment :target])]
+        (if (= target :axis) (cancel state) (place-alignment state))
+        (cancel state)))
     (:branch-edit state) (place-branch (preview-branch (track-pointer state point modifiers) point modifiers))
     (:reaction-extension state) (place-extension (preview-extension state point modifiers))
     (:reaction-edit state) (update state :reaction-edit reaction-edit/change reaction-edit/pick (target state point))
@@ -1874,7 +1890,8 @@
   (if (:gesture state) state
     (cond-> (dissoc state :hover :pointer-offset :pointer-modifiers)
       (:alternative-edit state) (update :alternative-edit dissoc :hover)
-      (:alignment state) (update :alignment dissoc :target :preview :error)
+      (and (:alignment state) (not= :axis (get-in state [:alignment :target])))
+      (update :alignment dissoc :target :preview :error)
       (and (= :bridge (:tool state)) (not (get-in state [:bridge :end])))
       (update :bridge dissoc :point :result)
       (not (import-placement? state)) (dissoc :template-point :template-preview))))

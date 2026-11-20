@@ -3145,6 +3145,164 @@ test("align a caption to stationary artwork with a canvas preview", async t => {
   near(await captionX(), alignedX, 0.001);
 });
 
+test("orient a chiral reactant by a bond while its product stays fixed", async t => {
+  const { page, canvas, tools, tool, drag, countBonds, point } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  const bonds = canvas.locator("[data-bond]");
+  const controls = page.getByRole("group", { name: "Orient by bond" });
+  const guide = canvas.locator("[data-alignment-guide]");
+  const reference = canvas.locator("[data-orientation-reference]");
+  const shaft = canvas.locator('path[fill="none"][stroke-width]').first();
+  const measure = bond => bond.locator("line").first().evaluate(line =>
+    [line.x1.baseVal.value, line.y1.baseVal.value, line.x2.baseVal.value, line.y2.baseVal.value]);
+  const middle = bond => bond.locator("line").first().evaluate(line => {
+    const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const axis = ([x1, y1, x2, y2]) => [x2 - x1, y2 - y1];
+  const alignmentError = (left, right) => {
+    const [dx, dy] = axis(left);
+    const [ex, ey] = axis(right);
+    return (dx * ey - dy * ex) / (bondLength(left) * bondLength(right));
+  };
+  const centre = ([x1, y1, x2, y2]) => [(x1 + x2) / 2, (y1 + y2) / 2];
+  const save = async (format, label) => {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
+    const name = `${label ?? "oriented-reactant"}.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder && format !== "smiles") await download.saveAs(resolve(folder, name));
+    return { name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) };
+  };
+  const smiles = async () => (await save("smiles")).buffer.toString().trim();
+  const atomGroups = buffer => Array.from(new DOMParser()
+    .parseFromString(buffer.toString(), "application/xml").getElementsByTagName("fragment"),
+  fragment => Array.from(fragment.getElementsByTagName("n"), node =>
+    [node.getAttribute("id"), node.getAttribute("p").split(/\s+/).map(Number)]));
+
+  await tool("Ring");
+  await page.keyboard.down("Alt");
+  await drag([280, 280], [339, 305]);
+  await page.keyboard.up("Alt");
+  await countBonds(6);
+  const [vx, vy] = await lineEnd(canvas, 0, 1);
+  await tool("Select");
+  await page.mouse.move(...await lineEnd(canvas, 0, 2));
+  await canvas.press("n");
+  await canvas.getByText(/^(NH|HN)$/, { exact: true }).waitFor();
+  await tool("Wedge bond");
+  const [[cx, cy], [x0, y0]] = await Promise.all([point([280, 280]), point([0, 0])]);
+  const span = Math.hypot(vx - cx, vy - cy);
+  const wedgeEnd = [vx + (vx - cx) * 36 / span, vy + (vy - cy) * 36 / span];
+  await page.keyboard.down("Alt");
+  await drag([vx - x0, vy - y0], [wedgeEnd[0] - x0, wedgeEnd[1] - y0]);
+  await page.keyboard.up("Alt");
+  await countBonds(7);
+  await tool("Select");
+  await page.mouse.move(...wedgeEnd);
+  await canvas.press("b");
+  await canvas.getByText("Br", { exact: true }).waitFor();
+
+  await tool("5-ring");
+  await page.keyboard.down("Alt");
+  await drag([795, 280], [848, 255]);
+  await page.keyboard.up("Alt");
+  await countBonds(12);
+  await tool("Arrow");
+  await drag([280, 280], [795, 280]);
+  await page.getByRole("status").getByText("Reaction step linked", { exact: true }).waitFor();
+  await tool("Select");
+  const moving = bonds.nth(3);
+  const fixed = bonds.nth(7);
+  const aId = await moving.getAttribute("data-bond");
+  const bId = await fixed.getAttribute("data-bond");
+  const initial = await measure(moving);
+  const pivot = centre(initial);
+  const product = (await lineGeometry(canvas)).slice(6);
+  const baselineShaft = await shaft.getAttribute("d");
+  const identity = await smiles();
+  assert.match(identity, /Br\[C@@?H\].*>>C1CCCC1/);
+  const before = await save("cdxml", "before-orienting-reactant");
+
+  const open = async () => {
+    await page.mouse.click(...await middle(moving), { button: "right" });
+    await page.getByRole("menuitem", { name: "Orient by this bond…" }).click();
+    await controls.waitFor();
+    await guide.waitFor({ state: "attached" });
+  };
+  const waitForPose = vector => page.waitForFunction(({ id, vector }) => {
+    const line = document.querySelector(`svg.canvas [data-bond="${id}"] line`);
+    return line && ["x1", "y1", "x2", "y2"].every((key, i) => Math.abs(line[key].baseVal.value - vector[i]) < 1e-6);
+  }, { id: aId, vector });
+  await open();
+  near(axis(await measure(moving))[1], 0);
+  const horizontal = await measure(moving);
+  assert.ok((await controls.boundingBox()).height < 42);
+  await canvas.press("v");
+  await controls.getByRole("button", { name: "Vertical", exact: true, pressed: true }).waitFor();
+  near(axis(await measure(moving))[0], 0);
+  await canvas.press("Escape");
+  await controls.waitFor({ state: "detached" });
+  await waitForPose(initial);
+
+  await open();
+  await controls.getByRole("button", { name: "Apply", exact: true }).click();
+  await controls.waitFor({ state: "detached" });
+  await waitForPose(horizontal);
+  await canvas.press("Control+z");
+  await waitForPose(initial);
+
+  await open();
+  await canvas.press("p");
+  await page.mouse.move(...await middle(moving));
+  await page.getByRole("status").getByText("Choose a bond in stationary artwork", { exact: false }).waitFor();
+  const target = await middle(fixed);
+  await page.mouse.move(...target);
+  await reference.waitFor({ state: "attached" });
+  const preview = await measure(moving);
+  near(alignmentError(preview, await measure(fixed)), 0, 1e-6);
+  centre(preview).forEach((value, i) => near(value, pivot[i]));
+  near(bondLength(preview), bondLength(initial));
+  assert.deepEqual((await lineGeometry(canvas)).slice(6), product);
+  const previewShaft = await shaft.getAttribute("d");
+  assert.notEqual(previewShaft, baselineShaft);
+  await screenshot(page, "parallel-bond-orientation-preview.png");
+  await page.mouse.click(...target);
+  await controls.waitFor({ state: "detached" });
+  await waitForPose(preview);
+  assert.equal(await shaft.getAttribute("d"), previewShaft);
+  assert.equal(await smiles(), identity);
+  await canvas.press("Control+z");
+  await waitForPose(initial);
+  await canvas.press("Control+Shift+z");
+  await waitForPose(preview);
+
+  const output = [await save("cdxml"), await save("cdx")];
+  const laidOut = new Map(atomGroups(output[0].buffer).flat());
+  for (const fragment of atomGroups(before.buffer)) {
+    for (const [id, one] of fragment) {
+      for (const [other, two] of fragment) {
+        near(Math.hypot(one[0] - two[0], one[1] - two[1]),
+          Math.hypot(laidOut.get(id)[0] - laidOut.get(other)[0], laidOut.get(id)[1] - laidOut.get(other)[1]), 0.002);
+      }
+    }
+  }
+  for (const payload of output) {
+    await file.click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(payload);
+    await countBonds(12);
+    near(alignmentError(await measure(canvas.locator(`[data-bond="${aId}"]`)),
+      await measure(canvas.locator(`[data-bond="${bId}"]`))), 0, 1e-5);
+    assert.equal(await smiles(), identity);
+  }
+});
+
 test("preview and apply exact spacing between three drawn molecules", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   for (const [name, x, y] of [["Benzene", 370, 220], ["5-ring", 412, 330], ["Ring", 460, 435]]) {

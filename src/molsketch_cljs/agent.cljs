@@ -267,6 +267,7 @@
    "repeat-unit" [:items :shape :label :connectivity]
    "aromatic" [:mode :items] "template" [:name :at :atom :bond :anchor :edge :side :angle :atoms :bonds :attachment :share-atom]
    "duplicate" [:items :offset] "reflect" [:items :axis] "align" [:items :mode :to] "distribute" [:items :axis :gap]
+   "orient-bond" [:bond :mode :to]
    "style" [:items :scope :properties] "delete" [:items] "insert" [:text :filename :offset :atoms :bonds :match-style :link-steps] "clean" [:items]})
 
 (defn execute [context {:keys [op id properties] :as command}]
@@ -656,6 +657,11 @@
       "align" (update context :document arrange/align (targets context command)
                       (choice (:mode command) #{:left :center :right :top :middle :bottom} "alignment")
                       (when (contains? command :to) (items context [(:to command)])))
+      "orient-bond" (let [mode (choice (:mode command) #{:horizontal :vertical :parallel} "orientation")
+                          bond (reference context :bonds (:bond command))
+                          target (when (contains? command :to) (reference context :bonds (:to command)))]
+                      (require! (= (= :parallel mode) (some? target)) "Supply a stationary bond only for parallel orientation")
+                      (assoc context :document (:document (arrange/bond-alignment document bond mode target))))
       "distribute" (update context :document arrange/distribute (targets context command)
                            (choice (:axis command) #{:x :y} "distribution axis")
                            (when (contains? command :gap) (finite-number (:gap command) "Gap")))
