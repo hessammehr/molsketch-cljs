@@ -809,8 +809,10 @@
         (.set bond-layouts document layout)
         layout)))
 
-(defn bond-artwork [document]
-  (:bonds (bond-layout document)))
+(defn bond-artwork
+  ([document] (bond-artwork document true))
+  ([document crossing-gaps?]
+   ((if crossing-gaps? :bonds :shapes) (bond-layout document))))
 
 (defn- place-stereo-labels [document]
   (let [nodes (:nodes document)

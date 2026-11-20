@@ -527,7 +527,7 @@
               (.focus (if (.-open (.-parentElement help)) help @(:svg-element session)))
               true)
             (and (canvas-key? session event) (or (= key "ContextMenu") (and (= key "F10") (.-shiftKey event))))
-            (item-menu/open! app-state @(:svg-element session) (item-menu/keyboard-target state) nil)
+            (item-menu/open-keyboard! app-state @(:svg-element session))
             nudge?
             (do (swap! app-state editor/nudge key (v/scale direction (if (.-shiftKey event) 10 1)) (.-repeat event)) true)
             (= key "Escape")
@@ -701,8 +701,8 @@
         [:text {:x x :y (+ y (/ 3.4 zoom)) :font-size (/ 10 zoom) :text-anchor "middle"
                 :fill "#345e5c" :stroke "none"} (inc i)]])]))
 
-(defn bond-highlight [document id colour]
-  (when-let [shape (get (drawing/bond-artwork document) id)]
+(defn bond-highlight [document id colour & [reveal?]]
+  (when-let [shape (get (drawing/bond-artwork document (not reveal?)) id)]
     (let [highlight (fn [paint] (if (and paint (not= paint "none")) colour "none"))]
       [:g {:data-bond-highlight id :opacity 0.85}
        (for [[tag attributes :as primitive] (drawing/bond-primitives shape)]
@@ -774,7 +774,9 @@
 (defn overlay [document state]
   (let [bridge? (= :bridge (:tool state))
         erase? (= :erase (:tool state))
-        selected (when-not (or bridge? erase? (#{:ring :ring-fill} (:tool state)))
+        menu (:item-menu state)
+        menu-target (when (next (:targets menu)) (or (:preview menu) (:target menu)))
+        selected (when-not (or bridge? erase? menu-target (#{:ring :ring-fill} (:tool state)))
                    (or (get-in state [:gesture :selection-preview]) (:selection state)))
         following? (:following? (editor/selected-following-step state))
         frame (editor/selection-frame state)
@@ -783,7 +785,7 @@
         roots (when-not frame (groups/roots (:groups document) selected))
         editing? (or (:atom-edit state) (:text-edit state))
         curve-start (:curve-start state)
-        hover (when-not (or bridge? editing? curve-start) (:hover state))]
+        hover (when-not (or bridge? editing? curve-start menu-target) (:hover state))]
    [:g {:pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.5 zoom) :fill "none"}
    (when-let [{:keys [points link double-strokes preview-bonds attachment]} (:ring-preview state)]
      (let [colour (editor/drawing-colour state)
@@ -843,6 +845,14 @@
                [l t r b] (arrange/bounds document members) padding 3]]
      ^{:key (str "group" id)} [:rect {:x (- l padding) :y (- t padding) :width (+ (- r l) (* 2 padding))
                                        :height (+ (- b t) (* 2 padding)) :stroke-dasharray "2 2" :data-selected-group id}])
+   (when-let [[kind id] menu-target]
+     (let [object (get-in document [:objects id])]
+       [:g {:data-menu-target (name kind) :data-menu-item id :aria-hidden true}
+        (cond
+          (= :bonds kind) (bond-highlight document id "#367d80" true)
+          (= :arrow (:kind object)) (arrows/render object (assoc (drawing/style document object) :color "#367d80"))
+          (= :bracket (:kind object)) (text-highlight (picking/object-box document id) zoom id "#367d80")
+          :else (item-highlight document menu-target zoom false))]))
    (if erase?
      (when-let [shape (item-highlight document hover zoom true)]
        [:g {:stroke "#B53D36" :data-erase-target (name (first hover))} shape])
@@ -1772,6 +1782,7 @@
      ["Insert SMILES or MOL" "⌘/Ctrl + K"]]]
    ["Edit and navigate"
     [["Select / lasso" "V / U"] ["Select molecule" "Double-click / Space"] ["Edit item under pointer" "Enter"]
+     ["Options for items at the pointer" "Right-click / Shift + F10"]
      ["Edit atom or type an atom list, e.g. [F,Cl]" "T"]
      ["Select step / route over an arrow" "Space / Shift + Space"]
      ["Delete selected or pointed item / eraser" "Delete / Shift + Delete"]
@@ -2109,7 +2120,7 @@
 
 (defn canvas-context-menu! [{:keys [app-state] :as session} event]
   (.preventDefault event)
-  (item-menu/open! app-state (.-currentTarget event) (editor/target @app-state (point session event))
+  (item-menu/open! app-state (.-currentTarget event) (editor/targets-at @app-state (point session event))
                    [(.-clientX event) (.-clientY event)]))
 
 (defn canvas-double-click! [{:keys [app-state] :as session} event]
@@ -2274,9 +2285,9 @@
       (when (:agent-edit state) [agent-panel/panel app-state #(some-> @svg-element .focus)])
       (when-let [edit (:text-edit state)] [caption-editor session edit])
       (when-let [menu (:item-menu state)]
-        ^{:key (:target menu)} [item-menu/panel session menu brush-options brush-previews
-                               #(edit-item! session) #(clean! session true) #(begin-alkene-flip! session %)
-                               #(change-stereocentre! session %1 %2)])
+        [item-menu/panel session menu brush-options brush-previews
+         #(edit-item! session) #(clean! session true) #(begin-alkene-flip! session %)
+         #(change-stereocentre! session %1 %2)])
       (when (and (empty? (:nodes document)) (empty? (:objects document)) (not (editor/import-placement? state)))
         [:div.empty-hint "Choose Bond or Ring to start drawing. You can also paste SMILES or drop a file."])]
      (when (:template-panel state) [template-panel/panel session])

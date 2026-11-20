@@ -8,6 +8,8 @@ The carbonyl addition fixture comes from the standalone pointer walkthrough. Che
 
 The aryl ether fixture comes from a blank-canvas walkthrough of three independently drawn benzene rings. The two oxygen links follow the ether pattern in the vancomycin reference. The browser verifies both preview sides, cancellation, Undo and Redo, and editable reopens. The native SVG comes from ChemDraw 18. Both native saves retain the molecular graph and the relative atom positions.
 
+The edited crossing fixture comes from a standalone walkthrough with two overlaid bonds and a caption. The context menu previews each target in full. The walkthrough edits the lower bond order and the caption separately, checks one-step Undo and Redo, then reopens CDX, CDXML and editable SVG. The ChemDraw 18 re-saves retain the two separate molecules and the changed caption.
+
 The moved-condition fixture compares the standalone CDXML export with a ChemDraw 18 re-save of the same drawing in CDX. The expected render captures two separate rows under the destination arrow. Reopen checks verify the caption order, positions and both reaction steps.
 
 The authored R-group fixture comes from a blank-canvas pointer walkthrough. A phenyl query links to fluoro and methoxy alternatives, with a numbered attachment site on each. The walkthrough checks live preview, cancellation, history, and CDX, CDXML and editable SVG reopens.

@@ -17,12 +17,15 @@
   (let [base (assoc m/blank :nodes {1 {:pos [0 -18]} 2 {:pos [0 18]}
                                    3 {:pos [-18 0]} 4 {:pos [18 0]}})
         crossed (-> base (m/connect 1 2 {:z-order 20 :display :bold}) (m/connect 3 4 {:z-order 10}))
-        reversed (-> crossed (assoc-in [:bonds 5 :z-order] 10) (assoc-in [:bonds 6 :z-order] 20))]
+        reversed (-> crossed (assoc-in [:bonds 5 :z-order] 10) (assoc-in [:bonds 6 :z-order] 20))
+        state (assoc-in (e/create crossed) [:view :zoom] 0.7)]
     (is (= [:bonds 5] (e/hit crossed [0 0] 4)))
     (is (= [:bonds 6] (e/hit reversed [0 0] 4)))
     (is (= [:bonds 5] (e/hit crossed [0.7 0] 4)))
     (is (= [:bonds 6] (e/hit crossed [6 0] 4)))
     (is (= [:bonds 6] (e/hit crossed [-6 0] 4)))
+    (is (= [[:bonds 5] [:bonds 6]] (e/targets-at state [0 0])))
+    (is (= [[:nodes 1]] (e/targets-at state [0 -18])))
     (is (= [:nodes 2] (e/hit crossed [0 18] 4))))
   (let [base (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [32 0]}
                                    3 {:pos [0 4]} 4 {:pos [32 4]}})

@@ -494,18 +494,21 @@
         (.set label-pick-cache document boxes)
         boxes)))
 
+(defn- atom-centre-hits [document point radius pick?]
+  (for [[id {:keys [pos]}] (:nodes document)
+        :let [distance (v/distance point pos)]
+        :when (and (< distance radius)
+                   (or (not pick?) (< distance (atom-pick-radius document id pos radius))))]
+    [distance id]))
+
+(defn- atom-label-hits [document point]
+  (for [[id pos box] (label-pick-boxes document) :when (selection/inside-box? box point)]
+    [(v/distance point pos) id]))
+
 (defn atom-at [document point radius & [mode]]
-  (let [nodes (:nodes document)
-        closest (fn [candidates] (second (first (sort candidates))))]
-    (or (closest (for [[id node] nodes :let [distance (v/distance point (:pos node))]
-                        :when (and (< distance radius)
-                                   (or (not= :pick mode)
-                                       (< distance (atom-pick-radius document id (:pos node) radius))))]
-                    [distance id]))
-        (when-not (= :centre mode)
-          (closest (for [[id pos box] (label-pick-boxes document)
-                         :when (selection/inside-box? box point)]
-                     [(v/distance point pos) id]))))))
+  (or (second (first (sort (atom-centre-hits document point radius (= :pick mode)))))
+      (when-not (= :centre mode)
+        (second (first (sort (atom-label-hits document point)))))))
 
 (defn hit [document point radius]
   (or (when-let [id (atom-at document point radius :pick)] [:nodes id])
@@ -539,6 +542,23 @@
         (when (curved-arrow-tool? state) (curve-target doc point (:zoom view)))
         (hit doc point radius)
         (when picking? (selection/alternative-at doc point (/ radius 2))))))
+
+(defn targets-at [state point]
+  (let [doc (document state)
+        [kind id :as primary] (target state point)
+        ;; Bound the narrower context radius at fit scale so adjacent atoms
+        ;; on an ordinary bond do not crowd out the crossing itself.
+        radius (min (/ 5 (get-in state [:view :zoom])) (/ (get-in doc [:style :bond-length]) 3))
+        junction (when (and (= :nodes kind) (< (v/distance point (get-in doc [:nodes id :pos])) (/ radius 2))) id)
+        bonds (remove (fn [[_ bond]] (contains? (get-in doc [:bonds bond :nodes]) junction))
+                      (selection/bond-hits doc point radius))
+        by-kind [[:nodes (concat (atom-centre-hits doc point radius true) (atom-label-hits doc point))]
+                 [:bonds bonds]
+                 [:objects (selection/object-hits doc point radius)]]]
+    (into [] (comp (remove nil?) (distinct))
+          (cons primary
+                (map second (sort-by first (for [[kind hits] by-kind [distance id] hits]
+                                             [distance [kind id]])))))))
 
 (defn- begin-alignment [state]
   (let [state (cancel state)

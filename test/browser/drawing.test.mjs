@@ -5434,6 +5434,119 @@ test("pick and edit the shared double bond of a zoomed-out fused ring", async t 
   await screenshot(page, "zoomed-fusion-reopened.png");
 });
 
+test("choose a hidden crossing bond and a caption from the same point", async t => {
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const file = tools.getByText("File", { exact: true });
+  const popup = page.locator(".item-menu");
+  const bondOptions = page.getByRole("menu", { name: "Bond options", exact: true });
+  const targetPreview = canvas.locator("[data-menu-item]");
+  const crossing = await point([390, 260]);
+  const copySmiles = async expected => {
+    await file.click();
+    await tools.getByRole("button", { name: "Copy SMILES", exact: true }).click();
+    await page.waitForFunction(value => navigator.clipboard.readText().then(text => text.trim() === value), expected);
+  };
+
+  await tool("Bond");
+  await page.keyboard.down("Alt");
+  await drag([350, 260], [430, 260]);
+  await drag([390, 219], [390, 301]);
+  await page.keyboard.up("Alt");
+  await countBonds(2);
+  await page.mouse.move(...await point([390, 301]));
+  await canvas.press("o");
+  await canvas.locator("text").filter({ hasText: /^(HO|OH)$/ }).waitFor();
+  await tool("Select");
+
+  await page.mouse.click(...await point([365, 260]), { button: "right" });
+  await bondOptions.waitFor();
+  assert.equal(await popup.getByRole("menuitemradio").count(), 0);
+  await popup.getByRole("menuitem").first().press("Escape");
+  await popup.waitFor({ state: "detached" });
+
+  await page.mouse.move(...crossing);
+  await canvas.press("Shift+F10");
+  const front = popup.getByRole("menuitemradio", { name: "Single C–O bond", exact: true });
+  const behind = popup.getByRole("menuitemradio", { name: "Single C–C bond", exact: true });
+  await front.waitFor();
+  assert.equal(await front.getAttribute("aria-checked"), "true");
+  const frontId = await front.getAttribute("data-target-id");
+  const behindId = await behind.getAttribute("data-target-id");
+  await canvas.locator(`[data-menu-item="${frontId}"]`).waitFor({ state: "attached" });
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await behind.evaluate(item => item === document.activeElement), true);
+  await canvas.locator(`[data-menu-item="${behindId}"]`).waitFor({ state: "attached" });
+  await page.keyboard.press("Escape");
+  await popup.waitFor({ state: "detached" });
+  await targetPreview.waitFor({ state: "detached" });
+  await copySmiles("CC.CO");
+
+  await page.mouse.click(...crossing, { button: "right" });
+  await behind.hover();
+  await canvas.locator(`[data-menu-item="${behindId}"]`).waitFor({ state: "attached" });
+  await behind.click();
+  await behind.and(popup.locator('[aria-checked="true"]')).waitFor();
+  const inspectorVisible = await bondOptions.getByRole("menuitem", { name: "Edit bond…", exact: true }).evaluate(button =>
+    button.getBoundingClientRect().bottom <= button.closest("[role=menu]").getBoundingClientRect().bottom);
+  assert.ok(inspectorVisible);
+  await screenshot(page, "crossing-bond-menu.png");
+  await bondOptions.getByRole("menuitem", { name: "Double", exact: true }).click();
+  await popup.waitFor({ state: "detached" });
+  await click(840, 520);
+  await copySmiles("C=C.CO");
+  await canvas.press("Control+z");
+  await copySmiles("CC.CO");
+  await canvas.press("Control+Shift+z");
+  await copySmiles("C=C.CO");
+
+  await tool("Text");
+  await click(385, 265);
+  const place = page.getByRole("dialog", { name: "Place caption", exact: true });
+  const entry = place.getByRole("textbox", { name: "Caption", exact: true });
+  await entry.fill("Note");
+  await entry.press("Control+Enter");
+  await place.waitFor({ state: "detached" });
+  await tool("Select");
+  await page.mouse.click(...crossing, { button: "right" });
+  const captionChoice = popup.getByRole("menuitemradio", { name: "Note", exact: true });
+  await captionChoice.click();
+  await page.getByRole("menu", { name: "Caption options" }).getByRole("menuitem", { name: "Edit caption…" }).click();
+  const edit = page.getByRole("dialog", { name: "Edit caption", exact: true });
+  const caption = edit.getByRole("textbox", { name: "Caption", exact: true });
+  assert.equal(await caption.inputValue(), "Note");
+  await caption.fill("Edited");
+  await caption.press("Control+Enter");
+  await edit.waitFor({ state: "detached" });
+  const artwork = canvas.locator("text").filter({ hasText: /^Edited$/ });
+  await artwork.waitFor();
+  await click(840, 520);
+
+  const exports = [];
+  for (const format of ["cdxml", "cdx", "svg"]) {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const name = `edited-crossing.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    exports.push({ name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) });
+  }
+  for (const payload of exports) {
+    await file.click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(payload);
+    await countBonds(2);
+    await artwork.waitFor();
+    await copySmiles("C=C.CO");
+  }
+});
+
 test("reflect a fused ring and fishhook with their painted sides intact", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   await tool("Benzene");

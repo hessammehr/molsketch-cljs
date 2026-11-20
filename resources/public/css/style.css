@@ -160,6 +160,11 @@
 :where(.molsketch-editor) .item-menu { position: absolute; z-index: 3; display: grid; gap: 3px; width: min(238px, calc(100% - 12px)); padding: 6px; overflow-y: auto; background: #fff; border: 1px solid #cdd6d2; border-radius: 6px; box-shadow: 0 7px 23px #26383b23; }
 :where(.molsketch-editor) .item-menu button { border-color: transparent; text-align: left; }
 :where(.molsketch-editor) .item-menu button[aria-current=true] { color: #23544e; background: #e1ece6; }
+:where(.molsketch-editor) .item-targets { display: grid; gap: 2px; padding-bottom: 5px; border-bottom: 1px solid #e1e7e2; }
+:where(.molsketch-editor) .item-targets button { display: flex; align-items: center; gap: 5px; min-width: 0; min-height: 27px; }
+:where(.molsketch-editor) .item-targets button[aria-checked=true] { color: #23544e; background: #e1ece6; }
+:where(.molsketch-editor) .item-targets svg { flex: none; }
+:where(.molsketch-editor) .item-targets span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 :where(.molsketch-editor) .item-menu .item-inspector { border-top: 1px solid #e1e7e2; }
 :where(.molsketch-editor) .item-elements { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px; }
 :where(.molsketch-editor) .item-elements button { min-height: 33px; padding: 4px; text-align: center; font-weight: 600; }

@@ -3,6 +3,7 @@
             [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.alternative-groups :as alternatives]
             [molsketch-cljs.atoms :as atoms]
+            [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.events :as events]
             [molsketch-cljs.model :as m]
@@ -24,8 +25,9 @@
     :bonds (when-let [bond (get-in document [:bonds id])]
              (let [[a b] (map #(get-in document [:nodes % :pos]) (m/ends bond))]
                (when (and a b) (v/scale (v/translate a b) 0.5))))
-    :objects (let [{:keys [kind from to]} (get-in document [:objects id])]
-               (when (= kind :arrow) (v/scale (v/translate from to) 0.5)))
+    :objects (when (get-in document [:objects id])
+               (let [[left top right bottom] (drawing/bounds document [] [id])]
+                 [(/ (+ left right) 2) (/ (+ top bottom) 2)]))
     nil))
 
 (defn- position-style [canvas [client-x client-y]]
@@ -37,16 +39,27 @@
      :left (max 6 (min (+ x 5) (- width 250)))
      :max-height (max 48 (- (if above? y (- height y)) 11))}))
 
-(defn open! [state canvas target client-point]
+(defn- client-position [canvas [x y]]
+  (let [p (.matrixTransform (js/DOMPoint. x y) (.getScreenCTM (events/canvas-layer canvas)))]
+    [(.-x p) (.-y p)]))
+
+(defn open! [state canvas targets client-point]
   (when (and canvas (not (#{:bridge :template} (:tool @state)))
              (not-any? @state [:gesture :alignment :branch-edit :reaction-edit :reaction-extension :atom-edit :bond-edit :arrow-edit
                                :style-edit :text-edit :stereo-edit :repeat-edit :transform-edit :condense-edit
                                :template-panel :structure-input :import-request :cleanup-edit :alternative-edit]))
-    (when-let [[x y] (target-position (editor/document @state) target)]
-      (let [p (.matrixTransform (js/DOMPoint. x y) (.getScreenCTM (events/canvas-layer canvas)))]
-        (swap! state assoc :item-menu
-               {:target target :style (position-style canvas (or client-point [(.-x p) (.-y p)]))})
+    (let [document (editor/document @state)
+          targets (filterv #(get-in document %) targets)
+          target (first targets)]
+      (when-let [position (and target (or client-point (some->> (target-position document target) (client-position canvas))))]
+        (swap! state assoc :item-menu {:target target :targets targets :style (position-style canvas position)})
         true))))
+
+(defn open-keyboard! [state canvas]
+  (when-let [target (and canvas (keyboard-target @state))]
+    (if-let [point (and (= target (:hover @state)) (editor/pointer-position @state))]
+      (open! state canvas (editor/targets-at @state point) (client-position canvas point))
+      (open! state canvas [target] nil))))
 
 (defn- close! [{:keys [app-state svg-element]}]
   (swap! app-state dissoc :item-menu)
@@ -77,27 +90,27 @@
                             (.contains (.-currentTarget %) (.-relatedTarget %)))
                (swap! app-state dissoc :item-menu))})
 
-(defn- arrow-panel [{:keys [app-state] :as session} {:keys [target style]} edit!]
+(defn- arrow-actions [{:keys [app-state] :as session} target autofocus? edit!]
   (let [id (second target)
         linked (reactions/linked-step (editor/document @app-state) id)
         pick! (fn [scope]
                 (choose! session #{target}
                          #(swap! app-state (fn [state] (or (editor/select-reaction-artwork state id scope false) state)))
                          false))]
-    [:div.item-menu (menu-attrs session style "Arrow options")
+    [:<>
      (when linked
-       [:button {:type "button" :role "menuitem" :auto-focus true :title "Space over the arrow"
+       [:button {:type "button" :role "menuitem" :auto-focus autofocus? :title "Space over the arrow"
                  :on-click #(pick! :step)}
         "Select reaction step"])
      (when (> (count (:steps linked)) 1)
        [:button {:type "button" :role "menuitem" :title "Shift+Space over the arrow"
                  :on-click #(pick! :route)}
         "Select reaction route"])
-     [:button {:type "button" :role "menuitem" :title "Enter" :auto-focus (not linked)
+     [:button {:type "button" :role "menuitem" :title "Enter" :auto-focus (and autofocus? (not linked))
                :on-click #(choose! session #{target} edit! true)}
       "Edit arrow…"]]))
 
-(defn- atom-bond-panel [{:keys [app-state] :as session} {:keys [target style]} options previews edit! clean! flip! stereo!]
+(defn- atom-bond-actions [{:keys [app-state] :as session} target multiple? options previews edit! clean! flip! stereo!]
   (let [state @app-state
         document (editor/document state)
         atom? (= :nodes (first target))
@@ -116,8 +129,15 @@
                        stereocentre #{[:nodes stereocentre]}
                        :else #{target})
         condense? (and (selection target) (< 1 (count (m/selection-nodes document selection))))
-        choose #(choose! session #{target} %1 %2)]
-    [:div.item-menu (menu-attrs session style (if atom? "Atom options" "Bond options"))
+        choose #(choose! session #{target} %1 %2)
+        inspect [:button {:type "button" :role "menuitem" :title (if abbreviation "T" "Enter")
+                           :on-click #(choose edit! true)}
+                 (cond abbreviation "Rename abbreviation…"
+                       (:element-list entity) "Edit atom list…"
+                       atom? "Edit atom…"
+                       :else "Edit bond…")]]
+    [:<>
+     (when multiple? inspect)
      (cond
        (:ports abbreviation) nil
        atom?
@@ -126,12 +146,12 @@
           ^{:key element}
           [:button {:type "button" :role "menuitem" :aria-label label :title label
                     :aria-current (when (= element (:elem entity :C)) true)
-                    :auto-focus (zero? i)
+                    :auto-focus (and (not multiple?) (zero? i))
                     :on-click #(choose (fn [] (swap! app-state editor/set-element element)) false)}
            (name element)])]
        :else (for [[i [label properties _]] (map-indexed vector options)]
          ^{:key label}
-         [:button {:type "button" :role "menuitem" :auto-focus (zero? i)
+         [:button {:type "button" :role "menuitem" :auto-focus (and (not multiple?) (zero? i))
                    :aria-current (when (= properties {:order (:order entity 1) :display (:display entity :solid)}) true)
                    :on-click #(choose (fn [] (swap! app-state editor/set-bond properties)) false)}
           [:span.brush-type (previews label) label]]))
@@ -164,12 +184,10 @@
         "Define R-group…"])
      (when abbreviation
        [:<>
-        [:button {:type "button" :role "menuitem" :title "E" :auto-focus (boolean (:ports abbreviation))
+        [:button {:type "button" :role "menuitem" :title "E" :auto-focus (and (not multiple?) (boolean (:ports abbreviation)))
                   :on-click #(choose (fn [] (swap! app-state editor/expand-abbreviations)) false)}
          "Expand abbreviation"]
-        [:button {:type "button" :role "menuitem" :title "T"
-                  :on-click #(choose edit! true)}
-         "Rename abbreviation…"]
+        (when-not multiple? inspect)
         (when (abbreviations/replaceable? document (second target))
           [:button {:type "button" :role "menuitem"
                     :on-click #(choose (fn [] (swap! app-state editor/begin-group-replacement (second target))) true)}
@@ -195,12 +213,76 @@
      (when (and (not atom?) (seq (arrange/alkene-sides document (second target))))
        [:button {:type "button" :role "menuitem" :on-click #(choose (fn [] (flip! (second target))) false)}
         "Flip alkene geometry…"])
-     (when-not abbreviation
-       [:button {:type "button" :role "menuitem"
-                 :on-click #(choose edit! true)}
-        (cond (:element-list entity) "Edit atom list…" atom? "Edit atom…" :else "Edit bond…")])]))
+     (when-not (or multiple? abbreviation) inspect)]))
 
-(defn panel [session menu options previews edit! clean! flip! stereo!]
-  (if (= :objects (first (:target menu)))
-    [arrow-panel session menu edit!]
-    [atom-bond-panel session menu options previews edit! clean! flip! stereo!]))
+(defn- item-kind [document [kind :as item]]
+  (case kind
+    :nodes :atom
+    :bonds :bond
+    (get-in document (conj item :kind))))
+
+(defn- atom-symbol [document id]
+  (let [atom (get-in document [:nodes id])]
+    (or (:label atom) (name (:elem atom :C)))))
+
+(defn- target-label [document [kind id :as item]]
+  (let [entity (get-in document item)]
+    (case kind
+      :nodes (str (atom-symbol document id) " atom")
+      :bonds (let [[a b] (m/ends entity)
+                   style (cond
+                           (m/wedged-atom entity) "Stereobond"
+                           (m/dative-bond? entity) "Coordinate"
+                           :else (get {1 "Single" 1.5 "Aromatic" 2 "Double" 3 "Triple"} (:order entity 1) "Bond"))]
+               (str style " " (atom-symbol document a) "–" (atom-symbol document b) " bond"))
+      :objects (case (:kind entity)
+                 :arrow "Arrow"
+                 :text (or (not-empty (:text entity)) "Caption")
+                 :plus "Plus sign"
+                 :shape (if (= :oval (:shape entity)) "Oval" "Rectangle")
+                 :bracket "Bracket"
+                 "Drawing object"))))
+
+(defn- bond-direction [document [kind id]]
+  (when (= :bonds kind)
+    (let [[a b] (m/ends (get-in document [:bonds id]))
+          pos #(get-in document [:nodes % :pos])
+          [dx dy] (v/normalize (v/displacement (pos a) (pos b)) 7)]
+      [:svg {:viewBox "0 0 18 18" :width 18 :height 18 :aria-hidden true}
+       [:line {:x1 (- 9 dx) :y1 (- 9 dy) :x2 (+ 9 dx) :y2 (+ 9 dy)
+               :stroke "currentColor" :stroke-width 1.5 :stroke-linecap "round"}]])))
+
+(defn- target-choices [app-state document {:keys [target targets]}]
+  (let [preview! (fn [item] (swap! app-state #(cond-> % (:item-menu %) (assoc-in [:item-menu :preview] item))))]
+    [:div.item-targets {:role "group" :aria-label "Items at the pointer"
+                        :on-pointer-leave #(preview! nil)}
+     (for [item targets
+           :let [label (target-label document item)]]
+       ^{:key item}
+       [:button {:type "button" :role "menuitemradio" :aria-checked (= target item) :title label
+                 :data-target-id (second item) :auto-focus (= item (first targets))
+                 :on-focus #(preview! item) :on-blur #(preview! nil)
+                 :on-pointer-enter #(preview! item)
+                 :on-click #(swap! app-state update :item-menu assoc :target item :preview item)}
+        (bond-direction document item)
+        [:span label]])]))
+
+(defn panel [{:keys [app-state] :as session} {:keys [target targets style] :as menu} options previews edit! clean! flip! stereo!]
+  (let [document (editor/document @app-state)
+        kind (item-kind document target)
+        multiple? (boolean (next targets))
+        basic? (#{:atom :bond :arrow} kind)
+        label (case kind :atom "Atom options" :bond "Bond options" :arrow "Arrow options"
+                    :text "Caption options" :shape "Shape options" "Drawing object options")]
+    [:div.item-menu (menu-attrs session style label)
+     (when multiple? [target-choices app-state document menu])
+     (case kind
+       (:atom :bond) [atom-bond-actions session target multiple? options previews edit! clean! flip! stereo!]
+       :arrow [arrow-actions session target (not multiple?) edit!]
+       :text [:button {:type "button" :role "menuitem" :auto-focus (not multiple?)
+                       :on-click #(choose! session #{target} edit! true)} "Edit caption…"]
+       nil)
+     (when (or multiple? (not basic?))
+       [:button {:type "button" :role "menuitem" :auto-focus (not (or multiple? basic? (= :text kind)))
+                 :on-click #(choose! session #{target} (fn [] (swap! app-state assoc :tool :select)) false)}
+        (str "Select this " (case kind :atom "atom" :bond "bond" :arrow "arrow" :text "caption" :shape "shape" "item"))])]))

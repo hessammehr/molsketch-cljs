@@ -16,6 +16,25 @@
 
 (defn digest [source] (.digest (.update (crypto/createHash "sha256") source) "hex"))
 
+(deftest edited-crossing-keeps-its-independent-items-in-native-saves
+  (let [input (cdxml/read (fs/readFileSync "test/fixtures/transfer/edited-crossing.cdxml" "utf8"))
+        binary (-> (fs/readFileSync "test/fixtures/native/edited-crossing-resaved.cdx") cdx/read chemdraw/read)
+        xml (cdxml/read (fs/readFileSync "test/fixtures/native/edited-crossing-resaved.cdxml" "utf8"))
+        pos #(get-in %1 [:nodes %2 :pos])
+        graph (fn [document] [(update-vals (:nodes document) :elem)
+                              (into #{} (map (juxt :nodes :order)) (vals (:bonds document)))])
+        [caption] (vals (:objects input))]
+    (is (= "Edited" (:text caption)))
+    (doseq [native [binary xml]
+            :let [[native-caption] (vals (:objects native))
+                  delta (v/displacement (pos input 1) (pos native 1))]]
+      (is (= 2 (count (m/components native))))
+      (is (= (graph input) (graph native)))
+      (is (= [:text "Edited"] ((juxt :kind :text) native-caption)))
+      (is (< (v/distance (v/translate (:pos caption) delta) (:pos native-caption)) 0.01))
+      (is (every? (fn [[id node]] (< (v/distance (v/translate (:pos node) delta) (pos native id)) 0.015))
+                  (:nodes input))))))
+
 (deftest corpus-integrity
   (let [ids (map :id (fixtures/cases))
         expected (map #(subs % 0 (- (count %) 4))

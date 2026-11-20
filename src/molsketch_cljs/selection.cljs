@@ -30,21 +30,24 @@
       (inside-edges? edges (bound-segments edges boundary-slop) point))))
 
 (defonce ^:private bond-hit-cache (js/WeakMap.))
+(defonce ^:private overlapping-bonds-cache (js/WeakMap.))
 
-(defn- bond-outlines [document]
-  (or (.get bond-hit-cache document)
-      (let [depth (fn [[id _]] (drawing/bond-depth id (get-in document [:bonds id])))
-            outlines (vec (for [[id shape] (reverse (sort-by depth (drawing/bond-artwork document)))
-                                primitive (drawing/bond-primitives shape)
-                                ;; Bridge the gaps in a dashed stroke for pointing. Crossing gaps
-                                ;; have already been cut into separate polygons by the renderer.
-                                [paint vertices] (crossings/ink primitive false)
-                                :when (and paint (not= "none" paint) (seq vertices))
-                                :let [xs (map first vertices) ys (map second vertices)]]
-                            {:id id :box [(apply min xs) (apply min ys) (apply max xs) (apply max ys)]
-                             :edges (mapv vector vertices (concat (rest vertices) [(first vertices)]))}))]
-        (.set bond-hit-cache document outlines)
-        outlines)))
+(defn- bond-outlines [document crossing-gaps?]
+  (let [cache (if crossing-gaps? bond-hit-cache overlapping-bonds-cache)]
+    (or (.get cache document)
+        (let [depth (fn [[id _]] (drawing/bond-depth id (get-in document [:bonds id])))
+              artwork (drawing/bond-artwork document crossing-gaps?)
+              outlines (vec (for [[id shape] (reverse (sort-by depth artwork))
+                                  primitive (drawing/bond-primitives shape)
+                                  ;; Bridge the dashes for pointing. Use complete strokes for
+                                  ;; the menu, where the user can choose the bond under a crossing.
+                                  [paint vertices] (crossings/ink primitive false)
+                                  :when (and paint (not= "none" paint) (seq vertices))
+                                  :let [xs (map first vertices) ys (map second vertices)]]
+                              {:id id :box [(apply min xs) (apply min ys) (apply max xs) (apply max ys)]
+                               :edges (mapv vector vertices (concat (rest vertices) [(first vertices)]))}))]
+          (.set cache document outlines)
+          outlines))))
 
 (defn- distance-to-outline [edges point]
   (if (v/inside-polygon? edges point)
@@ -53,18 +56,28 @@
               (min nearest (if (= a b) (v/distance a point) (v/distance-line-section a b point))))
             js/Infinity edges)))
 
-(defn bond-at [document [x y :as point] radius]
+(defn- outline-distance [{[left top right bottom] :box :keys [edges]} [x y :as point] limit]
+  (when (and (< (- left limit) x (+ right limit)) (< (- top limit) y (+ bottom limit)))
+    (distance-to-outline edges point)))
+
+(defn bond-at [document point radius]
   (second
-   (reduce (fn [[nearest _ :as best] {:keys [id box edges]}]
-             (let [[left top right bottom] box]
-               (if (and (< (- left nearest) x (+ right nearest))
-                        (< (- top nearest) y (+ bottom nearest)))
-                 (let [distance (distance-to-outline edges point)]
-                   (cond (zero? distance) (reduced [distance id])
-                         (< distance nearest) [distance id]
-                         :else best))
-                 best)))
-           [radius nil] (bond-outlines document))))
+   (reduce (fn [[nearest _ :as best] {:keys [id] :as outline}]
+             (let [distance (outline-distance outline point nearest)]
+               (cond (= 0 distance) (reduced [distance id])
+                     (and distance (< distance nearest)) [distance id]
+                     :else best)))
+           [radius nil] (bond-outlines document true))))
+
+(defn bond-hits [document point radius]
+  (->> (bond-outlines document false)
+       (reduce (fn [nearest {:keys [id] :as outline}]
+                 (let [limit (get nearest id radius)
+                       distance (outline-distance outline point limit)]
+                   (if (and distance (< distance limit)) (assoc nearest id distance) nearest)))
+               {})
+       (map (fn [[id distance]] [distance id]))
+       sort))
 
 (defn object-box [document id]
   (drawing/bounds document [] [id]))
@@ -114,22 +127,31 @@
                              (reduce min js/Infinity (map (fn [[[a b] _]] (v/distance-line-section a b point)) segments)))))]
     (max 0 (- distance half-width))))
 
+(defn- object-distance [document point limit [id object]]
+  (case (:kind object)
+    (:text :plus :bracket) (when-not (:bracket-members object)
+                              (box-distance (object-box document id) point))
+    :arrow (let [style (drawing/style document object)
+                 width ((if (= :bold (:line-type object)) :bold-width :line-width) style)]
+             (path-distance (get (object-paths document) id) point limit (/ width 2) false))
+    :shape (let [width (shapes/stroke-width object (drawing/style document object))]
+             (path-distance (get (object-paths document) id) point limit (/ width 2) (:filled? object)))
+    nil))
+
 (defn object-hit [document point radius]
-  (reduce (fn [[nearest _ :as best] [id object]]
-            (let [distance (case (:kind object)
-                             (:text :plus :bracket) (when-not (:bracket-members object)
-                                                       (box-distance (object-box document id) point))
-                             :arrow (let [style (drawing/style document object)
-                                          width ((if (= :bold (:line-type object)) :bold-width :line-width) style)]
-                                      (path-distance (get (object-paths document) id) point nearest (/ width 2) false))
-                             :shape (let [width (shapes/stroke-width object (drawing/style document object))]
-                                      (path-distance (get (object-paths document) id) point nearest (/ width 2) (:filled? object)))
-                             nil)]
+  (reduce (fn [[nearest _ :as best] [id :as entry]]
+            (let [distance (object-distance document point nearest entry)]
               (cond
                 (= 0 distance) (reduced [0 id])
                 (and distance (< distance nearest)) [distance id]
                 :else best)))
           [radius nil] (:objects document)))
+
+(defn object-hits [document point radius]
+  (sort (for [[id :as entry] (:objects document)
+              :let [distance (object-distance document point radius entry)]
+              :when (and distance (< distance radius))]
+          [distance id])))
 
 (defn alternative-at [document point radius]
   (second (reduce (fn [[nearest _ :as best] definition]
