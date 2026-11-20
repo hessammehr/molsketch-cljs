@@ -22,14 +22,17 @@
       (let [[a b] (apply max-key (fn [[a b]] (- b a)) (map vector angles (concat (rest angles) [(+ 360 (first angles))])))]
         (mod (/ (+ a b) 2) 360)) 0)))
 
-(defn fused-points [document bond size side]
-  (let [[a b] (m/ends (get-in document [:bonds bond]))
-        start (get-in document [:nodes a :pos]) edge (v/displacement start (get-in document [:nodes b :pos]))
+(defn polygon-from-edge [start end size side]
+  (let [edge (v/displacement start end)
         turn (* (if (= side :left) 1 -1) (/ 360 size))]
     (when (< (v/len edge) 1e-6) (throw (ex-info "A ring cannot be fused onto a zero-length bond" {})))
     (loop [points [start] edge edge]
       (if (= size (count points)) points
         (recur (conj points (v/translate (peek points) edge)) (v/rotate-degrees edge turn))))))
+
+(defn fused-points [document bond size side]
+  (let [[a b] (m/ends (get-in document [:bonds bond]))]
+    (polygon-from-edge (get-in document [:nodes a :pos]) (get-in document [:nodes b :pos]) size side)))
 
 (defn preferred-side [document bond size]
   (let [ends (set (m/ends (get-in document [:bonds bond])))

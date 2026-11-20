@@ -1919,6 +1919,124 @@ test("choose an imported atom and ring bond to attach and fuse native drawings",
   }
 });
 
+test("find heterocycle templates and join quinoline through a written amine", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  const library = page.getByRole("dialog", { name: "Drawing templates" });
+  const search = library.getByRole("searchbox", { name: "Search templates" });
+  const choose = page.getByRole("button", { name: "Choose join site…", exact: true });
+  const picker = page.getByRole("dialog", { name: "Template join site" });
+  await page.setViewportSize({ width: 420, height: 700 });
+  await canvas.press("Shift+t");
+  await search.fill("not a template");
+  await library.getByText("No matching templates").waitFor();
+  await search.fill("INDOLE");
+  await library.getByRole("button", { name: "Indole", exact: true }).waitFor();
+  assert.equal(await library.locator(".template-card").count(), 1);
+  await screenshot(page, "template-search-compact.png");
+  await search.press("Enter");
+  await library.waitFor({ state: "detached" });
+  await page.setViewportSize({ width: 1280, height: 850 });
+  await choose.waitFor();
+  await click(380, 235);
+  await countBonds(10);
+  await choose.waitFor({ state: "detached" });
+
+  // The single bond adjacent to C3 meets it without a clipped end.
+  const c3 = await canvas.locator('[data-bond="16"] line').evaluate(line => {
+    const p = new DOMPoint(line.x2.baseVal.value, line.y2.baseVal.value).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await tool("Bond");
+  await page.mouse.click(...c3);
+  await countBonds(11);
+  const endpoint = await lineEnd(canvas, -1, 2);
+  await page.mouse.move(...endpoint);
+  await canvas.press("t");
+  const field = page.getByRole("textbox", { name: "Atom or label" });
+  await field.fill("NH2");
+  await field.press("Enter");
+  await field.waitFor({ state: "detached" });
+  const primary = canvas.locator("text").filter({ hasText: /^(NH2|H2N)$/ });
+  await primary.waitFor();
+  const original = await lineGeometry(canvas);
+  const labelCentre = async () => {
+    const { x, y, width, height } = await primary.boundingBox();
+    return [x + width / 2, y + height / 2];
+  };
+
+  await canvas.press("Shift+t");
+  await search.fill("quinoline");
+  await library.getByRole("button", { name: "Quinoline", exact: true }).waitFor();
+  await library.getByRole("button", { name: "Indole", exact: true }).waitFor({ state: "detached" });
+  assert.equal(await library.locator(".template-card").count(), 2);
+  await library.getByRole("button", { name: "Quinoline", exact: true }).press("Enter");
+  await choose.click();
+  await picker.getByRole("button", { name: "C atom 9", exact: true }).press("Enter");
+  await picker.waitFor({ state: "detached" });
+  await page.mouse.move(...await labelCentre());
+  await page.getByText("Click or press Enter to attach · Replaces 1 hydrogen", { exact: true }).waitFor();
+  await countBonds(23);
+  await primary.waitFor({ state: "detached" });
+  await screenshot(page, "template-quinoline-amine-preview.png");
+  await canvas.press("Escape");
+  await countBonds(11);
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  await canvas.press("Shift+t");
+  await search.fill("quinoline");
+  await library.getByRole("button", { name: "Quinoline", exact: true }).press("Enter");
+  await choose.click();
+  await picker.getByRole("button", { name: "C atom 9", exact: true }).click();
+  await picker.waitFor({ state: "detached" });
+  const target = await labelCentre();
+  await page.mouse.move(...target);
+  await page.getByText("Click or press Enter to attach · Replaces 1 hydrogen", { exact: true }).waitFor();
+  await countBonds(23);
+  await page.mouse.click(...target);
+  await choose.waitFor({ state: "detached" });
+  const finished = await lineGeometry(canvas);
+  await canvas.press("Control+z");
+  await countBonds(11);
+  await primary.waitFor();
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("Control+Shift+z");
+  await countBonds(23);
+  assert.deepEqual(await lineGeometry(canvas), finished);
+  await click(920, 435);
+  await screenshot(page, "template-quinoline-amine.png");
+
+  async function save(format) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const name = `template-quinoline-amine.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    return { name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) };
+  }
+  const identity = "c1ccc2nc(Nc3c[nH]c4ccccc34)ccc2c1";
+  const xml = await save("cdxml");
+  const cdx = await save("cdx");
+  const tree = new DOMParser().parseFromString(xml.buffer.toString("utf8"), "application/xml");
+  const atoms = Array.from(tree.getElementsByTagName("n"));
+  assert.equal(atoms.length, 20);
+  assert.equal(atoms.filter(atom => atom.getAttribute("Element") === "7").length, 3);
+  assert.ok(atoms.some(atom => atom.getAttribute("Element") === "7" && atom.getAttribute("NumHydrogens") === "1"));
+  assert.equal((await save("smiles")).buffer.toString("utf8").trim(), identity);
+  for (const file of [xml, cdx]) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await countBonds(23);
+    assert.equal((await save("smiles")).buffer.toString("utf8").trim(), identity);
+  }
+});
+
 test("build, adjust, export and reopen a bridged alcohol with the pointer", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   assert.ok((await tools.boundingBox()).height <= 46);

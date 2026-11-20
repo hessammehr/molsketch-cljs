@@ -1544,7 +1544,7 @@
 (defn active-tool-controls [{:keys [app-state svg-element] :as session} state]
   (case (:tool state)
     :template
-    (when (and (editor/import-placement? state) (get-in state [:template :snap?]))
+    (when (get-in state [:template :snap?])
       [:div.tool-controls
        [toolbar-button session "Choose join site…" nil false #(assoc-in % [:template :site-picker?] true)]])
     (:select :lasso)
@@ -1628,6 +1628,14 @@
   (let [replaced (reduce + (vals replacements))]
     (when (pos? replaced)
       (str " · Replaces " replaced (if (= 1 replaced) " hydrogen" " hydrogens")))))
+
+(defn- template-status [{:keys [gesture template-preview]}]
+  (let [{:keys [attachment fusion error replaced-hydrogens]} (or gesture template-preview)
+        action (if gesture "Release to " "Click or press Enter to ")]
+    (cond
+      error error
+      attachment (str action "attach" (hydrogen-replacement-note replaced-hydrogens))
+      fusion (str action "fuse · [ / ] switch side"))))
 
 (defn tool-hint [state]
   (case (:tool state)
@@ -1833,8 +1841,8 @@
       (when (and (empty? (:nodes document)) (empty? (:objects document)) (not (editor/import-placement? state)))
         [:div.empty-hint "Choose Bond or Ring to start drawing. You can also paste SMILES or drop a file."])]
      (when (:template-panel state) [template-panel/panel session])
-     (when (and (editor/import-placement? state) (get-in state [:template :site-picker?]))
-       [template-panel/import-site-picker session (:template state)])
+     (when (and (= :template (:tool state)) (get-in state [:template :site-picker?]))
+       [template-panel/join-site-picker session (:template state)])
      (when-let [edit (:stereo-edit state)] [stereo-editor session edit])
      (when-let [edit (:condense-edit state)] [condensation-dialog session edit])
      (when-let [{:keys [value position]} (:structure-input state)]
@@ -1873,7 +1881,7 @@
              (when-let [cleanup (:cleanup-edit state)]
                (if (:preview cleanup) (:summary cleanup) "Checking molecular geometry…"))
              (when (get-in state [:gesture :connect-to]) "Release to connect to this atom")
-             (when (= :template (:tool state)) (get-in state [:template-preview :error]))
+             (when (= :template (:tool state)) (template-status state))
              (when (= :bridge (:tool state)) (:error (editor/bridge-preview state)))
              (editor/import-status state)
              (:message state) (tool-hint state))]])]))

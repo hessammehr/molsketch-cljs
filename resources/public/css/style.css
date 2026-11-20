@@ -187,16 +187,17 @@
 
 :where(.molsketch-editor) .template-dialog { width: min(560px, calc(100% - 32px)); max-height: 85%; overflow: auto; padding: 20px; background: #f5f5f2; border: 1px solid #d5ded9; border-radius: 8px; box-shadow: 0 8px 40px #0003; }
 :where(.molsketch-editor) .template-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px; }
+:where(.molsketch-editor) .template-search { width: 100%; margin: 0 0 12px; padding: 7px 9px; border: 1px solid #cdd6d2; border-radius: 5px; background: white; color: inherit; font: inherit; }
 :where(.molsketch-editor) .template-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
 :where(.molsketch-editor) .template-card { min-width: 0; }
 :where(.molsketch-editor) .template-shape { display: grid; grid-template-rows: 72px auto; gap: 4px; width: 100%; padding: 5px 6px 9px; white-space: normal; }
 :where(.molsketch-editor) .template-shape svg { width: 100%; height: 100%; }
-:where(.molsketch-editor) .import-site-dialog { width: min(340px, calc(100% - 32px)); }
-:where(.molsketch-editor) .import-site-dialog svg { display: block; width: 100%; height: 160px; margin-block: 8px; background: white; border-radius: 4px; }
-:where(.molsketch-editor) .import-site { cursor: pointer; outline: none; }
-:where(.molsketch-editor) .import-site > :is(line, circle) { fill: transparent; stroke: transparent; }
-:where(.molsketch-editor) .import-site > circle { stroke: #367d80; stroke-opacity: 0.28; }
-:where(.molsketch-editor) .import-site:is(:hover, :focus-visible, [aria-pressed=true]) > :is(line, circle) { stroke: #367d80; stroke-opacity: 0.65; }
+:where(.molsketch-editor) .join-site-dialog { width: min(340px, calc(100% - 32px)); }
+:where(.molsketch-editor) .join-site-dialog svg { display: block; width: 100%; height: 160px; margin-block: 8px; background: white; border-radius: 4px; }
+:where(.molsketch-editor) .join-site { cursor: pointer; outline: none; }
+:where(.molsketch-editor) .join-site > :is(line, circle) { fill: transparent; stroke: transparent; }
+:where(.molsketch-editor) .join-site > circle { stroke: #367d80; stroke-opacity: 0.28; }
+:where(.molsketch-editor) .join-site:is(:hover, :focus-visible, [aria-pressed=true]) > :is(line, circle) { stroke: #367d80; stroke-opacity: 0.65; }
 :where(.molsketch-editor) .template-section-label { margin: 16px 0 7px; font-size: 12px; color: #536876; }
 :where(.molsketch-editor) .template-remove { margin-top: 4px; padding: 3px 6px; background: transparent; border-color: transparent; color: #536876; }
 :where(.molsketch-editor) .template-save { display: flex; gap: 8px; margin-top: 16px; }

@@ -245,22 +245,20 @@
                 (finish-reaction true)))))
       (catch :default error (assoc state :message (.-message error))))))
 
-(defn arm-template [state template]
-  (-> state cancel (dissoc :template-point :reaction-edit)
-      (assoc :template (assoc template :angle 0) :tool :template :hover nil
-             :message "Drop on an atom to attach · drop on a bond to fuse · Alt places freely")))
-
 (defn import-placement? [state]
   (and (= :template (:tool state)) (some? (get-in state [:template :import-source]))))
 
-(defn import-join-kind [{:keys [import-source anchor edge]}]
-  (when import-source
-    (cond anchor :nodes edge :bonds)))
-
-(defn import-join-hint [kind]
+(defn template-join-hint [kind]
   (case kind
     :nodes "Click a destination atom · Alt places freely"
-    :bonds "Click a destination bond · [ / ] switch side · Alt places freely"))
+    :bonds "Click a destination bond · [ / ] switch side · Alt places freely"
+    "Drop on an atom to attach · drop on a bond to fuse · Alt places freely"))
+
+(defn arm-template [state {:keys [fragment join-kind anchor] :as template}]
+  (let [template (cond-> (assoc template :angle 0 :default-anchor anchor)
+                   (not (contains? template :snap?)) (assoc :snap? (boolean (templates/join-sites? fragment))))]
+    (-> state cancel (dissoc :template-point :reaction-edit)
+        (assoc :template template :tool :template :hover nil :message (template-join-hint join-kind)))))
 
 (defn disarm-template [state]
   (-> state cancel (dissoc :template :template-point :template-modifiers)
@@ -276,15 +274,13 @@
         (assoc :selection selection :hover nil :tool :select :last-insert {:pos position :cursor (:cursor state)}
                :message (import-message (if (seq (:schemes fragment)) "Reaction inserted" "Structure inserted") fragment)))))
 
-(defn template-placement [document {:keys [fragment anchor angle edge side import-source] :as template}
+(defn template-placement [document {:keys [fragment anchor angle edge side import-source join-kind]}
                           position [kind id] direction & [free?]]
   (case kind
-    :nodes (templates/attach document fragment id {:anchor anchor :angle direction :turn (if (some? direction) 0 angle)
-                                                  :substitute-hydrogen? (some? import-source)})
+    :nodes (templates/attach document fragment id {:anchor anchor :angle direction :turn (if (some? direction) 0 angle)})
     :bonds (templates/fuse document fragment id {:edge edge :side (or direction side)})
     (let [place (if import-source templates/place-import templates/place)
-          _ (when-let [join (and (not free?) (import-join-kind template))]
-              (throw (ex-info (import-join-hint join) {})))
+          _ (when (and import-source (not free?) join-kind) (throw (ex-info (template-join-hint join-kind) {})))
           [document selection] (place document fragment position (or direction angle))]
       {:document document :selection selection :position position})))
 
@@ -553,12 +549,10 @@
     (or (when-let [id (atom-at doc point atom-radius :pick)] [:nodes id])
         (when-let [id (selection/bond-at doc point radius)] [:bonds id]))))
 
-(defn template-target [template hit modifiers]
+(defn template-target [{:keys [import-source join-kind snap?]} hit modifiers]
   (let [kind (first hit)]
-    (when (and (#{:nodes :bonds} kind) (not (:alt modifiers))
-               (or (not (:import-source template))
-                   (and (:snap? template)
-                        (if-let [join (import-join-kind template)] (= kind join) (:shift modifiers)))))
+    (when (and snap? (#{:nodes :bonds} kind) (not (:alt modifiers))
+               (if join-kind (= kind join-kind) (or (not import-source) (:shift modifiers))))
       hit)))
 
 (defn hover-template [state point modifiers]
@@ -580,11 +574,15 @@
   (str "Click or press Enter to place · [ / ] rotate · Esc cancels"
        (when snap? " · Shift snaps to atoms or bonds")))
 
-(defn choose-import-site [state [kind id]]
-  (let [state (update state :template #(cond-> (dissoc % :anchor :edge :side :site-picker?)
-                                        (= :nodes kind) (assoc :anchor id)
-                                        (= :bonds kind) (assoc :edge id)))
-        state (assoc state :message (if kind (import-join-hint kind) (import-placement-hint true)))]
+(defn choose-template-site [state [kind id]]
+  (let [state (update state :template
+                      (fn [{:keys [default-anchor] :as template}]
+                        (cond-> (dissoc template :anchor :edge :side :site-picker? :join-kind)
+                          (and (nil? kind) default-anchor) (assoc :anchor default-anchor)
+                          (= :nodes kind) (assoc :anchor id :join-kind kind)
+                          (= :bonds kind) (assoc :edge id :join-kind kind))))
+        state (assoc state :message (if (and (nil? kind) (import-placement? state))
+                                      (import-placement-hint true) (template-join-hint kind)))]
     (if-let [point (:template-point state)]
       (hover-template state point (:template-modifiers state))
       state)))
@@ -592,8 +590,7 @@
 (defn arm-import [state fragment position]
   (let [snap? (and (seq (:nodes fragment)) (empty? (:objects fragment)) (empty? (:schemes fragment))
                    (= 1 (count (m/components fragment)))
-                   (or (some #(templates/attachment-site? fragment % true) (keys (:nodes fragment)))
-                       (some #(templates/fusion-site? fragment %) (keys (:bonds fragment)))))]
+                   (templates/join-sites? fragment))]
     (-> state
         (arm-template {:name "imported drawing" :fragment fragment :import-source fragment :snap? snap?})
         (hover-template position {})
@@ -1331,16 +1328,17 @@
 
 (defn preview-construction [state build]
   (try
-    (let [{:keys [document selection attachment fusion connect-to]} (build)
+    (let [{:keys [document selection attachment fusion connect-to replaced-hydrogens]} (build)
           {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants (get-in state [:gesture :base]) document)]
       (cond-> (update state :gesture #(-> % (assoc :preview document :reaction-spacing-message (reaction-spacing-message reflow))
-                                         (dissoc :error :attachment :fusion :connect-to)))
+                                         (dissoc :error :attachment :fusion :connect-to :replaced-hydrogens)))
         selection (assoc-in [:gesture :selection] selection)
         attachment (assoc-in [:gesture :attachment] attachment)
         connect-to (assoc-in [:gesture :connect-to] connect-to)
-        fusion (assoc-in [:gesture :fusion] fusion)))
+        fusion (assoc-in [:gesture :fusion] fusion)
+        (seq replaced-hydrogens) (assoc-in [:gesture :replaced-hydrogens] replaced-hydrogens)))
     (catch :default error
-      (-> state (update :gesture dissoc :preview :attachment :fusion :connect-to :reaction-spacing-message)
+      (-> state (update :gesture dissoc :preview :attachment :fusion :connect-to :reaction-spacing-message :replaced-hydrogens)
           (assoc-in [:gesture :error] (.-message error))
           (assoc :message (.-message error))))))
 

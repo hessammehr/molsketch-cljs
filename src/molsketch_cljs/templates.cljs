@@ -79,6 +79,23 @@
      :bonds [[0 1] [1 2] [2 3] [3 4] [4 5] [5 0] [1 6 anomeric-display]
              [2 7 :hash] [3 8 :wedge] [4 9 :hash] [5 10 :wedge] [10 11]]}))
 
+(defn- ring-edges [vertices]
+  (mapv vector vertices (concat (rest vertices) [(first vertices)])))
+
+(defn- fused-aromatic [id name size elements]
+  (let [top [0 -0.5] bottom [0 0.5]
+        left (construction/polygon-from-edge top bottom 6 :left)
+        right (construction/polygon-from-edge top bottom size :right)
+        outer (take (- size 2) [6 7 8 9])
+        edges (into (ring-edges [0 1 2 3 4 5]) (rest (ring-edges (into [0 1] outer))))
+        doubles (cond-> #{[1 2] [3 4] [5 0] [6 7]} (= size 6) (conj [8 9]))]
+    {:id id :name name :points (into left (drop 2 right)) :elements elements
+     :bonds (mapv (fn [[a b :as edge]] [a b nil (if (doubles edge) 2 1)]) edges)}))
+
+(defn- saturated-heterocycle [id name top]
+  {:id id :name name :points (construction/ring-points [0 -1] 6 1 90)
+   :elements {0 top 3 :N} :anchor 4 :bonds (ring-edges (range 6))})
+
 (def catalog
   [{:id :cyclohexane-chair :name "Cyclohexane chair" :points chair-points :bonds chair-bonds}
    {:id :oxane-chair :name "Oxane chair" :points chair-points :bonds chair-bonds :elements {2 :O}}
@@ -86,7 +103,15 @@
    decalin
    androstane
    (glucose :alpha-d-glucose "α-D-Glucose" :hash)
-   (glucose :beta-d-glucose "β-D-Glucose" :wedge)])
+   (glucose :beta-d-glucose "β-D-Glucose" :wedge)
+   (fused-aromatic :indole "Indole" 5 {8 :N})
+   (fused-aromatic :benzofuran "Benzofuran" 5 {8 :O})
+   (fused-aromatic :benzothiophene "Benzothiophene" 5 {8 :S})
+   (fused-aromatic :quinoline "Quinoline" 6 {9 :N})
+   (fused-aromatic :isoquinoline "Isoquinoline" 6 {8 :N})
+   (fused-aromatic :naphthalene "Naphthalene" 6 {})
+   (saturated-heterocycle :morpholine "Morpholine" :O)
+   (saturated-heterocycle :piperazine "Piperazine" :N)])
 
 (defn build [{:keys [points bonds elements mol-chiral]} style]
   (let [[fragment ids] (reduce (fn [[document ids] [index point]]
@@ -95,7 +120,8 @@
                                   [document (conj ids id)]))
                               [(cond-> (assoc m/blank :style style) mol-chiral (assoc :mol-chiral mol-chiral)) []]
                               (map-indexed vector points))
-        fragment (reduce (fn [doc [a b display]] (m/connect doc (ids a) (ids b) {:display (or display :solid)}))
+        fragment (reduce (fn [doc [a b display order]]
+                           (m/connect doc (ids a) (ids b) {:display (or display :solid) :order (or order 1)}))
                          fragment bonds)]
     (m/normalize-bonds fragment (:bond-length style))))
 
@@ -161,18 +187,16 @@
           (cond-> (seq (:aromatic scaled))
             (update :aromatic #(mapv (fn [entry] (update entry :systems (fn [systems] (mapv circle-style systems)))) %)))))))
 
-(defn attachment-site? [document id & [substitute-hydrogen?]]
+(defn attachment-site? [document id]
   (when-let [node (get-in document [:nodes id])]
     (if-let [group (:abbreviation node)]
       (< (count (m/neighbours document id)) (if-let [ports (:ports group)] (count ports) 1))
       (and (atoms/simple-label? node)
-           (pos? (if substitute-hydrogen?
-                   (m/hydrogens (update-in document [:nodes id] dissoc :hydrogen-count) id)
-                   (construction/available-hydrogens document id)))))))
+           (>= (construction/substitutable-bond-room document id) 1)))))
 
-(defn attachment-anchor [fragment & [substitute-hydrogen?]]
+(defn attachment-anchor [fragment]
   (first (sort-by (fn [id] [(get-in fragment [:nodes id :pos]) id])
-                  (filter #(attachment-site? fragment % substitute-hydrogen?) (keys (:nodes fragment))))))
+                  (filter #(attachment-site? fragment %) (keys (:nodes fragment))))))
 
 (defn attachment-directions [document id]
   (let [[other & others] (m/neighbours document id)]
@@ -201,28 +225,28 @@
 
 (defn attach
   "Join a rigid copy to an existing atom with a single bond."
-  [document fragment target {:keys [anchor angle turn substitute-hydrogen?] :or {turn 0}}]
-  (let [anchor (or anchor (attachment-anchor fragment substitute-hydrogen?))]
-    (when-not (attachment-site? fragment anchor substitute-hydrogen?)
+  [document fragment target {:keys [anchor angle turn] :or {turn 0}}]
+  (let [anchor (or anchor (attachment-anchor fragment))]
+    (when-not (attachment-site? fragment anchor)
       (throw (ex-info "The template needs an attachment atom with room for a single bond" {:atom anchor})))
-    (when-not (attachment-site? document target substitute-hydrogen?)
+    (when-not (attachment-site? document target)
       (throw (ex-info "This atom has no room for a template bond" {:atom target})))
     (let [f (attachment-transform document fragment target anchor angle turn)
           [added selection ids] (m/append-document document (m/transform-selection fragment #{} f) [0 0])
           id (m/next-id added)
           new-anchor (ids [:nodes anchor])
           imports (count (:cdx-imports added))
-          connected (if substitute-hydrogen?
-                      (drawing/reflow-imported-labels added (construction/draw-bond added target new-anchor {})
-                                                       [target new-anchor])
-                      (m/connect added target new-anchor))
+          replaced (construction/hydrogen-replacements added {target 1 new-anchor 1})
+          connected (reduce-kv construction/consume-hydrogens (m/connect added target new-anchor) replaced)
+          connected (drawing/reflow-imported-labels added connected [target new-anchor])
           joined (cond-> connected
                    (> imports (count (:cdx-imports document)))
                    (assoc-in [:cdx-imports (dec imports) :attachment] [id target new-anchor]))
           [from to] (::drawing/axis (meta (drawing/bond joined id)))]
       (when (< (v/distance from to) (* 2 (:line-width (drawing/style joined (get-in joined [:bonds id])))))
         (throw (ex-info "Rotate the template to leave room around its attachment labels" {:atom target})))
-      {:document joined :selection (conj selection [:bonds id]) :attachment id :atom target})))
+      {:document joined :selection (conj selection [:bonds id]) :attachment id :atom target
+       :replaced-hydrogens replaced})))
 
 (defn fusion-bond-order [bond]
   (when (and bond (#{:solid :bold} (:display bond :solid)) (not= :dash (:display2 bond)))
@@ -251,6 +275,10 @@
         order (fusion-bond-order bond)]
     (and order (<= order 2) (fusion-edge fragment order id)
          (every? #(fusion-atom fragment %) (m/ends bond)))))
+
+(defn join-sites? [fragment]
+  (or (some #(attachment-site? fragment %) (keys (:nodes fragment)))
+      (some #(fusion-site? fragment %) (keys (:bonds fragment)))))
 
 (defn fusion-pose [document fragment target [a b] {:keys [edge ends origin axis]}]
   (let [at (get-in document [:nodes a :pos])

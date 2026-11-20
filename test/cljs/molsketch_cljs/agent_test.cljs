@@ -303,6 +303,68 @@
           (.then (fn [smiles] (is (apply = (array-seq smiles))) (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest annotated-and-fused-ring-templates-at-the-document-bond-length
+  (async done
+    (let [style (assoc m/reference-style :bond-length 22)
+          examples [[:indole "c1ccc2[nH]ccc2c1"]
+                    [:benzofuran "c1ccc2occc2c1"]
+                    [:benzothiophene "c1ccc2sccc2c1"]
+                    [:quinoline "c1ccc2ncccc2c1"]
+                    [:isoquinoline "c1ccc2cnccc2c1"]
+                    [:naphthalene "c1ccc2ccccc2c1"]
+                    [:morpholine "C1COCCN1"]
+                    [:piperazine "C1CNCCN1"]]
+          fragments (mapv #(-> (templates/find-template (first %) style) :fragment) examples)]
+      (doseq [fragment fragments
+              bond (vals (:bonds fragment))
+              :let [[from to] (map #(get-in fragment [:nodes % :pos]) (m/ends bond))]]
+        (is (< (abs (- 22 (v/distance from to))) 1e-8)))
+      (-> (js/Promise.all #js [(js/Promise.all (into-array (map chemistry/write-smiles fragments)))
+                               (js/Promise.all (into-array (map (comp chemistry/canonical-smiles second) examples)))])
+          (.then (fn [[drawn canonical]] (is (= (vec drawn) (vec canonical))) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest attach-a-quinoline-template-to-a-written-amine
+  (async done
+    (let [commands [{:op "template" :name "indole" :at [110 140]
+                     :atoms [nil nil nil nil nil nil "indole-C3" nil nil]}
+                    {:op "add-atom" :pos [138 158] :id "nitrogen"}
+                    {:op "add-bond" :ends ["indole-C3" "nitrogen"]}
+                    {:op "set-atom" :id "nitrogen" :properties {:label "NH2"}}
+                    {:op "template" :name "quinoline" :atom "nitrogen" :anchor 9 :attachment "N-C2"}]
+          expected "c1ccc2nc(Nc3c[nH]c4ccccc34)ccc2c1"]
+      (-> (agent/apply-plan m/blank #{} (plan m/blank #{} commands))
+          (.then (fn [{:keys [document ids]}]
+                   (let [nitrogen (second (ids "nitrogen"))
+                         [from to] (m/ends (get-in document (ids "N-C2")))]
+                     (is (= 20 (count (:nodes document))))
+                     (is (= 23 (count (:bonds document))))
+                     (is (= nitrogen from))
+                     (is (= 1 (get-in document [:nodes from :hydrogen-count])))
+                     (is (some #(= :N (get-in document [:nodes % :elem])) (m/neighbours document to)))
+                     (js/Promise.all #js [(chemistry/write-smiles document)
+                                          (chemistry/write-smiles (cdxml/read (cdxml/write document)))
+                                          (chemistry/write-smiles (chemdraw/read (cdx/read (cdx/write (chemdraw/write document)))))]))))
+          (.then (fn [smiles] (is (= [expected expected expected] (vec smiles))) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest chemdraw-resaves-the-browser-quinoline-attachment
+  (async done
+    (let [load-drawing #(cdxml/read (fs/readFileSync (str "test/fixtures/" %) "utf8"))
+          drawn (load-drawing "transfer/template-quinoline-amine.cdxml")
+          native (load-drawing "native/template-quinoline-amine-native.cdxml")
+          endpoints #(into #{} (map (juxt :nodes :order)) (vals (:bonds %)))
+          expected "c1ccc2nc(Nc3c[nH]c4ccccc34)ccc2c1"]
+      (is (= 20 (count (:nodes drawn)) (count (:nodes native))))
+      (is (= 23 (count (endpoints drawn)) (count (endpoints native))))
+      (is (= (endpoints drawn) (endpoints native)))
+      (is (= [1 1 0] (mapv #(get-in native [:nodes % :hydrogen-count]) [9 20 31])))
+      (doseq [[id {:keys [pos]}] (:nodes drawn)]
+        (is (< (v/distance pos (get-in native [:nodes id :pos])) 0.007)))
+      (-> (chemistry/write-smiles native)
+          (.then (fn [actual] (is (= expected actual)) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
 (deftest a-joined-ligand-keeps-its-stereochemical-bonds
   (async done
     (let [request (plan m/blank #{} [{:op "insert" :text "C[C@H](F)Cl" :offset [58 90]
