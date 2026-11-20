@@ -14,6 +14,12 @@
 
 (defn normalize-step [step] (merge (zipmap roles (repeat [])) step))
 
+(defn linked-step [document arrow]
+  (first (for [[scheme steps] (sort-by key (:schemes document))
+               [index step] (map-indexed vector steps)
+               :when (some #{arrow} (:arrows step))]
+           {:scheme scheme :steps steps :active index})))
+
 (defn single-straight-arrow [document {:keys [reactants products arrows]}]
   (let [[id] arrows
         arrow (get-in document [:objects id])]

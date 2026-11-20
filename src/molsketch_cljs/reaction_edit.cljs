@@ -12,12 +12,6 @@
 (defn indexes-by-arrow [steps]
   (into {} (for [[index step] (map-indexed vector steps) arrow (:arrows step)] [arrow index])))
 
-(defn linked-step [document arrow]
-  (first (for [[scheme steps] (sort-by key (:schemes document))
-               :let [index (get (indexes-by-arrow steps) arrow)]
-               :when (some? index)]
-           {:scheme scheme :steps steps :active index})))
-
 (defn selected-arrows [document selection]
   (sort (keep (fn [[kind id]] (when (and (= :objects kind) (= :arrow (get-in document [:objects id :kind]))) id))
               (m/expand-selection document selection))))
@@ -27,7 +21,7 @@
     (if (next arrows)
       (or (seq (filter (fn [id]
                          (let [arrow (get-in document [:objects id])]
-                           (or (linked-step document id) (= :equilibrium (:arrow-type arrow))
+                           (or (reactions/linked-step document id) (= :equilibrium (:arrow-type arrow))
                                (suggestions/shaft arrow)))) arrows))
           arrows)
       arrows)))
@@ -67,7 +61,7 @@
 (defn add-step [{:keys [base steps] :as draft} arrow]
   (if-let [index (get (indexes-by-arrow steps) arrow)]
     (choose-step draft index)
-    (let [{linked-steps :steps linked-index :active :as linked} (linked-step base arrow)]
+    (let [{linked-steps :steps linked-index :active :as linked} (reactions/linked-step base arrow)]
       (if (and (empty? steps) (nil? (:scheme draft)) linked)
         (-> (merge draft linked) (choose-role :reactants))
         (-> draft (update :steps conj (or (get linked-steps linked-index) (blank-step arrow)))
@@ -76,7 +70,7 @@
 (defn start [document selection]
   (let [selection (m/expand-selection document selection)
         arrows (step-arrows document selection)
-        linked (some #(linked-step document %) arrows)
+        linked (some #(reactions/linked-step document %) arrows)
         scope (when (and (seq arrows)
                          (or (seq (m/selection-nodes document selection))
                              (some (fn [[kind id]] (and (= kind :objects)
@@ -230,7 +224,7 @@
           (assoc draft :error "Click a plus sign"))
       :arrows
       (let [owner (get (indexes-by-arrow steps) id)
-            linked (linked-step base id)
+            linked (reactions/linked-step base id)
             original (get (:steps linked) (:active linked))
             step (current-step draft)]
         (cond

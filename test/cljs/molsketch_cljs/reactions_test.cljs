@@ -6,6 +6,7 @@
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.cdx-reactions :as native-reactions]
             [molsketch-cljs.formats.cdx-source :as source]
             [molsketch-cljs.formats.cdx-text :as text]
             [molsketch-cljs.formats.cdxml :as cdxml]
@@ -818,6 +819,44 @@
 
 (defn native-steps [tree]
   (filter #(= 0x800e (:tag %)) (source/objects tree)))
+
+(deftest native-retarget-resave-keeps-the-assigned-products
+  (async done
+    (let [load #(cdxml/read (fs/readFileSync (str "test/fixtures/" % "/retargeted-reaction.cdxml") "utf8"))
+          original (load "transfer")
+          resaved (load "native")
+          tree (get-in resaved [:cdx-source :tree])
+          steps #(first (vals (:schemes %)))
+          roles #(select-keys % [:reactants :products :above :below :manual-map])
+          edit-native (fn [tag id props]
+                        (letfn [(visit [object]
+                                  (if (and (= tag (:tag object)) (= id (:id object)))
+                                    (update object :properties merge props)
+                                    (update object :children #(mapv visit %))))]
+                          (chemdraw/read (visit tree))))
+          products #(get (first (steps %)) :products)
+          moved-molecule (edit-native 0x8004 13 {0x200 (cdx/point [278 100])})
+          moved-arrow (edit-native 0x8021 60 {0x207 (chemdraw/point3 [148.8 101])})
+          manual-pair [[1 13]]
+          map-bytes (vec (mapcat #(cdx/bytes % 4) (first manual-pair)))
+          mapped (edit-native 0x800e 63 {0xc00 map-bytes 0xc07 map-bytes})]
+      (is (= [56 55] (native-reactions/native-ids (first (native-steps tree)) :products)))
+      (is (= (mapv roles (steps original)) (mapv roles (steps resaved))))
+      (is (= [[25 26 27 28 29 30]] (products resaved) (:reactants (second (steps resaved)))))
+      (is (= "Heat" (get-in resaved [:objects 52 :text])))
+      (is (= #{[:objects 60]} (:items (first (filter #(= :restored-reaction-roles (:kind %)) (:warnings resaved))))))
+      (doseq [written [(cdx/read (chemdraw/write-binary resaved))
+                       (get-in (cdxml/read (cdxml/write resaved)) [:cdx-source :tree])]]
+        (is (= [56] (native-reactions/native-ids (first (native-steps written)) :products))))
+      (doseq [edited [moved-molecule moved-arrow mapped]]
+        (is (= [[25 26 27 28 29 30] [13 14 15 16 17 18]] (products edited))))
+      (is (= manual-pair (:manual-map (first (steps mapped)))))
+      (-> (js/Promise.all #js [(reaction-smiles/write original) (reaction-smiles/write resaved)])
+          (.then (fn [smiles]
+                   (is (= ["C1CCCCC1>>c1ccccc1\nc1ccccc1>>C1CCCC1\nC1CCCCC1"
+                           "C1CCCCC1>>c1ccccc1\nc1ccccc1>>C1CCCC1\nC1CCCCC1"] (vec smiles)))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
 
 (deftest native-branch-resaves-keep-the-authored-step-order
   (let [path "test/fixtures/native/branched-extension-resaved"

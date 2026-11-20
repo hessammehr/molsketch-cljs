@@ -345,7 +345,7 @@
 (defn selected-following-step [state]
   (when (seq (:selection state))
     (let [document (document state)
-          {:keys [scheme active] :as linked} (some->> (selected-arrow state) (reaction-edit/linked-step document))
+          {:keys [scheme active] :as linked} (some->> (selected-arrow state) (reactions/linked-step document))
           step (reaction-edit/current-step linked)]
       (when (reactions/single-straight-arrow document step)
         {:path [:schemes scheme active] :following? (boolean (:follow-participants? step))}))))
@@ -828,7 +828,9 @@
                  (arrange/selected-branch doc moving))
         reaction-source (when (and (= :arrow mode (:tool state)) (not (curved-arrow-tool? state))
                                    (#{:normal :equilibrium} (:arrow-style state :normal)))
-                          (reaction-geometry/participant doc (reaction-target doc point (get-in state [:view :zoom]))))]
+                          (reaction-geometry/participant doc (reaction-target doc point (get-in state [:view :zoom]))))
+        reaction-end (when (= mode :arrow-handle)
+                       (reaction-geometry/reaction-end doc (first handle) (second handle)))]
     (let [state (cond-> (assoc state :selection selection
                        :gesture (cond-> {:mode mode :start point :last point :base doc :target target :points [point]
                                          :selection moving :target-items target-items :before-selection (:selection state)
@@ -848,6 +850,7 @@
                                   reaction-source (assoc :reaction-source reaction-source
                                                          :reaction-context (delay (let [boxes (reaction-geometry/participant-boxes doc)]
                                                                                     {:boxes boxes :reading (reaction-suggestions/direct-context doc boxes)})))
+                                  (get-in reaction-end [:step :follow-participants?]) (assoc :reaction-end reaction-end)
                                   grip (assoc :frame frame :grip grip)))
                   (= :arrow (:tool state)) (assoc :hover nil :message nil)
                   (and (= mode :pan) (:space state)) (assoc :space-panned? true))]
@@ -1355,10 +1358,15 @@
         (v/translate point (v/scale normal (- (snap rise) rise))))
       point)))
 
-(defn- preview-arrow-handle [state {:keys [base handle view]} delta modifiers]
+(defn- preview-arrow-handle [state {:keys [base handle view reaction-end reaction-link]} delta modifiers]
   (let [[id end grip] handle
         arrow (get-in base [:objects id])
         point (v/translate grip delta)
+        replacement (when (and reaction-end (not (:alt modifiers)))
+                      (reaction-geometry/participant base (reaction-target base point (:zoom view))))
+        linked (when replacement
+                 (if (= replacement (:replacement reaction-link)) reaction-link
+                   (assoc (reaction-geometry/retarget-end base reaction-end replacement) :replacement replacement)))
         snap (if (:align modifiers) identity #(snap-rise % (:zoom view)))
         opposite (arrow (if (= end :from) :to :from))
         curve-end? (and (#{:from :to} end)
@@ -1378,9 +1386,13 @@
                             (assoc-in [:anchors end] (:anchor contact)))
 
                   :else (arrows/set-handle arrow end (snap-control arrow end point snap)))
-        preview (reaction-geometry/update-arrow base id updated (not (:alt modifiers)))]
-    (update state :gesture assoc :preview preview :curve-contacts (when clear [(:point contact)])
-            :drag-hint (cond (and (not (#{:from :to} end)) (:align modifiers)) "Free bend · Release ⌘/Ctrl to restore snap"
+        preview (or (:document linked) (reaction-geometry/update-arrow base id updated (not (:alt modifiers))))]
+    (update state :gesture assoc :preview preview :curve-contacts (when clear [(:point contact)]) :reaction-link linked
+            :drag-hint (cond (:error linked) (str (:error linked) " · Alt places the endpoint freely")
+                             (:unchanged? linked) "Release to keep this link · Alt places the endpoint freely"
+                             linked (str "Release to replace the " (if (= end :from) "reactant" "product") " · Alt places the endpoint freely")
+                             reaction-end "Drag onto a molecule to reconnect · Alt places the endpoint freely"
+                             (and (not (#{:from :to} end)) (:align modifiers)) "Free bend · Release ⌘/Ctrl to restore snap"
                              (and (= end :bend) (nil? (:arc updated))) "Straight · ⌘/Ctrl frees the bend"
                              clear "Release to attach this arrow end · ⌘/Ctrl moves freely"
                              curve-end? "Drag onto an atom or bond to attach this arrow end"))))
@@ -1595,13 +1607,18 @@
                          (assoc :selection #{[:objects id]} :hover nil :message nil))))
       :arrow-handle (let [[id end] (:handle gesture)
                           {:keys [from to] :as arrow} (get-in doc [:objects id])
+                          link (get-in state [:gesture :reaction-link])
                           endpoint? (#{:from :to} end)
                           fine-bend? (and (:align modifiers) (not endpoint?)
                                           (> (* (v/distance start point) (get-in state [:view :zoom])) 0.25))]
-                      (if (and (or moved? fine-bend?)
-                               (or (not endpoint?) (> (v/distance from to) (:line-width (drawing/style doc arrow)))))
+                      (cond
+                        (:error link) (assoc (cancel state) :message (:error link))
+                        (and moved? link (not (:unchanged? link)))
+                        (assoc (commit state doc) :message "Reaction endpoint reconnected")
+                        (and (or moved? fine-bend?)
+                             (or (not endpoint?) (> (v/distance from to) (:line-width (drawing/style doc arrow)))))
                         (commit state doc)
-                        (cancel state)))
+                        :else (cancel state)))
       :transform (if (and moved? (not= base doc))
                    (assoc (commit state doc) :message (transform-status state))
                    (cancel state))
@@ -1713,7 +1730,7 @@
 
 (defn select-reaction-step [state id extend?]
   (let [doc (document state)]
-    (when-let [step (some-> (reaction-edit/linked-step doc id) reaction-edit/current-step)]
+    (when-let [step (some-> (reactions/linked-step doc id) reaction-edit/current-step)]
       (let [picked (m/expand-selection doc (reaction-edit/step-items step))]
         (assoc state :selection (if extend? (into (:selection state) picked) picked)
                      :hover nil :message nil)))))

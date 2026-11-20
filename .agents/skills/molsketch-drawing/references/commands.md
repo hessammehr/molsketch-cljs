@@ -44,6 +44,7 @@ New documents follow the supplied reference's style (14.3984pt bonds and 10pt He
 | `arrow` | `from`, `to`, optional `bend` or `control` and optional `control2`, `id` alias, `style`, `arrow-type`, optional `equilibrium-ratio`, `shaft-spacing`, and `head-profile` |
 | `set-arrow` | `id` numeric/alias and `properties` for in-place appearance edits |
 | `set-arrow-handle` | arrow `id`, `handle`, `at:[x,y]`, optional `follow-conditions` (defaults to true). Handles include `from`, `to`, `bend`, `control`, `control2`, `["beziers",i,j]` and `["outer-controls","from"]` or `["outer-controls","to"]` when present on the arrow. |
+| `retarget-reaction-end` | Linked arrow `id`, `end` (`from` or `to`), and an `atom` ID or alias in the replacement molecule. Refits the arrow and its conditions and keeps maps between the remaining participants. |
 | `set-equilibrium` | `id` of an existing equilibrium arrow and one or both of `equilibrium-ratio` and `shaft-spacing` |
 | `insert` | `text`, optional `filename` hint, `offset:[0,0]`, `atoms` or `bonds` alias arrays, and `match-style:true` to adopt drawing dimensions and fonts while retaining source colours |
 | `translate` | `delta:[dx,dy]`, optional `items`. With Follow molecules, the arrow ends track the nearest participants and linked plus signs track their neighbouring pairs. Set `follow-conditions:true` to carry exclusive conditions when moving the arrow itself. |

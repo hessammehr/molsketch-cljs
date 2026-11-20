@@ -15,8 +15,10 @@
 (def step-order-tag-prefix "/molsketch/reaction-step-order/")
 (def follow-participants-tag "/molsketch/reaction-follow-participants")
 (def participant-tag-prefix "/molsketch/reaction-participant/")
+(def unassigned-tag-prefix "/molsketch/reaction-unassigned/")
 (def tag-prefix-bytes (into {} (map #(vector % (text/utf8 %)))
-                            [separator-tag-prefix step-order-tag-prefix follow-participants-tag participant-tag-prefix]))
+                            [separator-tag-prefix step-order-tag-prefix follow-participants-tag
+                             participant-tag-prefix unassigned-tag-prefix]))
 
 (defn tag-name? [name]
   (some #(str/starts-with? name %) (keys tag-prefix-bytes)))
@@ -51,20 +53,37 @@
   {:tag 0x8011 :id 0 :children []
    :properties {0x8 (text/utf8 name) 0xd00 [3 0] 0xd04 [1]}})
 
-(defn- participant-tags [arrow {:keys [id reactants products]}]
-  (when (> (+ (count reactants) (count products)) 2)
-    (let [prefix (str participant-tag-prefix id "/")]
-      (cons [arrow (str prefix "a/" (count reactants) "/" (count products))]
-            (mapcat (fn [code molecules]
-                      (map-indexed (fn [rank atoms] [(first atoms) (str prefix code "/" rank)]) molecules))
-                    ["r" "p"] [reactants products])))))
+(defn- coordinate-mark [points]
+  (mapv #(js/Math.round (* 100 %)) (mapcat identity points)))
+
+(defn- matching-coordinates? [recorded current]
+  (and (= 4 (count recorded) (count current))
+       (every? #(<= % 1) (map #(abs (- %1 %2)) recorded current))))
+
+(defn- molecule-mark [document atoms]
+  (let [points (map #(get-in document [:nodes % :pos]) atoms)
+        xs (map first points) ys (map second points)]
+    (coordinate-mark [[(apply min xs) (apply min ys)] [(apply max xs) (apply max ys)]])))
+
+(defn- participant-tags [document arrow {:keys [id reactants products]}]
+  (let [prefix (str participant-tag-prefix id "/")
+        ends ((juxt :from :to) (get-in document [:objects arrow]))]
+    (cons [arrow (str prefix "a/" (count reactants) "/" (count products) "/" (str/join "/" (coordinate-mark ends)))]
+          (mapcat (fn [code molecules]
+                    (map-indexed (fn [rank atoms] [(first atoms) (str prefix code "/" rank)]) molecules))
+                  ["r" "p"] [reactants products]))))
+
+(defn- unassigned-tags [document schemes]
+  (let [assigned (into #{} (mapcat m/step-atoms) (mapcat val schemes))]
+    (for [atoms (m/components document) :when (not-any? assigned atoms)]
+      [(apply min atoms) (str unassigned-tag-prefix (count atoms) "/" (str/join "/" (molecule-mark document atoms)))])))
 
 (defn- tags-for-step [document scheme rank ordered? tag-participants? {:keys [id arrows pluses follow-participants?] :as step}]
   (let [separator (str separator-tag-prefix id)
         arrow (reactions/single-straight-arrow document step)]
     (concat (when ordered? (map #(vector % (str step-order-tag-prefix scheme "/" rank)) arrows))
             (when (and arrow follow-participants?) [[arrow follow-participants-tag]])
-            (when (and arrow tag-participants?) (participant-tags arrow step))
+            (when (and arrow tag-participants?) (participant-tags document arrow step))
             (when (seq pluses)
               (concat (map #(vector % separator) arrows)
                       (map-indexed #(vector %2 (str separator "/" %1)) pluses))))))
@@ -74,7 +93,8 @@
                       [rank step] (map-indexed vector steps)
                       entry (tags-for-step document scheme rank (ordered scheme) (participant-steps (:id step)) step)]
                   entry)
-        tags (reduce (fn [index [id name]] (update index id (fnil conj []) name)) {} entries)]
+        tags (reduce (fn [index [id name]] (update index id (fnil conj []) name)) {}
+                     (concat entries (when (seq participant-steps) (unassigned-tags document schemes))))]
     (letfn [(visit [{:keys [id tag] :as object}]
               (update object :children (fn [children]
                                          (cond-> (into [] (comp (remove reaction-tag?) (map visit)) children)
@@ -84,12 +104,14 @@
 
 (defn project [tree document]
   (let [entries (for [page (source/objects tree) :when (= 0x8001 (:tag page))
-                      object (source/objects page)]
+                      object (source/objects page) :when (not= 0x8011 (:tag object))]
                   [object (:id page)])]
     {:pages (into {} (map (fn [[object page]] [(:id object) page])) entries)
      :molecules (into {} (keep (fn [[{:keys [tag id] :as object} _]]
                                  (when (#{0x8002 0x8003} tag)
-                                   (let [atoms (into [] (comp (map :id) (filter (:nodes document))) (source/objects object))]
+                                   (let [atoms (into [] (comp (filter #(= 0x8004 (:tag %)))
+                                                              (map :id) (filter (:nodes document)))
+                                                     (source/objects object))]
                                      (when (seq atoms) [id {:tag tag :atoms (vec (sort atoms))}]))))) entries)
      :objects (into {} (keep (fn [[{:keys [id properties]} _]]
                                (let [rendered (if-let [superseded (get properties 0x13)] (cdx/integer superseded false) id)]
@@ -178,14 +200,15 @@
   (for [{:keys [id children]} (source/objects tree)
         child children :let [suffix (tag-suffix child participant-tag-prefix)]
         :when suffix
-        :let [[_ step kind rank-or-count products]
-              (re-matches #"([1-9][0-9]{0,9})/([arp])/([0-9]{1,10})(?:/([0-9]{1,10}))?" suffix)
+        :let [[_ step kind rank-or-count products coordinates]
+              (re-matches #"([1-9][0-9]{0,9})/([arp])/([0-9]{1,10})(?:/([0-9]{1,10})(?:/(-?[0-9]{1,9}(?:/-?[0-9]{1,9}){3}))?)?" suffix)
               arrow (get-in index [:objects id])
               number (js/Number rank-or-count)]
         :when step
         :let [mark (case kind
                      "a" (when (and products (= :arrow (get-in document [:objects arrow :kind])))
-                           {:arrow arrow :counts [number (js/Number products)]})
+                           {:arrow arrow :counts [number (js/Number products)]
+                            :coordinates (when coordinates (mapv js/Number (str/split coordinates #"/")))})
                      (when (and (nil? products) (get-in document [:nodes id]))
                        {:role (if (= "r" kind) :reactants :products) :rank number :atom id}))]
         :when mark]
@@ -197,29 +220,57 @@
       (let [molecules (mapv #(reactions/molecule document (:atom %)) tagged)]
         (when (apply distinct? molecules) molecules)))))
 
+(defn- marked-unassigned-atoms [tree document]
+  (into #{}
+        (mapcat (fn [{:keys [id children]}]
+                  (when (contains? (:nodes document) id)
+                    (let [marks (keep #(tag-suffix % unassigned-tag-prefix) children)
+                          [size & recorded] (when (= 1 (count marks)) (str/split (first marks) #"/"))
+                          atoms (when size (m/component document id))]
+                      (when (and atoms (= (js/Number size) (count atoms))
+                                 (matching-coordinates? (mapv js/Number recorded) (molecule-mark document atoms)))
+                        atoms)))))
+        (source/objects tree)))
+
+(defn- covered-roles? [step expected]
+  (every? #(set/subset? (set (mapcat identity (% step))) (set (mapcat identity (% expected))))
+          m/reaction-molecule-roles))
+
+(defn- inferred-unassigned-additions? [step expected unassigned]
+  (let [extra (set/difference (apply set/union (reactions/atom-roles step))
+                              (apply set/union (reactions/atom-roles expected)))
+        explicitly-used (concat (mapcat identity (reactions/mapped-pairs step))
+                                (mapcat :atoms (mapcat step m/reaction-condition-roles)))]
+    (and (seq extra) (covered-roles? expected step) (every? unassigned extra)
+         (not-any? extra explicitly-used))))
+
 (defn- restore-participants [tree document index schemes]
   (let [marks (vals (group-by :key (participant-marks tree document index)))
+        unassigned (delay (marked-unassigned-atoms tree document))
         candidates (for [group marks
                          :let [owners (distinct (filter :arrow group))]
                          :when (= 1 (count owners))
-                         :let [{:keys [arrow counts]} (first owners)
+                         :let [{:keys [arrow counts coordinates]} (first owners)
                                [reactants products] (mapv (partial tagged-molecules document group)
                                                          m/reaction-molecule-roles counts)]
                          :when (and reactants products (not-any? (set reactants) products))]
-                     {:arrow arrow :reactants reactants :products products})
+                     {:arrow arrow :reactants reactants :products products :coordinates coordinates})
         by-arrow (group-by :arrow candidates)]
     (:schemes
      (m/map-scheme-steps (assoc document :schemes schemes)
                          (fn [step]
                            (let [[id] (:arrows step)
                                  matches (by-arrow id)
+                                 coordinates (:coordinates (first matches))
                                  roles (select-keys (first matches) m/reaction-molecule-roles)]
-                             ;; Native saves may omit participants away from the shaft. Keep native
-                             ;; assignments if they conflict, or if tagged artwork is missing or duplicated.
+                             ;; Remove inferred extras only when the arrow and explicitly unassigned
+                             ;; artwork retain their geometry and no atom map refers to an extra.
                              (if (and (= 1 (count (:arrows step)) (count matches))
-                                      (every? #(set/subset? (set (mapcat identity (% step)))
-                                                            (set (mapcat identity (% roles))))
-                                              m/reaction-molecule-roles))
+                                      (or (covered-roles? step roles)
+                                          (and (seq coordinates)
+                                               (matching-coordinates? coordinates (coordinate-mark
+                                                                                   ((juxt :from :to) (get-in document [:objects id]))))
+                                               (inferred-unassigned-additions? step roles @unassigned))))
                                (merge step roles)
                                step)))))))
 
@@ -228,10 +279,13 @@
     (let [index (project tree document)
           models (into {} (keep (fn [{:keys [id children]}]
                                   (let [steps (mapv #(when (= 0x800e (:tag %)) (read-step index %)) children)]
-                                    (when (and (seq steps) (every? some? steps)) [id steps])))) schemes)]
-      (->> models (restore-step-order tree index) (restore-separators tree document index)
-           (restore-participants tree document index)
-           (restore-following tree document index)))))
+                                    (when (and (seq steps) (every? some? steps)) [id steps])))) schemes)
+          restored (->> models (restore-step-order tree index) (restore-separators tree document index)
+                        (restore-participants tree document index) (restore-following tree document index))
+          raw (into {} (map (juxt :id identity)) (mapcat val models))
+          corrected (into #{} (comp (remove #(covered-roles? (raw (:id %)) %)) (mapcat :arrows))
+                          (mapcat val restored))]
+      {:schemes restored :corrected-arrows corrected})))
 
 (defn participant-ids [index atoms]
   (let [molecules (:molecules index)

@@ -38,7 +38,7 @@
   (let [selection (m/expand-selection document selection)
         touched (m/selection-nodes document selection)
         arrows (edit/selected-arrows document selection)
-        linked (when (= 1 (count arrows)) (edit/linked-step document (first arrows)))
+        linked (when (= 1 (count arrows)) (reactions/linked-step document (first arrows)))
         previous (edit/current-step linked)
         products (:products previous)
         seeds (if (seq touched) touched (when (= 1 (count products)) (first products)))

@@ -232,6 +232,7 @@
    "arrow" [:id :from :to :control :control2 :bend :arrow-type :style :equilibrium-ratio :shaft-spacing :head-profile]
    "set-arrow" [:id :properties]
    "set-arrow-handle" [:id :handle :at :follow-conditions]
+   "retarget-reaction-end" [:id :end :atom]
    "set-equilibrium" [:id :equilibrium-ratio :shaft-spacing]
    "translate" [:items :delta :follow-conditions] "rotate" [:items :center :angle] "scale" [:items :center :factor]
    "rotate-branch" [:bond :fixed :angle]
@@ -410,6 +411,14 @@
                            (require! (some #(= handle (:key %)) (arrows/handles object)) "Choose a handle present on this arrow")
                            (require! (boolean? follow?) "follow-conditions must be true or false")
                            (update context :document reaction-geometry/set-arrow-handle id handle (point (:at command)) follow?))
+      "retarget-reaction-end" (let [id (reference context :objects id)
+                                    end (choice (:end command) #{:from :to} "arrow end")
+                                    atom (reference context :nodes (:atom command))
+                                    target (reaction-geometry/reaction-end document id end)
+                                    _ (require! target "Choose a step with one straight reaction arrow")
+                                    {:keys [document error]} (reaction-geometry/retarget-end document target (m/component document atom))]
+                                (require! (nil? error) error)
+                                (assoc context :document document))
       "translate" (let [selection (targets context command) delta (point (:delta command))
                         follow? (:follow-conditions command false)
                         _ (require! (boolean? follow?) "follow-conditions must be true or false")

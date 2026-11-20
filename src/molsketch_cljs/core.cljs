@@ -647,6 +647,7 @@
         erase? (= :erase (:tool state))
         selected (when-not (or bridge? erase? (#{:ring :ring-fill} (:tool state)))
                    (or (get-in state [:gesture :selection-preview]) (:selection state)))
+        following? (:following? (editor/selected-following-step state))
         frame (editor/selection-frame state)
         [active-arrow active-grip] (when-not frame (editor/active-arrow-handle state))
         zoom (get-in state [:view :zoom])
@@ -745,8 +746,8 @@
                :data-active-arrow-handle (when active? true)
                :data-arrow-id id :data-arrow-handle (pr-str key)}
       [:title (case key
-                :from "Drag to move the tail"
-                :to "Drag to move the head"
+                :from (if following? "Drag onto a molecule to replace the reactant" "Drag to move the tail")
+                :to (if following? "Drag onto a molecule to replace the product" "Drag to move the head")
                 "Drag to change the bend · Hold ⌘/Ctrl to bypass snap")]])
    (when (= :box (get-in state [:gesture :mode]))
      (let [[x1 y1] (get-in state [:gesture :start]) [x2 y2] (get-in state [:gesture :last])]
@@ -1676,9 +1677,10 @@
 
 (defn tool-hint [state]
   (case (:tool state)
-    :select (if (editor/selected-arrow state)
-              "Drag the shaft to move · Use the centre handle to bend"
-              "Double-click an atom or bond to select its molecule · Enter to edit")
+    :select (cond
+              (:following? (editor/selected-following-step state)) "Drag the shaft to move · Drag an end onto a molecule to reconnect"
+              (editor/selected-arrow state) "Drag the shaft to move · Use the centre handle to bend"
+              :else "Double-click an atom or bond to select its molecule · Enter to edit")
     :lasso "Drag around artwork to select"
     :erase (if (seq (get-in state [:gesture :erased]))
              "Release to erase · Esc cancels"

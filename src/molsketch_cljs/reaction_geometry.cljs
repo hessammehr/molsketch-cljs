@@ -229,6 +229,56 @@
                 (assoc result :separator-blocked? true)))
             result shifts)))
 
+(defn reaction-end [document id end]
+  (when-let [index ({:from 0 :to 1} end)]
+    (when-let [{:keys [scheme steps active]} (reactions/linked-step document id)]
+      (let [step (steps active)
+            arrow (get-in document [:objects id])]
+        (when (= id (reactions/single-straight-arrow document step))
+          {:id id :index index :arrow arrow :step step :path [:schemes scheme active]
+           :layout (delay (let [boxes (participant-boxes document)]
+                            {:boxes boxes :ends (end-molecules boxes step arrow)}))})))))
+
+(defn retarget-end [document {:keys [id index arrow step path layout]} replacement]
+  (let [{:keys [boxes ends]} @layout
+        previous (ends index)
+        [source product :as next-ends] (assoc ends index replacement)
+        highlights (into [] (keep (fn [[kind atoms]]
+                                    (when-let [box (boxes atoms)] {:kind kind :item atoms :box box})))
+                         (map vector [:reactant :product] next-ends))
+        result {:document document :highlights highlights}]
+    (cond
+      (not (every? boxes (conj ends replacement)))
+      (assoc result :error "Choose a molecule to reconnect the arrow")
+
+      (= previous replacement) (assoc result :unchanged? true)
+
+      (some replacement (m/step-atoms step))
+      (assoc result :error "This molecule already has a role in the step")
+
+      :else
+      (let [role (m/reaction-molecule-roles index)
+            replace #(if (= previous %) replacement %)
+            next-step (-> step
+                          (update role #(mapv (fn [atoms] (if (= previous (set atoms)) (vec (sort replacement)) atoms)) %))
+                          (assoc :follow-participants? true))
+            roles (reactions/atom-roles next-step)
+            next-step (reactions/update-maps next-step #(filterv (partial reactions/valid-pair? roles) %))
+            fitted (arrow-between document boxes source product
+                                  (assoc arrow :from (v/box-center (boxes source)) :to (v/box-center (boxes product))))]
+        (cond
+          (:error fitted) (assoc result :error (:error fitted))
+          (not= next-ends (end-molecules boxes next-step (:arrow fitted)))
+          (assoc result :error "Leave more space from the other molecules in the step")
+          :else
+          (let [updated (move-arrow document (assoc-in document path next-step) id (:arrow fitted)
+                                    (condition-rows document #{id} #{}))
+                shifted (when (seq (:pluses step))
+                          (follow-separators document {:document updated} step arrow boxes boxes replace #{}))]
+            (if (:separator-blocked? shifted)
+              (assoc result :error "Leave more space for the linked plus sign")
+              (assoc result :document (:document shifted updated)))))))))
+
 (defn- arrow-for-moved-participants [document boxes arrow source product offsets]
   (if (apply = offsets)
     (let [{:keys [from to] :as updated} (m/transform-object arrow #(v/translate % (first offsets)))]

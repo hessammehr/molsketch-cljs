@@ -542,9 +542,16 @@
             document (cond-> document (seq groups) (assoc :groups groups))
             {:keys [document graphics]} (circular/read-circles tree document colors)
             document (anchors/restore tree (attach-brackets document tree fonts))
-            schemes (reactions/read-schemes tree document)
-            document (cond-> document (seq schemes) (assoc :schemes schemes))]
+            {:keys [schemes corrected-arrows]} (reactions/read-schemes tree document)
+            document (cond-> document
+                       (seq schemes) (assoc :schemes schemes)
+                       (seq corrected-arrows)
+                       (update :warnings (fnil conj [])
+                               {:kind :restored-reaction-roles
+                                :items (into #{} (map #(vector :objects %)) corrected-arrows)
+                                :message "Restored saved reaction roles after ChemDraw assigned separate molecules to a step."}))]
         (assoc document :cdx-source (cond-> {:tree tree :baseline document}
+                                      (seq corrected-arrows) (assoc :restored-reaction-roles? true)
                                       (seq graphics) (assoc :aromatic-graphics graphics)
                                       (seq fill-graphics) (assoc :ring-fill-graphics fill-graphics)))))))
 
@@ -1438,7 +1445,7 @@
 
 (defn write [document]
   (let [{:keys [tree baseline ring-fill-graphics]} (:cdx-source document)]
-    (if (and tree (not (get-in document [:cdx-source :partial?]))
+    (if (and tree (not-any? (:cdx-source document) [:partial? :restored-reaction-roles?])
              (not (fills/legacy-depth? tree ring-fill-graphics))
              (= baseline (dissoc document :cdx-source))) (stereo/normalize-tree tree) (write-edited document))))
 

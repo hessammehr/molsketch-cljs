@@ -89,6 +89,37 @@
                    (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest retargeting-a-reactant-keeps-other-maps-and-refits-its-separator
+  (let [document (assoc m/blank
+                        :nodes {1 {:pos [10 70]} 2 {:pos [25 70]}
+                                3 {:pos [68 70]} 4 {:pos [82 70]}
+                                5 {:pos [180 70]} 6 {:pos [195 70]}
+                                7 {:pos [68 120]} 8 {:pos [82 120]}}
+                        :bonds {9 {:nodes #{1 2}} 10 {:nodes #{3 4}} 11 {:nodes #{5 6}} 12 {:nodes #{7 8}}}
+                        :objects {13 (m/plus-mark m/blank [47 70])
+                                  14 {:kind :arrow :from [89 70] :to [173 70]}
+                                  15 {:kind :text :text "Heat" :pos [127 63]}})
+        step {:reactants [1 3] :products [5] :arrows [14] :pluses [13] :above [["objects" 15]]
+              :atom-map [[1 5] [3 6]] :manual-map [[1 5]] :auto-map [[3 6]] :follow-participants true}
+        context (agent/execute {:document document :selection #{[:nodes 7]}} {:op "reaction" :steps [step]})
+        operation {:op "retarget-reaction-end" :id 14 :end "from" :atom 7}
+        result (agent/execute context operation)
+        changed (:document result)
+        from-before #(get-in document [:objects % :pos])
+        from-after #(get-in changed [:objects % :pos])
+        saved-step (first (mapcat val (:schemes changed)))]
+    (is (= (:selection context) (:selection result)))
+    (is (= (:nodes document) (:nodes changed)))
+    (is (= [[1 2] [7 8]] (:reactants saved-step)))
+    (is (= [[5 6]] (:products saved-step)))
+    (is (= [[1 5]] (:atom-map saved-step) (:manual-map saved-step)))
+    (is (empty? (:auto-map saved-step)))
+    (is (= [13] (:pluses saved-step)))
+    (is (= [{:object 15}] (:above saved-step)))
+    (is (> (second (from-after 13)) (+ 10 (second (from-before 13)))))
+    (is (> (second (from-after 15)) (+ 10 (second (from-before 15)))))
+    (is (thrown-with-msg? js/Error #"already has a role" (agent/execute context (assoc operation :atom 1))))))
+
 (deftest command-comparison-frames-follow-edits-and-reaction-metadata
   (let [before (-> ethanol
                    (assoc-in [:objects 10] {:kind :text :text "Unrelated caption" :pos [700 700]})

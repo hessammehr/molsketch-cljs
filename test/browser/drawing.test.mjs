@@ -4875,6 +4875,113 @@ test("drag directly between molecules to create one linked route", async t => {
   }
 });
 
+test("drag a linked arrow end to replace the product in a two-step route", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const shaftPaths = () => shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+  const onShaft = index => shafts.nth(index).evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const file = tools.getByText("File", { exact: true });
+  const save = async (format, name) => {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder && name) await download.saveAs(resolve(folder, name));
+    return readFile(await download.path());
+  };
+  const identity = async () => (await save("smiles")).toString().trim();
+  await tool("Ring");
+  for (const x of [175, 775]) await click(x, 300);
+  await tool("Benzene");
+  await click(475, 300);
+  await tool("5-ring");
+  await click(775, 480);
+  await countBonds(23);
+  const bonds = await lineGeometry(canvas);
+  await tool("Arrow");
+  for (const x of [175, 475]) await drag([x, 300], [x + 300, 300]);
+  await shafts.nth(1).waitFor({ state: "attached" });
+  await tool("Text");
+  await page.mouse.click(...await onShaft(1));
+  const condition = page.getByRole("dialog", { name: "Add reaction condition" });
+  await condition.getByRole("textbox", { name: "Reaction condition" }).fill("Heat");
+  await condition.getByRole("button", { name: "Place", exact: true }).click();
+  await tool("Select");
+  await page.mouse.click(...await onShaft(1));
+  await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  await scheme.getByLabel("Pick reaction role").selectOption("atom-map");
+  await click(511, 300);
+  await click(739, 300);
+  await scheme.getByRole("button", { name: "Apply scheme", exact: true }).click();
+  await scheme.waitFor({ state: "detached" });
+  const before = await identity();
+  assert.match(before, /:1\]/);
+  const originalShafts = await shaftPaths();
+  const caption = canvas.getByText("Heat", { exact: true });
+  const captionY = async () => (await caption.boundingBox()).y;
+  const originalY = await captionY();
+  const handle = canvas.locator('[data-arrow-handle=":to"]');
+  const retarget = async () => {
+    await click(985, 560);
+    await page.mouse.click(...await onShaft(1));
+    const from = await handle.evaluate(circle => {
+      const p = new DOMPoint(circle.cx.baseVal.value, circle.cy.baseVal.value).matrixTransform(circle.getScreenCTM());
+      return [p.x, p.y];
+    });
+    await page.mouse.move(...from);
+    await page.mouse.down();
+    await page.mouse.move(...await point([775, 480]), { steps: 6 });
+    await page.getByText("Release to replace the product", { exact: false }).waitFor();
+    await canvas.locator('[data-arrow-participant="product"]').waitFor();
+  };
+  await retarget();
+  assert.ok(await captionY() > originalY + 40);
+  assert.equal((await shaftPaths())[0], originalShafts[0]);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  await page.keyboard.down("Alt");
+  await canvas.locator('[data-arrow-participant="product"]').waitFor({ state: "detached" });
+  near(await captionY(), originalY, 0.01);
+  await page.keyboard.up("Alt");
+  await canvas.locator('[data-arrow-participant="product"]').waitFor();
+  await screenshot(page, "reaction-retarget-preview.png");
+  await canvas.press("Escape");
+  await canvas.locator('[data-arrow-participant="product"]').waitFor({ state: "detached" });
+  await page.mouse.up();
+  assert.deepEqual(await shaftPaths(), originalShafts);
+  assert.equal(await identity(), before);
+  await retarget();
+  await page.mouse.up();
+  const after = "C1CCCCC1>>c1ccccc1\nc1ccccc1>>C1CCCC1\nC1CCCCC1";
+  assert.equal(await identity(), after);
+  await canvas.press("Control+z");
+  assert.equal(await identity(), before);
+  assert.deepEqual(await shaftPaths(), originalShafts);
+  await canvas.press("Control+Shift+z");
+  assert.equal(await identity(), after);
+  const files = [];
+  for (const format of ["cdx", "cdxml"]) {
+    const name = `retargeted-reaction.${format}`;
+    files.push({ name, buffer: await save(format, name) });
+  }
+  files.push({ name: "retargeted-reaction-resaved.cdxml",
+    buffer: await readFile(new URL("../fixtures/native/retargeted-reaction.cdxml", import.meta.url)) });
+  for (const { name, buffer } of files) {
+    await file.click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await file.click();
+    await tools.locator('input[type="file"]').setInputFiles({ name, mimeType: "application/octet-stream", buffer });
+    await countBonds(23);
+    assert.equal(await identity(), after);
+    await canvas.getByText("Heat", { exact: true }).waitFor();
+  }
+});
+
 test("link and move the molecules on both plus-separated sides of a reaction", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Bond");
