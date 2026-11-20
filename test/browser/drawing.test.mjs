@@ -4417,6 +4417,97 @@ test("optionally draw stored stereobonds for ChemDraw in an export copy", async 
   }
 });
 
+test("assemble the reference ouabain by sharing a template oxygen directly", async t => {
+  const { page, canvas, tools, click, countBonds } = await drawing(t);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const library = page.getByRole("dialog", { name: "Drawing templates" });
+  const status = page.getByRole("status");
+  const file = tools.getByText("File", { exact: true });
+  const share = page.getByRole("button", { name: "Share atom", exact: true });
+  const identity = "[H][C@@]12CC[C@]3(O)C[C@@H](O[C@@H]4O[C@@H](C)[C@H](O)[C@@H](O)[C@H]4O)C[C@@H](O)[C@]3(CO)[C@@]1([H])[C@H](O)C[C@]1(C)[C@@H](C3=CC(=O)OC3)CC[C@]21O";
+  const pick = async (query, label) => {
+    await canvas.press("Shift+t");
+    await library.getByRole("searchbox").fill(query);
+    await library.getByRole("button", { name: label, exact: true }).click();
+    await library.waitFor({ state: "detached" });
+  };
+  const hydroxyl = () => canvas.locator("text").evaluateAll(labels => {
+    const oxygen = labels.filter(label => /^(HO|OH)$/.test(label.textContent)).map(label => {
+      const box = label.getExtentOfChar(label.textContent.indexOf("O"));
+      const p = new DOMPoint(box.x + box.width / 2, box.y + box.height / 2).matrixTransform(label.getScreenCTM());
+      return [p.x, p.y];
+    });
+    return oxygen.reduce((left, point) => point[0] < left[0] ? point : left);
+  });
+
+  const chooseSugar = () => pick("rhamnose", "α-L-Rhamnopyranose");
+  const copySmiles = async () => {
+    await file.click();
+    await tools.getByRole("button", { name: "Copy SMILES", exact: true }).click();
+    await page.waitForFunction(expected => navigator.clipboard.readText().then(s => s.trim() === expected), identity);
+  };
+
+  await pick("ouabagenin", "Ouabagenin");
+  await click(600, 390);
+  await countBonds(37);
+  const at = await hydroxyl();
+  const hover = () => page.mouse.move(...at);
+  const host = await canvas.locator("[data-bond]").evaluateAll(bonds => bonds.map(b => b.outerHTML));
+  await chooseSugar();
+  await share.waitFor();
+  assert.equal(await share.getAttribute("aria-pressed"), "true");
+  await hover();
+  await status.getByText("share the atom · Replaces 1 hydrogen", { exact: false }).waitFor();
+  await countBonds(48);
+  await screenshot(page, "share-rhamnose-preview.png");
+  await share.click();
+  await hover();
+  await status.getByText("Click or press Enter to attach", { exact: false }).waitFor();
+  await countBonds(49);
+  await canvas.press("Escape");
+  await countBonds(37);
+  assert.deepEqual(await canvas.locator("[data-bond]").evaluateAll(bonds => bonds.map(b => b.outerHTML)), host);
+
+  await chooseSugar();
+  await page.mouse.click(...at);
+  await status.getByText("Joined α-L-Rhamnopyranose", { exact: true }).waitFor();
+  await countBonds(48);
+  await canvas.press("Control+z");
+  await countBonds(37);
+  await canvas.press("Control+Shift+z");
+  await countBonds(48);
+  await click(995, 620);
+  await copySmiles();
+  await screenshot(page, "ouabain-assembly.png");
+
+  const downloads = [];
+  for (const format of ["cdxml", "cdx", "svg", "sdf"]) {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"), tools.getByRole("button", {
+      name: `Save ${format.toUpperCase()}`, exact: true,
+    }).click()]);
+    const name = `ouabain-assembly.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    downloads.push({ name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) });
+  }
+  const doc = new DOMParser().parseFromString(downloads[0].buffer.toString(), "application/xml");
+  const nodes = doc.getElementsByTagName("n");
+  assert.equal(nodes.length, 43);
+  const wedgeBonds = Array.from(doc.getElementsByTagName("b")).filter(b => /Wedge/i.test(b.getAttribute("Display")));
+  assert.equal(wedgeBonds.length, 15);
+  for (const payload of downloads) {
+    await file.click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(payload);
+    await countBonds(48);
+    await copySmiles();
+  }
+});
+
 test("build, adjust, export and reopen a bridged alcohol with the pointer", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   assert.ok((await tools.boundingBox()).height <= 46);

@@ -261,7 +261,7 @@
    "infer-reaction" [:id :items] "layout-reaction" [:scheme] "map-reaction" [:scheme :step]
    "extend-reaction" [:id :items :at :arrow :atoms :bonds :side :allow-overlap]
    "repeat-unit" [:items :shape :label :connectivity]
-   "aromatic" [:mode :items] "template" [:name :at :atom :bond :anchor :edge :side :angle :atoms :bonds :attachment]
+   "aromatic" [:mode :items] "template" [:name :at :atom :bond :anchor :edge :side :angle :atoms :bonds :attachment :share-atom]
    "duplicate" [:items :offset] "reflect" [:items :axis] "align" [:items :mode :to] "distribute" [:items :axis :gap]
    "style" [:items :scope :properties] "delete" [:items] "insert" [:text :filename :offset :atoms :bonds :match-style :link-steps] "clean" [:items]})
 
@@ -586,8 +586,12 @@
                        template (templates/find-template (keyword (:name command)) (:style document))
                        _ (require! template (str "Unknown template: " (:name command)))
                        _ (require! (= 1 (count (filter some? [at atom bond]))) "Supply a template position, atom or bond")
-                       _ (require! (or atom (not (some #(contains? command %) [:anchor :attachment])))
-                                   "Template anchor and attachment alias need a target atom")
+                       _ (require! (or atom (not (some #(contains? command %) [:anchor :attachment :share-atom])))
+                                   "Template anchor, sharing and attachment alias need a target atom")
+                       _ (require! (or (not (contains? command :share-atom)) (boolean? (:share-atom command)))
+                                   "Template share-atom must be true or false")
+                       share? (:share-atom command (:share-atom? template))
+                       _ (require! (or (not share?) (not (:attachment command))) "Sharing an atom does not create an attachment bond")
                        _ (require! (or bond (not (some #(contains? command %) [:edge :side])))
                                    "Template edge and side need a target bond")
                        _ (require! (not (and bond (contains? command :angle))) "Use side to orient a fused template")
@@ -597,11 +601,17 @@
                      bond (let [side (when side (choice side #{:left :right} "fusion side"))
                                 result (templates/fuse document fragment (reference context :bonds bond) {:edge edge :side side})]
                             (placed context (:document result) (:selection result) command))
-                     atom (let [{:keys [document selection attachment]}
-                                (templates/attach document fragment (reference context :nodes atom)
-                                                  {:anchor (or anchor (:anchor template)) :angle angle
-                                                   :allow-overlap? (some? angle)})]
-                            (-> (placed context document selection command) (bind-id (:attachment command) :bonds attachment)))
+                     atom (let [place (if share? templates/share-atom templates/attach)
+                                {:keys [document selection attachment ids]}
+                                (place document fragment (reference context :nodes atom)
+                                       {:anchor (or anchor (:anchor template)) :angle angle :allow-overlap? (some? angle)})]
+                            (if share?
+                              (let [actual-ids (fn [kind] (mapv #(ids [kind %]) (sort (keys (kind fragment)))))]
+                                (-> (placed context document selection (dissoc command :atoms :bonds))
+                                    (bind-ids (:atoms command) :nodes (actual-ids :nodes))
+                                    (bind-ids (:bonds command) :bonds (actual-ids :bonds))))
+                              (-> (placed context document selection command)
+                                  (bind-id (:attachment command) :bonds attachment))))
                      :else (let [[document selection] (templates/place document fragment (point at) (or angle 0))]
                              (placed context document selection command))))
       "fill-ring" (let [colour (:color command)

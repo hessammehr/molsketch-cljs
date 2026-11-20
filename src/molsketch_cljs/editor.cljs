@@ -293,15 +293,16 @@
 
 (defn template-join-hint [kind]
   (case kind
+    :share "Click a matching terminal atom to share it · Drag to aim · Alt places freely"
     :nodes "Click an atom to attach · Drag to aim · Alt places freely"
     :bonds "Click a destination bond · [ / ] switch side · Alt places freely"
     "Drop on an atom to attach · drop on a bond to fuse · Alt places freely"))
 
-(defn arm-template [state {:keys [fragment join-kind anchor] :as template}]
+(defn arm-template [state {:keys [fragment join-kind anchor share-atom?] :as template}]
   (let [template (cond-> (assoc template :angle 0 :default-anchor anchor)
                    (not (contains? template :snap?)) (assoc :snap? (boolean (templates/join-sites? fragment))))]
     (-> state cancel (dissoc :template-point :reaction-edit)
-        (assoc :template template :tool :template :hover nil :message (template-join-hint join-kind)))))
+        (assoc :template template :tool :template :hover nil :message (template-join-hint (if share-atom? :share join-kind))))))
 
 (defn arm-branch-copy [state bond side]
   (-> state
@@ -322,11 +323,12 @@
         (assoc :selection selection :hover nil :tool :select :last-insert {:pos position :cursor (:cursor state)}
                :message (import-message (if (seq (:schemes fragment)) "Reaction inserted" "Structure inserted") fragment)))))
 
-(defn template-placement [document {:keys [fragment anchor angle edge side import-source join-kind branch]}
+(defn template-placement [document {:keys [fragment anchor angle edge side import-source join-kind branch share-atom?]}
                           position [kind id] direction & [{:keys [alt align]}]]
   (case kind
-    :nodes (templates/attach document fragment id {:anchor anchor :angle direction :turn (if (some? direction) 0 angle)
-                                                  :branch branch :allow-overlap? align})
+    :nodes (let [place (if share-atom? templates/share-atom templates/attach)]
+             (place document fragment id {:anchor anchor :angle direction :turn (if (some? direction) 0 angle)
+                                         :branch branch :allow-overlap? align}))
     :bonds (templates/fuse document fragment id {:edge edge :side (or direction side)})
     (let [place (if import-source templates/place-import templates/place)
           _ (when branch (throw (ex-info "Choose an atom for the copied branch" {})))
@@ -334,7 +336,7 @@
           [document selection] (place document fragment position (or direction angle))]
       {:document document :selection selection :position position})))
 
-(defn commit-template [state {:keys [document selection attachment fusion position]}]
+(defn commit-template [state {:keys [document selection attachment fusion shared-atom position]}]
   (let [{:keys [name import-source branch]} (:template state)
         selection (if-let [bond (and import-source (get-in document [:bonds (or attachment fusion)]))]
                     (m/expand-selection document (m/molecular-items document (m/component document (first (m/ends bond)))))
@@ -344,7 +346,7 @@
     (if branch
       (assoc state :message "Branch copied · click another atom or press Esc")
       (cond-> (assoc (dissoc state :template) :tool :select
-                     :message (import-message (str (cond fusion "Fused " attachment "Attached " :else "Placed ") name)
+                     :message (import-message (str (cond fusion "Fused " shared-atom "Joined " attachment "Attached " :else "Placed ") name)
                                               import-source))
         (and import-source position) (assoc :last-insert {:pos position :cursor (:cursor state)})))))
 
@@ -648,10 +650,11 @@
     (or (when-let [id (atom-at doc point atom-radius :pick)] [:nodes id])
         (when-let [id (selection/bond-at doc point radius)] [:bonds id]))))
 
-(defn template-target [{:keys [import-source join-kind snap? branch]} hit modifiers]
+(defn template-target [{:keys [import-source join-kind snap? branch share-atom?]} hit modifiers]
   (let [kind (first hit)]
     (when (and snap? (#{:nodes :bonds} kind) (or branch (not (:alt modifiers)))
-               (if join-kind (= kind join-kind) (or (not import-source) (:shift modifiers))))
+               (if share-atom? (= :nodes kind)
+                   (if join-kind (= kind join-kind) (or (not import-source) (:shift modifiers)))))
       hit)))
 
 (defn hover-template [state point modifiers]
@@ -674,6 +677,19 @@
   (str "Click or press Enter to place · [ / ] rotate · Esc cancels"
        (when snap? " · Shift snaps to atoms or bonds")))
 
+(defn template-share-available? [{:keys [fragment anchor join-kind branch]}]
+  (and (not branch) (not= :bonds join-kind)
+       (if anchor (templates/sharing-site? fragment anchor)
+           (some #(templates/sharing-site? fragment %) (keys (:nodes fragment))))))
+
+(defn toggle-template-sharing [state]
+  (let [template (update (:template state) :share-atom? not)
+        mode (if (:share-atom? template) :share (:join-kind template))
+        state (assoc state :template template :message (template-join-hint mode))]
+    (if-let [point (:template-point state)]
+      (hover-template state point (:template-modifiers state))
+      state)))
+
 (defn choose-template-site [state [kind id]]
   (let [state (update state :template
                       (fn [{:keys [default-anchor] :as template}]
@@ -681,8 +697,11 @@
                           (and (nil? kind) default-anchor) (assoc :anchor default-anchor)
                           (= :nodes kind) (assoc :anchor id :join-kind kind)
                           (= :bonds kind) (assoc :edge id :join-kind kind))))
-        state (assoc state :message (if (and (nil? kind) (import-placement? state))
-                                      (import-placement-hint true) (template-join-hint kind)))]
+        state (cond-> state
+                (not (template-share-available? (:template state))) (update :template dissoc :share-atom?))
+        mode (if (get-in state [:template :share-atom?]) :share kind)
+        state (assoc state :message (if (and (nil? mode) (import-placement? state))
+                                      (import-placement-hint true) (template-join-hint mode)))]
     (if-let [point (:template-point state)]
       (hover-template state point (:template-modifiers state))
       state)))
@@ -1629,23 +1648,24 @@
 
 (defn preview-construction [state build]
   (try
-    (let [{:keys [document selection attachment fusion connect-to replaced-hydrogens]} (build)
+    (let [{:keys [document selection attachment fusion shared-atom connect-to replaced-hydrogens]} (build)
           {:keys [mode base error]} (:gesture state)
           document (if (#{:bond :chain :ring} mode) (colour-new-items state base document) document)
           document (mechanism-arrows/reflow-edited-ink base document)
           {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base document)]
       (cond-> (update state :gesture #(-> % (assoc :preview document :reaction-spacing-message (reaction-spacing-message reflow))
-                                         (dissoc :error :ring-collision :attachment :fusion :connect-to :replaced-hydrogens)))
+                                         (dissoc :error :ring-collision :attachment :fusion :shared-atom :connect-to :replaced-hydrogens)))
         (and error (= error (:message state))) (dissoc :message)
         selection (assoc-in [:gesture :selection] selection)
         attachment (assoc-in [:gesture :attachment] attachment)
         connect-to (assoc-in [:gesture :connect-to] connect-to)
         fusion (assoc-in [:gesture :fusion] fusion)
+        shared-atom (assoc-in [:gesture :shared-atom] shared-atom)
         (seq replaced-hydrogens) (assoc-in [:gesture :replaced-hydrogens] replaced-hydrogens)))
     (catch :default error
       (let [failure (construction-error error)]
         (-> state
-            (update :gesture #(merge (dissoc % :preview :ring-collision :attachment :fusion :connect-to
+            (update :gesture #(merge (dissoc % :preview :ring-collision :attachment :fusion :shared-atom :connect-to
                                               :reaction-spacing-message :replaced-hydrogens) failure))
             (assoc :message (:error failure)))))))
 

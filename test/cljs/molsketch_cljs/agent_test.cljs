@@ -681,6 +681,43 @@
           (.then (fn [identities] (is (= (repeat 4 expected) (seq identities))) (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest sharing-a-template-atom-keeps-the-host-and-both-stereochemical-bonds
+  (async done
+    (let [host (agent/execute {:document m/blank :selection #{} :ids {}}
+                              {:op "template" :name "ouabagenin" :at [155 190]
+                               :atoms (mapv {27 "acceptor"} (range 1 34))})
+          acceptor (second (get-in host [:ids "acceptor"]))
+          command {:op "template" :name "alpha-l-rhamnose" :atom "acceptor" :share-atom true
+                   :atoms (mapv {7 "anomeric-oxygen"} (range 1 12))}
+          {:keys [document selection ids]} (agent/execute host command)
+          authored (cdxml/read (fs/readFileSync "test/fixtures/transfer/ouabain-assembly.cdxml" "utf8"))
+          native-base "test/fixtures/native/ouabain-assembly-resaved"
+          binary (-> (fs/readFileSync (str native-base ".cdx")) cdx/read chemdraw/read)
+          xml (cdxml/read (fs/readFileSync (str native-base ".cdxml") "utf8"))
+          before (:document host)
+          positions #(update-vals (:nodes %) :pos)
+          graph #(update-vals (:bonds %) (fn [bond] [(:nodes bond) (:order bond 1) (m/wedged-atom bond)]))
+          delta (fn [molecule] (v/displacement (get-in authored [:nodes 1 :pos]) (get-in molecule [:nodes 1 :pos])))
+          expected "[H][C@@]12CC[C@]3(O)C[C@@H](O[C@@H]4O[C@@H](C)[C@H](O)[C@@H](O)[C@H]4O)C[C@@H](O)[C@]3(CO)[C@@]1([H])[C@H](O)C[C@]1(C)[C@@H](C3=CC(=O)OC3)CC[C@]21O"]
+      (is (= [:nodes acceptor] (ids "anomeric-oxygen")))
+      (is (= (m/molecular-items document (m/component document acceptor)) selection))
+      (is (= (positions before) (select-keys (positions document) (keys (:nodes before)))))
+      (is (= 0 (m/hydrogens document acceptor)))
+      (is (= 2 (count (keep m/wedged-atom (m/incident-bonds document acceptor)))))
+      (is (thrown-with-msg? js/Error #"matching terminal atoms"
+                            (agent/execute host (assoc command :atom 1))))
+      (doseq [[molecule tolerance] [[document 0.00003] [binary 0.000001] [xml 0.009]]]
+        (is (= 43 (count (:nodes molecule))))
+        (is (= 48 (count (:bonds molecule))))
+        (is (= 15 (count (keep m/wedged-atom (vals (:bonds molecule))))))
+        (is (= (graph authored) (graph molecule)))
+        (is (every? (fn [[id pos]] (< (v/distance (v/translate pos (delta molecule))
+                                                 (get-in molecule [:nodes id :pos])) tolerance))
+                    (positions authored))))
+      (-> (js/Promise.all (into-array (map chemistry/write-smiles [document authored binary xml])))
+          (.then (fn [identities] (is (= (repeat 4 expected) (seq identities))) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
 (deftest stereochemical-template-identities
   (async done
     (let [style (assoc m/default-style :bond-length 22)

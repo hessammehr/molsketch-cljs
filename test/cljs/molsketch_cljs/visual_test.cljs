@@ -110,6 +110,32 @@
           (is (= [(:order before 1) (shape before) (mapping (m/wedged-atom before))]
                  [(:order after 1) (shape after) (m/wedged-atom after)])))))))
 
+(deftest ouabain-template-assembly-matches-the-reference-pose
+  (when-let [filename (aget js/process.env "MOLSKETCH_REFERENCE_CDX")]
+    (let [reference (-> (fs/readFileSync filename) cdx/read chemdraw/read)
+          authored (cdxml/read (fs/readFileSync "test/fixtures/transfer/ouabain-assembly.cdxml" "utf8"))
+          atoms (m/component reference 799)
+          pos #(get-in %1 [:nodes %2 :pos])
+          delta (v/displacement (pos reference 837) (pos authored 10))
+          nearest (fn [id]
+                    (let [target (v/translate (pos reference id) delta)
+                          element (get-in reference [:nodes id :elem])
+                          choices (filter (fn [[_ node]] (= element (:elem node))) (:nodes authored))]
+                      (first (apply min-key #(v/distance target (:pos (val %))) choices))))
+          mapping (into {} (map (juxt identity nearest)) atoms)
+          edges (fn [document ids]
+                  (into #{} (keep (fn [bond]
+                                   (when (every? ids (:nodes bond))
+                                     [(into #{} (map ids) (:nodes bond)) (:order bond 1)
+                                      (some->> (m/wedged-atom bond) ids)])))
+                        (vals (:bonds document))))
+          drawn (zipmap (keys (:nodes authored)) (keys (:nodes authored)))]
+      (is (= 43 (count atoms) (count (:nodes authored)) (count (set (vals mapping)))))
+      (is (every? (fn [[id matched]] (< (v/distance (v/translate (pos reference id) delta)
+                                                    (pos authored matched)) 0.12))
+                  mapping))
+      (is (= (edges reference mapping) (edges authored drawn))))))
+
 (deftest specimen-re-saved-in-chemdraw
   (async done
     (let [document (cdxml/read (fs/readFileSync "test/fixtures/native/specimen-resaved.cdxml" "utf8"))

@@ -7,6 +7,7 @@
             [molsketch-cljs.construction :as construction]
             [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.glycoside-templates :as glycosides]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.util :as v]))
@@ -106,6 +107,8 @@
    norbornane
    decalin
    androstane
+   glycosides/ouabagenin
+   glycosides/alpha-l-rhamnose
    (glucose :alpha-d-glucose "α-D-Glucose" :hash)
    (glucose :beta-d-glucose "β-D-Glucose" :wedge)
    (fused-aromatic :indole "Indole" 5 {8 :N})
@@ -136,7 +139,7 @@
       (m/normalize-bonds fragment (:bond-length style)))))
 
 (defn catalog-entry [definition style]
-  (assoc (select-keys definition [:name :anchor]) :fragment (build definition style)))
+  (assoc (select-keys definition [:name :anchor :share-atom?]) :fragment (build definition style)))
 
 (defn find-template [id style]
   (when-let [definition (some #(when (= id (:id %)) %) catalog)]
@@ -232,30 +235,34 @@
                   (some #(and (not= start %) (< (v/distance-line-section a b %) gap)) occupied)))
             edges)))
 
-(defn- attachment-transform [document fragment target anchor {:keys [angle turn axis clear?]}]
+(defn- attachment-transform [document fragment target anchor {:keys [angle turn axis clear? share?]}]
   (let [start (get-in document [:nodes target :pos])
         origin (get-in fragment [:nodes anchor :pos])
         length (if axis (v/len axis) (get-in document [:style :bond-length]))
         gap (* (if axis 0.35 0.23) (get-in document [:style :bond-length]))
         axes (fn [drawing] (map (fn [b] (mapv #(get-in drawing [:nodes % :pos]) (m/ends b)))
                                (vals (:bonds drawing))))
-        fragment-points (mapv :pos (vals (:nodes fragment)))
+        fragment-points (mapv :pos (vals (cond-> (:nodes fragment) share? (dissoc anchor))))
         reach (+ length gap (reduce max 0 (map #(v/distance origin %) fragment-points)))
-        occupied (filterv #(< (v/distance start %) reach) (map :pos (vals (:nodes document))))
+        occupied (filterv #(< (v/distance start %) reach) (map :pos (vals (cond-> (:nodes document) share? (dissoc target)))))
         old-bonds (when clear? (filterv #(< (bridges/point-gap % start) reach) (axes document)))
         fragment-bonds (when clear? (vec (axes fragment)))
         host-directions (if (some? angle) [angle] (attachment-directions document target))
-        local-directions (if axis [(v/angle axis)] (attachment-directions fragment anchor))
+        local-directions (cond
+                           share? [(construction/open-direction fragment anchor)]
+                           axis [(v/angle axis)]
+                           :else (attachment-directions fragment anchor))
         overlap (fn [point other] (max 0 (- 0.95 (/ (v/distance-squared point other) (* length length)))))]
     (let [best-pose (fn [directions]
                       (->> (for [direction directions local local-directions
                                  :let [direction (+ direction turn)
-                                       endpoint (v/translate start (v/rotate-degrees [length 0] direction))
+                                       endpoint (if share? start (v/translate start (v/rotate-degrees [length 0] direction)))
                                        rotation (- (+ direction 180) local)
                                        transform #(v/translate endpoint (v/rotate-degrees (v/displacement origin %) rotation))
                                        points (mapv transform fragment-points)]
                                  :when (or (not clear?)
-                                           (let [edges (cons [start endpoint] (map #(mapv transform %) fragment-bonds))]
+                                           (let [edges (map #(mapv transform %) fragment-bonds)
+                                                 edges (if share? edges (cons [start endpoint] edges))]
                                              (not (attachment-blocked? points edges occupied old-bonds start gap))))]
                              {:transform transform
                               :rank [(reduce + (for [p points q occupied] (overlap p q)))
@@ -299,6 +306,34 @@
         (throw (ex-info "Rotate the template to leave room around its attachment labels" {:atom target})))
       {:document joined :selection (conj selection [:bonds id]) :attachment id :atom target
        :replaced-hydrogens replaced})))
+
+(defn sharing-site? [document id]
+  (let [node (get-in document [:nodes id])
+        [bond & more] (m/incident-bonds document id)]
+    (and bond (empty? more) (attachment-site? document id)
+         (= 1 (:order bond 1)) (not (m/dative-bond? bond))
+         (not= id (m/wedged-atom bond)) (nil? (:abbreviation node)))))
+
+(defn share-atom
+  "Place a rigid fragment with its terminal atom shared by the host."
+  [document fragment target {:keys [anchor angle turn allow-overlap?] :or {turn 0}}]
+  (let [identity (construction/join-identity (get-in document [:nodes target]))
+        compatible? #(and (sharing-site? fragment %)
+                          (= identity (construction/join-identity (get-in fragment [:nodes %]))))
+        anchor (or anchor (first (filter compatible? (sort (keys (:nodes fragment))))))]
+    (when-not (and (sharing-site? document target) (compatible? anchor))
+      (throw (ex-info "Choose matching terminal atoms with room for the join" {:atom target})))
+    (let [transform (attachment-transform document fragment target anchor
+                                          {:angle angle :turn turn :share? true :clear? (not allow-overlap?)})]
+      (when-not transform
+        (throw (ex-info "Template overlaps nearby artwork · Drag to aim or hold ⌘/Ctrl to place through" {:atom target})))
+      (let [[added items ids] (m/append-document document (m/transform-selection fragment #{} transform) [0 0])
+            moving (ids [:nodes anchor])
+            joined (construction/join-atoms added moving target items)
+            replaced (- (m/hydrogens document target) (m/hydrogens joined target))]
+        {:document joined :selection (m/molecular-items joined (m/component joined target))
+         :shared-atom target :ids (assoc ids [:nodes anchor] target)
+         :replaced-hydrogens (when (pos? replaced) {target replaced})}))))
 
 (defn fusion-bond-order [bond]
   (when (and bond (#{:solid :bold} (:display bond :solid)) (not= :dash (:display2 bond)))

@@ -118,6 +118,8 @@ The bridge sheet fits shallow carbon, oxygen and nitrogen bridges to fixed six- 
 
 The template sheet captures cyclohexane and oxane chairs, a symmetric norbornane bridge inside a regular hexagon, and decalin with an upright shared edge. It checks reusable placement and all four molecular identities. The generated-bicyclics sheet checks the regular outer rings and symmetric bridges for norbornane, 7-oxanorbornane, bicyclo[2.2.2]octane and nortropane from SMILES.
 
+The Ouabain assembly comes from a blank-canvas template workflow. Hovering over the steroid’s hydroxyl previews a shared oxygen and loss of its hydrogen. The browser verifies both join modes, cancellation, history, and four editable reopens. Both ChemDraw 18 saves retain the same wedges and connectivity. The independent SVG was exported from the moved and re-saved CDX.
+
 The stereochemical template sheet checks a 5α-androstane scaffold, both D-glucose anomers, and a β-cellobiose assembled from two β-D-glucose units. The expected identities come from [PubChem CID 94144](https://pubchem.ncbi.nlm.nih.gov/compound/94144), [ChEBI α-D-glucose](https://www.ebi.ac.uk/chebi/CHEBI:17925), [ChEBI β-D-glucose](https://www.ebi.ac.uk/chebi/CHEBI:15903), and [ChEBI β-cellobiose](https://www.ebi.ac.uk/chebi/CHEBI:36217).
 
 The enhanced-stereo sheet uses two RDKit-generated V3000 SDF records. The first mixes absolute, relative and mixture groups. The second reuses the relative group number and must remain independent when both records are placed in the editor. The tests check edited SDF records, extended SMILES identity, and editable SVG. [RDKit enhanced stereochemistry](https://www.rdkit.org/docs/RDKit_Book.html#support-for-enhanced-stereochemistry)

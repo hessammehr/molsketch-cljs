@@ -1916,7 +1916,11 @@
       [:div.tool-controls
        (if (get-in state [:template :branch])
          [toolbar-button session "Done copying" "Esc" false editor/disarm-template]
-         [toolbar-button session "Choose join site…" nil false #(assoc-in % [:template :site-picker?] true)])])
+         [:<>
+          [toolbar-button session "Choose join site…" nil false #(assoc-in % [:template :site-picker?] true)]
+          (when (editor/template-share-available? (:template state))
+            [toolbar-button session "Share atom" nil (get-in state [:template :share-atom?])
+             editor/toggle-template-sharing {:title "Share matching terminal atoms at the join"}])])])
     (:select :lasso)
     (when-not (some state [:gesture :arrow-edit :atom-edit :bond-edit :text-edit])
       (let [document (editor/document state)
@@ -1991,12 +1995,13 @@
       (str " · Replaces " replaced (if (= 1 replaced) " hydrogen" " hydrogens")))))
 
 (defn- template-status [{:keys [gesture template-preview template]}]
-  (let [{:keys [attachment fusion error replaced-hydrogens]} (or gesture template-preview)
+  (let [{:keys [attachment fusion shared-atom error replaced-hydrogens]} (or gesture template-preview)
         action (if gesture "Release to " "Click or press Enter to ")]
     (cond
       error error
       attachment (str action (if (:branch template) "copy the branch here" "attach") (hydrogen-replacement-note replaced-hydrogens))
-      fusion (str action "fuse · [ / ] switch side"))))
+      fusion (str action "fuse · [ / ] switch side")
+      shared-atom (str action "share the atom" (hydrogen-replacement-note replaced-hydrogens)))))
 
 (defn tool-hint [state]
   (case (:tool state)
