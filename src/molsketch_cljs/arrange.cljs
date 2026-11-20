@@ -254,10 +254,14 @@
   (let [f (if (= operation :rotate) #(v/rotate-degrees % value) #(v/scale % value))
         point #(v/transform-with-origin f % pivot)
         moved (-> frame (update :corners #(mapv point %)) (update :top point)
-                  (update :handles #(mapv (fn [handle] (update handle :point point)) %)))]
-    (if (= :scale operation)
+                  (update :handles #(mapv (fn [handle] (update handle :point point)) %)))
+        captions (when (= :scale operation)
+                   (keep (fn [[id object]]
+                           (when (and (= :text (:kind object)) (contains? selection [:objects id])) id))
+                         (:objects document)))]
+    (if (seq captions)
       (let [[[l t] _ [r b]] (:corners moved)
-            [left top right bottom] (bounds document selection)]
+            [left top right bottom] (drawing/bounds document [] captions)]
         (if (and (<= l left) (<= t top) (<= right r) (<= bottom b))
           moved
           ;; Type can extend outside a scaled frame. Keep the outline clear while the grip is held.
