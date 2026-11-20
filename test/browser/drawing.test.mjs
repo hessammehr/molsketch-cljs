@@ -2035,9 +2035,15 @@ test("stretching double and triple bonds keeps the stroke spacing fixed", async 
 
 test("an empty selection sets the colour for new strokes", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
-  const preset = "#E54438", selectionColour = "#21773F", custom = "#873D91";
+  const preset = "#E54438", selectionColour = "#21773F", custom = "#873D91", customSelection = "#19486F";
   const openDrawingColour = () => openColours(tools, "Drawing colour");
   const swatch = (palette, name) => palette.getByRole("button", { name, exact: true });
+  async function chooseCustom(palette, colour) {
+    const hex = palette.getByRole("textbox", { name: "Hex colour", exact: true });
+    await hex.fill(colour);
+    await hex.press("Enter");
+    await palette.waitFor({ state: "hidden" });
+  }
   const strokes = canvas.locator("[data-bond] line");
   const inColour = colour => canvas.locator(`[data-bond] line[stroke="${colour}"]`);
   await tool("Bond");
@@ -2074,17 +2080,18 @@ test("an empty selection sets the colour for new strokes", async t => {
 
   await tool("Select");
   const a = await lineEnd(canvas, 0, 1), b = await lineEnd(canvas, 0, 2);
-  await page.mouse.click((a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
-  await swatch(await openColours(tools, "Selection colour"), selectionColour).click();
+  const selectFirstBond = () => page.mouse.click((a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+  await selectFirstBond();
+  const selectionPalette = await openColours(tools, "Selection colour");
+  await selectionPalette.getByText("Selected artwork", { exact: true }).waitFor();
+  await swatch(selectionPalette, selectionColour).click();
   await inColour(selectionColour).waitFor({ state: "attached" });
   assert.equal(await inColour(preset).count(), 11);
   await click(890, 490);
   const drawingPalette = await openDrawingColour();
+  await drawingPalette.getByText("New artwork", { exact: true }).waitFor();
   assert.equal(await swatch(drawingPalette, preset).getAttribute("aria-pressed"), "true");
-  const hex = drawingPalette.getByRole("textbox", { name: "Hex colour", exact: true });
-  await hex.fill(custom);
-  await hex.press("Enter");
-  await drawingPalette.waitFor({ state: "hidden" });
+  await chooseCustom(drawingPalette, custom);
 
   await tool("Arrow");
   await drag([430, 340], [535, 340]);
@@ -2100,16 +2107,21 @@ test("an empty selection sets the colour for new strokes", async t => {
   await canvas.getByText("Heat", { exact: true }).waitFor({ state: "detached" });
   assert.equal(await shaft.count(), 1);
   await tool("Select");
+  await selectFirstBond();
+  await chooseCustom(await openColours(tools, "Selection colour"), customSelection);
+  await inColour(customSelection).waitFor({ state: "attached" });
   await click(890, 490);
   const reset = await openDrawingColour();
+  assert.equal(await swatch(reset, customSelection).getAttribute("aria-pressed"), "false");
   assert.equal(await swatch(reset, custom).getAttribute("aria-pressed"), "true");
+  await screenshot(page, "drawing-colour-palette.png");
   await swatch(reset, "#000000").click();
   await tool("Bond");
   await drag([650, 400], [686, 400]);
   await countBonds(13);
   await inColour("#000000").waitFor({ state: "attached" });
   assert.equal(await inColour(preset).count(), 11);
-  assert.equal(await inColour(selectionColour).count(), 1);
+  assert.equal(await inColour(customSelection).count(), 1);
   await screenshot(page, "drawing-colour-workflow.png");
 });
 

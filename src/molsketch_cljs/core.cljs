@@ -1281,18 +1281,23 @@
     (when (ring-fills/colour? hex) hex)))
 
 (defn colour-menu [{:keys [svg-element]}
-                   {:keys [label trigger class colours current recent clear? apply!]}]
+                   {:keys [label trigger class colours current recent clear? scope apply!]}]
   (r/with-let [draft (r/atom nil)]
     (let [value (or @draft (when (ring-fills/colour? current) current) recent (first colours))
           hex (hex-colour value)
+          swatches (distinct (cond-> (vec colours)
+                               (ring-fills/colour? current) (conj current)
+                               recent (conj recent)
+                               clear? (conj nil)))
           choose! (fn [event colour custom?]
                     (close-menu! (.closest (.-currentTarget event) "details"))
                     (apply! colour custom?)
                     (some-> @svg-element .focus))]
       [toolbox-menu trigger class
        [:div.toolbox-popover.colour-popover {:role "group" :aria-label label}
+        (when scope [:div.colour-scope scope])
         [:div.colour-swatches
-         (for [colour (distinct (cond-> (vec colours) recent (conj recent) clear? (conj nil)))]
+         (for [colour swatches]
            ^{:key (or colour "clear")}
            [:button.colour-swatch {:type "button" :aria-label (or colour "Clear fill")
                                    :aria-pressed (= colour current) :title (or colour "Clear fill")
@@ -1321,6 +1326,7 @@
         current (if (empty? items) ink (when (= 1 (count colours)) (first colours)))
         chip (colour-chip (or current foreground) (when (> (count colours) 1) "mixed-colour"))]
     [colour-menu session {:label (if (seq items) "Selection colour" "Drawing colour") :class "selection-colour-menu"
+                          :scope (if (seq items) "Selected artwork" "New artwork")
                           :trigger (adaptive-label [:<> chip "Colour"] chip)
                           :colours (cons foreground (map second m/drawing-colours)) :current current
                           :recent (:custom-drawing-colour state) :apply! #(apply-colour! session %1 %2)}]))
