@@ -3778,6 +3778,98 @@ test("link aromatic rings or share a spiro atom from the same tool", async t => 
   await countBonds(24);
 });
 
+test("click a crowded junction to place a ring at the first clear angle", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const junction = [336, 230];
+  const blocked = canvas.locator('[data-ring-preview="blocked"]');
+  const outline = canvas.locator("polygon[data-ring-preview]");
+  const hoverJunction = async () => page.mouse.move(...await point(junction));
+
+  await tool("Ring");
+  await click(300, 230);
+  await countBonds(6);
+  await tool("Oxygen (O)");
+  await click(366, 230);
+  await tool("5-ring");
+  await hoverJunction();
+  await blocked.locator("[data-ring-enclosure]").waitFor();
+  await page.getByRole("status").getByText(/Ring would enclose existing atoms/).waitFor();
+  await canvas.press("Control+z");
+  await blocked.waitFor({ state: "detached" });
+
+  await tool("Bond");
+  await drag([385, 180], [385, 216]);
+  await countBonds(7);
+  const before = await lineGeometry(canvas);
+  await drag([385, 235], [385, 271]);
+  await countBonds(8);
+  await tool("5-ring");
+  await hoverJunction();
+  await blocked.waitFor();
+  await blocked.locator("[data-ring-crossing]").first().waitFor({ state: "attached" });
+  await screenshot(page, "crowded-spiro-blocked.png");
+  await canvas.press("Control+z");
+  await countBonds(7);
+  await hoverJunction();
+  await outline.waitFor();
+  const vertices = await outline.evaluate(polygon => Array.from(polygon.points, point => [point.x, point.y]));
+  const center = vertices.reduce(([x, y], [px, py]) => [x + px / 5, y + py / 5], [0, 0]);
+  const [x, y] = vertices[0];
+  near(Math.atan2(center[1] - y, center[0] - x) * 180 / Math.PI, 30, 0.001);
+  await screenshot(page, "crowded-spiro-preview.png");
+
+  await page.mouse.down();
+  await page.mouse.move(...await point([372, 230]), { steps: 4 });
+  await blocked.waitFor();
+  await blocked.locator("[data-ring-crossing]").waitFor({ state: "attached" });
+  await countBonds(7);
+  await page.mouse.up();
+  await countBonds(7);
+
+  await hoverJunction();
+  await outline.waitFor();
+  await click(...junction);
+  await countBonds(12);
+  await blocked.waitFor({ state: "detached" });
+  const after = await lineGeometry(canvas);
+  assert.deepEqual(after.slice(0, 7), before);
+  for (let i = 0; i < vertices.length; i++) {
+    const from = vertices[i], to = vertices[(i + 1) % vertices.length];
+    [...from, ...to].forEach((value, coordinate) => near(after[i + 7][coordinate], value, 0.002));
+  }
+  await canvas.press("Control+z");
+  await countBonds(7);
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await canvas.press("Control+Shift+z");
+  await countBonds(12);
+  assert.deepEqual(await lineGeometry(canvas), after);
+  await tool("Select");
+  await click(730, 445);
+  await screenshot(page, "crowded-spiro-placed.png");
+
+  const save = async format => {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download", { timeout: 10000 }),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, `crowded-spiro.${format}`));
+    return readFile(await download.path());
+  };
+  for (const format of ["cdx", "cdxml"]) {
+    const buffer = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles({ name: `crowded-spiro.${format}`, mimeType: "application/octet-stream", buffer });
+    await countBonds(12);
+    assert.deepEqual((await save("smiles")).toString().trim().split(".").sort(), ["C1CCC2(CC1)CCCC2", "CC"]);
+  }
+});
+
 test("keep one ring at an occupied outline and fuse on the clear side", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");

@@ -86,6 +86,27 @@
     (doseq [side [:left :right]]
       (is (= 7 (count (get-in (construction/ring base {:bond bond :side side}) [:document :bonds])))))))
 
+(deftest automatic-atom-ring-placement-avoids-nearby-bonds
+  (let [{base :document [junction] :atoms}
+        (construction/ring (assoc-in m/blank [:style :bond-length] 36) {:at [0 0] :angle 180})
+        add-blocker (fn [document [from to]]
+                      (let [[document a] (m/add-atom document from)
+                            [document b] (m/add-atom document to)]
+                        (m/connect document a b)))
+        crowded (add-blocker base [[49 -50] [49 -14]])
+        blocked (add-blocker crowded [[49 -10] [49 50]])]
+    (doseq [anchor [:atom :attach-to]
+            :let [options {anchor junction :size 5}]]
+      (is (every? true? (map near?
+                             (:points (construction/ring-layout base (assoc options :angle 0)))
+                             (:points (construction/ring-layout base options)))))
+      (is (thrown-with-msg? js/Error #"would cross" (construction/ring-layout crowded (assoc options :angle 0))))
+      (let [explicit (construction/ring-layout crowded (assoc options :angle -30))
+            automatic (construction/ring-layout crowded options)]
+        (is (every? true? (map near? (:points explicit) (:points automatic))))
+        (is (= (boolean (:link explicit)) (boolean (:link automatic))))))
+    (is (thrown-with-msg? js/Error #"would cross" (construction/ring-layout blocked {:atom junction :size 5})))))
+
 (deftest alternating-rings-honour-explicit-hydrogens
   (let [before (assoc m/blank :nodes {1 {:elem :N :hydrogen-count 1 :pos [0 0]}})
         {document :document} (construction/ring before {:atom 1 :size 5 :alternating? true})]

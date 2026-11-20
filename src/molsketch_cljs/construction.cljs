@@ -277,6 +277,34 @@
                   (contains? neighbours start-id))))]
       (some #(and (matches-vertex? % start) (follows-outline? % % (next points))) (keys nodes)))))
 
+(defn- atom-ring-layout [origin size length angle link?]
+  (let [anchor (if link? (v/translate origin (v/rotate-degrees [length 0] angle)) origin)]
+    (cond-> {:points (ring-points anchor size length angle)}
+      link? (assoc :link [origin anchor]))))
+
+(defn- enclosed-atoms [document points shared-atom]
+  (let [edges (partition 2 1 (conj points (first points)))
+        xs (map first points) ys (map second points)
+        l (apply min xs) r (apply max xs) t (apply min ys) b (apply max ys)]
+    (into #{}
+          (keep (fn [[id {[x y :as pos] :pos}]]
+                  (when (and (not= id shared-atom) (<= l x r) (<= t y b)
+                             (v/inside-polygon? edges pos))
+                    id)))
+          (:nodes document))))
+
+(defn- alternative-ring-angles [document atom origin size direction link?]
+  (let [incident (map #(v/angle (v/displacement origin (get-in document [:nodes % :pos])))
+                      (m/neighbours document atom))
+        ;; A shared ring must leave space for both new edges and the full interior wedge.
+        clearance (+ 30 (if link? 0 (- 90 (/ 180 size))))
+        other-sprouts (when link?
+                        (map #(v/angle (v/displacement origin %))
+                             (rest (m/sprout-positions document atom 1))))
+        nearby (map #(+ direction %) [30 -30 60 -60 90 -90 120 -120 150 -150 180])]
+    (filter (fn [angle] (every? #(<= (- clearance 1e-6) (abs (v/signed-angle (- angle %)))) incident))
+            (concat other-sprouts nearby))))
+
 (defn ring-layout [document {:keys [at atom bond attach-to size angle side allow-crossings? allow-overlap?]
                              :or {size 6}}]
   (when-not (and (js/Number.isInteger size) (<= 3 size 12))
@@ -296,27 +324,38 @@
           charges (into {} (keep (fn [[id added]]
                                    (when-let [charge (inferred-bond-charge document id added (get replaced id 0))]
                                      [id charge]))) attachments)
-          layout (if bond
-                   {:points (fused-points document bond size side)}
-                   (let [length (get-in document [:style :bond-length])
-                         direction (or angle (when attach-to (ring-link-angle document attach-to)) (when atom (open-direction document atom)) 0)
-                         origin (get-in document [:nodes (or atom attach-to) :pos] at)
-                         anchor (if attach-to (v/translate origin (v/rotate-degrees [length 0] direction)) origin)]
-                     (cond-> {:points (ring-points anchor size length direction)}
-                       attach-to (assoc :link [origin anchor]))))]
+          anchor-atom (or atom attach-to)
+          length (get-in document [:style :bond-length])
+          origin (get-in document [:nodes anchor-atom :pos] at)
+          direction (or angle (when attach-to (ring-link-angle document attach-to)) (when atom (open-direction document atom)) 0)
+          layout-at #(atom-ring-layout origin size length % (some? attach-to))
+          layout (if bond {:points (fused-points document bond size side)} (layout-at direction))]
       (when (occupied-ring? document (:points layout))
         (throw (ex-info "A ring already occupies this position" {})))
       (when (and bond (not allow-overlap?))
         (when-let [face (get (ring-fills/edge-faces document (m/ends (get-in document [:bonds bond]))) side)]
           (throw (ex-info "This side of the bond already bounds a ring"
                           {:ring-collision (assoc layout :occupied-face (:points face))}))))
-      (when-not allow-crossings?
-        (let [crossed (ring-crossings document layout bond)]
-          (when (seq crossed)
-            (throw (ex-info "Ring would cross existing bonds" {:ring-collision (assoc layout :crossing-bonds crossed)})))))
-      (cond-> layout
-        (seq replaced) (assoc :replaced-hydrogens replaced)
-        (seq charges) (assoc :inferred-charges charges)))))
+      (let [automatic? (and anchor-atom (nil? angle))
+            check-enclosure? (and automatic? (not allow-overlap?))
+            obstruction (fn [candidate]
+                          (if-let [crossed (when-not allow-crossings? (not-empty (ring-crossings document candidate bond)))]
+                            {:crossing-bonds crossed}
+                            (when-let [inside (when check-enclosure? (not-empty (enclosed-atoms document (:points candidate) anchor-atom)))]
+                              {:enclosed-atoms inside})))
+            blocked (obstruction layout)
+            adjusted (when (and blocked automatic?)
+                       (some (fn [direction]
+                               (let [{:keys [points] :as candidate} (layout-at direction)]
+                                 (when (and (not (obstruction candidate)) (not (occupied-ring? document points)))
+                                   candidate)))
+                             (alternative-ring-angles document anchor-atom origin size direction (some? attach-to))))]
+        (when (and blocked (nil? adjusted))
+          (throw (ex-info (if (:crossing-bonds blocked) "Ring would cross existing bonds" "Ring would enclose existing atoms")
+                          {:ring-collision (merge layout blocked)})))
+        (cond-> (or adjusted layout)
+          (seq replaced) (assoc :replaced-hydrogens replaced)
+          (seq charges) (assoc :inferred-charges charges))))))
 
 (defn ring
   "Place a regular ring, optionally sharing an atom or bond, or adding one attachment bond."

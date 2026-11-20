@@ -773,7 +773,8 @@
           [:line (assoc (dissoc attrs :stroke :stroke-width) :data-ring-double-preview true)])
         (when-let [[from to] link]
           (drawing/line from to {:stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom)) :data-ring-link-preview true}))]))
-   (when-let [{:keys [points link crossing-bonds occupied-face]} (get-in state [:gesture :ring-collision])]
+   (when-let [{:keys [points link crossing-bonds enclosed-atoms occupied-face]}
+              (or (get-in state [:gesture :ring-collision]) (get-in state [:ring-preview :ring-collision]))]
      (let [colour "#A86B00"
            dash (str (/ 4 zoom) " " (/ 3 zoom))]
        [:g {:data-ring-preview "blocked" :stroke colour}
@@ -785,7 +786,15 @@
           (drawing/line from to {:stroke-dasharray dash}))
         (for [id crossing-bonds]
           ^{:key id}
-          [:g {:data-ring-crossing id} (bond-highlight document id colour)])]))
+          [:g {:data-ring-crossing id} (bond-highlight document id colour)])
+        (for [id enclosed-atoms
+              :let [[x y] (get-in document [:nodes id :pos])
+                    {:keys [runs box]} (drawing/label-layout document id)]]
+          ^{:key id}
+          [:g {:data-ring-enclosure id}
+           (if (seq runs)
+             (text-highlight (into (first box) (second box)) zoom id colour)
+             [:circle {:cx x :cy y :r (/ 5 zoom)}])])]))
    (when-let [{:keys [mark link]} (:plus-preview state)]
      [:g {:opacity 0.65 :data-plus-preview true :data-plus-link (some-> link :role name)}
       (drawing/plus-artwork mark (assoc (drawing/style document mark) :color "#367d80"))

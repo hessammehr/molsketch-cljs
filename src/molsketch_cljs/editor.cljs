@@ -46,10 +46,12 @@
         ratio (/ zoom next-zoom)]
     {:zoom next-zoom :x (+ px (* (- x px) ratio)) :y (+ py (* (- y py) ratio))}))
 
-(defn track-pointer [{:keys [view] :as state} point modifiers]
-  (let [{:keys [x y zoom]} view]
-    (assoc state :pointer-offset (v/scale (v/displacement [x y] point) zoom)
-                 :pointer-modifiers modifiers)))
+(defn track-pointer [{:keys [view pointer-offset ring-preview-paused?] :as state} point modifiers]
+  (let [{:keys [x y zoom]} view
+        offset (v/scale (v/displacement [x y] point) zoom)]
+    (cond-> (assoc state :pointer-offset offset :pointer-modifiers modifiers)
+      (and ring-preview-paused? (or (nil? pointer-offset) (> (v/distance-squared pointer-offset offset) 1e-6)))
+      (dissoc :ring-preview-paused?))))
 
 (defn pointer-position [{:keys [view size pointer-offset]}]
   (when (and pointer-offset (selection/inside-box? (into [0 0] size) pointer-offset))
@@ -1245,7 +1247,8 @@
     (if (construction/ring-bond-room? document atom 2) :atom :attach-to)))
 
 (defn arm-ring [state size alternating?]
-  (assoc state :tool :ring :ring-size size :alternating alternating? :message nil))
+  (assoc (dissoc state :ring-preview-paused?) :tool :ring :ring-size size
+         :alternating alternating? :message nil))
 
 (defn ring-options [state {:keys [base target start]} point modifiers]
   (let [[kind id] target
@@ -1265,11 +1268,11 @@
 (defn- construction-error [error]
   (let [message (.-message error)]
     (if-let [collision (:ring-collision (ex-data error))]
-      {:error (str message " · Hold Alt while dragging to allow it") :ring-collision collision}
+      {:error (str message " · Drag to try another placement · Hold Alt to allow it") :ring-collision collision}
       {:error message})))
 
 (defn ring-preview [state]
-  (when (and (= :ring (:tool state)) (nil? (:gesture state)))
+  (when (and (= :ring (:tool state)) (not-any? state [:gesture :ring-preview-paused?]))
     (when-let [point (pointer-position state)]
       (let [base (document state)
             options (ring-options state {:base base :target (ring-target state point) :start point}
@@ -1294,7 +1297,7 @@
                 (assoc layout :double-strokes (vec strokes)))
 
               :else layout))
-          (catch :default error (select-keys (construction-error error) [:error])))))))
+          (catch :default error (construction-error error)))))))
 
 (def default-curve-bend 20)
 
@@ -1555,7 +1558,8 @@
                                               (construction/ring-link-angle base id)
                                               (construction/open-direction base id)))))
               {:keys [document selection]} (construction/ring base options)]
-          (-> state (commit (colour-new-items state base document)) (assoc :selection selection :hover nil :message "Ring added")))
+          (-> state (commit (colour-new-items state base document))
+              (assoc :selection selection :hover nil :ring-preview-paused? true :message "Ring added")))
         (catch :default error (assoc state :message (:error (construction-error error))))))
     (arm-ring state size alternating?)))
 
@@ -1675,7 +1679,8 @@
           :bridge (preview-bridge state point modifiers)
           :ring-fill (assoc state :cursor point :hover nil)
           (:plus :shape) (assoc state :cursor point :hover nil)
-          :ring (assoc state :cursor point :hover (ring-target state point) :message nil)
+          :ring (cond-> (assoc state :cursor point :hover (ring-target state point))
+                  (not (:ring-preview-paused? state)) (dissoc :message))
           :arrow (cond-> (assoc state :hover (target state point) :cursor point)
                    (= crowded-curve (:message state)) (dissoc :message))
           (assoc state :hover (target state point) :cursor point))))))
@@ -1815,7 +1820,8 @@
                    (cancel state))
       :bridge (finish-bridge-drag state point modifiers moved?)
       :ring (if (get-in state [:gesture :error]) (cancel state)
-              (assoc (commit state doc) :selection (get-in state [:gesture :selection]) :message "Ring added"))
+              (assoc (commit state doc) :selection (get-in state [:gesture :selection])
+                     :hover nil :ring-preview-paused? true :message "Ring added"))
       :shape (if (get-in state [:gesture :preview]) (commit state doc) (cancel state))
       :ring-fill (if (seq (get-in state [:gesture :painted]))
                    (assoc (commit state doc) :message (if (ring-fill-colour state) "Ring colours applied" "Ring fills cleared"))
@@ -1911,7 +1917,7 @@
   (let [history (:history state)
         updated (step history)]
     (cond-> (-> (if (import-placement? state) (disarm-template state) (cancel state))
-                (dissoc :reaction-edit :bridge :reaction-spacing-message)
+                (dissoc :reaction-edit :bridge :reaction-spacing-message :ring-preview-paused?)
                 (assoc :history updated :selection #{} :hover nil))
       (not (identical? history updated)) (assoc :message message))))
 
