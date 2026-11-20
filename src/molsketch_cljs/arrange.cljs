@@ -178,6 +178,14 @@
   (when-let [sides (pivot-sides document id)]
     (filterv #(not= [0 0] (:limits %)) sides)))
 
+(defn branch-copy-side [document id root]
+  (when-let [bond (get-in document [:bonds id])]
+    (when (m/plain-single-bond? bond)
+      (let [sides (separable-bond-sides document id)]
+        (if root
+          (some #(when (= root (:moving %)) %) sides)
+          (first sides))))))
+
 (defn selected-branch [document selection]
   (when (every? #(#{:nodes :bonds} (first %)) selection)
     (let [atoms (m/selection-nodes document selection)]

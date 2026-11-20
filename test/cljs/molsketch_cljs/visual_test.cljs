@@ -54,6 +54,35 @@
           (.then (fn [_] (fixtures/gallery! cases) (done)))
           (.catch (fn [error] (fixtures/gallery! cases) (is false (str error)) (done)))))))
 
+(deftest copied-branches-match-chemdraw-geometry-and-bond-orders
+  (letfn [(xml [filename]
+            (cdxml/read (fs/readFileSync (str "test/fixtures/" filename ".cdxml") "utf8")))
+          (centred [document]
+            (let [nodes (:nodes document)
+                  origin (v/scale (reduce v/translate [0 0] (map :pos (vals nodes))) (/ 1 (count nodes)))]
+              (update-vals nodes #(update % :pos (partial v/displacement origin)))))
+          (edges [document atom-id]
+            (set (for [bond (vals (:bonds document))]
+                   [(into #{} (map atom-id) (:nodes bond)) (:order bond 1)])))]
+    (let [formyl (xml "transfer/copied-triformyl-reference")
+          hydrazide (xml "transfer/copied-tricarbohydrazide-reference")
+          binary (-> (fs/readFileSync "test/fixtures/native/copied-tricarbohydrazide-resaved.cdx") cdx/read chemdraw/read)]
+      (doseq [[browser native] [[formyl (xml "native/hand-triformyl")]
+                                [hydrazide (xml "native/hand-tricarbohydrazide")]
+                                [hydrazide (xml "native/copied-tricarbohydrazide-resaved")]
+                                [hydrazide binary]]]
+        (let [source (centred browser) target (centred native)
+              kind (juxt :elem (comp boolean :abbreviation))
+              pairs (for [[id node] source
+                          :let [distance #(v/distance (:pos node) (:pos (val %)))
+                                choices (filter #(= (kind node) (kind (val %))) target)
+                                [closest :as nearest] (apply min-key distance choices)]]
+                      [id closest (distance nearest)])
+              matches (into {} (map (fn [[id other]] [id other])) pairs)]
+          (is (= (count source) (count target) (count (set (vals matches)))))
+          (is (every? #(< (nth % 2) 0.005) pairs))
+          (is (= (edges browser matches) (edges native identity))))))))
+
 (deftest ecdysteroid-matches-reference-coordinates-and-wedge-ends
   (when-let [filename (aget js/process.env "MOLSKETCH_REFERENCE_CDXML")]
     (let [reference (cdxml/read (fs/readFileSync filename "utf8"))

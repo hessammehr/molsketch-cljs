@@ -24,6 +24,38 @@
 (defn plan [document selection commands]
   {:version 1 :base (agent/revision document selection) :commands commands})
 
+(deftest copy-branch-retains-its-attachment-geometry-style-and-label
+  (let [base (-> m/blank
+                 (assoc :nodes {1 {:pos [0 0]} 2 {:pos [12 0] :elem :N :hydrogen-count 1}
+                                3 {:pos [18 10]} 4 {:pos [88 80] :elem :O :hydrogen-count 2}})
+                 (m/connect 1 2 {:display :bold :style {:color "#21773F"}})
+                 (m/connect 2 3))
+        command {:op "copy-branch" :bond 5 :root 2 :atom 4 :angle 0 :id "link"}
+        {:keys [document ids]} (agent/execute {:document base :selection #{}} command)
+        link (get-in document (ids "link"))
+        [target nitrogen] (m/ends link)
+        carbon (first (disj (set (m/neighbours document nitrogen)) target))]
+    (is (= [4 nitrogen] (m/ends link)))
+    (is (= {:display :bold :style {:color "#21773F"}} (select-keys link [:display :style])))
+    (is (= [100 80] (get-in document [:nodes nitrogen :pos])))
+    (is (= [106 90] (get-in document [:nodes carbon :pos])))
+    (is (= 1 (get-in document [:nodes target :hydrogen-count])
+           (get-in document [:nodes nitrogen :hydrogen-count])))
+    (is (= (select-keys (:nodes base) [1 2 3]) (select-keys (:nodes document) [1 2 3])))))
+
+(deftest copy-branch-prefers-the-clear-side-and-warns-for-a-blocked-explicit-angle
+  (let [base (-> m/blank
+                 (assoc :nodes {1 {:pos [0 0]} 2 {:pos [12 0]} 3 {:pos [18 10]}
+                                4 {:pos [70 40]} 5 {:pos [56 40]} 6 {:pos [76 29.61]}})
+                 (m/connect 1 2) (m/connect 2 3) (m/connect 4 5))
+        command {:op "copy-branch" :bond 7 :root 2 :atom 4 :id "link"}
+        context {:document base :selection #{}}
+        {:keys [document ids]} (agent/execute context command)
+        [_ root] (m/ends (get-in document (ids "link")))]
+    (is (> (second (get-in document [:nodes root :pos])) 40))
+    (is (thrown-with-msg? js/Error #"overlap existing artwork"
+                          (agent/execute context (assoc command :angle 60))))))
+
 (deftest define-and-rename-an-r-group-through-drawing-commands
   (let [atoms {1 {:pos [50 80]} 2 {:pos [64.4 80]}
                3 {:pos [108 80]} 4 {:pos [122.4 80] :elem :F}

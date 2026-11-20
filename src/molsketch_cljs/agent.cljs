@@ -233,6 +233,7 @@
    "add-atom" [:id :pos :properties] "add-bond" [:id :ends :properties]
    "join" [:from :to :id]
    "fuse-rings" [:from :to :id]
+   "copy-branch" [:bond :root :atom :angle :id]
    "chain" [:id :at :atom :bonds :angle :flip :join]
    "bridge" [:ends :length :elements :side :atoms :bonds]
    "ring" [:at :atom :bond :attach-to :size :angle :side :alternating :allow-crossings :allow-overlap :atoms :bonds :attachment]
@@ -384,6 +385,16 @@
                              {:keys [document title]} (alternatives/define-group document query ports (:name command))]
                          (-> context (assoc :document document :selection (m/expand-selection document #{title}))
                              (bind-id id :objects (second title))))
+      "copy-branch" (let [bond (reference context :bonds (:bond command))
+                          root (when-let [root (:root command)] (reference context :nodes root))
+                          target (reference context :nodes (:atom command))
+                          side (arrange/branch-copy-side document bond root)
+                          _ (require! side "Choose a single attachment bond and the root atom of the branch")
+                          template (templates/branch-template document bond side)
+                          angle (when-some [angle (:angle command)] (finite-number angle "Angle"))
+                          {:keys [document selection attachment]} (editor/template-placement document template nil [:nodes target] angle)]
+                      (-> context (assoc :document document :selection selection)
+                          (bind-id id :bonds attachment)))
       "caption" (let [object-id (m/next-id document)
                       caption (caption-properties {:kind :text :pos (point (:pos command))} command)]
                   (-> context (assoc-in [:document :objects object-id] caption)

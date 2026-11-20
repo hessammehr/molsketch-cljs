@@ -46,6 +46,7 @@
      "OR" (update-in methoxy [:nodes 2] merge r-group)
      "NHMe" methylamine
      "NHCH3" methylamine
+     "NHNH2" (fragment [[{:elem :N :hydrogen-count 1} 0 0] [:N 0.5 h]] [[1 2]])
      "OEt" (fragment [[:O 0 0] [:C 0.5 h] [:C 1.5 h]] [[1 2] [2 3]])
      "CN" (fragment [[:C 0 0] [:N 1 0]] [[1 2 3]])
      "NC" (fragment [[positive-n 0 0] [{:elem :C :charge -1 :hydrogen-count 0} 1 0]] [[1 2 3]])

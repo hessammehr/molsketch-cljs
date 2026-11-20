@@ -303,9 +303,14 @@
     (-> state cancel (dissoc :template-point :reaction-edit)
         (assoc :template template :tool :template :hover nil :message (template-join-hint join-kind)))))
 
+(defn arm-branch-copy [state bond side]
+  (-> state
+      (arm-template (templates/branch-template (document state) bond side))
+      (assoc :message "Point at an atom to preview a copy · Esc finishes")))
+
 (defn disarm-template [state]
   (-> state cancel (dissoc :template :template-point :template-modifiers)
-      (assoc :tool :select :hover nil :message "Placement cancelled")))
+      (assoc :tool :select :hover nil :message (if (get-in state [:template :branch]) "Branch copying finished" "Placement cancelled"))))
 
 (defn import-message [message fragment]
   (str message (when-let [warning (first (:warnings fragment))] (str " · " (:message warning)))))
@@ -317,26 +322,31 @@
         (assoc :selection selection :hover nil :tool :select :last-insert {:pos position :cursor (:cursor state)}
                :message (import-message (if (seq (:schemes fragment)) "Reaction inserted" "Structure inserted") fragment)))))
 
-(defn template-placement [document {:keys [fragment anchor angle edge side import-source join-kind]}
+(defn template-placement [document {:keys [fragment anchor angle edge side import-source join-kind branch]}
                           position [kind id] direction & [free?]]
   (case kind
-    :nodes (templates/attach document fragment id {:anchor anchor :angle direction :turn (if (some? direction) 0 angle)})
+    :nodes (templates/attach document fragment id {:anchor anchor :angle direction :turn (if (some? direction) 0 angle)
+                                                  :branch branch})
     :bonds (templates/fuse document fragment id {:edge edge :side (or direction side)})
     (let [place (if import-source templates/place-import templates/place)
+          _ (when branch (throw (ex-info "Choose an atom for the copied branch" {})))
           _ (when (and import-source (not free?) join-kind) (throw (ex-info (template-join-hint join-kind) {})))
           [document selection] (place document fragment position (or direction angle))]
       {:document document :selection selection :position position})))
 
 (defn commit-template [state {:keys [document selection attachment fusion position]}]
-  (let [{:keys [name import-source]} (:template state)
+  (let [{:keys [name import-source branch]} (:template state)
         selection (if-let [bond (and import-source (get-in document [:bonds (or attachment fusion)]))]
                     (m/expand-selection document (m/molecular-items document (m/component document (first (m/ends bond)))))
-                    selection)]
-    (cond-> (-> state (commit document) (dissoc :template :template-point :template-preview :template-modifiers)
-                (assoc :selection selection :hover nil :tool :select
-                       :message (import-message (str (cond fusion "Fused " attachment "Attached " :else "Placed ") name)
-                                                import-source)))
-      (and import-source position) (assoc :last-insert {:pos position :cursor (:cursor state)}))))
+                    selection)
+        state (-> state (commit document) (dissoc :template-point :template-preview :template-modifiers)
+                  (assoc :selection selection :hover nil))]
+    (if branch
+      (assoc state :message "Branch copied · click another atom or press Esc")
+      (cond-> (assoc (dissoc state :template) :tool :select
+                     :message (import-message (str (cond fusion "Fused " attachment "Attached " :else "Placed ") name)
+                                              import-source))
+        (and import-source position) (assoc :last-insert {:pos position :cursor (:cursor state)})))))
 
 (defn place-template [state position]
   (if (:gesture state) state
@@ -625,9 +635,9 @@
     (or (when-let [id (atom-at doc point atom-radius :pick)] [:nodes id])
         (when-let [id (selection/bond-at doc point radius)] [:bonds id]))))
 
-(defn template-target [{:keys [import-source join-kind snap?]} hit modifiers]
+(defn template-target [{:keys [import-source join-kind snap? branch]} hit modifiers]
   (let [kind (first hit)]
-    (when (and snap? (#{:nodes :bonds} kind) (not (:alt modifiers))
+    (when (and snap? (#{:nodes :bonds} kind) (or branch (not (:alt modifiers)))
                (if join-kind (= kind join-kind) (or (not import-source) (:shift modifiers))))
       hit)))
 

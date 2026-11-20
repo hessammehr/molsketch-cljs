@@ -207,39 +207,65 @@
         [(+ axis 120) (- axis 120)])
       [(construction/open-direction document id)])))
 
-(defn attachment-transform [document fragment target anchor angle turn]
+(defn branch-template [document id {:keys [fixed moving atoms]}]
+  (let [position #(get-in document [:nodes % :pos])]
+    {:name "branch" :anchor moving :join-kind :nodes :snap? true
+     :fragment (m/copy-document document (m/molecular-items document atoms))
+     :branch {:axis (v/displacement (position moving) (position fixed))
+              :bond (select-keys (get-in document [:bonds id]) [:display :style])}}))
+
+(defn- branch-placement-blocked? [points edges occupied bonds start gap]
+  (or (some (fn [point]
+              (or (some #(< (v/distance point %) gap) occupied)
+                  (some (fn [[a b]] (< (v/distance-line-section a b point) gap)) bonds)))
+            points)
+      (some (fn [[a b :as edge]]
+              (or (some #(crossings/crossing-point [edge %]) bonds)
+                  (some #(and (not= start %) (< (v/distance-line-section a b %) gap)) occupied)))
+            edges)))
+
+(defn attachment-transform [document fragment target anchor angle turn axis]
   (let [start (get-in document [:nodes target :pos])
         origin (get-in fragment [:nodes anchor :pos])
-        length (get-in document [:style :bond-length])
+        length (if axis (v/len axis) (get-in document [:style :bond-length]))
         occupied (map :pos (vals (:nodes document)))
+        gap (* 0.35 (get-in document [:style :bond-length]))
+        axes (fn [drawing] (map (fn [b] (mapv #(get-in drawing [:nodes % :pos]) (m/ends b)))
+                               (vals (:bonds drawing))))
+        old-bonds (when axis (axes document))
+        fragment-bonds (when axis (axes fragment))
         overlap (fn [point other] (max 0 (- 0.95 (/ (v/distance-squared point other) (* length length)))))]
-    (->> (for [direction (if (some? angle) [angle] (attachment-directions document target))
-               local (attachment-directions fragment anchor)
-               :let [direction (+ direction turn)
-                     endpoint (v/translate start (v/rotate-degrees [length 0] direction))
-                     rotation (- (+ direction 180) local)
-                     transform #(v/translate endpoint (v/rotate-degrees (v/displacement origin %) rotation))
-                     points (map (comp transform :pos) (vals (:nodes fragment)))
-                     crowding (reduce + (for [p points q occupied] (overlap p q)))]]
-           {:transform transform :rank [crowding (abs (- (mod (+ rotation 180) 360) 180))]})
-         (sort-by :rank)
-         first :transform)))
+    (let [candidates (for [direction (if (some? angle) [angle] (attachment-directions document target))
+                           local (if axis [(v/angle axis)] (attachment-directions fragment anchor))
+                           :let [direction (+ direction turn)
+                                 endpoint (v/translate start (v/rotate-degrees [length 0] direction))
+                                 rotation (- (+ direction 180) local)
+                                 transform #(v/translate endpoint (v/rotate-degrees (v/displacement origin %) rotation))
+                                 points (map (comp transform :pos) (vals (:nodes fragment)))
+                                 edges (when axis (cons [start endpoint] (map #(mapv transform %) fragment-bonds)))]
+                           :when (not (and axis (branch-placement-blocked? points edges occupied old-bonds start gap)))]
+                       {:transform transform
+                        :rank [(reduce + (for [p points q occupied] (overlap p q)))
+                               (abs (v/signed-angle rotation))]})]
+      (:transform (first (sort-by :rank candidates))))))
 
 (defn attach
   "Join a rigid copy to an existing atom with a single bond."
-  [document fragment target {:keys [anchor angle turn] :or {turn 0}}]
+  [document fragment target {:keys [anchor angle turn branch] :or {turn 0}}]
   (let [anchor (or anchor (attachment-anchor fragment))]
-    (when-not (attachment-site? fragment anchor)
+    (when-not (or branch (attachment-site? fragment anchor))
       (throw (ex-info "The template needs an attachment atom with room for a single bond" {:atom anchor})))
     (when-not (attachment-site? document target)
-      (throw (ex-info "This atom has no room for a template bond" {:atom target})))
-    (let [f (attachment-transform document fragment target anchor angle turn)
+      (throw (ex-info (if branch "This atom has no room for a copied branch" "This atom has no room for a template bond")
+                      {:atom target})))
+    (let [f (attachment-transform document fragment target anchor angle turn (:axis branch))
+          _ (when-not f (throw (ex-info "The copied branch would overlap existing artwork" {:atom target})))
           [added selection ids] (m/append-document document (m/transform-selection fragment #{} f) [0 0])
           id (m/next-id added)
           new-anchor (ids [:nodes anchor])
           imports (count (:cdx-imports added))
-          replaced (construction/hydrogen-replacements added {target 1 new-anchor 1})
-          connected (reduce-kv construction/consume-hydrogens (m/connect added target new-anchor) replaced)
+          replaced (construction/hydrogen-replacements added (cond-> {target 1} (nil? branch) (assoc new-anchor 1)))
+          connected (reduce-kv construction/consume-hydrogens (m/connect added target new-anchor (:bond branch)) replaced)
           connected (drawing/reflow-imported-labels added connected [target new-anchor])
           joined (cond-> connected
                    (> imports (count (:cdx-imports document)))

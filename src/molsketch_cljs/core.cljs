@@ -1868,7 +1868,9 @@
     :template
     (when (get-in state [:template :snap?])
       [:div.tool-controls
-       [toolbar-button session "Choose join site…" nil false #(assoc-in % [:template :site-picker?] true)]])
+       (if (get-in state [:template :branch])
+         [toolbar-button session "Done copying" "Esc" false editor/disarm-template]
+         [toolbar-button session "Choose join site…" nil false #(assoc-in % [:template :site-picker?] true)])])
     (:select :lasso)
     (when-not (some state [:gesture :arrow-edit :atom-edit :bond-edit :text-edit])
       (let [document (editor/document state)
@@ -1942,12 +1944,12 @@
     (when (pos? replaced)
       (str " · Replaces " replaced (if (= 1 replaced) " hydrogen" " hydrogens")))))
 
-(defn- template-status [{:keys [gesture template-preview]}]
+(defn- template-status [{:keys [gesture template-preview template]}]
   (let [{:keys [attachment fusion error replaced-hydrogens]} (or gesture template-preview)
         action (if gesture "Release to " "Click or press Enter to ")]
     (cond
       error error
-      attachment (str action "attach" (hydrogen-replacement-note replaced-hydrogens))
+      attachment (str action (if (:branch template) "copy the branch here" "attach") (hydrogen-replacement-note replaced-hydrogens))
       fusion (str action "fuse · [ / ] switch side"))))
 
 (defn tool-hint [state]
@@ -2163,13 +2165,17 @@
        (let [preview (case (:tool state)
                        :template (:template-preview state)
                        :bridge (when-not (:gesture state) (get-in state [:bridge :result]))
-                       nil)]
+                       nil)
+             branch-copy (when (get-in state [:template :branch]) (or (:gesture state) preview))]
          [:g {:data-canvas-layer true
+              :data-branch-copy-preview (when (:attachment branch-copy) true)
               :transform (str "scale(" zoom ") translate(" (- x) " " (- y) ")")}
           [drawing/structure (or (:document aligned) (:document preview) ring-document document)
            (or (:base alignment) (:base branch) (:base spacing) (get-in state [:gesture :base])
+               (when (get-in state [:template :branch]) (:base preview))
                (when ring-document document))]
-          (when (and (= :template (:tool state)) (:template-point state) (nil? (:gesture state)) (nil? preview))
+          (when (and (= :template (:tool state)) (:template-point state) (nil? (:gesture state)) (nil? preview)
+                     (not (get-in state [:template :branch])))
             (let [{:keys [fragment angle import-source]} (:template state)
                   positioned (if import-source templates/positioned-import templates/positioned)]
               [:g {:opacity 0.45 :pointer-events "none"}
@@ -2191,8 +2197,9 @@
                            :stroke-width (/ 2 zoom) :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))}]))])
             (:bond-edit state) [bond-end-labels document (get-in state [:bond-edit :id]) zoom]
             :else [:<>
-                   [overlay (or ring-document document)
+                   [overlay (or (:document branch-copy) ring-document document)
                     (cond-> state (:target preview) (assoc :hover (:target preview))
+                            (:attachment branch-copy) (assoc :selection (:selection branch-copy))
                             (:cleanup-edit state) (assoc :hover nil))]
                    (when-let [pivot (get-in state [:gesture :branch-preview])]
                      [branch-overlay document pivot zoom])])])]

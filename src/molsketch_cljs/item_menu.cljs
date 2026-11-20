@@ -104,6 +104,11 @@
         entity (get-in document target)
         abbreviation (when atom? (:abbreviation entity))
         selection (:selection state)
+        branch (when-not atom?
+                 (let [id (second target)
+                       selected (m/selection-nodes document selection)]
+                   (or (when (= 1 (count selected)) (arrange/branch-copy-side document id (first selected)))
+                       (arrange/branch-copy-side document id nil))))
         stereocentre (when-not atom? (m/wedged-atom entity))
         center (editor/stereocentre-target document target)
         stereo-items (cond
@@ -183,6 +188,10 @@
        [:button {:type "button" :role "menuitem"
                  :on-click #(choose (fn [] (swap! app-state editor/begin-branch-edit (second target))) false)}
         "Rotate branch…"])
+     (when branch
+       [:button {:type "button" :role "menuitem"
+                 :on-click #(choose (fn [] (swap! app-state editor/arm-branch-copy (second target) branch)) false)}
+        "Copy branch to atom…"])
      (when (and (not atom?) (seq (arrange/alkene-sides document (second target))))
        [:button {:type "button" :role "menuitem" :on-click #(choose (fn [] (flip! (second target))) false)}
         "Flip alkene geometry…"])

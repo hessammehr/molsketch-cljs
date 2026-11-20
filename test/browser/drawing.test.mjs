@@ -9893,3 +9893,125 @@ test("edit atom lists from their visible labels and reopen the query exports", a
   await label("I").waitFor();
   await label("NOT [F,Cl,Br]").waitFor({ state: "detached" });
 });
+
+async function stampReferenceBranches(t, example) {
+  const { page, tools, canvas, tool, click, drag, point, countBonds } = await drawing(t);
+  const hydrazide = example === "tricarbohydrazide";
+  const branchBonds = hydrazide ? 3 : 2;
+  const firstCount = 6 + branchBonds, secondCount = firstCount + branchBonds, fullCount = secondCount + branchBonds;
+  const status = page.getByRole("status");
+  const centre = [480, 310], r = 36;
+  const vertex = degrees => centre.map((v, axis) => v + r * [Math.cos, Math.sin][axis](degrees * Math.PI / 180));
+  const [ne, south, nw] = [-30, 90, 210].map(vertex);
+  const stem = ne.map((v, axis) => v + ne[axis] - centre[axis]);
+  const oxygen = [stem[0] + r * Math.cos(Math.PI / 6), stem[1] + r / 2];
+  const sourceBond = ne.map((v, axis) => (v + stem[axis]) / 2);
+  const highlight = canvas.locator("[data-branch-copy-preview]");
+  const label = canvas.getByText("O", { exact: true });
+  await tool("Benzene");
+  await drag(centre, vertex(30));
+  await countBonds(6);
+  await tool("Bond");
+  await drag(ne, stem);
+  await tool("Double bond");
+  await drag(stem, oxygen);
+  await tool("Oxygen (O)");
+  await click(...oxygen);
+  await label.waitFor();
+  if (hydrazide) {
+    const tip = [stem[0], stem[1] - r];
+    await tool("Bond");
+    await drag(stem, tip);
+    await tool("Text");
+    await click(...tip);
+    const formula = page.getByRole("textbox", { name: "Atom or label", exact: true });
+    await formula.fill("NHNH₂");
+    await formula.press("Enter");
+    await formula.waitFor({ state: "detached" });
+  }
+  await countBonds(firstCount);
+  const original = await lineGeometry(canvas);
+
+  async function copyBranch() {
+    await canvas.click({ position: { x: sourceBond[0], y: sourceBond[1] }, button: "right" });
+    await page.getByRole("menuitem", { name: "Copy branch to atom…" }).click();
+    await page.getByRole("button", { name: "Done copying" }).waitFor();
+  }
+  async function hoverAt(site) {
+    await page.mouse.move(...await point(site));
+  }
+
+  await copyBranch();
+  await hoverAt(ne);
+  await status.getByText("This atom has no room for a copied branch").waitFor();
+  assert.equal(await highlight.count(), 0);
+  await hoverAt(south);
+  await highlight.waitFor();
+  await countBonds(secondCount);
+  await screenshot(page, `copied-${example}-preview.png`);
+  await canvas.press("Escape");
+  await countBonds(firstCount);
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  await copyBranch();
+  await click(...south);
+  await status.getByText("Branch copied", { exact: false }).waitFor();
+  await countBonds(secondCount);
+  await hoverAt(nw);
+  await highlight.waitFor();
+  await click(...nw);
+  await page.getByRole("button", { name: "Done copying" }).click();
+  await countBonds(fullCount);
+  await label.nth(2).waitFor();
+  await canvas.press("Control+z");
+  await countBonds(secondCount);
+  await canvas.press("Control+z");
+  await countBonds(firstCount);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("Control+Shift+z");
+  await countBonds(secondCount);
+  await canvas.press("Control+Shift+z");
+  await countBonds(fullCount);
+  await click(850, 410);
+  await screenshot(page, `copied-${example}-reference.png`);
+
+  const file = tools.getByText("File", {exact: true});
+  async function save(format) {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
+    const name = `copied-${example}-reference.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    return { name, buffer: await readFile(await download.path()), mimeType: "application/octet-stream" };
+  }
+  const expected = hydrazide ? "NNC(=O)c1cc(C(=O)NN)cc(C(=O)NN)c1" : "O=Cc1cc(C=O)cc(C=O)c1";
+  const identity = async () => assert.equal((await save("smiles")).buffer.toString().trim(), expected);
+  await identity();
+  const xml = await save("cdxml");
+  const binary = await save("cdx");
+  for (const drawingFile of [xml, binary]) {
+    await file.click();
+    await tools.getByRole("button", {name: "New drawing", exact: true}).click();
+    await countBonds(0);
+    await file.click();
+    await tools.locator('input[type="file"]').setInputFiles(drawingFile);
+    await countBonds(fullCount);
+    await identity();
+  }
+  const parsed = new DOMParser().parseFromString(xml.buffer.toString(), "application/xml");
+  const fragment = parsed.getElementsByTagName("fragment")[0];
+  const items = Array.from(fragment.childNodes);
+  const coordinates = new Map(items.filter(n => n.nodeName === "n").map(n => [
+    n.getAttribute("id"), n.getAttribute("p").split(" ").map(Number),
+  ]));
+  for (const b of items.filter(item => item.nodeName === "b")) {
+    const [p,q] = ["B","E"].map(key => coordinates.get(b.getAttribute(key)));
+    near(Math.hypot(p[0]-q[0],p[1]-q[1]), 14.3984375, 0.005);
+  }
+}
+
+for (const example of ["triformyl", "tricarbohydrazide"]) {
+  test(`stamp the reference ${example} branches from a blank canvas`, t => stampReferenceBranches(t, example));
+}
