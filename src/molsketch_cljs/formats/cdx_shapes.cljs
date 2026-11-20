@@ -51,3 +51,54 @@
              0x20d (encode center) 0x20e (encode major) 0x20f (encode minor)
              0x301 (cdx/bytes color-id 2)}
       (some? corner-radius) (assoc 0xa3c (cdx/bytes corner-radius 2)))))
+
+(defn- oval-from-cubics [segments]
+  (when (= 4 (count segments))
+    (let [[major side opposite minor] (mapv first segments)
+          center (curves/interpolate (curves/interpolate major opposite 0.5)
+                                     (curves/interpolate side minor 0.5) 0.5)
+          axes {:center center :major major :minor minor}]
+      (when-let [{:keys [orientation]} (curves/ellipse-basis axes)]
+        (let [expected (curves/ellipse major major (assoc axes :angle (* 360 orientation)))]
+          ;; Native CDXML can round both the axes and the handles to hundredths of a point.
+          (when (every? #(< % 0.02) (map v/distance (mapcat identity segments) (mapcat identity expected)))
+            axes))))))
+
+(defn read-closed-curve [properties {:keys [beziers outer-controls head tail line-type]}]
+  (let [field #(cdx/integer (get properties % [0]) false)
+        flags (field 0xa08)
+        fill (field 0xa37)
+        filled? (or (= fill 2) (and (zero? fill) (pos? (bit-and flags 128))))
+        closed? (or (odd? flags) (= 1 (field 0xa38)))]
+    (when (and (seq beziers) closed? (= head tail :none)
+               (<= fill 2) (zero? (bit-and flags (bit-not 135)))
+               (#{0 1 2} (field 0xa01))
+               (or (not filled?) (nil? (properties 0x302)) (= (field 0x301) (field 0x302))))
+      (let [axes (oval-from-cubics beziers)]
+        (cond-> (merge axes {:kind :shape :shape (if axes :oval :closed-curve)
+                             :beziers beziers :outer-controls outer-controls})
+          filled? (assoc :filled? true)
+          (or (= line-type :dash) (pos? (bit-and flags 2))) (assoc :dashed? true)
+          (or (= line-type :bold) (pos? (bit-and flags 4))) (assoc :bold? true))))))
+
+(defn curve-properties [{:keys [beziers outer-controls filled? dashed? bold?] :as object} style color-id]
+  (let [path (or beziers (shapes/path object style))
+        start (ffirst path) end (peek (peek path))
+        points (concat [(:from outer-controls start) start]
+                       (mapcat rest path) [(:to outer-controls end)])
+        flags (bit-or 1 (if filled? 128 0) (if (and dashed? (not filled?)) 2 0) (if bold? 4 0))
+        color (cdx/bytes color-id 2)]
+    (cond-> {0xa08 (cdx/bytes flags 2)
+             0xa23 (into (cdx/bytes (count points) 2) (mapcat cdx/point) points) 0x301 color}
+      filled? (assoc 0xa37 [2 0] 0x302 color))))
+
+(defn binary-closure [properties]
+  ;; CDXML's Closed attribute shares a tag with binary CurveSpacing.
+  (-> properties (dissoc 0xa38)
+      (update 0xa08 #(cdx/bytes (bit-or 1 (cdx/integer (or % [0]) false)) 2))))
+
+(defn oval-as-curve [source object style color-id]
+  (-> source
+      (assoc :tag 0x8008)
+      (update :properties #(merge (dissoc % 0x204 0x205 0x20d 0x20e 0x20f 0xa00 0xa01 0xa04 0xa3d 0x302)
+                                   (curve-properties object style color-id)))))

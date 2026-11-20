@@ -222,14 +222,20 @@
                      (concat (filter resource? children) (remove resource? children))) children)]
     (when-let [name (or (tag-name object) (:name source))] (element name attrs children))))
 
+(defn- serialize [document tree]
+  (if (and (:xml-original tree) (identical? tree (get-in document [:cdx-source :tree]))) (:xml-original tree)
+    (str "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+         "<!DOCTYPE CDXML SYSTEM \"http://www.cambridgesoft.com/xml/cdxml.dtd\">\n"
+         (apply str (map xml/write-tree (get-in tree [:xml-surrounding :before])))
+         (xml/write-tree (tree-element tree tree))
+         (apply str (map xml/write-tree (get-in tree [:xml-surrounding :after]))))))
+
 (defn write [document]
-  (let [tree (chemdraw/write document)]
-    (if (and (:xml-original tree) (identical? tree (get-in document [:cdx-source :tree]))) (:xml-original tree)
-      (str "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-           "<!DOCTYPE CDXML SYSTEM \"http://www.cambridgesoft.com/xml/cdxml.dtd\">\n"
-           (apply str (map xml/write-tree (get-in tree [:xml-surrounding :before])))
-           (xml/write-tree (tree-element tree tree))
-           (apply str (map xml/write-tree (get-in tree [:xml-surrounding :after])))))))
+  (serialize document (chemdraw/write document)))
+
+(defn write-for-transfer [document]
+  (let [document (chemdraw/place-on-page document)]
+    (serialize document (chemdraw/write-for-transfer document))))
 
 (def special-properties #{0x100 0x300 0x700 0x80a 0x80b})
 
@@ -243,7 +249,7 @@
                      (and regrouped? (seq (remove (get special-attributes "s") (keys (:attrs run))))))) runs))))
 
 (defn export-warnings [document]
-  (let [tree (chemdraw/write document)
+  (let [tree (chemdraw/write-for-transfer document)
         objects (tree-seq #(seq (:children %)) :children tree)
         unknown-objects (filter #(nil? (or (tag-name %) (get-in % [:xml :name]))) objects)
         unknown (for [object objects

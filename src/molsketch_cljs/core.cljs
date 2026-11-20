@@ -258,7 +258,7 @@
                    :svg (transfer/download (svg/write document) "image/svg+xml" "structure.svg")
                    :emf (transfer/download (emf/write document) "image/emf" "structure.emf")
                    :cdx (transfer/download (chemdraw/write-binary document) "chemical/x-cdx" "structure.cdx")
-                   :cdxml (transfer/download (cdxml/write (chemdraw/place-on-page document)) "chemical/x-cdxml" "structure.cdxml")
+                   :cdxml (transfer/download (cdxml/write-for-transfer document) "chemical/x-cdxml" "structure.cdxml")
                    (:mol :sdf)
                    (-> (chemistry/export-ctfile document format)
                        (.then (fn [{:keys [text warnings]}]

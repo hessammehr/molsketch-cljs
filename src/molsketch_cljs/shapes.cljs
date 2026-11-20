@@ -28,10 +28,13 @@
                           (cons (peek arcs) arcs) arcs)))
       (mapv curves/line vertices following))))
 
-(defn path [{:keys [shape major corner-radius] :or {corner-radius 0} :as object} style]
-  (case shape
-    :rectangle (rectangle-path (corners object) (* 0.01 corner-radius (:line-width style)))
-    :oval (curves/ellipse major major (assoc object :angle 360))))
+(defn path [{:keys [shape major corner-radius beziers] :or {corner-radius 0} :as object} style]
+  (if (seq beziers)
+    (let [start (ffirst beziers) end (peek (peek beziers))]
+      (cond-> beziers (not= start end) (conj (curves/line end start))))
+    (case shape
+      :rectangle (rectangle-path (corners object) (* 0.01 corner-radius (:line-width style)))
+      :oval (curves/ellipse major major (assoc object :angle 360)))))
 
 (defn bounds-points [object style]
   (let [outline (curves/bounds-points (path object style))

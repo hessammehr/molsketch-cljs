@@ -3,7 +3,6 @@
             [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.atoms :as atoms]
-            [molsketch-cljs.curves :as curves]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-anchors :as anchors]
             [molsketch-cljs.formats.cdx-arc :as arc]
@@ -539,8 +538,11 @@
                              (merge common arrow {:style (merge (:style common) (:style arrow))}))))
                   0x8008
                   (when-let [arrow (read-curve object (:style @result))]
-                    (swap! result assoc-in [:objects id]
-                           (merge common arrow {:style (merge (:style common) (:style arrow))})))
+                    (when (pos? (number-prop object 0x11 1))
+                      (swap! result assoc-in [:objects id]
+                             (if-let [shape (shapes/read-closed-curve (:properties object) arrow)]
+                               (merge common shape)
+                               (merge common arrow {:style (merge (:style common) (:style arrow))})))))
                   ;; Old graphics shadowed by a modern arrow are deliberately not drawn twice.
                   (doseq [[i child] (map-indexed vector (:children object))
                           :when (not (and (= (:tag child) 0x8007) (prop child 0x13)))]
@@ -882,6 +884,15 @@
       (-> graphic (update :properties dissoc 0xa24 0xa25)
           (update :children #(filterv (complement bracket-tag?) %))))))
 
+(defn- shape-tree [document resources id object]
+  (let [style (drawing/style document object)
+        color (color-id resources (:color style))
+        curve? (seq (:beziers object))
+        geometry (if curve? (shapes/curve-properties object style color) (shapes/properties object color))]
+    {:tag (if curve? 0x8008 0x8007) :id id :children []
+     :properties (cond-> (merge (geometry-style-properties (:style object)) geometry)
+                   (some? (:z-order object)) (assoc 0xa (cdx/bytes (:z-order object) 2)))}))
+
 (defn object-tree [document resources id object]
   (case (:kind object)
     :text (let [runs (or (:runs object) [{:text (:text object)}])
@@ -893,10 +904,7 @@
                                    0x708 [0]}
                             box (assoc 0x204 (vec (mapcat cdx/point box))))})
     :plus (object-tree document resources id (plus-caption document object))
-    :shape {:tag 0x8007 :id id :children []
-            :properties (cond-> (merge (geometry-style-properties (:style object))
-                                       (shapes/properties object (color-id resources (:color (drawing/style document object)))))
-                          (some? (:z-order object)) (assoc 0xa (cdx/bytes (:z-order object) 2)))}
+    :shape (shape-tree document resources id object)
     :bracket (let [{:keys [line-width color]} (drawing/style document object)
                    graphic {:tag 0x8007 :id id :children []
                             :properties {0xa00 [6 0] 0xa06 [(bracket-codes (:bracket-type object)) 0]
@@ -927,9 +935,10 @@
       (seq (m/bracket-crossings after)) (#(write-bracket-label document resources % after)))))
 
 (defn patch-shape [document resources object before after]
-  (let [color (color-id resources (:color (drawing/style document after)))]
+  (let [{:keys [tag properties]} (shape-tree document resources (:id object) after)]
     (-> (patch-geometry-style object (:style before) (:style after))
-        (update :properties merge (shapes/properties after color)))))
+        (assoc :tag tag)
+        (update :properties #(merge (dissoc % 0xa3c 0xa37) properties)))))
 
 (defn patch-arrow [document resources id original object]
   (let [generated (object-tree document resources id object)
@@ -968,21 +977,23 @@
   (when (some (comp seq :pluses) (mapcat val (:schemes document)))
     ["ChemDraw displays plus signs as captions. New and edited native exports retain their reaction-step links for reopening in Molsketch."]))
 
-(declare write)
+(declare write write-for-transfer)
 
-(defn- circle-near-chemistry? [document]
+(defn- near-chemistry-ovals [document]
   (let [molecules (delay (for [ids (m/components document) :when (> (count ids) 1)
                                :let [positions (map #(get-in document [:nodes % :pos]) ids)
                                      xs (map first positions) ys (map second positions)]]
                            [(apply min xs) (apply min ys) (apply max xs) (apply max ys)]))]
-    (some (fn [{:keys [shape center major] :as object}]
-            (when (and (= :oval shape) (:circular? (curves/ellipse-basis object)))
-              (let [box (v/segment-box [center center] (v/distance center major))]
-                (some #(v/boxes-intersect? box %) @molecules)))) (vals (:objects document)))))
+    (into #{} (keep (fn [[id object]]
+                      (when (and (= :oval (:shape object)) (empty? (:beziers object)))
+                        (let [box (drawing/bounds document [] [id])]
+                          (when (some #(v/boxes-intersect? box %) @molecules) id))))) (:objects document))))
 
 (defn bond-warnings
   ([document] (bond-warnings document (when (or (:cdx-source document) (seq (:cdx-imports document))
-                                               (seq (m/current-aromatic document)) (seq (spacing/point-bonds document))) (write document))))
+                                               (seq (m/current-aromatic document)) (seq (spacing/point-bonds document))
+                                               (seq (near-chemistry-ovals document)))
+                                       (write-for-transfer document))))
   ([document tree]
    (cond-> (spacing/warnings document tree)
      (:aromatic-omissions tree)
@@ -1000,8 +1011,8 @@
      (conj "ChemDraw 18 can shift centred abbreviations with multiple attachments. SVG preserves their placement.")
      (some #(and (= 2 (:order %)) (= :dash (:display2 %))) (abbreviations/chemical-bonds document))
      (conj "ChemDraw 18 saves a double bond with a dashed secondary stroke as bond order 1.5 in the tested import. Verify the intended bond type after transfer.")
-     (circle-near-chemistry? document)
-     (conj "ChemDraw 18 can change bond orders when a graphic circle overlaps a molecule's bounds. Move the circle clear of the molecule before transfer."))))
+     (:nonchemical-ovals? tree)
+     (conj "Nearby circles and ovals use editable ChemDraw curves to preserve bond orders."))))
 
 (defn cdx-radical-warnings [document]
   (cond-> (vec (radical-warnings document))
@@ -1049,8 +1060,9 @@
 (defn export-warnings [document]
   (let [tree (when (or (:cdx-source document) (seq (:cdx-imports document))
                       (seq (m/current-aromatic document)) (seq (m/stereo-group-keys document))
-                      (seq (spacing/point-bonds document))
-                      (some #(= :bracketed-group (:feature %)) (:warnings document))) (write document))]
+                      (seq (spacing/point-bonds document)) (seq (near-chemistry-ovals document))
+                      (some #(= :bracketed-group (:feature %)) (:warnings document)))
+               (write-for-transfer document))]
     (cond-> (vec (concat (arrow-warnings document) (reaction-warnings document) (cdx-radical-warnings document)
                          (cdx-caption-warnings document) (bond-warnings document tree)
                          (stereo-warnings tree) (bracket-warnings document tree) (ring-fill-warnings document)))
@@ -1486,6 +1498,23 @@
         reoriented-reaction-maps? (reactions/write-map-order (:schemes document)))
       (write-edited document))))
 
+(defn write-for-transfer
+  "Encode native artwork without letting free ovals be interpreted as chemistry."
+  [document]
+  (let [tree (write document)
+        ids (near-chemistry-ovals document)]
+    (if (empty? ids) tree
+      (let [resources {:colors (color-table tree)}]
+        (letfn [(convert [source]
+                  (let [id (:id source)
+                        object (get-in document [:objects id])]
+                    (if (and (ids id) (= :oval (source/shape-type source)))
+                      (let [style (drawing/style document object)]
+                        (shapes/oval-as-curve source object style (color-id resources (:color style))))
+                      (cond-> source (seq (:children source)) (update :children #(mapv convert %))))))]
+          (let [updated (convert tree)]
+            (if (= updated tree) tree (assoc updated :nonchemical-ovals? true))))))))
+
 (defn compact-source
   "Resolve copy records before portable serialization. Selected artwork must not
   embed unselected source objects or their old baselines in SVG/clipboard data."
@@ -1525,5 +1554,19 @@
         (if (= [0 0] delta) document
             (m/transform-selection document (m/all-items document) #(v/translate % delta))))))
 
+(defn- binary-closed-shapes [tree document]
+  (let [closed-ids (into #{} (keep (fn [[id object]]
+                                    (when (and (= :shape (:kind object)) (seq (:beziers object))) id)))
+                         (:objects document))]
+    (if (empty? closed-ids) tree
+      (letfn [(visit [object]
+                (cond-> object
+                  (and (= 0x8008 (:tag object)) (closed-ids (:id object))
+                       (#{[0] [1]} (prop object 0xa38)))
+                  (update :properties shapes/binary-closure)
+                  (seq (:children object)) (update :children #(mapv visit %))))]
+        (visit tree)))))
+
 (defn write-binary [document]
-  (-> document (update :objects update-vals binary-caption) place-on-page write cdx/write))
+  (let [document (-> document (update :objects update-vals binary-caption) place-on-page)]
+    (-> document write-for-transfer (binary-closed-shapes document) cdx/write)))

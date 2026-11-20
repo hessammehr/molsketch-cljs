@@ -1749,6 +1749,50 @@ test("import, drag, and recolour ChemDraw frames without changing the molecule",
   assert.equal((await stroke()).toUpperCase(), "#3B7E88");
 });
 
+test("transfer a free circle near a molecule without changing any bond orders", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const circle = canvas.locator('[data-shape="504"]');
+  async function open(format, buffer) {
+    const name = `safe-circle.${format}`;
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator('input[type="file"]').setInputFiles({ name, mimeType: "application/octet-stream", buffer });
+    await status.getByText(`Opened ${name}`, { exact: false }).waitFor();
+    await countBonds(11);
+    await circle.waitFor();
+  }
+  async function save(format) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, `safe-circle.${format}`));
+    return readFile(await download.path());
+  }
+  const source = await readFile(new URL("../fixtures/transfer/circle-near-molecule.cdxml", import.meta.url));
+  await open("cdxml", source);
+  const original = pathPoints(await circle.getAttribute("d")).flat();
+  const svgName = await circle.evaluate(path => path.tagName.toLowerCase());
+  assert.equal(svgName, "path");
+  const cdxml = await save("cdxml");
+  await status.getByText("Nearby circles and ovals use editable ChemDraw curves", { exact: false }).waitFor();
+  const tree = new DOMParser().parseFromString(cdxml.toString(), "application/xml");
+  assert.ok(Array.from(tree.getElementsByTagName("curve")).some(el => el.getAttribute("id") === "504"));
+  assert.ok(Array.from(tree.getElementsByTagName("graphic")).some(el => el.getAttribute("id") === "505"));
+  const cdx = await save("cdx");
+  for (const [format, buffer] of [["cdxml", cdxml], ["cdx", cdx]]) {
+    await open(format, buffer);
+    const actual = pathPoints(await circle.getAttribute("d")).flat();
+    assert.equal(actual.length, original.length);
+    actual.forEach((value, i) => near(value, original[i], 0.001));
+    assert.equal((await save("smiles")).toString().trim(), "C1CCC2CCCCC2C1");
+  }
+  await screenshot(page, "circle-and-decalin-transfer.png");
+});
+
 test("resizing the drawing area keeps the artwork and pointer at the same scale", async t => {
   const { page, canvas, tool, point, drag, countBonds } = await drawing(t);
   await tool("Bond");

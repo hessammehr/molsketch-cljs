@@ -4,9 +4,11 @@
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.cdx-source :as source]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.xml :as xml]
+            [molsketch-cljs.model :as m]
             [molsketch-cljs.selection :as selection]
             [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.util :as v]
@@ -44,10 +46,53 @@
     (let [roundtrip (-> document chemdraw/write cdx/write cdx/read chemdraw/read)]
       (is (= (update-vals (:objects document) #(dissoc % :cdx-path))
              (update-vals (:objects roundtrip) #(dissoc % :cdx-path)))))
-    (is (some #(re-find #"graphic circle overlaps" %) (chemdraw/export-warnings document)))
-    (is (some #(re-find #"graphic circle overlaps" %) (cdxml/export-warnings document)))
-    (is (not-any? #(re-find #"graphic circle overlaps" %)
+    (is (some #(re-find #"editable ChemDraw curves" %) (chemdraw/export-warnings document)))
+    (is (some #(re-find #"editable ChemDraw curves" %) (cdxml/export-warnings document)))
+    (is (not-any? #(re-find #"editable ChemDraw curves" %)
                   (chemdraw/export-warnings (update document :objects dissoc 504))))))
+
+(defn- source-record [document id]
+  (first (filter #(= id (:id %)) (source/objects (get-in document [:cdx-source :tree])))))
+
+(deftest transfer-keeps-nearby-free-ovals-out-of-the-connection-table
+  (let [xml (fs/readFileSync "test/fixtures/transfer/circle-near-molecule.cdxml" "utf8")
+        document (cdxml/read xml)
+        native (cdxml/read (fs/readFileSync "test/fixtures/native/closed-circle-near-molecule.cdxml" "utf8"))
+        native-binary (-> (fs/readFileSync "test/fixtures/native/closed-circle-near-molecule.cdx")
+                          cdx/read chemdraw/read)
+        outline (fn [doc id] (let [object (get-in doc [:objects id])]
+                              (shapes/path object (drawing/style doc object))))
+        original (outline document 504)
+        roundtrips [(-> document chemdraw/write-binary cdx/read chemdraw/read)
+                    (-> document cdxml/write-for-transfer cdxml/read)]]
+    (is (= xml (cdxml/write document)))
+    (is (= 0x8007 (:tag (source-record document 504))))
+    (doseq [input [document native]
+            :let [binary (-> input chemdraw/write-binary cdx/read chemdraw/read)
+                  properties (:properties (source-record binary 504))]]
+      (is (= [1 0] (properties 0xa08)))
+      (is (nil? (properties 0xa38))))
+    (doseq [restored (conj roundtrips native native-binary)]
+      (is (= 11 (count (:bonds restored))))
+      (is (every? #(= 1 (:order % 1)) (vals (:bonds restored))))
+      (is (= [:shape :oval] ((juxt :kind :shape) (get-in restored [:objects 504]))))
+      (is (= 0x8008 (:tag (source-record restored 504))))
+      (is (= [1 0] (get-in (source-record restored 504) [:properties 0xa08])))
+      (is (= 0x8007 (:tag (source-record restored 505))))
+      (is (< (path-difference original (outline restored 504)) 0.012)))
+    (let [selected #{[:objects 504]}
+          shifted (-> (first roundtrips)
+                      (m/transform-selection selected #(v/translate % [40 -12]))
+                      (m/style-items selected {:color "#3B7E88"}))
+          saved (-> shifted cdxml/write-for-transfer cdxml/read)]
+      (is (= :oval (get-in saved [:objects 504 :shape])))
+      (is (= 0x8008 (:tag (source-record saved 504))))
+      (is (= "#3b7e88" (get-in saved [:objects 504 :style :color])))
+      (is (< (path-difference (outline shifted 504) (outline saved 504)) 0.001)))
+    (let [edited (update-in native [:objects 504 :beziers 0 1] v/translate [0 12])
+          saved (-> edited cdxml/write-for-transfer cdxml/read)]
+      (is (= :closed-curve (get-in saved [:objects 504 :shape])))
+      (is (< (path-difference (outline edited 504) (outline saved 504)) 0.001)))))
 
 (deftest legacy-and-opaque-graphic-records
   (let [source (str "<CDXML><page id='10'>"

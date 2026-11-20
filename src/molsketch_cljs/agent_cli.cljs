@@ -41,7 +41,7 @@
     ".svg" (svg/write document)
     ".emf" (emf/write document)
     ".cdx" (js/Buffer.from (chemdraw/write-binary document))
-    ".cdxml" (cdxml/write (chemdraw/place-on-page document))
+    ".cdxml" (cdxml/write-for-transfer document)
     (".smi" ".smiles") (-> (reaction-smiles/write document) (.then #(str % "\n")))
     (throw (ex-info (str "Unsupported output extension: " filename) {}))))
 
