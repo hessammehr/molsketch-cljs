@@ -383,13 +383,18 @@
     (let [document (document state)
           {:keys [scheme active] :as linked} (some->> (selected-arrow state) (reactions/linked-step document))
           step (reaction-edit/current-step linked)]
-      (when (reactions/single-straight-arrow document step)
-        {:path [:schemes scheme active] :following? (boolean (:follow-participants? step))}))))
+      (when-let [id (reactions/single-straight-arrow document step)]
+        {:id id :path [:schemes scheme active] :following? (boolean (:follow-participants? step))}))))
 
 (defn toggle-following-step [state]
-  (if-let [{:keys [path following?]} (selected-following-step state)]
-    (commit state (update-in (document state) path
-                             #(if following? (dissoc % :follow-participants?) (assoc % :follow-participants? true))))
+  (if-let [{:keys [id path following?]} (selected-following-step state)]
+    (let [before (document state)]
+      (if following?
+        (-> state (commit (update-in before path dissoc :follow-participants?)) (dissoc :message))
+        (let [{:keys [document error]} (reaction-geometry/refit-reaction-arrow before id)]
+          (if error
+            (assoc state :message error)
+            (-> state (commit document) (assoc :message "Arrow fitted to its molecules"))))))
     state))
 
 (defn reverse-arrow [state]
@@ -919,7 +924,7 @@
                                   reaction-source (assoc :reaction-source reaction-source
                                                          :reaction-context (delay (let [boxes (reaction-geometry/participant-boxes doc)]
                                                                                     {:boxes boxes :reading (reaction-suggestions/direct-context doc boxes)})))
-                                  (get-in reaction-end [:step :follow-participants?]) (assoc :reaction-end reaction-end)
+                                  reaction-end (assoc :reaction-end reaction-end)
                                   grip (assoc :frame frame :grip grip)))
                   (#{:arrow :shape} (:tool state)) (assoc :hover nil :message nil)
                   (and (= mode :pan) (:space state)) (assoc :space-panned? true))]
@@ -1537,6 +1542,7 @@
     (update state :gesture assoc :preview preview :curve-contacts (when clear [(:point contact)]) :reaction-link linked
             :drag-hint (cond (:error linked) (str (:error linked) " · Alt places the endpoint freely")
                              (:unchanged? linked) "Release to keep this link · Alt places the endpoint freely"
+                             (:rejoining? linked) "Release to refit the arrow · Alt places the endpoint freely"
                              linked (str "Release to replace the " (if (= end :from) "reactant" "product") " · Alt places the endpoint freely")
                              reaction-end "Drag onto a molecule to reconnect · Alt places the endpoint freely"
                              (and (not (#{:from :to} end)) (:align modifiers)) "Free bend · Release ⌘/Ctrl to restore snap"

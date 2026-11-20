@@ -323,13 +323,75 @@
   (every? #(set/subset? (set (mapcat identity (% step))) (set (mapcat identity (% expected))))
           m/reaction-molecule-roles))
 
-(defn- inferred-unassigned-additions? [step expected unassigned]
-  (let [extra (set/difference (apply set/union (reactions/atom-roles step))
-                              (apply set/union (reactions/atom-roles expected)))
+(defn- extra-role-atoms [step expected]
+  (set/difference (apply set/union (reactions/atom-roles step))
+                  (apply set/union (reactions/atom-roles expected))))
+
+(defn- inferred-additions? [step expected inferred]
+  (let [extra (extra-role-atoms step expected)
         explicitly-used (concat (mapcat identity (reactions/mapped-pairs step))
                                 (mapcat :atoms (mapcat step m/reaction-condition-roles)))]
-    (and (seq extra) (covered-roles? expected step) (every? unassigned extra)
+    (and (seq extra) (covered-roles? expected step) (every? inferred extra)
          (not-any? extra explicitly-used))))
+
+(defn- same-arrow-placement? [document id coordinates]
+  (and (seq coordinates)
+       (matching-coordinates? coordinates
+                              (coordinate-mark ((juxt :from :to) (get-in document [:objects id]))))))
+
+(defn- map-in-either-order? [roles [a b :as pair]]
+  (or (reactions/valid-pair? roles pair) (reactions/valid-pair? roles [b a])))
+
+(defn- route-map-moves [document entries]
+  (for [{:keys [step expected]} entries
+        :let [extra (extra-role-atoms step expected)
+              roles (reactions/atom-roles step)]
+        atoms (distinct (map set (reactions/mapped-pairs step)))
+        :let [pair (vec (sort atoms))]
+        :when (and (some extra pair) (not (map-in-either-order? roles pair)))
+        :let [[destination & others] (filter #(map-in-either-order? (reactions/atom-roles (:expected %)) pair) entries)
+              target (:step destination)]
+        :when (and target (empty? others) (not= (:id step) (:id target))
+                   (not-any? #(and (not= atoms (set %)) (some atoms %)) (reactions/mapped-pairs target)))]
+    {:from (:id step) :to (:id target) :atoms atoms
+     :inferred (into #{} (mapcat #(m/component document %)) (filter extra pair))}))
+
+(defn- move-step-map [steps {:keys [from to atoms]}]
+  (reduce (fn [steps role]
+            (let [same? #(= atoms (set %))]
+              (if-let [pair (some #(when (same? %) %) (get-in steps [from role]))]
+                (cond-> (update-in steps [from role] #(filterv (complement same?) %))
+                  (not-any? same? (get-in steps [to role])) (update-in [to role] conj pair))
+                steps)))
+          steps m/reaction-map-roles))
+
+(defn- restore-misplaced-maps [tree document index schemes by-arrow]
+  (let [order (order-tags-by-arrow tree index)
+        steps (mapcat val schemes)
+        entries (for [{[id] :arrows :as step} steps
+                      :let [matches (by-arrow id)
+                            expected (first matches)]]
+                  {:step step :expected expected :tags (into #{} (mapcat order) (:arrows step))
+                   :stable? (and (= 1 (count (:arrows step)) (count matches))
+                                 (covered-roles? expected step)
+                                 (same-arrow-placement? document id (:coordinates expected)))})
+        groups (group-by #(tagged-route [%]) entries)
+        route-claims (frequencies (for [{:keys [tags]} entries tag tags] (pop tag)))
+        ;; ChemDraw may move a map to another step when an arrow is placed manually.
+        ;; Only reassign an invalid pair within an unchanged, completely tagged route.
+        moves (for [[route entries] groups
+                    :when (and route (= (count entries) (route-claims route)) (ordered-entries entries)
+                               (every? :stable? entries) (connected-route? (map :expected entries)))
+                    move (route-map-moves document entries)]
+                move)
+        target-claims (frequencies (for [{:keys [to atoms]} moves atom atoms] [to atom]))
+        moves (filter (fn [{:keys [to atoms]}] (every? #(= 1 (target-claims [to %])) atoms)) moves)]
+    (if (seq moves)
+      (let [adjusted (reduce move-step-map (into {} (map (juxt :id identity)) steps) moves)]
+        {:schemes (update-vals schemes #(mapv (comp adjusted :id) %))
+         :maps-moved? true
+         :inferred (reduce (fn [seen {:keys [from inferred]}] (update seen from (fnil into #{}) inferred)) {} moves)})
+      {:schemes schemes :inferred {}})))
 
 (defn- restore-participants [tree document index schemes]
   (let [marks (vals (group-by :key (participant-marks tree document index)))
@@ -342,24 +404,24 @@
                                                          m/reaction-molecule-roles counts)]
                          :when (and reactants products (not-any? (set reactants) products))]
                      {:arrow arrow :reactants reactants :products products :coordinates coordinates})
-        by-arrow (group-by :arrow candidates)]
-    (:schemes
-     (m/map-scheme-steps (assoc document :schemes schemes)
-                         (fn [step]
-                           (let [[id] (:arrows step)
-                                 matches (by-arrow id)
-                                 coordinates (:coordinates (first matches))
-                                 roles (select-keys (first matches) m/reaction-molecule-roles)]
-                             ;; Remove inferred extras only when the arrow and explicitly unassigned
-                             ;; artwork retain their geometry and no atom map refers to an extra.
-                             (if (and (= 1 (count (:arrows step)) (count matches))
-                                      (or (covered-roles? step roles)
-                                          (and (seq coordinates)
-                                               (matching-coordinates? coordinates (coordinate-mark
-                                                                                   ((juxt :from :to) (get-in document [:objects id]))))
-                                               (inferred-unassigned-additions? step roles @unassigned))))
-                               (merge step roles)
-                               step)))))))
+        by-arrow (group-by :arrow candidates)
+        {restored :schemes inferred :inferred :keys [maps-moved?]}
+        (restore-misplaced-maps tree document index schemes by-arrow)]
+    {:maps-moved? maps-moved?
+     :schemes (update-vals restored
+                           (fn [steps]
+                             (mapv (fn [{[id] :arrows :as step}]
+                                     (let [matches (by-arrow id)
+                                           {:keys [coordinates] :as expected} (first matches)
+                                           roles (select-keys expected m/reaction-molecule-roles)]
+                                       ;; Keep any extra explicitly used by this step.
+                                       (if (and (= 1 (count (:arrows step)) (count matches))
+                                                (or (covered-roles? step roles)
+                                                    (and (same-arrow-placement? document id coordinates)
+                                                         (inferred-additions? step roles (into @unassigned (inferred (:id step)))))))
+                                         (merge step roles)
+                                         step)))
+                                   steps)))}))
 
 (defn- orient-maps [step]
   (let [roles (reactions/atom-roles step)]
@@ -379,8 +441,9 @@
           models (into {} (keep (fn [{:keys [id children]}]
                                   (let [steps (mapv #(when (= 0x800e (:tag %)) (read-step index %)) children)]
                                     (when (and (seq steps) (every? some? steps)) [id steps])))) schemes)
-          restored (->> models (restore-separators tree document index)
-                        (restore-participants tree document index) (restore-following tree document index))
+          separated (restore-separators tree document index models)
+          {restored :schemes :keys [maps-moved?]} (restore-participants tree document index separated)
+          restored (restore-following tree document index restored)
           {restored :schemes merged-routes? :merged?} (restore-routes tree index restored)
           {restored :schemes restored-captions :restored-captions} (restore-conditions tree document index restored)
           raw (into {} (map (juxt :id identity)) (mapcat val models))
@@ -388,7 +451,7 @@
                           (mapcat val restored))
           oriented (update-vals restored #(mapv orient-maps %))]
       {:schemes oriented :corrected-arrows corrected :restored-captions restored-captions :merged-routes? merged-routes?
-       :reoriented-maps? (not= oriented restored)})))
+       :reoriented-maps? (or maps-moved? (not= oriented restored))})))
 
 (defn- id-bytes [ids]
   (into [] (mapcat #(cdx/bytes % 4)) ids))

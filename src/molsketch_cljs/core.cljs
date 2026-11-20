@@ -1815,6 +1815,11 @@
        #(do (swap! app-state editor/set-equilibrium-balance (js/Number %))
             (some-> @svg-element .focus))])))
 
+(defn follow-molecules [session state]
+  (when-let [{:keys [following?]} (editor/selected-following-step state)]
+    [toolbar-button session "Follow molecules" nil following? editor/toggle-following-step
+     {:compact "Follow" :title (if following? "Switch to manual arrow placement" "Refit the arrow and follow its molecules")}]))
+
 (defn active-tool-controls [{:keys [app-state svg-element] :as session} state]
   (case (:tool state)
     :template
@@ -1833,8 +1838,7 @@
            (when (and arrow? (editor/reversible-arrow state))
              [toolbar-button session "Reverse arrow" nil false editor/reverse-arrow {:compact "Reverse"}])
            [equilibrium-balance session state]
-           (when-let [{:keys [following?]} (editor/selected-following-step state)]
-             [toolbar-button session "Follow molecules" nil following? editor/toggle-following-step {:compact "Follow"}])
+           [follow-molecules session state]
            (when condition?
              [:button {:type "button" :title "Add condition (T over the arrow)" :aria-label "Add condition…"
                        :on-click #(swap! app-state editor/begin-selected-condition)}
@@ -1868,7 +1872,7 @@
                :on-click #(do (swap! app-state editor/place-bridge) (some-> @svg-element .focus))}
       "Place bridge"]]
     (:arrow :plus)
-    [:div.tool-controls {:role "group" :aria-label "Arrow drawing options"}
+    [:div.tool-controls.reaction-controls {:role "group" :aria-label "Arrow drawing options"}
      (when-not (editor/curved-arrow-tool? state)
        [:<>
         [toolbar-button session "Plus sign" nil (= :plus (:tool state))
@@ -1877,8 +1881,9 @@
                   :disabled (not-any? #(= :arrow (:kind %)) (vals (:objects (editor/document state))))}
          "Reaction steps…"]])
      (when (editor/reversible-arrow state)
-       [toolbar-button session "Reverse arrow" nil false editor/reverse-arrow])
+       [toolbar-button session "Reverse arrow" nil false editor/reverse-arrow {:compact "Reverse"}])
      [equilibrium-balance session state]
+     [follow-molecules session state]
      (when (editor/curved-arrow-tool? state)
        (let [bend (editor/curve-bend state)]
          [:label.curve-bend
@@ -1905,7 +1910,7 @@
 (defn tool-hint [state]
   (case (:tool state)
     :select (cond
-              (:following? (editor/selected-following-step state)) "Drag the shaft to move · Drag an end onto a molecule to reconnect"
+              (editor/selected-following-step state) "Drag the shaft to move · Drag an end onto a molecule to reconnect"
               (editor/selected-arrow state) "Drag the shaft to move · Use the centre handle to bend"
               :else "Double-click an atom or bond to select its molecule · Enter to edit")
     :lasso "Drag around artwork to select"

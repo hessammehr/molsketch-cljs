@@ -488,7 +488,25 @@
            :layout (delay (let [boxes (participant-boxes document)]
                             {:boxes boxes :ends (end-molecules boxes step arrow)}))})))))
 
-(defn retarget-end [document {:keys [id index arrow step path layout]} replacement]
+(defn- fit-reaction-step [document {:keys [id arrow step path]} boxes [source product :as ends]]
+  (if-not (every? boxes ends)
+    {:error "Assign a reactant and product before fitting the arrow"}
+    (let [step (assoc step :follow-participants? true)
+          {:keys [arrow error]} (arrow-between document boxes source product
+                                               (assoc arrow :from (v/box-center (boxes source))
+                                                            :to (v/box-center (boxes product))))]
+      (cond
+        error {:error error}
+        (not= ends (end-molecules boxes step arrow)) {:error "Leave more space from the other molecules in the step"}
+        :else {:document (follow-step-arrow document (assoc-in document path step) id arrow
+                                            (condition-rows document #{id} #{}))}))))
+
+(defn refit-reaction-arrow [document id]
+  (when-let [{:keys [layout] :as target} (reaction-end document id :from)]
+    (let [{:keys [boxes ends]} @layout]
+      (fit-reaction-step document target boxes ends))))
+
+(defn retarget-end [document {:keys [index arrow step layout] :as target} replacement]
   (let [{:keys [boxes ends]} @layout
         previous (ends index)
         [source product :as next-ends] (assoc ends index replacement)
@@ -500,7 +518,10 @@
       (not (every? boxes (conj ends replacement)))
       (assoc result :error "Choose a molecule to reconnect the arrow")
 
-      (= previous replacement) (assoc result :unchanged? true)
+      (= previous replacement)
+      (if (:follow-participants? step)
+        (assoc result :unchanged? true)
+        (merge result (fit-reaction-step document target boxes ends) {:rejoining? true}))
 
       (some replacement (m/step-atoms step))
       (assoc result :error "This molecule already has a role in the step")
@@ -508,21 +529,13 @@
       :else
       (let [role (m/reaction-molecule-roles index)
             replace #(if (= previous %) replacement %)
-            next-step (-> step
-                          (update role #(mapv (fn [atoms] (if (= previous (set atoms)) (vec (sort replacement)) atoms)) %))
-                          (assoc :follow-participants? true))
+            next-step (update step role #(mapv (fn [atoms] (if (= previous (set atoms)) (vec (sort replacement)) atoms)) %))
             roles (reactions/atom-roles next-step)
             next-step (reactions/update-maps next-step #(filterv (partial reactions/valid-pair? roles) %))
-            fitted (arrow-between document boxes source product
-                                  (assoc arrow :from (v/box-center (boxes source)) :to (v/box-center (boxes product))))]
-        (cond
-          (:error fitted) (assoc result :error (:error fitted))
-          (not= next-ends (end-molecules boxes next-step (:arrow fitted)))
-          (assoc result :error "Leave more space from the other molecules in the step")
-          :else
-          (let [updated (follow-step-arrow document (assoc-in document path next-step) id (:arrow fitted)
-                                           (condition-rows document #{id} #{}))
-                shifted (when (seq (:pluses step))
+            {updated :document error :error} (fit-reaction-step document (assoc target :step next-step) boxes next-ends)]
+        (if error
+          (assoc result :error error)
+          (let [shifted (when (seq (:pluses step))
                           (follow-separators document {:document updated} step arrow boxes boxes (fn [atoms _] (replace atoms)) #{}))]
             (if (:separator-blocked? shifted)
               (assoc result :error "Leave more space for the linked plus sign")

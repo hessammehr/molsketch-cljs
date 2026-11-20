@@ -2153,6 +2153,13 @@ test("compact toolbar draws and reopens a filled fused ring reaction", async t =
   const rows = await reaction.evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().y));
   assert.equal(rows.length, 5);
   assert.equal(new Set(rows).size, 1);
+  await tool("Arrow");
+  const arrowOptions = page.getByRole("group", { name: "Arrow drawing options" });
+  await arrowOptions.getByRole("button", { name: "Follow molecules", exact: true }).waitFor();
+  const arrowRows = await arrowOptions.getByRole("button").evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().y));
+  assert.equal(arrowRows.length, 4);
+  assert.equal(new Set(arrowRows).size, 1);
+  await tool("Select");
   await page.mouse.move(...await point([20, 80]));
   await canvas.press("f");
   await addCondition.click();
@@ -6507,10 +6514,12 @@ test("select and duplicate a linked route from its arrow", async t => {
   assert.equal(after.selection.filter(([kind]) => kind === "objects").length, 4);
 });
 
-test("drag a linked arrow end to replace the product in a two-step route", async t => {
+test("restore a manually moved arrow and reconnect its product in a two-step route", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const shafts = canvas.locator('path[fill="none"][stroke-width]');
   const shaftPaths = () => shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+  const waitForLastShaft = path => page.waitForFunction(path =>
+    [...document.querySelectorAll('svg.canvas path[fill="none"][stroke-width]')].at(-1)?.getAttribute("d") === path, path);
   const onShaft = index => shafts.nth(index).evaluate(path => {
     const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
     return [p.x, p.y];
@@ -6543,7 +6552,11 @@ test("drag a linked arrow end to replace the product in a two-step route", async
   await condition.getByRole("textbox", { name: "Reaction condition" }).fill("Heat");
   await condition.getByRole("button", { name: "Place", exact: true }).click();
   await tool("Select");
-  await page.mouse.click(...await onShaft(1));
+  const selectLastArrow = async () => {
+    await click(985, 560);
+    await page.mouse.click(...await onShaft(1));
+  };
+  await selectLastArrow();
   await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
   const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
   await scheme.getByLabel("Pick reaction role").selectOption("atom-map");
@@ -6557,17 +6570,71 @@ test("drag a linked arrow end to replace the product in a two-step route", async
   const caption = canvas.getByText("Heat", { exact: true });
   const captionY = async () => (await caption.boundingBox()).y;
   const originalY = await captionY();
+  const follow = pressed => page.getByRole("button", { name: "Follow molecules", exact: true, pressed });
+  await click(985, 560);
+  const [shaftX, shaftY] = await onShaft(1);
+  await page.mouse.move(shaftX, shaftY);
+  await page.mouse.down();
+  await page.mouse.move(shaftX, shaftY + 54, { steps: 6 });
+  await page.mouse.up();
+  await follow(false).waitFor();
+  const manualShafts = await shaftPaths();
+  const manualY = await captionY();
+  assert.equal(manualShafts[0], originalShafts[0]);
+  assert.notEqual(manualShafts[1], originalShafts[1]);
+  near(manualY - originalY, 54, 0.05);
+  assert.equal(await identity(), before);
+  await screenshot(page, "reaction-arrow-manual-placement.png");
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await save("cdx", "reaction-arrow-manual-placement.cdx");
+
+  await tool("Bond");
+  await drag([625, 282], [625, 318]);
+  await countBonds(24);
+  await tool("Arrow");
+  await selectLastArrow();
+  await follow(false).click();
+  await page.getByRole("status").getByText("Another molecule is between the arrow ends", { exact: true }).waitFor();
+  assert.equal(await follow(false).count(), 1);
+  assert.deepEqual(await shaftPaths(), manualShafts);
+  await canvas.press("Control+z");
+  await countBonds(23);
+  await selectLastArrow();
+
+  await follow(false).click();
+  await follow(true).waitFor();
+  assert.deepEqual(await shaftPaths(), originalShafts, "Follow refits the shaft immediately");
+  near(await captionY(), originalY, 0.01);
+  await screenshot(page, "reaction-arrow-follow-restored.png");
+  await canvas.press("Control+z");
+  await waitForLastShaft(manualShafts[1]);
+  await tool("Select");
+  await selectLastArrow();
+  await follow(false).waitFor();
+  assert.deepEqual(await shaftPaths(), manualShafts);
+  near(await captionY(), manualY, 0.01);
+
   const handle = canvas.locator('[data-arrow-handle=":to"]');
-  const retarget = async () => {
-    await click(985, 560);
-    await page.mouse.click(...await onShaft(1));
+  const dragEndTo = async destination => {
+    await selectLastArrow();
     const from = await handle.evaluate(circle => {
       const p = new DOMPoint(circle.cx.baseVal.value, circle.cy.baseVal.value).matrixTransform(circle.getScreenCTM());
       return [p.x, p.y];
     });
     await page.mouse.move(...from);
     await page.mouse.down();
-    await page.mouse.move(...await point([775, 480]), { steps: 6 });
+    await page.mouse.move(...await point(destination), { steps: 6 });
+  };
+  await dragEndTo([775, 300]);
+  await page.getByText("Release to refit the arrow", { exact: false }).waitFor();
+  await page.mouse.up();
+  await follow(true).waitFor();
+  assert.deepEqual(await shaftPaths(), originalShafts);
+  assert.equal(await identity(), before);
+  await canvas.press("Control+z");
+  await waitForLastShaft(manualShafts[1]);
+
+  const retarget = async () => {
+    await dragEndTo([775, 480]);
     await page.getByText("Release to replace the product", { exact: false }).waitFor();
     await canvas.locator('[data-arrow-participant="product"]').waitFor();
   };
@@ -6577,22 +6644,23 @@ test("drag a linked arrow end to replace the product in a two-step route", async
   assert.deepEqual(await lineGeometry(canvas), bonds);
   await page.keyboard.down("Alt");
   await canvas.locator('[data-arrow-participant="product"]').waitFor({ state: "detached" });
-  near(await captionY(), originalY, 0.01);
+  near(await captionY(), manualY, 0.01);
   await page.keyboard.up("Alt");
   await canvas.locator('[data-arrow-participant="product"]').waitFor();
   await screenshot(page, "reaction-retarget-preview.png");
   await canvas.press("Escape");
   await canvas.locator('[data-arrow-participant="product"]').waitFor({ state: "detached" });
   await page.mouse.up();
-  assert.deepEqual(await shaftPaths(), originalShafts);
+  assert.deepEqual(await shaftPaths(), manualShafts);
   assert.equal(await identity(), before);
   await retarget();
   await page.mouse.up();
+  await follow(true).waitFor();
   const after = "C1CCCCC1>>c1ccccc1\nc1ccccc1>>C1CCCC1\nC1CCCCC1";
   assert.equal(await identity(), after);
   await canvas.press("Control+z");
   assert.equal(await identity(), before);
-  assert.deepEqual(await shaftPaths(), originalShafts);
+  assert.deepEqual(await shaftPaths(), manualShafts);
   await canvas.press("Control+Shift+z");
   assert.equal(await identity(), after);
   const files = [];
@@ -6612,6 +6680,21 @@ test("drag a linked arrow end to replace the product in a two-step route", async
     assert.equal(await identity(), after);
     await canvas.getByText("Heat", { exact: true }).waitFor();
   }
+
+  await file.click();
+  await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+  await countBonds(0);
+  await file.click();
+  await tools.locator('input[type="file"]').setInputFiles({name: "reaction-arrow-manual.cdx", mimeType: "application/octet-stream",
+    buffer: await readFile(new URL("../fixtures/native/reaction-arrow-manual.cdx", import.meta.url))});
+  await countBonds(23);
+  assert.equal(await identity(), before);
+  await selectLastArrow();
+  await follow(false).click();
+  await follow(true).waitFor();
+  const [firstShaft, fittedShaft] = (await shaftPaths()).map(pathPoints);
+  near(fittedShaft[0][1], firstShaft[0][1], 0.01);
+  assert.equal(await identity(), before);
 });
 
 test("place a plus sign to add a co-reactant to an existing two-step route", async t => {

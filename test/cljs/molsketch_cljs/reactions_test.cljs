@@ -1032,6 +1032,31 @@
                    (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest native-resave-restores-a-map-assigned-to-the-wrong-step
+  (let [tree (cdx/read (fs/readFileSync "test/fixtures/native/reaction-arrow-manual.cdx"))
+        restored (chemdraw/read tree)
+        [first-step second-step] (reaction-smiles/steps restored)
+        pair [28 13]
+        moved-arrow (fn visit [object]
+                      (if (and (= 65 (:id object)) (= 0x8021 (:tag object)))
+                        (assoc-in object [:properties 0x207] (chemdraw/point3 [269 123]))
+                        (update object :children #(mapv visit %))))
+        edited (chemdraw/read (moved-arrow tree))]
+    (is (= (reverse pair) (native-reactions/native-ids (first (native-steps tree)) :manual-map)))
+    (is (= (:products first-step) (:reactants second-step)))
+    (is (empty? (:atom-map first-step)))
+    (is (= [pair] (:atom-map second-step) (:manual-map second-step)))
+    (is (empty? (:auto-map second-step)))
+    (is (:follow-participants? first-step))
+    (is (not (:follow-participants? second-step)))
+    (is (= [{:object 52}] (:above second-step)))
+    (is (= [121.60000610351562 121.60000610351562] (mapv second ((juxt :from :to) (get-in restored [:objects 65])))))
+    (is (= [(vec (reverse pair))] (:manual-map (first (reaction-smiles/steps edited)))))
+    (let [schemes (filter #(= 0x800d (:tag %)) (source/objects (chemdraw/write restored)))
+          [first-step second-step] (mapcat :children schemes)]
+      (is (empty? (native-reactions/native-ids first-step :atom-map)))
+      (is (= pair (native-reactions/native-ids second-step :atom-map))))))
+
 (deftest native-branch-resaves-keep-the-authored-step-order
   (let [path "test/fixtures/native/branched-extension-resaved"
         xml (cdxml/read (fs/readFileSync (str path ".cdxml") "utf8"))
