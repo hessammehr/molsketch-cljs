@@ -24,6 +24,47 @@
 (defn plan [document selection commands]
   {:version 1 :base (agent/revision document selection) :commands commands})
 
+(deftest edit-exact-mechanism-attachments-with-commands
+  (let [commands (agent/parse (fs/readFileSync ".agents/skills/molsketch-drawing/references/mechanism.json" "utf8"))
+        {:keys [ids] :as context} (reduce agent/execute {:document m/blank :selection #{} :ids {}} commands)
+        attack (into [:document] (ids "attack"))
+        polarize (into [:document] (ids "polarize"))
+        donor (into [:document] (ids "donor"))
+        attach {:op "attach-arrow" :id "attack" :end "from"}
+        moved (agent/execute context {:op "lone-pair" :id "donor" :pair 1 :toward [74 69]})
+        removed (agent/execute moved {:op "lone-pair" :id "donor" :pair 1 :enabled false})
+        freed (agent/execute context attach)]
+    (is (= {:item (ids "donor") :pair-id 1} (get-in context (into attack [:anchors :from]))))
+    (is (= {:item (ids "pi") :fraction 0.5} (get-in context (into polarize [:anchors :from]))))
+    (is (= context (agent/execute context (assoc attach :atom "donor" :pair 1))))
+    (is (not= (get-in context (conj attack :from)) (get-in moved (conj attack :from))))
+    (is (= (get-in context (conj attack :to)) (get-in moved (conj attack :to))))
+    (is (= (get-in context polarize) (get-in moved polarize) (get-in removed polarize)))
+    (is (= [2] (mapv :pair-id (get-in removed (conj donor :chemical-symbols)))))
+    (is (= (get-in moved (conj attack :from)) (get-in removed (conj attack :from))))
+    (is (= (get-in context attack) (assoc-in (get-in freed attack) [:anchors :from] {:item (ids "donor") :pair-id 1})))
+    (is (nil? (get-in removed (into attack [:anchors :from]))))
+    (doseq [[fields message] [[{:atom "donor" :pair 3} #"lone pair present"]
+                              [{:atom "donor" :bond "pi"} #"either an atom or a bond"]
+                              [{:bond "pi" :fraction 1.2} #"between zero and one"]]]
+      (is (thrown-with-msg? js/Error message (agent/execute context (merge attach fields)))))
+    (let [cramped (assoc-in context (conj attack :to) [94 82])]
+      (is (thrown-with-msg? js/Error #"Leave space" (agent/execute cramped (assoc attach :atom "electrophile")))))
+    (let [native (cdxml/read (fs/readFileSync "test/fixtures/native/agent-mechanism.cdxml" "utf8"))
+          arrows (->> (:objects native) (sort-by key) (map val) (filter #(= :arrow (:kind %))))
+          [native-attack native-polarize] arrows
+          pair-anchor (get-in native-attack [:anchors :from])
+          mark (some #(when (= (:pair-id pair-anchor) (:pair-id %)) %)
+                     (drawing/atom-symbols native (second (:item pair-anchor))))]
+      (is (= 2 (count arrows)))
+      (is (= :lone-pair (:symbol mark)))
+      (is (< (v/distance (:offset mark) (get-in context (into donor [:chemical-symbols 0 :offset]))) 0.01))
+      (is (= 0.5 (get-in native-polarize [:anchors :from :fraction])))
+      (is (= 2 (:order (get-in native (get-in native-polarize [:anchors :from :item])))))
+      (doseq [[restored authored] [[native-attack (get-in context attack)] [native-polarize (get-in context polarize)]]
+              end [:from :to]]
+        (is (< (v/distance (restored end) (authored end)) 0.005))))))
+
 (deftest copy-branch-retains-its-attachment-geometry-style-and-label
   (let [base (-> m/blank
                  (assoc :nodes {1 {:pos [0 0]} 2 {:pos [12 0] :elem :N :hydrogen-count 1}

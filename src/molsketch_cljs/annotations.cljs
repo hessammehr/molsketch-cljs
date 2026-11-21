@@ -56,20 +56,19 @@
        (sort-by first) first second))
 
 (defn set-lone-pair
-  "Set the pair toward a point, toggle it when enabled is nil, or move an existing mark."
+  "Set or toggle a pair by point, or edit an exact mark."
   [document id point enabled & [moving]]
   (let [node (get-in document [:nodes id])
-        {:keys [offset] :as placement} (lone-pair-placement document id point moving)
+        {:keys [offset] :as placement} (when point (lone-pair-placement document id point moving))
         mark (assoc placement :symbol :lone-pair)
-        found (or (pair-at node point 2.8) (pair-at node (v/translate (:pos node) offset) 2.8))
+        found (when point (or (pair-at node point 2.8) (pair-at node (v/translate (:pos node) offset) 2.8)))
         marks (vec (:chemical-symbols node))
         updated (cond
+                  (false? enabled) (filterv #(not= (or moving found) %) marks)
                   moving (if (and found (not= moving found)) marks
                            (mapv #(if (= moving %) (merge % placement) %) marks))
-                  (nil? enabled) (if found (filterv #(not= found %) marks)
-                                     (conj marks mark))
-                  (and enabled (nil? found)) (conj marks mark)
-                  (and (not enabled) found) (filterv #(not= found %) marks)
+                  (nil? found) (conj marks mark)
+                  (nil? enabled) (filterv #(not= found %) marks)
                   :else marks)]
     (->> (m/edit-atom document id (symbols/identify-lone-pairs (assoc node :chemical-symbols updated)))
          m/retain-arrow-anchors

@@ -1,0 +1,18 @@
+[
+  {"op":"add-atom","id":"methyl","pos":[43.5292,88]},
+  {"op":"add-atom","id":"donor","pos":[56,80.8],"properties":{"elem":"O","charge":-1}},
+  {"op":"add-bond","ends":["methyl","donor"]},
+  {"op":"lone-pair","id":"donor","toward":[56,60]},
+  {"op":"lone-pair","id":"donor","toward":[56,105]},
+  {"op":"add-atom","id":"electrophile","pos":[94,82]},
+  {"op":"add-atom","id":"carbonyl-oxygen","pos":[94,67.6],"properties":{"elem":"O"}},
+  {"op":"add-atom","id":"carbonyl-methyl","pos":[106.4708,89.2]},
+  {"op":"add-bond","id":"pi","ends":["electrophile","carbonyl-oxygen"],"properties":{"order":2}},
+  {"op":"add-bond","ends":["electrophile","carbonyl-methyl"]},
+  {"op":"arrow","id":"attack","from":[57,71],"bend":[75,66],"to":[92,80]},
+  {"op":"attach-arrow","id":"attack","end":"from","atom":"donor","pair":1},
+  {"op":"attach-arrow","id":"attack","end":"to","atom":"electrophile"},
+  {"op":"arrow","id":"polarize","from":[97,75],"bend":[105,69],"to":[98,64]},
+  {"op":"attach-arrow","id":"polarize","end":"from","bond":"pi","fraction":0.5},
+  {"op":"attach-arrow","id":"polarize","end":"to","atom":"carbonyl-oxygen"}
+]

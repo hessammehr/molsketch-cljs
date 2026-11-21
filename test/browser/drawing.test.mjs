@@ -7758,6 +7758,71 @@ test("attach a mechanism arrow to one lone pair and move it with the dots", asyn
   }
 });
 
+test("preview a two-arrow mechanism from commands and continue editing by hand", async t => {
+  const { page, canvas, tools, tool, drag, countBonds } = await drawing(t);
+  const commands = JSON.parse(await readFile(new URL("../../.agents/skills/molsketch-drawing/references/mechanism.json", import.meta.url)));
+  const panel = page.getByRole("dialog", { name: "Drawing commands" });
+  const current = () => panel.getByLabel("Drawing snapshot").inputValue().then(JSON.parse);
+  const plan = panel.getByLabel("Command plan");
+  const pairs = canvas.locator('[data-chemical-symbol="lone-pair"]');
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const paths = () => shafts.evaluateAll(elements => elements.map(path => path.getAttribute("d")));
+  const awaitPaths = expected => page.waitForFunction(paths => {
+    const actual = [...document.querySelectorAll('svg.canvas path[fill="none"][stroke-width]')].map(path => path.getAttribute("d"));
+    return JSON.stringify(actual) === JSON.stringify(paths);
+  }, expected);
+
+  await tool("Bond");
+  await drag([380, 300], [416, 300]);
+  await countBonds(1);
+  await tool("Select");
+  await canvas.press("ControlOrMeta+a");
+  await canvas.press("Control+Shift+k");
+  const before = await current();
+  assert.equal(before.selection.length, 3);
+  await plan.fill(JSON.stringify({ version: 1, base: before.revision, commands }));
+  await panel.getByRole("button", { name: "Preview commands" }).click();
+  await panel.getByRole("img", { name: "After commands" }).waitFor();
+  await panel.getByText("Preview snapshot", { exact: true }).click();
+  const preview = JSON.parse(await panel.getByLabel("Preview snapshot").inputValue());
+  const firstArrow = preview.objects[0];
+  const donor = preview.nodes.find(node => node.charge === -1);
+  assert.deepEqual(firstArrow.anchors.from, { item: ["nodes", donor.id], "pair-id": 1 });
+  assert.equal(preview.objects[1].anchors.from.fraction, 0.5);
+  assert.deepEqual(preview.selection, before.selection);
+  assert.deepEqual(await current(), before);
+  assert.equal(await shafts.count(), 0);
+  await panel.getByRole("button", { name: "Apply commands" }).click();
+  await countBonds(4);
+  assert.deepEqual(await current(), preview);
+  await panel.getByRole("button", { name: "Close drawing commands" }).click();
+  await shafts.nth(1).waitFor();
+  const original = await paths();
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(1);
+  await awaitPaths([]);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await awaitPaths(original);
+
+  await tools.getByLabel("Charges, radicals and lone pairs", { exact: true }).click();
+  await tools.getByRole("button", { name: "Add or remove a lone pair on atom", exact: true }).click();
+  const [x, y] = await pairs.first().evaluate(mark => {
+    const box = mark.getBBox();
+    const point = new DOMPoint(box.x + box.width / 2, box.y + box.height / 2).matrixTransform(mark.getScreenCTM());
+    return [point.x, point.y];
+  });
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 14, y - 26, { steps: 5 });
+  await page.mouse.up();
+  const changed = await paths();
+  assert.notEqual(changed[0], original[0]);
+  assert.equal(changed[1], original[1]);
+  await canvas.press("ControlOrMeta+z");
+  await awaitPaths(original);
+  await screenshot(page, "agent-mechanism.png");
+});
+
 test("draw a two-arrow mechanism from atoms and bonds without covering chemical ink", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const oxygen = [570, 249], carbon = [570, 285], donor = [444, 239], piBond = [570, 267];

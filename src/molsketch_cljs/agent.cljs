@@ -25,6 +25,7 @@
             [molsketch-cljs.repeat-units :as repeat-units]
             [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.shapes :as shapes]
+            [molsketch-cljs.symbols :as symbols]
             [molsketch-cljs.transfer :as transfer]
             [molsketch-cljs.templates :as templates]
             [molsketch-cljs.chemistry :as chemistry]
@@ -231,6 +232,24 @@
           (assoc step :follow-participants? true))
       step)))
 
+(defn- arrow-anchor [context {:keys [atom bond pair fraction] :as command}]
+  (let [atom? (contains? command :atom)
+        bond? (contains? command :bond)
+        pair? (contains? command :pair)]
+    (require! (not (and atom? bond?)) "Choose either an atom or a bond")
+    (require! (or atom? (not pair?)) "A lone pair needs its atom")
+    (require! (or bond? (not (contains? command :fraction))) "A fraction needs a bond")
+    (cond
+      atom? (let [id (reference context :nodes atom)]
+              (when pair?
+                (require! (symbols/pair-by-id (get-in context [:document :nodes id]) pair)
+                          "Choose a lone pair present on the atom"))
+              (cond-> {:item [:nodes id]} pair? (assoc :pair-id pair)))
+      bond? (let [id (reference context :bonds bond)
+                  fraction (finite-number (:fraction command 0.5) "Bond fraction")]
+              (require! (<= 0 fraction 1) "Bond fraction must be between zero and one")
+              {:item [:bonds id] :fraction fraction}))))
+
 (def command-keys
   {"select" [:items] "select-reaction" [:arrow :scope]
    "add-atom" [:id :pos :properties] "add-bond" [:id :ends :properties]
@@ -242,7 +261,7 @@
    "ring" [:at :atom :bond :attach-to :size :angle :side :alternating :allow-crossings :allow-overlap :atoms :bonds :attachment]
    "fill-ring" [:at :color]
    "set-atom" [:id :properties] "adjust-charge" [:id :delta :circled] "set-bond" [:id :properties]
-   "lone-pair" [:id :toward :enabled] "overall-charge" [:id :pos :charge :style]
+   "lone-pair" [:id :toward :enabled :pair] "overall-charge" [:id :pos :charge :style]
    "invert-stereocentre" [:id]
    "mark-stereo-unknown" [:id]
    "stereo-group" [:items :group :show-label]
@@ -255,6 +274,7 @@
    "arrow" [:id :from :to :control :control2 :bend :arrow-type :style :equilibrium-ratio :shaft-spacing :head-profile]
    "set-arrow" [:id :properties]
    "set-arrow-handle" [:id :handle :at :follow-conditions]
+   "attach-arrow" [:id :end :atom :bond :pair :fraction]
    "retarget-reaction-end" [:id :end :atom] "move-reaction-condition" [:id :atom :arrow :side]
    "set-equilibrium" [:id :equilibrium-ratio :shaft-spacing]
    "translate" [:items :delta :follow-conditions] "rotate" [:items :center :angle] "scale" [:items :center :factor]
@@ -369,9 +389,14 @@
                           (require! (boolean? circled) "circled must be true or false"))
                         (update context :document annotations/adjust-charge atom-id delta circled))
       "lone-pair" (let [atom-id (reference context :nodes id)
-                        enabled (:enabled command true)]
+                        enabled (:enabled command true)
+                        pair (when (contains? command :pair)
+                               (let [mark (symbols/pair-by-id (get-in document [:nodes atom-id]) (:pair command))]
+                                 (require! mark "Choose a lone pair present on the atom")
+                                 mark))]
                     (require! (boolean? enabled) "enabled must be true or false")
-                    (update context :document annotations/set-lone-pair atom-id (point (:toward command)) enabled))
+                    (let [toward (when (or enabled (nil? pair)) (point (:toward command)))]
+                      (update context :document annotations/set-lone-pair atom-id toward enabled pair)))
       "overall-charge" (let [object-id (m/next-id document)
                              charge (:charge command)
                              _ (require! (and (js/Number.isInteger charge) (<= 1 (abs charge) 127)) "Enter a nonzero overall charge up to 127")
@@ -508,6 +533,23 @@
                            (require! (some #(= handle (:key %)) (arrows/handles object)) "Choose a handle present on this arrow")
                            (require! (boolean? follow?) "follow-conditions must be true or false")
                            (update context :document reaction-geometry/set-arrow-handle id handle (point (:at command)) follow?))
+      "attach-arrow" (let [id (reference context :objects id)
+                            arrow (get-in document [:objects id])
+                            end (choice (:end command) #{:from :to} "arrow end")
+                            anchor (arrow-anchor context command)]
+                        (require! (= :arrow (:kind arrow)) "Choose an arrow")
+                        (cond
+                          (= anchor (get-in arrow [:anchors end])) context
+                          (nil? anchor) (update-in context [:document :objects id]
+                                                   m/with-arrow-anchors (dissoc (:anchors arrow) end))
+                          :else
+                          (do (require! (and (#{:normal :fishhook :both} (:arrow-type arrow :normal))
+                                             (not (reactions/linked-step document id)))
+                                        "Choose a normal, fishhook or resonance arrow outside a reaction step")
+                              (let [contact (mechanism-arrows/attached-contact document (arrow end) anchor)
+                                    attached (mechanism-arrows/attach-end document arrow end contact)]
+                                (require! attached "Leave space between the attachment and the opposite arrow end")
+                                (assoc-in context [:document :objects id] attached)))))
       "retarget-reaction-end" (let [id (reference context :objects id)
                                     end (choice (:end command) #{:from :to} "arrow end")
                                     atom (reference context :nodes (:atom command))

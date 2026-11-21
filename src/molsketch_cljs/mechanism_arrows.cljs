@@ -95,6 +95,18 @@
   (let [chord (v/displacement from to)]
     (> (v/inner-product chord (v/displacement start end)) (* width (v/len chord)))))
 
+(defn attach-end [document arrow end contact]
+  (let [point (:point contact)
+        opposite (arrow (if (= end :from) :to :from))
+        style (drawing/style document arrow)
+        width (:line-width style)]
+    (when (and point (> (v/distance opposite point) width))
+      (let [path (arrows/path (arrows/set-handle arrow end point))
+            endpoint (clear-end document contact (inward-tangent path end) style)]
+        (when (clear-span? point opposite endpoint opposite width)
+          (-> (arrows/set-handle arrow end endpoint)
+              (assoc-in [:anchors end] (:anchor contact))))))))
+
 (defn- reclip-end [before after arrow end anchor]
   (let [endpoint (arrow end)
         old (attached-contact before endpoint anchor)

@@ -36,7 +36,7 @@ New documents follow the supplied reference's style (14.3984pt bonds and 10pt He
 | `template` | Set `name` from the catalogue below and exactly one of `at:[x,y]`, `atom`, or `bond` (target id or alias). Optional `atoms` and `bonds` alias arrays. Use `angle` for placement or a new attachment, `anchor` and `attachment` for an atom, `share-atom` to share matching terminal atoms, and `edge` and `side` for a shared bond. |
 | `set-atom` | `id` numeric/alias, `properties` |
 | `adjust-charge` | Atom `id` and `delta` of `-1` or `1`. Uses the same hydrogen adjustment as the canvas brush. Set `circled:true` for a circled unit charge or `false` for plain text. |
-| `lone-pair` | Atom `id` and drawing point `toward:[x,y]`. Places a pair on that side of the atom. Repeat the command to keep a single pair in that position, or set `enabled:false` to remove it. |
+| `lone-pair` | Atom `id` and `toward:[x,y]`. Places a pair on that side of the atom. Pass its `pair-id` as `pair` to reposition that pair. Set `enabled:false` to remove the specified pair or the pair at `toward`. |
 | `overall-charge` | `pos`, signed integer `charge`, optional `id` alias and `style`. Places an editable charge sign for the artwork. |
 | `set-bond` | `id` numeric/alias, `properties` |
 | `invert-stereocentre` | Atom `id` or alias. Inverts one tetrahedral configuration marked with a wedge or hashed wedge. Verifies the remaining stereochemistry and keeps the atom positions and group memberships. |
@@ -53,6 +53,7 @@ New documents follow the supplied reference's style (14.3984pt bonds and 10pt He
 | `shape` | `shape` of `"rectangle"` or `"oval"`, opposite bounding-box corners `from` and `to`, optional `id` alias and `style`. Use the alias as an `objects` item for transforms. |
 | `brackets` | Opposite corners `from` and `to`, optional `shape` of `"square"`, `"round"`, or `"curly"`, optional `id` alias and `style`. Address the pair as a `groups` item. |
 | `set-arrow` | `id` numeric/alias and `properties` for in-place appearance edits |
+| `attach-arrow` | Free normal, resonance or fishhook arrow `id` and `end` (`from` or `to`). Set `atom` with optional `pair` or `bond` with optional `fraction`. Omit the target to detach at the current position. |
 | `set-arrow-handle` | arrow `id`, `handle`, `at:[x,y]`, optional `follow-conditions` (defaults to true). Handles include `from`, `to`, `bend`, `control`, `control2`, `["beziers",i,j]` and `["outer-controls","from"]` or `["outer-controls","to"]` when present on the arrow. |
 | `retarget-reaction-end` | Linked arrow `id`, `end` (`from` or `to`), and an `atom` ID or alias in the target molecule. Refits the arrow and its conditions and keeps maps between the remaining participants. Target the current molecule to resume following after manual placement. |
 | `move-reaction-condition` | Caption `id` or reagent `atom`, destination reaction `arrow`, and `side` (`above` or `below`). Use an ID or alias for the caption, any atom in the reagent, and the arrow. Links standalone artwork or transfers a condition owned by one step, with clearance around straight and curved reaction arrows. |
@@ -134,6 +135,15 @@ Set `head-profile` to `"chemdraw"` with Bézier controls on normal, resonance (`
 ```json
 {"op":"arrow","from":[50,50],"bend":[80,70],"to":[110,50],"arrow-type":"fishhook"}
 ```
+
+For a mechanism arrow, draw the curve and attach its ends. The snapshot lists each atom's `chemical-symbols` with a `pair-id` for every lone pair. A fresh atom numbers its first pair 1. Bond fractions run from the first to the second atom in the bond's `ends` array and default to 0.5. The endpoints follow these marks during manual and command edits. Read a fresh snapshot after reopening CDX or CDXML because IDs may be reassigned. [Example mechanism](mechanism.json)
+
+```sh
+node -e 'const fs = require("node:fs"); const blank = JSON.parse(require("node:child_process").execFileSync(process.execPath, ["target/agent.js", "--new"])); const commands = JSON.parse(fs.readFileSync(".agents/skills/molsketch-drawing/references/mechanism.json")); console.log(JSON.stringify({version: 1, base: blank.revision, commands}))' |
+  node target/agent.js --new --plan - --write mechanism.svg --write mechanism.cdx
+```
+
+In the live editor, use the example array as `commands` and set `base` to the revision of a blank drawing at version 1.
 
 Use `reaction` to link existing artwork into an editable scheme. Each step takes `reactants` and `products` as arrays with one atom ID or alias per connected molecule. Supply `arrows` as arrow IDs or aliases. Optional `above` and `below` arrays contain `["objects", id]` captions or `["nodes", id]` molecules. Optional `pluses` contains plus caption IDs. The `atom-map`, `manual-map`, and `auto-map` fields take pairs of reactant and product atom IDs. An intermediate can be the product in one step and the reactant in the next.
 

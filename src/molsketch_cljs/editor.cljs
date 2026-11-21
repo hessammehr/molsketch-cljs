@@ -1739,26 +1739,17 @@
                  (if (= replacement (:replacement reaction-link)) reaction-link
                    (assoc (reaction-geometry/retarget-end base reaction-end replacement) :replacement replacement)))
         snap (if (:align modifiers) identity #(snap-rise % (:zoom view)))
-        opposite (arrow (if (= end :from) :to :from))
         curve-end? (and (not reaction-end) (#{:from :to} end)
                         (or (:anchors arrow) (:arc arrow) (:beziers arrow) (:control arrow))
                         (#{:normal :fishhook :both} (:arrow-type arrow)))
         contact (when (and curve-end? (not (or (:shift modifiers) (:align modifiers))))
                   (curve-contact base point (:zoom view)))
-        style (drawing/style base arrow)
-        clear (when (and contact (> (v/distance opposite (:point contact)) (:line-width style)))
-                (let [path (arrows/path (arrows/set-handle arrow end (:point contact)))
-                      endpoint (mechanism-arrows/clear-end base contact (mechanism-arrows/inward-tangent path end) style)]
-                  (when (> (v/distance opposite endpoint) (:line-width style)) endpoint)))
-        updated (cond
-                  (= end :bend) (bend-arrow base arrow grip point snap style)
-
-                  clear (-> (arrows/set-handle arrow end clear)
-                            (assoc-in [:anchors end] (:anchor contact)))
-
-                  :else (arrows/set-handle arrow end (snap-control arrow end point snap)))
+        attached (when contact (mechanism-arrows/attach-end base arrow end contact))
+        updated (or attached (if (= end :bend)
+                               (bend-arrow base arrow grip point snap (drawing/style base arrow))
+                               (arrows/set-handle arrow end (snap-control arrow end point snap))))
         preview (or (:document linked) (reaction-geometry/update-arrow base id updated (not (:alt modifiers))))]
-    (update state :gesture assoc :preview preview :curve-contacts (when clear [(:point contact)]) :reaction-link linked
+    (update state :gesture assoc :preview preview :curve-contacts (when attached [(:point contact)]) :reaction-link linked
             :drag-hint (cond (and (:alt modifiers) carries-conditions?) "Conditions stay in place · Release Alt to carry them"
                              (and (:alt modifiers) reaction-end) "Free endpoint · Release Alt to reconnect"
                              (:error linked) (str (:error linked) " · Alt places the endpoint freely")
@@ -1768,8 +1759,8 @@
                              reaction-end "Drag onto a molecule to reconnect · Alt places the endpoint freely"
                              (and (not (#{:from :to} end)) (:align modifiers)) "Free bend · Release ⌘/Ctrl to restore snap"
                              (and (= end :bend) (nil? (:arc updated))) "Straight · ⌘/Ctrl frees the bend"
-                             clear "Release to attach this arrow end · ⌘/Ctrl moves freely"
-                             curve-end? "Drag onto an atom or bond to attach this arrow end"
+                             attached "Release to attach this arrow end · ⌘/Ctrl moves freely"
+                             curve-end? "Drag onto an atom, bond or lone pair to attach this arrow end"
                              carries-conditions? "Conditions move with the arrow · Alt keeps them in place"))))
 
 (defn graft-ring [state size alternating? flip?]
