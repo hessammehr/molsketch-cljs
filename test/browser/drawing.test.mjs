@@ -147,6 +147,36 @@ async function lineGeometry(canvas) {
     ["x1", "y1", "x2", "y2"].map(key => line[key].baseVal.value)));
 }
 
+async function paintedRingBoxes(canvas, ranges, screen = false) {
+  return canvas.locator("[data-bond]").evaluateAll((bonds, { ranges, screen }) => ranges.map(([start, end]) => {
+    const group = bonds.slice(start, end);
+    const points = [], endpoints = new Set();
+    for (const bond of group) {
+      for (const line of bond.querySelectorAll("line")) {
+        const [x1, y1, x2, y2, width] = ["x1", "y1", "x2", "y2", "stroke-width"]
+          .map(key => Number(line.getAttribute(key)));
+        const half = width / (2 * Math.hypot(x2 - x1, y2 - y1));
+        const dx = (y1 - y2) * half, dy = (x2 - x1) * half;
+        for (const [x, y] of [[x1, y1], [x2, y2]]) {
+          endpoints.add(`${x},${y}`);
+          points.push([x - dx, y - dy], [x + dx, y + dy]);
+        }
+      }
+    }
+    // The join polygons end at the atom shared by their neighbouring strokes.
+    for (const parent of new Set(group.map(bond => bond.parentElement))) {
+      for (const polygon of parent.querySelectorAll(":scope > polygon:not([data-ring-fill])")) {
+        const vertices = polygon.getAttribute("points").split(/\s+/);
+        if (endpoints.has(vertices.at(-1))) points.push(...vertices.map(point => point.split(",").map(Number)));
+      }
+    }
+    const matrix = screen ? group[0].getScreenCTM() : new DOMMatrix();
+    const transformed = points.map(([x, y]) => new DOMPoint(x, y).matrixTransform(matrix));
+    const xs = transformed.map(point => point.x), ys = transformed.map(point => point.y);
+    return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  }), { ranges, screen });
+}
+
 async function lineEnd(canvas, index, end) {
   return canvas.locator("[data-bond] line").nth(index).evaluate((line, end) => {
     const p = new DOMPoint(line[`x${end}`].baseVal.value, line[`y${end}`].baseVal.value)
@@ -7916,16 +7946,9 @@ test("drag an unequal ring into equal visible gaps between stationary molecules"
   await click(530, 510);
   await countBonds(18);
   const bonds = canvas.locator("[data-bond]");
-  const bounds = async (start, end) => {
-    const boxes = await bonds.evaluateAll((items, [start, end]) => items.slice(start, end).map(item => {
-      const { left, top, right, bottom } = item.getBoundingClientRect();
-      return [left, top, right, bottom];
-    }), [start, end]);
-    return [Math.min(...boxes.map(b => b[0])), Math.min(...boxes.map(b => b[1])),
-      Math.max(...boxes.map(b => b[2])), Math.max(...boxes.map(b => b[3]))];
-  };
+  const bounds = () => paintedRingBoxes(canvas, [[0, 7], [7, 13], [13, 18]], true);
   const centre = ([l, t, r, b]) => [(l + r) / 2, (t + b) / 2];
-  const [left, right, moving] = await Promise.all([bounds(0, 7), bounds(7, 13), bounds(13, 18)]);
+  const [left, right, moving] = await bounds();
   const original = await lineGeometry(canvas);
   const source = await bonds.nth(13).locator("line").evaluate(line => {
     const x = (line.x1.baseVal.value + line.x2.baseVal.value) / 2;
@@ -7945,7 +7968,7 @@ test("drag an unequal ring into equal visible gaps between stationary molecules"
     await page.mouse.move(...target, { steps: 7 });
   };
   const measure = async () => {
-    const actual = await bounds(13, 18);
+    const [, , actual] = await bounds();
     return [actual[0] - left[2], right[0] - actual[2]];
   };
   await dragMiddle();
@@ -7958,6 +7981,8 @@ test("drag an unequal ring into equal visible gaps between stationary molecules"
   assert.ok(equal[0] > 150);
   const lengths = await spacing.evaluateAll(lines => lines.map(line => line.x2.baseVal.value - line.x1.baseVal.value));
   near(lengths[0], lengths[1], 0.001);
+  const scale = await bonds.first().evaluate(bond => bond.getScreenCTM().a);
+  near(lengths[0] * scale, equal[0], 0.01);
   await screenshot(page, "drag-equal-gap-guides.png");
   await page.keyboard.up("Control");
   await spacing.first().waitFor({ state: "detached" });
@@ -8002,6 +8027,68 @@ test("drag an unequal ring into equal visible gaps between stationary molecules"
   }
 });
 
+test("snap and distribute by the painted edges of differently weighted bonds", async t => {
+  const { page, canvas, tools, tool, drag, countBonds } = await drawing(t);
+  await tool("Bond");
+  await drag([220, 300], [220, 336]);
+  await drag([880, 300], [880, 336]);
+  await drag([530, 470], [530, 506]);
+  await countBonds(3);
+  await tool("Select");
+  const midpoint = async index => {
+    const [a, b] = await Promise.all([lineEnd(canvas, index, 1), lineEnd(canvas, index, 2)]);
+    return a.map((value, axis) => (value + b[axis]) / 2);
+  };
+  await page.mouse.move(...await midpoint(0));
+  await canvas.press("Enter");
+  const bond = page.getByRole("dialog", { name: "Edit bond" });
+  await bond.getByText("Dimensions", { exact: true }).click();
+  await bond.getByLabel("Line width (pt)", { exact: true }).fill("5.5");
+  await bond.getByRole("button", { name: "Apply", exact: true }).click();
+  await bond.waitFor({ state: "detached" });
+
+  const lineBoxes = () => canvas.locator("[data-bond] line").evaluateAll(lines => lines.map(line => {
+    if (line.x1.baseVal.value !== line.x2.baseVal.value) throw new Error("Expected a vertical bond");
+    const x = line.x1.baseVal.value;
+    const half = Number(line.getAttribute("stroke-width")) / 2;
+    return [x - half, x + half];
+  }));
+  const gaps = async () => {
+    const [left, right, middle] = await lineBoxes();
+    return [middle[0] - left[1], right[0] - middle[1]];
+  };
+  const original = await lineBoxes();
+  const source = await midpoint(2);
+  await page.mouse.dblclick(...source);
+  await canvas.locator("[data-transform-frame]").waitFor();
+  await page.mouse.move(...source);
+  await page.mouse.down();
+  await page.keyboard.down("Control");
+  const [left, right] = await Promise.all([midpoint(0), midpoint(1)]);
+  await page.mouse.move((left[0] + right[0]) / 2 + 4, left[1], { steps: 8 });
+  const guides = canvas.locator('[data-spacing-guide="x"] [data-gap-line]');
+  await guides.nth(1).waitFor({ state: "attached" });
+  const [firstGap, secondGap] = await gaps();
+  near(firstGap, secondGap, 0.0001);
+  await page.mouse.up();
+  await page.keyboard.up("Control");
+  assert.deepEqual((await lineBoxes()).slice(0, 2), original.slice(0, 2));
+
+  await canvas.press("ControlOrMeta+a");
+  await tools.getByText("Edit", { exact: true }).click();
+  await tools.getByRole("combobox", { name: "Arrange selection" }).selectOption("space-x");
+  const spacing = page.getByRole("dialog", { name: "Space horizontally", exact: true });
+  await spacing.getByRole("spinbutton", { name: "Gap (pt)" }).fill("24");
+  await page.waitForFunction(() => {
+    const lines = [...document.querySelectorAll('[data-spacing-guide="x"] [data-gap-line]')];
+    return lines.length === 2 && lines.every(line => Math.abs(line.x2.baseVal.value - line.x1.baseVal.value - 24) < 0.001);
+  });
+  for (const gap of await gaps()) near(gap, 24, 0.0001);
+  await spacing.getByRole("button", { name: "Apply", exact: true }).click();
+  await spacing.waitFor({ state: "detached" });
+  await screenshot(page, "mixed-weight-bond-spacing.png");
+});
+
 test("preview and apply exact spacing between three drawn molecules", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   for (const [name, x, y] of [["Benzene", 370, 220], ["5-ring", 412, 330], ["Ring", 460, 435]]) {
@@ -8010,12 +8097,11 @@ test("preview and apply exact spacing between three drawn molecules", async t =>
   }
   await countBonds(17);
   const initial = await lineGeometry(canvas);
-  const gaps = lines => {
-    const lumps = [lines.slice(0, 9), lines.slice(9, 14), lines.slice(14)];
-    const xs = lump => lump.flatMap(([x1, , x2]) => [x1, x2]);
-    return lumps.slice(1).map((lump, index) => Math.min(...xs(lump)) - Math.max(...xs(lumps[index])));
+  const gaps = async () => {
+    const boxes = await paintedRingBoxes(canvas, [[0, 6], [6, 11], [11, 17]]);
+    return boxes.slice(1).map((box, i) => box[0] - boxes[i][2]);
   };
-  assert.ok(gaps(initial).every(gap => gap < 0));
+  assert.ok((await gaps()).every(gap => gap < 0));
   if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await save("cdx", "before-spacing");
   await tool("Select");
   await canvas.press("Control+a");
@@ -8035,7 +8121,7 @@ test("preview and apply exact spacing between three drawn molecules", async t =>
   await dialog.waitFor();
   await guides.nth(1).waitFor({ state: "attached" });
   assert.ok((await dialog.boundingBox()).height <= 44, "the spacing preview uses one row");
-  for (const value of [...gaps(await lineGeometry(canvas)), ...await measure()]) near(value, 7.19921875, 0.00003);
+  for (const value of [...await gaps(), ...await measure()]) near(value, 7.19921875, 0.00003);
   await gap.fill("-2");
   await dialog.getByRole("alert").getByText("Enter a nonnegative gap in points").waitFor();
   assert.equal(await dialog.getByRole("button", { name: "Apply", exact: true }).isDisabled(), true);
@@ -8047,7 +8133,7 @@ test("preview and apply exact spacing between three drawn molecules", async t =>
   await waitForExactGap();
   const exact = await lineGeometry(canvas);
   assert.deepEqual(exact.slice(0, 9), initial.slice(0, 9));
-  for (const value of gaps(exact)) near(value, 24, 0.00003);
+  for (const value of await gaps()) near(value, 24, 0.00003);
   exact.forEach((line, i) => near(bondLength(line), bondLength(initial[i]), 0.00004));
   await screenshot(page, "spacing-preview.png");
   await page.setViewportSize({ width: 360, height: 650 });
@@ -8077,7 +8163,7 @@ test("preview and apply exact spacing between three drawn molecules", async t =>
   await canvas.press("Control+a");
   await choose("middle");
   await click(1080, 570);
-  for (const value of gaps(await lineGeometry(canvas))) near(value, 24, 0.00003);
+  for (const value of await gaps()) near(value, 24, 0.00003);
   await screenshot(page, "spaced-molecules.png");
 
   async function save(format, artifact) {
@@ -8098,7 +8184,7 @@ test("preview and apply exact spacing between three drawn molecules", async t =>
     await tools.locator("input[type=file]").setInputFiles({ name: `spaced-molecules.${format}`,
       mimeType: "application/octet-stream", buffer });
     await countBonds(17);
-    for (const value of gaps(await lineGeometry(canvas))) near(value, 24, 0.00006);
+    for (const value of await gaps()) near(value, 24, 0.00006);
     const identity = (await save("smiles")).toString().trim().split(".").sort();
     assert.deepEqual(identity, ["C1CCCC1", "C1CCCCC1", "c1ccccc1"]);
   }
@@ -8120,7 +8206,7 @@ test("preview and apply exact spacing between three drawn molecules", async t =>
   await panel.getByRole("button", { name: "Close drawing commands" }).click();
   const expected = reopened.map((line, i) => line.map((v, j) => j % 2 ? v : v - (i < 9 ? 0 : i < 14 ? 6 : 12)));
   await waitForGeometry(expected);
-  for (const value of gaps(await lineGeometry(canvas))) near(value, 18, 0.00006);
+  for (const value of await gaps()) near(value, 18, 0.00006);
   await canvas.press("Control+z");
   await waitForGeometry(reopened);
   assert.deepEqual(await lineGeometry(canvas), reopened);

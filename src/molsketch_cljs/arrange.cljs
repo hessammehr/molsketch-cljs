@@ -26,6 +26,11 @@
     (drawing/bounds document)))
 (def center v/box-center)
 
+(defn- spacing-bounds [document items & [base]]
+  (let [by-kind (group-by first items)]
+    (drawing/bounds-with-bond-ink document (m/selection-nodes document items)
+                                 (map second (:objects by-kind)) (map second (:bonds by-kind)) base)))
+
 (defn- join-overlapping-units [parts items]
   (let [{overlapping true separate false} (group-by #(boolean (some items %)) parts)]
     (conj (vec separate) (into items cat overlapping))))
@@ -65,8 +70,11 @@
       {:box (bounds document selection)
        :fixed (into [] (comp stationary (map #(bounds document %)))
                     (units document (m/all-items document)))
-       :spacing-parts (delay (into [] (comp stationary (map #(hash-map :items % :box (bounds document %))))
-                                   (spacing-units document (m/all-items document))))})))
+       :spacing (delay
+                  (let [items (into selection (m/molecular-items document ids))]
+                    {:moving items :box (spacing-bounds document items)
+                     :fixed (into [] (comp stationary (map #(hash-map :items % :box (spacing-bounds document %))))
+                                  (spacing-units document (m/all-items document)))}))})))
 
 (defn nearest-alignment [box candidates axis tolerance]
   (let [modes (if (zero? axis) [:center :left :right] [:middle :top :bottom])
@@ -139,13 +147,15 @@
                                    (not (v/boxes-intersect? box (:box %)))) nearby))
           {:axis axis :shift shift :parts parts})))))
 
-(defn- nearest-spacing [{:keys [box spacing-parts]} delta aligned axes tolerance]
-  (when-let [fixed (seq (when spacing-parts @spacing-parts))]
-    (first (sort-by (comp abs :shift)
-                    (keep (fn [axis]
+(defn- nearest-spacing [{:keys [spacing]} delta aligned axes tolerance]
+  (when-let [{:keys [box fixed moving]} (when spacing @spacing)]
+    (when (seq fixed)
+      (let [matches (keep (fn [axis]
                             (let [probe (assoc aligned axis (nth delta axis))]
                               (spacing-match (translated-box box probe) fixed axis tolerance)))
-                          axes)))))
+                          axes)]
+        (when-let [match (first (sort-by (comp abs :shift) matches))]
+          (assoc match :moving moving))))))
 
 (defn duplicate [document selection offset]
   (when-not (seq selection) (throw (ex-info "Select something to duplicate" {})))
@@ -188,8 +198,8 @@
   (let [{:keys [document mechanism-error]} (translation document selection offset)]
     (if mechanism-error (throw mechanism-error) document)))
 
-(defn- realized-spacing [document selection {:keys [axis parts]} tolerance]
-  (let [boxes (mapv #(bounds document (:items % selection)) parts)
+(defn- realized-spacing [document base {:keys [axis moving parts]} tolerance]
+  (let [boxes (mapv #(spacing-bounds document (:items % moving) base) parts)
         [[a b] [c d]] (gap-intervals boxes axis)
         gap (- b a) next-gap (- d c)]
     ;; A reaction or attached arrow can refit as the selection moves.
@@ -205,7 +215,7 @@
                  (let [offset (assoc aligned axis (+ (nth delta axis) shift))
                        motion (translation document selection offset)]
                    (when-not (:mechanism-error motion)
-                     (when-let [spacing (realized-spacing (:document motion) selection match tolerance)]
+                     (when-let [spacing (realized-spacing (:document motion) document match tolerance)]
                        (assoc motion :spacing spacing
                               :guides (:guides (alignment-snap geometry offset (remove #{axis} axes) 1e-8)))))))]
     (or spaced (assoc (translation document selection aligned) :guides guides))))
@@ -1155,7 +1165,7 @@
   (let [index (if (= axis :x) 0 1)
         edge (+ index 2)
         parts (->> (spacing-units document selection)
-                   (map (fn [part] [part (bounds document part)]))
+                   (map (fn [part] [part (spacing-bounds document part)]))
                    (sort-by (fn [[part box]] [(nth box index) (apply min (map second part))])))
         boxes (mapv second parts)
         _ (when (< (count boxes) 2) (throw (ex-info "Select at least two fragments or drawing objects to space" {})))
@@ -1174,7 +1184,7 @@
         moved (translate-parts document placements)
         selected (into #{} (mapcat first) parts)
         result (reaction-geometry/reflow-participants document moved selected)
-        boxes (mapv #(bounds (:document result) (first %)) parts)
+        boxes (mapv #(spacing-bounds (:document result) (first %) document) parts)
         guides (gap-guides boxes index (* 0.5 (get-in document [:style :bond-length])))]
     (assoc result :selection selected :gap gap :axis axis :guides guides)))
 

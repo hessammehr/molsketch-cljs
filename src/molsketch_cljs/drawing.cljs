@@ -1207,6 +1207,33 @@
        (let [xs (map first ps) ys (map second ps)] [(apply min xs) (apply min ys) (apply max xs) (apply max ys)])
        [0 0 100 100]))))
 
+(defonce ^:private bond-ink-boxes (js/WeakMap.))
+
+(defn- bond-ink-box [shape]
+  (when shape
+    (if (.has bond-ink-boxes shape)
+      (.get bond-ink-boxes shape)
+      (let [primitives (if (= :g (first shape)) (bond-primitives shape) [shape])
+            points (for [primitive primitives
+                         [paint points] (crossings/ink primitive true)
+                         :when (and paint (not= "none" paint))
+                         point points]
+                     point)
+            box (when (seq points) (v/points-box points))]
+        (.set bond-ink-boxes shape box)
+        box))))
+
+(defn bounds-with-bond-ink
+  "Spacing bounds for complete molecules and drawing objects, including painted joins."
+  [document atom-ids object-ids bond-ids base]
+  (let [box (bounds document atom-ids object-ids)]
+    (if (seq bond-ids)
+      (let [{:keys [atoms bonds]} (bond-layout document base)
+            strokes (keep #(bond-ink-box (bonds %)) bond-ids)
+            joins (keep #(bond-ink-box (first (atoms %))) atom-ids)]
+        (v/points-box (mapcat v/box-corners (cons box (concat strokes joins)))))
+      box)))
+
 (defn export-frame [document]
   (let [[left top right bottom] (bounds document)
         padding (max 4 (* 3 (get-in document [:style :line-width] 1)))]

@@ -936,6 +936,26 @@
     (is (= (get-in document [:objects 1 :pos]) (get-in distributed [:objects 1 :pos])))
     (is (close? (get-in document [:objects 3 :pos 0]) (get-in distributed [:objects 3 :pos 0])))))
 
+(deftest wedges-determine-the-painted-edges-of-equal-gaps
+  (doseq [[axis index orient] [[:x 0 identity] [:y 1 (comp vec reverse)]]]
+    (let [document (-> m/blank
+                       (update :style assoc :line-width 1 :bold-width 8)
+                       (assoc :nodes (into {} (map-indexed (fn [i point] [(inc i) {:pos (orient point)}]))
+                                           [[0 0] [0 20] [50 60] [50 80] [100 0] [100 20]])
+                              :bonds {7 {:ends [1 2] :nodes #{1 2} :display :wedge}
+                                      8 {:nodes #{3 4}}
+                                      9 {:nodes #{5 6}}}))
+          moving #{[:nodes 3] [:nodes 4]}
+          geometry (arrange/alignment-geometry document moving)
+          snapped (arrange/guided-translation document moving geometry (orient [1 -60]) [index] 4)
+          spaced (arrange/distribution document (m/all-items document) axis 12)
+          intervals (fn [guides] (mapv (fn [line] (mapv #(nth % index) line)) guides))]
+      (is (= axis (get-in snapped [:spacing :axis])))
+      (is (= [[6 52.25] [53.25 99.5]] (intervals (get-in snapped [:spacing :guides]))))
+      (is (= (orient [52.75 0]) (get-in snapped [:document :nodes 3 :pos])))
+      (is (= [[6 18] [19 31]] (intervals (:guides spaced))))
+      (is (= (orient [18.5 60]) (get-in spaced [:document :nodes 3 :pos]))))))
+
 (deftest spacing-fits-a-mechanism-curve-after-both-molecules-move
   (let [base (assoc m/blank
                     :nodes {1 {:pos [0 40]} 2 {:pos [14 40]}
