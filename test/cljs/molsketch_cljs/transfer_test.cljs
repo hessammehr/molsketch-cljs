@@ -325,6 +325,34 @@
                    (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest structured-clipboard-chemistry-takes-precedence-over-an-svg-preview
+  (async done
+    (let [preview "<svg xmlns='http://www.w3.org/2000/svg' width='25' height='25'><rect width='20' height='20'/></svg>"
+          style (:style m/blank)
+          paste (fn [plain]
+                  (transfer/read-data #js {:files #js [] :items #js []
+                                            :getData (fn [type]
+                                                       (case type
+                                                         "text/plain" plain
+                                                         "image/svg+xml" preview
+                                                         ""))} style true))
+          fixtures ["native/isotope-ammonium.mol" "transfer/enhanced-stereo.sdf" "transfer/mapped-rxn-step.rxn"]
+          pairs (for [path fixtures
+                      :let [text (fs/readFileSync (str "test/fixtures/" path) "utf8")]]
+                  (js/Promise.all #js [(paste text) (transfer/read-text text nil style)]))]
+      (-> (js/Promise.all (into-array pairs))
+          (.then (fn [documents]
+                   (doseq [[actual expected] (map array-seq (array-seq documents))]
+                     (is (seq (:bonds expected)))
+                     (is (= (select-keys expected [:nodes :bonds :schemes])
+                            (select-keys actual [:nodes :bonds :schemes]))))
+                   (paste "Chart release V2000")))
+          (.then (fn [document]
+                   (is (empty? (:nodes document)))
+                   (is (= 1 (count (drawing/embedded-artwork-items document))))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
 (deftest print-page-uses-selection-artwork-at-its-vector-size
   (let [document (assoc m/blank :objects {1 {:kind :text :pos [18 23] :text "H⁺ & ΔG°"}
                                          2 {:kind :text :pos [65 90] :text "Omit this caption"}})

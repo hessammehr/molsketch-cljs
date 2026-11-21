@@ -64,15 +64,18 @@
       (.then raster-artwork/from-bytes)
       (.then raster-document)))
 
+(defn- cdxml-text? [text] (re-find #"<CDXML\b" text))
+(defn- rxn-text? [text] (re-find #"^\uFEFF?\$RXN\b" text))
+
 (defn read-text [text & [filename style {:keys [link-steps?]}]]
   (let [source text text (str/trimr text) name (str/lower-case (or filename ""))]
     (try
       (cond
-        (or (str/ends-with? name ".rxn") (re-find #"^\uFEFF?\$RXN\b" text)) (js/Promise.resolve (rxn/read source style))
+        (or (str/ends-with? name ".rxn") (rxn-text? text)) (js/Promise.resolve (rxn/read source style))
         (str/starts-with? (str/triml text) "{") (js/Promise.resolve (native/read text))
         (svg/data-url? (str/triml text)) (js/Promise.resolve (svg/read-data-url (str/triml text)))
         (raster-artwork/data-url? (str/triml text)) (raster-document (raster-artwork/from-data-url (str/triml text)))
-        (re-find #"<CDXML\b" text) (restore-native-aromatic (cdxml/read source))
+        (cdxml-text? text) (restore-native-aromatic (cdxml/read source))
         (or (str/ends-with? name ".svg") (re-find #"<svg\b" text)) (js/Promise.resolve (svg/read text))
         (or (str/ends-with? name ".sdf") (str/includes? text "$$$$"))
         (js/Promise.resolve (chemistry/combine-records (mapv chemistry/display-mol (molfile/sdf-records text))))
@@ -83,20 +86,86 @@
         :else (read-smiles-input [text] style link-steps?))
       (catch :default error (js/Promise.reject error)))))
 
-(defn raster-file? [file]
+(defn- raster-file? [file]
   (or (raster-artwork/filename? (.-name file)) (raster-artwork/mime? (.-type file))))
+
+(defn- svg-file? [file]
+  (or (= "image/svg+xml" (.-type file)) (str/ends-with? (str/lower-case (.-name file)) ".svg")))
 
 (defn read-file [file & [style]]
   (let [filename (.-name file)]
     (cond
       (str/ends-with? (str/lower-case filename) ".cdx") (.then (.arrayBuffer file) read-binary)
       (raster-file? file) (.then (.arrayBuffer file) read-raster)
-      (= "image/svg+xml" (.-type file)) (.then (.text file) #(read-text % "artwork.svg" style))
+      (svg-file? file) (.then (.text file) #(read-text % "artwork.svg" style))
       :else (.then (.text file) #(read-text % filename style)))))
 
 (defn read-files [files style]
   (-> (js/Promise.all (into-array (map #(read-file % style) files)))
       (.then #(chemistry/combine-records (vec %)))))
+
+(defn- clipboard-chemical-text [text]
+  (cond
+    (cdxml-text? text) {:source text :format "CDXML" :filename "clipboard.cdxml"}
+    (rxn-text? (str/triml text)) {:source (str/triml text) :format "RXN" :filename "clipboard.rxn"}
+    (and (re-find #"(?m)^[0-9 \t]{6,}V(?:2000|3000)[ \t\r]*$" text)
+         (re-find #"(?m)^M[ \t]+END[ \t\r]*$" text))
+    (if (str/includes? text "$$$$")
+      {:source text :format "SDF" :filename "clipboard.sdf"}
+      {:source text :format "MOL" :filename "clipboard.mol"})))
+
+(defn- clipboard-svg [data text]
+  (let [text (str/trim text)]
+    (or (when (or (svg/data-url? text) (re-find #"<svg\b" text)) text)
+        (not-empty (.getData data "image/svg+xml"))
+        (when-let [html (not-empty (.getData data "text/html"))]
+          ;; A detached template keeps linked images and scripts inert.
+          (let [template (.createElement js/document "template")
+                _ (set! (.-innerHTML template) html)
+                content (.-content template)]
+            (or (when-let [element (.querySelector content "svg")]
+                  (.serializeToString (js/XMLSerializer.) element))
+                (some (fn [element]
+                        (let [source (.getAttribute element "src")]
+                          (when (svg/data-url? source) source)))
+                      (array-seq (.querySelectorAll content "img[src]")))))))))
+
+(defn- read-clipboard-format [{:keys [source filename format]} style fallback]
+  (let [read (-> (read-text source filename style)
+                 (.then (fn [fragment]
+                          (if (seq (m/all-items fragment)) fragment
+                            (throw (ex-info (str "The clipboard’s " format " drawing is empty.") {}))))))]
+    (cond-> read
+      fallback (.catch (fn [_]
+                         (-> (fallback)
+                             (.then (fn [fragment]
+                                      (update fragment :warnings
+                                              #(into [{:kind :clipboard-format-fallback :items (m/all-items fragment)
+                                                       :message (str "Could not read the " format ". Pasted another clipboard format.")}]
+                                                     %))))))))))
+
+(defn read-data [data style & [clipboard?]]
+  (when data
+    ;; Capture the files and strings while the browser's transfer event is live.
+    (let [files (vec (or (seq (array-seq (.-files data)))
+                         (keep (fn [item] (when (= "file" (.-kind item)) (.getAsFile item)))
+                               (array-seq (.-items data)))))
+          text (.getData data "text/plain")
+          formats (when clipboard?
+                    (into [] (keep identity)
+                          [(when (every? (some-fn raster-file? svg-file?) files)
+                             (clipboard-chemical-text text))
+                           (when (every? raster-file? files)
+                             (when-let [source (clipboard-svg data text)]
+                               {:source source :filename "clipboard.svg" :format "SVG"}))]))
+          ordinary (cond
+                     (seq files) #(read-files files style)
+                     (and (not (str/blank? text))
+                          (not-any? (fn [entry] (= (str/trim text) (str/trim (:source entry)))) formats))
+                     #(read-text text nil style))]
+      (when-let [read (reduce (fn [fallback format] #(read-clipboard-format format style fallback))
+                              ordinary (reverse formats))]
+        (read)))))
 
 (defn- write-deferred-text [clipboard text]
   ;; WebKit requires initiating the write during the original click or key press.

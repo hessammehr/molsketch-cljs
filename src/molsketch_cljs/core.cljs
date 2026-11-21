@@ -172,56 +172,16 @@
 (defn editing-text? [event]
   (or (#{"INPUT" "TEXTAREA" "SELECT"} (.-tagName (.-target event))) (.-isContentEditable (.-target event))))
 
-(defn- clipboard-svg [data text]
-  (let [text (str/trim text)]
-    (or (when (or (svg/data-url? text) (re-find #"<svg\b" text)) text)
-        (not-empty (.getData data "image/svg+xml"))
-        (when-let [html (not-empty (.getData data "text/html"))]
-          ;; A detached template keeps linked images and scripts inert.
-          (let [template (.createElement js/document "template")
-                _ (set! (.-innerHTML template) html)
-                content (.-content template)]
-            (or (when-let [element (.querySelector content "svg")]
-                  (.serializeToString (js/XMLSerializer.) element))
-                (some (fn [element]
-                        (let [source (.getAttribute element "src")]
-                          (when (svg/data-url? source) source)))
-                      (array-seq (.querySelectorAll content "img[src]")))))))))
-
-(defn read-transfer [session data & [clipboard?]]
-  (when data
-    (let [files (vec (or (seq (array-seq (.-files data)))
-                         (keep (fn [item] (when (= "file" (.-kind item)) (.getAsFile item)))
-                               (array-seq (.-items data)))))
-          text (.getData data "text/plain")
-          style (:style (current session))
-          artwork (when (and clipboard? (every? transfer/raster-file? files))
-                    (clipboard-svg data text))
-          ordinary (fn []
-                     (cond
-                       (seq files) (transfer/read-files files style)
-                       (not (str/blank? text)) (transfer/read-text text nil style)))]
-      (if artwork
-        (cond-> (transfer/read-text artwork "clipboard.svg" style)
-          (or (seq files) (and (not= artwork (str/trim text)) (not (str/blank? text))))
-          (.catch (fn [_]
-                    (-> (ordinary)
-                        (.then (fn [fragment]
-                                 (update fragment :warnings (fnil conj [])
-                                         {:kind :clipboard-svg-fallback :items (m/all-items fragment)
-                                          :message "Could not read the SVG. Pasted another clipboard format."})))))))
-        (ordinary)))))
-
 (defn paste! [session event]
   (when-not (editing-text? event)
-    (when-let [source (read-transfer session (.-clipboardData event) true)]
+    (when-let [source (transfer/read-data (.-clipboardData event) (:style (current session)) true)]
       (.preventDefault event)
       (.stopPropagation event)
       (receive-import! session source (insert-position session true) false "Could not paste: "))))
 
 (defn drop! [{:keys [svg-element] :as session} event]
   (.preventDefault event)
-  (when-let [source (read-transfer session (.-dataTransfer event))]
+  (when-let [source (transfer/read-data (.-dataTransfer event) (:style (current session)))]
     (some-> @svg-element .focus)
     (receive-import! session source (point session event) (.-shiftKey event) "Could not drop drawing: ")))
 

@@ -928,6 +928,73 @@ test("paste SVG clipboard representations and retain independent files in a drop
   await count("[data-raster-artwork]", 2);
 });
 
+test("paste native ChemDraw text ahead of its graphics previews", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t);
+  const route = await readFile(new URL("../fixtures/native/clipboard-route.cdxml", import.meta.url), "utf8");
+  const png = [...await readFile(new URL("../fixtures/transfer/transparent-artwork.png", import.meta.url))];
+  const preview = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="25"><rect width="38" height="23" fill="#3b7e88"/></svg>';
+  const raster = canvas.locator("[data-raster-artwork]");
+  const vector = canvas.locator("[data-svg-artwork]");
+  const paste = async (text, svgFile = false) => canvas.evaluate((element, { text, preview, png, svgFile }) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", text);
+    clipboardData.setData("text/html", preview);
+    clipboardData.items.add(new File([new Uint8Array(png)], "preview.png", { type: "image/png" }));
+    if (svgFile) clipboardData.items.add(new File([preview], "preview.svg", { type: "image/svg+xml" }));
+    element.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  }, { text, preview, png, svgFile });
+  const identity = [
+    "C1CCCCC1>>O=C1CCCCC1",
+    "O=C1CCCCC1>>OC1CCCCC1",
+    "OC1CCCCC1>>C1=CCCCC1",
+    "C1=CCCCC1>>O=C1CCCCC1",
+    "C1=[CH:1]CCCC1>>Br[CH:1]1CCCCC1",
+  ].join("\n");
+  const save = format => saveChainFixture(page, tools, "pasted-native-reaction", format);
+  const check = async () => {
+    await countBonds(33);
+    for (const caption of ["Ring reduction", "Side product", "Starting material"]) {
+      await canvas.getByText(caption, { exact: true }).waitFor();
+    }
+    assert.equal(await raster.count() + await vector.count(), 0);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+    const strokes = await canvas.locator("[data-bond] line").evaluateAll(lines =>
+      lines.map(line => Number(line.getAttribute("stroke-width"))));
+    assert.ok(strokes.some(width => Math.abs(width - 1.45) < 0.001));
+    assert.ok(strokes.some(width => Math.abs(width - 1.7) < 0.001));
+  };
+
+  await paste(route, true);
+  await check();
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(0);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await check();
+  const cdxml = await save("cdxml");
+  const tree = new DOMParser().parseFromString(cdxml.buffer.toString(), "application/xml");
+  const steps = Array.from(tree.getElementsByTagName("scheme"))
+    .flatMap(scheme => Array.from(scheme.getElementsByTagName("step")));
+  assert.equal(steps.length, 5);
+  const maps = steps.filter(step => step.hasAttribute("ReactionStepAtomMap"));
+  assert.equal(maps.length, 1);
+  assert.equal(maps[0].getAttribute("ReactionStepAtomMap").trim().split(/\s+/).length, 2);
+  const file = tools.getByText("File", { exact: true });
+  for (const download of [cdxml, await save("cdx")]) {
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(download);
+    await check();
+  }
+
+  await paste("<CDXML><page");
+  await vector.waitFor();
+  await page.getByRole("status").getByText(/Could not read the CDXML/).waitFor();
+  assert.equal(await raster.count(), 0);
+  await countBonds(33);
+});
+
 test("embed images from Import, drop and paste and retain them in SVG", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const images = canvas.locator("image[data-raster-artwork]");
