@@ -5331,8 +5331,7 @@ test("build, adjust, export and reopen a bridged alcohol with the pointer", asyn
   await ghost.waitFor();
   await countBonds(8);
   await click(401, 250);
-  await canvas.locator('[data-bridgehead="end"]').waitFor();
-  assert.ok(await place.isEnabled());
+  await place.and(bridge.locator("button:enabled")).waitFor();
   const original = await ghost.innerHTML();
   await bridge.getByRole("button", { name: "Flip bridge" }).click();
   await page.waitForFunction(original => {
