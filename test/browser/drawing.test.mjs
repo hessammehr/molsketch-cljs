@@ -3107,11 +3107,11 @@ test("Option duplicates a filled fused molecule before or during the drag", asyn
   assert.deepEqual(await colours(), ["#E1ECF3", "#E1ECF3", "#F4E4E8", "#F4E4E8"]);
 });
 
-test("a zigzag double bond centres by default and joins both continuations", async t => {
+test("making butane's middle bond double preserves the backbone by default", async t => {
   const { page, canvas, tools, tool, drag, countBonds } = await drawing(t);
   await tool("Chain");
-  await drag([290, 267], [400, 267]);
-  await countBonds(4);
+  await drag([290, 267], [380, 267]);
+  await countBonds(3);
   const lines = await lineGeometry(canvas);
   const bond = canvas.locator("[data-bond]").nth(1);
   const midpoint = () => bond.locator("line").first().evaluate(line => {
@@ -3122,21 +3122,20 @@ test("a zigzag double bond centres by default and joins both continuations", asy
   await tool("Double bond");
   await page.mouse.click(...await midpoint());
   await bond.locator("line").nth(1).waitFor();
-  const centred = await lineGeometry(canvas);
-  assert.deepEqual([centred[0], ...centred.slice(3)], [lines[0], ...lines.slice(2)]);
+  const offset = await lineGeometry(canvas);
+  assert.deepEqual([offset[0], offset[1], offset[3]], lines);
   const signedDistance = ([x1, y1, x2, y2], [x, y]) =>
     ((x2 - x1) * (y - y1) - (y2 - y1) * (x - x1)) / Math.hypot(x2 - x1, y2 - y1);
   const shifted = (geometry) => geometry.slice(1, 3).map(stroke => signedDistance(lines[1], stroke));
-  const [top, bottom] = shifted(centred);
-  assert.ok(top < -0.1 && bottom > 0.1);
-  near(top + bottom, 0, 1e-4);
-  near(signedDistance(lines[0], centred[1]), 0, 1e-4);
-  near(signedDistance(lines[2], centred[2].slice(2)), 0, 1e-4);
+  const [main, inset] = shifted(offset);
+  near(main, 0, 1e-4);
+  const direction = Math.sign(signedDistance(lines[1], lines[0]));
+  assert.ok(direction * inset > 0.1);
 
   await tool("Select");
   await canvas.press("Escape");
   await canvas.locator("[data-transform-frame]").waitFor({ state: "detached" });
-  await screenshot(page, "centred-alkyl-chain.png");
+  await screenshot(page, "butane-offset-double.png");
   await tools.getByText("File", { exact: true }).click();
   await tools.getByLabel("Export format").selectOption("cdxml");
   const [download] = await Promise.all([
@@ -3145,9 +3144,9 @@ test("a zigzag double bond centres by default and joins both continuations", asy
   ]);
   const xml = new DOMParser().parseFromString(await readFile(await download.path(), "utf8"), "text/xml");
   const double = Array.from(xml.getElementsByTagName("b")).find(b => b.getAttribute("Order") === "2");
-  assert.equal(double.getAttribute("DoublePosition"), "Center");
+  assert.equal(double.getAttribute("DoublePosition"), direction < 0 ? "Right" : "Left");
   const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
-  if (folder) await download.saveAs(resolve(folder, "centred-alkyl-chain.cdxml"));
+  if (folder) await download.saveAs(resolve(folder, "butane-offset-double.cdxml"));
 
   await canvas.press("Control+z");
   await bond.locator("line").nth(1).waitFor({ state: "detached" });
@@ -3156,9 +3155,9 @@ test("a zigzag double bond centres by default and joins both continuations", asy
   await canvas.locator("[data-bond-highlight]").waitFor();
   await canvas.press("2");
   await bond.locator("line").nth(1).waitFor();
-  assert.deepEqual(await lineGeometry(canvas), centred);
+  assert.deepEqual(await lineGeometry(canvas), offset);
 
-  for (const [key, side] of [["l", -1], ["r", 1], ["c", 0]]) {
+  for (const [key, side] of [["c", 0], ["l", -1], ["r", 1]]) {
     await page.mouse.move(...await midpoint());
     await canvas.locator("[data-bond-highlight]").waitFor();
     const previous = await bond.locator("line").last().getAttribute("x1");
@@ -3171,8 +3170,8 @@ test("a zigzag double bond centres by default and joins both continuations", asy
       near(main, 0, 1e-4);
       assert.ok(side * secondary > 0.1);
     } else {
-      near(main, top);
-      near(secondary, bottom);
+      near(main + secondary, 0);
+      near(Math.abs(secondary - main), Math.abs(inset));
     }
   }
 });

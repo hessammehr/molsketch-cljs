@@ -1567,19 +1567,19 @@
                                   peers crossings)})]
     (update-in tree (conj (page-path tree) :children) into groups)))
 
-(defn write-automatic-double-centres [tree document]
+(defn write-automatic-double-positions [tree document]
   (let [bonds (:bonds document)
         centre (cdx/bytes 256 2)]
     (letfn [(visit [{:keys [tag id children] :as object}]
               (if-let [bond (when (= tag 0x8005) (bonds id))]
-                (cond
-                  (some? (:double-side bond)) object
-                  (and (= 2 (:order bond)) (not (m/crossed-double? bond))
-                       (= 0 (drawing/automatic-double-side document bond)))
-                  (assoc-in object [:properties 0x603] centre)
-                  ;; A compacted source may have stored the previous automatic centre.
-                  (= centre (prop object 0x603)) (update object :properties dissoc 0x603)
-                  :else object)
+                (if (some? (:double-side bond)) object
+                  (let [{:keys [side write-side?]} (when (and (= 2 (:order bond)) (not (m/crossed-double? bond)))
+                                                       (drawing/automatic-double-placement document bond))]
+                    (cond
+                      write-side? (assoc-in object [:properties 0x603] (cdx/bytes (if (neg? side) 257 258) 2))
+                      ;; A compacted source may have stored the previous automatic centre.
+                      (= centre (prop object 0x603)) (update object :properties dissoc 0x603)
+                      :else object)))
                 (cond-> object (seq children) (update :children #(mapv visit %)))))]
       (visit tree))))
 
@@ -1644,7 +1644,7 @@
         (patch-repeat-units document baseline resources)
         (write-repeat-units document resources)
         (bracket-format/write-lips document)
-        (write-automatic-double-centres document)
+        (write-automatic-double-positions document)
         (spacing/write-bonds document)
         (decorations/write-marks document previous-symbols #(color-id resources %))
         (anchors/write-tags document baseline)

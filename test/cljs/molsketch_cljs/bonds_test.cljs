@@ -453,18 +453,18 @@
         reflected (m/transform-selection document #{} (fn [[x y]] [x (- 136 y)]))
         explicit (assoc-in document [:bonds 11 :double-side] 0)
         [main short] (rendered-lines document 11)]
-    (is (= [1 0 0 1] (mapv #(side document %) [11 111 211 311])))
+    (is (= [1 0 1 1] (mapv #(side document %) [11 111 211 311])))
     (is (= -1 (side reversed 11) (side reflected 11)))
     (is (zero? (side explicit 11)))
     (is (= (mapv #(get-in document [:nodes % :pos]) [1 2]) main))
     (is (every? #(> (second %) (second (first main))) short))
     (is (< (first (first main)) (first (first short)) (first (second short)) (first (second main))))
     (is (< (endpoint-error short (second (rendered-lines reversed 11))) 1e-8))
-    (let [[[_ b] [c _]] (rendered-lines document 211)
+    (let [[[start end]] (rendered-lines document 211)
           [[p q]] (rendered-lines document 212)
           [[r s]] (rendered-lines document 213)]
-      (is (< (v/distance-line-section p q c) 1e-8))
-      (is (< (v/distance-line-section r s b) 1e-8)))))
+      (is (< (v/distance-line-section p q start) 1e-8))
+      (is (< (v/distance-line-section r s end) 1e-8)))))
 
 (deftest labelled-acyclic-double-keeps-its-single-unlabelled-junction-connected
   (let [document (-> (assoc m/blank :nodes {1 {:pos [-7 -12]} 2 {:pos [0 0]}
@@ -473,7 +473,7 @@
         bond-id 6
         side #(drawing/double-side % (get-in % [:bonds bond-id]))
         without-label (assoc-in document [:nodes 3 :elem] :C)]
-    (is (= 0 (side without-label)))
+    (is (= -1 (side without-label)))
     (is (= -1 (side document)))
     (is (= 1 (side (m/edit-bond document bond-id {:double-side 1}))))
     (let [[[start] [inset]] (rendered-lines document bond-id)]
@@ -484,33 +484,63 @@
       (is (< (second (second upper)) 0 (second (second lower))))
       (is (< (abs (+ (second (second upper)) (second (second lower)))) 1e-8)))))
 
-(deftest zigzag-double-joins-both-continuations
+(deftest zigzag-double-keeps-one-continuous-backbone
   (let [source (cdxml/read (fs/readFileSync "test/fixtures/transfer/alkyl-chain-double.cdxml" "utf8"))
         document (-> source (construction/change-bond 5 {:order 1}) (construction/change-bond 5 {:order 2}))
         native (native-bond-strokes "test/fixtures/native/alkyl-chain-double.svg")
         reversed (update-in document [:bonds 5 :ends] #(vec (reverse %)))
-        [[upper-start _ :as upper] [_ lower-end :as lower]] (rendered-lines document 5)
+        [[main-start main-end :as main] secondary] (rendered-lines document 5)
         [[p q]] (rendered-lines document 3)
         [[r s]] (rendered-lines document 7)
-        [other-lower other-upper] (rendered-lines reversed 5)
-        native-side (m/edit-bond document 5 {:double-side -1})
-        secondary (second (rendered-lines native-side 5))
+        [other-main other-secondary] (rendered-lines reversed 5)
         ;; Exercise the export path of both a new bond and a bond with source metadata.
         ends (get-in document [:bonds 5 :ends])
         fresh (apply m/connect (update document :bonds dissoc 5) (concat ends [{:order 2}]))
         fresh-id (dec (m/next-id fresh))
         edited (construction/change-bond document 5 {:display2 :solid})]
-    (is (< (v/distance-line-section p q upper-start) 1e-8))
-    (is (< (v/distance-line-section r s lower-end) 1e-8))
-    (is (< (endpoint-error upper other-upper) 1e-8))
-    (is (< (endpoint-error lower other-lower) 1e-8))
+    (is (< (v/distance-line-section p q main-start) 1e-8))
+    (is (< (v/distance-line-section r s main-end) 1e-8))
+    (is (< (endpoint-error main other-main) 1e-8))
+    (is (< (endpoint-error secondary other-secondary) 1e-8))
     (is (< (endpoint-error secondary (:ends (closest-stroke native secondary))) 0.01))
     (doseq [[doc id] [[fresh fresh-id] [edited 5]]
             reopened [(-> doc cdxml/write cdxml/read)
                       (-> doc chemdraw/write cdx/write cdx/read chemdraw/read)]]
-      (is (= 0 (get-in reopened [:bonds id :double-side])))
+      (is (= -1 (get-in reopened [:bonds id :double-side])))
       (doseq [[expected actual] (map vector (rendered-lines doc id) (rendered-lines reopened id))]
         (is (< (endpoint-error expected actual) 0.001))))))
+
+(deftest acyclic-doubles-across-branch-counts-and-angles
+  (let [angles [-150 -110 -45 0 45 110 150 180]
+        branches (concat [[]] (map vector angles)
+                         (for [a angles b angles :when (< a b)] [a b]))
+        project (fn [from deg] (v/translate from (v/rotate-degrees [12 0] deg)))
+        side-of (fn [angle]
+                  (cond (= angle 180) 0 (neg? angle) 1 (pos? angle) -1 :else 0))
+        a [0 0] b [14.4 0]
+        side #(drawing/double-side % (get-in % [:bonds 11]))]
+    (doseq [left branches right branches]
+      (let [directions (concat (map #(vector 1 a %) left) (map #(vector 2 b %) right))
+            nodes (into {1 {:pos a} 2 {:pos b}} (map-indexed (fn [i [_ from angle]] [(+ 3 i) {:pos (project from angle)}]) directions))
+            graph (assoc m/blank :nodes nodes :bonds {11 {:nodes #{1 2} :ends [1 2] :order 2}})
+            document (reduce (fn [doc [i [end]]] (m/connect doc end (+ 3 i))) graph (map-indexed vector directions))
+            placement (side document)
+            reversed (update-in document [:bonds 11 :ends] #(vec (reverse %)))
+            mirror (m/transform-selection document #{} (fn [[x y]] [x (- y)]))
+            [[p q :as main] [r s :as secondary]] (rendered-lines document 11)
+            spacing (drawing/bond-separation document (get-in document [:bonds 11]))
+            [left-side] (map side-of left)
+            [right-side] (map side-of right)]
+        (is (= placement (- (side reversed)) (- (side mirror))))
+        (is (every? js/Number.isFinite (mapcat identity [p q r s])))
+        (is (< (abs (- spacing (abs (- (second p) (second r))))) 1e-7))
+        (if (zero? placement)
+          (is (< (abs (+ (second p) (second r))) 1e-7))
+          (is (= [a b] main)))
+        (when (and (= 1 (count left) (count right)) (not (zero? left-side)) (not (zero? right-side)))
+          (is (= left-side placement)))
+        (is (< (endpoint-error secondary (nth (rendered-lines reversed 11) (if (zero? placement) 0 1))) 1e-7)
+            (str "Reversing the drawn bond changes the second stroke at " [left right]))))))
 
 (deftest terminal-alkene-matches-the-native-chain-junction
   (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/terminal-alkene.cdxml" "utf8"))

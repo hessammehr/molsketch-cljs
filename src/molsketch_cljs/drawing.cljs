@@ -371,7 +371,7 @@
                 side (v/inner-product (arrows/normal axis) branch)]
             (when (> (abs side) 1e-8) (if (pos? side) 1 -1))))))))
 
-(defn chain-double-side [document a b]
+(defn- chain-double-placement [document a b]
   (let [position #(get-in document [:nodes % :pos])
         normal (arrows/normal (v/normalize (v/displacement (position a) (position b)) 1))
         start-branches (disj (m/neighbours document a) b)
@@ -389,16 +389,17 @@
     (cond
       ;; At a single unlabelled junction, keep the main stroke connected
       ;; and inset the other stroke on the inside of the angle.
-      (and (not start-label?) (= 1 (count start-branches)) (or end-label? (empty? end-branches))) (first begin)
-      (and (not end-label?) (= 1 (count end-branches)) (or start-label? (empty? start-branches))) (first end)
-      ;; A zigzag has one continuation on each side. Centre the double so
-      ;; each continuation meets a stroke instead of leaving one floating.
+      (and (not start-label?) (= 1 (count start-branches)) (or end-label? (empty? end-branches))) {:side (first begin)}
+      (and (not end-label?) (= 1 (count end-branches)) (or start-label? (empty? start-branches))) {:side (first end)}
+      ;; With opposed branches, both joins need the axial stroke. Use the
+      ;; same junction to pick the inset side if the bond endpoints reverse.
       (and (not start-label?) (not end-label?) (= 1 (count start-branches) (count end-branches))
-           (= #{-1 1} (set (concat begin end)))) 0
-      (and (not start-label?) (not end-label?) (some #{side} begin) (some #{side} end)) side)))
+           (= #{-1 1} (set (concat begin end))))
+      {:side (if (< a b) (first begin) (first end)) :write-side? true}
+      (and (not start-label?) (not end-label?) (some #{side} begin) (some #{side} end)) {:side side})))
 
-(defn automatic-double-side [document bond]
-  (or (when (= 2 (:order bond)) (aldehyde-side document (m/ends bond)))
+(defn automatic-double-placement [document bond]
+  (or (when (= 2 (:order bond)) (when-let [side (aldehyde-side document (m/ends bond))] {:side side}))
       (let [[a b] (m/ends bond)]
         (if-let [ring (ring-path document a b)]
           (let [;; A shared double can belong to an alternating ring beside a shorter, saturated path.
@@ -410,8 +411,10 @@
                 center (v/scale (reduce v/translate [0 0] positions) (/ 1 (count positions)))
                 pa (get-in document [:nodes a :pos]) pb (get-in document [:nodes b :pos])
                 [dx dy] (v/displacement pa pb) [cx cy] (v/displacement pa center)]
-            (if (pos? (- (* dx cy) (* dy cx))) 1 -1))
-          (when (= 2 (:order bond)) (chain-double-side document a b))))))
+            {:side (if (pos? (- (* dx cy) (* dy cx))) 1 -1)})
+          (when (= 2 (:order bond)) (chain-double-placement document a b))))))
+
+(defn automatic-double-side [document bond] (:side (automatic-double-placement document bond)))
 
 (defn double-side [document bond]
   (or (:double-side bond) (automatic-double-side document bond) 0))
