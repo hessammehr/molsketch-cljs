@@ -236,6 +236,10 @@
        [:button {:type "button" :role "menuitem"
                  :on-click #(choose (fn [] (swap! app-state editor/begin-bond-insertion (second target))) false)}
         "Insert atom…"])
+     (when (and atom? (arrange/linker-site document (second target)))
+       [:button {:type "button" :role "menuitem"
+                 :on-click #(choose (fn [] (swap! app-state editor/begin-linker-removal (second target))) false)}
+        "Remove atom and reconnect…"])
      (when (and (not atom?) (seq (arrange/branch-sides document (second target))))
        [:button {:type "button" :role "menuitem"
                  :on-click #(choose (fn [] (swap! app-state editor/begin-branch-edit (second target))) false)}

@@ -87,6 +87,50 @@
     (is (nil? (arrange/insertion-site unsaturated (first bonds))))
     (is (nil? (arrange/insertion-site fused (first bonds))))))
 
+(deftest removing-a-chain-linker-restores-both-end-angles
+  (let [original (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [14 0]}
+                                           3 {:pos [21 12] :elem :F} 4 {:pos [21 -12] :elem :Cl}})
+                     (m/connect 1 2 {:style {:color "#315F58"}})
+                     (m/connect 2 3)
+                     (m/connect 2 4)
+                     (assoc-in [:nodes 2 :tetrahedral-order] [5 6 7 0]))
+        {:keys [document atom]} (arrange/insert-atom-into-bond original 5 {:element :O :fixed 1})
+        {shortened :document bond :bond fixed :fixed} (arrange/remove-linker document atom nil)]
+    (is (= 9 bond))
+    (is (= [1 2] (vec (sort (m/ends (get-in shortened [:bonds bond]))))))
+    (is (= 2 fixed) "the default keeps the larger branch stationary")
+    (is (= (get-in document [:nodes 2 :pos]) (get-in shortened [:nodes 2 :pos])))
+    (let [{restored :document} (arrange/remove-linker document atom 1)]
+      (is (= (:bonds original) (:bonds restored)))
+      (is (= [5 6 7 0] (m/tetrahedral-order restored 2)))
+      (doseq [atom (keys (:nodes original))]
+        (is (close? 0 (v/distance (get-in original [:nodes atom :pos]) (get-in restored [:nodes atom :pos]))))))
+    (is (nil? (arrange/linker-site (assoc-in document [:nodes atom :charge] 1) atom)))
+    (is (nil? (arrange/linker-site (assoc-in document [:objects 30]
+                                          {:kind :arrow :anchors {:from {:item [:nodes atom]}}}) atom)))))
+
+(deftest contracting-a-ring-keeps-the-old-chord-midpoint-and-fill
+  (let [{:keys [document atoms bonds]} (construction/ring m/blank {:at [100 100] :size 6})
+        [a b] (m/ends (get-in document [:bonds (first bonds)]))
+        root (nth atoms 3)
+        [branch end] (m/add-atom document (v/translate (get-in document [:nodes root :pos]) [24 0]))
+        original (-> branch (m/connect root end {:display :wedge})
+                     (ring-fills/set-fill (ring-fills/boundary atoms) "#E1ECF3"))
+        {expanded :document atom :atom} (arrange/insert-atom-into-bond original (first bonds) {:element :O})
+        {contracted :document size :ring-size} (arrange/remove-linker expanded atom nil)
+        fixed (:document (arrange/remove-linker expanded atom b))
+        point #(get-in %1 [:nodes %2 :pos])]
+    (is (= 6 size))
+    (is (= (:bonds original) (:bonds contracted)))
+    (is (= (:ring-fills original) (:ring-fills contracted)))
+    (doseq [id (keys (:nodes original))]
+      (is (close? 0 (v/distance (point original id) (point contracted id)))))
+    (is (close? 0 (v/distance (point expanded b) (point fixed b))))
+    (is (nil? (arrange/linker-site (m/edit-bond expanded (second bonds) {:order 2}) atom)))
+    (is (nil? (arrange/linker-site (:document (construction/ring expanded {:bond (second bonds) :size 5})) atom)))
+    (let [{:keys [document atoms]} (construction/ring m/blank {:at [0 0] :size 3})]
+      (is (nil? (arrange/linker-site document (first atoms)))))))
+
 (deftest bracket-pair-handles-follow-the-rotated-spines
   (let [[drawing _ group] (brackets/add-pair ethanol :curly [20 10] [60 34] {:line-width 1.1})
         selection #{[:groups group]}

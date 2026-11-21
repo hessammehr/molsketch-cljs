@@ -1896,6 +1896,25 @@ test("insert an ether oxygen into a branch and keep its reaction step editable",
 
   const identity = "CCOC1CCCCC1>>c1ccccc1";
   assert.equal((await save("smiles")).toString().trim(), identity);
+  await save("cdxml", "before-chain-shortening.cdxml");
+  const removeMenu = page.getByRole("menu", { name: "Atom options" });
+  const remove = removeMenu.getByRole("menuitem", { name: "Remove atom and reconnect…", exact: true });
+  const removal = page.getByRole("region", { name: "Remove atom and reconnect preview", exact: true });
+  await oxygen.click({ button: "right" });
+  await remove.click();
+  await removal.waitFor();
+  await countBonds(14);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await removal.getByRole("button", { name: "Swap fixed end", exact: true }).click();
+  await waitGeometry(original.slice(0, 6), false);
+  await canvas.press("ArrowLeft");
+  await waitGeometry(original);
+  await canvas.press("Enter");
+  await removal.waitFor({ state: "detached" });
+  assert.equal((await save("smiles")).toString().trim(), "CCC1CCCCC1>>c1ccccc1");
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(15);
+  assert.deepEqual(await lineGeometry(canvas), ether);
   for (const format of ["cdx", "cdxml"]) {
     const name = `bond-insertion-ether.${format}`;
     const buffer = await save(format, name);
@@ -2020,6 +2039,122 @@ test("expand a filled cyclohexanone to a substituted lactone from a ring bond", 
     await tools.locator('input[type="file"]').setInputFiles(payload);
     await countBonds(9);
     await oxygen.nth(1).waitFor();
+    await fill.waitFor();
+    assert.equal((await fill.getAttribute("fill")).toLowerCase(), fillColour.toLowerCase());
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
+test("contract a filled seven-membered lactone and keep its nearby wedge", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(365, 250);
+  await countBonds(6);
+  await tool("Double bond");
+  await drag([401, 250], [437, 250]);
+  await page.mouse.move(...await point([437, 250]));
+  await canvas.press("o");
+  await tool("Wedge bond");
+  await drag([383, 281], [399, 312]);
+  await countBonds(8);
+  await tool("Ring fill");
+  await click(365, 250);
+  const fill = canvas.locator("[data-ring-fill]");
+  await fill.waitFor();
+  const sixMembered = await lineGeometry(canvas);
+  const fillColour = await fill.getAttribute("fill");
+
+  await tool("Select");
+  await canvas.click({ button: "right", position: { x: 392, y: 235 } });
+  await page.getByRole("menuitem", { name: "Insert atom…", exact: true }).click();
+  await canvas.press("o");
+  await canvas.press("Enter");
+  await countBonds(9);
+  const caption = page.getByRole("status");
+  const lactone = await lineGeometry(canvas);
+  const expanded = await fill.getAttribute("points");
+  const oxygens = canvas.getByText("O", { exact: true });
+  const file = tools.getByText("File", { exact: true });
+  const save = async (format, base = "contracted-lactone") => {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
+    const name = `${base}.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    return { name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) };
+  };
+  await save("cdxml", "before-ring-contraction");
+  const menu = page.getByRole("menu", { name: "Atom options" });
+  const action = menu.getByRole("menuitem", { name: "Remove atom and reconnect…", exact: true });
+  const preview = page.getByRole("region", { name: "Remove atom and reconnect preview", exact: true });
+  await oxygens.first().click({ button: "right" });
+  await menu.waitFor();
+  assert.equal(await action.count(), 0, "terminal carbonyl oxygen");
+  await canvas.press("Escape");
+  const open = async () => {
+    await oxygens.nth(1).click({ button: "right" });
+    await action.click();
+    await preview.waitFor();
+    await caption.getByText(/6-membered ring/).waitFor();
+    await countBonds(8);
+  };
+  await open();
+  assert.deepEqual(await lineGeometry(canvas), sixMembered);
+  assert.equal(await fill.getAttribute("fill"), fillColour);
+  const contracted = await fill.getAttribute("points");
+  assert.notEqual(contracted, expanded);
+  assert.equal(await preview.getByRole("button", { name: "Swap fixed end", exact: true }).count(), 0);
+  await preview.getByRole("button", { name: "Before", exact: true }).click();
+  await countBonds(9);
+  assert.equal(await fill.getAttribute("points"), expanded);
+  await preview.getByRole("button", { name: "After", exact: true }).click();
+  await countBonds(8);
+  await canvas.press("Escape");
+  await countBonds(9);
+  assert.deepEqual(await lineGeometry(canvas), lactone);
+  await open();
+  await preview.getByRole("button", { name: "Remove", exact: true }).click();
+  await preview.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(9);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(8);
+  assert.equal(await fill.getAttribute("points"), contracted);
+  assert.deepEqual(await lineGeometry(canvas), sixMembered);
+  await screenshot(page, "contracted-lactone.png");
+
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(9);
+  await tools.getByText("Tools", { exact: true }).click();
+  await tool("Commands…");
+  const panel = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await panel.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  const attachmentCount = id => snapshot.bonds.filter(bond => bond.ends.includes(id)).length;
+  const linker = snapshot.nodes.find(node => node.elem === "O" && attachmentCount(node.id) === 2);
+  await panel.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: snapshot.revision,
+    commands: [{ op: "remove-linker", atom: linker.id, id: "new-edge" }],
+  }));
+  await panel.getByRole("button", { name: "Preview commands" }).click();
+  await panel.getByRole("img", { name: "After commands" }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), lactone);
+  await panel.getByRole("button", { name: "Apply commands" }).click();
+  await countBonds(8);
+  assert.deepEqual(await lineGeometry(canvas), sixMembered);
+  await panel.getByRole("button", { name: "Close drawing commands" }).click();
+
+  const identity = "C[C@H]1CCCCC1=O";
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  for (const format of ["cdx", "cdxml"]) {
+    const payload = await save(format);
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator('input[type="file"]').setInputFiles(payload);
+    await countBonds(8);
+    await oxygens.waitFor();
     await fill.waitFor();
     assert.equal((await fill.getAttribute("fill")).toLowerCase(), fillColour.toLowerCase());
     assert.equal((await save("smiles")).buffer.toString().trim(), identity);

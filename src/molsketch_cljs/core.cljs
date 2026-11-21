@@ -610,16 +610,21 @@
 
 (defn- structure-preview-key! [{:keys [app-state] :as session} event key lower command]
   (let [element ({"c" :C "n" :N "o" :O "s" :S} lower)
-        insertion (get-in @app-state [:structure-preview :insertion])]
-    (if (and insertion (not command)
-             (or element (and (nil? (:ring-size insertion)) (#{"ArrowLeft" "ArrowRight"} key))))
+        {:keys [insertion removal]} (:structure-preview @app-state)]
+    (cond
+      (and insertion (not command)
+           (or element (and (nil? (:ring-size insertion)) (#{"ArrowLeft" "ArrowRight"} key))))
       (do (when-not (.-repeat event)
             (cond
               element (swap! app-state editor/preview-bond-insertion {:element element})
               (= key "ArrowLeft") (swap! app-state editor/swap-insertion-side)
               :else (swap! app-state editor/flip-insertion-bend)))
           true)
-      (placement-key session event key lower command finish-structure-preview!))))
+
+      (and removal (nil? (:ring-size removal)) (not command) (= key "ArrowLeft"))
+      (do (when-not (.-repeat event) (swap! app-state editor/swap-removal-side)) true)
+
+      :else (placement-key session event key lower command finish-structure-preview!))))
 
 (defn key-down! [{:keys [app-state] :as session} event]
   (update-gesture-modifiers! session event)
@@ -2614,7 +2619,7 @@
                   (edit-item! session)))))))))
 
 (defn structure-preview-controls [{:keys [app-state svg-element] :as session}
-                                  {:keys [preview before? inspecting? inspection-aromatic title apply-label insertion]}]
+                                  {:keys [preview before? inspecting? inspection-aromatic title apply-label insertion removal]}]
   [:section.reaction-panel.reaction-row {:aria-label (str title " preview")}
    [:strong title]
    (when insertion
@@ -2631,6 +2636,10 @@
           [:<>
            [:button {:type "button" :title "Left arrow" :on-click #(change! editor/swap-insertion-side)} "Swap fixed end"]
            [:button {:type "button" :title "Right arrow" :on-click #(change! editor/flip-insertion-bend)} "Flip bend"]])]))
+   (when (and removal (nil? (:ring-size removal)))
+     [:button {:type "button" :title "Left arrow"
+               :on-click #(do (swap! app-state editor/swap-removal-side) (some-> @svg-element .focus))}
+      "Swap fixed end"])
    [:div.reaction-actions
     [:button {:type "button" :aria-pressed (boolean before?) :disabled (nil? preview)
               :on-click #(swap! app-state update :structure-preview assoc :before? true :inspecting? false)} "Before"]
@@ -2767,9 +2776,11 @@
                     (cond-> state (:target preview) (assoc :hover (:target preview))
                             (:attachment branch-copy) (assoc :selection (:selection branch-copy))
                             (:structure-preview state)
-                            (assoc :hover (when-not (get-in state [:structure-preview :before?])
-                                            (when-let [id (get-in state [:structure-preview :insertion :atom])]
-                                              [:nodes id]))))]
+                            (assoc :hover
+                                   (let [{:keys [before? insertion removal]} (:structure-preview state)]
+                                     (when-not before?
+                                       (cond insertion [:nodes (:atom insertion)]
+                                             removal [:bonds (:bond removal)])))))]
                    (when-let [pivot (get-in state [:gesture :branch-preview])]
                      [branch-overlay document pivot zoom])])])]
       (when (:atom-edit state) [atom-editor session])

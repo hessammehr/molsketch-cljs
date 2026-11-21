@@ -3,6 +3,7 @@
   (:require [clojure.set :as set]
             [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.aromatic :as aromatic]
+            [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.brackets :as brackets]
             [molsketch-cljs.captions :as captions]
             [molsketch-cljs.construction :as construction]
@@ -290,6 +291,9 @@
 
 (def insertion-elements [:C :N :O :S])
 
+(defn- special-atom? [node]
+  (some (partial contains? node) [:abbreviation :generic-nickname :element-list :attachment-point]))
+
 (defn- repeat-bonds? [document bonds]
   (some (fn [{:keys [bracket-members]}]
           (some (fn [[kind id]] (and (= kind :bonds) (bonds id))) bracket-members))
@@ -308,8 +312,7 @@
                        (remove #(< (abs %) 1e-7)))]
         (when (and (= (count bonds) (count ring))
                    (every? #(and (= 1 (:order % 1)) (or (m/plain-single-bond? %) (m/wedged-atom %))) (vals bonds))
-                   (not-any? #(some (partial contains? (get-in document [:nodes %]))
-                                    [:abbreviation :generic-nickname :element-list :attachment-point]) ring)
+                   (not-any? #(special-atom? (get-in document [:nodes %])) ring)
                    (not (repeat-bonds? document (set (keys bonds))))
                    (seq turns) (or (every? pos? turns) (every? neg? turns))
                    (ring-fills/face-shape document ring))
@@ -325,7 +328,7 @@
       (when (and (m/plain-single-bond? bond)
                  (every? :pos ends)
                  (> (apply v/distance (map :pos ends)) 1e-6)
-                 (not-any? #(some (partial contains? %) [:abbreviation :generic-nickname :element-list :attachment-point]) ends)
+                 (not-any? special-atom? ends)
                  (not (repeat-bonds? document #{id})))
         (if-let [sides (separable-bond-sides document id)] {:sides sides}
           (regular-ring-site document id))))))
@@ -348,7 +351,7 @@
                     (m/connect atom moving (select-keys original [:display :style])))]
     [rewired atom]))
 
-(defn- insertion-conflicts [original moved atoms length previous-crossings]
+(defn- layout-conflicts [original moved atoms length previous-crossings]
   (let [stationary (into [] (keep (fn [[id node]] (when-not (atoms id) (:pos node)))) (:nodes original))
         crowded? (some (fn [id]
                          (let [at (get-in moved [:nodes id :pos])]
@@ -367,7 +370,7 @@
         [rewired atom] (split-insertion-bond document id element moving joint)
         moved (m/transform-selection rewired (m/molecular-items rewired atoms) transform)]
     {:document moved :atom atom :fixed fixed :bend bend
-     :conflicts (insertion-conflicts document moved (conj atoms atom) length previous-crossings)}))
+     :conflicts (layout-conflicts document moved (conj atoms atom) length previous-crossings)}))
 
 (defn- ring-bisector [positions a b c]
   (let [centre (positions b)
@@ -375,14 +378,41 @@
     (if (> (v/len-squared axis) 1e-10) axis
       (v/displacement (aromatic/center (vals positions)) centre))))
 
+(defn- ring-positions [document ring]
+  (into {} (map #(vector % (get-in document [:nodes % :pos]))) ring))
+
+(defn- ring-side [ring positions]
+  (if (pos? (aromatic/signed-area-twice (mapv positions ring))) :right :left))
+
+(defn- ring-axes [ring positions]
+  (into {} (map (fn [[a b c]] [b (ring-bisector positions a b c)]))
+        (partition 3 1 (concat ring (take 2 ring)))))
+
+(defn- carry-ring-branches [document old-ring old-pos new-ring new-pos branches]
+  (let [before (ring-axes old-ring old-pos)
+        after (ring-axes new-ring new-pos)]
+    ;; Carry each branch with the rotation of its vertex's outward bisector.
+    (reduce (fn [drawing [root branch]]
+              (let [angle (- (v/angle (after root)) (v/angle (before root)))
+                    transform #(v/translate (new-pos root) (v/rotate-degrees (v/displacement (old-pos root) %) angle))]
+                (m/transform-selection drawing (m/molecular-items drawing branch) transform false)))
+            document branches)))
+
+(defn- transfer-ring-fill [before after old-ring new-ring]
+  (let [face (ring-fills/boundary old-ring)]
+    (if-let [colour (get-in before [:ring-fills face])]
+      (-> after (ring-fills/set-fill face nil)
+          (ring-fills/set-fill (ring-fills/boundary new-ring) colour))
+      after)))
+
 (defn- expand-ring [document id element {:keys [ring branches length]} fixed]
   (let [[a b] ring
-        original (into {} (map #(vector % (get-in document [:nodes % :pos]))) ring)
+        original (ring-positions document ring)
         from (original a)
         to (original b)
         midpoint (v/scale (v/translate from to) 0.5)
         axis (v/normalize (v/displacement from to) length)
-        side (if (pos? (aromatic/signed-area-twice (mapv original ring))) :right :left)
+        side (ring-side ring original)
         size (inc (count ring))
         half (/ (if (= side :left) 180 -180) size)
         first-edge (v/rotate-degrees axis (- half))
@@ -392,23 +422,11 @@
         [rewired atom] (split-insertion-bond document id element b to)
         expanded (into [a atom] (rest ring))
         positions (zipmap expanded (mapv #(v/translate % offset) polygon))
-        ;; Carry each attached branch by the rotation of its ring vertex's outward bisector.
-        before-axis (into {} (map (fn [[a b c]] [b (ring-bisector original a b c)]))
-                          (partition 3 1 (concat ring (take 2 ring))))
-        after-axis (into {} (map (fn [[a b c]] [b (ring-bisector positions a b c)]))
-                         (partition 3 1 (concat expanded (take 2 expanded))))
-        moved (reduce (fn [drawing [root branch]]
-                        (let [angle (- (v/angle (after-axis root)) (v/angle (before-axis root)))
-                              transform #(v/translate (positions root) (v/rotate-degrees (v/displacement (original root) %) angle))]
-                          (m/transform-selection drawing (m/molecular-items drawing branch) transform false)))
-                      rewired (map vector ring branches))
+        moved (carry-ring-branches rewired ring original expanded positions (map vector ring branches))
         moved (m/transform-selection moved #{[:nodes atom]} #(v/translate % (v/displacement to (positions atom))) false)
-        face (ring-fills/boundary ring)
-        fill (get-in document [:ring-fills face])
-        filled (cond-> moved fill (-> (ring-fills/set-fill face nil)
-                                      (ring-fills/set-fill (ring-fills/boundary expanded) fill)))]
+        filled (transfer-ring-fill document moved ring expanded)]
     {:document filled :atom atom :fixed fixed :ring-size size
-     :conflicts (insertion-conflicts document filled (into #{atom} cat branches) length (crossing-pairs document))}))
+     :conflicts (layout-conflicts document filled (into #{atom} cat branches) length (crossing-pairs document))}))
 
 (defn insert-atom-into-bond [document id {:keys [element fixed bend] :or {element :C}}]
   (let [{:keys [sides ring] :as site} (insertion-site document id)
@@ -428,6 +446,97 @@
           (let [alternate (insert-on-side document id element side :right crossings)]
             (if (< (:conflicts alternate) (:conflicts initial)) alternate initial))
           initial)))))
+
+(defn- anchored-items? [document items]
+  (some #(some (comp items :item) (vals (:anchors %))) (vals (:objects document))))
+
+(defn- contraction-site [document id neighbours bond]
+  (when-let [{:keys [ring branches] :as site} (regular-ring-site document bond)]
+    (when (and (> (count ring) 3)
+               (> (apply v/distance (map #(get-in document [:nodes % :pos]) neighbours)) 1e-6))
+      (let [start (count (take-while #(not= id %) ring))
+            [b & other] (take (dec (count ring)) (drop (inc start) (cycle ring)))]
+        (assoc site :contracted (into [(last other) b] (butlast other))
+               :branches (dissoc (zipmap ring branches) id))))))
+
+(defn linker-site [document id]
+  (let [node (get-in document [:nodes id])
+        incident (m/incident-bonds document id)]
+    (when (and (= 2 (count incident)) (every? m/plain-single-bond? incident)
+               (not (special-atom? node)) (atoms/simple-label? node)
+               (zero? (or (:charge node) 0)) (zero? (or (:radical node) 0)))
+      (let [[a b :as neighbours] (vec (sort (m/neighbours document id)))
+            bonds (into {} (keep (fn [[bond-id bond]]
+                                   (when ((:nodes bond) id)
+                                     [(first (remove #{id} (m/ends bond))) bond-id]))) (:bonds document))
+            bond-ids (set (vals bonds))
+            affected (into #{[:nodes id]} (map #(vector :bonds %)) bond-ids)]
+        (when (and (= 2 (count neighbours))
+                   (not ((m/neighbours document a) b))
+                   (not (repeat-bonds? document bond-ids)) (not (anchored-items? document affected))
+                   (every? (fn [other]
+                             (let [end (get-in document [:nodes other])]
+                               (and (not (special-atom? end)) (:pos end) (:pos node)
+                                    (> (v/distance (:pos node) (:pos end)) 1e-6)))) neighbours))
+          (let [cut (update document :bonds #(apply dissoc % bond-ids))
+                part-b (m/component cut b)]
+            (if (part-b a)
+              (when-let [ring (contraction-site document id neighbours (bonds a))]
+                (assoc ring :bonds bonds))
+              {:bonds bonds
+               :sides (vec (sort-by (juxt (comp count :atoms) :fixed)
+                                    [{:fixed a :moving b :atoms part-b}
+                                     {:fixed b :moving a :atoms (m/component cut a)}]))})))))))
+
+(defn- reconnect-linker [document id a b bonds]
+  (let [kept (bonds a)
+        removed (bonds b)
+        original (get-in document [:bonds kept])
+        ends (mapv #(if (= % id) b %) (m/ends original))]
+    (-> document
+        (assoc-in [:bonds kept] (assoc original :nodes (set ends) :ends ends))
+        (cond-> (get-in document [:nodes b :tetrahedral-order])
+          (update-in [:nodes b :tetrahedral-order] #(mapv (fn [bond] (if (= bond removed) kept bond)) %)))
+        (m/delete-selection #{[:nodes id]}))))
+
+(defn- shorten-chain [document id bonds {:keys [fixed moving atoms]}]
+  (let [position #(get-in document [:nodes % :pos])
+        joint (position id)
+        end (position moving)
+        axis (v/displacement (position fixed) joint)
+        angle (- (v/angle axis) (v/angle (v/displacement joint end)))
+        transform #(v/translate joint (v/rotate-degrees (v/displacement end %) angle))
+        rewired (reconnect-linker document id fixed moving bonds)
+        moved (m/transform-selection rewired (m/molecular-items rewired atoms) transform false)]
+    {:document moved :bond (bonds fixed) :fixed fixed
+     :conflicts (layout-conflicts (update document :nodes dissoc id) moved atoms (v/len axis) (crossing-pairs document))}))
+
+(defn- contract-ring [document id {:keys [ring contracted branches length bonds]} fixed]
+  (let [[a b] contracted
+        original (ring-positions document ring)
+        axis (v/normalize (v/displacement (original a) (original b)) length)
+        start (cond
+                (= fixed a) (original a)
+                (= fixed b) (v/displacement axis (original b))
+                :else (v/scale (v/translate (v/displacement axis (original a)) (original b)) 0.5))
+        size (count contracted)
+        polygon (construction/polygon-from-edge start (v/translate start axis) size (ring-side ring original))
+        kept (or fixed a)
+        rewired (reconnect-linker document id kept (if (= kept a) b a) bonds)
+        moved (carry-ring-branches rewired ring original contracted (zipmap contracted polygon) branches)
+        filled (transfer-ring-fill document moved ring contracted)]
+    {:document filled :bond (bonds kept) :fixed fixed :ring-size size
+     :conflicts (layout-conflicts (update document :nodes dissoc id) filled (into #{} cat (vals branches))
+                                 length (crossing-pairs document))}))
+
+(defn remove-linker [document id fixed]
+  (let [{:keys [bonds sides contracted] :as site} (linker-site document id)
+        side (if fixed (some #(when (= fixed (:fixed %)) %) sides) (first sides))]
+    (cond
+      side (shorten-chain document id bonds side)
+      (and contracted (or (nil? fixed) (some #{fixed} (take 2 contracted))))
+      (contract-ring document id site fixed)
+      :else (throw (ex-info "Choose an atom joining two single bonds in an eligible chain or ring" {:atom id :fixed fixed})))))
 
 (defn selected-branch [document selection]
   (when (every? #(#{:nodes :bonds} (first %)) selection)

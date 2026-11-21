@@ -304,6 +304,7 @@
    "rotate-branch" [:bond :fixed :angle]
    "resize-bond" [:bond :fixed :length]
    "insert-bond-atom" [:bond :element :fixed :bend :id]
+   "remove-linker" [:atom :fixed :id]
    "flip-alkene" [:bond :fixed]
    "transform" [:items :at :angle :factor]
    "group" [:id :items] "ungroup" [:items] "reaction" [:id :scheme :steps]
@@ -442,6 +443,11 @@
                                {:keys [document atom]} (arrange/insert-atom-into-bond document bond {:element element :fixed fixed :bend bend})]
                            (-> context (assoc :document document :selection #{[:nodes atom]})
                                (bind-id id :nodes atom)))
+      "remove-linker" (let [atom (reference context :nodes (:atom command))
+                            fixed (when-let [endpoint (:fixed command)] (reference context :nodes endpoint))
+                            {:keys [document bond]} (arrange/remove-linker document atom fixed)]
+                        (-> context (assoc :document document :selection #{[:bonds bond]})
+                            (bind-id id :bonds bond)))
       "invert-stereocentre" (-> (chemistry/invert-stereocentre document (reference context :nodes id))
                                (.then #(assoc context :document %)))
       "mark-stereo-unknown" (-> (chemistry/mark-stereo-unknown document (reference context :nodes id))

@@ -152,14 +152,16 @@
             :reaction-spacing-message (reaction-spacing-message reflow))))
 
 (defn finish-structure-preview [state apply?]
-  (let [{:keys [base selection preview summary insertion]} (:structure-preview state)]
+  (let [{:keys [base selection preview summary insertion removal]} (:structure-preview state)]
     (cond
       (not apply?) (dissoc state :structure-preview)
       (not= [base selection] [(get-in state [:history :present]) (:selection state)])
       (assoc (dissoc state :structure-preview) :message "The drawing or selection changed. Start the edit again.")
       preview (cond-> (assoc (commit state preview) :message summary)
                 insertion (assoc :selection (m/expand-selection preview #{[:nodes (:atom insertion)]})
-                                 :message (str "Inserted " (name (:element insertion)))))
+                                 :message (str "Inserted " (name (:element insertion))))
+                removal (assoc :selection (m/expand-selection preview #{[:bonds (:bond removal)]})
+                               :message "Atom removed and bonds reconnected"))
       :else state)))
 
 (defn preview-bond-insertion [state changes]
@@ -193,6 +195,34 @@
 
 (defn flip-insertion-bend [state]
   (preview-bond-insertion state {:bend (if (= :left (get-in state [:structure-preview :insertion :bend])) :right :left)}))
+
+(defn- preview-linker-removal [state fixed]
+  (let [{:keys [base removal]} (:structure-preview state)
+        {:keys [document bond fixed conflicts ring-size]} (arrange/remove-linker base (:atom removal) fixed)
+        summary (cond
+                  (pos? conflicts) "Preview overlaps nearby artwork"
+                  ring-size (str ring-size "-membered ring · Click Remove or press Enter")
+                  :else "Connected by one bond · Click Remove or press Enter")]
+    (-> state
+        (update :structure-preview assoc :before? false
+                :removal (assoc removal :bond bond :fixed fixed :ring-size ring-size))
+        (preview-structure document summary))))
+
+(defn begin-linker-removal [state atom]
+  (let [state (cancel state)
+        base (document state)
+        selection #{[:nodes atom]}]
+    (-> state
+        (assoc :selection selection :hover nil :tool :select
+               :structure-preview {:base base :selection selection :title "Remove atom and reconnect"
+                                   :apply-label "Remove" :removal {:atom atom}})
+        (preview-linker-removal nil))))
+
+(defn swap-removal-side [state]
+  (let [{:keys [base removal]} (:structure-preview state)
+        {:keys [atom fixed]} removal
+        other (first (disj (m/neighbours base atom) fixed))]
+    (preview-linker-removal state other)))
 
 (defn preview-repeat [state settings]
   (let [{:keys [base selection] :as draft} (merge (dissoc (:repeat-edit state) :preview :error) settings)]
