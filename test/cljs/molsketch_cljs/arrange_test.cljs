@@ -74,6 +74,7 @@
         lengths (fn [doc]
                   (mapv (fn [[a b]] (v/distance (pos doc a) (pos doc b))) [[root first-atom] [first-atom end]]))
         unsaturated (m/edit-bond before (second bonds) {:order 2})
+        unsaturated-expanded (:document (arrange/insert-atom-into-bond unsaturated (first bonds) {}))
         fused (:document (construction/ring before {:bond (second bonds) :size 5}))]
     (is (= 7 ring-size (count ring)))
     (is (some #{atom} ring))
@@ -84,7 +85,9 @@
     (is (every? true? (map close? (lengths before) (lengths document))))
     (is (= (m/wedged-atom (first (filter m/wedged-atom (vals (:bonds before)))))
            (m/wedged-atom (first (filter m/wedged-atom (vals (:bonds document)))))))
-    (is (nil? (arrange/insertion-site unsaturated (first bonds))))
+    (is (= (get-in unsaturated [:bonds (second bonds)])
+           (get-in unsaturated-expanded [:bonds (second bonds)])))
+    (is (nil? (arrange/insertion-site (m/edit-bond before (second bonds) {:order 1.5}) (first bonds))))
     (is (= (set (m/ends (get-in before [:bonds (second bonds)])))
            (set (:shared-edge (arrange/insertion-site fused (first bonds))))))
     (is (nil? (arrange/insertion-site fused (second bonds))))))
@@ -128,10 +131,59 @@
     (doseq [id (keys (:nodes original))]
       (is (close? 0 (v/distance (point original id) (point contracted id)))))
     (is (close? 0 (v/distance (point expanded b) (point fixed b))))
-    (is (nil? (arrange/linker-site (m/edit-bond expanded (second bonds) {:order 2}) atom)))
+    (let [with-double (m/edit-bond expanded (second bonds) {:order 2})
+          shortened (:document (arrange/remove-linker with-double atom nil))]
+      (is (= (get-in with-double [:bonds (second bonds)])
+             (get-in shortened [:bonds (second bonds)]))))
     (is (:shared-edge (arrange/linker-site (:document (construction/ring expanded {:bond (second bonds) :size 5})) atom)))
     (let [{:keys [document atoms]} (construction/ring m/blank {:at [0 0] :size 3})]
       (is (nil? (arrange/linker-site document (first atoms)))))))
+
+(deftest resizing-a-ring-keeps-the-double-stroke-gap-and-unknown-stereo
+  (let [{:keys [document bonds]} (construction/ring m/blank {:at [100 100] :size 6})
+        alkene (nth bonds 3)
+        [a b] (m/ends (get-in document [:bonds alkene]))
+        start (get-in document [:nodes a :pos])
+        skewed (m/transform-selection document #{[:nodes b]}
+                                      #(v/translate % (v/scale (v/displacement start %) 0.12)) false)
+        before (m/edit-bond skewed alkene {:order 2 :display :wavy :double-side 0})
+        {resized :document} (arrange/insert-atom-into-bond before (first bonds) {})
+        length (fn [doc] (apply v/distance (map #(get-in doc [:nodes % :pos]) [a b])))
+        gap (fn [doc]
+              (let [{:keys [bond-spacing bond-spacing-abs]}
+                    (drawing/style doc (get-in doc [:bonds alkene]))]
+                (or bond-spacing-abs (* (length doc) bond-spacing))))]
+    (is (not (close? (length before) (length resized))))
+    (is (close? (gap before) (gap resized)))
+    (is (m/crossed-double? (get-in resized [:bonds alkene])))
+    (is (= 0 (get-in resized [:bonds alkene :double-side])))
+    (is (nil? (arrange/linker-site before a)))))
+
+(deftest resizing-keeps-kekule-aromatic-circuits-intact
+  (doseq [size [5 6]
+          :let [{:keys [document bonds atoms]} (construction/ring m/blank {:at [100 100] :size size :alternating? true})
+                lone-pair-donor (some #(when (= 2 (m/bond-order document %)) %) atoms)
+                aromatic (if (= 5 size) (assoc-in document [:nodes lone-pair-donor :elem] :N) document)]]
+    (doseq [bond bonds]
+      (is (nil? (arrange/insertion-site aromatic bond))))))
+
+(deftest ring-expansion-blocks-a-flipped-exocyclic-double-bond
+  (let [{:keys [document atoms bonds]} (construction/ring m/blank {:at [100 100] :size 6})
+        [a b] atoms
+        start (get-in document [:nodes a :pos])
+        edge-angle (v/angle (v/displacement start (get-in document [:nodes b :pos])))
+        ;; This alkene is just outside the ring. Changing the interior angle would
+        ;; move the ring ray across it in the frame of the attached branch.
+        tip (v/translate start (v/rotate-degrees [20 0] (- edge-angle 2)))
+        [document carbon] (m/add-atom document tip)
+        [document fluorine] (m/add-atom document (v/translate tip [-14 0]) {:elem :F})
+        alkene (m/next-id document)
+        before (-> document (m/connect a carbon {:order 2}) (m/connect carbon fluorine))
+        unknown (m/edit-bond before alkene {:display :wavy})]
+    (is (:ring (arrange/insertion-site before (first bonds))))
+    (is (thrown-with-msg? js/Error #"change double-bond stereochemistry"
+                          (arrange/insert-atom-into-bond before (first bonds) {})))
+    (is (= 7 (:ring-size (arrange/insert-atom-into-bond unknown (first bonds) {}))))))
 
 (deftest editing-an-outer-ring-leaves-the-fused-core-untouched
   (let [{:keys [document atoms bonds]} (construction/ring m/blank {:at [100 100] :size 6})
@@ -156,12 +208,15 @@
         crowded-ray (v/normalize (v/translate ray-before ray-after) 15)
         [crowded substituent] (m/add-atom original (v/translate (point original pin) crowded-ray))
         crowded (m/connect crowded pin substituent {:display :wedge})
-        blocked (editor/begin-bond-insertion (editor/create crowded) outside-edge)]
+        blocked (editor/begin-bond-insertion (editor/create crowded) outside-edge)
+        delocalized (reduce #(m/edit-bond %1 %2 {:order 1.5}) original bonds)
+        delocalized-resized (:document (arrange/insert-atom-into-bond delocalized outside-edge {:element :O}))]
     (is (= 7 size))
     (is (= 6 smaller))
     (is (= (set (take 2 (:atoms upper))) (set pins) (set restored-pins)))
     (is (= (select-keys (:nodes original) core-ids) (select-keys (:nodes expanded) core-ids)))
     (is (= (select-keys (:bonds original) bonds) (select-keys (:bonds expanded) bonds)))
+    (is (= (select-keys (:bonds delocalized) bonds) (select-keys (:bonds delocalized-resized) bonds)))
     (is (= "#E1ECF3" (get-in expanded [:ring-fills core-face])))
     (is (= 7 (count resized-face)))
     (is (= "#F4E4E8" (get-in expanded [:ring-fills resized-face])))

@@ -324,6 +324,19 @@
       {:branches (apply dissoc branches shared) :shared-edge shared
        :length (apply v/distance (ring-fills/points document shared))})))
 
+(defn- resize-ring-bond? [bond seam]
+  (case (:order bond 1)
+    1 (or (m/plain-single-bond? bond) (m/wedged-atom bond))
+    2 (or (#{:solid :bold} (:display bond :solid)) (m/crossed-double? bond))
+    1.5 (= seam (:nodes bond))
+    false))
+
+(defn- saturated-carbon? [document id]
+  (let [{:keys [elem charge radical] :or {elem :C charge 0 radical 0}} (get-in document [:nodes id])]
+    (and (= :C elem) (zero? charge) (zero? radical)
+         (every? #(and (= 1 (:order % 1)) (not (m/dative-bond? %))) (m/incident-bonds document id))
+         (= 4 (+ (m/bond-order document id) (m/hydrogens document id))))))
+
 (defn- regular-ring-site [document id]
   (let [ends (m/ends (get-in document [:bonds id]))
         faces (vals (ring-fills/edge-faces document ends))]
@@ -333,12 +346,16 @@
             edges (set (aromatic/edges ring))
             bonds (into {} (filter #(edges (:nodes (val %)))) (:bonds document))]
         (when (and (= (count bonds) (count ring))
-                   (every? #(and (= 1 (:order % 1)) (or (m/plain-single-bond? %) (m/wedged-atom %))) (vals bonds))
+                   ;; A saturated carbon breaks the conjugation of an unsaturated face.
+                   (or (every? #(= 1 (:order % 1)) (vals bonds))
+                       (some (partial saturated-carbon? document) ring))
                    (not-any? #(special-atom? (get-in document [:nodes %])) ring)
                    (not (repeat-bonds? document (set (keys bonds))))
                    (convex-ring? points))
           (when-let [layout (ring-attachments document ring bonds)]
-            (assoc layout :ring ring)))))))
+            (let [seam (set (:shared-edge layout))]
+              (when (every? #(resize-ring-bond? % seam) (vals bonds))
+                (assoc layout :ring ring)))))))))
 
 (defn insertion-site [document id]
   (when-let [bond (get-in document [:bonds id])]
@@ -438,6 +455,54 @@
                 (m/transform-selection drawing (m/molecular-items drawing branch) transform false)))
             document branches)))
 
+(defn- alkene-ray-side [document a b at other]
+  (let [pos #(get-in document [:nodes % :pos])
+        axis (v/normalize (v/displacement (pos a) (pos b)) 1)
+        ray (v/normalize (v/displacement (pos at) (pos other)) 1)
+        side (crossings/cross axis ray)]
+    (when (> (abs side) 1e-6) (if (pos? side) 1 -1))))
+
+(defn- changed-ring-alkene [before after affected]
+  (first
+   (for [[id bond] (:bonds before)
+         :let [[a b] (m/ends bond)]
+         :when (and (= 2 (:order bond)) (not (m/crossed-double? bond)) (some affected [a b])
+                    (every? #(or (< 1 (count (m/neighbours before %)))
+                                 (= :N (get-in before [:nodes % :elem]))) [a b]))
+         [at opposite] [[a b] [b a]]
+         :let [old (disj (m/neighbours before at) opposite)
+               current (disj (m/neighbours after at) opposite)
+               replacement (first (set/difference current old))]
+         other old
+         :let [target (if (current other) other replacement)
+               side (alkene-ray-side before a b at other)]
+         :when (and side target (not= side (alkene-ray-side after a b at target)))]
+     id)))
+
+(defn- carry-aromatic-circles [before after]
+  (if-not (seq (:aromatic before)) after
+    ;; The resized ring can change a component without changing another aromatic system in it.
+    (let [unchanged? (fn [{:keys [boundary seams bonds]}]
+                       (let [ids (vec (sort (into seams boundary)))]
+                         (and (every? (:bonds after) bonds)
+                              (= (m/aromatic-signature before ids)
+                                 (m/aromatic-signature after ids)))))
+          entries (into [] (keep (fn [{:keys [atoms systems] :as entry}]
+                                   (when-let [surviving (not-empty (filterv unchanged? systems))]
+                                     (let [ids (filterv (:nodes after) atoms)]
+                                       (assoc entry :atoms ids :signature (m/aromatic-signature after ids)
+                                              :systems surviving)))))
+                        (m/current-aromatic before))]
+      (cond-> (dissoc after :aromatic)
+        (seq entries) (assoc :aromatic entries)))))
+
+(defn- finish-ring-resize [before after ring resized branches]
+  (let [affected (into (set ring) cat (vals branches))]
+    (when-let [id (changed-ring-alkene before after affected)]
+      (throw (ex-info "This shape would change double-bond stereochemistry"
+                      {:bond id :ring-size (count resized)})))
+    (carry-aromatic-circles before (m/preserve-multiple-bond-spacing before after affected))))
+
 (defn- transfer-ring-fill [before after old-ring new-ring]
   (let [face (ring-fills/boundary old-ring)]
     (if-let [colour (get-in before [:ring-fills face])]
@@ -471,6 +536,7 @@
         _ (check-fused-rotation document ring original expanded positions shared-edge)
         moved (carry-ring-branches rewired ring original expanded positions branches)
         moved (m/transform-selection moved #{[:nodes atom]} #(v/translate % (v/displacement to (positions atom))) false)
+        moved (finish-ring-resize document moved ring expanded branches)
         filled (transfer-ring-fill document moved ring expanded)]
     {:document filled :atom atom :fixed fixed :ring-size (count expanded) :shared-edge shared-edge
      :conflicts (layout-conflicts document filled (into #{atom} cat (vals branches)) length (crossing-pairs document))}))
@@ -481,7 +547,7 @@
     (when (and shared-edge fixed)
       (throw (ex-info "Both atoms on the shared edge stay fixed" {:bond id :fixed fixed})))
     (when-not (or side (and ring (or (nil? fixed) (some #{fixed} (take 2 ring)))))
-      (throw (ex-info "Choose a single branch bond or an outside edge of an eligible saturated ring" {:bond id})))
+      (throw (ex-info "Choose a single branch bond or an eligible single bond on the outside of a ring" {:bond id})))
     (when-not (some #{element} insertion-elements)
       (throw (ex-info "Choose a carbon, nitrogen, oxygen or sulfur atom" {:element element})))
     (when-not (contains? #{nil :left :right} bend)
@@ -579,6 +645,7 @@
         kept (or fixed a)
         rewired (reconnect-linker document id kept (if (= kept a) b a) bonds)
         moved (carry-ring-branches rewired ring original contracted positions branches)
+        moved (finish-ring-resize document moved ring contracted branches)
         filled (transfer-ring-fill document moved ring contracted)]
     {:document filled :bond (bonds kept) :fixed fixed :ring-size (count contracted) :shared-edge shared-edge
      :conflicts (layout-conflicts (update document :nodes dissoc id) filled (into #{} cat (vals branches))

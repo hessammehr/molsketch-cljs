@@ -2370,6 +2370,110 @@ test("edit a coloured outer ring without shifting the fused tricyclic core", asy
   }
 });
 
+test("resize a filled unsaturated ring fused to benzene and keep its double bond", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  await tool("Benzene");
+  await click(420, 240);
+  await countBonds(6);
+  await tool("5-ring");
+  await drag([420, 209], [420, 175]);
+  await countBonds(10);
+  const bond = index => canvas.locator("[data-bond]").nth(index);
+  const centre = index => bond(index).locator("line").first().evaluate(line => {
+    const x = (line.x1.baseVal.value + line.x2.baseVal.value) / 2;
+    const y = (line.y1.baseVal.value + line.y2.baseVal.value) / 2;
+    const p = new DOMPoint(x, y).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const alkene = bond(7);
+  const alkeneId = await alkene.getAttribute("data-bond");
+  const insertion = await centre(8);
+  const alkeneStroke = canvas.locator(`[data-bond="${alkeneId}"] line`).nth(1);
+  await tool("Double bond");
+  await page.mouse.click(...await centre(7));
+  await alkeneStroke.waitFor();
+  await tool("Ring fill");
+  await click(420, 240);
+  await fillColour(tools, "#E7EEE1");
+  await click(420, 176);
+  await tool("Select");
+  const core = canvas.locator('[data-ring-fill][fill="#E1ECF3" i]');
+  const outer = canvas.locator('[data-ring-fill][fill="#E7EEE1" i]');
+  const pinned = await core.getAttribute("points");
+  const oldFace = await outer.getAttribute("points");
+  await page.mouse.move(...await point([420, 240]));
+  await canvas.press("m");
+  const circle = canvas.locator("circle[data-delocalized]");
+  await circle.waitFor();
+  const circleGeometry = await circle.getAttribute("r");
+
+  const file = tools.getByText("File", { exact: true });
+  async function save(format, base = "expanded-unsaturated-ring") {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
+    const name = `${base}.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    return { name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) };
+  }
+  const before = (await save("smiles", "before-unsaturated-ring-edit")).buffer.toString().trim();
+  assert.equal(before, "C1=Cc2ccccc2C1");
+  await save("cdxml", "before-unsaturated-ring-edit");
+  const status = page.getByRole("status");
+  const preview = page.getByRole("region", { name: "Insert atom preview", exact: true });
+  await page.mouse.click(...insertion, { button: "right" });
+  await page.getByRole("menuitem", { name: "Insert atom…", exact: true }).click();
+  await status.getByText("6-membered ring · Shared edge stays fixed", { exact: true }).waitFor();
+  await canvas.press("o");
+  const oxygen = canvas.getByText("O", { exact: true });
+  await oxygen.waitFor();
+  await countBonds(11);
+  assert.equal(await core.getAttribute("points"), pinned);
+  assert.notEqual(await outer.getAttribute("points"), oldFace);
+  assert.equal(await circle.getAttribute("r"), circleGeometry);
+  await alkeneStroke.waitFor();
+  await screenshot(page, "expand-unsaturated-ring-preview.png");
+  await canvas.press("Enter");
+  await preview.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(10);
+  assert.equal(await outer.getAttribute("points"), oldFace);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(11);
+  await alkeneStroke.waitFor();
+
+  const expected = "C1=Cc2ccccc2CO1";
+  assert.equal((await save("smiles")).buffer.toString().trim(), expected);
+  const exports = [await save("cdxml"), await save("cdx"), await save("svg")];
+  await oxygen.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Remove atom and reconnect…", exact: true }).click();
+  await status.getByText("5-membered ring · Shared edge stays fixed", { exact: true }).waitFor();
+  await canvas.press("Escape");
+  await countBonds(11);
+  await oxygen.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Remove atom and reconnect…", exact: true }).click();
+  await status.getByText("5-membered ring · Shared edge stays fixed", { exact: true }).waitFor();
+  await canvas.press("Enter");
+  await oxygen.waitFor({ state: "detached" });
+  await countBonds(10);
+  assert.equal(await core.getAttribute("points"), pinned);
+  assert.equal(await circle.getAttribute("r"), circleGeometry);
+  assert.equal((await save("smiles", "contracted-unsaturated-ring")).buffer.toString().trim(), before);
+  for (const drawingFile of exports) {
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(drawingFile);
+    await countBonds(11);
+    await oxygen.waitFor();
+    assert.equal(await outer.count(), 1);
+    await circle.waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(), expected);
+  }
+});
+
 test("rotate an ethyl branch without moving the ring or stretching a bond", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Ring");

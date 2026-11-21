@@ -733,7 +733,9 @@
                                (every? atom-ids (selection-nodes document bracket-members))) [:objects id])))
         (:objects document)))
 
-(defn- preserve-multiple-bond-spacing [before after ids]
+(defn preserve-multiple-bond-spacing
+  "Keep the stroke gap of surviving multiple bonds when their axes change length."
+  [before after ids]
   (let [defaults (inherit-style reference-style (:style before))
         length (fn [doc bond] (apply v/distance (map #(get-in doc [:nodes % :pos]) (ends bond))))]
     (reduce-kv (fn [doc id bond]
