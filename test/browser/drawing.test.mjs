@@ -1838,7 +1838,7 @@ test("insert an ether oxygen into a branch and keep its reaction step editable",
     await controls.waitFor();
     await countBonds(15);
   };
-  await showMenu(365, 281);
+  await showMenu(790, 281);
   await menu.waitFor();
   assert.equal(await action.count(), 0);
   await canvas.press("Escape");
@@ -1907,6 +1907,122 @@ test("insert an ether oxygen into a branch and keep its reaction step editable",
     await countBonds(15);
     await oxygen.waitFor();
     assert.equal((await save("smiles")).toString().trim(), identity);
+  }
+});
+
+test("expand a filled cyclohexanone to a substituted lactone from a ring bond", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(365, 250);
+  await countBonds(6);
+  await tool("Double bond");
+  await drag([401, 250], [437, 250]);
+  await countBonds(7);
+  await page.mouse.move(...await point([437, 250]));
+  await canvas.press("o");
+  const oxygen = canvas.getByText("O", { exact: true });
+  await oxygen.waitFor();
+  await tool("Wedge bond");
+  await drag([383, 281], [399, 312]);
+  await countBonds(8);
+
+  await tool("Ring fill");
+  await click(365, 250);
+  const fill = canvas.locator("[data-ring-fill]");
+  await fill.waitFor();
+  const fillColour = await fill.getAttribute("fill");
+  const oldFace = await fill.getAttribute("points");
+  const geometry = await lineGeometry(canvas);
+  const edge = Number(await canvas.locator("[data-bond]").nth(3).getAttribute("data-bond"));
+  const file = tools.getByText("File", { exact: true });
+  const save = async (format, base = "expanded-lactone") => {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
+    const name = `${base}.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    return { name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) };
+  };
+  await save("cdxml", "before-ring-expansion");
+  await tool("Select");
+
+  const menu = page.getByRole("menu", { name: "Bond options" });
+  const action = menu.getByRole("menuitem", { name: "Insert atom…", exact: true });
+  const controls = page.getByRole("region", { name: "Insert atom preview", exact: true });
+  const showMenu = () => canvas.click({ button: "right", position: { x: 392, y: 235 } });
+  await showMenu();
+  await action.click();
+  await controls.waitFor();
+  await page.getByRole("status").getByText(/7-membered ring/).waitFor();
+  await countBonds(9);
+  assert.equal(await controls.getByRole("button", { name: "Flip bend" }).count(), 0);
+  await controls.getByRole("button", { name: "O", exact: true }).click();
+  await oxygen.nth(1).waitFor();
+  assert.equal(await fill.getAttribute("fill"), fillColour);
+  const newFace = await fill.getAttribute("points");
+  assert.notEqual(newFace, oldFace);
+  await controls.getByRole("button", { name: "Before", exact: true }).click();
+  await countBonds(8);
+  assert.equal(await fill.getAttribute("points"), oldFace);
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+  await controls.getByRole("button", { name: "After", exact: true }).click();
+  await countBonds(9);
+  assert.equal(await fill.getAttribute("points"), newFace);
+  await canvas.press("Escape");
+  await countBonds(8);
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+
+  await showMenu();
+  await action.click();
+  await controls.waitFor();
+  await canvas.press("o");
+  await oxygen.nth(1).waitFor();
+  await canvas.press("Enter");
+  await controls.waitFor({ state: "detached" });
+  await countBonds(9);
+  const lactone = await lineGeometry(canvas);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(8);
+  assert.equal(await fill.getAttribute("points"), oldFace);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(9);
+  assert.deepEqual(await lineGeometry(canvas), lactone);
+  assert.equal(await fill.getAttribute("points"), newFace);
+  await screenshot(page, "expanded-lactone.png");
+
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(8);
+  await tools.getByText("Tools", { exact: true }).click();
+  await tool("Commands…");
+  const panel = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await panel.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  await panel.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: snapshot.revision,
+    commands: [{ op: "insert-bond-atom", bond: edge, element: "O" }],
+  }));
+  await panel.getByRole("button", { name: "Preview commands" }).click();
+  await panel.getByRole("img", { name: "After commands" }).waitFor();
+  assert.equal(await fill.getAttribute("points"), oldFace);
+  await panel.getByRole("button", { name: "Apply commands" }).click();
+  await countBonds(9);
+  assert.deepEqual(await lineGeometry(canvas), lactone);
+  await panel.getByRole("button", { name: "Close drawing commands" }).click();
+
+  const identity = "C[C@H]1CCCCOC1=O";
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  for (const format of ["cdx", "cdxml"]) {
+    const payload = await save(format);
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator('input[type="file"]').setInputFiles(payload);
+    await countBonds(9);
+    await oxygen.nth(1).waitFor();
+    await fill.waitFor();
+    assert.equal((await fill.getAttribute("fill")).toLowerCase(), fillColour.toLowerCase());
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
   }
 });
 

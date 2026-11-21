@@ -3,6 +3,7 @@
             ["node:fs" :as fs]
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.brackets :as brackets]
+            [molsketch-cljs.construction :as construction]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.selection :as selection]
@@ -15,6 +16,7 @@
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.model-test :refer [ethanol]]
+            [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.util :as v]))
 
 (defn close? [a b] (< (abs (- a b)) 1e-6))
@@ -42,7 +44,7 @@
     (is (close? (angle (before 2) (before 1) (before 3)) (angle (pos 2) (pos atom) (pos 3))))
     (is (close? (v/distance (before 2) (before 4)) (v/distance (pos 2) (pos 4))))
     (is (= [9 6 7 0] (m/tetrahedral-order document 2)))
-    (is (nil? (arrange/insertion-sides (m/connect source 1 3) 5)))))
+    (is (nil? (:sides (arrange/insertion-site (m/connect source 1 3) 5))))))
 
 (deftest bond-insertion-finds-the-clear-bend
   (let [obstacle (v/translate [14 0] (v/rotate-degrees [14 0] 60))
@@ -53,6 +55,37 @@
     (is (zero? (:conflicts automatic)))
     (is (pos? (:conflicts deliberate)))
     (is (= obstacle (get-in automatic [:document :nodes 3 :pos])))))
+
+(deftest expanding-a-ring-carries-branches-and-its-fill
+  (let [{:keys [document atoms bonds]} (construction/ring m/blank {:at [100 100] :size 6})
+        [a b] (m/ends (get-in document [:bonds (first bonds)]))
+        root (nth atoms 3)
+        position (get-in document [:nodes root :pos])
+        [branch first-atom] (m/add-atom document (v/translate position [24 0]))
+        [branch end] (m/add-atom branch (v/translate position [35 -6]) {:elem :O})
+        old-boundary (ring-fills/boundary atoms)
+        before (-> branch (m/connect root first-atom {:display :wedge}) (m/connect first-atom end)
+                   (ring-fills/set-fill old-boundary "#E1ECF3"))
+        {:keys [document atom ring-size]} (arrange/insert-atom-into-bond before (first bonds) {:element :O})
+        anchored (:document (arrange/insert-atom-into-bond before (first bonds) {:element :O :fixed a}))
+        ring (first (ring-fills/faces document))
+        pos #(get-in %1 [:nodes %2 :pos])
+        mid #(v/scale (v/translate (pos % a) (pos % b)) 0.5)
+        lengths (fn [doc]
+                  (mapv (fn [[a b]] (v/distance (pos doc a) (pos doc b))) [[root first-atom] [first-atom end]]))
+        unsaturated (m/edit-bond before (second bonds) {:order 2})
+        fused (:document (construction/ring before {:bond (second bonds) :size 5}))]
+    (is (= 7 ring-size (count ring)))
+    (is (some #{atom} ring))
+    (is (= :O (get-in document [:nodes atom :elem])))
+    (is (= {ring "#E1ECF3"} (:ring-fills document)))
+    (is (close? 0 (v/distance (mid before) (mid document))))
+    (is (= (pos before a) (pos anchored a)))
+    (is (every? true? (map close? (lengths before) (lengths document))))
+    (is (= (m/wedged-atom (first (filter m/wedged-atom (vals (:bonds before)))))
+           (m/wedged-atom (first (filter m/wedged-atom (vals (:bonds document)))))))
+    (is (nil? (arrange/insertion-site unsaturated (first bonds))))
+    (is (nil? (arrange/insertion-site fused (first bonds))))))
 
 (deftest bracket-pair-handles-follow-the-rotated-spines
   (let [[drawing _ group] (brackets/add-pair ethanol :curly [20 10] [60 34] {:line-width 1.1})

@@ -165,12 +165,14 @@
 (defn preview-bond-insertion [state changes]
   (let [{:keys [base insertion]} (:structure-preview state)
         {:keys [bond element] :as options} (merge insertion changes)
-        {:keys [document fixed bend atom conflicts]} (arrange/insert-atom-into-bond base bond options)
-        summary (if (pos? conflicts) "Preview overlaps nearby artwork · Try the other bend or fixed end"
-                    "120° link · Click Insert or press Enter")]
+        {:keys [document fixed bend atom conflicts ring-size]} (arrange/insert-atom-into-bond base bond options)
+        summary (cond
+                  (pos? conflicts) "Preview overlaps nearby artwork"
+                  ring-size (str ring-size "-membered ring · Click Insert or press Enter")
+                  :else "120° link · Click Insert or press Enter")]
     (-> state
         (update :structure-preview assoc :before? false
-                :insertion (assoc options :fixed fixed :bend bend :atom atom))
+                :insertion (assoc options :fixed fixed :bend bend :atom atom :ring-size ring-size))
         (preview-structure document summary))))
 
 (defn begin-bond-insertion [state bond]

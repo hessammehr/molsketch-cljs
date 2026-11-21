@@ -611,7 +611,8 @@
 (defn- structure-preview-key! [{:keys [app-state] :as session} event key lower command]
   (let [element ({"c" :C "n" :N "o" :O "s" :S} lower)
         insertion (get-in @app-state [:structure-preview :insertion])]
-    (if (and insertion (not command) (or element (#{"ArrowLeft" "ArrowRight"} key)))
+    (if (and insertion (not command)
+             (or element (and (nil? (:ring-size insertion)) (#{"ArrowLeft" "ArrowRight"} key))))
       (do (when-not (.-repeat event)
             (cond
               element (swap! app-state editor/preview-bond-insertion {:element element})
@@ -2626,8 +2627,10 @@
            ^{:key element}
            [:button {:type "button" :aria-pressed (= element (:element insertion)) :title (name element)
                      :on-click #(change! editor/preview-bond-insertion {:element element})} (name element)])]
-        [:button {:type "button" :title "Left arrow" :on-click #(change! editor/swap-insertion-side)} "Swap fixed end"]
-        [:button {:type "button" :title "Right arrow" :on-click #(change! editor/flip-insertion-bend)} "Flip bend"]]))
+        (when-not (:ring-size insertion)
+          [:<>
+           [:button {:type "button" :title "Left arrow" :on-click #(change! editor/swap-insertion-side)} "Swap fixed end"]
+           [:button {:type "button" :title "Right arrow" :on-click #(change! editor/flip-insertion-bend)} "Flip bend"]])]))
    [:div.reaction-actions
     [:button {:type "button" :aria-pressed (boolean before?) :disabled (nil? preview)
               :on-click #(swap! app-state update :structure-preview assoc :before? true :inspecting? false)} "Before"]
