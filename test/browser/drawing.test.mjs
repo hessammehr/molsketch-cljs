@@ -2161,6 +2161,145 @@ test("contract a filled seven-membered lactone and keep its nearby wedge", async
   }
 });
 
+test("edit a coloured outer ring without shifting the fused tricyclic core", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(420, 240);
+  await countBonds(6);
+  await drag([420, 209], [420, 175]);
+  await countBonds(11);
+  await drag([420, 271], [420, 305]);
+  await countBonds(16);
+  await tool("Wedge bond");
+  await drag([402, 209], [365, 209]);
+  await countBonds(17);
+  await tool("Ring fill");
+  await click(420, 240);
+  const paint = async (colour, x, y) => {
+    const colours = await openColours(tools, "Ring fill colours");
+    await colours.getByRole("button", { name: colour, exact: true }).click();
+    await click(x, y);
+  };
+  await paint("#E7EEE1", 420, 302);
+  await paint("#F4E4E8", 420, 178);
+  const fill = colour => canvas.locator(`[data-ring-fill][fill="${colour}" i]`);
+  const outer = fill("#F4E4E8");
+  await outer.waitFor();
+  const fixedFills = () => Promise.all(["#E1ECF3", "#E7EEE1"].map(colour => fill(colour).getAttribute("points")));
+  const fixed = await fixedFills();
+  const geometry = await lineGeometry(canvas);
+  const face = await outer.getAttribute("points");
+  const wedge = canvas.locator("[data-bond] polygon");
+  // Joins are recomputed at the junction. The wide end and the tip stay put.
+  const wedgeEnds = async () => (await wedge.getAttribute("points")).split(/\s+/).filter((_, index) => [0, 1, 3].includes(index));
+  const stationaryWedge = await wedgeEnds();
+  const outerBond = Number(await canvas.locator("[data-bond]").nth(8).getAttribute("data-bond"));
+
+  const file = tools.getByText("File", { exact: true });
+  const save = async (format, base = "expanded-fused-outer-ring") => {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
+    const name = `${base}.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    return { name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) };
+  };
+  await tool("Select");
+  await save("cdxml", "before-fused-outer-ring-edit");
+  const original = "C[C@@]12CCCCC1CC1CCCCC1C2";
+  assert.equal((await save("smiles", "before-fused-outer-ring-edit")).buffer.toString().trim(), original);
+  const menu = page.getByRole("menu", { name: "Bond options" });
+  const insert = menu.getByRole("menuitem", { name: "Insert atom…", exact: true });
+  const preview = page.getByRole("region", { name: "Insert atom preview", exact: true });
+  const seam = (x, y) => canvas.click({ button: "right", position: { x, y } });
+  for (const [x, y] of [[420, 209], [447, 225]]) {
+    await seam(x, y);
+    await menu.waitFor();
+    assert.equal(await insert.count(), 0);
+    await canvas.press("Escape");
+  }
+  await seam(420, 147);
+  await insert.click();
+  await preview.waitFor();
+  await canvas.press("o");
+  const oxygen = canvas.getByText("O", { exact: true });
+  await oxygen.waitFor();
+  await page.getByRole("status").getByText("7-membered ring · Shared edge stays fixed", { exact: true }).waitFor();
+  await countBonds(18);
+  assert.deepEqual(await fixedFills(), fixed);
+  assert.deepEqual(await wedgeEnds(), stationaryWedge);
+  assert.deepEqual((await lineGeometry(canvas)).slice(0, 6), geometry.slice(0, 6));
+  const expanded = await outer.getAttribute("points");
+  assert.notEqual(expanded, face);
+  await preview.getByRole("button", { name: "Before", exact: true }).click();
+  await countBonds(17);
+  assert.equal(await outer.getAttribute("points"), face);
+  await preview.getByRole("button", { name: "After", exact: true }).click();
+  await countBonds(18);
+  await canvas.press("Enter");
+  await preview.waitFor({ state: "detached" });
+  const manual = await lineGeometry(canvas);
+  const identity = (await save("smiles")).buffer.toString().trim();
+  assert.match(identity, /@/);
+  assert.match(identity, /O/);
+  await click(765, 430);
+  await screenshot(page, "expanded-fused-outer-ring.png");
+
+  await oxygen.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Remove atom and reconnect…", exact: true }).click();
+  const removal = page.getByRole("region", { name: "Remove atom and reconnect preview", exact: true });
+  await removal.waitFor();
+  await countBonds(17);
+  await page.getByRole("status").getByText("6-membered ring · Shared edge stays fixed", { exact: true }).waitFor();
+  assert.deepEqual(await fixedFills(), fixed);
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+  await canvas.press("Escape");
+  await countBonds(18);
+  await oxygen.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Remove atom and reconnect…", exact: true }).click();
+  await removal.getByRole("button", { name: "Remove", exact: true }).click();
+  await countBonds(17);
+  assert.equal((await save("smiles", "contracted-fused-outer-ring")).buffer.toString().trim(), original);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(18);
+  assert.equal(await outer.getAttribute("points"), expanded);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(17);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(18);
+
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(17);
+  await tools.getByText("Tools", { exact: true }).click();
+  await tool("Commands…");
+  const panel = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await panel.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  await panel.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: snapshot.revision, commands: [{ op: "insert-bond-atom", bond: outerBond, element: "O" }],
+  }));
+  await panel.getByRole("button", { name: "Preview commands" }).click();
+  await panel.getByRole("img", { name: "After commands" }).waitFor();
+  await panel.getByRole("button", { name: "Apply commands" }).click();
+  await countBonds(18);
+  assert.deepEqual(await lineGeometry(canvas), manual);
+  await panel.getByRole("button", { name: "Close drawing commands" }).click();
+
+  for (const format of ["cdx", "cdxml"]) {
+    const payload = await save(format);
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator('input[type="file"]').setInputFiles(payload);
+    await countBonds(18);
+    await oxygen.waitFor();
+    await wedge.waitFor();
+    await outer.waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("rotate an ethyl branch without moving the ring or stretching a bond", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Ring");

@@ -164,18 +164,28 @@
                                :message "Atom removed and bonds reconnected"))
       :else state)))
 
+(defn- blocked-ring-edit [state operation error]
+  (if-let [size (:ring-size (ex-data error))]
+    (-> state
+        (assoc-in [:structure-preview operation :ring-size] size)
+        (update :structure-preview assoc :before? true :preview nil :pending-label (ex-message error)))
+    (throw error)))
+
 (defn preview-bond-insertion [state changes]
   (let [{:keys [base insertion]} (:structure-preview state)
-        {:keys [bond element] :as options} (merge insertion changes)
-        {:keys [document fixed bend atom conflicts ring-size]} (arrange/insert-atom-into-bond base bond options)
-        summary (cond
-                  (pos? conflicts) "Preview overlaps nearby artwork"
-                  ring-size (str ring-size "-membered ring · Click Insert or press Enter")
-                  :else "120° link · Click Insert or press Enter")]
-    (-> state
-        (update :structure-preview assoc :before? false
-                :insertion (assoc options :fixed fixed :bend bend :atom atom :ring-size ring-size))
-        (preview-structure document summary))))
+        {:keys [bond element] :as options} (merge insertion changes)]
+    (try
+      (let [{:keys [document fixed bend atom conflicts ring-size shared-edge]} (arrange/insert-atom-into-bond base bond options)
+            summary (cond
+                      (pos? conflicts) "Preview overlaps nearby artwork"
+                      shared-edge (str ring-size "-membered ring · Shared edge stays fixed")
+                      ring-size (str ring-size "-membered ring · Click Insert or press Enter")
+                      :else "120° link · Click Insert or press Enter")]
+        (-> state
+            (update :structure-preview assoc :before? false
+                    :insertion (assoc options :fixed fixed :bend bend :atom atom :ring-size ring-size))
+            (preview-structure document summary)))
+      (catch cljs.core.ExceptionInfo error (blocked-ring-edit state :insertion error)))))
 
 (defn begin-bond-insertion [state bond]
   (let [state (cancel state)
@@ -197,16 +207,19 @@
   (preview-bond-insertion state {:bend (if (= :left (get-in state [:structure-preview :insertion :bend])) :right :left)}))
 
 (defn- preview-linker-removal [state fixed]
-  (let [{:keys [base removal]} (:structure-preview state)
-        {:keys [document bond fixed conflicts ring-size]} (arrange/remove-linker base (:atom removal) fixed)
-        summary (cond
-                  (pos? conflicts) "Preview overlaps nearby artwork"
-                  ring-size (str ring-size "-membered ring · Click Remove or press Enter")
-                  :else "Connected by one bond · Click Remove or press Enter")]
-    (-> state
-        (update :structure-preview assoc :before? false
-                :removal (assoc removal :bond bond :fixed fixed :ring-size ring-size))
-        (preview-structure document summary))))
+  (let [{:keys [base removal]} (:structure-preview state)]
+    (try
+      (let [{:keys [document bond fixed conflicts ring-size shared-edge]} (arrange/remove-linker base (:atom removal) fixed)
+            summary (cond
+                      (pos? conflicts) "Preview overlaps nearby artwork"
+                      shared-edge (str ring-size "-membered ring · Shared edge stays fixed")
+                      ring-size (str ring-size "-membered ring · Click Remove or press Enter")
+                      :else "Connected by one bond · Click Remove or press Enter")]
+        (-> state
+            (update :structure-preview assoc :before? false
+                    :removal (assoc removal :bond bond :fixed fixed :ring-size ring-size))
+            (preview-structure document summary)))
+      (catch cljs.core.ExceptionInfo error (blocked-ring-edit state :removal error)))))
 
 (defn begin-linker-removal [state atom]
   (let [state (cancel state)

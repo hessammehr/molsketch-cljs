@@ -85,7 +85,9 @@
     (is (= (m/wedged-atom (first (filter m/wedged-atom (vals (:bonds before)))))
            (m/wedged-atom (first (filter m/wedged-atom (vals (:bonds document)))))))
     (is (nil? (arrange/insertion-site unsaturated (first bonds))))
-    (is (nil? (arrange/insertion-site fused (first bonds))))))
+    (is (= (set (m/ends (get-in before [:bonds (second bonds)])))
+           (set (:shared-edge (arrange/insertion-site fused (first bonds))))))
+    (is (nil? (arrange/insertion-site fused (second bonds))))))
 
 (deftest removing-a-chain-linker-restores-both-end-angles
   (let [original (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [14 0]}
@@ -127,9 +129,51 @@
       (is (close? 0 (v/distance (point original id) (point contracted id)))))
     (is (close? 0 (v/distance (point expanded b) (point fixed b))))
     (is (nil? (arrange/linker-site (m/edit-bond expanded (second bonds) {:order 2}) atom)))
-    (is (nil? (arrange/linker-site (:document (construction/ring expanded {:bond (second bonds) :size 5})) atom)))
+    (is (:shared-edge (arrange/linker-site (:document (construction/ring expanded {:bond (second bonds) :size 5})) atom)))
     (let [{:keys [document atoms]} (construction/ring m/blank {:at [0 0] :size 3})]
       (is (nil? (arrange/linker-site document (first atoms)))))))
+
+(deftest editing-an-outer-ring-leaves-the-fused-core-untouched
+  (let [{:keys [document atoms bonds]} (construction/ring m/blank {:at [100 100] :size 6})
+        lower (construction/ring document {:bond (nth bonds 3) :size 6})
+        upper (construction/ring (:document lower) {:bond (first bonds) :size 6})
+        upper-face (ring-fills/boundary (:atoms upper))
+        core-face (ring-fills/boundary atoms)
+        original (-> (:document upper)
+                     (ring-fills/set-fill upper-face "#F4E4E8")
+                     (ring-fills/set-fill core-face "#E1ECF3"))
+        outside-edge (nth (:bonds upper) 3)
+        {expanded :document atom :atom pins :shared-edge size :ring-size}
+        (arrange/insert-atom-into-bond original outside-edge {:element :O})
+        {restored :document smaller :ring-size restored-pins :shared-edge} (arrange/remove-linker expanded atom nil)
+        resized-face (some #(when (some #{atom} %) %) (keys (:ring-fills expanded)))
+        core-ids (into (set atoms) (:atoms lower))
+        point #(get-in %1 [:nodes %2 :pos])
+        [pin] (:atoms upper)
+        near-pin (peek (:atoms upper))
+        ray-before (v/displacement (point original pin) (point original near-pin))
+        ray-after (v/displacement (point expanded pin) (point expanded near-pin))
+        crowded-ray (v/normalize (v/translate ray-before ray-after) 15)
+        [crowded substituent] (m/add-atom original (v/translate (point original pin) crowded-ray))
+        crowded (m/connect crowded pin substituent {:display :wedge})
+        blocked (editor/begin-bond-insertion (editor/create crowded) outside-edge)]
+    (is (= 7 size))
+    (is (= 6 smaller))
+    (is (= (set (take 2 (:atoms upper))) (set pins) (set restored-pins)))
+    (is (= (select-keys (:nodes original) core-ids) (select-keys (:nodes expanded) core-ids)))
+    (is (= (select-keys (:bonds original) bonds) (select-keys (:bonds expanded) bonds)))
+    (is (= "#E1ECF3" (get-in expanded [:ring-fills core-face])))
+    (is (= 7 (count resized-face)))
+    (is (= "#F4E4E8" (get-in expanded [:ring-fills resized-face])))
+    (is (= (:ring-fills original) (:ring-fills restored)))
+    (doseq [id (keys (:nodes original))]
+      (is (close? 0 (v/distance (point original id) (point restored id)))))
+    (is (nil? (arrange/insertion-site original (first bonds))))
+    (is (nil? (arrange/insertion-site original (second bonds))) "the middle ring has two fusions")
+    (is (thrown-with-msg? js/Error #"change stereochemistry"
+                          (arrange/insert-atom-into-bond crowded outside-edge {})))
+    (is (nil? (get-in blocked [:structure-preview :preview])))
+    (is (re-find #"change stereochemistry" (get-in blocked [:structure-preview :pending-label])))))
 
 (deftest bracket-pair-handles-follow-the-rotated-spines
   (let [[drawing _ group] (brackets/add-pair ethanol :curly [20 10] [60 34] {:line-width 1.1})

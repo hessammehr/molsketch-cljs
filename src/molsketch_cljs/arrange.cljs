@@ -299,28 +299,46 @@
           (some (fn [[kind id]] (and (= kind :bonds) (bonds id))) bracket-members))
         (vals (:objects document))))
 
+(defn- ring-from-edge [ring [a b]]
+  (let [from-a (vec (take (count ring) (drop-while #(not= a %) (cycle ring))))]
+    (if (= b (second from-a)) from-a
+      (into [a] (rseq (subvec from-a 1))))))
+
+(defn- convex-ring? [points]
+  (let [turns (->> (partition 3 1 (concat points (take 2 points)))
+                   (map (fn [[a b c]] (crossings/cross (v/displacement a b) (v/displacement b c))))
+                   (remove #(< (abs %) 1e-7)))]
+    (and (seq turns) (or (every? pos? turns) (every? neg? turns)))))
+
+(defn- ring-attachments [document ring bonds]
+  (let [cut (update document :bonds #(apply dissoc % (keys bonds)))
+        members (set ring)
+        branches (into {} (map #(vector % (m/component cut %))) ring)
+        pinned (into #{} (keep (fn [[root branch]] (when (< 1 (count (filter members branch))) root))) branches)
+        shared (some #(when (= pinned (set %)) %) (aromatic/paired ring))]
+    (cond
+      ;; A branch may carry another ring that meets the edited ring at a single atom.
+      (empty? pinned) {:branches branches :length (m/median-bond-length (assoc document :bonds bonds))}
+      ;; A ring that joins the rest along just one edge can keep that entire side fixed.
+      (and shared (= 2 (count (ring-fills/edge-faces document shared))))
+      {:branches (apply dissoc branches shared) :shared-edge shared
+       :length (apply v/distance (ring-fills/points document shared))})))
+
 (defn- regular-ring-site [document id]
-  (let [[a b] (m/ends (get-in document [:bonds id]))]
-    (when-let [path (m/ring-path document a b)]
-      (let [ring (into [a b] (reverse (subvec path 1 (dec (count path)))))
-            cycle (set ring)
+  (let [ends (m/ends (get-in document [:bonds id]))
+        faces (vals (ring-fills/edge-faces document ends))]
+    (when (= 1 (count faces))
+      (let [{:keys [face points]} (first faces)
+            ring (ring-from-edge face ends)
             edges (set (aromatic/edges ring))
-            bonds (into {} (filter #(edges (:nodes (val %)))) (:bonds document))
-            points (ring-fills/points document ring)
-            turns (->> (partition 3 1 (concat points (take 2 points)))
-                       (map (fn [[a b c]] (crossings/cross (v/displacement a b) (v/displacement b c))))
-                       (remove #(< (abs %) 1e-7)))]
+            bonds (into {} (filter #(edges (:nodes (val %)))) (:bonds document))]
         (when (and (= (count bonds) (count ring))
                    (every? #(and (= 1 (:order % 1)) (or (m/plain-single-bond? %) (m/wedged-atom %))) (vals bonds))
                    (not-any? #(special-atom? (get-in document [:nodes %])) ring)
                    (not (repeat-bonds? document (set (keys bonds))))
-                   (seq turns) (or (every? pos? turns) (every? neg? turns))
-                   (ring-fills/face-shape document ring))
-          (let [cut (update document :bonds #(apply dissoc % (keys bonds)))
-                branches (mapv #(m/component cut %) ring)]
-            ;; A branch may carry another ring, provided they meet at just one vertex.
-            (when (every? #(= 1 (count (filter cycle %))) branches)
-              {:ring ring :branches branches :length (m/median-bond-length (assoc document :bonds bonds))})))))))
+                   (convex-ring? points))
+          (when-let [layout (ring-attachments document ring bonds)]
+            (assoc layout :ring ring)))))))
 
 (defn insertion-site [document id]
   (when-let [bond (get-in document [:bonds id])]
@@ -384,6 +402,28 @@
 (defn- ring-side [ring positions]
   (if (pos? (aromatic/signed-area-twice (mapv positions ring))) :right :left))
 
+(defn- fused-ring-positions [ring original new-ring [a b :as edge]]
+  (let [ordered (ring-from-edge new-ring edge)
+        positions (construction/polygon-from-edge (original a) (original b) (count ordered) (ring-side ring original))]
+    (assoc (zipmap ordered positions) a (original a) b (original b))))
+
+(defn- ring-neighbour [ring pin other]
+  (some (fn [[a b]]
+          (when-not (#{a b} other) (cond (= a pin) b (= b pin) a)))
+        (aromatic/paired ring)))
+
+(defn- check-fused-rotation [document ring original new-ring positions shared-edge]
+  (doseq [[pin other] (aromatic/paired shared-edge)]
+    (let [old-ray (ring-neighbour ring pin other)
+          new-ray (ring-neighbour new-ring pin other)]
+      (when-let [[lo hi] (rotation-limits document pin old-ray 0)]
+        (let [before (v/displacement (original pin) (original old-ray))
+              after (v/displacement (positions pin) (positions new-ray))
+              turn (v/signed-angle (- (v/angle after) (v/angle before)))]
+          (when-not (<= (- lo 1e-7) turn (+ hi 1e-7))
+            (throw (ex-info "This shape would change stereochemistry at the fused junction"
+                            {:atom pin :ring-size (count new-ring)}))))))))
+
 (defn- ring-axes [ring positions]
   (into {} (map (fn [[a b c]] [b (ring-bisector positions a b c)]))
         (partition 3 1 (concat ring (take 2 ring)))))
@@ -405,34 +445,43 @@
           (ring-fills/set-fill (ring-fills/boundary new-ring) colour))
       after)))
 
-(defn- expand-ring [document id element {:keys [ring branches length]} fixed]
+(defn- expanded-ring-positions [ring original expanded length fixed]
   (let [[a b] ring
-        original (ring-positions document ring)
         from (original a)
         to (original b)
         midpoint (v/scale (v/translate from to) 0.5)
         axis (v/normalize (v/displacement from to) length)
         side (ring-side ring original)
-        size (inc (count ring))
+        size (count expanded)
         half (/ (if (= side :left) 180 -180) size)
         first-edge (v/rotate-degrees axis (- half))
         first-atom (v/displacement (v/scale axis (js/Math.cos (v/degree-to-radian half))) midpoint)
         polygon (construction/polygon-from-edge first-atom (v/translate first-atom first-edge) size side)
-        offset (if fixed (v/displacement (polygon (if (= a fixed) 0 2)) (original fixed)) [0 0])
+        offset (if fixed (v/displacement (polygon (if (= a fixed) 0 2)) (original fixed)) [0 0])]
+    (zipmap expanded (mapv #(v/translate % offset) polygon))))
+
+(defn- expand-ring [document id element {:keys [ring branches length shared-edge]} fixed]
+  (let [[a b] ring
+        original (ring-positions document ring)
+        to (original b)
         [rewired atom] (split-insertion-bond document id element b to)
         expanded (into [a atom] (rest ring))
-        positions (zipmap expanded (mapv #(v/translate % offset) polygon))
-        moved (carry-ring-branches rewired ring original expanded positions (map vector ring branches))
+        positions (if shared-edge (fused-ring-positions ring original expanded shared-edge)
+                      (expanded-ring-positions ring original expanded length fixed))
+        _ (check-fused-rotation document ring original expanded positions shared-edge)
+        moved (carry-ring-branches rewired ring original expanded positions branches)
         moved (m/transform-selection moved #{[:nodes atom]} #(v/translate % (v/displacement to (positions atom))) false)
         filled (transfer-ring-fill document moved ring expanded)]
-    {:document filled :atom atom :fixed fixed :ring-size size
-     :conflicts (layout-conflicts document filled (into #{atom} cat branches) length (crossing-pairs document))}))
+    {:document filled :atom atom :fixed fixed :ring-size (count expanded) :shared-edge shared-edge
+     :conflicts (layout-conflicts document filled (into #{atom} cat (vals branches)) length (crossing-pairs document))}))
 
 (defn insert-atom-into-bond [document id {:keys [element fixed bend] :or {element :C}}]
-  (let [{:keys [sides ring] :as site} (insertion-site document id)
+  (let [{:keys [sides ring shared-edge] :as site} (insertion-site document id)
         side (if fixed (some #(when (= fixed (:fixed %)) %) sides) (first sides))]
+    (when (and shared-edge fixed)
+      (throw (ex-info "Both atoms on the shared edge stay fixed" {:bond id :fixed fixed})))
     (when-not (or side (and ring (or (nil? fixed) (some #{fixed} (take 2 ring)))))
-      (throw (ex-info "Choose a single branch bond or an edge of an unfused saturated ring" {:bond id})))
+      (throw (ex-info "Choose a single branch bond or an outside edge of an eligible saturated ring" {:bond id})))
     (when-not (some #{element} insertion-elements)
       (throw (ex-info "Choose a carbon, nitrogen, oxygen or sulfur atom" {:element element})))
     (when-not (contains? #{nil :left :right} bend)
@@ -457,7 +506,7 @@
       (let [start (count (take-while #(not= id %) ring))
             [b & other] (take (dec (count ring)) (drop (inc start) (cycle ring)))]
         (assoc site :contracted (into [(last other) b] (butlast other))
-               :branches (dissoc (zipmap ring branches) id))))))
+               :branches (dissoc branches id))))))
 
 (defn linker-site [document id]
   (let [node (get-in document [:nodes id])
@@ -511,27 +560,35 @@
     {:document moved :bond (bonds fixed) :fixed fixed
      :conflicts (layout-conflicts (update document :nodes dissoc id) moved atoms (v/len axis) (crossing-pairs document))}))
 
-(defn- contract-ring [document id {:keys [ring contracted branches length bonds]} fixed]
+(defn- contracted-ring-positions [ring original contracted length fixed]
   (let [[a b] contracted
-        original (ring-positions document ring)
         axis (v/normalize (v/displacement (original a) (original b)) length)
         start (cond
                 (= fixed a) (original a)
                 (= fixed b) (v/displacement axis (original b))
                 :else (v/scale (v/translate (v/displacement axis (original a)) (original b)) 0.5))
-        size (count contracted)
-        polygon (construction/polygon-from-edge start (v/translate start axis) size (ring-side ring original))
+        polygon (construction/polygon-from-edge start (v/translate start axis) (count contracted) (ring-side ring original))]
+    (zipmap contracted polygon)))
+
+(defn- contract-ring [document id {:keys [ring contracted branches length bonds shared-edge]} fixed]
+  (let [[a b] contracted
+        original (ring-positions document ring)
+        positions (if shared-edge (fused-ring-positions ring original contracted shared-edge)
+                      (contracted-ring-positions ring original contracted length fixed))
+        _ (check-fused-rotation document ring original contracted positions shared-edge)
         kept (or fixed a)
         rewired (reconnect-linker document id kept (if (= kept a) b a) bonds)
-        moved (carry-ring-branches rewired ring original contracted (zipmap contracted polygon) branches)
+        moved (carry-ring-branches rewired ring original contracted positions branches)
         filled (transfer-ring-fill document moved ring contracted)]
-    {:document filled :bond (bonds kept) :fixed fixed :ring-size size
+    {:document filled :bond (bonds kept) :fixed fixed :ring-size (count contracted) :shared-edge shared-edge
      :conflicts (layout-conflicts (update document :nodes dissoc id) filled (into #{} cat (vals branches))
                                  length (crossing-pairs document))}))
 
 (defn remove-linker [document id fixed]
-  (let [{:keys [bonds sides contracted] :as site} (linker-site document id)
+  (let [{:keys [bonds sides contracted shared-edge] :as site} (linker-site document id)
         side (if fixed (some #(when (= fixed (:fixed %)) %) sides) (first sides))]
+    (when (and shared-edge fixed)
+      (throw (ex-info "Both atoms on the shared edge stay fixed" {:atom id :fixed fixed})))
     (cond
       side (shorten-chain document id bonds side)
       (and contracted (or (nil? fixed) (some #{fixed} (take 2 contracted))))
