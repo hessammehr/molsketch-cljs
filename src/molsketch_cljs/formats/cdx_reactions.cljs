@@ -523,17 +523,22 @@
 
 (defn- inferred-mechanism-step? [tree document {:keys [arrows] :as step}]
   (when (= 1 (count arrows))
-    (let [{:keys [cdx-path anchors]} (get-in document [:objects (first arrows)])
-          occupied (filter (comp seq step second) [[:from :reactants] [:to :products]])]
-      (and (anchors/standalone-marked? (get-in tree cdx-path))
+    (let [{:keys [cdx-path anchors] :as arrow} (get-in document [:objects (first arrows)])
+          source (get-in tree cdx-path)
+          occupied (filter (comp seq step second) [[:from :reactants] [:to :products]])
+          attached? (fn [[end _]] (contains? anchors end))]
+      (and (anchors/standalone-marked? source)
            (not-any? (comp seq step) (concat m/reaction-condition-roles m/reaction-map-roles [:pluses]))
-           (seq occupied)
-           (every? (fn [[end role]]
+           (some attached? occupied)
+           (every? (fn [[end role :as side]]
                      (let [[kind id] (get-in anchors [end :item])
                            atom (case kind :nodes id :bonds (first (m/ends (get-in document [:bonds id]))) nil)
                            molecules (step role)]
-                       (and atom (= 1 (count molecules))
-                            (= (set (first molecules)) (m/component document atom)))))
+                       (and (= 1 (count molecules))
+                            (if (attached? side)
+                              (and atom (= (set (first molecules)) (m/component document atom)))
+                              ;; ChemDraw can assign a participant near an authored free end.
+                              (and (= 1 (count anchors)) (anchors/same-standalone-placement? source arrow))))))
                    occupied)))))
 
 (defn without-inferred-mechanism-steps [tree ids]

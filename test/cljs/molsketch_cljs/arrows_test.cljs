@@ -115,6 +115,21 @@
     (is (= [product] (get-in authored-roundtrip [:schemes 30 0 :products])))
     (is (= (:anchors arrow) (get-in authored-roundtrip [:objects id :anchors])))))
 
+(deftest native-resave-keeps-an-unchanged-partly-detached-arrow-standalone
+  (let [tree (cdx/read (fs/readFileSync "test/fixtures/native/erased-mechanism.cdx"))
+        document (chemdraw/read tree)
+        [arrow] (vals (:objects document))
+        moved (-> tree
+                  (assoc-in (conj (:cdx-path arrow) :properties 0x207)
+                            (chemdraw/point3 (v/translate (:to arrow) [1 0])))
+                  chemdraw/read)]
+    (is (= 1 (count (filter #(= 0x800e (:tag %)) (source/objects tree)))))
+    (is (empty? (:schemes document)))
+    (is (= {:to {:item [:nodes 4]}} (:anchors arrow)))
+    (is (= [:circle-minus] (mapv :symbol (get-in document [:nodes 2 :chemical-symbols]))))
+    (is (not-any? #(#{0x800d 0x800e} (:tag %)) (source/objects (chemdraw/write document))))
+    (is (= 1 (count (:schemes moved))))))
+
 (deftest cubic-geometry-and-bounds
   (let [arch [[0 0] [0 10] [10 10] [10 0]]
         [a b] (curves/split arch 0.3)

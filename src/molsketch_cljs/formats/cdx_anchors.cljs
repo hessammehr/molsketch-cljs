@@ -19,12 +19,26 @@
   (some #(and (= 0x8011 (:tag %)) (= standalone-bytes (get-in % [:properties 0x8])))
         (:children object)))
 
+(defn- token [child]
+  (when (anchor-tag? child)
+    (apply str (map char (drop (count tag-prefix-bytes) (get-in child [:properties 0x8]))))))
+
 (defn- tokens [object]
-  (into #{} (keep (fn [child]
-                    (when (anchor-tag? child)
-                      (let [suffix (drop (count tag-prefix-bytes) (get-in child [:properties 0x8]))]
-                        (re-matches #"(?:from|to)/[1-9][0-9]{0,9}" (apply str (map char suffix)))))))
+  (into #{} (keep #(some->> (token %) (re-matches #"(?:from|to)/[1-9][0-9]{0,9}")))
         (:children object)))
+
+(defn- placement-token [{:keys [from to]}]
+  (str "standalone/" (str/join "/" (map #(js/Math.round (* 100 %)) (concat from to)))))
+
+(defn same-standalone-placement? [object {:keys [from to]}]
+  (let [[recorded & others] (into #{} (comp (keep token)
+                                           (keep #(second (re-matches #"standalone/(-?[0-9]{1,12}(?:/-?[0-9]{1,12}){3})" %))))
+                                  (:children object))
+        current (concat from to)]
+    (when (and recorded (empty? others) (= 4 (count current)))
+      (every? #(<= % 0.015)
+              (map (fn [saved current] (abs (- (/ (js/Number saved) 100) current)))
+                   (str/split recorded #"/") current)))))
 
 (defn- bond-fraction [document id point]
   (let [[a b] (mapv #(get-in document [:nodes % :pos]) (m/ends (get-in document [:bonds id])))
@@ -73,10 +87,12 @@
 (defn write-tags [tree document baseline]
   (if-not (some :anchors (concat (vals (:objects document)) (vals (:objects baseline)))) tree
     (let [reaction-arrows (into #{} (mapcat :arrows) (mapcat val (:schemes document)))
-          tags (reduce (fn [index [id {:keys [anchors]}]]
-                         (let [index (cond-> index
-                                       (and (seq anchors) (not (reaction-arrows id)))
-                                       (update [:objects id] (fnil conj []) "standalone"))]
+          tags (reduce (fn [index [id {:keys [anchors] :as arrow}]]
+                         (let [standalone? (and (seq anchors) (not (reaction-arrows id)))
+                               index (cond-> index
+                                       standalone? (update [:objects id] (fnil conj []) "standalone")
+                                       (and standalone? (= 1 (count anchors)))
+                                       (update [:objects id] conj (placement-token arrow)))]
                            (reduce (fn [index [end {:keys [item pair-id]}]]
                                      (let [token (str (name end) "/" id)
                                            target (if pair-id [:pairs (second item) pair-id] item)]

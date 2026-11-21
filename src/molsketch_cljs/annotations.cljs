@@ -221,6 +221,17 @@
     :electron (toggle-doublet document atom)
     (adjust-charge document atom (- (get-in document [:nodes atom :charge])) false)))
 
+(defn remove-marks [document marks]
+  ;; Marks are picked against the same drawing throughout a stroke. Remove
+  ;; pairs in reverse index order before a charge or radical can shift them.
+  (let [order (juxt #(not= :lone-pair (:symbol %)) :atom #(- (:index % -1)))]
+    (reduce (fn [document {:keys [atom symbol] :as mark}]
+              (let [mark (cond-> mark (not= :lone-pair symbol) (dissoc :index))]
+                (if-let [target (and (get-in document [:nodes atom]) (resolve-mark document mark))]
+                  (remove-mark document target)
+                  document)))
+            document (sort-by order marks))))
+
 (defn mark-name [symbol]
   (case symbol :lone-pair "lone pair" :electron "radical dot" "charge"))
 

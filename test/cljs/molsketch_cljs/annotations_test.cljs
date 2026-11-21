@@ -24,6 +24,22 @@
 (defn- pairs [document]
   (filterv #(= :lone-pair (:symbol %)) (drawing/atom-symbols document 1)))
 
+(deftest remove-several-marks-picked-from-one-drawing
+  (let [donor (-> (site {:elem :O :charge -1} [1])
+                  (annotations/add-lone-pair 1)
+                  (annotations/add-lone-pair 1)
+                  (annotations/adjust-charge 1 0 true)
+                  (annotations/add-lone-pair 1))
+        [first-pair second-pair charge last-pair] (drawing/atom-symbols donor 1)
+        picked (mapv #(annotations/at donor (:pos %) 2) [first-pair second-pair charge])
+        result (annotations/remove-marks donor picked)]
+    (is (= [:lone-pair :lone-pair :circle-minus] (mapv :symbol picked)))
+    (is (= [(:pair-id last-pair)] (mapv :pair-id (pairs result))))
+    (is (= 0 (get-in result [:nodes 1 :charge] 0)))
+    (is (= 1 (m/hydrogens result 1)))
+    (is (= (:bonds donor) (:bonds result)))
+    (is (= (get-in donor [:nodes 1 :pos]) (get-in result [:nodes 1 :pos])))))
+
 (deftest lone-pair-capacity-counts-charge-hydrogen-bonds-and-unpaired-electrons
   (doseq [[label elem charge radical orders hydrogens capacity]
           [["methane" :C 0 0 [] 4 0]

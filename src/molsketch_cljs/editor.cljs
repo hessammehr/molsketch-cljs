@@ -96,13 +96,16 @@
   (cond blocked? "Leave more space between the molecules for the linked arrow"
         separator-blocked? "Leave more space between the molecules for the linked plus sign"))
 
+(defn- reflow-annotations [before after]
+  (->> (annotations/retain-lone-pairs before after) m/retain-arrow-anchors
+       (mechanism-arrows/reflow-edited-ink before)))
+
 (defn commit [state document]
   (let [previous (get-in state [:history :present])
         document (reactions/retain-compatible-auto-maps document previous)
         document (if (identical? (:bonds document) (:bonds previous)) document
                     (-> document m/retain-brackets m/synchronize-groups m/reconcile-schemes ring-fills/retain))
-        document (->> (annotations/retain-lone-pairs previous document) m/retain-arrow-anchors
-                      (mechanism-arrows/reflow-edited-ink previous))
+        document (reflow-annotations previous document)
         {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants previous document)
         document (cip/discard-cold-values previous document)
         items (m/all-items document)]
@@ -1139,13 +1142,21 @@
 (defn arm-eraser [state]
   (assoc (cancel state) :tool :erase :hover nil :selection #{} :message nil))
 
+(defn- erase-target [document point {:keys [zoom] :as view}]
+  (or (annotations/at document point zoom)
+      (hit document point (pointer-radius view))))
+
 (defn- erase-at [state points]
   (let [{:keys [base erased]} (:gesture state)
-        radius (pointer-radius (:view state))
-        items (into erased (keep #(hit base % radius)) points)]
-    (if (= items erased) state
-      (let [{:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base (m/erase-selection base items))]
-        (update state :gesture assoc :erased items :preview document
+        view (:view state)
+        targets (into erased (keep #(erase-target base % view)) points)]
+    (if (= targets erased) state
+      (let [{items true marks false} (group-by vector? targets)
+            preview (cond-> base
+                      (seq items) (m/erase-selection (set items))
+                      (seq marks) (-> (annotations/remove-marks marks) (->> (reflow-annotations base))))
+            {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base preview)]
+        (update state :gesture assoc :erased targets :preview document
                 :reaction-spacing-message (reaction-spacing-message reflow))))))
 
 (defn- begin-erase [state point modifiers]
@@ -1183,7 +1194,7 @@
     (annotations/resolve-mark (document state) (:symbol-selection state))))
 
 (defn hover-symbol [state]
-  (when (#{:select :lasso :annotation} (:tool state)) (:symbol-hover state)))
+  (when (#{:select :lasso :annotation :erase} (:tool state)) (:symbol-hover state)))
 
 (defn delete-symbol [state]
   (when (and (#{:select :lasso} (:tool state)) (nil? (:gesture state)))
@@ -2022,6 +2033,10 @@
           :template (hover-template state point modifiers)
           :bridge (preview-bridge state point modifiers)
           :ring-fill (assoc state :cursor point :hover nil)
+          :erase (let [target (erase-target (document state) point (:view state))]
+                   (assoc state :cursor point
+                          :symbol-hover (when (map? target) target)
+                          :hover (when (vector? target) target)))
           :bracket-annotation (assoc state :cursor point :hover (bracket-target state point))
           (:select :lasso :annotation)
           (let [symbol (pointed-symbol state point)]
@@ -2841,8 +2856,7 @@
             preview (if abbreviation?
                       (first (condense-selection preview #{[:nodes id]} (:label fields) id))
                       preview)
-            preview (->> (annotations/retain-lone-pairs base preview) m/retain-arrow-anchors
-                         (mechanism-arrows/reflow-edited-ink base))
+            preview (reflow-annotations base preview)
             {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base preview)]
         (-> state (assoc-in [:atom-edit :fields] fields)
             (update :atom-edit assoc :preview (m/retain-warnings document) :result-id id

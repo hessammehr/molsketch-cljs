@@ -958,8 +958,11 @@
            hovered (editor/hover-symbol state)]
        (for [{[a b] :box :as mark} (distinct (remove nil? [chosen hovered]))]
          ^{:key [(:atom mark) (:index mark)]}
-         [:g {:data-symbol-hover (when (= mark hovered) true) :data-symbol-selected (when (= mark chosen) true)}
-          (text-highlight (into a b) zoom nil "#367d80")])))
+         [:g {:data-symbol-hover (when (= mark hovered) true)
+              :data-symbol-selected (when (= mark chosen) true)
+              :data-erase-target (when erase? (name (:symbol mark)))
+              :stroke (when erase? "#B53D36")}
+          (text-highlight (into a b) zoom nil (if erase? "#B53D36" "#367d80"))])))
    (when-let [bond (get-in state [:bond-hover-preview :bond])]
      (let [[_ _ strokes] (drawing/bond (get-in state [:bond-hover-preview :document]) bond)]
        [:g {:data-bond-hover-preview true :opacity 0.52} strokes]))
@@ -2429,7 +2432,9 @@
 (defn tool-hint [state]
   (or (when (= :symbol-move (get-in state [:gesture :mode])) "Release to place · Esc cancels")
       (when-let [{:keys [symbol]} (or (editor/selected-symbol state) (editor/hover-symbol state))]
-        (if (= :annotation (:tool state)) "Drag to reposition · Use Select to remove a mark"
+        (case (:tool state)
+          :annotation "Drag to reposition · Use Select to remove a mark"
+          :erase (when-not (:gesture state) (str "Click to erase the " (annotations/mark-name symbol)))
           (str "Drag to move the " (annotations/mark-name symbol) " · Delete to remove")))
       (case (:tool state)
     :select (or (bracket-hint state)
@@ -2644,9 +2649,9 @@
                                  (and (= :move (get-in state [:gesture :mode]))
                                       (m/alternative-definition document (get-in state [:gesture :target]))) "moving-alternative"
                                  (or (:reaction-edit state) (:reaction-extension state) (:alternative-edit state) alignment branch) "reaction-pick"
+                                 (= :erase (:tool state)) "erase"
                                  (and (editor/hover-symbol state) (nil? (:gesture state))) "symbol-grip"
                                  (= :lasso (:tool state)) "lasso"
-                                 (= :erase (:tool state)) "erase"
                                  (= :ring-fill (:tool state)) "ring-fill"
                                  (= :plus (:tool state)) "plus-placement"
                                  (#{:annotation :bracket-annotation} (:tool state)) "plus-placement"

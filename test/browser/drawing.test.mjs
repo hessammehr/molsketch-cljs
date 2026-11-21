@@ -10368,6 +10368,119 @@ test("attach a mechanism arrow to one lone pair and move it with the dots", asyn
   }
 });
 
+test("erase electron marks in a mechanism without erasing their atom or moving the arrow", async t => {
+  const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
+  const donor = [376, 268], acceptor = [570, 278];
+  await tool("Bond");
+  await drag([340, 268], donor);
+  await countBonds(1);
+  await page.mouse.move(...await point(donor));
+  await canvas.press("o");
+  await canvas.press("-");
+  await tool("Double bond");
+  await drag(acceptor, [570, 242]);
+  await countBonds(2);
+  await page.mouse.move(...await point([570, 242]));
+  await canvas.press("o");
+  await tool("Bond");
+  await drag(acceptor, [601, 296]);
+  await drag(acceptor, [539, 296]);
+  await countBonds(4);
+
+  const pairs = canvas.locator('[data-chemical-symbol="lone-pair"]');
+  const charge = canvas.locator('[data-chemical-symbol="circle-minus"]');
+  const shaft = canvas.locator('path[fill="none"][stroke-width]:not([data-erase-target] *)');
+  const centre = mark => mark.evaluate(el => {
+    const box = el.getBBox();
+    const p = new DOMPoint(box.x + box.width / 2, box.y + box.height / 2).matrixTransform(el.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await tools.getByLabel("Charges, radicals and lone pairs", { exact: true }).click();
+  await tool("Add a lone pair on atom");
+  await drag(donor, [donor[0], donor[1] - 40]);
+  await drag(donor, [donor[0], donor[1] + 40]);
+  await pairs.nth(1).waitFor();
+  const [upper, lower] = await Promise.all([centre(pairs.first()), centre(pairs.nth(1))]);
+  await arrowStyle(tools, "Curved arrow");
+  await page.mouse.move(...upper);
+  await canvas.locator('[data-curve-start="lone-pair"]').waitFor();
+  await page.mouse.down();
+  await page.mouse.move(...await point(acceptor), { steps: 4 });
+  await page.mouse.up();
+  await shaft.waitFor();
+  const original = await shaft.getAttribute("d");
+  const geometry = await lineGeometry(canvas);
+
+  await tool("Eraser");
+  await page.mouse.move(...upper);
+  await page.mouse.click(...upper);
+  await pairs.nth(1).waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+  assert.equal(await shaft.getAttribute("d"), original);
+  assert.equal(await charge.count(), 1);
+  await canvas.press("ControlOrMeta+z");
+  await pairs.nth(1).waitFor();
+  await page.mouse.move(...upper);
+  await canvas.locator('[data-erase-target="lone-pair"][stroke="#B53D36"]').waitFor();
+  await screenshot(page, "eraser-lone-pair-target.png");
+
+  // Pass around the label and touch both pairs in the same stroke.
+  const sweep = async () => {
+    await page.mouse.move(...upper);
+    await page.mouse.down();
+    await page.mouse.move(upper[0], upper[1] - 22);
+    await page.mouse.move(upper[0] - 61, upper[1] - 22);
+    await page.mouse.move(lower[0] - 61, lower[1] + 22);
+    await page.mouse.move(lower[0], lower[1] + 22);
+    await page.mouse.move(...lower);
+    await pairs.first().waitFor({ state: "detached" });
+    assert.deepEqual(await lineGeometry(canvas), geometry);
+    assert.equal(await shaft.getAttribute("d"), original);
+  };
+  await sweep();
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await pairs.nth(1).waitFor();
+  await sweep();
+  await page.mouse.up();
+  await canvas.press("ControlOrMeta+z");
+  await pairs.nth(1).waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await pairs.first().waitFor({ state: "detached" });
+  assert.equal(await shaft.getAttribute("d"), original);
+  await screenshot(page, "eraser-lone-pair-result.png");
+
+  await page.mouse.move(...await centre(charge));
+  await canvas.locator('[data-erase-target="circle-minus"]').waitFor();
+  await page.mouse.click(...await centre(charge));
+  await charge.waitFor({ state: "detached" });
+  await canvas.getByText("OH", { exact: true }).waitFor();
+  assert.equal(await shaft.getAttribute("d"), original);
+  await canvas.press("ControlOrMeta+z");
+  await charge.waitFor();
+
+  const file = tools.getByText("File", { exact: true });
+  for (const format of ["cdx", "cdxml"]) {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
+    const name = `erased-mechanism.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator('input[type="file"]').setInputFiles({
+      name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()),
+    });
+    await countBonds(4);
+    await charge.waitFor();
+    await shaft.waitFor();
+    assert.equal(await pairs.count(), 0);
+  }
+});
+
 test("preview a two-arrow mechanism from commands and continue editing by hand", async t => {
   const { page, canvas, tools, tool, drag, countBonds } = await drawing(t);
   const commands = JSON.parse(await readFile(new URL("../../.agents/skills/molsketch-drawing/references/mechanism.json", import.meta.url)));
