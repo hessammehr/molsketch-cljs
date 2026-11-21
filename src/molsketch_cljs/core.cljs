@@ -1138,6 +1138,8 @@
      (with-meta (drawing/line a b {:stroke-width (/ 1 zoom) :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))
                                    :opacity 0.8 :data-alignment-guide axis})
                 {:key (str "alignment" axis)}))
+   (when-let [spacing (get-in state [:gesture :spacing])]
+     [spacing-overlay spacing zoom])
    (for [[kind id] (when (and (not frame) (#{:select :lasso :arrow} (:tool state))) selected)
          :when (= kind :objects)
          :let [object (get-in document [:objects id])] :when (= :arrow (:kind object))

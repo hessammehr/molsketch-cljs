@@ -7899,6 +7899,109 @@ test("orient a chiral reactant by a bond while its product stays fixed", async t
   }
 });
 
+test("drag an unequal ring into equal visible gaps between stationary molecules", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  await tool("Benzene");
+  await click(225, 315);
+  await countBonds(6);
+  const ends = await Promise.all(Array.from({ length: 9 }, (_, index) =>
+    Promise.all([lineEnd(canvas, index, 1), lineEnd(canvas, index, 2)])));
+  const tip = ends.flat().sort(([x], [next]) => next - x)[0];
+  await tool("Bond");
+  await page.mouse.click(...tip);
+  await countBonds(7);
+  await tool("Ring");
+  await click(875, 315);
+  await tool("5-ring");
+  await click(530, 510);
+  await countBonds(18);
+  const bonds = canvas.locator("[data-bond]");
+  const bounds = async (start, end) => {
+    const boxes = await bonds.evaluateAll((items, [start, end]) => items.slice(start, end).map(item => {
+      const { left, top, right, bottom } = item.getBoundingClientRect();
+      return [left, top, right, bottom];
+    }), [start, end]);
+    return [Math.min(...boxes.map(b => b[0])), Math.min(...boxes.map(b => b[1])),
+      Math.max(...boxes.map(b => b[2])), Math.max(...boxes.map(b => b[3]))];
+  };
+  const centre = ([l, t, r, b]) => [(l + r) / 2, (t + b) / 2];
+  const [left, right, moving] = await Promise.all([bounds(0, 7), bounds(7, 13), bounds(13, 18)]);
+  const original = await lineGeometry(canvas);
+  const source = await bonds.nth(13).locator("line").evaluate(line => {
+    const x = (line.x1.baseVal.value + line.x2.baseVal.value) / 2;
+    const y = (line.y1.baseVal.value + line.y2.baseVal.value) / 2;
+    const p = new DOMPoint(x, y).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const [cx, cy] = centre(moving);
+  const target = [source[0] + (left[2] + right[0]) / 2 - cx + 4, source[1] + centre(right)[1] - cy + 3];
+  const spacing = canvas.locator('[data-spacing-guide="x"] [data-gap-line]');
+  await tool("Select");
+  await page.mouse.dblclick(...source);
+  await canvas.locator("[data-transform-frame]").waitFor();
+  const dragMiddle = async () => {
+    await page.mouse.move(...source);
+    await page.mouse.down();
+    await page.mouse.move(...target, { steps: 7 });
+  };
+  const measure = async () => {
+    const actual = await bounds(13, 18);
+    return [actual[0] - left[2], right[0] - actual[2]];
+  };
+  await dragMiddle();
+  assert.ok(Math.abs((await measure()).reduce((a, b) => a - b)) > 6);
+  await page.keyboard.down("Control");
+  await spacing.nth(1).waitFor({ state: "attached" });
+  await page.getByRole("status").getByText("Equal gaps · Release ⌘/Ctrl for free placement", { exact: true }).waitFor();
+  const equal = await measure();
+  near(equal[0], equal[1], 0.01);
+  assert.ok(equal[0] > 150);
+  const lengths = await spacing.evaluateAll(lines => lines.map(line => line.x2.baseVal.value - line.x1.baseVal.value));
+  near(lengths[0], lengths[1], 0.001);
+  await screenshot(page, "drag-equal-gap-guides.png");
+  await page.keyboard.up("Control");
+  await spacing.first().waitFor({ state: "detached" });
+  assert.ok(Math.abs((await measure()).reduce((a, b) => a - b)) > 6);
+  await canvas.press("Escape");
+  await page.waitForFunction(x => Array.from(document.querySelectorAll('svg.canvas [data-bond] line')).at(-1)
+    ?.x1.baseVal.value === x, original.at(-1)[0]);
+  await page.mouse.up();
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  await dragMiddle();
+  await page.keyboard.down("Control");
+  await spacing.nth(1).waitFor({ state: "attached" });
+  const preview = await lineGeometry(canvas);
+  await page.mouse.up();
+  await page.keyboard.up("Control");
+  await spacing.first().waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  assert.deepEqual(preview.slice(0, 16), original.slice(0, 16));
+  preview.forEach((line, i) => near(bondLength(line), bondLength(original[i]), 0.00004));
+  await canvas.press("ControlOrMeta+z");
+  await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await page.getByRole("status").getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), preview);
+
+  const saved = [];
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    saved.push(await saveChainFixture(page, tools, "drag-equal-gaps", format));
+  }
+  for (const input of saved) {
+    await tools.getByText("File", { exact: true }).click();
+    await tool("New drawing");
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await countBonds(18);
+    const lines = await lineGeometry(canvas);
+    if (input.name.endsWith(".svg")) assert.deepEqual(lines, preview);
+    else lines.forEach((line, i) => line.forEach((coordinate, axis) => near(coordinate, preview[i][axis], 0.012)));
+  }
+});
+
 test("preview and apply exact spacing between three drawn molecules", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   for (const [name, x, y] of [["Benzene", 370, 220], ["5-ring", 412, 330], ["Ring", 460, 435]]) {

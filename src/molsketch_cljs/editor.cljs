@@ -1624,10 +1624,9 @@
         fixed-axis (when (:shift modifiers) (if (zero? (first delta)) 0 1))
         axes (if (some? fixed-axis) [(- 1 fixed-axis)] [0 1])
         zoom (get-in state [:view :zoom])
-        snap (when (and (:align modifiers) (not terminal) (not= [0 0] delta))
-               (arrange/alignment-snap @alignment delta axes (/ 7 zoom)))
+        guided (when (and (:align modifiers) (not terminal) (not= [0 0] delta))
+                 (arrange/guided-translation working moving @alignment delta axes (/ 7 zoom)))
         pivot (when terminal (pivot-motion terminal delta))
-        offset (or (:delta pivot) (:delta snap) delta)
         ring (when (and moving-ring (not (or (:align modifiers) free? (:shift modifiers)))) @moving-ring)
         join (when-not (or (:align modifiers) free?)
                (if ring (preview-ring-join base ring delta zoom join-preview)
@@ -1637,16 +1636,18 @@
         drop (when (and drop? condition-drag (not (:target join)))
                (reaction-geometry/condition-drop base condition-drag delta))
         separator (when (and drop? plus-drag) (separator-drop base plus-drag delta))
-        motion (or drop separator (when (:document join) join) (arrange/translation working moving offset))
+        motion (or drop separator (when (:document join) join) guided
+                   (arrange/translation working moving (or (:delta pivot) delta)))
         spacing (reaction-spacing-message motion)
         clearance-error (some-> (:mechanism-error motion) .-message)]
-    (update state :gesture assoc :branch-preview nil :guides (:guides snap) :join-preview join
+    (update state :gesture assoc :branch-preview nil :guides (:guides guided) :spacing (:spacing guided) :join-preview join
             :condition-drop (when drop (dissoc drop :document))
             :plus-drop (:link separator)
             :selection-preview (when-not clearance-error (or (:selection join) (:selection copy) (:molecule whole)))
             :reaction-spacing-message spacing :clearance-error clearance-error
             :drag-hint (or clearance-error spacing
                            (cond copy "Duplicating artwork · Release Alt to move the original"
+                                 (:spacing guided) "Equal gaps · Release ⌘/Ctrl for free placement"
                                  (and free? atom-drag) "Moving atom freely"
                                  (:limited? pivot) "Rotation limited by stereochemistry · Alt to reshape"
                                  terminal "Bond length locked · Alt to resize"
@@ -1678,7 +1679,7 @@
         requested (if shift (* 30 (js/Math.round (/ delta 30))) delta)
         draft (or branch-preview {:side branch-side :angle 0 :preview base})
         {:keys [preview limited? reaction-spacing-message] :as motion} (branch-motion base draft requested)]
-    (update state :gesture assoc :guides nil :join-preview nil :selection-preview nil
+    (update state :gesture assoc :guides nil :spacing nil :join-preview nil :selection-preview nil
             :preview preview :clearance-error nil :branch-preview (assoc motion :delta delta)
             :reaction-spacing-message reaction-spacing-message
             :drag-hint (or reaction-spacing-message

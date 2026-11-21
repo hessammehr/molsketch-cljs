@@ -11,12 +11,14 @@
             [molsketch-cljs.model :as m]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.chemistry :as chemistry]
+            [molsketch-cljs.reaction-geometry :as reaction-geometry]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-text :as cdx-text]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.model-test :refer [ethanol]]
             [molsketch-cljs.ring-fills :as ring-fills]
+            [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.util :as v]))
 
 (defn close? [a b] (< (abs (- a b)) 1e-6))
@@ -817,6 +819,55 @@
     (is (= [0] (mapv :axis (:guides horizontal))))
     (is (= {:delta [108 43] :guides []}
            (arrange/alignment-snap geometry [108 43] [0 1] 1)))))
+
+(deftest a-guided-drag-can-insert-or-extend-equal-gaps-on-either-axis
+  (doseq [[axis index orient] [[:x 0 identity] [:y 1 (comp vec reverse)]]
+          [points probe] [[[[0 0] [20 20] [80 3] [115 16]] [24 -56]]
+                          [[[0 0] [20 20] [40 3] [75 16]] [78 -56]]
+                          [[[0 0] [20 20] [40 3] [75 16]] [-48 -56]]]]
+    (let [[a b c d] (mapv orient points)
+          document (assoc m/blank :objects {1 (shapes/from-corners :rectangle a b)
+                                             2 (shapes/from-corners :rectangle c d)
+                                             3 (shapes/from-corners :rectangle (orient [20 60]) (orient [30 75]))})
+          selection #{[:objects 3]}
+          geometry (arrange/alignment-geometry document selection)
+          {:keys [spacing] result :document} (arrange/guided-translation document selection geometry (orient probe) [index] 4)
+          lengths (map (fn [[from to]] (v/distance from to)) (:guides spacing))]
+      (is (= axis (:axis spacing)))
+      (is (and (= 2 (count lengths)) (every? pos? lengths) (apply close? lengths)))
+      (is (= (select-keys (:objects document) [1 2]) (select-keys (:objects result) [1 2])))
+      (is (nil? (:spacing (arrange/guided-translation document selection geometry (orient probe) [(- 1 index)] 4)))))))
+
+(deftest a-spacing-snap-needs-two-clear-neighbours-on-one-lane
+  (let [box #(apply shapes/from-corners :rectangle %)
+        selection #{[:objects 3]}]
+    (doseq [[other probe] [[[[80 42] [115 63]] [24 -56]]
+                          [[[26 3] [46 16]] [-2 -56]]]]
+      (let [document (assoc m/blank :objects {1 (box [[0 0] [20 20]])
+                                             2 (box other)
+                                             3 (box [[20 60] [30 75]])})
+            result (arrange/guided-translation document selection (arrange/alignment-geometry document selection)
+                                               probe [0] 4)]
+        (is (nil? (:spacing result)))))))
+
+(deftest a-spacing-snap-rejects-a-reference-arrow-that-would-move
+  (let [source (cdxml/read (fs/readFileSync "test/fixtures/transfer/shifted-route.cdxml" "utf8"))
+        [scheme [step]] (first (:schemes source))
+        selection (m/molecular-items source (set (first (:products step))))
+        arrow #{[:objects (first (:arrows step))]}
+        edge (nth (arrange/bounds source (reaction-geometry/with-conditions source arrow)) 2)
+        [l t r b] (arrange/bounds source selection)
+        next-left (+ r 12 (- (+ l 12) edge))
+        id (m/next-id source)
+        document (assoc-in source [:objects id] (shapes/from-corners :rectangle [next-left t] [(+ next-left 32) b]))
+        detached (assoc-in document [:schemes scheme 0 :follow-participants?] false)
+        drag #(arrange/guided-translation % selection (arrange/alignment-geometry % selection) [14 0] [0] 4)
+        independent (drag detached)
+        following (drag document)]
+    (is (= :x (get-in independent [:spacing :axis])))
+    (is (nil? (:spacing following)))
+    (is (= (:document (arrange/translation document selection [14 0])) (:document following)))
+    (is (not= (get-in document (first arrow)) (get-in (:document following) (first arrow))))))
 
 (deftest a-guided-caption-drag-previews-and-commits-once
   (let [caption {:kind :text :text "Ethyl alcohol" :pos [50 110] :text-anchor "middle"}
