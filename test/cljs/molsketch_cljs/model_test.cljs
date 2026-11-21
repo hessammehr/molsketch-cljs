@@ -1,5 +1,7 @@
 (ns molsketch-cljs.model-test
   (:require [cljs.test :refer-macros [deftest is testing]]
+            [molsketch-cljs.annotations :as annotations]
+            [molsketch-cljs.editor :as editor]
             [molsketch-cljs.history :as history]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.util :as v]
@@ -14,6 +16,30 @@
          :style m/reference-style
          :nodes {1 {:pos [0 0]} 2 {:pos [12 -7]} 3 {:pos [24 0] :elem :O}}
          :bonds {4 {:nodes #{1 2} :ends [1 2]} 5 {:nodes #{2 3} :ends [2 3]}}))
+
+(deftest displayed-lone-pairs-respect-implicit-hydrogens-and-formal-charge
+  (let [oxygen 3
+        neutral (-> ethanol (annotations/set-lone-pair oxygen [24 -25] true)
+                    (annotations/set-lone-pair oxygen [24 25] true))
+        protonated (annotations/adjust-charge neutral oxygen 1 true)
+        committed (editor/commit (editor/create neutral) protonated)
+        drawn (editor/document committed)
+        marks #(filter (fn [mark] (= :lone-pair (:symbol mark))) (drawing/atom-symbols % oxygen))]
+    (is (= 2 (annotations/lone-pair-capacity neutral oxygen)))
+    (is (= 1 (m/hydrogens neutral oxygen)))
+    (is (= 2 (count (marks neutral))))
+    (is (thrown-with-msg? js/Error #"different charge or hydrogen count"
+                          (annotations/set-lone-pair neutral oxygen [49 0] true)))
+    (is (= 1 (annotations/lone-pair-capacity drawn oxygen)))
+    (is (= 2 (m/hydrogens drawn oxygen)))
+    (is (= 1 (get-in drawn [:nodes oxygen :charge])))
+    (is (= 1 (count (marks drawn))))
+    (is (= neutral (editor/document (editor/undo committed))))
+    (let [anion (annotations/adjust-charge neutral oxygen -1 false)
+          anion (annotations/set-lone-pair anion oxygen [49 0] true)]
+      (is (= 0 (m/hydrogens anion oxygen)))
+      (is (= 3 (annotations/lone-pair-capacity anion oxygen)))
+      (is (= 3 (count (marks anion)))))))
 
 (deftest new-artwork-uses-the-supplied-reference-style
   (is (= {:bond-length 14.3984375 :line-width 0.907073974609375 :bold-width 2

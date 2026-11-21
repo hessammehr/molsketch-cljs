@@ -96,21 +96,22 @@
         document (reactions/retain-compatible-auto-maps document previous)
         document (if (identical? (:bonds document) (:bonds previous)) document
                     (-> document m/retain-brackets m/synchronize-groups m/reconcile-schemes ring-fills/retain))
-        document (mechanism-arrows/reflow-edited-ink previous document)
+        document (->> (annotations/retain-lone-pairs previous document) m/retain-arrow-anchors
+                      (mechanism-arrows/reflow-edited-ink previous))
         {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants previous document)
         items (m/all-items document)]
     (-> state (update :history h/commit document)
         (assoc :reaction-spacing-message (or (reaction-spacing-message reflow)
                                              (:reaction-spacing-message (or (:gesture state) (:atom-edit state) (:bond-edit state) (:branch-edit state)
                                                                            (:structure-preview state)))))
-        (dissoc :gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
+        (dissoc :gesture :symbol-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
                 :transform-edit :alignment :branch-edit :reaction-edit :reaction-extension :bridge :structure-preview
                 :stereocentre-edit :alternative-edit)
         (update :selection #(m/expand-selection document (set/intersection % items)))
         (update :hover #(when (items %) %)))))
 
 (defn cancel [state]
-  (cond-> (dissoc state :gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
+  (cond-> (dissoc state :gesture :symbol-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
                   :transform-edit :alignment :branch-edit :template-preview :reaction-extension :bridge :structure-preview
                   :stereocentre-edit :alternative-edit)
     (:alternative-edit state) (assoc :message "R-group cancelled")
@@ -985,7 +986,8 @@
      :conditions (delay (reaction-geometry/new-arrow-condition-context document boxes))}))
 
 (defn begin-gesture [state point modifiers]
-  (let [doc (document state)
+  (let [state (cond-> state (not (:pan modifiers)) (dissoc :symbol-selection))
+        doc (document state)
         frame (when-not (:pan modifiers) (selection-frame state))
         grip (transform-handle frame point)
         handle (when-not frame (handle-at state point))
@@ -1118,25 +1120,50 @@
          :message (when (= brush :lone-pair) "Click an atom, or drag from it to choose a side")))
 
 (defn- annotation-target [state point]
-  (let [doc (document state)
-        radius (pointer-radius (:view state))]
-    (or (when (= :lone-pair (:annotation-brush state))
-          (first (for [[id node] (:nodes doc) :when (annotations/pair-at node point (min radius 2.8))] id)))
-        (atom-at doc point radius))))
+  (atom-at (document state) point (pointer-radius (:view state))))
 
-(defn- begin-lone-pair [state point modifiers]
-  (if-let [id (annotation-target state point)]
+(defn- pointed-symbol [state point]
+  (when (and (#{:select :lasso :annotation} (:tool state))
+             (not (handle-at state point))
+             (not (transform-handle (selection-frame state) point)))
+    (annotations/at (document state) point (get-in state [:view :zoom]))))
+
+(defn selected-symbol [state]
+  (when (and (#{:select :lasso} (:tool state)) (empty? (:selection state)))
+    (annotations/resolve-mark (document state) (:symbol-selection state))))
+
+(defn hover-symbol [state]
+  (when (#{:select :lasso :annotation} (:tool state)) (:symbol-hover state)))
+
+(defn delete-symbol [state]
+  (when-not (:gesture state)
+    (when-let [mark (or (selected-symbol state) (when (empty? (:selection state)) (hover-symbol state)))]
+      (let [document (document state)]
+        (assoc (commit state (annotations/remove-mark document mark))
+               :message (str "Removed " (annotations/mark-name (:symbol mark))))))))
+
+(defn- begin-lone-pair [state point modifiers target]
+  (if-let [id (or (:atom target) (annotation-target state point))]
     (let [base (document state)
-          mark (annotations/pair-at (get-in base [:nodes id]) point (min 2.8 (pointer-radius (:view state))))]
-      (assoc (track-pointer state point modifiers) :gesture
-             {:mode :lone-pair :base base :start point :last point :atom id :mark mark :view (:view state)}))
+          mark (get-in base [:nodes id :chemical-symbols (:index target)])]
+      (if (or mark (annotations/can-add-pair? base id))
+        (assoc (track-pointer state point modifiers) :gesture
+               {:mode :lone-pair :base base :start point :last point :atom id :mark mark :view (:view state)})
+        (assoc state :message annotations/lone-pair-limit-message)))
     (assoc state :message "Start on an atom or a lone pair")))
+
+(defn- begin-symbol-move [state point modifiers target]
+  (if (and (= :annotation (:tool state)) (= :lone-pair (:annotation-brush state)) (= :lone-pair (:symbol target)))
+    (begin-lone-pair state point modifiers target)
+    (assoc (track-pointer state point modifiers) :hover nil :symbol-hover nil :message nil
+           :gesture {:mode :symbol-move :base (document state) :start point :last point :symbol-target target
+                     :before-symbol (:symbol-selection state)})))
 
 (defn- place-annotation [state point modifiers]
   (let [brush (:annotation-brush state)
         doc (document state)]
     (case brush
-      :lone-pair (begin-lone-pair state point modifiers)
+      :lone-pair (begin-lone-pair state point modifiers nil)
       (:overall-plus :overall-minus)
       (let [charge (if (= brush :overall-plus) 1 -1)
             caption (with-drawing-colour state (annotations/overall-charge doc point charge))]
@@ -1262,9 +1289,12 @@
     (= :ring-fill (:tool state)) (begin-ring-fill state point modifiers)
     (= :erase (:tool state)) (begin-erase state point modifiers)
     (= :element (:tool state)) (place-element (assoc state :message nil) point)
-    (= :annotation (:tool state)) (place-annotation (assoc state :message nil) point modifiers)
     (= :text (:tool state)) (begin-text-at state point modifiers)
-    :else (begin-gesture state point modifiers)))
+    :else (if-let [symbol (pointed-symbol state point)]
+            (begin-symbol-move state point modifiers symbol)
+            (if (= :annotation (:tool state))
+              (place-annotation (assoc state :message nil) point modifiers)
+              (begin-gesture state point modifiers)))))
 
 (defn movement [start end modifiers]
   (let [[dx dy :as delta] (v/displacement start end)]
@@ -1887,6 +1917,9 @@
         :chain (preview-construction state #(chain-preview gesture point modifiers))
         :ring (preview-construction state #(construction/ring base (ring-options state gesture point modifiers)))
         :shape (preview-shape state gesture point modifiers)
+        :symbol-move (assoc-in state [:gesture :preview]
+                               (when (> (* (get-in state [:view :zoom]) (v/distance start point)) 3)
+                                 (annotations/move-mark base (:symbol-target gesture) delta)))
         :lone-pair (let [{:keys [atom mark dragged?]} gesture
                          away? (> (* (:zoom view) (v/distance start point)) 3)]
                      (update state :gesture assoc :dragged? (or dragged? away?)
@@ -1900,7 +1933,7 @@
                            (v/scale (v/displacement start (:client modifiers)) (/ 1 (:zoom view))) delta)]
                (assoc state :view (-> view (update :x - (first delta)) (update :y - (second delta)))))
         state))
-    (let [state (track-pointer state point modifiers)]
+    (let [state (track-pointer (dissoc state :symbol-hover) point modifiers)]
       (cond
         (:alternative-edit state) (assoc-in state [:alternative-edit :hover] (alternative-pick-at state point))
         (:alignment state) (preview-alignment state point)
@@ -1910,7 +1943,13 @@
           :template (hover-template state point modifiers)
           :bridge (preview-bridge state point modifiers)
           :ring-fill (assoc state :cursor point :hover nil)
-          :annotation (assoc state :cursor point :hover (when-let [id (annotation-target state point)] [:nodes id]))
+          (:select :lasso :annotation)
+          (let [symbol (pointed-symbol state point)]
+            (assoc state :cursor point :symbol-hover symbol
+                   :hover (when-not symbol
+                            (if (= :annotation (:tool state))
+                              (when-let [id (annotation-target state point)] [:nodes id])
+                              (target state point)))))
           (:plus :shape) (assoc state :cursor point :hover nil)
           :ring (cond-> (assoc state :cursor point :hover (ring-target state point))
                   (not (:ring-preview-paused? state)) (dissoc :message))
@@ -1920,7 +1959,7 @@
 
 (defn pointer-leave [state]
   (if (:gesture state) state
-    (cond-> (dissoc state :hover :pointer-offset :pointer-modifiers)
+    (cond-> (dissoc state :hover :symbol-hover :pointer-offset :pointer-modifiers)
       (:alternative-edit state) (update :alternative-edit dissoc :hover)
       (and (:alignment state) (not= :axis (get-in state [:alignment :target])))
       (update :alignment dissoc :target :preview :error)
@@ -1940,7 +1979,7 @@
     (if (:gesture state) state (repoint state))))
 
 (defn cancel-gesture [state]
-  (if-let [{:keys [mode before-selection]} (:gesture state)]
+  (if-let [{:keys [mode before-selection before-symbol]} (:gesture state)]
     (let [state (case mode
                   :pan (dissoc state :gesture)
                   :template (disarm-template state)
@@ -1949,6 +1988,7 @@
                   :transform (assoc (cancel state) :message "Transform cancelled")
                   (dissoc (cancel state) :message))]
       (cond-> (dissoc state :space :space-panned?)
+        before-symbol (assoc :symbol-selection before-symbol)
         before-selection (assoc :selection before-selection)))
     state))
 
@@ -1963,7 +2003,7 @@
 (defn refresh-modifiers [state modifiers]
   (let [{:keys [mode start last]} (:gesture state)]
     (cond
-      (and (#{:move :transform :bond :chain :ring :shape :template :bridge :arrow :arrow-handle :box :lasso} mode)
+      (and (#{:move :symbol-move :transform :bond :chain :ring :shape :template :bridge :arrow :arrow-handle :box :lasso} mode)
            (or (not= start last) (#{:ring :template :bridge :box :lasso} mode)))
       (pointer-move state last modifiers)
       mode state
@@ -2060,8 +2100,14 @@
               (assoc (commit state doc) :selection (get-in state [:gesture :selection])
                      :hover nil :ring-preview-paused? true :message "Ring added"))
       :shape (if (get-in state [:gesture :preview]) (commit state doc) (cancel state))
+      :symbol-move (let [target (:symbol-target gesture)
+                         state (if moved? (commit state doc) (cancel state))]
+                     (repoint (cond-> state
+                                (#{:select :lasso} (:tool state))
+                                (assoc :selection #{} :symbol-selection target))))
       :lone-pair (commit state (if (get-in state [:gesture :dragged?]) doc
-                                (annotations/set-lone-pair base (:atom gesture) start nil)))
+                                (annotations/set-lone-pair base (:atom gesture) start
+                                                           (when (:mark gesture) false) (:mark gesture))))
       :ring-fill (if (seq (get-in state [:gesture :painted]))
                    (assoc (commit state doc) :message (if (ring-fill-colour state) "Ring colours applied" "Ring fills cleared"))
                    (assoc (cancel state) :message "Click or drag through a bounded ring"))
@@ -2634,7 +2680,8 @@
             preview (if abbreviation?
                       (first (condense-selection preview #{[:nodes id]} (:label fields) id))
                       preview)
-            preview (mechanism-arrows/reflow-edited-ink base preview)
+            preview (->> (annotations/retain-lone-pairs base preview) m/retain-arrow-anchors
+                         (mechanism-arrows/reflow-edited-ink base))
             {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base preview)]
         (-> state (assoc-in [:atom-edit :fields] fields)
             (update :atom-edit assoc :preview (m/retain-warnings document) :result-id id

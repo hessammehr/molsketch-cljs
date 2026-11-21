@@ -775,7 +775,9 @@
                                                              bonds-changed? (not (identical? (:bonds previous) (:bonds document)))
                                                              document (cond-> document bonds-changed?
                                                                         (-> m/retain-brackets m/synchronize-groups m/reconcile-schemes ring-fills/retain))
-                                                             document (mechanism-arrows/reflow-edited-ink previous document)
+                                                             document (->> (annotations/retain-lone-pairs previous document)
+                                                                           m/retain-arrow-anchors
+                                                                           (mechanism-arrows/reflow-edited-ink previous))
                                                              document (reaction-geometry/follow-edited-participants previous document)]
                                                          (cond-> (assoc result :document document)
                                                            bonds-changed?

@@ -3,6 +3,7 @@
             [reagent.core :as r]
             [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.alternative-groups :as alternatives]
+            [molsketch-cljs.annotations :as annotations]
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.bridges :as bridges]
@@ -635,7 +636,8 @@
             (and (#{"Backspace" "Delete"} key) (.-shiftKey event) (not command))
             (do (when-not (.-repeat event) (swap! app-state editor/arm-eraser)) true)
             (#{"Backspace" "Delete"} key)
-            (do (when-not (.-repeat event) (swap! app-state editor/delete-items)) true)
+            (do (when-not (.-repeat event)
+                  (swap! app-state #(or (editor/delete-symbol %) (editor/delete-items %)))) true)
             command false
             (and (= :bridge (:tool state)) (bridge-element-keys lower))
             (do (swap! app-state editor/bridge-option :bridge-element (bridge-element-keys lower)) true)
@@ -870,6 +872,13 @@
         curve-start (:curve-start state)
         hover (when-not (or bridge? editing? curve-start menu-target) (:hover state))]
    [:g {:pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.5 zoom) :fill "none"}
+   (when-not (or (:gesture state) editing?)
+     (let [chosen (editor/selected-symbol state)
+           hovered (editor/hover-symbol state)]
+       (for [{[a b] :box :as mark} (distinct (remove nil? [chosen hovered]))]
+         ^{:key [(:atom mark) (:index mark)]}
+         [:g {:data-symbol-hover (when (= mark hovered) true) :data-symbol-selected (when (= mark chosen) true)}
+          (text-highlight (into a b) zoom nil "#367d80")])))
    (when-let [bond (get-in state [:bond-hover-preview :bond])]
      (let [[_ _ strokes] (drawing/bond (get-in state [:bond-hover-preview :document]) bond)]
        [:g {:data-bond-hover-preview true :opacity 0.52} strokes]))
@@ -2169,7 +2178,11 @@
              editor/toggle-template-sharing {:title "Share matching terminal atoms at the join"}])])])
     (:select :lasso)
     (when-not (some state [:gesture :arrow-edit :atom-edit :bond-edit :text-edit])
-      (let [document (editor/document state)
+      (if-let [{:keys [symbol]} (editor/selected-symbol state)]
+        [:div.tool-controls
+         [toolbar-button session [tool-icons/icon :eraser] nil false #(or (editor/delete-symbol %) %)
+          {:description (str "Remove " (annotations/mark-name symbol)) :title "Remove the selected symbol (Delete)"}]]
+        (let [document (editor/document state)
             selection (:selection state)
             arrow? (seq (reaction-edit/selected-arrows document selection))
             condition? (and (= 1 (count selection)) (editor/condition-target document (first selection)))
@@ -2190,7 +2203,7 @@
                        :on-click #(begin-reaction! session true)}
               (adaptive-label "Reaction steps…" "Steps…")])
            (when extend?
-             [toolbar-button session "Extend reaction…" "Alt+R" false editor/begin-extension {:compact "Extend…"}])])))
+             [toolbar-button session "Extend reaction…" "Alt+R" false editor/begin-extension {:compact "Extend…"}])]))))
     :ring
     [:div.tool-controls {:role "group" :aria-label "Ring drawing options"}
      [menu-choice "On an atom" (name (:ring-atom-mode state :auto))
@@ -2252,7 +2265,10 @@
       shared-atom (str action "share the atom" (hydrogen-replacement-note replaced-hydrogens)))))
 
 (defn tool-hint [state]
-  (case (:tool state)
+  (or (when (= :symbol-move (get-in state [:gesture :mode])) "Release to place · Esc cancels")
+      (when-let [{:keys [symbol]} (or (editor/selected-symbol state) (editor/hover-symbol state))]
+        (str "Drag to move the " (annotations/mark-name symbol) " · Delete to remove"))
+      (case (:tool state)
     :select (cond
               (editor/selected-following-step state) "Drag the shaft to move · Drag an end onto a molecule to reconnect"
               (editor/selected-arrow state) "Drag the shaft to move · Use the centre handle to bend"
@@ -2338,7 +2354,7 @@
             "Click to add a reaction condition · Alt-click for a free caption"
             "Click an atom to edit its label · Click blank space for a caption")
     :chain "Drag to draw a chain"
-    nil))
+    nil)))
 
 (defn canvas-pointer-down! [{:keys [app-state] :as session} event]
   (when (#{0 1} (.-button event))
@@ -2441,12 +2457,14 @@
      [:div.canvas-wrap
       [:svg.canvas {:ref attach-canvas :role "application" :aria-label (or label "Chemical structure editor")
                     :class (cond (= :transform (get-in state [:gesture :mode])) "transforming"
+                                 (= :symbol-move (get-in state [:gesture :mode])) "moving-symbol"
                                  (= :arrow-handle (get-in state [:gesture :mode])) "reshaping-arrow"
                                  (and (= :move (get-in state [:gesture :mode]))
                                       (editor/arrow-item? document (get-in state [:gesture :target]))) "moving-arrow"
                                  (and (= :move (get-in state [:gesture :mode]))
                                       (m/alternative-definition document (get-in state [:gesture :target]))) "moving-alternative"
                                  (or (:reaction-edit state) (:reaction-extension state) (:alternative-edit state) alignment branch) "reaction-pick"
+                                 (and (editor/hover-symbol state) (nil? (:gesture state))) "symbol-grip"
                                  (= :lasso (:tool state)) "lasso"
                                  (= :erase (:tool state)) "erase"
                                  (= :ring-fill (:tool state)) "ring-fill"

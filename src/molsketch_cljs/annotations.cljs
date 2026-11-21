@@ -29,6 +29,52 @@
    :overall-charge? true :text-anchor "middle"
    :text (str (when (> (abs charge) 1) (abs charge)) (if (pos? charge) "+" "-"))})
 
+(def ^:private valence-electrons
+  {:H 1 :B 3 :C 4 :Si 4 :N 5 :P 5 :As 5 :O 6 :S 6 :Se 6 :Te 6 :F 7 :Cl 7 :Br 7 :I 7})
+
+(defn lone-pair-capacity [document id]
+  (let [{:keys [elem charge radical abbreviation] :or {elem :C charge 0} :as node} (get-in document [:nodes id])
+        electrons (valence-electrons elem)]
+    (when (and node electrons (not abbreviation) (atoms/simple-label? node)
+               (not-any? #(or (m/dative-bond? %) (= 1.5 (:order %))) (m/incident-bonds document id)))
+      (let [shared (+ (m/bond-order document id) (m/hydrogens document id))
+            unpaired (get {2 1 3 2} radical 0)]
+        (max 0 (int (/ (- electrons charge shared unpaired) 2)))))))
+
+(defn- pairs [marks] (filter #(= :lone-pair (:symbol %)) marks))
+
+(defn can-add-pair? [document id]
+  (when-let [atom (get-in document [:nodes id])]
+    (let [limit (lone-pair-capacity document id)]
+      (or (nil? limit) (< (count (pairs (:chemical-symbols atom))) limit)))))
+
+(def lone-pair-limit-message "Another lone pair needs a different charge or hydrogen count")
+
+(defn retain-lone-pairs [before after]
+  (if (and (identical? (:nodes before) (:nodes after)) (identical? (:bonds before) (:bonds after)))
+    after
+    (let [attached (into #{} (for [[_ {:keys [anchors]}] (:objects after)
+                                   {:keys [item pair-id]} (vals anchors) :when pair-id]
+                               [(second item) pair-id]))]
+      (reduce-kv (fn [document id {:keys [chemical-symbols] :as node}]
+                   (let [shown (keep-indexed #(when (= :lone-pair (:symbol %2)) [%1 %2]) chemical-symbols)]
+                     (if (empty? shown) document
+                       (let [limit (lone-pair-capacity after id)]
+                         (if (or (nil? limit) (>= limit (count shown))
+                                 (= limit (lone-pair-capacity before id)))
+                           document
+                           (let [keep (into #{} (map first)
+                                            (take limit (sort-by #(not (attached [id (:pair-id (second %))])) shown)))
+                                 symbols (into [] (keep-indexed #(when (or (not= :lone-pair (:symbol %2)) (keep %1)) %2))
+                                               chemical-symbols)]
+                             (m/edit-atom document id (assoc node :chemical-symbols symbols))))))))
+                 after (:nodes after)))))
+
+(defn- pair-tangent [[x y :as offset] axis]
+  (if (zero? (v/len-squared offset)) axis
+    (let [tangent (v/normalize [(- y) x] (v/len axis))]
+      (if (neg? (v/inner-product tangent axis)) (v/invert tangent) tangent))))
+
 (defn- lone-pair-placement [document id point moving]
   (let [node (get-in document [:nodes id])
         pos (:pos node)
@@ -70,6 +116,94 @@
                   (nil? found) (conj marks mark)
                   (nil? enabled) (filterv #(not= found %) marks)
                   :else marks)]
+    (when (and (> (count updated) (count marks)) (not (can-add-pair? document id)))
+      (throw (ex-info lone-pair-limit-message {:atom id})))
     (->> (m/edit-atom document id (symbols/identify-lone-pairs (assoc node :chemical-symbols updated)))
          m/retain-arrow-anchors
          (mechanism-arrows/reflow-edited-ink document))))
+
+(defonce ^:private pick-cache (js/WeakMap.))
+
+(defn- atom-targets [document id node]
+  (let [indices (keep-indexed #(when (symbols/visible? node %2) %1) (:chemical-symbols node))
+        {:keys [box] :as unit-charge} (drawing/inline-unit-charge document id)]
+    (cond-> (mapv (fn [index {:keys [symbol pos pair-id] :as artwork}]
+                    (let [style (drawing/style document artwork)
+                          dot-radius (* 0.75 (:line-width style))
+                          box (if (= :electron symbol)
+                                [(v/translate pos [(- dot-radius) (- dot-radius)])
+                                 (v/translate pos [dot-radius dot-radius])]
+                                (symbols/bounds artwork))]
+                      (cond-> {:atom id :index index :symbol symbol :pos pos :box box}
+                        pair-id (assoc :pair-id pair-id)
+                        (= :lone-pair symbol) (assoc :dots (symbols/dot-centres artwork)
+                                                     :dot-radius (symbols/lone-pair-radius
+                                                                  (symbols/lone-pair-separation artwork))))))
+                  indices (drawing/atom-symbols document id))
+      unit-charge (conj (assoc unit-charge :atom id :pos (v/box-center (into (first box) (second box))))))))
+
+(defn- targets [document]
+  (or (.get pick-cache document)
+      (let [entries (into [] (mapcat (fn [[id node]] (atom-targets document id node))) (:nodes document))]
+        (.set pick-cache document entries)
+        entries)))
+
+(defn- box-distance [[[left top] [right bottom]] [x y]]
+  (v/len [(max 0 (- left x) (- x right)) (max 0 (- top y) (- y bottom))]))
+
+(defn at [document point zoom]
+  (let [padding (min 1.4 (/ 3 zoom))]
+    (->> (targets document)
+         (keep (fn [{:keys [box pos dot-radius] [a b] :dots :as target}]
+                 (let [distance (if a (max 0 (- (v/distance-line-section a b point) dot-radius))
+                                    (box-distance box point))]
+                   (when (<= distance padding)
+                     [[distance (v/distance-squared pos point) (:atom target)] target]))))
+         (sort-by first) first second)))
+
+(defn resolve-mark [document {:keys [atom index symbol pair-id] :as key}]
+  (when key
+    (some (fn [target]
+            (when (and (= symbol (:symbol target))
+                       (cond pair-id (= pair-id (:pair-id target))
+                             (some? index) (= index (:index target))
+                             :else true))
+              target))
+          (atom-targets document atom (get-in document [:nodes atom])))))
+
+(defn remove-mark [document {:keys [atom index symbol]}]
+  (case symbol
+    :lone-pair (set-lone-pair document atom nil false (get-in document [:nodes atom :chemical-symbols index]))
+    :electron (toggle-doublet document atom)
+    (adjust-charge document atom (- (get-in document [:nodes atom :charge])) false)))
+
+(defn mark-name [symbol]
+  (case symbol :lone-pair "lone pair" :electron "radical dot" "charge"))
+
+(defn- separate-charge [document node {:keys [run symbol box]} offset]
+  (let [style (drawing/style document node)
+        [width height] (apply v/displacement box)
+        thickness (* 0.79 (:line-width style))
+        span [(max thickness (- width thickness))
+              (if (= :minus symbol) (max thickness width) (max thickness (- height thickness)))]
+        mark (cond-> {:symbol symbol :offset offset :span span}
+               (:color run) (assoc :style {:color (:color run)}))]
+    (cond-> (update node :chemical-symbols (fnil conj []) mark)
+      (seq (:label-runs node))
+      (as-> next-node
+          (let [runs (vec (:label-runs node))
+                index (last (keep-indexed #(when (= run %2) %1) runs))
+                runs (into (subvec runs 0 index) (subvec runs (inc index)))]
+            (-> next-node (assoc :label-runs runs :label (apply str (map :text runs)))
+                (dissoc :label-box)))))))
+
+(defn move-mark [document {:keys [atom index run pos] :as target} delta]
+  (let [node (get-in document [:nodes atom])
+        offset (v/displacement (:pos node) (v/translate pos delta))
+        updated (if run (separate-charge document node target offset)
+                    (update-in node [:chemical-symbols index]
+                               (fn [mark]
+                                 (cond-> (assoc mark :offset offset)
+                                   (= :lone-pair (:symbol mark))
+                                   (assoc :separation (pair-tangent offset (symbols/lone-pair-separation mark)))))))]
+    (mechanism-arrows/reflow-edited-ink document (m/edit-atom document atom updated))))

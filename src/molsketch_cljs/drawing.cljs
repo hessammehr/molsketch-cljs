@@ -145,6 +145,18 @@
 (defn label-layout [document id]
   (layout-label document id (atom-runs document id)))
 
+(defn inline-unit-charge [document id]
+  (let [node (get-in document [:nodes id])
+        charge (:charge node 0)]
+    (when (and (= 1 (abs charge)) (not-any? (comp symbols/charge-signs :symbol) (symbols/marks node)))
+      (when-let [run (:charge (formula-groups (atom-runs document id)))]
+        (when (contains? (if (pos? charge) #{"+"} #{"-" "−"}) (:text run))
+          (let [{:keys [runs pos anchor style]} (label-layout document id)
+                layout (typography/layout style runs)
+                ink (typography/placed-bounds (update layout :runs #(filterv (fn [part] (= run (:run part))) %))
+                                               anchor pos)]
+            (when ink {:run run :box ink :symbol (if (pos? charge) :plus :minus)})))))))
+
 (defn atom-symbols [document id]
   (let [node (get-in document [:nodes id])
         marks (seq (symbols/marks node))]

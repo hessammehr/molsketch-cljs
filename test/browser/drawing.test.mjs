@@ -7528,6 +7528,139 @@ test("draw a bracketed charged radical annotation from icon drawers", async t =>
   }
 });
 
+test("drag existing chemical symbols without moving their atoms", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const choose = async name => {
+    await tools.getByLabel("Charges, radicals and lone pairs", { exact: true }).click();
+    await tools.getByRole("button", { name, exact: true }).click();
+  };
+  const mark = name => canvas.locator(`[data-chemical-symbol="${name}"]`);
+  const centre = item => item.evaluate(element => {
+    const box = element.getBBox();
+    const point = new DOMPoint(box.x + box.width / 2, box.y + box.height / 2).matrixTransform(element.getScreenCTM());
+    return [point.x, point.y];
+  });
+  const waitForCentre = (symbol, point) => page.waitForFunction(({ symbol, point }) => {
+    const el = document.querySelector(`svg.canvas [data-chemical-symbol="${symbol}"]`);
+    if (!el) return false;
+    const box = el.getBBox();
+    const p = new DOMPoint(box.x + box.width / 2, box.y + box.height / 2).matrixTransform(el.getScreenCTM());
+    return Math.hypot(p.x - point[0], p.y - point[1]) < 0.8;
+  }, { symbol, point });
+  await tool("Bond");
+  for (const x of [250, 530, 810]) await drag([x, 280], [x + 36, 280]);
+  await countBonds(3);
+  await tool("Oxygen (O)");
+  for (const x of [286, 846]) await click(x, 280);
+  await choose("Increase formal charge with circled plus");
+  await click(286, 280);
+  await choose("Toggle free radical on atom");
+  await click(566, 280);
+  await choose("Increase formal charge");
+  await click(846, 280);
+  await choose("Add or remove a lone pair on atom");
+  await drag([286, 280], [286, 224]);
+  await tool("Select");
+  const originalBonds = await lineGeometry(canvas);
+  const circle = mark("circle-plus");
+  const start = await centre(circle);
+  await page.mouse.move(...start);
+  await canvas.locator("[data-symbol-hover]").waitFor();
+  assert.equal(await canvas.evaluate(node => getComputedStyle(node).cursor), "grab");
+  await page.mouse.down();
+  await page.mouse.move(start[0] + 20, start[1] - 20, { steps: 4 });
+  await waitForCentre("circle-plus", [start[0] + 20, start[1] - 20]);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await waitForCentre("circle-plus", start);
+  await page.mouse.move(...start);
+  await page.mouse.down();
+  await page.mouse.move(start[0] + 14, start[1] - 26, { steps: 4 });
+  await page.keyboard.down("Shift");
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  await waitForCentre("circle-plus", [start[0], start[1] - 26]);
+  await canvas.press("Control+z");
+  await waitForCentre("circle-plus", start);
+  await canvas.press("Control+Shift+z");
+  await waitForCentre("circle-plus", [start[0], start[1] - 26]);
+
+  const lonePair = mark("lone-pair");
+  const pairStart = await centre(lonePair);
+  const separation = () => lonePair.locator("circle").evaluateAll(dots => [
+    dots[1].cx.baseVal.value - dots[0].cx.baseVal.value, dots[1].cy.baseVal.value - dots[0].cy.baseVal.value,
+  ]);
+  const originalSeparation = await separation();
+  const pairMoved = [pairStart[0] - 8, pairStart[1] - 33];
+  await page.mouse.move(...pairStart);
+  await page.mouse.down();
+  await page.mouse.move(...pairMoved, { steps: 4 });
+  await page.mouse.up();
+  await waitForCentre("lone-pair", pairMoved);
+  const turned = await separation();
+  near(Math.hypot(...turned), Math.hypot(...originalSeparation));
+  assert.ok(Math.abs(turned[1] - originalSeparation[1]) > 0.15);
+  const removePair = page.getByRole("button", { name: "Remove lone pair", exact: true });
+  await removePair.click();
+  await lonePair.waitFor({ state: "detached" });
+  await canvas.press("Control+z");
+  await waitForCentre("lone-pair", pairMoved);
+  await page.mouse.click(...pairMoved);
+  await canvas.locator("[data-symbol-selected]").waitFor();
+  await canvas.press("Delete");
+  await lonePair.waitFor({ state: "detached" });
+  await canvas.press("Control+z");
+  await waitForCentre("lone-pair", pairMoved);
+
+  const radical = mark("electron");
+  const dotStart = await centre(radical);
+  await page.mouse.move(...dotStart);
+  await page.mouse.down();
+  await page.mouse.move(dotStart[0] - 11, dotStart[1] - 25, { steps: 4 });
+  await page.mouse.up();
+  await waitForCentre("electron", [dotStart[0] - 11, dotStart[1] - 25]);
+  const charge = canvas.getByText("+", { exact: true });
+  const plusStart = await centre(charge);
+  await page.mouse.move(...plusStart);
+  await page.mouse.down();
+  await page.mouse.move(plusStart[0] + 18, plusStart[1] - 30, { steps: 4 });
+  await page.mouse.up();
+  await charge.waitFor({ state: "detached" });
+  const plus = mark("plus");
+  near((await centre(plus))[1], plusStart[1] - 30, 3);
+  const finalBonds = await lineGeometry(canvas);
+  finalBonds.forEach((bond, i) => bond.forEach((value, j) => near(value, originalBonds[i][j], 0.2)));
+
+  const file = tools.getByText("File", { exact: true });
+  const marks = [circle, lonePair, radical, plus];
+  const relative = async () => {
+    const geometry = await lineGeometry(canvas);
+    return Promise.all(marks.map((item, index) => item.evaluate((el, origin) => {
+      const box = el.getBBox();
+      return [box.x + box.width / 2 - origin[0], box.y + box.height / 2 - origin[1]];
+    }, geometry[[0, 0, 1, 2][index]].slice(2))));
+  };
+  for (const format of ["cdxml", "cdx"]) {
+    const offsets = await relative();
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
+    const buffer = await readFile(await download.path());
+    await file.click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles({
+      name: `shifted-annotations.${format}`, mimeType: "application/octet-stream", buffer,
+    });
+    await countBonds(3);
+    await Promise.all(marks.map(item => item.waitFor()));
+    const reopened = await relative();
+    reopened.forEach((point, i) => point.forEach((value, j) => near(value, offsets[i][j], 0.2)));
+  }
+});
+
 test("drag a lone pair around an atom and continue with a command plan", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   const pair = canvas.locator('[data-chemical-symbol="lone-pair"]');
@@ -8017,11 +8150,12 @@ test("attach a mechanism arrow to one lone pair and move it with the dots", asyn
     await shaft.waitFor();
     const prior = await path();
     const [x, y] = await pairPoint(upperPair, null);
-    await choosePair();
+    await tool("Select");
     await move([x, y], [x - 55, y - 24]);
     assert.notEqual(await path(), prior);
     await canvas.press("ControlOrMeta+z");
     await awaitPath(prior);
+    await choosePair();
     await page.mouse.click(...await pairPoint(upperPair, null));
     await upperPair.waitFor({ state: "detached" });
     await awaitPath(prior);
