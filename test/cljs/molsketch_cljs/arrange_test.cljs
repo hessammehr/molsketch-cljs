@@ -295,6 +295,46 @@
       (is (< (v/distance at (arrange/placement-center reopened picked)) 0.01))
       (is (< (v/distance (span preview) (span reopened)) 0.001)))))
 
+(deftest a-caption-turns-around-the-centre-of-its-ink
+  (let [id 50
+        item [:objects id]
+        caption {:kind :text :pos [80 48] :rotation 30 :text "H2O"
+                 :text-anchor "end" :runs [{:text "H"} {:text "2" :face 32} {:text "O"}]}
+        document (assoc-in ethanol item caption)
+        selection #{item}
+        {pivot :center :keys [handles corners]} (arrange/selection-frame document selection 2.5)
+        rotated (arrange/rotate document selection 40 pivot)
+        frame (arrange/selection-frame rotated selection 2.5)
+        rotation (fn [doc] (get-in doc (conj item :rotation)))
+        turn #(v/transform-with-origin (fn [point] (v/rotate-degrees point 40)) % pivot)
+        grouped (arrange/rotate document (m/all-items document) 40 pivot)
+        placed (arrange/transform document selection {:at [40 100] :angle 30})]
+    (is (= [:rotate] (mapv :operation handles)))
+    (is (< (v/distance pivot (:center frame)) 1e-9))
+    (is (every? #(< % 1e-9) (map v/distance (:corners frame) (map turn corners))))
+    (is (= -10 (rotation rotated)))
+    (is (= 30 (rotation grouped)))
+    (is (nil? (rotation placed)))
+    (is (< (v/distance [40 100] (arrange/placement-center placed selection)) 1e-9))
+    (is (= (:runs caption) (get-in rotated (conj item :runs)) (get-in placed (conj item :runs))))
+    (is (= (:nodes document) (:nodes rotated)))))
+
+(deftest direct-caption-rotation-agrees-with-the-native-save
+  (let [input (cdxml/read (fs/readFileSync "test/fixtures/transfer/rotated-yield.cdxml" "utf8"))
+        native (-> (fs/readFileSync "test/fixtures/native/rotated-yield.cdx") cdx/read chemdraw/read)
+        id (ffirst (:objects input))
+        rotated (arrange/rotate input #{[:objects id]} -15 nil)
+        caption #(first (vals (:objects %)))
+        runs #(mapv (juxt :text :face :size) (:runs (caption %)))
+        coordinates #(sort (map :pos (vals (:nodes %))))
+        native-caption (caption native)]
+    (is (= 45 (:rotation (caption input))))
+    (is (= 60 (:rotation (caption rotated)) (:rotation native-caption)))
+    (is (= "Yield in H2O" (:text native-caption)))
+    (is (= [["Yield in H" 0 10] ["2" 32 10] ["O" 0 10]] (runs rotated) (runs native)))
+    (is (= (coordinates input) (coordinates native)))
+    (is (< (v/distance (:pos (caption rotated)) (:pos native-caption)) 0.3))))
+
 (deftest rotating-imported-labels-and-captions-keeps-the-ink-upright
   (let [source (cdxml/read (cdxml/write ethanol))
         caption 50

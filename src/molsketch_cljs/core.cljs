@@ -803,7 +803,7 @@
                        (:gesture state) editor/cancel
                        (:space state) (dissoc :space :space-panned?)))))
 
-(defn transform-overlay [{:keys [corners top handles outline-only?]} zoom]
+(defn transform-overlay [{:keys [corners top handles outline-only? caption?]} zoom]
   (let [[x y] (:point (peek handles))
         s (/ 4 zoom)]
     [:g {:aria-hidden true :data-transform-frame true :stroke-width (/ 1.25 zoom)}
@@ -814,7 +814,8 @@
         (for [{:keys [id operation] [x y] :point} handles]
           (if (= operation :rotate)
             ^{:key id} [:circle.transform-grip.rotate-grip {:cx x :cy y :r s :fill "white" :data-transform-handle "rotate"}
-                         [:title "Drag to rotate · Alt for any angle"]]
+                         [:title (if caption? "Rotate caption · [ / ] · Alt for any angle"
+                                               "Drag to rotate · Alt for any angle")]]
             ^{:key id} [:rect.transform-grip.scale-grip {:x (- x s) :y (- y s) :width (* 2 s) :height (* 2 s)
                                                         :class (if (even? id) "scale-nwse" "scale-nesw")
                                                         :fill "white" :data-transform-handle id}

@@ -3,12 +3,14 @@
   (:require [clojure.set :as set]
             [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.brackets :as brackets]
+            [molsketch-cljs.captions :as captions]
             [molsketch-cljs.groups :as groups]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.embedded-artwork :as artwork]
             [molsketch-cljs.reaction-geometry :as reaction-geometry]
             [molsketch-cljs.selection :as picking]
+            [molsketch-cljs.typography :as typography]
             [molsketch-cljs.util :as v]))
 
 (defn bounds [document selection]
@@ -126,13 +128,26 @@
         followed (reaction-geometry/follow-participants document transformed (into selection stationary))]
     (reaction-geometry/fit-transformed-conditions document followed selection)))
 
+(defn- single-caption [document selection]
+  (when (= 1 (count selection))
+    (let [[kind id :as item] (first selection)
+          caption (get-in document item)]
+      (when (and (= kind :objects) (= :text (:kind caption)) (not (:overall-charge? caption))
+                 (nil? (m/alternative-definition document item)))
+        [id caption]))))
+
 (defn rotate [document selection angle origin & [stationary]]
   (if (zero? angle) document
     (let [origin (or origin (center (bounds document selection)))
-          f #(v/transform-with-origin (fn [p] (v/rotate-degrees p angle)) % origin)
-          rotated (transform-artwork document selection f stationary)
-          ids (m/selection-nodes document (if (seq selection) selection (m/all-items document)))]
-      (drawing/reflow-imported-labels document rotated ids))))
+          f #(v/transform-with-origin (fn [p] (v/rotate-degrees p angle)) % origin)]
+      (if-let [[id caption] (single-caption document selection)]
+        (let [rotation (v/signed-angle (- (:rotation caption 0) angle))
+              turned (update caption :pos f)]
+          (assoc-in document [:objects id]
+                    (if (zero? rotation) (dissoc turned :rotation) (assoc turned :rotation rotation))))
+        (let [rotated (transform-artwork document selection f stationary)
+              ids (m/selection-nodes document (if (seq selection) selection (m/all-items document)))]
+          (drawing/reflow-imported-labels document rotated ids))))))
 
 (defn- complete-bond-artwork [document bond components]
   (loop [selection (m/expand-selection document #{[:bonds bond]})]
@@ -347,6 +362,12 @@
                    (v/translate center (v/translate (v/scale across (/ x w))
                                                     (v/scale down (/ y h)))))))))
 
+(defn- caption-frame [document {:keys [pos rotation] :or {rotation 0} :as caption} zoom]
+  (when-let [[a b] (typography/bounds (drawing/style document caption) caption (captions/runs caption) pos)]
+    (-> (box-frame (into a b) zoom nil (partial typography/caption-point pos rotation))
+        (update :handles #(vector (peek %)))
+        (assoc :caption? true))))
+
 (defn selection-frame [document selection zoom]
   (if-let [pair (brackets/selected-pair document selection)]
     (let [marks (keep #(drawing/bracket-annotation document (get-in document %)) (:items pair))
@@ -357,10 +378,12 @@
       (box-frame outline zoom pair))
     (let [ids (m/selection-nodes document selection)
           objects (keep (fn [[kind id]] (when (= :objects kind) id)) selection)
-          object (get-in document [:objects (first objects)])]
+          object (get-in document [:objects (first objects)])
+          caption (second (single-caption document selection))]
       (cond
         (> (+ (count ids) (count objects)) 1) (box-frame (bounds document selection) zoom nil)
         (artwork/embedded? object) (or (artwork-frame object zoom) (box-frame (bounds document selection) zoom nil))
+        caption (caption-frame document caption zoom)
         (= :shape (:kind object)) (box-frame (bounds document selection) zoom nil)))))
 
 (defn- bracket-factors [{:keys [axes box lip-width]} zoom from to proportional?]

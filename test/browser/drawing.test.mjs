@@ -2068,6 +2068,102 @@ test("text opens at the drawing and selection follows the connected molecule", a
   assert.deepEqual(await lineGeometry(canvas), geometry);
 });
 
+test("rotate newly drawn caption text directly on the canvas", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  await tool("Bond");
+  await drag([250, 250], [290, 250]);
+  await countBonds(1);
+  const bonds = await lineGeometry(canvas);
+  await tool("Text");
+  await click(350, 290);
+  const field = page.getByRole("textbox", { name: "Caption", exact: true });
+  await field.fill("Yield in H2O");
+  await field.press("Enter");
+  await field.waitFor({ state: "detached" });
+  const caption = canvas.locator("text").filter({ hasText: "Yield in H2O" });
+  const centre = () => caption.evaluate(el => {
+    const { x, y, width, height } = el.getBBox();
+    const p = new DOMPoint(x + width / 2, y + height / 2).matrixTransform(el.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const [x, y] = await centre();
+  await tool("Select");
+  await page.mouse.click(x, y);
+  const frame = canvas.locator("[data-transform-frame] polygon");
+  const grip = canvas.locator('[data-transform-handle="rotate"]');
+  await grip.waitFor();
+  const [cx, cy] = await frame.evaluate(el => {
+    const { x, y, width, height } = el.getBBox();
+    const p = new DOMPoint(x + width / 2, y + height / 2).matrixTransform(el.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const handle = await grip.boundingBox();
+  const start = [handle.x + handle.width / 2, handle.y + handle.height / 2];
+  const radius = cy - start[1];
+  const targetAngle = Math.PI * 0.19;
+  const target = [cx + radius * Math.sin(targetAngle), cy - radius * Math.cos(targetAngle)];
+  const angle = async () => Number((await caption.getAttribute("transform"))?.match(/^rotate\(([^ ]+)/)?.[1] ?? 0);
+  const waitAngle = value => page.waitForFunction(value => {
+    const text = [...document.querySelectorAll("svg.canvas text")].find(el => el.textContent === "Yield in H2O");
+    return text && Math.abs(Number(text.getAttribute("transform")?.match(/^rotate\(([^ ]+)/)?.[1] ?? 0) - value) < 0.05;
+  }, value);
+  const turn = async () => {
+    await page.mouse.move(...start);
+    await page.mouse.down();
+    await page.mouse.move(...target, { steps: 6 });
+    await waitAngle(30);
+  };
+  await turn();
+  await page.keyboard.down("Alt");
+  await waitAngle(34.2);
+  await screenshot(page, "rotating-new-caption.png");
+  await page.keyboard.up("Alt");
+  await waitAngle(30);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await waitAngle(0);
+  await turn();
+  await page.mouse.up();
+  await waitAngle(30);
+  const [rx, ry] = await centre();
+  near(Math.hypot(rx - x, ry - y), 0, 2);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  await canvas.press("]");
+  await waitAngle(45);
+  await canvas.press("ControlOrMeta+z");
+  await waitAngle(30);
+  await canvas.press("ControlOrMeta+z");
+  await waitAngle(0);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitAngle(30);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitAngle(45);
+
+  const file = tools.getByText("File", { exact: true });
+  for (const format of ["cdxml", "cdx", "svg"]) {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [saved] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const name = `rotated-yield.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await saved.saveAs(resolve(folder, name));
+    await file.click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles({
+      name, mimeType: "application/octet-stream", buffer: await readFile(await saved.path()),
+    });
+    await countBonds(1);
+    await caption.waitFor();
+    near(await angle(), 45);
+    assert.equal(await caption.locator("tspan").filter({ hasText: /^2$/ }).count(), 1);
+  }
+});
+
 test("edit a rotated ChemDraw caption in place and reopen the exported drawing", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t);
   const source = await readFile(new URL("../fixtures/native/expanded-condensed-radical-marks.cdxml", import.meta.url));
