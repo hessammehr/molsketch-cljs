@@ -2340,7 +2340,8 @@
     (when (get-in state [:template :snap?])
       [:div.tool-controls
        (if (get-in state [:template :branch])
-         [toolbar-button session "Done copying" "Esc" false editor/disarm-template]
+         [toolbar-button session (if (get-in state [:template :relocate]) "Cancel move" "Done copying")
+          "Esc" false editor/disarm-template]
          [:<>
           [toolbar-button session "Choose join site…" nil false #(assoc-in % [:template :site-picker?] true)]
           (when (editor/template-share-available? (:template state))
@@ -2430,7 +2431,10 @@
         action (if gesture "Release to " "Click or press Enter to ")]
     (cond
       error error
-      attachment (str action (if (:branch template) "copy the branch here" "attach") (hydrogen-replacement-note replaced-hydrogens))
+      attachment (str action (cond (:relocate template) "move the branch here"
+                                   (:branch template) "copy the branch here"
+                                   :else "attach")
+                      (hydrogen-replacement-note replaced-hydrogens))
       fusion (str action "fuse · [ / ] switch side")
       shared-atom (str action "share the atom" (hydrogen-replacement-note replaced-hydrogens)))))
 
@@ -2739,9 +2743,11 @@
                        :template (:template-preview state)
                        :bridge (when-not (:gesture state) (get-in state [:bridge :result]))
                        nil)
-             branch-copy (when (get-in state [:template :branch]) (or (:gesture state) preview))]
+             branch-placement (when (get-in state [:template :branch]) (or (:gesture state) preview))
+             relocating? (boolean (get-in state [:template :relocate]))]
          [:g {:data-canvas-layer true
-              :data-branch-copy-preview (when (:attachment branch-copy) true)
+              :data-branch-copy-preview (when (and (:attachment branch-placement) (not relocating?)) true)
+              :data-branch-move-preview (when (and (:attachment branch-placement) relocating?) true)
               :transform (str "scale(" zoom ") translate(" (- x) " " (- y) ")")}
           [drawing/structure (or (:document aligned) (:document preview) ring-document document)
            (or (:base alignment) (:base branch) (:base spacing) (get-in state [:gesture :base])
@@ -2772,9 +2778,9 @@
             (:bond-edit state) [bond-end-labels document (get-in state [:bond-edit :id])
                                 (get-in state [:bond-edit :fields :fixed]) zoom]
             :else [:<>
-                   [overlay (or (:document branch-copy) ring-document document)
+                   [overlay (or (:document branch-placement) ring-document document)
                     (cond-> state (:target preview) (assoc :hover (:target preview))
-                            (:attachment branch-copy) (assoc :selection (:selection branch-copy))
+                            (:attachment branch-placement) (assoc :selection (:selection branch-placement))
                             (:structure-preview state)
                             (assoc :hover
                                    (let [{:keys [before? insertion removal]} (:structure-preview state)]

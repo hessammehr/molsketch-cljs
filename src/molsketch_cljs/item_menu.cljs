@@ -10,6 +10,7 @@
             [molsketch-cljs.reaction-geometry :as reaction-geometry]
             [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.ring-fills :as ring-fills]
+            [molsketch-cljs.templates :as templates]
             [molsketch-cljs.util :as v]))
 
 (def elements
@@ -246,8 +247,12 @@
         "Rotate branch…"])
      (when branch
        [:button {:type "button" :role "menuitem"
-                 :on-click #(choose (fn [] (swap! app-state editor/arm-branch-copy (second target) branch)) false)}
+                 :on-click #(choose (fn [] (swap! app-state editor/arm-branch-placement (second target) branch false)) false)}
         "Copy branch to atom…"])
+     (when (templates/movable-branch? document (second target) branch)
+       [:button {:type "button" :role "menuitem"
+                 :on-click #(choose (fn [] (swap! app-state editor/arm-branch-placement (second target) branch true)) false)}
+        "Move branch to atom…"])
      (when (and (not atom?) (seq (arrange/alkene-sides document (second target))))
        [:button {:type "button" :role "menuitem" :on-click #(choose (fn [] (flip! (second target))) false)}
         "Flip alkene geometry…"])

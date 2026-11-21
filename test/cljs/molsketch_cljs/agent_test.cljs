@@ -97,6 +97,39 @@
     (is (thrown-with-msg? js/Error #"overlap existing artwork"
                           (agent/execute context (assoc command :angle 60))))))
 
+(deftest move-a-branch-keeps-its-bond-ids-and-stereochemical-order
+  (let [base (-> m/blank
+                 (assoc :nodes {1 {:pos [0 0] :elem :N :hydrogen-count 1}
+                                2 {:pos [-12 0]} 3 {:pos [-18 -10] :elem :O :hydrogen-count 1}
+                                4 {:pos [12 0]} 5 {:pos [18 10] :elem :F} 6 {:pos [18 -10] :elem :Cl}})
+                 (m/connect 1 2)
+                 (m/connect 1 4 {:style {:color "#21773F"}})
+                 (m/connect 4 5) (m/connect 4 6) (m/connect 2 3)
+                 (assoc-in [:nodes 4 :tetrahedral-order] [8 9 10 0]))
+        command {:op "move-branch" :bond 8 :root 4 :atom 3 :angle 180 :id "link"}
+        context {:document base :selection #{}}
+        {:keys [document ids]} (agent/execute context command)
+        point #(get-in %1 [:nodes %2 :pos])
+        bond (get-in document (ids "link"))]
+    (is (= (m/all-items base) (m/all-items document)))
+    (is (= [:bonds 8] (ids "link")))
+    (is (= [3 4] (m/ends bond)))
+    (is (= {:color "#21773F"} (:style bond)))
+    (is (= [8 9 10 0] (m/tetrahedral-order base 4) (m/tetrahedral-order document 4)))
+    (is (= [2 0] (mapv #(m/hydrogens document %) [1 3])))
+    (is (= (map #(point base %) [1 2 3]) (map #(point document %) [1 2 3])))
+    (doseq [[atom expected] [[4 [-30 -10]] [5 [-36 -20]] [6 [-36 0]]]]
+      (is (< (v/distance (point document atom) expected) 1e-8)))
+    (is (thrown-with-msg? js/Error #"stationary part"
+                          (agent/execute context (assoc command :atom 5))))
+    (is (thrown-with-msg? js/Error #"overlap nearby artwork"
+                          (agent/execute context (assoc command :angle (v/angle [6 10])))))
+    (is (thrown-with-msg? js/Error #"single attachment bond"
+                          (agent/execute (assoc-in context [:document :bonds 7 :order] 2) command)))
+    (is (thrown-with-msg? js/Error #"single attachment bond"
+                          (agent/execute (assoc-in context [:document :objects 12]
+                                                   {:kind :arrow :anchors {:from {:item [:bonds 8]}}}) command)))))
+
 (deftest define-and-rename-an-r-group-through-drawing-commands
   (let [atoms {1 {:pos [50 80]} 2 {:pos [64.4 80]}
                3 {:pos [108 80]} 4 {:pos [122.4 80] :elem :F}

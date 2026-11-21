@@ -225,6 +225,35 @@
      :branch {:axis (v/displacement (position moving) (position fixed))
               :bond (select-keys (get-in document [:bonds id]) [:display :style])}}))
 
+(defn- branch-junction? [document id]
+  (let [node (get-in document [:nodes id])
+        incident (m/incident-bonds document id)
+        assigned-double? (fn [bond]
+                           (when (= 2 (:order bond))
+                             (let [other (first (disj (:nodes bond) id))]
+                               (or (pos? (:mol-stereo bond 0))
+                                   (and (< 1 (count incident))
+                                        (or (< 1 (count (m/incident-bonds document other)))
+                                            (= :N (get-in document [:nodes other :elem])))
+                                        (not (m/crossed-double? bond))
+                                        (not (m/ring-path document id other)))))))]
+    (and (atoms/simple-label? node)
+         (not (:abbreviation node))
+         (not (:attachment-point node))
+         (not (:mol-parity node))
+         (not (m/tetrahedral-order document id))
+         (not (:stereo-group node))
+         (not-any? #(or (= id (m/wedged-atom %)) (assigned-double? %)) incident))))
+
+(defn movable-branch? [document id {:keys [fixed atoms]}]
+  (and fixed
+       (branch-junction? document fixed)
+       (seq (remove atoms (m/neighbours document fixed)))
+       (not-any? (fn [object]
+                   (or (some #{[:bonds id]} (:bracket-members object))
+                       (some #(= [:bonds id] (:item %)) (vals (:anchors object)))))
+                 (vals (:objects document)))))
+
 (defn- attachment-blocked? [points edges occupied bonds start gap]
   (or (some (fn [point]
               (or (some #(< (v/distance point %) gap) occupied)
@@ -276,6 +305,12 @@
                                  (+ direction (* sign offset)))))
                   [15 30 45 60 75 90]))))))
 
+(defn- require-visible-attachment! [document id target]
+  (let [bond (get-in document [:bonds id])
+        [from to] (::drawing/axis (meta (drawing/bond document id)))]
+    (when (< (v/distance from to) (* 2 (:line-width (drawing/style document bond))))
+      (throw (ex-info "Rotate the branch or template to leave room around its labels" {:atom target})))))
+
 (defn attach
   "Join a rigid copy to an existing atom with a single bond."
   [document fragment target {:keys [anchor angle turn branch allow-overlap?] :or {turn 0}}]
@@ -300,12 +335,43 @@
           connected (drawing/reflow-imported-labels added connected [target new-anchor])
           joined (cond-> connected
                    (> imports (count (:cdx-imports document)))
-                   (assoc-in [:cdx-imports (dec imports) :attachment] [id target new-anchor]))
-          [from to] (::drawing/axis (meta (drawing/bond joined id)))]
-      (when (< (v/distance from to) (* 2 (:line-width (drawing/style joined (get-in joined [:bonds id])))))
-        (throw (ex-info "Rotate the template to leave room around its attachment labels" {:atom target})))
+                   (assoc-in [:cdx-imports (dec imports) :attachment] [id target new-anchor]))]
+      (require-visible-attachment! joined id target)
       {:document joined :selection (conj selection [:bonds id]) :attachment id :atom target
        :replaced-hydrogens replaced})))
+
+(defn move-branch
+  "Rotate and reattach a branch within its molecule, retaining all item IDs."
+  [document id root target {:keys [angle turn] :or {turn 0}}]
+  (let [{:keys [fixed moving atoms] :as side} (arrange/branch-copy-side document id root)]
+    (when-not (movable-branch? document id side)
+      (throw (ex-info "Choose an eligible single attachment bond" {:bond id})))
+    (let [cut (update document :bonds dissoc id)]
+      (when-not (and (not= fixed target) ((m/component cut fixed) target))
+        (throw (ex-info "Choose another atom on the stationary part of this molecule" {:atom target})))
+      (when-not (and (branch-junction? document target) (attachment-site? document target))
+        (throw (ex-info "Choose an atom with room for the branch and no assigned stereochemistry" {:atom target})))
+      (let [position #(get-in document [:nodes % :pos])
+            selection (m/molecular-items cut atoms)
+            fragment (m/selected-document cut selection)
+            stationary (-> cut (update :nodes #(apply dissoc % atoms))
+                           (update :bonds #(apply dissoc % (keys (:bonds fragment)))))
+            axis (v/displacement (position moving) (position fixed))
+            transform (attachment-transform stationary fragment target moving
+                                            {:angle angle :turn turn :axis axis :clear? true})]
+        (when-not transform
+          (throw (ex-info "The branch would overlap nearby artwork · Drag from the destination to aim" {:atom target})))
+        (let [bond (get-in document [:bonds id])
+              ends (mapv #(if (= fixed %) target %) (m/ends bond))
+              replacements (construction/hydrogen-replacements cut {target 1})
+              moved (-> (m/transform-selection cut selection transform false)
+                        (assoc-in [:bonds id] (assoc bond :nodes (set ends) :ends ends))
+                        (construction/consume-hydrogens target (get replacements target 0)))
+              restored (construction/restore-hydrogens document moved fixed -1)
+              joined (drawing/reflow-imported-labels document restored [fixed moving target])]
+          (require-visible-attachment! joined id target)
+          {:document joined :selection (conj selection [:bonds id]) :attachment id :atom target
+           :replaced-hydrogens replacements})))))
 
 (defn sharing-site? [document id]
   (let [node (get-in document [:nodes id])

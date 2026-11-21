@@ -396,14 +396,18 @@
     (-> state cancel (dissoc :template-point :reaction-edit)
         (assoc :template template :tool :template :hover nil :message (template-join-hint (if share-atom? :share join-kind))))))
 
-(defn arm-branch-copy [state bond side]
-  (-> state
-      (arm-template (templates/branch-template (document state) bond side))
-      (assoc :message "Point at an atom to preview a copy · Esc finishes")))
+(defn arm-branch-placement [state bond side move?]
+  (let [template (templates/branch-template (document state) bond side)]
+    (-> state
+        (arm-template (cond-> template move? (assoc :relocate {:bond bond :root (:moving side)})))
+        (assoc :message (if move? "Point at a new attachment atom · Esc cancels"
+                           "Point at an atom to preview a copy · Esc finishes")))))
 
 (defn disarm-template [state]
   (-> state cancel (dissoc :template :template-point :template-modifiers)
-      (assoc :tool :select :hover nil :message (if (get-in state [:template :branch]) "Branch copying finished" "Placement cancelled"))))
+      (assoc :tool :select :hover nil :message (cond (get-in state [:template :relocate]) "Branch move cancelled"
+                                                    (get-in state [:template :branch]) "Branch copying finished"
+                                                    :else "Placement cancelled"))))
 
 (defn import-message [message fragment]
   (str message (when-let [warning (first (:warnings fragment))] (str " · " (:message warning)))))
@@ -418,28 +422,37 @@
                                               "Artwork inserted"
                                               :else "Structure inserted") fragment)))))
 
-(defn template-placement [document {:keys [fragment anchor angle edge side import-source join-kind branch share-atom?]}
+(defn template-placement [document {:keys [fragment anchor angle edge side import-source join-kind branch share-atom? relocate]}
                           position [kind id] direction & [{:keys [alt align]}]]
-  (case kind
-    :nodes (let [place (if share-atom? templates/share-atom templates/attach)]
-             (place document fragment id {:anchor anchor :angle direction :turn (if (some? direction) 0 angle)
-                                         :branch branch :allow-overlap? align}))
-    :bonds (templates/fuse document fragment id {:edge edge :side (or direction side)})
-    (let [place (if import-source templates/place-import templates/place)
-          _ (when branch (throw (ex-info "Choose an atom for the copied branch" {})))
-          _ (when (and import-source (not alt) join-kind) (throw (ex-info (template-join-hint join-kind) {})))
-          [document selection] (place document fragment position (or direction angle))]
-      {:document document :selection selection :position position})))
+  (let [turn (if (some? direction) 0 angle)]
+    (case kind
+      :nodes (if relocate
+               (let [{:keys [bond root]} relocate
+                     result (templates/move-branch document bond root id {:angle direction :turn turn})]
+                 (update result :document
+                         #(->> % (mechanism-arrows/reflow-edited-ink document)
+                               (reaction-geometry/follow-edited-participants document))))
+               (let [place (if share-atom? templates/share-atom templates/attach)]
+                 (place document fragment id {:anchor anchor :angle direction :turn turn
+                                              :branch branch :allow-overlap? align})))
+      :bonds (templates/fuse document fragment id {:edge edge :side (or direction side)})
+      (let [place (if import-source templates/place-import templates/place)
+            _ (when branch (throw (ex-info (if relocate "Choose an atom for the moved branch" "Choose an atom for the copied branch") {})))
+            _ (when (and import-source (not alt) join-kind) (throw (ex-info (template-join-hint join-kind) {})))
+            [document selection] (place document fragment position (or direction angle))]
+        {:document document :selection selection :position position}))))
 
 (defn commit-template [state {:keys [document selection attachment fusion shared-atom position]}]
-  (let [{:keys [name import-source branch]} (:template state)
+  (let [{:keys [name import-source branch relocate]} (:template state)
         selection (if-let [bond (and import-source (get-in document [:bonds (or attachment fusion)]))]
                     (m/expand-selection document (m/molecular-items document (m/component document (first (m/ends bond)))))
                     selection)
         state (-> state (commit document) (dissoc :template-point :template-preview :template-modifiers)
                   (assoc :selection selection :hover nil))]
-    (if branch
-      (assoc state :message "Branch copied · click another atom or press Esc")
+    (cond
+      relocate (assoc (dissoc state :template) :tool :select :message "Branch moved")
+      branch (assoc state :message "Branch copied · click another atom or press Esc")
+      :else
       (cond-> (assoc (dissoc state :template) :tool :select
                      :message (import-message (str (cond fusion "Fused " shared-atom "Joined " attachment "Attached " :else "Placed ") name)
                                               import-source))

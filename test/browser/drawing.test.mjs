@@ -16378,6 +16378,119 @@ for (const example of ["triformyl", "tricarbohydrazide"]) {
   test(`stamp the reference ${example} branches from a blank canvas`, t => stampReferenceBranches(t, example));
 }
 
+test("move a formyl branch to another site on a hand-drawn benzene", async t => {
+  const { page, tools, canvas, tool, click, drag, point, countBonds } = await drawing(t);
+  const centre = [480, 310], radius = 36;
+  const vertex = degrees => {
+    const angle = degrees * Math.PI / 180;
+    return [centre[0] + radius * Math.cos(angle), centre[1] + radius * Math.sin(angle)];
+  };
+  const [source, target, methyl] = [-30, 30, 210].map(vertex);
+  const outer = ([x, y]) => [2 * x - centre[0], 2 * y - centre[1]];
+  const root = outer(source);
+  const oxygen = [root[0] + radius * Math.cos(Math.PI / 6), root[1] + radius / 2];
+  const attachment = source.map((coordinate, axis) => (coordinate + root[axis]) / 2);
+  await tool("Benzene");
+  await drag(centre, target);
+  await countBonds(6);
+  await tool("Bond");
+  await drag(methyl, outer(methyl));
+  await drag(source, root);
+  await tool("Double bond");
+  await drag(root, oxygen);
+  await tool("Oxygen (O)");
+  await click(...oxygen);
+  await canvas.getByText("O", { exact: true }).waitFor();
+  await countBonds(9);
+  await tool("Select");
+  const before = await lineGeometry(canvas);
+  const bondIds = () => canvas.locator("[data-bond]").evaluateAll(elements => elements.map(el => el.dataset.bond));
+  const ids = await bondIds();
+  const preview = canvas.locator("[data-branch-move-preview]");
+  const status = page.getByRole("status");
+  async function startMove() {
+    await canvas.click({ position: { x: attachment[0], y: attachment[1] }, button: "right" });
+    await page.getByRole("menuitem", { name: "Move branch to atom…", exact: true }).click();
+    await page.getByRole("button", { name: "Cancel move", exact: true }).waitFor();
+  }
+  await startMove();
+  await page.mouse.move(...await point(root));
+  await status.getByText("Choose another atom on the stationary part of this molecule").waitFor();
+  assert.equal(await preview.count(), 0);
+  await page.mouse.move(...await point(target));
+  await preview.waitFor();
+  const after = await lineGeometry(canvas);
+  assert.notDeepEqual(after, before);
+  assert.deepEqual(await bondIds(), ids);
+  await screenshot(page, "move-formyl-branch-preview.png");
+  await page.mouse.down();
+  await page.mouse.move(...await point(centre));
+  await status.getByText("The branch would overlap nearby artwork", { exact: false }).waitFor();
+  await page.mouse.move(...await point(outer(target)));
+  await preview.waitFor();
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await preview.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), before);
+
+  await startMove();
+  await click(...target);
+  await status.getByText("Branch moved", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), after);
+  assert.deepEqual(await bondIds(), ids);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), after);
+
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  await canvas.press("ControlOrMeta+Shift+k");
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await commands.getByLabel("Drawing snapshot").inputValue());
+  const carbonyl = snapshot.nodes.find(node => node.elem === "O");
+  const rootId = snapshot.bonds.find(bond => bond.ends.includes(carbonyl.id)).ends.find(id => id !== carbonyl.id);
+  const stem = snapshot.bonds.find(bond => bond.order === 1 && bond.ends.includes(rootId));
+  const fixed = snapshot.nodes.find(node => stem.ends.includes(node.id) && node.id !== rootId);
+  const destination = snapshot.nodes.find(node => node.id !== fixed.id && Math.abs(node.pos[0] - fixed.pos[0]) < 0.001);
+  await commands.getByLabel("Command plan").fill(JSON.stringify({
+    version: 1, base: snapshot.revision,
+    commands: [{ op: "move-branch", bond: stem.id, root: rootId, atom: destination.id }],
+  }));
+  await commands.getByRole("button", { name: "Preview commands" }).click();
+  await commands.getByRole("img", { name: "After commands" }).waitFor();
+  await commands.getByRole("button", { name: "Apply commands" }).click();
+  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  assert.deepEqual(await lineGeometry(canvas), after);
+
+  const file = tools.getByText("File", { exact: true });
+  async function save(format) {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
+    const name = `moved-formyl-branch.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    return { name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) };
+  }
+  async function checkIdentity() {
+    assert.equal((await save("smiles")).buffer.toString().trim(), "Cc1ccc(C=O)cc1");
+  }
+  await checkIdentity();
+  const outputs = [await save("cdxml"), await save("cdx")];
+  for (const output of outputs) {
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(output);
+    await countBonds(9);
+    await checkIdentity();
+  }
+});
+
 test("arrange a two-step route around neighbouring artwork", async t => {
   const {page, canvas, tools, tool, click, drag, countBonds} = await drawing(t);
   const centres = [[160,180],[470,360],[800,305]];
