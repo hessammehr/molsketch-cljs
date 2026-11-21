@@ -244,6 +244,8 @@ The drawn amide fixture captures two lone pairs placed by repeated clicks on met
 
 The written radical sites come from two typed labels in the standalone editor. The keyboard, symbol brush and atom inspector adjust NH₂ and ¹⁸OH to doublets with one and zero hydrogens. The ChemDraw 18 CDXML re-save of the browser CDX keeps the isotope and both electron marks.
 
+The moved doublet comes from dragging the inline bullet of the saved ethyl radical. Its native CDXML re-save records the relocated dot and two hydrogens. The SDF of the written radical sites verifies that generated inline bullets can be dragged after import as well.
+
 The annotated repeat fixture captures direct keyboard and pointer edits on the round brackets of a branched repeat. Its ChemDraw 18 CDXML re-save retains both repeat units, the head-to-head pattern, and the overall minus and dagger alongside the separate repeat label.
 
 Add each newly fixed rendering bug to this corpus. Extend the independent targets across more structures, fonts, scales and destination applications as those workflows are verified. The private full-reference checks remain optional local tests.

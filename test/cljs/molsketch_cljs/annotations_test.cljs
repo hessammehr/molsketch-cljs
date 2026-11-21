@@ -11,6 +11,7 @@
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.symbols :as symbols]
             [molsketch-cljs.util :as v]))
 
 (defn- site [properties orders]
@@ -145,6 +146,32 @@
       (is (> (annotations/attachment-reach wide-label 1) reach))
       (is (<= (v/len (:offset (last (pairs (annotations/set-lone-pair wide-label 1 [120 80] true)))))
               (annotations/attachment-reach wide-label 1))))))
+
+(deftest an-inline-electron-keeps-the-rest-of-its-styled-label-fixed-when-detached
+  (let [label {:text "NH•" :size 12 :face 1 :color "#287080"}
+        document (site {:elem :N :radical 2 :hydrogen-count 1 :label "NH•" :label-runs [label]
+                        :label-anchor :end :label-pos [69 60]} [1])
+        [a b] (:box (drawing/inline-doublet document 1))
+        pos (v/box-center (into a b))
+        pick (annotations/at document pos 2.5)
+        moved (annotations/move-mark document pick [3 8])
+        [mark] (drawing/atom-symbols moved 1)
+        rest-of-label (fn [doc]
+                        (mapv :pos (drawing/label-glyphs doc 1 (complement symbols/electron-glyph?))))]
+    (is (= :electron (:symbol pick)))
+    (is (= (update-vals (:nodes document) :pos) (update-vals (:nodes moved) :pos)))
+    (is (= (:bonds document) (:bonds moved)))
+    (is (= [(assoc label :text "NH")] (drawing/atom-runs moved 1)))
+    (is (every? #(< % 1e-8) (map v/distance (rest-of-label document) (rest-of-label moved))))
+    (is (< (v/distance (v/translate pos [3 8]) (:pos mark)) 1e-8))
+    (is (= [2 1] ((juxt :radical :hydrogen-count) (get-in moved [:nodes 1]))))
+    (is (= "#287080" (:color (drawing/style moved mark))))
+    (is (nil? (drawing/inline-doublet moved 1)))
+    (let [cleared (annotations/remove-mark document pick)]
+      (is (= [nil 2] ((juxt :radical :hydrogen-count) (get-in cleared [:nodes 1])))))
+    (let [duplicate-dot (-> document (assoc-in [:nodes 1 :label] "NH••")
+                            (assoc-in [:nodes 1 :label-runs 0 :text] "NH••"))]
+      (is (nil? (drawing/inline-doublet duplicate-dot 1))))))
 
 (deftest unit-charge-preference-keeps-multiple-charges-in-formula-notation
   (let [initial (assoc (editor/create (site {:elem :Fe} [])) :selection #{[:nodes 1]})

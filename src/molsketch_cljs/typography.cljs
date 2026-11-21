@@ -96,16 +96,20 @@
         (recur (+ offset (if (> code 0xffff) 2 1)) more)
         offset))))
 
-(defn glyph-ink [style entity runs [x y]]
-  (let [layout (layout style runs)]
-    (vec (for [{:keys [run line size glyphs] dx :x dy :y} (:runs layout)
-               :let [metrics (:metrics (font style run))]
-               {cp :character gx :x} glyphs
-               :let [[_ left bottom right top] (get-in metrics [:glyphs cp] (get-in metrics [:glyphs 63]))]
-               :when (not= left bottom right top 0)]
-           {:pos [(+ x dx gx (anchor-offset layout (:text-anchor entity "start") line)) (+ y dy)]
-            :scale (/ size (:units metrics)) :box [[left (- top)] [right (- bottom)]]
-            :supports (get-in metrics [:supports cp])}))))
+(defn glyph-ink
+  ([style entity runs pos] (glyph-ink style entity runs pos nil))
+  ([style entity runs [x y] include?]
+   (let [layout (layout style runs)]
+     (vec (for [{:keys [run line size glyphs] dx :x dy :y} (:runs layout)
+                :let [metrics (:metrics (font style run))]
+                {cp :character gx :x} glyphs
+                :when (or (nil? include?) (include? cp))
+                :let [[_ left bottom right top] (get-in metrics [:glyphs cp] (get-in metrics [:glyphs 63]))]
+                :when (not= left bottom right top 0)]
+            (cond-> {:pos [(+ x dx gx (anchor-offset layout (:text-anchor entity "start") line)) (+ y dy)]
+                     :scale (/ size (:units metrics)) :box [[left (- top)] [right (- bottom)]]
+                     :supports (get-in metrics [:supports cp])}
+              include? (assoc :run run)))))))
 
 (defn ink-support [{:keys [pos scale box supports]} angle]
   (let [x (js/Math.cos angle) y (js/Math.sin angle)

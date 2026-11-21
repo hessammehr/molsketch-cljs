@@ -145,6 +145,19 @@
 (defn label-layout [document id]
   (layout-label document id (atom-runs document id)))
 
+(defn label-glyphs [document id include?]
+  (let [{:keys [style runs pos anchor]} (label-layout document id)]
+    (typography/glyph-ink style {:text-anchor anchor} runs pos include?)))
+
+(defn inline-doublet [document id]
+  (let [node (get-in document [:nodes id])]
+    (when (and (= 2 (:radical node)) (not (symbols/electron? node)) (not (:abbreviation node))
+               (atoms/simple-label? (symbols/without-inline-electron node)))
+      (let [[dot & more] (label-glyphs document id symbols/electron-glyph?)]
+        (when (and dot (empty? more))
+          (let [{:keys [pos scale box run]} dot]
+            {:symbol :electron :run run :box (mapv #(v/translate pos (v/scale % scale)) box)}))))))
+
 (defn inline-unit-charge [document id]
   (let [node (get-in document [:nodes id])
         charge (:charge node 0)]

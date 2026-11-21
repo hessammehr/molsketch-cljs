@@ -169,8 +169,8 @@
 
 (defn- atom-targets [document id node]
   (let [indices (keep-indexed #(when (symbols/visible? node %2) %1) (:chemical-symbols node))
-        {:keys [box] :as unit-charge} (drawing/inline-unit-charge document id)]
-    (cond-> (mapv (fn [index {:keys [symbol pos pair-id] :as artwork}]
+        inline (keep identity [(drawing/inline-unit-charge document id) (drawing/inline-doublet document id)])]
+    (into (mapv (fn [index {:keys [symbol pos pair-id] :as artwork}]
                     (let [style (drawing/style document artwork)
                           dot-radius (* 0.75 (:line-width style))
                           box (if (= :electron symbol)
@@ -182,8 +182,9 @@
                         (= :lone-pair symbol) (assoc :dots (symbols/dot-centres artwork)
                                                      :dot-radius (symbols/lone-pair-radius
                                                                   (symbols/lone-pair-separation artwork))))))
-                  indices (drawing/atom-symbols document id))
-      unit-charge (conj (assoc unit-charge :atom id :pos (v/box-center (into (first box) (second box))))))))
+                 indices (drawing/atom-symbols document id))
+          (map (fn [{[a b] :box :as mark}] (assoc mark :atom id :pos (v/box-center (into a b)))))
+          inline)))
 
 (defn- targets [document]
   (or (.get pick-cache document)
@@ -240,10 +241,28 @@
             (-> next-node (assoc :label-runs runs :label (apply str (map :text runs)))
                 (dissoc :label-box)))))))
 
-(defn move-mark [document {:keys [atom index run pos] :as target} delta]
+(defn- separate-electron [document id node {:keys [box run]} offset]
+  (let [span (apply v/displacement box)
+        mark {:symbol :electron :offset offset :span span
+              :style (cond-> {:line-width (/ (apply min span) 1.5)} (:color run) (assoc :color (:color run)))}
+        updated (-> node symbols/without-inline-electron (dissoc :label-box)
+                    (update :chemical-symbols (fnil conj []) mark))]
+    (if (:label-pos node)
+      (let [letter-position (fn [doc]
+                              (:pos (first (drawing/label-glyphs doc id (complement symbols/electron-glyph?)))))
+            old (letter-position document)
+            new (letter-position (assoc-in document [:nodes id] updated))]
+        ;; Removing a glyph from a fixed end-anchored label can shift its formula.
+        (cond-> updated (and old new (not= old new)) (update :label-pos v/translate (v/displacement new old))))
+      updated)))
+
+(defn move-mark [document {:keys [atom index run pos symbol] :as target} delta]
   (let [node (get-in document [:nodes atom])
         offset (contain-offset document atom (v/displacement (:pos node) (v/translate pos delta)))
-        updated (if run (separate-charge document node target offset)
+        updated (cond
+                  (and run (= :electron symbol)) (separate-electron document atom node target offset)
+                  run (separate-charge document node target offset)
+                  :else
                     (update-in node [:chemical-symbols index]
                                (fn [mark]
                                  (cond-> (assoc mark :offset offset)

@@ -8034,6 +8034,117 @@ test("change bracket charge from the keyboard and add an attached transition-sta
   }
 });
 
+test("drag imported inline doublet dots without moving the formula or bonds", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  const mark = canvas.locator('[data-chemical-symbol="electron"]');
+  const inline = canvas.locator("text tspan").filter({ hasText: /^•$/ });
+  const localCentre = (item, dot = false) => item.evaluate((element, isDot) => {
+    const point = isDot ? element.getStartPositionOfChar(0) : { x: element.cx.baseVal.value, y: element.cy.baseVal.value };
+    if (!isDot) return [point.x, point.y];
+    const style = getComputedStyle(element);
+    const ctx = document.createElement("canvas").getContext("2d");
+    ctx.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    const ink = ctx.measureText("•");
+    return [point.x + (ink.actualBoundingBoxRight - ink.actualBoundingBoxLeft) / 2,
+      point.y + (ink.actualBoundingBoxDescent - ink.actualBoundingBoxAscent) / 2];
+  }, dot);
+  const screen = (item, point) => item.evaluate((element, local) => {
+    const p = new DOMPoint(...local).matrixTransform(element.getScreenCTM());
+    return [p.x, p.y];
+  }, point);
+  const labelPositions = () => canvas.locator("text tspan").filter({ hasNotText: /^•$/ }).evaluateAll(runs =>
+    runs.map(run => [run.textContent, run.getAttribute("x"), run.getAttribute("y")]));
+  async function open(input) {
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+  }
+  async function save(format, keep = false) {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder && keep) await download.saveAs(resolve(folder, `moved-inline-doublet.${format}`));
+    return readFile(await download.path());
+  }
+  async function startDrag(item) {
+    const local = await localCentre(item, true);
+    const begin = await screen(item, local);
+    await page.mouse.move(...begin);
+    await canvas.locator("[data-symbol-hover]").waitFor();
+    await page.mouse.down();
+    await page.mouse.move(begin[0] - 24, begin[1] - 36, { steps: 5 });
+    await mark.waitFor();
+    return local;
+  }
+
+  const legacy = new URL("../fixtures/transfer/legacy-keyboard-doublet.cdxml", import.meta.url);
+  await open({ name: "legacy.cdxml", mimeType: "application/xml", buffer: await readFile(legacy) });
+  await countBonds(1);
+  await inline.waitFor();
+  const original = await labelPositions();
+  const bonds = await lineGeometry(canvas);
+  const glyph = await startDrag(inline);
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await inline.waitFor();
+  await mark.waitFor({ state: "detached" });
+  assert.deepEqual(await labelPositions(), original);
+  await startDrag(inline);
+  await page.mouse.up();
+  await inline.waitFor({ state: "detached" });
+  assert.deepEqual(await labelPositions(), original);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  const moved = await localCentre(mark.locator("circle"));
+  assert.ok(moved[0] < glyph[0] && moved[1] < glyph[1]);
+  await canvas.press("ControlOrMeta+z");
+  await inline.waitFor();
+  await mark.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await mark.waitFor();
+  await page.mouse.click(...await screen(mark, moved));
+  await canvas.locator("[data-symbol-selected]").waitFor();
+  await canvas.press("Delete");
+  await mark.waitFor({ state: "detached" });
+  assert.equal((await save("smiles")).toString().trim(), "CC");
+  await canvas.press("ControlOrMeta+z");
+  await mark.waitFor();
+  await screenshot(page, "moved-inline-doublet.png");
+
+  for (const format of ["cdx", "cdxml", "svg"]) {
+    const buffer = await save(format, true);
+    await open({ name: `moved-inline-doublet.${format}`, mimeType: "application/octet-stream", buffer });
+    await countBonds(1);
+    await mark.waitFor();
+    (await localCentre(mark.locator("circle"))).forEach((value, i) => near(value, moved[i], 0.001));
+    assert.match((await save("smiles")).toString().trim(), /^(C\[CH2\]|\[CH2\]C)$/);
+  }
+  const native = new URL("../fixtures/native/moved-inline-doublet.cdxml", import.meta.url);
+  await open({ name: "native-moved-inline-doublet.cdxml", mimeType: "application/xml", buffer: await readFile(native) });
+  await countBonds(1);
+  await mark.waitFor();
+  const [nativeX, nativeY] = await localCentre(mark.locator("circle"));
+  near(nativeX, 115.94, 0.001);
+  near(nativeY, 58.2, 0.001);
+  assert.match((await save("smiles")).toString().trim(), /^(C\[CH2\]|\[CH2\]C)$/);
+
+  const sdf = new URL("../fixtures/transfer/written-radical-sites.sdf", import.meta.url);
+  await open({ name: "radicals.sdf", mimeType: "application/octet-stream", buffer: await readFile(sdf) });
+  await countBonds(2);
+  await inline.nth(1).waitFor();
+  const originalSdfBonds = await lineGeometry(canvas);
+  const sdfLabel = await labelPositions();
+  await startDrag(inline.first());
+  await page.mouse.up();
+  await inline.nth(1).waitFor({ state: "detached" });
+  assert.deepEqual(await labelPositions(), sdfLabel);
+  assert.deepEqual(await lineGeometry(canvas), originalSdfBonds);
+  assert.equal((await save("smiles")).toString().trim(), "C[18O].C[NH]");
+});
+
 test("drag existing chemical symbols without moving their atoms", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const choose = async name => {

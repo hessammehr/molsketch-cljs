@@ -21,6 +21,20 @@
 (defn with-electron [node]
   (cond-> node (not (electron? node)) (update :chemical-symbols (fnil conj []) {:symbol :electron})))
 
+(def ^:private electron-characters #{"•" "·"})
+
+(defn electron-glyph? [code]
+  (electron-characters (js/String.fromCodePoint code)))
+
+(defn without-inline-electron [{:keys [label-runs label] :as node}]
+  (let [strip #(apply str (remove electron-characters %))
+        runs (into [] (keep (fn [{:keys [text] :as run}]
+                              (let [value (strip text)]
+                                (when (or (seq value) (= text value)) (assoc run :text value))))) label-runs)]
+    (cond-> node
+      label (assoc :label (strip label))
+      (and (seq label-runs) (not= label-runs runs)) (-> (assoc :label-runs runs) (dissoc :label-box)))))
+
 (defn pair-by-id [node id]
   (when id (some #(when (and (= :lone-pair (:symbol %)) (= id (:pair-id %))) %)
                  (:chemical-symbols node))))

@@ -45,19 +45,10 @@
 (def ^:private circle-diameter-ratio (/ 8 9))
 (def ^:private circle-border-ratio 0.8)
 
-(def ^:private electron-character #"[•·]")
-
 (defn- explicit-doublet [node]
   (if (and (= 2 (:radical node)) (not (symbols/electron? node)) (atoms/simple-label? node)
            (not (:abbreviation node)))
-    (let [label (:label node)
-          runs (:label-runs node)
-          clear-dot #(str/replace % electron-character "")]
-      (cond-> (symbols/with-electron node)
-        (and label (re-find electron-character label)) (assoc :label (clear-dot label))
-        (some #(re-find electron-character (:text %)) runs)
-        (-> (assoc :label-runs (into [] (comp (map #(update % :text clear-dot)) (remove #(empty? (:text %)))) runs))
-            (dissoc :label-box))))
+    (-> node symbols/without-inline-electron symbols/with-electron)
     node))
 
 (defn project-doublets [document]
