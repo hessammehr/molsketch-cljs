@@ -908,7 +908,12 @@
                    (:text :plus) (if-let [definition (m/alternative-definition document [:objects id])]
                                    (when-let [frame (drawing/alternative-frame document definition {:color colour :line-width (/ 2 zoom)})]
                                      (assoc frame 1 {:data-alternative-highlight id}))
-                                   (text-highlight (picking/object-box document id) zoom id colour))
+                                   (if-let [transform (typography/caption-transform (:pos object) (:rotation object 0))]
+                                     (let [[a b] (or (typography/bounds (drawing/style document object) object
+                                                                        (captions/runs object) (:pos object))
+                                                     (repeat 2 (:pos object)))]
+                                       (assoc-in (text-highlight (into a b) zoom id colour) [1 :transform] transform))
+                                     (text-highlight (picking/object-box document id) zoom id colour)))
                    :arrow (when erase? (arrows/render object (assoc (drawing/style document object) :color colour)))
                    :bracket (text-highlight (picking/object-box document id) zoom id colour)
                    (:svg-artwork :raster-artwork :math-formula)
@@ -1181,7 +1186,7 @@
      [:button {:type "submit" :disabled (or (nil? preview) (str/blank? label))} "Condense"]]]])
 
 (defn inline-text-layout [{:keys [view size]} [anchor-x top] style content alignment min-width
-                          & [prefer-above? control-height control-width]]
+                          & [prefer-above? control-height control-width rotated-caption]]
   (let [[canvas-width canvas-height] size
         zoom (:zoom view)
         font-size (* zoom (:font-size style))
@@ -1204,19 +1209,31 @@
         height (min (max 26 (- canvas-height 12)) (+ 10 text-height))
         [screen-x screen-y] (v/scale (v/displacement [(:x view) (:y view)] [anchor-x top]) zoom)
         align-offset (case alignment :center (/ width 2) :right (- width 5) 5)
-        left (max 6 (min (- screen-x align-offset) (- canvas-width width 6)))
-        top (max 6 (min (- screen-y 4 extra-top) (- canvas-height height 6)))
-        below (- canvas-height top height 14)
-        above (- top 14)
+        left (- screen-x align-offset)
+        top (- screen-y 4 extra-top)
+        box [left top (+ left width) (+ top height)]
+        angle (:rotation rotated-caption)
+        pivot (when angle (v/scale (v/displacement [(:x view) (:y view)] (:pos rotated-caption)) zoom))
+        [box-left box-top box-right box-bottom]
+        (if pivot (v/points-box (map (partial typography/caption-point pivot angle) (v/box-corners box))) box)
+        visible-width (- box-right box-left)
+        visible-height (- box-bottom box-top)
+        visible-left (max 6 (min box-left (- canvas-width visible-width 6)))
+        visible-top (max 6 (min box-top (- canvas-height visible-height 6)))
+        below (- canvas-height visible-top visible-height 14)
+        above (- visible-top 14)
         control-height (or control-height 165)
         below? (and (not (and prefer-above? (>= above control-height)))
                     (or (>= below control-height) (>= below above)))]
-    {:entry {:left left :top top :width width :height height :line-height (str line-height "px")
+    {:entry {:left (+ left (- visible-left box-left)) :top (+ top (- visible-top box-top))
+             :width width :height height :line-height (str line-height "px")
              :font-size font-size :font-family (str (:font style) ", Arial, sans-serif")
-             :text-align (name alignment) :padding-top (+ 3 extra-top)}
-     :controls {:left (max 6 (min left (- canvas-width (or control-width 336))))
-                :top (if below? (+ top height 6) "auto")
-                :bottom (when-not below? (+ (- canvas-height top) 6))
+             :text-align (name alignment) :padding-top (+ 3 extra-top)
+             :transform (when pivot (str "rotate(" angle "deg)"))
+             :transform-origin (when pivot (let [[dx dy] (v/displacement [left top] pivot)] (str dx "px " dy "px")))}
+     :controls {:left (max 6 (min visible-left (- canvas-width (or control-width 336))))
+                :top (if below? (+ visible-top visible-height 6) "auto")
+                :bottom (when-not below? (+ (- canvas-height visible-top) 6))
                 :max-height (max 46 (if below? below above))}}))
 
 (defn atom-editor [{:keys [app-state] :as session}]
@@ -1322,17 +1339,22 @@
         definition (m/alternative-definition base [:objects id])
         submit-on-enter? (caption-enter-applies? draft)
         [x y] (:pos positioned)
+        rotated-caption (when-not (zero? (:rotation positioned 0)) positioned)
         top (cond
+              rotated-caption (or (get-in (typography/bounds style positioned display-runs [x y]) [0 1])
+                                  (- y (:font-size style)))
               (and condition preview (not remove?)) (second (picking/object-box preview id))
               existing? (second (picking/object-box base id))
               :else (- y (:font-size style)))
         alignment ({"start" :left "middle" :center "end" :right} anchor :left)
         {:keys [entry controls]} (inline-text-layout @app-state [x top] style (if (empty? value) "Text" display-runs) alignment 44
-                                                       (= :above (:side condition)) (if settings? 112 40) (if settings? 336 218))
+                                                       (= :above (:side condition)) (if settings? 112 40) (if settings? 336 218)
+                                                       rotated-caption)
         face-bits (:face typing-face (apply captions/face-at runs (sort range)))
         entry-style #js {:left (:left entry) :top (:top entry) :width (:width entry) :height (:height entry)
                          :lineHeight (:line-height entry) :fontSize (:font-size entry) :paddingTop (:padding-top entry)
-                         :fontFamily (:font-family entry) :textAlign (:text-align entry)}
+                         :fontFamily (:font-family entry) :textAlign (:text-align entry)
+                         :transform (:transform entry) :transformOrigin (:transform-origin entry)}
         label (cond definition "R-group name"
                     (and condition (not existing?)) "Reaction condition"
                     :else "Caption")]

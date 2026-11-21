@@ -1,7 +1,8 @@
 (ns molsketch-cljs.typography
   (:require [clojure.string :as str]
             [molsketch-cljs.captions :as captions]
-            [molsketch-cljs.font-data :as data]))
+            [molsketch-cljs.font-data :as data]
+            [molsketch-cljs.util :as v]))
 
 (defn font [style run]
   (let [name (or (:font run) (:font style) "Helvetica")
@@ -174,12 +175,25 @@
 (defn bounds [style entity runs pos]
   (placed-bounds (layout style runs) (:text-anchor entity "start") pos))
 
+(defn caption-point [pos rotation point]
+  ;; ChemDraw and SVG measure text rotation clockwise from the baseline origin.
+  (if (zero? rotation) point
+      (v/transform-with-origin #(v/rotate-degrees % (- rotation)) point pos)))
+
+(defn caption-corners [style entity runs pos]
+  (when-let [[a b] (bounds style entity runs pos)]
+    (mapv (partial caption-point pos (:rotation entity 0)) (v/box-corners (into a b)))))
+
+(defn caption-transform [[x y] rotation]
+  (when-not (zero? rotation) (str "rotate(" rotation " " x " " y ")")))
+
 (defn text [style entity runs [x y]]
   (let [layout (layout style runs)
         anchor (:text-anchor entity "start")
         base-font (font style {})]
-    [:text {:x x :y y :fill (:color style) :font-family (str (:family base-font) ", Arial, sans-serif")
-            :font-size (:font-size style) :style {:font-kerning "normal"} :xml-space "preserve"}
+    [:text (cond-> {:x x :y y :fill (:color style) :font-family (str (:family base-font) ", Arial, sans-serif")
+                    :font-size (:font-size style) :style {:font-kerning "normal"} :xml-space "preserve"}
+             (not (zero? (:rotation entity 0))) (assoc :transform (caption-transform [x y] (:rotation entity))))
      (map-indexed
       (fn [i {:keys [run line size] dx :x dy :y}]
         (let [f (font style run)

@@ -613,10 +613,12 @@
                                       (get attached id {}))))
                   0x8006
                   (when-not (bracket-captions id)
-                    (let [runs (text-runs object fonts colors)]
+                    (let [runs (text-runs object fonts colors)
+                          rotation (coord-prop object 0x205 0)]
                       (swap! result assoc-in [:objects id]
                              (cond-> (merge common {:kind :text :pos p :runs runs :text (apply str (map :text runs))}
                                             (case (signed-prop object 0x701 0) -1 {:text-anchor "end"} 1 {:text-anchor "middle"} {}))
+                               (not (zero? rotation)) (assoc :rotation rotation)
                                (decorations/overall-charge? object) (assoc :overall-charge? true)))))
                   0x8007
                   (cond
@@ -708,7 +710,7 @@
 
 (defn- drawn-charge? [node]
   (some (comp symbols/charge-signs :symbol) (symbols/marks node)))
-(def caption-keys [:text :runs :style :text-anchor])
+(def caption-keys [:text :runs :style :text-anchor :rotation])
 
 (defn regenerate-label? [before after]
   (or (not= (select-keys before label-keys) (select-keys after label-keys))
@@ -1084,13 +1086,14 @@
 (defn object-tree [document resources id object]
   (case (:kind object)
     :text (let [runs (or (:runs object) [{:text (:text object)}])
-                box (typography/bounds (drawing/style document object) object runs (:pos object))]
+                corners (typography/caption-corners (drawing/style document object) object runs (:pos object))]
             {:tag 0x8006 :id id :children (if (:overall-charge? object) [decorations/overall-charge-tag] [])
              :properties (cond-> {0x200 (cdx/point (:pos object))
                                    0x701 (cdx/bytes (get {"end" -1 "middle" 1} (:text-anchor object) 0) 1)
                                    0x700 (styled-string document resources object runs)
                                    0x708 [0]}
-                            box (assoc 0x204 (vec (mapcat cdx/point box))))})
+                            (seq corners) (assoc 0x204 (vec (mapcat cdx/point (partition 2 (v/points-box corners)))))
+                            (not (zero? (:rotation object 0))) (assoc 0x205 (cdx/coordinate (:rotation object))))})
     :plus (object-tree document resources id (plus-caption document object))
     :shape (shape-tree document resources id object)
     :bracket (let [{:keys [line-width color]} (drawing/style document object)
@@ -1324,7 +1327,11 @@
             properties (:properties (object-tree document resources id after))
             ;; A rewritten caption is literal text, just like a new caption.
             properties (cond-> properties (not revised?) (dissoc 0x708))]
-        (update moved :properties #(merge (dissoc % 0x704) properties))))))
+        (update moved :properties
+                (fn [old]
+                  (merge (cond-> (dissoc old 0x704)
+                           (not= (:rotation before) (:rotation after)) (dissoc 0x205))
+                         properties)))))))
 
 (defn patch-node [document resources id original before after]
   (let [replace-fragment? (and (:abbreviation after)
@@ -1869,6 +1876,19 @@
                     (assoc-in [:cdx-source :tree] tree)
                     (update-in [:cdx-source :baseline] #(alternatives/read-definitions tree %)))))))
     document))
+
+(defn restore-legacy-caption-rotations [document]
+  (let [{:keys [tree baseline]} (:cdx-source document)]
+    (reduce-kv (fn [doc id {:keys [kind cdx-path] :as original}]
+                 (if-let [rotation (when (and (= :text kind) cdx-path (not (contains? original :rotation)))
+                                     (coord-prop (get-in tree cdx-path) 0x205 nil))]
+                   (let [current (get-in doc [:objects id])]
+                     (cond-> (assoc-in doc [:cdx-source :baseline :objects id :rotation] rotation)
+                       (and (= :text (:kind current)) (= cdx-path (:cdx-path current))
+                            (not (contains? current :rotation)))
+                       (assoc-in [:objects id :rotation] rotation)))
+                   doc))
+               document (:objects baseline))))
 
 (defn place-on-page
   "Keep new/selected artwork inside the native page; retain imported page layouts."

@@ -186,8 +186,8 @@
             minimum (sort-by first obstacles))))
 
 (defn- caption-box [style caption position]
-  (vec (mapcat identity (or (typography/bounds style caption (:runs caption [{:text (:text caption)}]) position)
-                             (typography/bounds style caption [{:text "Ag"}] position)))))
+  (v/points-box (or (typography/caption-corners style caption (:runs caption [{:text (:text caption)}]) position)
+                    (typography/caption-corners style caption [{:text "Ag"}] position))))
 
 (defn- condition-offset [{:keys [origin axis normal] :as frame} side boxes box center gap]
   (let [outward (v/scale normal side)

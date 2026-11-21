@@ -66,18 +66,21 @@
         style (bit-or 0x10000 cap join (if (seq dashes) 7 0))]
     (record :pen (into [1 0 0 0 0 style (max 1 (units stroke-width)) 0 (color-ref stroke) 0 (count dashes)] dashes))))
 
-(defn artwork-path [{:keys [bounds]} {:keys [fill stroke] :as paint} segments]
+(defn- painted [{:keys [fill stroke] :as paint} records]
   (let [fill? (paint? fill)
         stroke? (paint? stroke)]
     (concat (when stroke? [(pen-record paint)])
             (when fill? [(record :brush [2 0 (color-ref fill) 0])])
-            [(select-object (if stroke? 1 null-pen)) (select-object (if fill? 2 null-brush))
-             (record :begin-path [])]
-            segments
-            [(record :end-path [])
-             (record (cond (and fill? stroke?) :stroke-and-fill-path fill? :fill-path :else :stroke-path) bounds)]
+            [(select-object (if stroke? 1 null-pen)) (select-object (if fill? 2 null-brush))]
+            records
             (when stroke? [(select-object null-pen) (record :delete-object [1])])
             (when fill? [(select-object null-brush) (record :delete-object [2])]))))
+
+(defn artwork-path [{:keys [bounds]} {:keys [fill stroke] :as paint} segments]
+  (painted paint (concat [(record :begin-path [])] segments
+                         [(record :end-path [])
+                          (record (cond (and (paint? fill) (paint? stroke)) :stroke-and-fill-path
+                                        (paint? fill) :fill-path :else :stroke-path) bounds)])))
 
 (defn polyline-records [project points closed?]
   (concat [(record :move-to (project (first points)))]
@@ -236,15 +239,16 @@
         :g (if (or (:data-svg-artwork attrs) (:data-math-formula attrs))
              (svg-records frame node)
              (mapcat #(artwork-records frame %) children))
-        :text (mapcat #(artwork-records frame %) children)
+        :text (if (:transform attrs)
+                (svg-records frame (into [tag attrs] (mapcat #(if (seq? %) % [%])) children))
+                (mapcat #(artwork-records frame %) children))
         :image (svg-records frame node)
         :tspan (text-records frame attrs (first children))
         :line (let [{:keys [x1 y1 x2 y2]} attrs]
                 (artwork-path frame attrs (polyline-records (:project frame) [[x1 y1] [x2 y2]] false)))
         :circle (let [{:keys [cx cy r]} attrs project (:project frame)]
-                  [(pen-record attrs) (select-object 1) (select-object null-brush)
-                   (record :ellipse (concat (project [(- cx r) (- cy r)]) (project [(+ cx r) (+ cy r)])))
-                   (select-object null-pen) (record :delete-object [1])])
+                  (painted attrs [(record :ellipse (concat (project [(- cx r) (- cy r)])
+                                                           (project [(+ cx r) (+ cy r)])))]))
         (:polygon :polyline)
         (let [points (partition 2 (map js/parseFloat (str/split (:points attrs) #"[,\s]+")))]
           (artwork-path frame attrs (polyline-records (:project frame) points (= tag :polygon))))

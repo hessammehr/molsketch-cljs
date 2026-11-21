@@ -2068,6 +2068,87 @@ test("text opens at the drawing and selection follows the connected molecule", a
   assert.deepEqual(await lineGeometry(canvas), geometry);
 });
 
+test("edit a rotated ChemDraw caption in place and reopen the exported drawing", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t);
+  const source = await readFile(new URL("../fixtures/native/expanded-condensed-radical-marks.cdxml", import.meta.url));
+  const file = tools.getByText("File", { exact: true });
+  const importFile = async (name, buffer) => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
+    await countBonds(6);
+  };
+  await importFile("rotated-captions.cdxml", source);
+  const before = canvas.locator("text[transform]").filter({ hasText: "One attachment" });
+  await before.waitFor();
+  const transform = await before.getAttribute("transform");
+  assert.match(transform, /^rotate\(15 /);
+  const [x, y] = await before.evaluate(element => {
+    const next = element.getStartPositionOfChar(4);
+    const position = new DOMPoint(next.x, next.y - 3).matrixTransform(element.getScreenCTM());
+    return [position.x, position.y];
+  });
+  await page.mouse.move(x, y);
+  const highlight = canvas.locator('[data-text-highlight="5"]');
+  await highlight.waitFor();
+  assert.equal(await highlight.getAttribute("transform"), transform);
+  await page.keyboard.press("t");
+  const caption = page.getByRole("textbox", { name: "Caption", exact: true });
+  await caption.waitFor();
+  assert.equal(await caption.evaluate(el => el.style.transform), "rotate(15deg)");
+  const [entry, controls] = await Promise.all([
+    caption.boundingBox(),
+    page.getByRole("group", { name: "Text formatting", exact: true }).boundingBox(),
+  ]);
+  assert.ok(controls.y > entry.y + entry.height || controls.y + controls.height < entry.y);
+  await screenshot(page, "editing-rotated-caption.png");
+  await page.keyboard.type("X");
+  await page.waitForFunction(() => document.querySelector(".caption-input")?.innerText === "One Xattachment");
+  await caption.press("ControlOrMeta+Enter");
+  await caption.waitFor({ state: "detached" });
+  const after = canvas.locator("text[transform]").filter({ hasText: "One Xattachment" });
+  await after.waitFor();
+  assert.equal(await after.getAttribute("transform"), transform);
+  await page.keyboard.press("ControlOrMeta+z");
+  await before.waitFor();
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await after.waitFor();
+
+  const exports = [];
+  for (const format of ["svg", "cdx", "emf"]) {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
+    ]);
+    const buffer = await readFile(await download.path());
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    const name = `rotated-captions-edited.${format}`;
+    if (folder) await download.saveAs(resolve(folder, name));
+    if (format === "emf") {
+      const records = emfRecords(buffer);
+      const transforms = records.filter(record => record.kind === 35);
+      assert.ok(transforms.some(({ bytes }) => Math.abs(bytes.readFloatLE(12) - Math.sin(Math.PI / 12)) < 1e-6));
+      const text = records.filter(record => record.kind === 84).map(({ bytes }) => {
+        const start = bytes.readUInt32LE(48);
+        return bytes.toString("utf16le", start, start + 2 * bytes.readUInt32LE(44));
+      });
+      assert.ok(text.includes("One Xattachment"));
+      assert.equal(records.filter(record => record.kind === 42).length, 2);
+    } else {
+      exports.push([name, buffer]);
+    }
+  }
+  for (const [name, buffer] of exports) {
+    await file.click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await importFile(name, buffer);
+    await after.waitFor();
+    assert.equal(await after.getAttribute("transform"), transform);
+  }
+});
+
 test("format formulas and type superscripts directly in the caption", async t => {
   const { page, canvas, tools, tool, click, point } = await drawing(t);
   await tool("Text");

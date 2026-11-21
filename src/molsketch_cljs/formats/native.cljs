@@ -27,6 +27,7 @@
     (molfile/validate (-> (merge model/blank document)
                           (update :nodes update-vals symbols/identify-lone-pairs)
                           chemdraw/restore-legacy-brackets chemdraw/restore-legacy-alternatives
+                          chemdraw/restore-legacy-caption-rotations
                           model/retain-arrow-anchors))))
 
 (defn write [document] (pr-str (chemdraw/compact-source (cip/cache-values document))))

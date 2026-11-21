@@ -6,12 +6,14 @@
             [molsketch-cljs.formats.cdxml-schema :as schema]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.native :as native]
             [molsketch-cljs.formats.xml :as xml]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.model-test :refer [ethanol]]
             [molsketch-cljs.util :as v]
             [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.selection :as selection]
             ["fs" :as fs]))
 
 (def source
@@ -360,6 +362,38 @@
                    (is (= ["CC[N]CO.[CH2]CC" "CC[N]CO.[CH2]CC" "CC[N]CO.[CH2]CC"] (vec (array-seq results))))
                    (done)))
           (.catch (fn [error] (is false (ex-message error)) (done)))))))
+
+(deftest rotated-captions-preserve-native-geometry-and-use-oriented-picking
+  (let [source (fs/readFileSync "test/fixtures/native/expanded-condensed-radical-marks.cdxml" "utf8")
+        document (cdxml/read source)
+        caption (get-in document [:objects 5])
+        corners (drawing/caption-corners document caption)
+        [left top right bottom :as bounds] (selection/object-box document 5)
+        direction (v/displacement (first corners) (second corners))
+        edited (update-in document [:objects 5] assoc :text "First attachment" :runs [{:text "First attachment"}])
+        reversed (assoc-in edited [:objects 5 :rotation] -37.5)
+        cleared (update-in reversed [:objects 5] dissoc :rotation)
+        pass-through (fn [doc] (-> doc cdxml/write cdxml/read))
+        binary (fn [doc] (-> doc chemdraw/write-binary cdx/read chemdraw/read))
+        legacy (-> document
+                   (update-in [:objects 5] dissoc :rotation)
+                   (update-in [:cdx-source :baseline :objects 5] dissoc :rotation))
+        migrated (native/read (pr-str legacy))]
+    (is (= 15 (:rotation caption)))
+    (is (= source (cdxml/write document) (cdxml/write migrated)))
+    (is (= caption (get-in migrated [:objects 5])))
+    (is (< (abs (- (/ (second direction) (first direction)) (js/Math.tan (/ js/Math.PI 12)))) 1e-8))
+    (is (< (v/distance [left top] [52.85 70.33]) 2))
+    (is (< (v/distance [right bottom] [122.93 95.78]) 2))
+    (is (= [0 5] (selection/object-hit document (v/box-center bounds) 2)))
+    (is (= [2 nil] (selection/object-hit document [right top] 2)))
+    (is (= #{[:objects 5]}
+           (selection/lasso document (mapv #(v/translate %1 %2) corners [[-1 -1] [1 -1] [1 1] [-1 1]]))))
+    (doseq [round-trip [pass-through binary]]
+      (is (= ["First attachment" 15] ((juxt :text :rotation) (get-in (round-trip edited) [:objects 5]))))
+      (is (= -37.5 (get-in (round-trip reversed) [:objects 5 :rotation])))
+      (is (nil? (get-in (round-trip cleared) [:objects 5 :rotation]))))
+    (is (= "-2457600" (get-in (find-element (parsed (cdxml/write reversed)) "t" 5) [:attrs "RotationAngle"])))))
 
 (deftest a-browser-authored-condensed-electron-keeps-its-position-in-chemdraw
   (let [document (-> (fs/readFileSync "test/fixtures/native/expanded-positioned-doublet.cdx")

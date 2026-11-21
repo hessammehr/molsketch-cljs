@@ -2447,7 +2447,9 @@
          size (or (some :size runs) (:font-size style))
          anchor (:text-anchor caption "start")
          caret (if (and id position)
-                 (typography/caret-offset style anchor runs (:pos caption) position)
+                 (let [pos (:pos caption)]
+                   (typography/caret-offset style anchor runs pos
+                                            (typography/caption-point pos (- (:rotation caption 0)) position)))
                  (count (captions/text runs)))
          range [caret caret]
          formula? (:formula-format? caption (or (nil? id) (= runs (formula-text/format-runs runs))))]

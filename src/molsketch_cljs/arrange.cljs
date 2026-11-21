@@ -113,7 +113,7 @@
   (:document (translation document selection offset)))
 
 (defn transform-artwork [document selection f & [stationary]]
-  ;; Move the visible centre of a caption while keeping its type upright.
+  ;; Move the visible centre of a caption while keeping its own baseline angle.
   (let [selection (if (seq selection) selection (m/all-items document))
         transformed (reduce (fn [result [kind id]]
                               (let [object (get-in document [:objects id])]

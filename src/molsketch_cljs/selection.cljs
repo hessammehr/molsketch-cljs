@@ -110,6 +110,9 @@
                                  :let [kind (:kind object)
                                        style (drawing/style document object)
                                        outlines (case kind
+                                                  :text (when-not (zero? (:rotation object 0))
+                                                          (let [corners (drawing/caption-corners document object)]
+                                                            [(conj corners (first corners))]))
                                                   :arrow (map curves/samples (arrows/painted-paths object style))
                                                   :shape [(curves/samples (shapes/path object style))]
                                                   :bracket (let [{:keys [polyline curves]} (brackets/geometry object)]
@@ -139,7 +142,10 @@
 
 (defn- object-distance [document point limit [id object]]
   (case (:kind object)
-    (:text :plus) (box-distance (object-box document id) point)
+    :text (if (zero? (:rotation object 0))
+            (box-distance (object-box document id) point)
+            (path-distance (get-in (object-picking document) [id :paths]) point limit 0 true))
+    :plus (box-distance (object-box document id) point)
     (:svg-artwork :raster-artwork :math-formula)
     (path-distance (get-in (object-picking document) [id :paths]) point limit 0 true)
     :bracket (let [{:keys [paths label-boxes]} (get (object-picking document) id)
@@ -209,7 +215,8 @@
           layout (object-picking document)]
       (enclosed-items document inside?
                       (fn [id object]
-                        (if (#{:arrow :shape :svg-artwork :raster-artwork :math-formula} (:kind object))
+                        (if (or (#{:arrow :shape :svg-artwork :raster-artwork :math-formula} (:kind object))
+                                (and (= :text (:kind object)) (not (zero? (:rotation object 0)))))
                           (let [paths (get-in layout [id :paths])]
                             (and (seq paths) (every? #(path-inside? inside? prepared %) paths)))
                           (every? inside? (box-corners (object-box document id)))))))))

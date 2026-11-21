@@ -4,6 +4,7 @@
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.brackets :as brackets]
+            [molsketch-cljs.captions :as captions]
             [molsketch-cljs.cip :as cip]
             [molsketch-cljs.symbols :as symbols]
             [molsketch-cljs.crossings :as crossings]
@@ -196,6 +197,10 @@
 
 (defn rich-text [document entity runs [x y]]
   (typography/text (style document entity) entity runs [x y]))
+
+(defn caption-corners [document caption]
+  (let [pos (:pos caption)]
+    (or (typography/caption-corners (style document caption) caption (captions/runs caption) pos) [pos])))
 
 (defn atom-label [document id]
   (let [runs (atom-runs document id)]
@@ -1078,8 +1083,7 @@
                               (let [object (get-in document [:objects id])
                                     s (style document object)]
                                 (case (:kind object)
-                                  :text (or (typography/bounds s object (or (:runs object) [{:text (:text object)}]) (:pos object))
-                                            [(:pos object)])
+                                  :text (caption-corners document object)
                                   :plus (plus-corners object)
                                   :arrow (arrows/bounds-points object s)
                                   :bracket (concat (brackets/outline (brackets/geometry object))
