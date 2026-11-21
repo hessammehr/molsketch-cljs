@@ -6687,6 +6687,89 @@ test("choose an imported atom and ring bond to attach and fuse native drawings",
   }
 });
 
+test("join two native molecules with one bond and save one editable connection table", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  async function save(format, prefix = "joined-native-rings") {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"), tool("Save " + format.toUpperCase())]);
+    const name = prefix + "." + format;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    return { name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) };
+  }
+  const open = async (copy, count) => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(copy);
+    await page.getByRole("status").getByText("Opened " + copy.name, { exact: false }).waitFor();
+    await countBonds(count);
+  };
+  const check = (file, fragments, bonds) => {
+    const xml = new DOMParser().parseFromString(file.buffer.toString(), "application/xml");
+    const tables = Array.from(xml.getElementsByTagName("fragment"));
+    assert.equal(tables.length, fragments);
+    assert.equal(xml.getElementsByTagName("n").length, 12);
+    assert.equal(xml.getElementsByTagName("b").length, bonds);
+    for (const fragment of tables) {
+      const children = Array.from(fragment.childNodes);
+      const ids = new Set(children.filter(node => node.nodeName === "n").map(node => node.getAttribute("id")));
+      for (const bond of children.filter(node => node.nodeName === "b")) {
+        assert.ok(ids.has(bond.getAttribute("B")) && ids.has(bond.getAttribute("E")));
+      }
+    }
+    return tables;
+  };
+
+  await tool("Benzene");
+  await click(315, 300);
+  await tool("Ring");
+  await click(425, 300);
+  await countBonds(12);
+  const source = await save("cdxml", "separate-native-rings");
+  const [left, right] = check(source, 2, 12);
+  const positions = table => Array.from(table.getElementsByTagName("n"), atom =>
+    atom.getAttribute("p").split(" ").map(Number)).sort(([x], [xx]) => x - xx);
+  const ends = [positions(left).at(-1), positions(right)[0]];
+  const screen = ([x, y]) => canvas.locator("[data-canvas-layer]").evaluate((layer, [x, y]) => {
+    const point = new DOMPoint(x, y).matrixTransform(layer.getScreenCTM());
+    return [point.x, point.y];
+  }, [x, y]);
+  await open(source, 12);
+  const before = await lineGeometry(canvas);
+  await tool("Bond");
+  const [start, end] = await Promise.all(ends.map(screen));
+  await page.mouse.move(...start);
+  await page.mouse.down();
+  await page.mouse.move(...end, { steps: 4 });
+  await page.mouse.up();
+  await countBonds(13);
+  assert.deepEqual((await lineGeometry(canvas)).slice(0, before.length), before);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(12);
+  check(await save("cdxml", "unjoined-native-rings"), 2, 12);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(13);
+  await tool("Select");
+  await click(900, 460);
+  await screenshot(page, "joined-native-rings.png");
+
+  const xml = await save("cdxml");
+  check(xml, 1, 13);
+  const identity = "c1ccc(C2CCCCC2)cc1";
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  for (const output of [xml, await save("cdx"), await save("svg")]) {
+    await open(output, 13);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+    check(await save("cdxml", "reopened-native-rings"), 1, 13);
+  }
+  const middle = ends[0].map((value, index) => (value + ends[1][index]) / 2);
+  await page.mouse.move(...await screen(middle));
+  await canvas.press("Delete");
+  await countBonds(12);
+  assert.deepEqual((await save("smiles")).buffer.toString().trim().split(".").sort(), ["C1CCCCC1", "c1ccccc1"]);
+});
+
 test("find heterocycle templates and join quinoline through a written amine", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   const library = page.getByRole("dialog", { name: "Drawing templates" });

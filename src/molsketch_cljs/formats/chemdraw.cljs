@@ -1450,6 +1450,16 @@
               :when (and (not= old current) (nil? (get-in document [:nodes old])))]
           [old current])))
 
+(defn- cross-fragment-bond-targets [document baseline]
+  (let [owner (fn [id] (some-> (get-in baseline [:nodes id :cdx-path]) pop pop))]
+    (keep (fn [[id bond]]
+            (when (not= (:nodes bond) (get-in baseline [:bonds id :nodes]))
+              (let [[a b] (m/ends bond)
+                    a-owner (owner a)
+                    b-owner (owner b)]
+                (when (and a-owner b-owner (not= a-owner b-owner)) a))))
+          (:bonds document))))
+
 (defn plain-connection-table? [{:keys [properties children xml]}]
   (and (every? (into #{0xa 0x204 0x501} (vals geometry-styles)) (keys properties))
        (every? #(#{0x8004 0x8005} (:tag %)) children)
@@ -1457,7 +1467,7 @@
                  "LineWidth" "BoldWidth" "MarginWidth" "HashSpacing"} (keys (:attrs xml)))
        (not-any? #(and (map? %) (not (contains? % :object))) (:children xml))))
 
-(defn coalesce-rewired-fragments [tree document targets]
+(defn coalesce-joined-fragments [tree document targets]
   (reduce
    (fn [tree component]
      (if-let [target (first (sort (filter targets component)))]
@@ -1471,7 +1481,11 @@
            (let [incoming (mapv #(get-in tree %) (sort (disj paths host)))
                  remove-ids (set (map :id incoming))
                  host-id (get-in tree (conj host :id))
-                 combined (reduce #(append-connection-children %1 host %2 (:children %2)) tree incoming)]
+                 combined (reduce #(append-connection-children %1 host %2 (:children %2)) tree incoming)
+                 combined (update-in combined host
+                                     (fn [fragment]
+                                       (cond-> (update fragment :properties dissoc 0x204)
+                                         (:xml fragment) (update-in [:xml :attrs] dissoc "BoundingBox"))))]
              (-> (reduce #(source/replace-reference %1 %2 host-id) combined (sort remove-ids))
                  (update-in (pop host) #(filterv (fn [object] (not (remove-ids (:id object)))) %))))
            :else (assoc tree :cross-fragment-edits true)))
@@ -1720,12 +1734,13 @@
                                tree (kind document))) tree [:nodes :bonds :objects])
         present (m/all-items document)
         rewired (rewired-atom-references document baseline)
+        joined (into (set (vals rewired)) (cross-fragment-bond-targets document baseline))
         tree (reduce-kv source/replace-reference (write-abbreviations document resources tree) rewired)
         retained-steps (into #{} (map :id) (mapcat val (:schemes (m/retain-schemes document))))
         tree (source/restrict-tree tree baseline present partial? retained-steps)
         tree (alternatives/write-frames tree baseline document)
         tree (move-bracket-graphics tree baseline document)
-        tree (if (seq rewired) (coalesce-rewired-fragments tree document (set (vals rewired))) tree)]
+        tree (if (seq joined) (coalesce-joined-fragments tree document joined) tree)]
     (-> (reactions/write-schemes (alternatives/write-definitions tree document) document (:schemes baseline)
                                  #(layout/write-groups % (:groups baseline) (:groups document) present))
         (circular/write-circles document #(color-id resources %) aromatic-graphics (when single-source? baseline))

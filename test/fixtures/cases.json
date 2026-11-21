@@ -1,4 +1,5 @@
 [
+  {"id":"joined-native-rings","cdxml":"transfer/joined-native-rings.cdxml","identity":"c1ccc(C2CCCCC2)cc1","covers":["single connection table after bonding two imported molecules","unchanged positions and bond geometry","aromatic and saturated ring identity"]},
   {"id":"clipped-raster-artwork","svg":"transfer/clipped-raster-artwork.svg","covers":["same embedded PNG in two frames","circle clip, image slice and partial alpha","rotated bitmap over a vector background"]},
   {"id":"bounds-clipped-svg","svg":"transfer/bounds-clipped-svg.svg","covers":["circle in object bounding box units","transformed clip on a rotated group","reused filled curve and clipped stroke"]},
   {"id":"reused-clip","svg":"transfer/reused-clip.svg","covers":["reused outlines with their own transforms","nested clip intersections and overlapping silhouettes","two even-odd holes retained by the vector export"]},
