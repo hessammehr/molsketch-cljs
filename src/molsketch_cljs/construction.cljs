@@ -16,13 +16,35 @@
         center (v/translate anchor axis)]
     (mapv #(v/translate center (v/rotate-degrees (v/invert axis) (* % (/ 360 size)))) (range size))))
 
-(defn open-direction [document atom]
+(defn- bond-angles [document atom]
   (let [start (get-in document [:nodes atom :pos])
-        angles (sort (map #(mod (v/angle (v/displacement start (get-in document [:nodes % :pos]))) 360)
-                          (m/neighbours document atom)))]
-    (if (seq angles)
-      (let [[a b] (apply max-key (fn [[a b]] (- b a)) (map vector angles (concat (rest angles) [(+ 360 (first angles))])))]
-        (mod (/ (+ a b) 2) 360)) 0)))
+        position #(get-in document [:nodes % :pos])]
+    (sort (map #(mod (v/angle (v/displacement start (position %))) 360)
+               (m/neighbours document atom)))))
+
+(defn- angular-gaps [angles]
+  (map vector angles (concat (rest angles) [(+ 360 (first angles))])))
+
+(defn open-direction [document atom]
+  (if-let [angles (seq (bond-angles document atom))]
+    (let [[a b] (apply max-key (fn [[a b]] (- b a)) (angular-gaps angles))]
+      (mod (/ (+ a b) 2) 360)) 0))
+
+(defn branch-positions
+  "Place the arms of the branch shortcut together in one open sector."
+  [document atom]
+  (let [position (get-in document [:nodes atom :pos])
+        length (get-in document [:style :bond-length])
+        angles (bond-angles document atom)
+        directions (case (count angles)
+                     0 [-90]
+                     1 (let [[axis] angles] [(- axis 120) (+ axis 120)])
+                     (let [[a b] (apply max-key (fn [[a b]] (js/Math.round (* 1e6 (- b a))))
+                                        (reverse (angular-gaps angles)))
+                           center (/ (+ a b) 2)
+                           half (min 30 (/ (- b a) 3))]
+                       [(- center half) (+ center half)]))]
+    (mapv #(v/translate position (v/rotate-degrees [length 0] %)) directions)))
 
 (defn polygon-from-edge [start end size side]
   (let [edge (v/displacement start end)

@@ -1981,8 +1981,8 @@
                              curve-end? "Drag onto an atom, bond or lone pair to attach this arrow end"
                              carries-conditions? "Conditions move with the arrow · Alt keeps them in place"))))
 
-(defn graft-ring [state size alternating? flip?]
-  (if-let [[kind id] (some->> (pointer-position state) (ring-target state))]
+(defn graft-ring [state size alternating? flip? & [target]]
+  (if-let [[kind id] (or target (some->> (pointer-position state) (ring-target state)))]
     (let [base (document state)]
       (try
         (let [options (merge {:size size :alternating? alternating?}
@@ -3135,6 +3135,25 @@
           document (automatic-bond base id properties)]
       (commit state (colour-new-items state base document)))
     (catch :default error (assoc state :message (.-message error)))))
+
+(defn branch-shortcut [state]
+  (let [pointed (some->> (pointer-position state) (target state))
+        selection (if pointed #{pointed} (active-selection state))
+        [kind id :as item] (when (= 1 (count selection)) (first selection))]
+    (case kind
+      :bonds (graft-ring state 6 false false item)
+      :nodes
+      (try
+        (let [base (document state)
+              properties {:order 1 :display :solid}
+              [branched tips] (reduce (fn [[doc tips] endpoint]
+                                        [(extend-bond doc id endpoint properties false)
+                                         (conj tips (m/next-id doc))])
+                                      [base []] (construction/branch-positions base id))
+              spaced (reduce #(drawing/space-new-bond %1 id %2) branched tips)]
+          (commit state (colour-new-items state base spaced)))
+        (catch :default error (assoc state :message (.-message error))))
+      (assoc state :message "Point at an atom to sprout branches or at a bond to add a ring"))))
 
 (defn bond-shortcut [state properties]
   (let [selection (active-selection state)

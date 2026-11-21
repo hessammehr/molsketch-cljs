@@ -15,6 +15,36 @@
 
 (defn near? [a b] (< (v/distance a b) 1e-8))
 
+(deftest branch-shortcut-matches-native-terminal-and-open-sector-geometry
+  (let [base (assoc-in m/blank [:style :bond-length] 14.4)]
+    (doseq [[centre neighbours native]
+            [[[99.4 110] [[85 110]] [[106.6 97.53] [106.6 122.47]]]
+             [[192.47 110.2] [[180 103] [204.94 103]] [[185.27 122.67] [199.67 122.67]]]
+             [[120 180] [[100 180] [140 180]] [[127.2 167.53] [112.8 167.53]]]
+             [[100 100] [] [[100 114.4]]]]
+            :let [[document id] (m/add-atom base centre)
+                  document (reduce (fn [doc point]
+                                     (let [[doc neighbour] (m/add-atom doc point)]
+                                       (m/connect doc id neighbour))) document neighbours)
+                  endpoints (construction/branch-positions document id)]]
+      (is (= (count native) (count endpoints)))
+      (is (every? #(< % 0.002) (map v/distance endpoints native))))))
+
+(deftest branching-replaces-two-written-hydrogens-with-one-history-entry
+  (let [base (-> (assoc m/blank :nodes {1 {:pos [0 0]}
+                                        2 {:pos [14.4 0] :elem :N :hydrogen-count 2}})
+                 (m/connect 1 2))
+        start (assoc (editor/create base) :hover [:nodes 2] :drawing-colour "#21773F")
+        branched (editor/branch-shortcut start)
+        result (editor/document branched)
+        additions (dissoc (:bonds result) 3)]
+    (is (= 2 (count additions)))
+    (is (= 0 (m/hydrogens result 2)))
+    (is (nil? (get-in result [:nodes 2 :charge])))
+    (is (every? #(= "#21773F" (get-in % [:style :color])) (vals additions)))
+    (is (= base (editor/document (editor/undo branched))))
+    (is (= result (editor/document (editor/redo (editor/undo branched)))))))
+
 (deftest regular-ring-geometry-and-explicit-attachments
   (doseq [length [(get-in m/blank [:style :bond-length]) 30] size (range 3 13) angle [0 37 90 -180]]
     (let [before (assoc-in m/blank [:style :bond-length] length)

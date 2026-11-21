@@ -795,6 +795,7 @@
                                 (swap! app-state editor/sprout-bond (second (first selection)))
                                 (message! session "Point at an atom to add a single bond")))
                            true)
+            (= key "9") (do (when-not (.-repeat event) (swap! app-state editor/branch-shortcut)) true)
             bond-properties
             (do (when-not (.-repeat event)
                   (swap! app-state editor/bond-shortcut bond-properties)) true)
@@ -2168,6 +2169,7 @@
      ["Boron, sodium, silicon" "Shift + B N S"]
      ["Chlorine, nitrogen, oxygen aliases" "L W Q"]
      ["Add a bond to an atom" "0 / 1"] ["Double bond left / right / centre" "L / R / C"]
+     ["Sprout branches at an atom or add a six-membered ring at a bond" "9"]
      ["Adjust charge on atom or brackets" "+ / −"]
      ["Cycle radical state at an atom" "."]
      ["Toggle the transition-state mark on brackets" "Shift + G"]

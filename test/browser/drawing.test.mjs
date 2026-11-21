@@ -8816,6 +8816,81 @@ test("switch aromatic depiction directly on one connected system", async t => {
   }
 });
 
+test("press 9 to sprout a pair of bonds in one undo step", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  await tool("Bond");
+  await drag([235, 220], [271, 220]);
+  await countBonds(1);
+  await drag([525, 258], [494, 240]);
+  await drag([525, 258], [556, 240]);
+  await countBonds(3);
+  await drag([220, 360], [256, 360]);
+  await drag([705, 220], [741, 220]);
+  await countBonds(5);
+  await tool("Oxygen (O)");
+  await click(256, 360);
+  await canvas.getByText(/^(OH|HO)$/).waitFor();
+  await tool("Nitrogen (N)");
+  await click(525, 401);
+  await canvas.getByText(/NH3/).waitFor();
+  await tool("Select");
+  const before = await lineGeometry(canvas);
+  async function branchAt(x, y) {
+    await page.mouse.move(...await point([x, y]));
+    await canvas.press("9");
+  }
+  const branchAngles = async start => (await lineGeometry(canvas)).slice(start, start + 2)
+    .map(([x1, y1, x2, y2]) => Math.atan2(y1 - y2, x2 - x1) * 180 / Math.PI).sort((a, b) => a - b);
+  await branchAt(271, 220);
+  await countBonds(7);
+  (await branchAngles(5)).forEach((angle, i) => near(angle, [-60, 60][i], 0.01));
+  assert.deepEqual((await lineGeometry(canvas)).slice(0, 5), before);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(5);
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(7);
+  await branchAt(525, 258);
+  await countBonds(9);
+  (await branchAngles(7)).forEach((angle, i) => near(angle, [-120, -60][i], 0.01));
+  await branchAt(256, 360);
+  await countBonds(11);
+  await branchAt(525, 401);
+  await countBonds(12);
+  await branchAt(723, 220);
+  await countBonds(17);
+  await branchAt(850, 520);
+  assert.equal(await canvas.locator("[data-bond]").count(), 17);
+
+  const file = tools.getByText("File", { exact: true });
+  async function save(format) {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
+    const name = `two-branch-shortcut.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    return { name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) };
+  }
+  const expected = ["CC(C)C", "CC(C)(C)C", "C[O+](C)C", "CN", "C1CCCCC1"].sort();
+  async function checkIdentity() {
+    const result = (await save("smiles")).buffer.toString().trim().split(".").sort();
+    assert.deepEqual(result, expected);
+  }
+  await checkIdentity();
+  await screenshot(page, "two-branch-shortcut.png");
+  const exports = [await save("svg"), await save("cdx"), await save("cdxml")];
+  for (const drawingFile of exports) {
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(drawingFile);
+    await countBonds(17);
+    await checkIdentity();
+  }
+});
+
 test("keep separate aromatic circles through CDX and CDXML", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const marks = canvas.locator("circle[data-delocalized], [data-delocalized] circle");
