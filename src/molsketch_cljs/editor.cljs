@@ -542,9 +542,10 @@
 
 (defn hit [document point radius]
   (or (when-let [id (atom-at document point radius :pick)] [:nodes id])
-      (let [[distance object] (selection/object-hit document point radius)]
-        (or (when (pos? distance)
-              (when-let [bond (selection/bond-at document point distance)] [:bonds bond]))
+      (let [[distance object] (selection/object-hit document point radius)
+            bond-radius (if (and object (m/background-artwork? document object)) radius distance)]
+        (or (when (pos? bond-radius)
+              (when-let [bond (selection/bond-at document point bond-radius)] [:bonds bond]))
             (when object [:objects object])))))
 
 (defn pointer-radius [view] (/ 10 (:zoom view)))
@@ -2281,12 +2282,15 @@
                                 :duplicate (arrange/duplicate doc selection (or argument (vec (repeat 2 (get-in doc [:style :bond-length])))))
                                 :group (m/group-items doc selection)
                                 :ungroup (m/ungroup-items doc selection)
+                                :layer [(arrange/layer-artwork doc selection argument) selection]
                                 :reflect [(arrange/reflect doc selection argument) selection]
                                 :align [(arrange/align doc selection argument) selection]
                                 :rotate [(arrange/rotate doc selection argument nil) selection]
                                 :scale [(arrange/scale doc selection argument nil) selection])]
         (-> state (commit result) (assoc :selection selected :hover nil
-                                        :message (case operation :group "Selection grouped" :ungroup "Selection ungrouped" "Selection arranged"))))
+                                        :message (case operation :group "Selection grouped" :ungroup "Selection ungrouped"
+                                                       :layer (if (= :front argument) "Artwork brought to front" "Artwork sent to back")
+                                                       "Selection arranged"))))
       (catch :default error (assoc state :message (.-message error))))))
 
 (defn history-step [state step message]

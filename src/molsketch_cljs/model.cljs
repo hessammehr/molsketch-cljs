@@ -354,6 +354,31 @@
         (groups/expand groups (into selection (mapcat #(alternative-items document components (:items %)) definitions))))
       selection)))
 
+(defn layerable-artwork? [object]
+  (contains? #{:shape :text :svg-artwork :raster-artwork :math-formula} (:kind object)))
+
+(defn artwork-layer-items [document selection]
+  (let [items (expand-selection document selection)]
+    (when (and (seq items)
+               (every? (fn [[kind :as item]]
+                         (and (= :objects kind) (layerable-artwork? (get-in document item)))) items))
+      items)))
+
+(defn artwork-layers [document]
+  (let [layers (into {} (keep (fn [[id object]]
+                               (when (and (layerable-artwork? object) (js/Number.isSafeInteger (:layer object)))
+                                 [id (:layer object)]))) (:objects document))]
+    (if (and (seq layers) (seq (:groups document)))
+      (let [parents (groups/parent-index (:groups document))]
+        (into {} (filter (fn [[id]]
+                           (let [item [:objects id]]
+                             (or (nil? (parents item)) (artwork-layer-items document #{item}))))) layers))
+      layers)))
+
+(defn background-artwork? [document id]
+  (some (fn [item] (neg? (get-in document (conj item :layer) 0)))
+        (artwork-layer-items document #{[:objects id]})))
+
 (defn stereocentre-bonds [document id]
   (let [node (get-in document [:nodes id])]
     (when (and node (not-any? node [:abbreviation :generic-nickname]))

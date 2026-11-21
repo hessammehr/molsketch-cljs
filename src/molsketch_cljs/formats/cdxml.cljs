@@ -5,6 +5,7 @@
             [molsketch-cljs.formats.cdx-anchors :as anchors]
             [molsketch-cljs.formats.cdx-arc :as arc]
             [molsketch-cljs.formats.cdx-arrow-curves :as arrow-curves]
+            [molsketch-cljs.formats.cdx-artwork-layers :as artwork-layers]
             [molsketch-cljs.formats.cdx-aromatic :as aromatic]
             [molsketch-cljs.formats.cdx-bond-display :as bond-display]
             [molsketch-cljs.formats.cdx-brackets :as bracket-format]
@@ -111,6 +112,7 @@
                                                                       (anchors/tag-name? value)
                                                                       (arc/tag-name? value)
                                                                       (arrow-curves/tag-name? value)
+                                                                      (artwork-layers/tag-name? value)
                                                                       (aromatic/tag-name? value)
                                                                       (bond-display/tag-name? value)
                                                                       (bracket-format/tag-name? value)
@@ -226,6 +228,7 @@
                                                          (anchors/tag-bytes? data)
                                                          (arc/tag-bytes? data)
                                                          (arrow-curves/tag-bytes? data)
+                                                         (artwork-layers/tag-bytes? data)
                                                          (aromatic/tag-bytes? data)
                                                          (bond-display/tag-bytes? data)
                                                          (bracket-format/tag-bytes? data)

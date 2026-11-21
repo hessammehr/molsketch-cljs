@@ -1,6 +1,8 @@
 (ns molsketch-cljs.shapes-test
   (:require [cljs.test :refer-macros [deftest is]]
+            [clojure.string :as str]
             [molsketch-cljs.arrows-test :refer [native-cubic-paths path-difference]]
+            [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.formats.cdx :as cdx]
@@ -9,6 +11,7 @@
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.xml :as xml]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.selection :as selection]
             [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.util :as v]
@@ -74,6 +77,32 @@
     (doseq [[document expected] [[base [3 2 1]] [layered [1 3 2]] [grouped [2 3 1]] [nested [2 3 1]]]]
       (is (= expected (order document)))
       (is (= [0 (first expected)] (selection/object-hit document [10 10] 1))))))
+
+(deftest rear-artwork-sits-behind-native-ring-fills-through-interchange
+  (let [shape (assoc (shapes/from-corners :rectangle [-8 -8] [28 28])
+                     :filled? true :style {:color "#DAC5A0"})
+        ring (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [20 0]} 3 {:pos [20 20]} 4 {:pos [0 20]}})
+        ring (-> ring (m/connect 1 2) (m/connect 2 3) (m/connect 3 4) (m/connect 4 1)
+                 (ring-fills/set-fill [1 2 3 4] "#E1ECF3"))
+        base (assoc ring :objects {9 shape 10 {:kind :text :pos [25 24] :text "Control"}}
+                         :groups {11 #{[:objects 9] [:objects 10]}})
+        picked #{[:objects 9]}
+        back (arrange/layer-artwork base picked :back)
+        front (arrange/layer-artwork back picked :front)]
+    (is (= [9 10] (drawing/object-paint-order back) (drawing/object-paint-order front)))
+    (is (= (:nodes base) (:nodes back) (:nodes front)))
+    (is (= (:bonds base) (:bonds back) (:bonds front)))
+    (is (identical? back (arrange/layer-artwork back picked :back)))
+    (doseq [restored [back
+                      (-> back cdxml/write-for-transfer cdxml/read)
+                      (-> back chemdraw/write-binary cdx/read chemdraw/read)]]
+      (let [artwork (drawing/structure restored)
+            [background fill] (nth artwork 2)]
+        (is (= [9 10] (drawing/object-paint-order restored)))
+        (is (= {9 -2 10 -1} (m/artwork-layers restored)))
+        (is (= 11 (get-in background [1 :data-group-id])))
+        (is (get-in fill [1 :data-ring-fill]))
+        (is (= {[1 2 3 4] "#E1ECF3"} (update-vals (:ring-fills restored) str/upper-case)))))))
 
 (defn- source-record [document id]
   (first (filter #(= id (:id %)) (source/objects (get-in document [:cdx-source :tree])))))

@@ -9,6 +9,7 @@
             [molsketch-cljs.formats.cdx-anchors :as anchors]
             [molsketch-cljs.formats.cdx-arc :as arc]
             [molsketch-cljs.formats.cdx-arrow-curves :as arrow-curves]
+            [molsketch-cljs.formats.cdx-artwork-layers :as artwork-layers]
             [molsketch-cljs.formats.cdx-aromatic :as circular]
             [molsketch-cljs.formats.cdx-bond-display :as bond-display]
             [molsketch-cljs.formats.cdx-brackets :as bracket-format]
@@ -553,8 +554,10 @@
               (let [id (if (pos? (:id object)) (:id object) (fresh-id))
                     p (some-> (prop object 0x200) cdx/read-point)
                     restored-curve (arrow-curves/restore object colors (:line-width style))
+                    layer (when (#{0x8006 0x8007 0x8008} (:tag object)) (artwork-layers/read-layer object))
                     common (cond-> {:cdx-path path :style (object-style object colors)}
-                             (prop object 0xa) (assoc :z-order (signed-prop object 0xa 0)))]
+                             (prop object 0xa) (assoc :z-order (signed-prop object 0xa 0))
+                             (some? layer) (assoc :layer layer))]
                 (case (:tag object)
                   0x8004
                   (let [text (first (filter #(= 0x8006 (:tag %)) (:children object)))

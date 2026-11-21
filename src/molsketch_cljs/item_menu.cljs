@@ -364,6 +364,13 @@
        :math-formula [:button {:type "button" :role "menuitem" :auto-focus (not multiple?)
                                 :on-click #(choose! session #{target} edit! true)} "Edit formula…"]
        nil)
+     (when-let [items (m/artwork-layer-items document #{target})]
+       (for [[label direction] [["Bring to front" :front] ["Send to back" :back]]]
+         ^{:key direction}
+         [:button {:type "button" :role "menuitem"
+                   :on-click #(choose! session items
+                                       (fn [] (swap! app-state editor/arrange-selection :layer direction)) false)}
+          label]))
      (when (and (not repeat?) (or multiple? (not basic?)))
        [:button {:type "button" :role "menuitem" :auto-focus (not (or multiple? basic? (#{:text :math-formula} kind)))
                  :on-click #(choose! session #{target} (fn [] (swap! app-state assoc :tool :select)) false)}

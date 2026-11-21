@@ -4,7 +4,9 @@
             [molsketch-cljs.aromatic :as aromatic]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.cdx-artwork-layers :as artwork-layers]
             [molsketch-cljs.formats.cdx-source :as source]
+            [molsketch-cljs.model :as m]
             [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.util :as v]))
 
@@ -108,7 +110,7 @@
 (def drawable-tags
   #{0x8002 0x8003 0x8004 0x8005 0x8006 0x8007 0x8008 0x8009 0x8020 0x8021 0x8027})
 
-(defn layer-page [page fill-ids]
+(defn layer-page [page fill-ids layers]
   ;; ChemDraw 18 needs explicit positive depth on both the fills and the
   ;; artwork above them, including bonds and labels inside a fragment.
   (let [objects (rest (source/objects page))
@@ -116,9 +118,15 @@
         foreground (remove (comp fill-ids :id) artwork)
         depth (fn [{:keys [id properties]}] [(if-let [z (get properties 0xa)] (cdx/integer z true) id) id])
         divisor (max 32766 (count foreground))
-        ranks (into (zipmap fill-ids (repeat 1))
-                    (map-indexed (fn [index object] [(:id object) (+ 2 (quot (* index 32766) divisor))]))
-                    (sort-by depth foreground))]
+        ranks (if (seq layers)
+                (let [depth (fn [{:keys [id] :as object}]
+                              (into [(if (fill-ids id) -0.5 (get layers id 0))] (depth object)))
+                      divisor (max 32767 (count artwork))]
+                  (into {} (map-indexed (fn [index object] [(:id object) (inc (quot (* index 32767) divisor))]))
+                        (sort-by depth artwork)))
+                (into (zipmap fill-ids (repeat 1))
+                      (map-indexed (fn [index object] [(:id object) (+ 2 (quot (* index 32766) divisor))]))
+                      (sort-by depth foreground)))]
     (letfn [(apply-depth [{:keys [id children] :as object}]
               (cond-> object
                 (seq children) (assoc :children (mapv apply-depth children))
@@ -142,8 +150,9 @@
        (= points (ring-fills/points baseline face))))
 
 (defn write-fills [tree document baseline color-id graphics]
-  (let [fills (ring-fills/layers document)]
-    (if (and (empty? fills) (empty? graphics)) tree
+  (let [fills (ring-fills/layers document)
+        layers (m/artwork-layers document)]
+    (if (and (empty? fills) (empty? graphics) (empty? layers)) tree
       (let [pages (atom-pages tree)
             old-ids (set (vals graphics))
             sources (into {} (keep #(when (old-ids (:id %)) [(:id %) %])) (source/objects tree))
@@ -164,5 +173,9 @@
                                        (comp (remove #(and (old-ids (:id %)) (not (kept (:id %))))) (map visit))
                                        (:children object))]
                     (cond-> (assoc object :children children)
-                      (and (= 0x8001 (:tag object)) (filled-pages (:id object))) (layer-page active))))]
+                      (and (= 0x8001 (:tag object))
+                           (or (filled-pages (:id object))
+                               (and (seq layers) (some (comp layers :id) (source/objects object)))))
+                      (layer-page active layers)
+                      (layers (:id object)) (artwork-layers/write-layer (layers (:id object))))))]
           (visit tree))))))

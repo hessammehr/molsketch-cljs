@@ -50,4 +50,4 @@
         ratios (if previous (map / (svg-artwork/size formula) (svg-artwork/size previous)) [1 1])
         [major minor] (map (fn [ratio axis] (v/translate center (v/scale (v/displacement (:center base) axis) ratio)))
                           ratios [(:major base) (:minor base)])]
-    (merge (select-keys previous [:style :z-order]) formula {:center center :major major :minor minor})))
+    (merge (select-keys previous [:style :z-order :layer]) formula {:center center :major major :minor minor})))

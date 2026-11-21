@@ -313,6 +313,7 @@
    "template" [:name :at :atom :bond :anchor :edge :side :angle :atoms :bonds :attachment :share-atom]
    "hydrogens" [:mode :items]
    "duplicate" [:items :offset] "reflect" [:items :axis] "align" [:items :mode :to] "distribute" [:items :axis :gap]
+   "layer-artwork" [:items :direction]
    "orient-bond" [:bond :mode :to]
    "style" [:items :scope :properties] "delete" [:items] "insert" [:text :filename :offset :atoms :bonds :match-style :link-steps] "clean" [:items]})
 
@@ -753,6 +754,8 @@
                    (require! (pos? count) "Choose a flagged ring with its original circle")
                    (assoc context :document document))))
       "reflect" (update context :document arrange/reflect (targets context command) (choice (:axis command) #{:x :y} "reflection axis"))
+      "layer-artwork" (update context :document arrange/layer-artwork (targets context command)
+                              (choice (:direction command) #{:front :back} "artwork layer"))
       "align" (update context :document arrange/align (targets context command)
                       (choice (:mode command) #{:left :center :right :top :middle :bottom} "alignment")
                       (when (contains? command :to) (items context [(:to command)])))

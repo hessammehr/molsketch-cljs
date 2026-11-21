@@ -1110,6 +1110,7 @@
 
 (def arrangement-options
   [["duplicate" "Duplicate" :duplicate nil] ["group" "Group" :group nil] ["ungroup" "Ungroup" :ungroup nil]
+   ["bring-front" "Bring to front" :layer :front] ["send-back" "Send to back" :layer :back]
    ["transform" "Transform…" :transform nil]
    ["align-to" "Align to artwork…" :align-to nil]
    ["flip-x" "Flip horizontally" :reflect :x] ["flip-y" "Flip vertically" :reflect :y]
@@ -1825,7 +1826,10 @@
                                 (when operation (swap! app-state editor/arrange-selection operation argument))
                                 (when-not (:transform-edit @app-state) (some-> @svg-element .focus))))}
         [:option {:value ""} "Choose…"]
-        (for [[key text] arrangement-options] ^{:key key} [:option {:value key} text])]]
+        (for [[key text operation] arrangement-options]
+          ^{:key key} [:option {:value key
+                                :disabled (and (= :layer operation)
+                                               (not (m/artwork-layer-items document (:selection state))))} text])]]
       (when atoms?
         [:<>
          (let [items (:selection state)

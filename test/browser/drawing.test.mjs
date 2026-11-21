@@ -430,6 +430,95 @@ test("pick front artwork and drag a selected rear diagram from their overlap", a
   assert.equal((await readFile(await smiles.path(), "utf8")).trim(), "c1ccccc1>>C1CCCCC1");
 });
 
+test("send a backdrop behind a filled fused ring and reopen its layer", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  await tool("Benzene");
+  await click(400, 350);
+  await tool("5-ring");
+  await drag([410, 319], [410, 286]);
+  await countBonds(10);
+  const chemistry = await lineGeometry(canvas);
+  await tool("Ring fill");
+  await fillColour(tools, "#E1ECF3");
+  await click(400, 350);
+  await canvas.locator("[data-ring-fill]").first().waitFor();
+  await tool("Select");
+
+  const transfer = await page.evaluateHandle(() => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="142" height="95"><rect width="142" height="95" rx="4" fill="#F6EACF"/></svg>';
+    const data = new DataTransfer();
+    data.items.add(new File([svg], "panel.svg", { type: "image/svg+xml" }));
+    return data;
+  });
+  const [clientX, clientY] = await point([400, 325]);
+  await canvas.dispatchEvent("drop", { dataTransfer: transfer, clientX, clientY });
+  const panel = canvas.locator("[data-svg-artwork]");
+  await panel.waitFor();
+
+  const checkLayer = (behind, selector = "[data-svg-artwork]") => page.waitForFunction(([behind, selector]) => {
+    const root = document.querySelector('svg.canvas [shape-rendering="geometricPrecision"]');
+    const backdrop = root?.querySelector(selector);
+    const fill = root?.querySelector("[data-ring-fill]");
+    const bond = root?.querySelector("[data-bond]");
+    if (!backdrop || !fill || !bond) return false;
+    const follows = Node.DOCUMENT_POSITION_FOLLOWING;
+    return Boolean(backdrop.compareDocumentPosition(fill) & follows) === behind &&
+           Boolean(backdrop.compareDocumentPosition(bond) & follows) === behind;
+  }, [behind, selector]);
+  await checkLayer(false);
+
+  const moveLayer = async label => {
+    await page.mouse.click(...await point([499, 361]), { button: "right" });
+    const menu = page.getByRole("menu", { name: "Drawing object options" });
+    await menu.getByRole("menuitem", { name: label, exact: true }).click();
+  };
+  await moveLayer("Send to back");
+  await checkLayer(true);
+  await canvas.press("ControlOrMeta+z");
+  await checkLayer(false);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await checkLayer(true);
+  await moveLayer("Bring to front");
+  await checkLayer(false);
+  await canvas.press("ControlOrMeta+z");
+  await checkLayer(true);
+  await click(790, 480);
+  const bond = canvas.locator("[data-bond] line").first();
+  const midpoint = await bond.evaluate(line => {
+    const point = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [point.x, point.y];
+  });
+  await page.mouse.move(...midpoint);
+  await canvas.press("Enter");
+  const bondEditor = page.getByRole("dialog", { name: "Edit bond", exact: true });
+  await bondEditor.waitFor();
+  await page.keyboard.press("Escape");
+  await bondEditor.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), chemistry);
+  await click(900, 480);
+  await screenshot(page, "filled-fused-ring-with-backdrop.png");
+
+  const file = tools.getByText("File", { exact: true });
+  for (const [format, label, selector] of [["svg", "SVG", "[data-svg-artwork]"],
+                                           ["cdxml", "CDXML", "[data-shape]"],
+                                           ["cdx", "CDX", "[data-shape]"]]) {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [saved] = await Promise.all([page.waitForEvent("download"), tool("Save " + label)]);
+    const name = "fused-ring-backdrop." + format;
+    const buffer = await readFile(await saved.path());
+    const artifacts = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (artifacts) await saved.saveAs(resolve(artifacts, name));
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
+    await countBonds(10);
+    await checkLayer(true, selector);
+  }
+});
+
 test("embed images from Import, drop and paste and retain them in SVG", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const images = canvas.locator("image[data-raster-artwork]");

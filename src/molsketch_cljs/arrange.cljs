@@ -89,6 +89,22 @@
   (when-not (seq selection) (throw (ex-info "Select something to duplicate" {})))
   (m/append-document document (m/copy-document document selection) offset))
 
+(defn layer-artwork [document selection direction]
+  (let [items (m/artwork-layer-items document selection)]
+    (when-not items
+      (throw (ex-info "Select drawing artwork to change its layer" {})))
+    (let [order (drawing/object-paint-order document)
+          picked (filter #(contains? items [:objects %]) order)
+          layers (m/artwork-layers document)
+          front? (= :front direction)
+          edge ((if front? take-last take) (count picked) order)
+          at-edge? (and (= picked edge) (every? #((if front? pos? neg?) (get layers % 0)) picked))
+          start (if front? (inc (reduce max 0 (vals layers)))
+                    (- (reduce min 0 (vals layers)) (count picked)))]
+      (if at-edge? document
+        (reduce (fn [doc [id layer]] (assoc-in doc [:objects id :layer] layer))
+                document (map vector picked (iterate inc start)))))))
+
 (defn translation [document selection offset]
   (reaction-geometry/reflow-participants document
     (m/transform-selection document selection #(v/translate % offset)) selection))
