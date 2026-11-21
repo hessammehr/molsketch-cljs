@@ -1980,7 +1980,7 @@
                (for [[brush label shortcut] bracket-annotation-presets]
                  ^{:key brush}
                  [menu-action session [tool-icons/icon brush]
-                  #(swap! app-state editor/arm-bracket-annotation brush)
+                  #(swap! app-state editor/bracket-annotation-action brush)
                   {:aria-label label :title (str label " (" shortcut ")")
                    :pressed (and (= :bracket-annotation (:tool state)) (= brush (:bracket-annotation-brush state)))}]))
        3]

@@ -571,12 +571,16 @@
         (hit doc point radius)
         (when picking? (selection/alternative-at doc point (/ radius 2))))))
 
+(defn- bracket-hit [state point]
+  (first (selection/object-hits (document state) point (pointer-radius (:view state))
+                                #(= :bracket (:kind %)))))
+
 (defn hover-target [state point]
-  (let [[distance id] (first (selection/object-hits (document state) point (pointer-radius (:view state)) :bracket-members))
-        repeat (when id [:objects id])]
-    ;; An exact hit on a repeat's ink takes priority for editing. Dragging
-    ;; still uses target, so a bracket cannot slide off its crossing bonds.
-    (or (when (and repeat (zero? distance)) repeat) (target state point) repeat)))
+  (let [[distance id] (bracket-hit state point)
+        bracket (when id [:objects id])]
+    ;; The bracket's ink takes priority for editing at a crossing. Dragging
+    ;; still uses target so a repeat bracket stays on its crossing bonds.
+    (or (when (and bracket (zero? distance)) bracket) (target state point) bracket)))
 
 (defn targets-at [state point]
   (let [doc (document state)
@@ -1134,10 +1138,6 @@
   (assoc (cancel state) :tool :annotation :annotation-brush brush :selection #{} :hover nil
          :message (when (= brush :lone-pair) "Click an atom to add a lone pair · Drag to choose a side")))
 
-(defn arm-bracket-annotation [state brush]
-  (assoc (cancel state) :tool :bracket-annotation :bracket-annotation-brush brush
-         :selection #{} :hover nil :message nil))
-
 (defn- annotation-target [state point]
   (atom-at (document state) point (pointer-radius (:view state))))
 
@@ -1179,22 +1179,29 @@
                      :before-symbol (:symbol-selection state)})))
 
 (defn- bracket-target [state point]
-  (let [doc (document state)
-        radius (pointer-radius (:view state))]
-    (when-let [[_ id] (first (selection/object-hits doc point radius #(= :bracket (:kind %))))]
-      [:objects id])))
+  (when-let [[_ id] (bracket-hit state point)]
+    [:objects id]))
 
 (defn- bracket-at [state point]
   (when-let [item (bracket-target state point)]
     (first (brackets/annotation-targets (document state) #{item}))))
 
+(defn- annotate-brackets [state ids brush]
+  (let [edit (case brush
+               :overall-plus #(brackets/adjust-charge %1 %2 1)
+               :overall-minus #(brackets/adjust-charge %1 %2 -1)
+               :double-dagger brackets/toggle-transition-state)]
+    (commit state (reduce edit (document state) ids))))
+
+(defn bracket-annotation-action [state brush]
+  (if-let [ids (seq (brackets/annotation-targets (document state) (:selection state)))]
+    (annotate-brackets state ids brush)
+    (assoc (cancel state) :tool :bracket-annotation :bracket-annotation-brush brush
+           :selection #{} :hover nil :message nil)))
+
 (defn- place-bracket-annotation [state point]
   (if-let [id (bracket-at state point)]
-    (let [doc (document state)]
-      (commit state (case (:bracket-annotation-brush state)
-                      :overall-plus (brackets/adjust-charge doc id 1)
-                      :overall-minus (brackets/adjust-charge doc id -1)
-                      :double-dagger (brackets/toggle-transition-state doc id))))
+    (annotate-brackets state [id] (:bracket-annotation-brush state))
     state))
 
 (defn- place-annotation [state point modifiers]
@@ -2662,7 +2669,7 @@
 (defn toggle-transition-state [state & [bracket-item]]
   (let [doc (document state)
         ids (brackets/annotation-targets doc (if bracket-item #{bracket-item} (active-selection state)))]
-    (if (seq ids) (commit state (reduce brackets/toggle-transition-state doc ids))
+    (if (seq ids) (annotate-brackets state ids :double-dagger)
       (assoc state :message "Select or point at a bracket"))))
 
 (defn cycle-radical [state]

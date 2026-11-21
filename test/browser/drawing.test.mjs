@@ -8272,6 +8272,8 @@ test("change bracket charge from the keyboard and add an attached transition-sta
   await canvas.dispatchEvent("keydown", { key: "‡", code: "Digit7", altKey: true, shiftKey: true });
   await annotation.waitFor({ state: "detached" });
   assert.equal(await canvas.locator("[data-bond]").count(), 1);
+  await tool("Select");
+  await click(655, 470);
   await tool("Ring");
   await page.mouse.move(...await point([520, 320]));
   await canvas.press("Shift+Equal");
@@ -8302,6 +8304,7 @@ test("change bracket charge from the keyboard and add an attached transition-sta
   await label("‡ −").waitFor();
   await canvas.press("Shift+g");
   await label("−").waitFor();
+  await click(655, 470);
   await tools.getByLabel("Bracket styles", { exact: true }).click();
   await tool("Toggle transition-state double dagger");
   await click(260, 320);
@@ -8362,6 +8365,52 @@ test("change bracket charge from the keyboard and add an attached transition-sta
     await canvas.press("ControlOrMeta+z");
     await label("‡ −").waitFor();
   }
+});
+
+test("bracket ink takes the charge shortcut where it crosses an atom", async t => {
+  const { page, canvas, tool, point, drag } = await drawing(t);
+  const mark = canvas.locator("[data-bracket-annotation]");
+  const atomCharge = canvas.locator('[data-chemical-symbol="circle-plus"]');
+  await canvas.focus();
+  await page.mouse.move(...await point([300, 310]));
+  await page.keyboard.press("n");
+  await canvas.getByText("NH3", { exact: true }).waitFor();
+  await tool("Brackets");
+  await drag([300, 200], [570, 435]);
+  await tool("Select");
+
+  await page.mouse.move(...await point([300, 310]));
+  await page.keyboard.press("Shift+Equal");
+  await mark.getByText("+", { exact: true }).waitFor();
+  assert.equal(await atomCharge.count(), 0);
+  await page.keyboard.press("Shift+g");
+  await mark.getByText("‡ +", { exact: true }).waitFor();
+
+  await page.mouse.move(...await point([304, 310]));
+  await page.keyboard.press("Shift+Equal");
+  await atomCharge.waitFor();
+  await mark.getByText("‡ +", { exact: true }).waitFor();
+});
+
+test("the bracket drawer annotates a selected pair in one action", async t => {
+  const { page, canvas, tools, tool, drag } = await drawing(t);
+  const mark = canvas.locator("[data-bracket-annotation]");
+  await tool("Brackets");
+  await drag([260, 235], [520, 415]);
+  for (const [action, text] of [
+    ["Decrease bracket charge", "−"],
+    ["Toggle transition-state double dagger", "‡ −"],
+    ["Increase bracket charge", "‡"],
+    ["Toggle transition-state double dagger", null],
+  ]) {
+    await tools.getByLabel("Bracket styles", { exact: true }).click();
+    await tool(action);
+    if (text === null) await mark.waitFor({ state: "detached" });
+    else await mark.getByText(text, { exact: true }).waitFor();
+    assert.equal(await tools.getByRole("button", { name: "Brackets", exact: true }).getAttribute("aria-pressed"), "true");
+  }
+  await page.keyboard.press("ControlOrMeta+z");
+  await mark.getByText("‡", { exact: true }).waitFor();
 });
 
 test("target a curved bracket's ink and annotate immediately after drawing", async t => {
