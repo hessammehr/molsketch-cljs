@@ -6974,6 +6974,59 @@ test("drag a terminal ethyl with Chain using the same junction as Bond", async t
   await screenshot(page, "terminal-ethyl-chain.png");
 });
 
+test("keep the lasso preview and its selection in sync when a trace doubles back", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  await tool("Benzene");
+  await click(340, 280);
+  await tool("Ring");
+  await click(650, 280);
+  await countBonds(12);
+  const bonds = await lineGeometry(canvas);
+  await tool("Lasso");
+
+  const highlights = canvas.locator("[data-atom-highlight]");
+  const region = canvas.locator('polygon[fill="#367d80"][fill-opacity="0.06"]');
+  const center = await point([340, 280]);
+  const visibleFill = () => region.evaluate((polygon, [x, y]) => {
+    const local = new DOMPoint(x, y).matrixTransform(polygon.getScreenCTM().inverse());
+    return polygon.isPointInFill(local);
+  }, center);
+  const corners = await Promise.all([[250, 200], [430, 200], [430, 370], [250, 370]].map(point));
+  const circuit = async () => {
+    for (const corner of [...corners.slice(1), corners[0]]) await page.mouse.move(...corner, { steps: 5 });
+  };
+  await page.mouse.move(...corners[0]);
+  await page.mouse.down();
+  await circuit();
+  await highlights.nth(5).waitFor();
+  assert.equal(await visibleFill(), true);
+  await circuit();
+  await highlights.first().waitFor({ state: "detached" });
+  assert.equal(await visibleFill(), false);
+  await screenshot(page, "lasso-doubled-back.png");
+  await circuit();
+  await highlights.nth(5).waitFor();
+  assert.equal(await visibleFill(), true);
+  await page.mouse.up();
+
+  await canvas.locator("[data-transform-frame]").waitFor();
+  await canvas.press("Control+g");
+  const selected = canvas.locator("[data-group-id]");
+  await selected.waitFor();
+  assert.equal(await selected.locator("[data-bond]").count(), 6);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  const saved = await saveChainFixture(page, tools, "doubled-back-lasso", "cdxml");
+  const file = tools.getByText("File", { exact: true });
+  await file.click();
+  await tool("New drawing");
+  await countBonds(0);
+  await file.click();
+  await tools.locator('input[type="file"]').setInputFiles(saved);
+  await countBonds(12);
+  await selected.waitFor();
+  assert.equal(await selected.locator("[data-bond]").count(), 6);
+});
+
 test("lasso a mechanism arrow closely, add a molecule with Shift and move them together", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Ring");

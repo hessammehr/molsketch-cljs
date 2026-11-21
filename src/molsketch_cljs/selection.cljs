@@ -18,17 +18,20 @@
 (defn- bound-segments [edges padding]
   (mapv (fn [edge] [edge (v/segment-box edge padding)]) edges))
 
-(defn- inside-edges? [edges prepared point]
-  (or (v/inside-polygon? edges point)
-      (some (fn [[[a b] box]]
+(defn- inside-edges? [prepared point]
+  (reduce (fn [inside? [[a b :as edge] box]]
+            (cond
               (and (inside-box? box point)
-                   (< (if (= a b) (v/distance a point) (v/distance-line-section a b point)) boundary-slop)))
-            prepared)))
+                   (< (if (= a b) (v/distance a point) (v/distance-line-section a b point)) boundary-slop))
+              (reduced true)
+
+              (v/ray-crosses-edge? edge point) (not inside?)
+              :else inside?))
+          false prepared))
 
 (defn inside-polygon? [polygon point]
   (when (>= (count polygon) 3)
-    (let [edges (polygon-edges polygon)]
-      (inside-edges? edges (bound-segments edges boundary-slop) point))))
+    (inside-edges? (bound-segments (polygon-edges polygon) boundary-slop) point)))
 
 (defonce ^:private bond-hit-cache (js/WeakMap.))
 (defonce ^:private overlapping-bonds-cache (js/WeakMap.))
@@ -206,12 +209,26 @@
                                            (crossings/crossing-point [segment edge]))) nearby))
                             segments))))))
 
+(defn- lasso-hit-test [prepared [_ top _ bottom :as bounds]]
+  ;; A horizontal ray only needs edges that span its height. Index the
+  ;; padded edge bounds so the same lookup also includes boundary points.
+  (let [height (- bottom top)
+        bands (if (pos? height) (int (js/Math.sqrt (count prepared))) 1)
+        band (if (= bands 1)
+               (constantly 0)
+               #(max 0 (min (dec bands) (js/Math.floor (* bands (/ (- % top) height))))))
+        index (reduce (fn [index [_ [_ low _ high] :as edge]]
+                        (reduce #(update %1 %2 conj edge) index (range (band low) (inc (band high)))))
+                      (vec (repeat bands [])) prepared)]
+    (fn [[_ y :as point]]
+      (and (inside-box? bounds point)
+           (inside-edges? (index (band y)) point)))))
+
 (defn lasso [document polygon]
   (if (< (count polygon) 3) #{}
-    (let [edges (polygon-edges polygon)
-          prepared (bound-segments edges boundary-slop)
+    (let [prepared (bound-segments (polygon-edges polygon) boundary-slop)
           bounds (v/points-box polygon)
-          inside? #(and (inside-box? bounds %) (inside-edges? edges prepared %))
+          inside? (lasso-hit-test prepared bounds)
           layout (object-picking document)]
       (enclosed-items document inside?
                       (fn [id object]

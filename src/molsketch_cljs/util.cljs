@@ -121,10 +121,16 @@
   (let [angle (mod degrees 360)]
     (if (>= angle 180) (- angle 360) angle)))
 
-(defn inside-polygon? [edges [x y]]
-  (odd? (count (filter (fn [[[ax ay] [bx by]]]
-                        (and (not= (> ay y) (> by y))
-                             (< x (+ ax (* (- bx ax) (/ (- y ay) (- by ay))))))) edges))))
+(defn ray-crosses-edge?
+  "Does the ray extending right from the point cross the edge?"
+  [[[ax ay] [bx by]] [x y]]
+  (and (not= (> ay y) (> by y))
+       (< x (+ ax (* (- bx ax) (/ (- y ay) (- by ay)))))))
+
+(defn inside-polygon? [edges point]
+  (reduce (fn [inside? edge]
+            (if (ray-crosses-edge? edge point) (not inside?) inside?))
+          false edges))
 
 ; Performs point transformation xform with the origin
 ; set to [ox oy]

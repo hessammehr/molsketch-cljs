@@ -429,6 +429,20 @@
       "Enclosing only the arrow's start does not select the whole arrow")
   (is (contains? (selection/rectangle area-document [-10 -10] [100 60]) [:objects 6])))
 
+(deftest dense-lasso-keeps-boundaries-and-crossing-parity
+  (let [points (concat (for [x (range -5 16) y (range -5 16)] [x y])
+                       [[(+ 4 1e-9) 9] [(+ 4 1e-7) 9] [9 (+ 4 1e-9)] [9 (+ 4 1e-7)]])
+        nodes (into {} (map-indexed (fn [index point] [(inc index) {:pos point}])) points)
+        document (assoc m/blank :nodes nodes)
+        segments (partition 2 1 (conj concave (first concave)))
+        sampled (into [] (mapcat (fn [[a b]] (map #(curves/interpolate a b (/ % 16)) (range 16)))) segments)]
+    (doseq [laps [1 2 3]
+            :let [polygon (into [] cat (repeat laps sampled))
+                  expected (into #{} (keep (fn [[id {:keys [pos]}]]
+                                             (when (selection/inside-polygon? polygon pos) [:nodes id])))
+                                 nodes)]]
+      (is (= expected (selection/lasso document polygon))))))
+
 (deftest a-concave-lasso-selects-an-arrow-by-its-shaft-and-head
   (let [arrow (arrows/set-handle {:kind :arrow :from [0 0] :to [108 0]} :bend [54 21.6])
         document (assoc m/blank :nodes {1 {:pos [54 4]}} :objects {2 arrow})

@@ -1152,7 +1152,7 @@
                :stroke-dasharray "2 2" :fill "#367d80" :fill-opacity 0.06}]))
    (when (= :lasso (get-in state [:gesture :mode]))
      [:polygon {:points (drawing/points (get-in state [:gesture :points]))
-                :stroke-dasharray "2 2" :fill "#367d80" :fill-opacity 0.06}])]))
+                :stroke-dasharray "2 2" :fill "#367d80" :fill-rule "evenodd" :fill-opacity 0.06}])]))
 
 (def arrangement-options
   [["duplicate" "Duplicate" :duplicate nil] ["group" "Group" :group nil] ["ungroup" "Ungroup" :ungroup nil]
