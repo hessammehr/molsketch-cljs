@@ -1,6 +1,7 @@
 (ns molsketch-cljs.formats.svg
   (:require [clojure.string :as str]
             [clojure.walk :as walk]
+            ["colord" :as colour]
             [goog.crypt :as crypt]
             [goog.crypt.base64 :as base64]
             [molsketch-cljs.drawing :as drawing]
@@ -54,16 +55,72 @@
          node)))
    tree))
 
+(defn- translucent-colour [value]
+  (when (string? value)
+    (let [value (str/lower-case value)]
+      (if (= "transparent" value)
+        ["#000000" 0]
+        (when (re-find #"^(?:#[0-9a-f]{4}$|#[0-9a-f]{8}$|(?:rgb|hsl)a?\()" value)
+          (let [paint (colour/colord value)
+                alpha (.alpha paint)]
+            (when (and (.isValid paint) (< alpha 1))
+              [(subs (.toHex paint) 0 7) alpha])))))))
+
+(defn- stop-opacity [value]
+  (if (nil? value)
+    1
+    (when-let [[_ amount percent] (re-matches #"([+-]?(?:\d*\.\d+|\d+\.?)(?:[eE][+-]?\d+)?)(%?)" (str value))]
+      (max 0 (min 1 (/ (js/Number amount) (if (= "%" percent) 100 1)))))))
+
+(defn- solid-gradient [[[rgb alpha] id]]
+  (let [stop {:stop-color rgb :stop-opacity alpha}]
+    [:linearGradient {:id id :gradientUnits "userSpaceOnUse" :x1 0 :y1 0 :x2 1 :y2 0}
+     [:stop (assoc stop :offset 0)] [:stop (assoc stop :offset 1)]]))
+
+(defn- portable-stop [attrs]
+  (or (when-let [[rgb alpha] (translucent-colour (:stop-color attrs))]
+        (when-let [opacity (stop-opacity (:stop-opacity attrs))]
+          (assoc attrs :stop-color rgb :stop-opacity (* alpha opacity))))
+      attrs))
+
+(defn- portable-paints [tree]
+  (let [paints (volatile! {})
+        paint-url (fn [colour]
+                    ;; Embedded IDs are scoped to an artwork object. Use a
+                    ;; separate prefix for shared paint servers in this export.
+                    (let [id (or (get @paints colour)
+                                 (str "molsketch-solid-paint-" (count @paints)))]
+                      (vswap! paints assoc colour id)
+                      (str "url(#" id ")")))
+        tree (walk/postwalk
+              (fn [node]
+                (if (and (vector? node) (map? (second node)))
+                  (let [[tag attrs] node]
+                    (if (= tag :stop)
+                      (assoc node 1 (portable-stop attrs))
+                      (reduce (fn [node key]
+                                (if-let [[_ alpha :as colour] (translucent-colour (attrs key))]
+                                  ;; Keep alpha with its paint so an opaque
+                                  ;; child can override the inherited fill.
+                                  (assoc-in node [1 key] (if (zero? alpha) "none" (paint-url colour)))
+                                  node))
+                              node [:fill :stroke])))
+                  node))
+              tree)]
+    [(when (seq @paints) (into [:defs] (map solid-gradient) (sort-by val @paints))) tree]))
+
 (defn artwork [document {:keys [left top width height]}]
   (let [embedded? (seq (drawing/embedded-artwork-items document))
-        structure (drawing/structure document)]
-    [:svg (cond-> {:xmlns svg-artwork/svg-uri :version "1.1"
-                   :width (str width "pt") :height (str height "pt")
-                   :viewBox (str left " " top " " width " " height)}
-            embedded? (assoc :xmlns:xlink "http://www.w3.org/1999/xlink"))
-     (if embedded? (portable-image-clips structure) structure)]))
+        structure (drawing/structure document)
+        [defs structure] (if embedded? (portable-paints (portable-image-clips structure)) [nil structure])]
+    (cond-> [:svg (cond-> {:xmlns svg-artwork/svg-uri :version "1.1"
+                           :width (str width "pt") :height (str height "pt")
+                           :viewBox (str left " " top " " width " " height)}
+                    embedded? (assoc :xmlns:xlink "http://www.w3.org/1999/xlink"))]
+      defs (conj defs)
+      true (conj structure))))
 
-(defn- serialize [document [tag attributes drawing]]
+(defn- serialize [document [tag attributes & drawing]]
   (str "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
        (xml/hiccup [tag attributes [:metadata {:id "molsketch"} (native/write document)] drawing])))
 

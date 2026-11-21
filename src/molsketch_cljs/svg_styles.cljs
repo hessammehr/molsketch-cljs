@@ -27,17 +27,44 @@
           parts (conj parts text)]
       (if (seq rest) (recur rest parts) parts))))
 
+(def ^:private font-shorthand
+  #"(?i)^((?:(?:[a-z-]+|[1-9][0-9]{0,2}|1000)\s+)*)(0|(?:\d*\.\d+|\d+)(?:px|pt|pc|in|cm|mm|q|em|rem|ex|ch|%)|(?:x{1,2}-)?small|(?:x{1,3}-)?large|medium|smaller|larger)\s+(.+)$")
+
+(def ^:private font-defaults
+  {"font-style" "normal" "font-variant" "normal" "font-weight" "normal"
+   "font-stretch" "normal" "font-kerning" "auto"})
+
+(defn- font-modifier [word]
+  (case word
+    ("italic" "oblique") "font-style"
+    "small-caps" "font-variant"
+    ("bold" "bolder" "lighter") "font-weight"
+    ("ultra-condensed" "extra-condensed" "condensed" "semi-condensed"
+     "semi-expanded" "expanded" "extra-expanded" "ultra-expanded") "font-stretch"
+    (when (re-matches #"(?:[1-9][0-9]{0,2}|1000)" word) "font-weight")))
+
+(defn- expand-font [value]
+  (when-let [[_ prefix size family] (re-matches font-shorthand value)]
+    (let [words (re-seq #"\S+" (str/lower-case prefix))
+          modifiers (mapv (juxt font-modifier identity) (remove #{"normal"} words))
+          overrides (into {} modifiers)]
+      (when (and (<= (count words) 4)
+                 (= (count modifiers) (count overrides))
+                 (not (contains? overrides nil)))
+        (merge font-defaults overrides {"font-size" size "font-family" family})))))
+
 (defn declarations [source allowed? omitted!]
   (into []
-        (keep (fn [text]
-                (when (seq text)
-                  (let [[_ property raw] (re-matches #"([A-Za-z-]+)\s*:\s*([\s\S]+)" text)
-                        property (some-> property str/lower-case)
-                        important (when raw (re-find #"(?i)\s*!\s*important\s*$" raw))
-                        value (when raw (str/trim (if important (subs raw 0 (- (count raw) (count important))) raw)))]
-                    (if (and property (seq value) (allowed? property value))
-                      [property value (if important 1 0)]
-                      (do (omitted!) nil))))))
+        (mapcat (fn [text]
+                  (when (seq text)
+                    (let [[_ property raw] (re-matches #"([A-Za-z-]+)\s*:\s*([\s\S]+)" text)
+                          property (some-> property str/lower-case)
+                          important (when raw (re-find #"(?i)\s*!\s*important\s*$" raw))
+                          value (when raw (str/trim (if important (subs raw 0 (- (count raw) (count important))) raw)))
+                          properties (if (= "font" property) (expand-font value) [[property value]])]
+                      (if (and property (seq value) (seq properties) (every? #(apply allowed? %) properties))
+                        (map (fn [[key setting]] [key setting (if important 1 0)]) properties)
+                        (do (omitted!) nil))))))
         (split-at-delimiter (tokens (or source "")) ";")))
 
 (defn- compound [selector]

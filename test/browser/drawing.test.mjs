@@ -352,6 +352,47 @@ test("drop plain SVG as vector artwork and save it beside editable chemistry", a
   await page.waitForFunction(() => document.querySelectorAll("svg.canvas > g [data-bond]").length === 1);
 });
 
+test("save transparent ChemDraw artwork beside editable chemistry", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const source = await readFile(new URL("../fixtures/native/custom-ring-crown.svg", import.meta.url), "utf8");
+  const artwork = canvas.locator("[data-svg-artwork]");
+  await tool("Benzene");
+  await click(285, 315);
+  await countBonds(6);
+  const [clientX, clientY] = await point([630, 315]);
+  const dataTransfer = await page.evaluateHandle(svg => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([svg], "custom-ring-crown.svg", { type: "image/svg+xml" }));
+    return transfer;
+  }, source);
+  await canvas.dispatchEvent("drop", { dataTransfer, clientX, clientY });
+  await artwork.locator("path[fill='#e7eee1']").waitFor();
+  assert.equal(await artwork.locator("text[font-size='200px'][font-family=\"'Helvetica'\"]").count(), 6);
+  await click(970, 580);
+
+  const saved = await saveChainFixture(page, tools, "chemdraw-crown-artwork", "svg");
+  const svg = new DOMParser().parseFromString(saved.buffer.toString(), "image/svg+xml");
+  const [interior, outline] = Array.from(svg.getElementsByTagName("path"));
+  assert.equal(interior.getAttribute("fill"), "#e7eee1");
+  assert.equal(interior.getAttribute("stroke"), "none");
+  assert.equal(outline.getAttribute("fill"), "none");
+  assert.equal(outline.getAttribute("stroke"), "#e7eee1");
+  assert.equal(svg.getElementsByTagName("image").length, 0);
+  const oxygen = Array.from(svg.getElementsByTagName("text"));
+  assert.equal(oxygen.length, 6);
+  assert.ok(oxygen.every(text => text.getAttribute("font-size") === "200px"));
+
+  const file = tools.getByText("File", { exact: true });
+  await file.click();
+  await tool("New drawing");
+  await countBonds(0);
+  await file.click();
+  await tools.locator('input[type="file"]').setInputFiles(saved);
+  await countBonds(6);
+  await artwork.locator("path[fill='transparent']").waitFor();
+  assert.equal(await artwork.locator("text").count(), 6);
+});
+
 test("rotate an imported diagram and edit a reaction arrow through the clear corner", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   for (const [name, x] of [["Benzene", 190], ["Ring", 572], ["5-ring", 950]]) {

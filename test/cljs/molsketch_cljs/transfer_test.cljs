@@ -67,6 +67,23 @@
     (is (= :svg-import (get-in document [:warnings 0 :kind])))
     (is (= document (svg/read (svg/write document)) (native/read (native/write document))))))
 
+(deftest svg-font-shorthand-obeys-longhand-order-and-priority
+  (let [source (str "<svg xmlns='http://www.w3.org/2000/svg' width='50' height='20'>"
+                    "<style>.label {font-weight:900; font: italic 600 small-caps 12px Arial;}"
+                    ".label {font-size:14px;} .important {font: normal 8pt Helvetica !important;}</style>"
+                    "<text class='label' style='font-weight:400;'>A</text>"
+                    "<text class='label important' style='font-size:9pt;'>B</text>"
+                    "<text style='font: italic oblique 12px Arial;'>C</text></svg>")
+        document (svg/read source)
+        texts (.getElementsByTagName (xml/parse (svg/write document)) "text")
+        style (fn [index]
+                (mapv #(.getAttribute (.item texts index) %)
+                      ["font-style" "font-variant" "font-weight" "font-size" "font-family"]))]
+    (is (= ["italic" "small-caps" "400" "14px" "Arial"] (style 0)))
+    (is (= ["normal" "normal" "normal" "8pt" "Helvetica"] (style 1)))
+    (is (= [nil nil nil nil nil] (style 2)))
+    (is (= :svg-import (get-in document [:warnings 0 :kind])))))
+
 (deftest raster-artwork-retains-its-bytes-and-native-formats-show-a-placeholder
   (doseq [[file mime] [["transparent-artwork.png" "image/png"]
                        ["placed-artwork.jpg" "image/jpeg"]
@@ -132,6 +149,32 @@
     (is (= ["11" "9" "42" "44" "xMidYMid slice" ".7"]
            (mapv #(.getAttribute clipped %) ["x" "y" "width" "height" "preserveAspectRatio" "opacity"])))
     (is (= 1 (.-length (.getElementsByTagName parsed "path"))))
+    (is (= document (svg/read output)))))
+
+(deftest portable-svg-encodes-literal-alpha-without-changing-the-source
+  (let [source (fs/readFileSync "test/fixtures/transfer/transparent-vector-artwork.svg" "utf8")
+        document (svg/read source)
+        output (svg/write document)
+        parsed (xml/parse output)
+        gradients (.getElementsByTagName parsed "linearGradient")
+        stops (.getElementsByTagName parsed "stop")
+        rects (.getElementsByTagName parsed "rect")
+        groups (.getElementsByTagName parsed "g")
+        attribute (fn [nodes index key] (.getAttribute (.item nodes index) key))
+        paint-ref (str "url(#" (attribute gradients 0 "id") ")")]
+    (is (empty? (:warnings document)))
+    (is (= 2 (.-length gradients)))
+    (is (= "userSpaceOnUse" (attribute gradients 0 "gradientUnits")))
+    (is (= ["#ff0000" "#ff0000" "#000000" "#ff0000" "#ff8800"]
+           (mapv #(attribute stops % "stop-color") (range 5))))
+    (is (= ["0.4" "0.4" "0" "0.2" nil]
+           (mapv #(attribute stops % "stop-opacity") (range 5))))
+    (is (= ["none" "none" "none"] (mapv #(attribute rects % "fill") [1 2 3])))
+    (is (= "none" (attribute rects 4 "stroke")))
+    (is (= "0.5" (attribute rects 5 "fill-opacity")))
+    (is (= "#21773f" (attribute rects 6 "fill")))
+    (is (= paint-ref (attribute groups 2 "fill") (attribute groups 3 "stroke")))
+    (is (= 2 (.-length (.getElementsByTagName parsed "use"))))
     (is (= document (svg/read output)))))
 
 (deftest portable-svg-converts-only-visible-webp-payloads

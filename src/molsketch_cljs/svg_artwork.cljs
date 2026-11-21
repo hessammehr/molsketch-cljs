@@ -24,7 +24,7 @@
 (def ^:private presentation-attributes
   (into #{"fill" "stroke" "color" "stop-color" "color-interpolation" "stroke-linecap" "stroke-linejoin" "fill-rule" "clip-rule"
           "clip-path" "mask" "marker-start" "marker-mid" "marker-end" "display" "visibility" "vector-effect"
-          "shape-rendering" "text-rendering" "paint-order" "font-family" "font-weight" "font-style" "font-stretch" "font-kerning"
+          "shape-rendering" "text-rendering" "paint-order" "font-family" "font-weight" "font-style" "font-stretch" "font-variant" "font-kerning"
           "text-anchor" "text-decoration" "dominant-baseline" "alignment-baseline" "baseline-shift"
           "overflow" "transform"}
         (remove #{"viewBox" "refX" "refY" "markerWidth" "markerHeight"}) numeric-attributes))
@@ -44,6 +44,8 @@
 (defn- paint-ref [value]
   (second (re-matches #"url\(\s*['\"]?#([-_A-Za-z0-9:.]+)['\"]?\s*\)" value)))
 
+(def ^:private functional-colour #"(?:rgb|hsl)a?\([0-9.,%+ /-]+\)")
+
 (defn- safe-value? [key value]
   (cond
     (= key "id") (re-matches fragment-id value)
@@ -51,9 +53,9 @@
     (= key "xml:space") (#{"preserve" "default"} value)
     (reference-attributes key) (or (paint-ref value)
                                    (re-matches #"[#A-Za-z0-9.,%+ /-]+" value)
-                                   (and (#{"fill" "stroke"} key)
-                                        (re-matches #"(?:rgb|rgba|hsl|hsla)\([0-9.,%+ /-]+\)" value)))
-    (#{"color" "stop-color"} key) (re-matches #"(?:#[a-fA-F0-9]+|[a-zA-Z]+|(?:rgb|rgba|hsl|hsla)\([0-9.,%+ /-]+\))" value)
+                                   (and (#{"fill" "stroke"} key) (re-matches functional-colour value)))
+    (#{"color" "stop-color"} key) (or (re-matches functional-colour value)
+                                      (re-matches #"(?:#[a-fA-F0-9]+|[a-zA-Z]+)" value))
     (= key "font-family") (re-matches #"[\u0080-\uFFFFA-Za-z0-9\s_,'\"-]+" value)
     (#{"transform" "gradientTransform" "patternTransform"} key)
     (re-matches #"[A-Za-z0-9.,%+()\s-]+" value)

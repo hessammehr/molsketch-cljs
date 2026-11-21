@@ -1,0 +1,24 @@
+<svg height="72pt" viewBox="-6 -6 102 72" width="102pt" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><g shape-rendering="geometricPrecision"><g data-svg-artwork="1" transform="matrix(0.75 0 0 0.75 0 0)"><svg height="80" width="120" x="0" y="0">
+  <defs>
+    <line id="svg-artwork--1-0" x1="0" x2="18" y1="0" y2="0"></line>
+    <linearGradient id="svg-artwork--1-1">
+      <stop offset="0" stop-color="transparent"></stop>
+      <stop offset="0.5" stop-color="rgb(255 0 0 / 50%)" stop-opacity="40%"></stop>
+      <stop offset="1" stop-color="#ff8800"></stop>
+    </linearGradient>
+  </defs>
+  <rect fill="#e7eee1" height="80" width="120"></rect>
+  <rect fill="transparent" height="14" width="18" x="6" y="6"></rect>
+  <rect fill="#f000" height="14" width="18" x="28" y="6"></rect>
+  <rect fill="hsla(40,100%,50%,0)" height="14" width="18" x="50" y="6"></rect>
+  <rect fill="none" height="14" stroke="#ff000000" stroke-width="5" width="18" x="76" y="6"></rect>
+  <g fill="rgba(255,0,0,0.4)">
+    <rect fill-opacity="0.5" height="14" width="24" x="6" y="28"></rect>
+    <rect fill="#21773f" height="14" width="24" x="34" y="28"></rect>
+  </g>
+  <g stroke="#ff000066" stroke-width="6">
+    <use x="64" xlink:href="#svg-artwork--1-0" y="35"></use>
+    <use transform="translate(98 26) rotate(90)" xlink:href="#svg-artwork--1-0"></use>
+  </g>
+  <rect fill="url(#svg-artwork--1-1)" height="22" width="108" x="6" y="51"></rect>
+</svg></g></g></svg>
