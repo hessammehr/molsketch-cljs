@@ -100,7 +100,7 @@
         (if failure
           (reset! app-state (assoc state :message failure))
           (do (reset! app-state
-                      (-> state (editor/commit document)
+                      (-> state (editor/commit document {:opened? true})
                           (dissoc :cursor :last-insert :template :template-point :pending-imports)
                           (cond-> (= :template (:tool state)) (assoc :tool :select))
                           (assoc :selection #{} :hover nil

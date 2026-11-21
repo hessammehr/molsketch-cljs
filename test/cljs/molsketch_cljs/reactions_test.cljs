@@ -1540,6 +1540,29 @@
     (is (= changed (editor/document (editor/redo (editor/undo saved)))))
     (is (= (:schemes changed) (:schemes (cdxml/read (cdxml/write changed)))))))
 
+(deftest atom-edits-remove-only-newly-incompatible-map-pairs
+  (let [pairs [[1 11] [2 12] [3 13] [4 14] [5 15] [6 16]]
+        step {:id 31 :arrows [20] :reactants (mapv (comp vector first) pairs)
+              :products (mapv (comp vector second) pairs)
+              :atom-map pairs :manual-map [[1 11] [2 12]] :auto-map [[2 12] [3 13] [6 16]]}
+        document (assoc m/blank
+                        :nodes (into {}
+                                     (map (fn [[id element]] [id {:pos [(* 18 id) 0] :elem element}]))
+                                     [[1 :O] [2 :C] [3 :C] [4 :N] [5 :Br] [6 :C]
+                                      [11 :O] [12 :C] [13 :C] [14 :F] [15 :Br] [16 :C]])
+                        :objects {20 {:kind :arrow :from [126 0] :to [180 0]}}
+                        :schemes {30 [step]})
+        edited (-> document (assoc-in [:nodes 11 :elem] :N)
+                   (assoc-in [:nodes 12 :isotope] 13)
+                   (assoc-in [:nodes 13 :isotope] 13)
+                   (assoc-in [:nodes 15 :elem] :Cl)
+                   (assoc-in [:nodes 6 :elem] :S)
+                   (assoc-in [:nodes 16 :elem] :S))
+        updated (reactions/retain-compatible-atom-maps edited document)]
+    (is (= (assoc step :atom-map [[2 12] [4 14] [6 16]] :manual-map [[2 12]] :auto-map [[6 16]])
+           (get-in updated [:schemes 30 0])))
+    (is (= (:nodes edited) (:nodes updated)))))
+
 (deftest native-steps-can-be-combined-and-reordered-with-their-own-properties
   (let [xml (str "<CDXML><page id='120'>"
                  "<fragment id='11'><n id='1' p='45 60'/></fragment>"

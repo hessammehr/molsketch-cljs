@@ -96,20 +96,30 @@
 (defn atom-identity [node]
   (when node [(:elem node :C) (:isotope node 0)]))
 
-(defn retain-compatible-auto-maps [document previous]
+(defn- newly-incompatible [before after property pairs]
+  ;; Native files can contain existing assignments between unlike atoms.
+  (into #{}
+        (filter (fn [[a b]]
+                  (let [original (property (before a))]
+                    (and (some? original) (= original (property (before b)))
+                         (not= (property (after a)) (property (after b)))))))
+        pairs))
+
+(defn retain-compatible-atom-maps [document previous]
   (if (identical? (:nodes document) (:nodes previous))
     document
-    (let [old #(atom-identity (get-in previous [:nodes %]))
+    (let [before #(atom-identity (get-in previous [:nodes %]))
           current #(atom-identity (get-in document [:nodes %]))]
       (m/map-scheme-steps
        document
        (fn [step]
-         (let [stale (into #{} (filter (fn [[a b]] (and (some? (old a)) (= (old a) (old b))
-                                                        (not= (current a) (current b))))) (:auto-map step))]
-           (if (seq stale)
-             (-> step (update :auto-map #(filterv (complement stale) %))
-                 (update :atom-map #(filterv (complement (reduce disj stale (:manual-map step))) %)))
-             step)))))))
+         (let [wrong-element (newly-incompatible before current first (mapped-pairs step))
+               step (cond-> step
+                      (seq wrong-element) (update-maps #(filterv (complement wrong-element) %)))
+               wrong-isotope (newly-incompatible before current identity (:auto-map step))]
+           (cond-> step
+             (seq wrong-isotope) (-> (update :auto-map #(filterv (complement wrong-isotope) %))
+                                     (update :atom-map #(filterv (complement (reduce disj wrong-isotope (:manual-map step))) %))))))))))
 
 (defn manual-pair [step [a b :as pair]]
   (let [present? (some #{pair} (mapped-pairs step))

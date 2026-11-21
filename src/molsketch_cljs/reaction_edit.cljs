@@ -31,9 +31,9 @@
 (defn choose-role [draft role]
   (-> draft (assoc :role role) (dissoc :map-start :error :suggestion :attachment-warning)))
 
-(defn choose-step [draft index]
+(defn choose-step [{:keys [role] :as draft} index]
   (if (get-in draft [:steps index])
-    (-> draft (assoc :active index) (choose-role :reactants))
+    (-> draft (assoc :active index) (choose-role (if (#{nil :new-step} role) :reactants role)))
     draft))
 
 (defn blank-step [arrow] (reactions/normalize-step {:arrows [arrow]}))

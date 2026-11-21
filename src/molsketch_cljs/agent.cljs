@@ -834,7 +834,7 @@
                                           (-> (js/Promise.resolve nil) (.then #(execute context command))
                                               (.then (fn [result]
                                                        (let [previous (:document context)
-                                                             document (reactions/retain-compatible-auto-maps (:document result) previous)
+                                                             document (reactions/retain-compatible-atom-maps (:document result) previous)
                                                              bonds-changed? (not (identical? (:bonds previous) (:bonds document)))
                                                              document (cond-> document bonds-changed?
                                                                         (-> m/retain-brackets m/synchronize-groups m/reconcile-schemes ring-fills/retain))

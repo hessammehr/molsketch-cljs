@@ -100,11 +100,12 @@
   (->> (annotations/retain-lone-pairs before after) m/retain-arrow-anchors
        (mechanism-arrows/reflow-edited-ink before)))
 
-(defn commit [state document]
+(defn commit [state document & [{:keys [opened?]}]]
   (let [previous (get-in state [:history :present])
-        document (reactions/retain-compatible-auto-maps document previous)
-        document (if (identical? (:bonds document) (:bonds previous)) document
-                    (-> document m/retain-brackets m/synchronize-groups m/reconcile-schemes ring-fills/retain))
+        mapped (if opened? document (reactions/retain-compatible-atom-maps document previous))
+        removed-maps? (not= (:schemes document) (:schemes mapped))
+        document (if (identical? (:bonds mapped) (:bonds previous)) mapped
+                    (-> mapped m/retain-brackets m/synchronize-groups m/reconcile-schemes ring-fills/retain))
         document (reflow-annotations previous document)
         {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants previous document)
         document (cip/discard-cold-values previous document)
@@ -118,7 +119,8 @@
                 :transform-edit :alignment :branch-edit :reaction-edit :reaction-extension :bridge :structure-preview
                 :stereocentre-edit :alternative-edit :math-edit)
         (update :selection #(m/expand-selection document (set/intersection % items)))
-        (update :hover #(when (items %) %)))))
+        (update :hover #(when (items %) %))
+        (cond-> removed-maps? (assoc :message "Incompatible atom maps removed")))))
 
 (defn cancel [state]
   (cond-> (dissoc state :gesture :symbol-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
@@ -3008,11 +3010,12 @@
     (cond
       error state
       (and replacement? (not (contains? edited-fields :label))) (dissoc state :atom-edit)
-      :else (-> state (dissoc :atom-edit) (commit (or preview base))
+      :else (-> state (dissoc :atom-edit)
+                (assoc :message (cond replacement? "Group replaced" abbreviation? "Abbreviation updated"
+                                      id "Atom updated" :else "Atom placed"))
+                (commit (or preview base))
                 (assoc :selection (if-let [id (or result-id id)] #{[:nodes id]} #{}) :hover nil
-                       :tool (if (= :text (:tool state)) :text :select)
-                       :message (cond replacement? "Group replaced" abbreviation? "Abbreviation updated"
-                                      id "Atom updated" :else "Atom placed"))))))
+                       :tool (if (= :text (:tool state)) :text :select))))))
 
 (defn set-bond [state properties]
   (let [doc (document state)]

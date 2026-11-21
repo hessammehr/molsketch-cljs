@@ -12894,6 +12894,124 @@ test("export one mapped step of a drawn route as RXN and reopen it for editing",
   await countBonds(0);
 });
 
+test("correct the element of a mapped reaction intermediate in both steps", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const centres = [155, 530, 905];
+  const y = 345;
+  await tool("Ring");
+  for (const x of centres) await click(x, y);
+  await tool("Bond");
+  for (const x of centres) await drag([x + 36, y], [x + 72, y]);
+  await countBonds(21);
+  await tool("Oxygen (O)");
+  for (const x of centres) await click(x + 72, y);
+  await tool("Double bond");
+  await click(centres[0] + 54, y);
+  await tool("Arrow");
+  for (let step = 0; step < 2; step++) await drag([centres[step], y], [centres[step + 1], y]);
+
+  const shaft = canvas.locator('path[fill="none"][stroke-width]').first();
+  const midpoint = () => shaft.evaluate(path => {
+    const point = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [point.x, point.y];
+  });
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  const pickStep = scheme.getByLabel("Reaction step", { exact: true });
+  const pickRole = scheme.getByLabel("Pick reaction role");
+  const highlightedMaps = canvas.locator('[data-atom-map="existing"]');
+  const mapPrompt = scheme.getByText(/^Click a reactant atom, then its product atom/);
+  const openMaps = async () => {
+    await tool("Select");
+    await page.mouse.click(...await midpoint());
+    await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+    await pickRole.selectOption("atom-map");
+    await mapPrompt.waitFor();
+    assert.equal(await pickStep.locator("option").count(), 2);
+  };
+  const finishMaps = async action => {
+    await scheme.getByRole("button", { name: action, exact: true }).click();
+    await scheme.waitFor({ state: "detached" });
+  };
+  await openMaps();
+  for (let step = 0; step < 2; step++) {
+    await pickStep.selectOption(String(step));
+    await mapPrompt.waitFor();
+    assert.equal(await pickRole.inputValue(), "atom-map");
+    for (const offset of [36, 72]) {
+      await click(centres[step] + offset, y);
+      await click(centres[step + 1] + offset, y);
+    }
+    await highlightedMaps.nth(3).waitFor();
+  }
+  await finishMaps("Apply scheme");
+
+  const save = (format, name = "corrected-map-intermediate") => saveChainFixture(page, tools, name, format);
+  const mapsIn = file => {
+    const xml = new DOMParser().parseFromString(file.buffer.toString(), "application/xml");
+    const steps = Array.from(xml.getElementsByTagName("step"));
+    assert.equal(steps.length, 2);
+    assert.equal(steps[0].getAttribute("ReactionStepProducts"), steps[1].getAttribute("ReactionStepReactants"));
+    const elements = new Map(Array.from(xml.getElementsByTagName("n"), atom =>
+      [atom.getAttribute("id"), atom.getAttribute("Element") || "6"]));
+    return steps.map(step => {
+      const pairs = step.getAttribute("ReactionStepAtomMapManual").trim().split(/\s+/).filter(Boolean);
+      assert.equal(step.getAttribute("ReactionStepAtomMap").trim(), pairs.join(" "));
+      return pairs.map(id => elements.get(id));
+    });
+  };
+  const before = [["6", "6", "8", "8"], ["6", "6", "8", "8"]];
+  const corrected = [["6", "6"], ["6", "6"]];
+  const intact = await save("cdxml", "original-map-intermediate");
+  assert.deepEqual(mapsIn(intact), before);
+
+  await tool("Nitrogen (N)");
+  await click(centres[1] + 72, y);
+  await canvas.getByText(/^(NH2|H2N)$/).waitFor();
+  const editStatus = await page.getByRole("status").textContent();
+  assert.deepEqual(mapsIn(await save("cdxml")), corrected);
+  assert.equal(editStatus, "Incompatible atom maps removed");
+  await openMaps();
+  await click(centres[0] + 36, y);
+  await scheme.getByText("Click the corresponding product atom", { exact: true }).waitFor();
+  await canvas.press("ArrowRight");
+  await mapPrompt.waitFor();
+  assert.equal(await pickStep.inputValue(), "1");
+  assert.equal(await pickRole.inputValue(), "atom-map");
+  for (const step of ["0", "1"]) {
+    await pickStep.selectOption(step);
+    await highlightedMaps.nth(1).waitFor();
+    assert.equal(await highlightedMaps.count(), 2);
+  }
+  await screenshot(page, "corrected-intermediate-atom-maps.png");
+  await finishMaps("Cancel");
+  await canvas.press("ControlOrMeta+z");
+  assert.deepEqual(mapsIn(await save("cdxml")), before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  const xml = await save("cdxml");
+  assert.deepEqual(mapsIn(xml), corrected);
+  const binary = await save("cdx");
+  const open = async input => {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await page.getByRole("status").getByText(`Opened ${input.name}`, { exact: false }).waitFor();
+    await countBonds(21);
+  };
+  for (const input of [xml, binary]) {
+    await open(input);
+    await canvas.getByText(/^(NH2|H2N)$/).waitFor();
+    assert.deepEqual(mapsIn(await save("cdxml")), corrected);
+  }
+
+  // Opening a different drawing with the same object IDs retains its imported assignments.
+  await open(intact);
+  const legacy = new DOMParser().parseFromString(intact.buffer.toString(), "application/xml");
+  const firstManualMap = legacy.getElementsByTagName("step")[0].getAttribute("ReactionStepAtomMapManual");
+  const [, , , middleOxygen] = firstManualMap.trim().split(/\s+/);
+  Array.from(legacy.getElementsByTagName("n")).find(atom => atom.getAttribute("id") === middleOxygen).setAttribute("Element", "7");
+  await open({ ...intact, name: "legacy-mapped-intermediate.cdxml", buffer: Buffer.from(new XMLSerializer().serializeToString(legacy)) });
+  assert.deepEqual(mapsIn(await save("cdxml")), [["6", "6", "8", "7"], ["6", "6", "7", "8"]]);
+});
+
 test("save a mapped reaction with both shafts of its Bézier equilibrium arrow", async t => {
   const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
   const file = tools.getByText("File", { exact: true });
