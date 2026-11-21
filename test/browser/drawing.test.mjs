@@ -7468,7 +7468,7 @@ test("assemble the reference ouabain by sharing a template oxygen directly", asy
   }
 });
 
-test("link three separately drawn rings through two oxygen atoms", async t => {
+test("link three imported rings through two oxygen atoms", async t => {
   const { page, canvas, tools, point, drag, click, countBonds } = await drawing(t);
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   const status = page.getByRole("status");
@@ -7489,12 +7489,25 @@ test("link three separately drawn rings through two oxygen atoms", async t => {
   await tools.getByRole("button", { name: "6-membered ring" }).click();
   for (const x of [313, 438, 563]) await drag([x, 278], [x + 40, 255]);
   await countBonds(18);
-  const unchanged = await canvas.locator("[data-bond]").evaluateAll(bonds => bonds.map(bond => bond.outerHTML));
   const rx = 36 * Math.cos(Math.PI / 6);
-  const left = await point([313 + rx, 260]);
-  const centreLeft = await point([438 - rx, 260]);
-  const centreRight = await point([438 + rx, 260]);
-  const right = await point([563 - rx, 260]);
+  const sites = await Promise.all([313 + rx, 438 - rx, 438 + rx, 563 - rx].map(x => point([x, 260])));
+  const layer = canvas.locator("[data-canvas-layer]");
+  const transformSites = (sites, toModel) => layer.evaluate((layer, { sites, toModel }) => {
+    const viewport = layer.getScreenCTM();
+    const transform = toModel ? viewport.inverse() : viewport;
+    return sites.map(([x, y]) => {
+      const position = new DOMPoint(x, y).matrixTransform(transform);
+      return [position.x, position.y];
+    });
+  }, { sites, toModel });
+  const anchors = await transformSites(sites, true);
+  const source = await saveChainFixture(page, tools, "separate-aryl-rings", "cdx");
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles(source);
+  await status.getByText("Opened separate-aryl-rings.cdx", { exact: false }).waitFor();
+  await countBonds(18);
+  const unchanged = await canvas.locator("[data-bond]").evaluateAll(bonds => bonds.map(bond => bond.outerHTML));
+  const [left, centreLeft, centreRight, right] = await transformSites(anchors, false);
 
   await page.getByRole("button", { name: "Build bridge", exact: true }).click();
   await page.mouse.move(...left);
@@ -7549,6 +7562,9 @@ test("link three separately drawn rings through two oxygen atoms", async t => {
   await canvas.press("Control+z");
   await countBonds(20);
   await oxygenCount(1);
+  const afterUndo = await saveChainFixture(page, tools, "aryl-ether-after-undo", "cdxml");
+  const undoXML = new DOMParser().parseFromString(afterUndo.buffer.toString(), "application/xml");
+  assert.equal(undoXML.getElementsByTagName("fragment").length, 2);
   await canvas.press("Control+Shift+z");
   await countBonds(22);
   await click(800, 500);
@@ -7573,7 +7589,32 @@ test("link three separately drawn rings through two oxygen atoms", async t => {
   const xml = new DOMParser().parseFromString(downloads[0].buffer.toString(), "application/xml");
   assert.equal(xml.getElementsByTagName("fragment").length, 1);
   assert.equal(xml.getElementsByTagName("n").length, 20);
-  for (const payload of downloads) {
+  const ids = new Set(Array.from(xml.getElementsByTagName("n"), node => node.getAttribute("id")));
+  for (const bond of Array.from(xml.getElementsByTagName("b"))) {
+    assert.ok(ids.has(bond.getAttribute("B")) && ids.has(bond.getAttribute("E")));
+  }
+  const native = await Promise.all(["cdxml", "cdx"].map(async format => {
+    const name = `aryl-ether-links-resaved.${format}`;
+    const buffer = await readFile(new URL(`../fixtures/native/${name}`, import.meta.url));
+    return { name, buffer, mimeType: "application/octet-stream" };
+  }));
+  const centeredAtoms = document => {
+    const atoms = Array.from(document.getElementsByTagName("n"), node => ({
+      element: node.getAttribute("Element") || "6",
+      pos: node.getAttribute("p").split(" ").map(Number),
+    }));
+    const centre = [0, 1].map(axis => atoms.reduce((sum, atom) => sum + atom.pos[axis], 0) / atoms.length);
+    return atoms.map(({ element, pos: [x, y] }) => ({ element, x: x - centre[0], y: y - centre[1] }));
+  };
+  const control = new DOMParser().parseFromString(native[0].buffer.toString(), "application/xml");
+  const expected = centeredAtoms(control);
+  assert.equal(expected.length, 20);
+  for (const { element, x, y } of centeredAtoms(xml)) {
+    const offsets = expected.filter(atom => atom.element === element)
+      .map(atom => Math.hypot(x - atom.x, y - atom.y));
+    near(Math.min(...offsets), 0, 0.006);
+  }
+  for (const payload of [...downloads, ...native]) {
     await file.click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);

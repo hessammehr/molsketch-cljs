@@ -485,6 +485,29 @@
           (.then (fn [smiles] (is (apply = (array-seq smiles))) (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest native-chain-links-respect-source-fragment-ownership
+  (let [read-pair (fn [link style]
+                 (cdxml/read
+                  (str "<CDXML><page id='1'><fragment id='2'>"
+                       "<n id='3' p='0 30'/><n id='4' p='14.4 30'/><b id='5' B='3' E='4'/>"
+                       link "</fragment><fragment id='10'" style ">"
+                       "<n id='11' p='51.8 30'/><n id='12' p='66.2 30'/><b id='13' B='11' E='12'/>"
+                       "</fragment></page></CDXML>")))
+        join #(-> (editor/build-chain % {:atom 4 :join 11 :bonds 3}) :document chemdraw/write)
+        fragments #(filter (fn [object] (= 0x8003 (:tag object))) (source/objects %))
+        joined (join (read-pair "" ""))
+        [table] (fragments joined)
+        owned (set (map :id (filter #(= 0x8004 (:tag %)) (:children table))))
+        styled (join (read-pair "" " LineWidth='1.35'"))
+        old-link (-> (read-pair "<b id='6' B='4' E='11'/>" "") (m/sprout 3) chemdraw/write)]
+    (is (= 1 (count (fragments joined))))
+    (is (= {0x8004 6, 0x8005 5} (frequencies (map :tag (:children table)))))
+    (is (every? owned (mapcat source/references (filter #(= 0x8005 (:tag %)) (:children table)))))
+    (is (= 2 (count (fragments styled))))
+    (is (:cross-fragment-edits styled))
+    (is (= 2 (count (fragments old-link))))
+    (is (not (:cross-fragment-edits old-link)))))
+
 
 (deftest regular-bridge-routes-retain-the-host-and-mirror-cleanly
   (let [{:keys [document atoms]} (construction/ring m/blank {:at [50 65] :size 6})

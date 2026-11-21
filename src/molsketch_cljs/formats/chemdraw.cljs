@@ -1450,15 +1450,19 @@
               :when (and (not= old current) (nil? (get-in document [:nodes old])))]
           [old current])))
 
-(defn- cross-fragment-bond-targets [document baseline]
-  (let [owner (fn [id] (some-> (get-in baseline [:nodes id :cdx-path]) pop pop))]
-    (keep (fn [[id bond]]
-            (when (not= (:nodes bond) (get-in baseline [:bonds id :nodes]))
-              (let [[a b] (m/ends bond)
-                    a-owner (owner a)
-                    b-owner (owner b)]
-                (when (and a-owner b-owner (not= a-owner b-owner)) a))))
-          (:bonds document))))
+(defn- cross-fragment-link-targets [document baseline]
+  ;; The new path may pass through atoms that have no source fragment.
+  ;; Restrict the walk to changed connections so unrelated edits leave old links intact.
+  (let [bonds (into {} (remove (fn [[id bond]]
+                                 (= (:nodes bond) (get-in baseline [:bonds id :nodes]))))
+                    (:bonds document))
+        atoms (into #{} (mapcat :nodes) (vals bonds))
+        owner (fn [id] (some-> (get-in baseline [:nodes id :cdx-path]) pop pop))]
+    (keep (fn [component]
+            (let [sources (keep (fn [id] (when-let [path (owner id)] [id path])) component)]
+              (when (next (distinct (map second sources)))
+                (apply min (map first sources)))))
+          (m/components {:nodes (select-keys (:nodes document) atoms) :bonds bonds}))))
 
 (defn plain-connection-table? [{:keys [properties children xml]}]
   (and (every? (into #{0xa 0x204 0x501} (vals geometry-styles)) (keys properties))
@@ -1734,7 +1738,7 @@
                                tree (kind document))) tree [:nodes :bonds :objects])
         present (m/all-items document)
         rewired (rewired-atom-references document baseline)
-        joined (into (set (vals rewired)) (cross-fragment-bond-targets document baseline))
+        joined (into (set (vals rewired)) (cross-fragment-link-targets document baseline))
         tree (reduce-kv source/replace-reference (write-abbreviations document resources tree) rewired)
         retained-steps (into #{} (map :id) (mapcat val (:schemes (m/retain-schemes document))))
         tree (source/restrict-tree tree baseline present partial? retained-steps)
