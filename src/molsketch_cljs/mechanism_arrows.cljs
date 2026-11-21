@@ -172,7 +172,24 @@
     (m/fit-arrow-ends arrow endpoints)
     (-> arrow (move-end :from from) (move-end :to to))))
 
-(defn- fit-ends [document arrow contacts]
+(defn- clearance-shortfall [document endpoint contact style]
+  (let [offset (v/displacement (:point contact) endpoint)
+        minimum (clear-end document contact offset style)]
+    (v/inner-product (v/normalize offset 1) (v/displacement endpoint minimum))))
+
+(defn- preserves-clearance? [{before :document original :arrow} document arrow contacts style]
+  (let [path (arrows/path arrow)
+        previous-style (drawing/style before original)]
+    (every? (fn [[end {:keys [point] :as contact}]]
+              (let [endpoint (arrow end)
+                    offset (v/displacement point endpoint)
+                    old (attached-contact before (original end) (:anchor contact))]
+                (and old (pos? (v/inner-product offset (inward-tangent path end)))
+                     (<= (clearance-shortfall document endpoint contact style)
+                         (+ (max 0 (clearance-shortfall before (original end) old previous-style)) 1e-8)))))
+            contacts)))
+
+(defn- fit-ends [document arrow contacts & [previous]]
   (let [ends [:from :to]
         [from to :as centres] (mapv #(get-in contacts [% :point] (arrow %)) ends)
         style (drawing/style document arrow)
@@ -185,7 +202,11 @@
                                              (arrow end))) ends)]
         (when (clear-span? from to start end width)
           (let [anchors (reduce-kv #(assoc %1 %2 (:anchor %3)) (:anchors arrow) contacts)
-                fitted (m/with-arrow-anchors (move-ends arrow clipped) anchors)]
+                placed (if (and previous (clear-span? from to (:from arrow) (:to arrow) width)
+                                (preserves-clearance? previous document arrow contacts style))
+                         arrow
+                         (move-ends arrow clipped))
+                fitted (m/with-arrow-anchors placed anchors)]
             (fit-contact-heads document fitted contacts)))))))
 
 (defn attach-end [document arrow end contact]
@@ -199,15 +220,38 @@
               [end anchor])))
         [:from :to]))
 
-(defn refit-transformed-anchors [before after & [require-clearance?]]
+(defn- rigid-translation? [before after]
+  (< (v/distance-squared (v/displacement (:from before) (:from after))
+                         (v/displacement (:to before) (:to after))) 1e-16))
+
+(defn- translation-anchors [after original arrow moved]
+  (if (= 1 (count moved))
+    (let [[moved-end moved-anchor] (first moved)
+          end (if (= :from moved-end) :to :from)
+          anchor (get-in arrow [:anchors end])
+          fixed (:point (attached-contact after (arrow end) anchor))
+          moving (:point (attached-contact after (arrow moved-end) moved-anchor))]
+      ;; A moved molecule can pass the fixed attachment and approach its other side.
+      (if (and fixed moving (= anchor (get-in original [:anchors end]))
+               (let [outward (v/displacement fixed (arrow end))]
+                 (and (neg? (v/inner-product outward (v/displacement fixed moving)))
+                      (neg? (v/inner-product outward (inward-tangent (arrows/path arrow) end))))))
+        (sort-by first (conj (vec moved) [end anchor]))
+        moved))
+    moved))
+
+(defn refit-transformed-anchors [before after & [{:keys [require-clearance? translation?]}]]
   ;; Upright type and stroke widths do not follow the coordinate transform.
   (reduce-kv (fn [document id original]
                (let [arrow (get-in document [:objects id])
-                     moved (moved-anchors original arrow)
+                     moved (when (and (seq (:anchors arrow)) (not (and translation? (rigid-translation? original arrow))))
+                             (moved-anchors original arrow))
+                     moved (if translation? (translation-anchors after original arrow moved) moved)
                      contacts (into (array-map) (keep (fn [[end anchor]]
                                                         (when-let [contact (attached-contact after (arrow end) anchor)]
                                                           [end contact]))) moved)
-                     fitted (when (seq contacts) (fit-ends after arrow contacts))]
+                     fitted (when (seq contacts)
+                              (fit-ends after arrow contacts (when translation? {:document before :arrow original})))]
                  (cond
                    (and require-clearance?
                         (or (and (seq contacts) (nil? fitted))

@@ -277,10 +277,11 @@
       (let [state (if continuing? state (finish-nudge state))
             base (get-in state [:history :present])
             selection (m/expand-selection base (:selection state))
-            offset (v/translate (get-in state [:nudge :offset] [0 0]) delta)]
-        (assoc state :nudge {:key key :offset offset
-                             :preview (arrange/translate base selection offset)}
-               :message "Moving selection · Esc cancels"))
+            offset (v/translate (get-in state [:nudge :offset] [0 0]) delta)
+            {:keys [document mechanism-error]} (arrange/translation base selection offset)]
+        (if mechanism-error (assoc state :message (.-message mechanism-error))
+          (assoc state :nudge {:key key :offset offset :preview document}
+                 :message "Moving selection · Esc cancels")))
       state)))
 
 (defn reaction-selection [document selection hover]
@@ -1572,12 +1573,14 @@
                (reaction-geometry/condition-drop base condition-drag delta))
         separator (when (and drop? plus-drag) (separator-drop base plus-drag delta))
         motion (or drop separator (when (:document join) join) (arrange/translation working moving offset))
-        spacing (reaction-spacing-message motion)]
+        spacing (reaction-spacing-message motion)
+        clearance-error (some-> (:mechanism-error motion) .-message)]
     (update state :gesture assoc :branch-preview nil :guides (:guides snap) :join-preview join
             :condition-drop (when drop (dissoc drop :document))
             :plus-drop (:link separator)
-            :selection-preview (or (:selection join) (:selection copy) (:molecule whole)) :reaction-spacing-message spacing
-            :drag-hint (or spacing
+            :selection-preview (when-not clearance-error (or (:selection join) (:selection copy) (:molecule whole)))
+            :reaction-spacing-message spacing :clearance-error clearance-error
+            :drag-hint (or clearance-error spacing
                            (cond copy "Duplicating artwork · Release Alt to move the original"
                                  (and free? atom-drag) "Moving atom freely"
                                  (:limited? pivot) "Rotation limited by stereochemistry · Alt to reshape"
@@ -1597,7 +1600,7 @@
                                        "Drag near a reaction arrow to move the condition · Alt duplicates"
                                        :else "Drag near a reaction arrow to link the caption · Shift bypasses")
                                  duplicate "Moving artwork · Alt to duplicate"))
-            :preview (:document motion))))
+            :preview (when-not clearance-error (:document motion)))))
 
 (defn- preview-branch-drag [state {:keys [base start view branch-side branch-preview]} point {:keys [shift]}]
   (let [pivot (get-in base [:nodes (:fixed branch-side) :pos])
@@ -1610,7 +1613,7 @@
         draft (or branch-preview {:side branch-side :angle 0 :preview base})
         {:keys [preview limited? reaction-spacing-message] :as motion} (branch-motion base draft requested)]
     (update state :gesture assoc :guides nil :join-preview nil :selection-preview nil
-            :preview preview :branch-preview (assoc motion :delta delta)
+            :preview preview :clearance-error nil :branch-preview (assoc motion :delta delta)
             :reaction-spacing-message reaction-spacing-message
             :drag-hint (or reaction-spacing-message
                            (if limited? "Rotation limited by stereochemistry"
@@ -2274,10 +2277,10 @@
     (case mode
       :pan (repoint (if (some state [:reaction-extension :alignment :structure-preview :branch-edit :alternative-edit])
                       (dissoc state :gesture) (cancel state)))
-      :move (let [{:keys [join-preview condition-drop plus-drop selection-preview click-selection]} (:gesture state)
+      :move (let [{:keys [join-preview condition-drop plus-drop selection-preview click-selection clearance-error]} (:gesture state)
                   {:keys [target error selection kind]} join-preview]
               (cond
-                (and moved? error) (assoc (cancel state) :message error)
+                (and moved? (or clearance-error error)) (assoc (cancel state) :message (or clearance-error error))
                 (and moved? target) (-> state (commit doc)
                                         (assoc :selection (m/expand-selection doc selection) :hover nil
                                                :message (if (= kind :bonds) "Rings fused" "Atoms joined")))

@@ -152,6 +152,20 @@
     (is (thrown-with-msg? js/Error #"Leave more space" (arrange/scale drawing items 0.02 [80 70])))
     (is (thrown-with-msg? js/Error #"Leave more space" (arrange/transform drawing items {:factor 0.02})))))
 
+(deftest nudging-toward-a-fixed-arrow-end-keeps-the-last-clear-position
+  (let [drawing (assoc-in attached-arrow-drawing [:nodes 1 :pos 1] 3)
+        state (assoc (editor/create drawing) :selection #{[:nodes 1]})
+        blocked (editor/nudge state "ArrowRight" [18 0] false)
+        first-step (editor/nudge state "ArrowRight" [4 0] false)
+        edge (editor/nudge first-step "ArrowRight" [14 0] true)
+        finished (editor/finish-nudge edge)]
+    (is (= drawing (editor/document blocked) (editor/document (editor/finish-nudge blocked))))
+    (is (str/includes? (:message blocked) "Leave more space"))
+    (is (= [4 3] (get-in (editor/document edge) [:nodes 1 :pos])))
+    (is (= (editor/document first-step) (editor/document edge) (editor/document finished)))
+    (is (str/includes? (:message edge) "Leave more space"))
+    (is (= drawing (editor/document (editor/undo finished))))))
+
 (deftest chemdraw-resaved-mechanism-attachments-resolve-renumbered-arrows
   (let [path "test/fixtures/native/mechanism-attachments-roundtrip"]
     (doseq [document [(cdxml/read (fs/readFileSync (str path ".cdxml") "utf8"))

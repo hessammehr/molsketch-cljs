@@ -12520,6 +12520,37 @@ test("transform a mechanism arrow with both isotope-labelled molecules", async t
   await page.mouse.up();
   await waitPath(original);
 
+  const leftScreen = await point(left);
+  const fixedTip = (await ends(true))[1];
+  const towardTip = factor => leftScreen.map((value, i) => value + factor * (fixedTip[i] - value));
+  await page.mouse.dblclick(...leftScreen);
+  await blockedDrag.waitFor({ state: "detached" });
+  await page.mouse.move(...leftScreen);
+  await page.mouse.down();
+  await page.mouse.move(...towardTip(1));
+  await screenshot(page, "mechanism-crowded-drag.png");
+  await blockedDrag.waitFor();
+  await waitPath(original);
+  await page.mouse.move(...towardTip(0.5));
+  await blockedDrag.waitFor({ state: "detached" });
+  await checkSpacing();
+  assert.notEqual(await path(), original);
+  (await ends())[1].forEach((value, i) => near(value, initialEnds[1][i], 0.0001));
+  await page.mouse.move(fixedTip[0] + 110, fixedTip[1] + 45);
+  await page.waitForFunction(x => {
+    const head = document.querySelector('svg.canvas path[stroke-width][fill]:not([fill="none"])');
+    return head?.getPointAtLength(0).matrixTransform(head.getScreenCTM()).x > x;
+  }, fixedTip[0] + 15);
+  const [[tailAcross], [tipAcross]] = await ends(true);
+  const fixedLabel = await secondLabel.boundingBox();
+  assert.ok(tipAcross > fixedLabel.x + fixedLabel.width - 4 && tailAcross - tipAcross > 12,
+    "the arrow approaches the stationary label from the clear side after crossing it");
+  await screenshot(page, "mechanism-move-across-attachment.png");
+  await page.mouse.move(...towardTip(1));
+  await blockedDrag.waitFor();
+  await page.mouse.up();
+  await waitPath(original);
+
   const scale = async () => {
     await canvas.press("ControlOrMeta+a");
     await canvas.press("Shift+d");

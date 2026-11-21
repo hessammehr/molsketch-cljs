@@ -122,11 +122,18 @@
 
 (defn translation [document selection offset]
   (let [items (transform-items document selection)]
-    (reaction-geometry/reflow-participants document
-      (m/transform-selection document items #(v/translate % offset)) items)))
+    (try
+      (let [moved (m/transform-selection document items #(v/translate % offset))
+            fitted (mechanism-arrows/refit-transformed-anchors document moved {:require-clearance? true :translation? true})]
+        (reaction-geometry/reflow-participants document fitted items))
+      (catch :default error
+        (if (= :mechanism-clearance (:feature (ex-data error)))
+          {:document document :mechanism-error error}
+          (throw error))))))
 
 (defn translate [document selection offset]
-  (:document (translation document selection offset)))
+  (let [{:keys [document mechanism-error]} (translation document selection offset)]
+    (if mechanism-error (throw mechanism-error) document)))
 
 (defn transform-artwork [document selection f & [stationary]]
   ;; Move the visible centre of a caption while keeping its own baseline angle.
@@ -707,7 +714,7 @@
         (transform-artwork document (transform-items document selection) resize)))))
 
 (defn scale [document selection factor origin]
-  (mechanism-arrows/refit-transformed-anchors document (scale-artwork document selection factor origin) true))
+  (mechanism-arrows/refit-transformed-anchors document (scale-artwork document selection factor origin) {:require-clearance? true}))
 
 (defn placement-center [document selection]
   (let [selection (m/expand-selection document selection)
@@ -723,7 +730,7 @@
     (when-not (every? js/Number.isFinite delta)
       (throw (ex-info "The transform exceeds the drawing’s coordinate range" {})))
     (mechanism-arrows/refit-transformed-anchors document
-      (if (every? zero? delta) result (translate result selection delta)) true)))
+      (if (every? zero? delta) result (translate result selection delta)) {:require-clearance? true})))
 
 (defn- box-frame [[l t r b :as box] zoom pair & [to-world]]
   (let [point (or to-world
