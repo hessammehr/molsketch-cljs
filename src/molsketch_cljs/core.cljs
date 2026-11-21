@@ -667,7 +667,9 @@
             (and (= lower "d") (.-shiftKey event)) (do (swap! app-state editor/begin-transform-edit) true)
             (= lower "e") (do (swap! app-state editor/expand-abbreviations) true)
             (#{"+" "="} key) (do (swap! app-state editor/adjust-charge 1 true) true)
-            (= key "-") (do (swap! app-state editor/adjust-charge -1 true) true)
+            (#{"-" "−"} key) (do (swap! app-state editor/adjust-charge -1 true) true)
+            (or (= key "‡") (and (= lower "g") (.-shiftKey event) (not (.-altKey event))))
+            (do (when-not (.-repeat event) (swap! app-state editor/toggle-transition-state)) true)
             (= key ".") (do (swap! app-state editor/cycle-radical) true)
             (and (= lower "v") (.-shiftKey event))
             (do (when-not (.-repeat event)
@@ -1920,7 +1922,7 @@
                [^{:key :double-dagger}
                 [menu-action session [tool-icons/icon :double-dagger]
                  #(swap! app-state editor/arm-transition-state)
-                 {:aria-label "Toggle transition-state double dagger" :title "Toggle transition-state double dagger"
+                 {:aria-label "Toggle transition-state double dagger" :title "Transition-state double dagger (Shift+G)"
                   :pressed (= :transition-state (:tool state))}]])
        4]
       {:aria-label "Bracket styles" :title "Bracket styles (↓)"
@@ -2016,6 +2018,7 @@
      ["Chlorine, nitrogen, oxygen aliases" "L W Q"]
      ["Add a bond to an atom" "0 / 1"] ["Double bond left / right / centre" "L / R / C"]
      ["Adjust charge on atom or brackets" "+ / −"]
+     ["Toggle the transition-state mark on brackets" "Shift + G"]
      ["Switch aromatic ring depiction" "M"]
      ["Invert a stereocentre" "Shift + I"]
      ["Reshape an atom / duplicate a selection" "Option/Alt + drag"]
@@ -2270,6 +2273,8 @@
       fusion (str action "fuse · [ / ] switch side")
       shared-atom (str action "share the atom" (hydrogen-replacement-note replaced-hydrogens)))))
 
+(def ^:private bracket-annotation-hint "+ / − adjusts bracket charge · Shift+G toggles ‡")
+
 (defn tool-hint [state]
   (or (when (= :symbol-move (get-in state [:gesture :mode])) "Release to place · Esc cancels")
       (when-let [{:keys [symbol]} (or (editor/selected-symbol state) (editor/hover-symbol state))]
@@ -2280,7 +2285,7 @@
               (editor/selected-following-step state) "Drag the shaft to move · Drag an end onto a molecule to reconnect"
               (editor/selected-arrow state) "Drag the shaft to move · Use the centre handle to bend"
               (= :bracket (:kind (get-in (editor/document state) (:hover state))))
-              "+ / − sets bracket charge · Right-click for the transition-state mark"
+              bracket-annotation-hint
               :else "Double-click an atom or bond to select its molecule · Enter to edit")
     :lasso "Drag around artwork to select"
     :transition-state "Click a bracket to toggle its transition-state mark"
@@ -2301,11 +2306,16 @@
               (m/dative-bond? properties) "Drag from the donor atom to the acceptor"
               :else (str (or label "Single") " bond · Click an atom or drag")))
     :element (str (name (:element-tool state)) " · Click an atom to replace it, or click blank space to add one")
-    :shape (let [rectangle? (= :rectangle (:shape-brush state))]
-             (str (if rectangle? "Rectangle" "Oval")
-                  (if (:gesture state) " · Release to draw" " · Drag to draw")
-                  (if rectangle? " · Shift makes a square" " · Shift makes a circle")
-                  " · Option/Alt draws from the centre"))
+    :shape (if-let [title (some (fn [[shape _ title]] (when (= shape (:shape-brush state)) title)) bracket-presets)]
+             (cond
+               (:gesture state) "Release to draw brackets"
+               (:hover state) bracket-annotation-hint
+               :else (str title " · Drag to enclose artwork"))
+             (let [rectangle? (= :rectangle (:shape-brush state))]
+               (str (if rectangle? "Rectangle" "Oval")
+                    (if (:gesture state) " · Release to draw" " · Drag to draw")
+                    (if rectangle? " · Shift makes a square" " · Shift makes a circle")
+                    " · Option/Alt draws from the centre")))
     :ring (let [{:keys [error link replaced-hydrogens]} (or (:gesture state) (:ring-preview state))]
             (or error
                 (str (if (= :ring (get-in state [:gesture :mode]))

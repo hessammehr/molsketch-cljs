@@ -329,7 +329,7 @@
                     [:button {:type "button" :role "menuitem" :aria-label action :title (str action " (" sign ")")
                               :on-click #(choose! session #{target} (fn [] (swap! app-state editor/adjust-charge delta)) false)}
                      (str "Charge " sign)])]
-                 [:button {:type "button" :role "menuitem"
+                 [:button {:type "button" :role "menuitem" :title "Toggle transition-state double dagger (Shift+G)"
                            :on-click #(choose! session #{target} (fn [] (swap! app-state editor/toggle-transition-state)) false)}
                   "Toggle transition-state double dagger"]]
        :text [:<>

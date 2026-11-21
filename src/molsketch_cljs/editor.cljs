@@ -903,10 +903,11 @@
 (defn selection-frame [state]
   (let [{:keys [mode frame transformation selection]} (:gesture state)]
     (cond
-      (= :transform mode) (case (:operation transformation)
-                            :stretch (arrange/selection-frame (document state) selection (:zoom frame))
-                            (:rotate :scale) (arrange/moved-frame frame transformation (document state) selection)
-                            frame)
+      (= :transform mode)
+      (cond
+        (:pair frame) (arrange/selection-frame (document state) selection (:zoom frame))
+        transformation (arrange/moved-frame frame transformation (document state) selection)
+        :else frame)
       (and (#{:select :lasso} (:tool state)) (not (#{:box :lasso} mode)))
       (arrange/selection-frame (document state) (or (get-in state [:gesture :selection-preview]) (:selection state))
                                (get-in state [:view :zoom])))))
@@ -1975,7 +1976,9 @@
                                 (bracket-target state point)
                                 (when-let [id (annotation-target state point)] [:nodes id]))
                               (target state point)))))
-          (:plus :shape) (assoc state :cursor point :hover nil)
+          :plus (assoc state :cursor point :hover nil)
+          :shape (assoc state :cursor point
+                        :hover (when (brackets/shapes (:shape-brush state)) (bracket-target state point)))
           :ring (cond-> (assoc state :cursor point :hover (ring-target state point))
                   (not (:ring-preview-paused? state)) (dissoc :message))
           :arrow (cond-> (assoc state :hover (target state point) :cursor point)
@@ -2124,7 +2127,7 @@
       :ring (if (get-in state [:gesture :error]) (cancel state)
               (assoc (commit state doc) :selection (get-in state [:gesture :selection])
                      :hover nil :ring-preview-paused? true :message "Ring added"))
-      :shape (if (get-in state [:gesture :preview]) (commit state doc) (cancel state))
+      :shape (repoint (if (get-in state [:gesture :preview]) (commit state doc) (cancel state)))
       :symbol-move (let [target (:symbol-target gesture)
                          state (if moved? (commit state doc) (cancel state))]
                      (repoint (cond-> state

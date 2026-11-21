@@ -7720,16 +7720,19 @@ test("change bracket charge from the keyboard and add an attached transition-sta
   const marks = canvas.locator("[data-repeat-bracket]");
   const annotation = canvas.locator("[data-bracket-annotation]");
   const label = text => annotation.getByText(text, { exact: true });
+  const status = page.getByRole("status");
   await tool("Bond");
   await drag([365, 320], [401, 320]);
   await countBonds(1);
   await tool("Brackets");
+  await status.getByText("Square brackets · Drag to enclose artwork", { exact: true }).waitFor();
   await drag([260, 235], [520, 415]);
   await marks.nth(1).waitFor();
-  await tool("Select");
-  await page.mouse.move(...await point([260, 320]));
+  await status.getByText("+ / − adjusts bracket charge · Shift+G toggles ‡", { exact: true }).waitFor();
+  // Apply a charge at the corner where the bracket drag just finished.
   await canvas.press("Shift+Equal");
   await label("+").waitFor();
+  await page.mouse.move(...await point([260, 320]));
   await canvas.press("=");
   await label("2+").waitFor();
   assert.equal(await annotation.count(), 1);
@@ -7738,9 +7741,19 @@ test("change bracket charge from the keyboard and add an attached transition-sta
   await label("+").waitFor();
   await canvas.press("-");
   await annotation.waitFor({ state: "detached" });
+  await canvas.press("Shift+g");
+  await label("‡").waitFor();
+  await canvas.dispatchEvent("keydown", { key: "‡", code: "Digit7", altKey: true, shiftKey: true });
+  await annotation.waitFor({ state: "detached" });
+  assert.equal(await canvas.locator("[data-bond]").count(), 1);
+  await tool("Select");
   await click(520, 320);
   await page.mouse.move(...await point([655, 470]));
   await canvas.press("-");
+  await label("−").waitFor();
+  await canvas.press("Shift+g");
+  await label("‡ −").waitFor();
+  await canvas.press("Shift+g");
   await label("−").waitFor();
   await tools.getByLabel("Bracket styles", { exact: true }).click();
   await tool("Toggle transition-state double dagger");
@@ -7755,6 +7768,18 @@ test("change bracket charge from the keyboard and add an attached transition-sta
   const after = await annotation.boundingBox();
   near(after.x - before.x, 22, 0.7);
   near(after.y - before.y, 35, 0.7);
+  assert.deepEqual(await lineGeometry(canvas), bond);
+  const topRight = await canvas.locator('[data-transform-handle="1"]').boundingBox();
+  assert.ok(topRight.x > after.x + after.width || topRight.y + topRight.height < after.y,
+    `The bracket handle ${JSON.stringify(topRight)} must clear the dagger and charge ${JSON.stringify(after)}`);
+  const handle = [topRight.x + topRight.width / 2, topRight.y + topRight.height / 2];
+  await page.mouse.move(...handle);
+  await page.mouse.down();
+  await page.mouse.move(handle[0] + 30, handle[1] - 15, { steps: 4 });
+  await page.mouse.up();
+  const resized = await annotation.boundingBox();
+  near(resized.x - after.x, 30, 0.7);
+  near(resized.y - after.y, -15, 0.7);
   assert.deepEqual(await lineGeometry(canvas), bond);
   await screenshot(page, "transition-state-brackets.png");
 

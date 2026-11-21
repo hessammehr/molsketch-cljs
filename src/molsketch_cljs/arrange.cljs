@@ -305,8 +305,8 @@
         pad (/ 8 zoom)
         corners (mapv point [[(- l pad) (- t pad)] [(+ r pad) (- t pad)]
                              [(+ r pad) (+ b pad)] [(- l pad) (+ b pad)]])
-        anchors (if pair (mapv point [[l t] [r t] [r b] [l b]]) corners)
-        [x _ :as pivot] (center box)
+        anchors (if pair (mapv point (v/box-corners (:box pair))) corners)
+        [x _ :as pivot] (center (or (:box pair) box))
         top [x (- t pad)]
         grips (mapv (fn [i p]
                       (cond-> {:id i :operation (if pair :stretch :scale) :point p
@@ -319,7 +319,12 @@
 
 (defn selection-frame [document selection zoom]
   (if-let [pair (brackets/selected-pair document selection)]
-    (box-frame (:box pair) zoom pair)
+    (let [marks (keep #(drawing/bracket-annotation document (get-in document %)) (:items pair))
+          vertices (for [{[a b] :box} marks
+                         corner (v/box-corners (into a b))]
+                     (mapv #(v/inner-product % corner) (:axes pair)))
+          outline (v/points-box (into (v/box-corners (:box pair)) vertices))]
+      (box-frame outline zoom pair))
     (let [ids (m/selection-nodes document selection)
           objects (keep (fn [[kind id]] (when (= :objects kind) id)) selection)]
       (when (or (> (+ (count ids) (count objects)) 1)
