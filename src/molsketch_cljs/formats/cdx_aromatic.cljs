@@ -72,7 +72,7 @@
 
 (defn- native-circle? [graphic]
   (and (= 0x8007 (:tag graphic)) (= 4 (native-number graphic 0xa00))
-       (= 1 (native-number graphic 0xa04)) (nil? (native-number graphic 0x13))
+       (= 1 (native-number graphic 0xa04)) (not (source/superseded-graphic? graphic))
        (pos? (or (native-number graphic 0x11) 1))))
 
 (defn match-circle [{:keys [points]} graphic]

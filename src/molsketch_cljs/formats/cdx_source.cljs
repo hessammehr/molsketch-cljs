@@ -40,8 +40,12 @@
                   (update :children #(mapv visit %))))]
       (visit tree))))
 
-(defn plus-symbol? [{:keys [tag properties]}]
-  (and (= tag 0x8007) (not (contains? properties 0x13))
+(defn superseded-graphic? [{:keys [tag properties]}]
+  ;; The SDK lists 0x12, while modern ChemDraw files also use 0x13.
+  (and (= tag 0x8007) (or (contains? properties 0x12) (contains? properties 0x13))))
+
+(defn plus-symbol? [{:keys [tag properties] :as object}]
+  (and (= tag 0x8007) (not (superseded-graphic? object))
        (not (seq (get properties 0xe)))
        (= 7 (cdx/integer (get properties 0xa00 [0]) false))
        (= 8 (cdx/integer (get properties 0xa07 [0]) false))))

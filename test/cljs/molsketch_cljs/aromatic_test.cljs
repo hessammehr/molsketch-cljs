@@ -1,6 +1,7 @@
 (ns molsketch-cljs.aromatic-test
   (:require [cljs.test :refer-macros [async deftest is]]
             [clojure.string :as str]
+            [clojure.walk :as walk]
             [molsketch-cljs.aromatic :as aromatic]
             [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.drawing :as drawing]
@@ -11,6 +12,7 @@
             [molsketch-cljs.formats.emf :as emf]
             [molsketch-cljs.formats.native :as native]
             [molsketch-cljs.formats.svg :as svg]
+            [molsketch-cljs.formats.xml :as xml]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.transfer :as transfer]
             [molsketch-cljs.emf-test :refer [records]]
@@ -191,6 +193,98 @@
           [{:keys [items]}] (filter #(= :native-aromatic-orders (:kind %)) (:warnings native))]
       (is (seq items))
       (is (every? affected items)))))
+
+(defn- artwork-control [directory]
+  (cdxml/read (fs/readFileSync (str "test/fixtures/" directory "/aromatic-native-alternatives.cdxml") "utf8")))
+
+(defn- control-object [document id]
+  (some #(when (= id (:id %)) %) (source/objects (get-in document [:cdx-source :tree]))))
+
+(defn- native-stroke-slices [paths [x y]]
+  (sort (for [path paths
+              :let [d (.getAttribute path "d")]
+              :when (and (= "#000000" (.getAttribute path "fill")) (re-matches #"[MLZ0-9., -]+" d))
+              :let [scale (js/Number (second (re-find #"^matrix\(([-.0-9]+) " (.getAttribute path "transform"))))
+                    points (mapv (fn [[_ a b]] [(* scale (js/Number a)) (* scale (js/Number b))])
+                                 (re-seq #"([-.0-9]+),([-.0-9]+)" d))
+                    cuts (sort (keep (fn [[[ax ay] [bx by]]]
+                                       (when (or (< ax x bx) (< bx x ax))
+                                         (+ ay (* (- by ay) (/ (- x ax) (- bx ax))))))
+                                     (partition 2 1 (conj points (first points)))))]
+              [low high] (partition 2 cuts)
+              :when (< (- y 2) low high (+ y 2))]
+          [(- low y) (- high y)])))
+
+(deftest grouped-aromatic-artwork-keeps-orders-and-stroke-width-in-chemdraw
+  (async done
+    (let [authored (artwork-control "transfer")
+          saved (artwork-control "native")
+          fragment-bonds (fn [document id] (filter #(= 0x8005 (:tag %)) (:children (control-object document id))))
+          orders (fn [document id] (mapv #(chemdraw/number-prop % 0x600 1) (fragment-bonds document id)))
+          group-count (fn [document id tag]
+                        (count (filter #(= tag (:tag %)) (:children (control-object document id)))))
+          represented (fn [document] (count (filter #(seq (get-in % [:properties 0xe]))
+                                                    (:children (control-object document 9990)))))
+          part (fn [id]
+                 (let [atoms (keep #(when (= 0x8004 (:tag %)) [:nodes (:id %)])
+                                   (:children (control-object saved id)))]
+                   (m/selected-document saved (set atoms))))
+          paths (array-seq (js/Array.from (.getElementsByTagName
+                                          (xml/parse (fs/readFileSync "test/fixtures/native/aromatic-native-alternatives.svg" "utf8"))
+                                          "path")))
+          thin (native-stroke-slices paths [171.8 219.704])
+          grouped (native-stroke-slices paths [171.8 514.704])]
+      (doseq [id [3165 8165 9165]]
+        (is (= (orders authored id) (orders saved id)))
+        (is (= {1 6, 2 5} (frequencies (orders saved id)))))
+      (doseq [id [8990 9990]]
+        (is (= 1 (group-count saved id 0x8003)))
+        (is (= 2 (group-count saved id 0x8008)))
+        (is (= 5 (group-count saved id 0x8021))))
+      (is (= 5 (represented authored)))
+      (is (zero? (represented saved)))
+      (is (= 2 (count thin)))
+      (is (every? (fn [[a b]] (< 0.44 (- b a) 0.46)) thin))
+      (is (< 0.66 (- (ffirst (rest thin)) (second (first thin))) 0.70))
+      (is (= 1 (count grouped)))
+      (is (every? (fn [[a b]] (< 0.89 (- b a) 0.93)) grouped))
+      (is (= {128 6} (frequencies (orders saved 11064))))
+      (is (= {128 11} (frequencies (orders authored 11165))))
+      (is (= {1 4, 128 7} (frequencies (orders saved 11165))))
+      (-> (js/Promise.all #js [(chemistry/write-smiles (part 3165))
+                              (chemistry/write-smiles (part 8165))
+                              (.catch (chemistry/write-smiles (part 11165)) (constantly :invalid))])
+          (.then (fn [[thin-graph grouped-graph changed-graph]]
+                   (is (= "c1ccc2ccccc2c1" thin-graph grouped-graph))
+                   (is (= :invalid changed-graph))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest superseded-circles-do-not-reinterpret-aromatic-bonds
+  (let [original (artwork-control "native")
+        atoms (into #{} (comp (filter #(= 0x8004 (:tag %))) (map #(vector :nodes (:id %))))
+                    (:children (control-object original 11064)))
+        control (m/selected-document original atoms)
+        tree (chemdraw/write control)
+        circle (first (native-circles tree))
+        replacement-id (inc (source/maximum-id tree))
+        replacement (-> circle (assoc :id replacement-id) (update :properties dissoc 0xa04))]
+    (is (= 1 (count (m/current-aromatic control))))
+    (is (some? circle))
+    (doseq [superseded [0x12 0x13]
+            order [1 128]
+            :let [patched (walk/postwalk (fn [object]
+                                         (case (:tag object)
+                                           0x8003 (update object :children conj replacement)
+                                           0x8005 (assoc-in object [:properties 0x600] (cdx/bytes order 2))
+                                           0x8007 (assoc-in object [:properties superseded] (cdx/bytes replacement-id 4))
+                                           object))
+                                       tree)
+                  readback (chemdraw/read (cdx/read (cdx/write patched)))]]
+      (is (empty? (m/current-aromatic readback)))
+      (is (empty? (m/native-aromatic-warnings readback)))
+      (is (= (repeat 6 (if (= order 128) 1.5 1)) (map :order (vals (:bonds readback)))))
+      (is (= #{replacement-id} (set (keys (:objects readback))))))))
 
 (deftest track-unverified-ring-orders-through-native-and-chemical-exports
   (let [text (fs/readFileSync "test/fixtures/native/benzene-circle-review.cdxml" "utf8")

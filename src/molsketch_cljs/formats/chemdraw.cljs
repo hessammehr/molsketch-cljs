@@ -618,7 +618,7 @@
                                 :message "A modified arrow is retained as individual curves."}))
                       ;; Old graphics shadowed by a modern arrow are deliberately not drawn twice.
                       (doseq [[i child] (map-indexed vector (:children object))
-                              :when (not (and (= (:tag child) 0x8007) (prop child 0x13)))]
+                              :when (not (source/superseded-graphic? child))]
                         (visit child (conj path :children i))))))))]
       (visit tree [])
       (let [{document :document fill-graphics :graphics} (fills/read-fills tree @result colors)
