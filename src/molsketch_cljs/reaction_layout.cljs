@@ -6,6 +6,7 @@
             [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.embedded-artwork :as artwork]
             [molsketch-cljs.mechanism-arrows :as mechanism-arrows]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reactions :as reactions]
@@ -551,16 +552,32 @@
          (every? (fn [[a b]] (and (seq (:products a)) (= (members (:products a)) (members (:reactants b)))))
                  (partition 2 1 steps)))))
 
+(defn- frame-ink-boxes [object]
+  (let [corners (shapes/corners object)
+        [l _ r _ :as box] (v/points-box corners)]
+    (if (every? (set (v/box-corners box)) corners)
+      [box]
+      ;; Use narrow strips of a turned frame so its empty corners stay clear.
+      (let [cuts (sort (into (set (map first corners))
+                            (map #(+ l (* (- r l) (/ % 8)))) (range 1 8)))]
+        (keep (fn [[a b]]
+                (some-> corners
+                        (crossings/clip-half-plane #(- (first %) a))
+                        (crossings/clip-half-plane #(- b (first %)))
+                        v/points-box))
+              (partition 2 1 cuts))))))
+
 (defn- object-ink-boxes [document id]
   (let [{:keys [kind filled?] :as object} (get-in document [:objects id])
         style (drawing/style document object)]
     (cond
       (= :arrow kind) (arrow-ink-boxes document id)
+      (artwork/embedded? object) (frame-ink-boxes object)
       (and (= :shape kind) (not filled?))
       (path-ink-boxes (shapes/path object style) (/ (shapes/stroke-width object style) 2))
       (#{:shape :text :plus :bracket} kind) [(drawing/bounds document [] [id])])))
 
-(defn- placement-ink [document items]
+(defn- placement-ink [document base items]
   (let [atoms (m/selection-nodes document items)
         ownership (fn [[id {:keys [anchors]}]]
                     (if (items [:objects id]) :moving
@@ -570,10 +587,18 @@
                           (some #(some atoms %) ends) :attached
                           :else :stationary))))
         objects (group-by ownership (:objects document))
-        molecules (group-by #(if (some atoms %) :moving :stationary) (m/components document))]
+        components (m/components document)
+        molecules (group-by #(if (some atoms %) :moving :stationary) components)
+        owners (into {} (for [ids components id ids] [id ids]))
+        bonds (reduce-kv (fn [by-molecule id bond]
+                           (update by-molecule (owners (first (:nodes bond))) (fnil conj []) id))
+                         {} (:bonds document))]
     (mapv (fn [key]
-            (into (mapv #(drawing/bounds document % []) (molecules key))
-                  (mapcat #(object-ink-boxes document (first %))) (objects key)))
+            (into (mapv #(drawing/bounds-with-bond-ink document % [] (bonds %) base) (molecules key))
+                  (mapcat (fn [[id]]
+                            (when (or (= :moving key) (not (m/background-artwork? document id)))
+                              (object-ink-boxes document id))))
+                  (objects key)))
           [:moving :stationary])))
 
 (defn- collision-offsets [[l t r b] [x y xx yy] gap]
@@ -587,6 +612,53 @@
         (when (<= 0 position 1) (v/scale end position))
         (recur (max position (+ leave (/ 0.01 limit))) more)))))
 
+(defn- ordinate-coverage [ordinates]
+  ;; Each tree node counts intervals covering its full range. Its best
+  ;; ordinate is the free one nearest zero, or the sentinel if fully covered.
+  (let [n (count ordinates)
+        size (loop [p 1] (if (< p n) (recur (* 2 p)) p))
+        ys (js/Float64Array.from (into-array (conj ordinates js/Infinity)))
+        cover (js/Int32Array. (* 2 size))
+        best (js/Int32Array. (* 2 size))
+        nearest (fn [node]
+                  (let [left (aget best (* 2 node)) right (aget best (inc (* 2 node)))]
+                    (if (< (abs (aget ys left)) (abs (aget ys right))) left right)))]
+    (dotimes [i size] (aset best (+ size i) (min i n)))
+    (doseq [node (range (dec size) 0 -1)] (aset best node (nearest node)))
+    (letfn [(change [node left right from to difference]
+              (if (and (<= from left) (<= right to))
+                (aset cover node (+ (aget cover node) difference))
+                (let [mid (quot (+ left right) 2)]
+                  (when (< from mid) (change (* 2 node) left mid from to difference))
+                  (when (> to mid) (change (inc (* 2 node)) mid right from to difference))))
+              (aset best node (cond (pos? (aget cover node)) n
+                                    (= (inc left) right) left
+                                    :else (nearest node))))]
+      {:update! (fn [from to difference] (change 1 0 size from to difference))
+       :nearest (fn [] (aget ys (aget best 1)))})))
+
+(defn- refine-clear-offset [boxes seed]
+  (let [radius (v/len seed)
+        nearby (filterv #(v/boxes-intersect? % [(- radius) (- radius) radius radius]) boxes)
+        ys (vec (sort (into #{0} (mapcat (juxt second peek)) nearby)))
+        indices (zipmap ys (range))
+        {:keys [update! nearest]} (ordinate-coverage ys)
+        events (for [[l t r b] nearby
+                     :let [from (inc (indices t)) to (indices b)]
+                     :when (< from to)
+                     [x difference] [[l 1] [r -1]]]
+                 [x difference from to])
+        columns (partition-by first (sort-by first (cons [0 0 0 0] events)))]
+    ;; At an edge, a rectangle ending or beginning there leaves the edge free.
+    (reduce (fn [best column]
+              (let [x (ffirst column)]
+                (doseq [[_ difference from to] column :when (neg? difference)] (update! from to difference))
+                (let [candidate [x (nearest)]
+                      closest (if (< (v/len-squared candidate) (v/len-squared best)) candidate best)]
+                  (doseq [[_ difference from to] column :when (pos? difference)] (update! from to difference))
+                  closest)))
+            seed columns)))
+
 (defn- nearby-clear-offset [moving stationary unit]
   (let [gap (* 0.32 unit)
         overlaps (fn [box] (some #(overlap? gap box %) stationary))]
@@ -595,13 +667,14 @@
             [x y xx yy] (v/points-box (mapcat v/box-corners stationary))
             ;; At least one cardinal direction can clear the full stationary envelope.
             limit (+ unit gap (min (- xx l) (- r x) (- yy t) (- b y)))
-            blockers (vec (for [box moving other stationary :when (overlap? (+ gap limit) box other)]
-                            (collision-offsets box other gap)))
-            directions [[0 1] [0 -1] [1 0] [-1 0] [1 1] [-1 1] [1 -1] [-1 -1]]]
-        (->> directions
-             (keep #(clear-offset-on-ray blockers (v/normalize % 1) limit))
-             (sort-by v/len)
-             first)))))
+            ;; A fraction of a point protects the gap on rounded native exports.
+            padding (+ gap 0.01)
+            blockers (vec (for [box moving other stationary :when (overlap? (+ padding limit) box other)]
+                            (collision-offsets box other padding)))
+            directions [[0 1] [0 -1] [1 0] [-1 0] [1 1] [-1 1] [1 -1] [-1 -1]]
+            seed (first (sort-by v/len-squared
+                                 (keep #(clear-offset-on-ray blockers (v/normalize % 1) limit) directions)))]
+        (refine-clear-offset blockers seed)))))
 
 (defn- retain-arrow-endpoints [before after steps]
   (reduce (fn [document id]
@@ -629,7 +702,7 @@
           items (into #{} (mapcat reactions/step-items) steps)
           items (into items (m/attached-bracket-items arranged (m/selection-nodes arranged items)))
           positioned (with-attachments arranged)
-          [moving stationary] (placement-ink positioned items)
+          [moving stationary] (placement-ink positioned document items)
           offset (nearby-clear-offset moving stationary unit)
           placed (if (= [0 0] offset) positioned (with-attachments (move-items arranged items offset)))
           fitted (mechanism-arrows/refit-translated-anchors document placed)]

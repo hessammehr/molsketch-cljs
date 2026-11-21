@@ -21406,6 +21406,141 @@ test("arrange a two-step route around neighbouring artwork", async t => {
   }
 });
 
+test("arrange a two-step reaction around an embedded plot, image and formula", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const sites = [[155, 180], [470, 360], [825, 305]];
+  for (const [i, name] of ["Benzene", "Ring", "5-ring"].entries()) {
+    await tool(name);
+    await click(...sites[i]);
+  }
+  await countBonds(17);
+  await tool("Arrow");
+  const status = page.getByRole("status");
+  await drag(sites[0], sites[1]);
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  await drag(sites[1], sites[2]);
+  await tool("Select");
+  const selector = 'path[fill="none"][stroke-width]:not([data-svg-artwork] *, [data-math-formula] *)';
+  const shafts = canvas.locator(selector);
+  await shafts.nth(1).waitFor({ state: "attached" });
+  const root = page.getByRole("region", { name: "Reaction scheme editor" });
+  const open = async () => {
+    const location = await shafts.first().evaluate(path => {
+      const p = path.getPointAtLength(path.getTotalLength() * 0.24).matrixTransform(path.getScreenCTM());
+      return [p.x, p.y];
+    });
+    await page.mouse.click(...location);
+    await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+    await root.getByRole("button", { name: "Arrange reaction", exact: true }).click();
+    await root.getByRole("button", { name: "Arrange reaction", exact: true, pressed: true }).waitFor();
+  };
+  const cancel = async () => {
+    await root.getByRole("button", { name: "Cancel", exact: true }).click();
+    await root.waitFor({ state: "detached" });
+  };
+  const bounds = locator => locator.evaluateAll(elements => elements.map(element => {
+    const artwork = element.matches("[data-svg-artwork], [data-raster-artwork], [data-math-formula]");
+    const frame = artwork && !element.matches("image") ? element.firstElementChild : element;
+    const { x, y, width, height } = artwork
+      ? { x: 0, y: 0, width: frame.width.baseVal.value, height: frame.height.baseVal.value }
+      : frame.getBBox();
+    const transform = element.closest("[data-canvas-layer]").getScreenCTM().inverse().multiply(element.getScreenCTM());
+    const corners = [[x, y], [x + width, y], [x, y + height], [x + width, y + height]]
+      .map(([x, y]) => new DOMPoint(x, y).matrixTransform(transform));
+    const xs = corners.map(p => p.x), ys = corners.map(p => p.y);
+    return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)].map(value => Number(value.toFixed(9)));
+  }));
+  const route = async () => [...await bounds(canvas.locator("[data-bond]")), ...await bounds(shafts)];
+  const artworkSelector = "[data-svg-artwork], [data-raster-artwork], [data-math-formula]";
+  const artwork = canvas.locator(artworkSelector);
+  const original = await route();
+  await open();
+  const nominal = await route();
+  await cancel();
+  assert.notDeepEqual(nominal, original);
+
+  const drop = async (name, type, bytes, position) => {
+    const dataTransfer = await page.evaluateHandle(({ name, type, bytes }) => {
+      const data = new DataTransfer();
+      data.items.add(new File([new Uint8Array(bytes)], name, { type }));
+      return data;
+    }, { name, type, bytes });
+    const [clientX, clientY] = await point(position);
+    await canvas.dispatchEvent("drop", { dataTransfer, clientX, clientY });
+    await dataTransfer.dispose();
+  };
+  const at = ([l, t, r, b]) => canvas.locator("[data-canvas-layer]").evaluate((layer, [x, y]) => {
+    const p = new DOMPoint(x, y).matrixTransform(layer.getCTM());
+    return [p.x, p.y];
+  }, [(l + r) / 2, (t + b) / 2]);
+  const plot = '<svg xmlns="http://www.w3.org/2000/svg" width="62pt" height="22pt" viewBox="0 0 62 22"><rect width="62" height="22" fill="#e1ecf3"/><path d="M4 19 L13 15 L21 17 L30 11 L38 12 L56 4" fill="none" stroke="#367d80"/><text x="5" y="9" font-size="6">Yield</text></svg>';
+  const png = [...await readFile(new URL("../fixtures/transfer/transparent-artwork.png", import.meta.url))];
+  await drop("yield.svg", "image/svg+xml", [...Buffer.from(plot)], await at(nominal[7]));
+  await canvas.locator("[data-svg-artwork]").waitFor();
+  await drop("sample.png", "image/png", png, await at(nominal[2]));
+  await canvas.locator("[data-raster-artwork]").waitFor();
+  await tools.getByLabel("More text tools").click();
+  await tool("Math formula");
+  await click(...await at(nominal.at(-1)));
+  const latex = page.getByRole("textbox", { name: "LaTeX" });
+  const tex = String.raw`k=\frac{1}{t}`;
+  await latex.fill(tex);
+  await canvas.locator("[data-math-formula]").waitFor({ timeout: 10000 });
+  await latex.press("Enter");
+  await latex.waitFor({ state: "detached" });
+  await tool("Select");
+  const fixed = await bounds(artwork);
+  assert.equal(fixed.length, 3);
+  const overlaps = ([l, t, r, b], [x, y, xx, yy]) => l < xx && x < r && t < yy && y < b;
+  fixed.forEach((box, i) => assert.ok(nominal.some(ink => overlaps(ink, box)), `obstacle ${i} must touch the nominal route`));
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) {
+    await saveChainFixture(page, tools, "mixed-artwork-before-arrangement", "svg");
+  }
+
+  await open();
+  const arranged = await route();
+  fixed.forEach((box, i) => assert.ok(arranged.every(ink => !overlaps(ink, box)), `obstacle ${i} must clear the arranged route`));
+  await root.getByRole("status").getByText("Shifted to clear nearby artwork", { exact: false }).waitFor();
+  assert.deepEqual(await bounds(artwork), fixed);
+  await screenshot(page, "arranged-around-mixed-artwork.png");
+  await cancel();
+  assert.deepEqual(await route(), original);
+  await open();
+  await root.getByRole("button", { name: "Apply scheme", exact: true }).click();
+  await root.waitFor({ state: "detached" });
+  assert.deepEqual(await route(), arranged);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await route(), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await route(), arranged);
+  assert.deepEqual(await bounds(artwork), fixed);
+
+  const save = format => saveChainFixture(page, tools, "reaction-around-embedded-artwork", format);
+  const native = await save("cdxml");
+  await status.getByText(/embedded artwork as dashed frames/).waitFor();
+  const xml = new DOMParser().parseFromString(native.buffer.toString(), "application/xml");
+  const placeholders = Array.from(xml.getElementsByTagName("graphic")).filter(g =>
+    g.getAttribute("GraphicType") === "Rectangle" && g.getAttribute("RectangleType").includes("Dashed"));
+  assert.equal(placeholders.length, 3);
+  assert.equal(xml.getElementsByTagName("step").length, 2);
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await save("cdx");
+  const svg = await save("svg");
+  await tools.getByText("File", { exact: true }).click();
+  await tool("New drawing");
+  await countBonds(0);
+  await tools.getByText("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles(svg);
+  await countBonds(17);
+  await artwork.nth(2).waitFor({ state: "attached" });
+  assert.deepEqual(await route(), arranged);
+  assert.deepEqual(await bounds(artwork), fixed);
+  assert.equal(await canvas.locator("[data-math-formula]").getAttribute("aria-label"), tex);
+  const smiles = await save("smiles");
+  assert.equal(smiles.buffer.toString().trim(), "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1");
+});
+
 test("arrange a route without crowding a mechanism arrow at its labelled attachment", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   const centres = [[160, 230], [530, 410], [845, 323]];

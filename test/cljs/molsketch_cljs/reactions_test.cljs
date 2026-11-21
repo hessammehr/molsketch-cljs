@@ -913,6 +913,56 @@
     (is (= expected (update document :objects dissoc 25)))
     (is (= frame (get-in document [:objects 25])))))
 
+(deftest a-route-takes-the-shortest-shift-into-an-oblique-gap
+  (let [steps [{:arrows [3] :reactants [[1]] :products [[2]] :above [{:object 4}]}]
+        before (assoc m/blank :nodes {1 {:elem :O :pos [45 60]} 2 {:elem :N :pos [180 95]}}
+                              :objects {3 {:kind :arrow :from [64 60] :to [154 95]}
+                                        4 {:kind :text :pos [107 50] :text "Heat" :text-anchor "middle"}})
+        nominal (layout/arrange-reaction before steps)
+        [l t r b] (drawing/bounds nominal)
+        gap (* 0.32 (get-in before [:style :bond-length]))
+        left (assoc (shapes/from-corners :rectangle [(- l 200) (- t 200)] [(+ l 3 (- gap)) (+ b 200)]) :filled? true)
+        above (assoc (shapes/from-corners :rectangle [(- l 200) (- t 200)] [(+ r 200) (+ t 7 (- gap))]) :filled? true)
+        source (update before :objects assoc 5 left 6 above)
+        {:keys [document offset]} (layout/preview-reaction source steps)]
+    (is (< (v/distance [3.01 7.01] offset) 1e-7))
+    (is (= left (get-in document [:objects 5])))
+    (is (= above (get-in document [:objects 6])))
+    (is (< (v/distance (v/translate (get-in nominal [:nodes 1 :pos]) offset) (get-in document [:nodes 1 :pos])) 1e-7))))
+
+(deftest a-route-can-use-the-empty-corner-of-a-rotated-graphic
+  (let [steps (get-in layout-document [:schemes 16])
+        items (into #{} (mapcat reactions/step-items) steps)
+        before (m/selected-document layout-document items)
+        expected (layout/arrange-reaction before steps)
+        [l t r b :as route] (arrange/bounds expected items)
+        center [(+ r 28) (+ b 28)]
+        turned {:kind :svg-artwork :center center :major (v/translate center [18 18])
+                :minor (v/translate center [-18 18])}
+        backdrop (assoc (shapes/from-corners :rectangle [(- l 10) (- t 10)] [(+ r 10) (+ b 10)])
+                        :kind :svg-artwork :layer -1)
+        source (update before :objects assoc 25 turned 26 backdrop)
+        {:keys [document offset]} (layout/preview-reaction source steps)]
+    (is (v/boxes-intersect? route (drawing/bounds source [] [25])))
+    (is (= [0 0] offset))
+    (is (= expected (update document :objects dissoc 25 26)))
+    (is (= turned (get-in document [:objects 25])))
+    (is (= backdrop (get-in document [:objects 26])))))
+
+(deftest embedded-artwork-arrangement-matches-the-browser-preview
+  (let [read-drawing #(svg/read (fs/readFileSync (str "test/fixtures/transfer/" % ".svg") "utf8"))
+        before (read-drawing "mixed-artwork-before-arrangement")
+        expected (read-drawing "reaction-around-embedded-artwork")
+        steps (val (first (:schemes before)))
+        {:keys [document offset]} (layout/preview-reaction before steps)
+        untouched (fn [doc] (filter (fn [[_ object]] (#{:svg-artwork :raster-artwork :math-formula} (:kind object)))
+                                    (:objects doc)))
+        figure #(select-keys % [:nodes :bonds :objects :schemes])]
+    (is (pos? (v/len offset)))
+    (is (= 3 (count (untouched before))))
+    (is (= (into {} (untouched before)) (into {} (untouched document))))
+    (is (= (figure expected) (figure document)))))
+
 (deftest relocating-arranged-participants-fits-a-mechanism-curve-from-both-final-positions
   (let [steps (get-in layout-document [:schemes 16])
         intermediate [:nodes 4 :pos]
