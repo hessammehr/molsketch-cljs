@@ -76,6 +76,25 @@
 (defn edge-id [document a b]
   (first (keep (fn [[id bond]] (when (= #{a b} (set (:nodes bond))) id)) (:bonds document))))
 
+(defn sprout-position
+  "Use the clear terminal continuation when the preferred direction is occupied."
+  [{:keys [nodes bonds style] :as document} atom order]
+  (let [[preferred alternate] (m/sprout-positions document atom order)
+        start (:pos (nodes atom))
+        clearance (* 0.15 (:bond-length style))
+        obstructed? (fn [end]
+                      (let [axis [start end]]
+                        (or (some (fn [[id {:keys [pos]}]]
+                                    (and (not= atom id) (< (v/distance-line-section start end pos) clearance)))
+                                  nodes)
+                            (some (fn [bond]
+                                    (and (not (contains? (:nodes bond) atom))
+                                         (crossings/crossing-point [axis (mapv (comp :pos nodes) (m/ends bond))])))
+                                  (vals bonds)))))]
+    (if (and alternate (obstructed? preferred) (not (obstructed? alternate)))
+      alternate
+      preferred)))
+
 (defn consume-hydrogens [document id order]
   (let [{:keys [hydrogen-count] :as node} (get-in document [:nodes id])]
     (if (and (pos? order) (pos? (or hydrogen-count 0)) (atoms/simple-label? node))

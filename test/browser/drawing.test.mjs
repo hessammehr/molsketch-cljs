@@ -5661,6 +5661,88 @@ test("warn when a ring crosses existing bonds and recover in the same drag", asy
   }
 });
 
+test("preview and sprout a bond into the clear terminal direction", async t => {
+  const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
+  await tool("Bond");
+  await drag([324, 270], [360, 270]);
+  await countBonds(1);
+  const oxygen = await lineEnd(canvas, 0, 2);
+  await page.mouse.move(...oxygen);
+  await canvas.press("o");
+  await canvas.locator("text").filter({ hasText: /OH|HO/ }).waitFor();
+  await tool("Bond");
+  await page.mouse.click(...oxygen);
+  await countBonds(2);
+  const ordinary = (await lineGeometry(canvas))[1];
+  const defaultSide = Math.sign(ordinary[3] - ordinary[1]);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(1);
+  await tool("Bond");
+  const blockerY = 270 + defaultSide * 12;
+  await page.keyboard.down("Alt");
+  await drag([220, blockerY], [540, blockerY]);
+  await page.keyboard.up("Alt");
+  await countBonds(2);
+  const blocker = (await lineGeometry(canvas))[1];
+
+  await page.mouse.click(...oxygen);
+  await countBonds(3);
+  const added = canvas.locator("[data-bond]").last();
+  const inkCentreY = await added.evaluate(group => {
+    const ink = group.getBBox();
+    return ink.y + ink.height / 2;
+  });
+  assert.equal(Math.sign(inkCentreY - (await lineGeometry(canvas))[0][1]), -defaultSide,
+    "The click should take the clear 120° continuation");
+  const attached = (await lineGeometry(canvas))[2];
+  assert.deepEqual((await lineGeometry(canvas))[1], blocker);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(2);
+
+  await tool("Bond");
+  await page.mouse.move(...oxygen);
+  const ghost = canvas.locator("[data-bond-hover-preview] line");
+  await ghost.waitFor();
+  const proposed = await ghost.evaluate(line => ["x1", "y1", "x2", "y2"].map(key => line[key].baseVal.value));
+  assert.deepEqual(proposed, attached);
+  assert.equal(await canvas.locator("[data-bond]").count(), 2);
+  await screenshot(page, "clear-bond-sprout-preview.png");
+  await page.mouse.move(...await point([65, 60]));
+  await ghost.waitFor({ state: "detached" });
+  await page.mouse.move(...oxygen);
+  await ghost.waitFor();
+  await canvas.press("1");
+  await countBonds(3);
+  assert.deepEqual((await lineGeometry(canvas))[2], attached);
+
+  const file = tools.getByText("File", { exact: true });
+  async function save(format) {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
+    const name = `clear-bond-sprout.${format}`;
+    const directory = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (directory && format !== "smiles") await download.saveAs(resolve(directory, name));
+    return { name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) };
+  }
+  assert.equal((await save("smiles")).buffer.toString().trim(), "CC.COC");
+  const native = { name: "native-clear-bond-sprout.cdxml", mimeType: "application/xml",
+    buffer: await readFile(new URL("../fixtures/native/clear-bond-sprout.cdxml", import.meta.url)) };
+  for (const [data, tolerance] of [[await save("cdxml"), 0.005], [await save("cdx"), 0.005], [native, 0.02]]) {
+    await file.click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(data);
+    await countBonds(3);
+    const lines = await lineGeometry(canvas);
+    blocker.forEach((value, i) => near(lines[1][i], value, tolerance));
+    attached.forEach((value, i) => near(lines[2][i], value, tolerance));
+    assert.equal((await save("smiles")).buffer.toString().trim(), "CC.COC");
+  }
+});
+
 test("resize a ring and change a bond brush during a drag without committing a second edit", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const keys = page.keyboard;

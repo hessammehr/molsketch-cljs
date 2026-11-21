@@ -1431,6 +1431,9 @@
         extended (drawing/reflow-imported-labels document connected [a])]
     (cond-> extended space? (drawing/space-new-bond a b))))
 
+(defn- automatic-bond [document atom properties]
+  (extend-bond document atom (construction/sprout-position document atom (:order properties)) properties true))
+
 (defn add-bond-to [document a b properties]
   (if (<= (v/distance (get-in document [:nodes a :pos]) (get-in document [:nodes b :pos])) 1e-8)
     (throw (ex-info "Move overlapping atoms apart before connecting them" {}))
@@ -1457,18 +1460,31 @@
                    base)}
       (let [[doc a] (if (= kind :nodes) [base id] (m/add-atom base start))
             origin (get-in doc [:nodes a :pos])
-            pointed (when-not click? (atom-at base point (pointer-radius view)))
-            automatic? (or click? (< (v/distance origin point) 1e-8))
-            end (if automatic? (m/sprout-position doc a (:order bond-properties))
-                                (snapped-end base origin (when (= kind :nodes) id) point (:alt modifiers)))
-            b (or (when (not= a pointed) pointed)
-                  (when-not (or automatic? (:alt modifiers))
-                    (let [radius (min (/ 4 (:zoom view)) (* 0.15 (get-in base [:style :bond-length])))]
-                      (atom-at base end radius :centre))))]
-        (if (and b (not= a b))
-          (let [connected (add-bond-to doc a b bond-properties)]
-            (cond-> {:document connected} (not= doc connected) (assoc :connect-to b)))
-          {:document (extend-bond doc a end bond-properties (or automatic? (not (:alt modifiers))))})))))
+            automatic? (or click? (< (v/distance origin point) 1e-8))]
+        (if automatic?
+          {:document (automatic-bond doc a bond-properties)}
+          (let [pointed (atom-at base point (pointer-radius view))
+                end (snapped-end base origin (when (= kind :nodes) id) point (:alt modifiers))
+                b (or (when (not= a pointed) pointed)
+                      (when-not (:alt modifiers)
+                        (let [radius (min (/ 4 (:zoom view)) (* 0.15 (get-in base [:style :bond-length])))]
+                          (atom-at base end radius :centre))))]
+            (if (and b (not= a b))
+              (let [connected (add-bond-to doc a b bond-properties)]
+                (cond-> {:document connected} (not= doc connected) (assoc :connect-to b)))
+              {:document (extend-bond doc a end bond-properties (not (:alt modifiers)))})))))))
+
+(defn bond-hover-preview [state]
+  (let [[kind atom] (:hover state)]
+    (when (and (= :bond (:tool state)) (= :nodes kind) (pointer-position state)
+               (not (:item-menu state)) (not (editing? state)))
+      (let [base (document state)
+            properties (:bond-properties state {:order 1 :display :solid})]
+        (try
+          (let [next (automatic-bond base atom properties)
+                id (first (remove (:bonds base) (keys (:bonds next))))]
+            (when id {:document (colour-new-items state base next) :bond id}))
+          (catch :default error {:error (.-message error)}))))))
 
 (defn build-chain [document options]
   (update (construction/chain document options) :document
@@ -2724,7 +2740,7 @@
   (try
     (let [base (document state)
           properties (or properties {:order 1 :display :solid})
-          document (extend-bond base id (m/sprout-position base id (:order properties)) properties true)]
+          document (automatic-bond base id properties)]
       (commit state (colour-new-items state base document)))
     (catch :default error (assoc state :message (.-message error)))))
 

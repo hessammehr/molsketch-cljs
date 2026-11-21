@@ -829,6 +829,9 @@
         curve-start (:curve-start state)
         hover (when-not (or bridge? editing? curve-start menu-target) (:hover state))]
    [:g {:pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.5 zoom) :fill "none"}
+   (when-let [bond (get-in state [:bond-hover-preview :bond])]
+     (let [[_ _ strokes] (drawing/bond (get-in state [:bond-hover-preview :document]) bond)]
+       [:g {:data-bond-hover-preview true :opacity 0.52} strokes]))
    (when-let [{:keys [points link double-strokes preview-bonds attachment]} (:ring-preview state)]
      (let [colour (editor/drawing-colour state)
            dash (str (/ 4 zoom) " " (/ 3 zoom))]
@@ -2166,11 +2169,13 @@
              "Release to erase · Esc cancels"
              "Click an item or drag across several to erase · Esc to finish")
     :bond (let [properties (:bond-properties state)
+                preview-error (get-in state [:bond-hover-preview :error])
                 [label] (first (filter #(= properties (second %)) brush-options))
                 active-label (if (m/dative-bond? properties) label (str (or label "Single") " bond"))]
             (cond
               (= :bond (get-in state [:gesture :mode]))
               (str active-label " · Release to place · 1–3 changes order")
+              preview-error preview-error
               (editor/brush-reversal (editor/document state) (:hover state) (:display properties))
               (if (m/dative-bond? properties) "Click to reverse the coordinate bond" "Click to reverse the wedge direction")
               (= :bonds (first (:hover state))) (str "Click to apply " (str/lower-case (or label "single")))
@@ -2290,7 +2295,7 @@
 (defn editor-view [{:keys [app-state svg-element attach-canvas id-prefix] :as session} label]
   (let [state @app-state
         state (assoc state :ring-preview (editor/ring-preview state) :curve-start (editor/curve-start-contact state)
-                     :plus-preview (editor/plus-preview state))
+                     :plus-preview (editor/plus-preview state) :bond-hover-preview (editor/bond-hover-preview state))
         document (editor/document state)
         ring-document (get-in state [:ring-preview :document])
         alignment (:alignment state)
