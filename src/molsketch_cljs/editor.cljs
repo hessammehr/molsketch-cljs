@@ -1987,14 +1987,17 @@
         contact (when (and curve-end? (not (or (:shift modifiers) (:align modifiers))))
                   (curve-contact base point (:zoom view)))
         attached (when contact (mechanism-arrows/attach-end base arrow end contact))
+        curve-error (when (and contact (nil? attached)) crowded-curve)
         updated (or attached (if (= end :bend)
                                (bend-arrow base arrow grip point snap (drawing/style base arrow))
                                (arrows/set-handle arrow end (snap-control arrow end point snap))))
         updated (if (and (seq (:anchors updated)) (not (or (#{:from :to} end) (:align modifiers))))
                   (mechanism-arrows/fit-attached-heads base updated)
                   updated)
-        preview (or (:document linked) (reaction-geometry/update-arrow base id updated (not (:alt modifiers))))]
-    (update state :gesture assoc :preview preview :curve-contacts (when attached [(:point contact)]) :reaction-link linked
+        preview (if curve-error base
+                  (or (:document linked) (reaction-geometry/update-arrow base id updated (not (:alt modifiers)))))]
+    (update state :gesture assoc :preview preview :curve-contacts (when contact [(:point contact)])
+            :curve-error curve-error :reaction-link linked
             :drag-hint (cond (and (:alt modifiers) carries-conditions?) "Conditions stay in place · Release Alt to carry them"
                              (and (:alt modifiers) reaction-end) "Free endpoint · Release Alt to reconnect"
                              (:error linked) (str (:error linked) " · Alt places the endpoint freely")
@@ -2004,7 +2007,9 @@
                              reaction-end "Drag onto a molecule to reconnect · Alt places the endpoint freely"
                              (and (not (#{:from :to} end)) (:align modifiers)) "Free bend · Release ⌘/Ctrl to restore snap"
                              (and (= end :bend) (nil? (:arc updated))) "Straight · ⌘/Ctrl frees the bend"
+                             curve-error (str curve-error " · ⌘/Ctrl moves freely")
                              attached "Release to attach this arrow end · ⌘/Ctrl moves freely"
+                             (and curve-end? (:align modifiers)) "Free endpoint · Release ⌘/Ctrl to snap"
                              curve-end? "Drag onto an atom, bond or lone pair to attach this arrow end"
                              carries-conditions? "Conditions move with the arrow · Alt keeps them in place"))))
 
@@ -2118,6 +2123,14 @@
         steps (max 1 (js/Math.ceil (/ pixels 4)))]
     (map #(curves/interpolate last point (/ % steps)) (range 1 (inc steps)))))
 
+(defn- preview-mark-move [state edit]
+  (try
+    (update state :gesture assoc :preview (edit) :clearance-error nil :drag-hint nil)
+    (catch :default error
+      (if (= :mechanism-clearance (:feature (ex-data error)))
+        (update state :gesture assoc :preview nil :clearance-error (.-message error) :drag-hint (.-message error))
+        (throw error)))))
+
 (defn pointer-move [state point modifiers]
   (if-let [{:keys [mode start last base view] :as gesture} (:gesture state)]
     (let [delta (movement start point modifiers)
@@ -2137,13 +2150,13 @@
         :chain (preview-construction state #(chain-preview gesture point modifiers))
         :ring (preview-construction state #(construction/ring base (ring-options state gesture point modifiers)))
         :shape (preview-shape state gesture point modifiers)
-        :symbol-move (assoc-in state [:gesture :preview]
-                               (when (> (* (get-in state [:view :zoom]) (v/distance start point)) 3)
-                                 (annotations/move-mark base (:symbol-target gesture) delta)))
+        :symbol-move (preview-mark-move state
+                       #(when (> (* (get-in state [:view :zoom]) (v/distance start point)) 3)
+                          (annotations/move-mark base (:symbol-target gesture) delta)))
         :lone-pair (let [{:keys [atom mark dragged?]} gesture
                          away? (> (* (:zoom view) (v/distance start point)) 3)]
-                     (update state :gesture assoc :dragged? (or dragged? away?)
-                             :preview (when away? (annotations/set-lone-pair base atom point true mark))))
+                     (preview-mark-move (assoc-in state [:gesture :dragged?] (or dragged? away?))
+                       #(when away? (annotations/set-lone-pair base atom point true mark))))
         :ring-fill (paint-rings state last point)
         :erase (erase-at state (swept-points last point (:view state)))
         :bridge (drag-bridge state gesture point modifiers)
@@ -2311,11 +2324,12 @@
       :arrow-handle (let [[id end] (:handle gesture)
                           {:keys [from to] :as arrow} (get-in doc [:objects id])
                           link (get-in state [:gesture :reaction-link])
+                          error (or (:error link) (get-in state [:gesture :curve-error]))
                           endpoint? (#{:from :to} end)
                           fine-bend? (and (:align modifiers) (not endpoint?)
                                           (> (* (v/distance start point) (get-in state [:view :zoom])) 0.25))]
                       (cond
-                        (:error link) (assoc (cancel state) :message (:error link))
+                        error (assoc (cancel state) :message error)
                         (and moved? link (not (:unchanged? link)))
                         (assoc (commit state doc) :message "Reaction endpoint reconnected")
                         (and (or moved? fine-bend?)
@@ -2335,16 +2349,19 @@
                (repoint (if preview
                           (cond-> (commit state doc) selection (assoc :selection selection))
                           (cancel state))))
-      :symbol-move (let [target (:symbol-target gesture)
-                         state (if moved? (commit state doc) (cancel state))]
-                     (repoint (cond-> state
-                                (#{:select :lasso} (:tool state))
-                                (assoc :selection #{} :symbol-selection target))))
-      :lone-pair (let [dragged? (get-in state [:gesture :dragged?])
+      :symbol-move (if-let [error (get-in state [:gesture :clearance-error])]
+                     (assoc (cancel state) :message error)
+                     (let [target (:symbol-target gesture)
+                           state (if moved? (commit state doc) (cancel state))]
+                       (repoint (cond-> state
+                                  (#{:select :lasso} (:tool state))
+                                  (assoc :selection #{} :symbol-selection target)))))
+      :lone-pair (let [{:keys [dragged? clearance-error]} (:gesture state)
                        result (cond dragged? doc
                                     (:mark gesture) base
                                     :else (annotations/add-lone-pair base (:atom gesture)))]
                    (cond
+                     clearance-error (assoc (cancel state) :message clearance-error)
                      (not= base result) (commit state result)
                      (:mark gesture) (assoc (cancel state) :message "Use Select to remove a lone pair")
                      :else (assoc (cancel state) :message "Drag from the atom to choose an open side")))

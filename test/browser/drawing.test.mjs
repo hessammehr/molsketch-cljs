@@ -12719,6 +12719,94 @@ test("attach a mechanism arrow to one lone pair and move it with the dots", asyn
   }
 });
 
+test("keep an attached lone pair in place when dragging it would crowd the arrow", async t => {
+  const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
+  const donor = [439, 305];
+  const marks = canvas.locator('[data-chemical-symbol="lone-pair"]');
+  const shaft = canvas.locator('path[fill="none"][stroke-width]');
+  const centre = mark => mark.evaluate(node => {
+    const { x, y, width, height } = node.getBBox();
+    const p = new DOMPoint(x + width / 2, y + height / 2).matrixTransform(node.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const choosePair = async () => {
+    await tools.getByLabel("Charges, radicals and lone pairs", { exact: true }).click();
+    await tool("Add a lone pair on atom");
+  };
+  const move = async (from, to) => {
+    await page.mouse.move(...from);
+    await page.mouse.down();
+    await page.mouse.move(...to, { steps: 4 });
+  };
+  const path = () => shaft.getAttribute("d");
+  const waitPath = d => page.waitForFunction(d =>
+    document.querySelector('svg.canvas path[fill="none"][stroke-width]')?.getAttribute("d") === d, d);
+
+  await tool("Bond");
+  await drag([403, 305], donor);
+  await countBonds(1);
+  await page.mouse.move(...await point(donor));
+  await canvas.press("o");
+  await choosePair();
+  await drag(donor, [donor[0], donor[1] - 45]);
+  await drag(donor, [donor[0], donor[1] + 45]);
+  await marks.nth(1).waitFor();
+  await tool("Select");
+  const [lowerX, lowerY] = await centre(marks.nth(1));
+  await page.mouse.click(lowerX, lowerY);
+  await canvas.press("Delete");
+  await marks.nth(1).waitFor({ state: "detached" });
+  const lower = await canvas.evaluate((canvas, [x,y]) => {
+    const box = canvas.getBoundingClientRect();
+    return [x - box.x, y - box.y];
+  }, [lowerX, lowerY]);
+  await arrowStyle(tools, "Curved arrow");
+  await page.getByRole("slider", { name: "New arrow bend" }).fill("-22");
+  await move(await centre(marks.first()), await point(lower));
+  await canvas.locator('[data-curve-contact="true"]').first().waitFor();
+  await page.mouse.up();
+  await shaft.waitFor();
+  await tool("Select");
+  const original = await path();
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await saveChainFixture(page, tools, "crowded-pair-before", "cdxml");
+  const upper = await centre(marks.first());
+  const crowded = page.getByRole("status").getByText("Leave more space between the attached mechanism arrow ends", { exact: true });
+  await move(upper, await point(lower));
+  await crowded.waitFor();
+  await waitPath(original);
+  assert.deepEqual(await centre(marks.first()), upper);
+  await page.mouse.move(upper[0] + 40, upper[1] - 12);
+  await crowded.waitFor({ state: "detached" });
+  assert.notEqual(await path(), original);
+  await page.mouse.move(...await point(lower));
+  await crowded.waitFor();
+  await page.mouse.up();
+  await waitPath(original);
+  assert.deepEqual(await centre(marks.first()), upper);
+
+  await choosePair();
+  await move(await centre(marks.first()), await point([donor[0] + 46, donor[1] - 36]));
+  await crowded.waitFor({ state: "detached" });
+  assert.notEqual(await path(), original);
+  await page.mouse.move(...await point(lower));
+  await crowded.waitFor();
+  await waitPath(original);
+  await page.mouse.up();
+  await waitPath(original);
+
+  await tool("Select");
+  await move(await centre(marks.first()), await point([donor[0] + 40, donor[1] - 35]));
+  await crowded.waitFor({ state: "detached" });
+  const moved = await path();
+  assert.notEqual(moved, original);
+  await page.mouse.up();
+  await canvas.press("ControlOrMeta+z");
+  await waitPath(original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitPath(moved);
+  await screenshot(page, "crowded-pair-recovered.png");
+});
+
 test("erase electron marks in a mechanism without erasing their atom or moving the arrow", async t => {
   const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
   const donor = [376, 268], acceptor = [570, 278];
@@ -14326,9 +14414,44 @@ test("shorten, reverse the span, and retarget a curved arrow by its head", async
   const [hx, hy] = await screen("to");
   assert.ok(hx < labelBox.x - 1 || hy < labelBox.y - 1 || hy > labelBox.y + labelBox.height + 1);
   const fittedPath = await path();
+
+  await page.mouse.move(...await screen("from"));
+  await page.mouse.down();
+  await page.mouse.move(...await point(oxygen), { steps: 5 });
+  const crowded = canvas.locator('[data-curve-contact="blocked"]');
+  await crowded.waitFor();
+  await waitPath(fittedPath);
+  await page.getByRole("status").getByText(/Leave more space between the arrow ends/).waitFor();
+  await screenshot(page, "crowded-endpoint-preview.png");
+  await page.keyboard.down("Control");
+  await crowded.waitFor({ state: "detached" });
+  const freelyPlaced = await path();
+  assert.notEqual(freelyPlaced, fittedPath);
+  await page.keyboard.up("Control");
+  await crowded.waitFor();
+  await waitPath(fittedPath);
+  await page.mouse.up();
+  await waitPath(fittedPath);
+
   await canvas.press("Control+z");
   await waitPath(originalPath);
   await canvas.press("Control+Shift+z");
+  await waitPath(fittedPath);
+
+  await page.mouse.click(...await shaft.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  }));
+  const override = process.platform === "darwin" ? "Meta" : "Control";
+  await page.keyboard.down(override);
+  await page.mouse.move(...await screen("from"));
+  await page.mouse.down();
+  await page.mouse.move(...await point(oxygen));
+  await waitPath(freelyPlaced);
+  await page.mouse.up();
+  await page.keyboard.up(override);
+  await waitPath(freelyPlaced);
+  await canvas.press("Control+z");
   await waitPath(fittedPath);
 
   await click(800, 450);

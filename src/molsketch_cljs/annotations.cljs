@@ -114,10 +114,10 @@
          [distance mark])
        (sort-by first) first second))
 
-(defn- save-pairs [document id node marks]
-  (->> (m/edit-atom document id (symbols/identify-lone-pairs (assoc node :chemical-symbols marks)))
-       m/retain-arrow-anchors
-       (mechanism-arrows/reflow-edited-ink document)))
+(defn- save-pairs [document id node marks moving?]
+  (let [updated (m/retain-arrow-anchors
+                  (m/edit-atom document id (symbols/identify-lone-pairs (assoc node :chemical-symbols marks))))]
+    (mechanism-arrows/reflow-edited-ink document updated {:require-pair-clearance? moving?})))
 
 (defn add-lone-pair [document id]
   (let [{:keys [pos chemical-symbols] :as node} (get-in document [:nodes id])
@@ -144,7 +144,7 @@
     (when-not (can-add-pair? document id)
       (throw (ex-info lone-pair-limit-message {:atom id})))
     (if-let [mark (some slot [[0 -2] [0 2] [2 0] [-2 0] [2 -2] [-2 -2] [2 2] [-2 2]])]
-      (save-pairs document id node (conj (vec chemical-symbols) mark))
+      (save-pairs document id node (conj (vec chemical-symbols) mark) false)
       document)))
 
 (defn set-lone-pair
@@ -163,7 +163,7 @@
                   :else marks)]
     (when (and (> (count updated) (count marks)) (not (can-add-pair? document id)))
       (throw (ex-info lone-pair-limit-message {:atom id})))
-    (save-pairs document id node updated)))
+    (save-pairs document id node updated (and moving (not (false? enabled))))))
 
 (defonce ^:private pick-cache (js/WeakMap.))
 
@@ -279,4 +279,5 @@
                                  (cond-> (assoc mark :offset offset)
                                    (= :lone-pair (:symbol mark))
                                    (assoc :separation (pair-tangent offset (symbols/lone-pair-separation mark)))))))]
-    (mechanism-arrows/reflow-edited-ink document (m/edit-atom document atom updated))))
+    (mechanism-arrows/reflow-edited-ink document (m/edit-atom document atom updated)
+                                       {:require-pair-clearance? (= :lone-pair symbol)})))

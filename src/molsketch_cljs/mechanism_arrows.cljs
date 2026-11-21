@@ -210,8 +210,12 @@
             (fit-contact-heads document fitted contacts)))))))
 
 (defn attach-end [document arrow end contact]
-  (when (:point contact)
-    (fit-ends document arrow {end contact})))
+  (let [opposite (if (= end :from) :to :from)
+        other (attached-contact document (arrow opposite) (get-in arrow [:anchors opposite]))]
+    (when (and (:point contact)
+               (or (nil? other) (> (v/distance (:point contact) (:point other))
+                                    (:line-width (drawing/style document arrow)))))
+      (fit-ends document arrow {end contact}))))
 
 (defn- moved-anchors [original arrow]
   (keep (fn [end]
@@ -223,6 +227,10 @@
 (defn- rigid-translation? [before after]
   (< (v/distance-squared (v/displacement (:from before) (:from after))
                          (v/displacement (:to before) (:to after))) 1e-16))
+
+(defn- clearance-error [id]
+  (ex-info "Leave more space between the attached mechanism arrow ends"
+           {:feature :mechanism-clearance :arrow id}))
 
 (defn- translation-anchors [after original arrow moved]
   (if (= 1 (count moved))
@@ -257,8 +265,7 @@
                         (or (and (seq contacts) (nil? fitted))
                             (some (fn [[end anchor]]
                                     (and (nil? (contacts end)) (attached-contact before (original end) anchor))) moved)))
-                   (throw (ex-info "Leave more space between the attached mechanism arrow ends"
-                                   {:feature :mechanism-clearance :arrow id}))
+                   (throw (clearance-error id))
 
                    (and fitted (or (not= (:anchors fitted) (:anchors arrow))
                                    (some #(> (v/distance-squared (fitted %) (arrow %)) 1e-16) [:from :to])))
@@ -294,7 +301,18 @@
                  arrow))
              arrow (:anchors arrow)))
 
-(defn reflow-edited-ink [before after]
+(defn- moved-pair-contacts [before after arrow]
+  (into (array-map)
+        (keep (fn [end]
+                (when-let [anchor (get-in arrow [:anchors end])]
+                  (when (:pair-id anchor)
+                    (let [old (attached-contact before (arrow end) anchor)
+                          current (attached-contact after (arrow end) anchor)]
+                      (when (and old current (not= (:point old) (:point current)))
+                        [end current]))))))
+        [:from :to]))
+
+(defn reflow-edited-ink [before after & [{:keys [require-pair-clearance?]}]]
   (if (every? #(identical? (before %) (after %)) [:nodes :bonds :style])
     after
     (reduce-kv
@@ -303,9 +321,15 @@
          (let [style (drawing/style after arrow)
                start (or (when-let [anchor (:from anchors)] (reclip-end before after arrow :from anchor)) from)
                end (or (when-let [anchor (:to anchors)] (reclip-end before after arrow :to anchor)) to)
-               reclipped (if (and (not= [from to] [start end]) (clear-span? from to start end (:line-width style)))
-                           (m/fit-arrow-ends arrow [start end])
-                           arrow)
+               reclipped (cond
+                           (= [from to] [start end]) arrow
+                           (clear-span? from to start end (:line-width style)) (m/fit-arrow-ends arrow [start end])
+                           require-pair-clearance?
+                           (let [contacts (moved-pair-contacts before after arrow)]
+                             (if (seq contacts)
+                               (or (fit-ends after arrow contacts) (throw (clearance-error id)))
+                               arrow))
+                           :else arrow)
                adjusted (refit-edited-heads before after arrow reclipped style)]
            (if (= adjusted arrow) result (assoc-in result [:objects id] adjusted)))
          result))
