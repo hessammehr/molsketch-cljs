@@ -16601,6 +16601,83 @@ async function drawCaptionedRoute({ page, canvas, tool, click, drag, countBonds 
   return { shafts, midpoint, caption };
 }
 
+test("a reaction drag cancels on capture loss and commits only from its own pointer", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, countBonds } = session;
+  const { shafts, caption } = await drawCaptionedRoute(session);
+  const appearance = async () => ({
+    bonds: await lineGeometry(canvas),
+    shafts: await shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d"))),
+    captions: await Promise.all(["Pd/C", "Heat"].map(name =>
+      caption(name).evaluate(text => text.closest("text").outerHTML))),
+  });
+  const original = await appearance();
+  const source = await canvas.locator("[data-bond]").nth(7).locator("line").first().evaluate(line => {
+    const middle = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+    return [middle.x, middle.y];
+  });
+  await page.mouse.dblclick(...source);
+  const frame = canvas.locator("[data-transform-frame]");
+  await frame.waitFor();
+  await canvas.evaluate(element => {
+    element.addEventListener("pointerdown", event => { element.dragPointer = event.pointerId; }, { capture: true });
+    element.addEventListener("lostpointercapture", () => { element.dataset.captureLost = "true"; });
+  });
+  const startDrag = async () => {
+    await page.mouse.move(...source);
+    await page.mouse.down();
+    await page.mouse.move(source[0] + 66, source[1], { steps: 4 });
+    await page.waitForFunction(before => document.querySelector('svg.canvas path[fill="none"][stroke-width]')
+      .getAttribute("d") !== before, original.shafts[0]);
+  };
+
+  await startDrag();
+  const preview = await appearance();
+  assert.notDeepEqual(preview.captions, original.captions);
+  await canvas.evaluate(element => {
+    if (!element.hasPointerCapture(element.dragPointer)) throw new Error("Expected an active mouse capture");
+    element.releasePointerCapture(element.dragPointer);
+  });
+  await page.mouse.move(760, 16);
+  await page.mouse.up();
+  await page.waitForFunction(() => document.querySelector("svg.canvas").dataset.captureLost === "true");
+  await frame.waitFor();
+  assert.deepEqual(await appearance(), original);
+
+  await startDrag();
+  assert.deepEqual(await appearance(), preview);
+  await canvas.evaluate(element => {
+    const foreign = { pointerType: "pen", pointerId: element.dragPointer + 1,
+      clientX: 900, clientY: 620, bubbles: true };
+    for (const type of ["pointermove", "pointerup", "pointercancel"]) {
+      element.dispatchEvent(new PointerEvent(type, foreign));
+    }
+  });
+  assert.deepEqual(await appearance(), preview);
+  await page.mouse.move(source[0] + 109, source[1], { steps: 3 });
+  await page.mouse.up();
+  const committed = await appearance();
+  assert.notDeepEqual(committed, preview);
+  assert.notDeepEqual(committed, original);
+  await canvas.press("ControlOrMeta+z");
+  await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await appearance(), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await page.getByRole("status").getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await appearance(), committed);
+
+  const saved = await saveChainFixture(page, tools, "reaction-drag-after-capture-loss", "svg");
+  await tools.getByText("File", { exact: true }).click();
+  await tool("New drawing");
+  await countBonds(0);
+  await tools.getByText("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles(saved);
+  await countBonds(17);
+  assert.deepEqual(await appearance(), committed);
+  await screenshot(page, "reaction-drag-after-capture-loss.png");
+});
+
 test("duplicate an arrow with its own caption and no extra reaction participants", async t => {
   const session = await drawing(t);
   const { page, canvas, tools, tool, click } = session;

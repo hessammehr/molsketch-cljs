@@ -2610,31 +2610,38 @@
     (.preventDefault event)
     (let [canvas (.-currentTarget event)
           id (.-pointerId event)
-          modifiers (modifiers session event)]
+          modifiers (modifiers session event)
+          state @app-state]
       (.focus canvas)
       (cond
         (touch-event? event)
         (when-let [position (events/svg-point canvas event)]
           (.setPointerCapture canvas id)
           (swap! app-state touch/press id position modifiers))
-        (:touch @app-state) nil
-        (and (:structure-preview @app-state) (not (:pan modifiers)))
+        (or (:touch state) (:gesture state)) nil
+        (and (:structure-preview state) (not (:pan modifiers)))
         (finish-structure-preview! session false)
-        :else (do (.setPointerCapture canvas id)
-                  (swap! app-state editor/pointer-down (point session event) modifiers))))))
+        :else (let [position (point session event)]
+                (.setPointerCapture canvas id)
+                (swap! app-state
+                       (fn [state]
+                         (let [next (editor/pointer-down state position modifiers)]
+                           (cond-> next (:gesture next) (assoc-in [:gesture :pointer-id] id))))))))))
 
 (defn- canvas-pointer-change! [{:keys [app-state] :as session} event phase]
-  (if (touch-event? event)
-    (let [id (.-pointerId event)]
+  (let [id (.-pointerId event)]
+    (if (touch-event? event)
       (if (= :cancel phase) (swap! app-state touch/cancel id)
         (when-let [position (events/svg-point (.-currentTarget event) event)]
           (swap! app-state (case phase :move touch/move :up touch/release)
-                 id position (modifiers session event)))))
-    (when-not (:touch @app-state)
-      (case phase
-        :move (swap! app-state editor/pointer-move (point session event) (modifiers session event))
-        :up (when (:gesture @app-state) (swap! app-state editor/pointer-up (point session event) (modifiers session event)))
-        :cancel (swap! app-state editor/cancel-gesture)))))
+                 id position (modifiers session event))))
+      (let [{:keys [touch gesture]} @app-state
+            owner? (and gesture (= id (:pointer-id gesture)))]
+        (when (and (not touch) (or (nil? gesture) owner?))
+          (case phase
+            :move (swap! app-state editor/pointer-move (point session event) (modifiers session event))
+            :up (when owner? (swap! app-state editor/pointer-up (point session event) (modifiers session event)))
+            :cancel (when owner? (swap! app-state #(-> % editor/cancel-gesture editor/pointer-leave)))))))))
 
 (defn canvas-context-menu! [{:keys [app-state] :as session} event]
   (.preventDefault event)
@@ -2789,7 +2796,7 @@
                     :on-pointer-leave #(when-not (:touch @app-state) (swap! app-state editor/pointer-leave))
                     :on-pointer-up #(canvas-pointer-change! session % :up)
                     :on-pointer-cancel #(canvas-pointer-change! session % :cancel)
-                    :on-lost-pointer-capture #(when (touch-event? %) (swap! app-state touch/cancel (.-pointerId %)))
+                    :on-lost-pointer-capture #(canvas-pointer-change! session % :cancel)
                     :on-double-click #(canvas-double-click! session %)
                     :on-drag-over #(.preventDefault %)
                     :on-drop #(drop! session %)}
