@@ -3676,6 +3676,121 @@ test("drop formula text at the pointer inside a linked reaction caption", async 
   }
 });
 
+test("copy, cut and paste styled caption text with editable chemical scripts", async t => {
+  const { page, canvas, tools, tool, click } = await drawing(t);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const field = page.getByRole("textbox", { name: "Caption", exact: true });
+  const formula = page.getByRole("button", { name: "Format chemical formulas", exact: true });
+  const styledRun = (face, value) => field.locator(`[data-text-face="${face}"]`).filter({ hasText: value });
+  const select = (from, to) => field.evaluate((input, [from, to]) => {
+    const point = target => {
+      let node;
+      const walker = document.createTreeWalker(input, NodeFilter.SHOW_TEXT);
+      while ((node = walker.nextNode())) {
+        if (target <= node.length) return [node, target];
+        target -= node.length;
+      }
+      throw new Error("No caption text at selection offset");
+    };
+    document.getSelection().setBaseAndExtent(...point(from), ...point(to));
+  }, [from, to]);
+  await tool("Text");
+  await click(215, 260);
+  await field.fill("Sample H2O");
+  await styledRun(32, /^2$/).waitFor();
+  await select(0, 6);
+  await field.press("ControlOrMeta+i");
+  await styledRun(2, /^Sample$/).waitFor();
+  await field.press("ControlOrMeta+a");
+  await field.press("ControlOrMeta+c");
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "Sample H2O");
+  await field.press("Enter");
+  await field.waitFor({ state: "detached" });
+
+  await click(215, 330);
+  await field.fill("Before | After");
+  await field.locator("span").filter({ hasText: /^Before \| After$/ }).waitFor();
+  await formula.click();
+  await formula.and(page.getByRole("button", { pressed: false })).waitFor();
+  await select(7, 8);
+  await field.press("ControlOrMeta+v");
+  const italic = styledRun(2, /^Sample$/);
+  const subscript = styledRun(32, /^2$/);
+  await italic.waitFor();
+  await subscript.waitFor();
+  const value = () => field.evaluate(el => el.innerText);
+  const transferred = "Before Sample H2O After";
+  assert.equal(await value(), transferred);
+  await field.press("ControlOrMeta+z");
+  await subscript.waitFor({ state: "detached" });
+  assert.equal(await value(), "Before | After");
+  await field.press("ControlOrMeta+Shift+z");
+  await subscript.waitFor();
+  assert.equal(await value(), transferred);
+  await select(7, 17);
+  await field.press("ControlOrMeta+x");
+  await subscript.waitFor({ state: "detached" });
+  assert.equal(await value(), "Before  After");
+  await field.press("ControlOrMeta+z");
+  await subscript.waitFor();
+  assert.equal(await value(), transferred);
+  await field.press("ControlOrMeta+Shift+z");
+  await subscript.waitFor({ state: "detached" });
+  await field.press("ControlOrMeta+v");
+  await subscript.waitFor();
+  await italic.waitFor();
+  assert.equal(await value(), transferred);
+
+  const putClipboard = (text, html) => page.evaluate(([text, html]) => navigator.clipboard.write([new ClipboardItem({
+    "text/plain": new Blob([text], { type: "text/plain" }),
+    "text/html": new Blob([html], { type: "text/html" }),
+  })]), [text, html]);
+  await putClipboard("; x3",
+    '; <span style="font:14pt Arial;color:#3F777D"><strong>x</strong><span style="vertical-align:super">3</span></span>');
+  await field.press("End");
+  await field.press("ControlOrMeta+v");
+  await styledRun(1, /^x$/).waitFor();
+  await styledRun(64, /^3$/).waitFor();
+  const combined = transferred + "; x3";
+  assert.equal(await value(), combined);
+  await putClipboard(" ordinary", " <strong>different</strong>");
+  await field.press("ControlOrMeta+v");
+  const waitForText = text => page.waitForFunction(text => document.querySelector(".caption-input")?.innerText === text, text);
+  await waitForText(combined + " ordinary");
+  await field.press("ControlOrMeta+z");
+  await waitForText(combined);
+
+  await field.press("ControlOrMeta+Enter");
+  await field.waitFor({ state: "detached" });
+  const destination = canvas.getByText(combined, { exact: true });
+  await destination.waitFor();
+  await tool("Select");
+  await click(940, 420);
+  await canvas.locator("[data-transform-frame]").waitFor({ state: "detached" });
+  await screenshot(page, "styled-caption-clipboard.png");
+
+  const save = format => saveChainFixture(page, tools, "styled-caption-clipboard", format);
+  const file = tools.getByText("File", { exact: true });
+  for (const input of [await save("cdxml"), await save("cdx"), await save("svg")]) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await page.getByRole("status").getByText(`Opened ${input.name}`, { exact: false }).waitFor();
+    await destination.waitFor();
+    const importedX = destination.locator("tspan").filter({ hasText: /^x$/ });
+    assert.equal(await importedX.getAttribute("font-size"), "14");
+    assert.match(await importedX.getAttribute("font-family"), /^Arial,/);
+    assert.equal((await importedX.getAttribute("fill")).toUpperCase(), "#3F777D");
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const caption = [...xml.getElementsByTagName("t")].find(text => text.textContent === combined);
+    assert.ok(caption);
+    const runs = [...caption.getElementsByTagName("s")];
+    for (const [value, face] of [["Sample", 2], ["2", 32], ["x", 1], ["3", 64]]) {
+      assert.ok(runs.some(run => run.textContent === value && (Number(run.getAttribute("face")) & face) === face),
+        `Missing styled run ${value} after reopening ${input.name}`);
+    }
+  }
+});
+
 test("interpret a formatted counterion as editable chemistry", async t => {
   const { page, canvas, tools, tool, click } = await drawing(t);
   await tool("Text");

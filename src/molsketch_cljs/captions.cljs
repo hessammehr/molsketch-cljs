@@ -46,6 +46,19 @@
           (recur (next remaining) (- offset length) (conj before run))))
       [before remaining])))
 
+(defn- range-runs [runs [anchor focus]]
+  (let [start (min anchor focus)
+        [before remaining] (split-runs runs start)
+        [selected after] (split-runs remaining (- (max anchor focus) start))]
+    [before selected after]))
+
+(defn selected-runs [runs range]
+  (second (range-runs runs range)))
+
+(defn replace-range [runs range replacement]
+  (let [[before _ after] (range-runs runs range)]
+    (compact (concat before replacement after))))
+
 (defn common-chars [a b]
   (map first (take-while (fn [[x y]] (= x y)) (map vector a b))))
 
@@ -74,8 +87,7 @@
   (let [old (text runs)]
     (if (= old value) runs
       (let [[start previous-end end] (or (change-at-selection old value edit) (change-by-content old value))
-            [before rest] (split-runs runs start)
-            [replaced after] (split-runs rest (- previous-end start))
+            [before replaced after] (range-runs runs [start previous-end])
             inherited (or (first replaced) (peek before) (first after))
             inherited (cond-> inherited
                         (:auto-script? inherited) (-> (dissoc :auto-script?) (update :face bit-and 31))
@@ -88,8 +100,7 @@
 (defn face-at [runs start end]
   (let [start (if (and (= start end) (pos? start)) (dec start) start)
         end (max end (inc start))
-        [_ remaining] (split-runs runs start)
-        [selected] (split-runs remaining (- end start))]
+        selected (selected-runs runs [start end])]
     (if (seq selected) (reduce bit-and (map #(:face % 0) selected)) 0)))
 
 (defn toggled-face [bits face]
@@ -99,8 +110,7 @@
 
 (defn toggle-face [runs start end face & [lock-script?]]
   (if (>= start end) runs
-    (let [[before rest] (split-runs runs start)
-          [selected after] (split-runs rest (- end start))
+    (let [[before selected after] (range-runs runs [start end])
           mask (face-mask face)
           applied (if (every? #(= face (bit-and mask (:face % 0))) selected) 0 face)
           styled (map (fn [run]

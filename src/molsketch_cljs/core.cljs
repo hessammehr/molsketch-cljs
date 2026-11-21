@@ -1379,6 +1379,7 @@
                             :entryStyle entry-style :label label :restoreRange restore-range
                             :submitOnEnter #(caption-enter-applies? (:text-edit @app-state))
                             :onChange #(swap! app-state editor/change-caption-text %1 %2)
+                            :onReplace #(swap! app-state editor/replace-caption-range %1 %2)
                             :onNavigate (fn [_] (swap! app-state editor/reset-caption-typing))
                             :onSelection #(swap! app-state editor/change-caption-range %)})
      [:div.inline-text-tools.caption-tools {:style controls}

@@ -2,6 +2,7 @@
   "A canvas-anchored text field. The document owns runs and the browser owns the caret."
   (:require ["react" :as react]
             [clojure.string :as str]
+            [molsketch-cljs.caption-clipboard :as clipboard]
             [molsketch-cljs.captions :as captions]
             [molsketch-cljs.typography :as typography]))
 
@@ -71,6 +72,7 @@
         style (.-textStyle props)
         zoom (.-zoom props)
         on-change (.-onChange props)
+        on-replace (.-onReplace props)
         on-selection (.-onSelection props)
         on-navigate (.-onNavigate props)
         restore-range (.-restoreRange props)
@@ -87,12 +89,19 @@
                         (set! (.-current painted) nil)
                         (set! (.-current pending) next)
                         (on-change (without-empty-line (.-innerText input)) {:before previous :after next})))
+        copy! (fn [event cut?]
+                (let [input (.-currentTarget event)]
+                  (when-let [range (selection input)]
+                    (when-let [selected (seq (captions/selected-runs runs range))]
+                      (clipboard/write! (.-ownerDocument input) (.-clipboardData event) style selected)
+                      (.preventDefault event)
+                      (when cut? (on-replace range []))))))
         insert! (fn [input text]
                   (let [value (without-empty-line (.-innerText input))
                         [anchor focus :as range] (or (selection input) [(count value) (count value)])
                         start (min anchor focus)
                         end (max anchor focus)
-                        text (.replace text #"\r\n?" "\n")
+                        text (clipboard/plain-text text)
                         caret (+ start (count text))
                         value (str (subs value 0 start) text (subs value end))]
                     (paint! input [{:text value}] style zoom [caret caret])
@@ -130,9 +139,18 @@
           :onCompositionStart #(set! (.-current composing) true)
           :onCompositionEnd #(do (set! (.-current composing) false) (read-input! (.-currentTarget %)))
           :onInput #(when-not (.-current composing) (read-input! (.-currentTarget %)))
-          :onPaste #(when-let [text (not-empty (.getData (.-clipboardData %) "text/plain"))]
-                      (.preventDefault %)
-                      (insert! (.-currentTarget %) text))
+          :onCopy #(copy! % false)
+          :onCut #(copy! % true)
+          :onPaste (fn [event]
+                     (let [input (.-currentTarget event)
+                           data (.-clipboardData event)
+                           text (not-empty (.getData data "text/plain"))
+                           html (.getData data "text/html")
+                           styled (clipboard/read-runs (.-ownerDocument input) html (some-> text clipboard/plain-text))
+                           range (or (selection input) (let [end (count (captions/text runs))] [end end]))]
+                       (cond
+                         styled (do (.preventDefault event) (on-replace range styled))
+                         text (do (.preventDefault event) (insert! input text)))))
           :onKeyDown (fn [^js event]
                        (when-not (.-isComposing (.-nativeEvent event))
                          (let [key (.-key event)]

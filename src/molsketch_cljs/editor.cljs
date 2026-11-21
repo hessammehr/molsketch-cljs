@@ -2724,6 +2724,15 @@
                [(assoc style :text "")] runs)]
     (change-caption-runs state (captions/change-text runs value typing-face edit) formula? edit)))
 
+(defn replace-caption-range [state [anchor focus :as range] replacement]
+  (let [{:keys [runs formula?]} (:text-edit state)
+        caret (+ (min anchor focus) (count (captions/text replacement)))
+        edit {:before range :after [caret caret]}]
+    (-> state
+        (update :text-edit dissoc :typing-face)
+        (change-caption-runs (captions/replace-range runs range replacement) formula? edit)
+        (assoc-in [:text-edit :restore-range] {:range (:after edit)}))))
+
 (defn reset-caption-typing [state]
   (update state :text-edit dissoc :typing-face))
 
