@@ -8816,6 +8816,132 @@ test("switch aromatic depiction directly on one connected system", async t => {
   }
 });
 
+async function saveChainFixture(page, tools, name, format) {
+  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("Export format").selectOption(format);
+  const button = tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true });
+  const [download] = await Promise.all([page.waitForEvent("download"), button.click()]);
+  const filename = `${name}.${format}`;
+  const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+  if (folder) await download.saveAs(resolve(folder, filename));
+  return { name: filename, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) };
+}
+
+test("join a chain only at a deliberately targeted or closely snapped atom", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const target = canvas.locator("[data-connect-to]");
+  const save = format => saveChainFixture(page, tools, "chain-to-ring", format);
+  const file = tools.getByText("File", { exact: true });
+
+  await tool("Ring");
+  await click(321, 303);
+  await countBonds(6);
+  await canvas.press("j");
+  await page.mouse.move(...await point([160, 310]));
+  await page.mouse.down();
+  await page.mouse.move(...await point([298, 310]), { steps: 6 });
+  await countBonds(10);
+  assert.equal(await target.count(), 0, "a projected end 7 px away should remain free");
+  await page.mouse.up();
+  assert.equal((await save("smiles")).buffer.toString().trim(), "C1CCCCC1.CCCCC");
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(6);
+
+  await page.mouse.move(...await point([160, 305]));
+  await page.mouse.down();
+  await page.mouse.move(...await point([298, 305]), { steps: 6 });
+  await target.waitFor();
+  await page.keyboard.down("Alt");
+  await target.waitFor({ state: "detached" });
+  await page.keyboard.up("Alt");
+  await target.waitFor();
+  await page.keyboard.down("Alt");
+  await page.mouse.move(...await point([285, 303]));
+  await target.waitFor();
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  await countBonds(10);
+  await target.waitFor({ state: "detached" });
+  const identity = "CCCCC1CCCCC1";
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(6);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(10);
+  await tool("Select");
+  await click(810, 420);
+  await canvas.locator(".transform-grip").first().waitFor({ state: "detached" });
+  await screenshot(page, "chain-to-ring.png");
+
+  const exports = [await save("cdx"), await save("cdxml"), await save("svg")];
+  for (const drawingFile of exports) {
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(drawingFile);
+    await countBonds(10);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
+test("aim a fitted alkyl chain into the open angle at an oxygen", async t => {
+  const { page, canvas, tools, tool, drag, click, point, countBonds } = await drawing(t);
+  await tool("Bond");
+  await drag([400, 315], [400, 351]);
+  await countBonds(1);
+  await tool("Oxygen (O)");
+  await click(400, 315);
+  await canvas.getByText(/^(OH|HO)$/).waitFor();
+  await canvas.press("j");
+
+  const terminal = await point([400, 315]);
+  const approach = () => canvas.locator("[data-bond] line").last().evaluate((line, target) => {
+    const ends = [1, 2].map(i => new DOMPoint(line[`x${i}`].baseVal.value, line[`y${i}`].baseVal.value)
+      .matrixTransform(line.getScreenCTM()));
+    return ends.sort((a, b) => Math.hypot(b.x - target[0], b.y - target[1])
+      - Math.hypot(a.x - target[0], a.y - target[1]))[0].y - target[1];
+  }, terminal);
+  await page.mouse.move(...await point([275, 315]));
+  await page.mouse.down();
+  await page.mouse.move(...terminal, { steps: 8 });
+  await countBonds(5);
+  await canvas.locator("[data-connect-to]").waitFor();
+  assert.ok(await approach() < -10, "the free alkyl chain should approach oxygen from above");
+  await page.keyboard.down("Shift");
+  await page.waitForFunction(() => {
+    const line = [...document.querySelectorAll("svg.canvas [data-bond] line")].at(-1);
+    return line.y1.baseVal.value > line.y2.baseVal.value;
+  });
+  assert.ok(await approach() > 10, "Shift should flip the zigzag while retaining the target");
+  await page.keyboard.up("Shift");
+  await page.mouse.up();
+  await canvas.locator("[data-connect-to]").waitFor({ state: "detached" });
+  assert.ok(await approach() < -10);
+  await tool("Select");
+  await click(810, 420);
+  await canvas.locator(".transform-grip").first().waitFor({ state: "detached" });
+  await screenshot(page, "chain-oxygen-approach.png");
+
+  const save = format => saveChainFixture(page, tools, "chain-oxygen-approach", format);
+  assert.equal((await save("smiles")).buffer.toString().trim(), "CCCCOC");
+  await save("cdx");
+  await save("svg");
+
+  const file = tools.getByText("File", { exact: true });
+  await file.click();
+  await tool("New drawing");
+  await countBonds(0);
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles(resolve(import.meta.dirname, "../fixtures/native/chain-oxygen-approach.cdx"));
+  await countBonds(5);
+  const [first, ...lines] = await lineGeometry(canvas);
+  const last = lines.at(-1);
+  near(Math.abs(first[2] - first[0]), 0);
+  near(Math.abs(last[3] - last[1]) / bondLength(last), 0.5, 1e-5);
+  assert.equal((await save("smiles")).buffer.toString().trim(), "CCCCOC");
+});
+
 test("press 9 to sprout a pair of bonds in one undo step", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   await tool("Bond");

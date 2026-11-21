@@ -1662,6 +1662,10 @@
       (let [current (get-in document [:bonds id :display])]
         (when (#{display opposite} current) (opposite-bond-brush current))))))
 
+(defn- snapped-join-atom [document point {:keys [zoom]}]
+  (let [radius (min (/ 4 zoom) (* 0.15 (get-in document [:style :bond-length])))]
+    (atom-at document point radius :centre)))
+
 (defn bond-preview [gesture point modifiers]
   (let [{:keys [base target start view bond-properties]} gesture
         [kind id] target
@@ -1680,9 +1684,7 @@
           (let [pointed (atom-at base point (pointer-radius view))
                 end (snapped-end base origin (when (= kind :nodes) id) point (:alt modifiers))
                 b (or (when (not= a pointed) pointed)
-                      (when-not (:alt modifiers)
-                        (let [radius (min (/ 4 (:zoom view)) (* 0.15 (get-in base [:style :bond-length])))]
-                          (atom-at base end radius :centre))))]
+                      (when-not (:alt modifiers) (snapped-join-atom base end view)))]
             (if (and b (not= a b))
               (let [connected (add-bond-to doc a b bond-properties)]
                 (cond-> {:document connected} (not= doc connected) (assoc :connect-to b)))
@@ -1709,8 +1711,7 @@
         atom (when (= :nodes (first target)) (second target))
         start (if atom (get-in base [:nodes atom :pos]) start)
         length (get-in base [:style :bond-length])
-        radius (pointer-radius view)
-        pointed (atom-at base point radius)
+        pointed (atom-at base point (pointer-radius view) :pick)
         pointed (when-not (= atom pointed) pointed)
         toward (get-in base [:nodes pointed :pos] point)
         parameters (construction/drag-parameters start toward length (:alt modifiers) (:shift modifiers))
@@ -1718,9 +1719,12 @@
                      (construction/snap-chain-attachment base atom toward parameters)
                      (update parameters :flip? not= (construction/preferred-flip? base atom (:angle parameters))))
         endpoint (peek (construction/chain-points start (:bonds parameters) length (:angle parameters) (:flip? parameters)))
-        near (or pointed (atom-at base endpoint radius))
+        near (or pointed (when-not (:alt modifiers) (snapped-join-atom base endpoint view)))
         join (when-not (= near atom) near)
-        result (build-chain base (assoc parameters :at start :atom atom :join join))]
+        options (cond-> (assoc parameters :at start :atom atom :join join)
+                  join (assoc :flip? (not= (boolean (:shift modifiers))
+                                           (construction/preferred-join-flip? base start atom join (:bonds parameters)))))
+        result (build-chain base options)]
     (cond-> result (and join (not= base (:document result))) (assoc :connect-to join))))
 
 (defn- ring-atom-option [state document atom]

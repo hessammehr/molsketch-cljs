@@ -491,6 +491,23 @@
     (let [fit (v/xform-from-to (v/displacement start (peek points)) span)]
       (conj (mapv #(v/transform-with-origin fit % start) (pop points)) end))))
 
+(defn- chain-attachment-error [document atom next-point]
+  (if (and atom (seq (m/neighbours document atom)))
+    (let [origin (get-in document [:nodes atom :pos])
+          direction #(v/normalize (v/displacement origin %) 1)
+          actual (direction next-point)]
+      (apply min (map #(v/distance-squared actual (direction %))
+                      (m/sprout-positions document atom 1))))
+    0))
+
+(defn preferred-join-flip? [document start atom join bonds]
+  (let [end (get-in document [:nodes join :pos])
+        error (fn [flip?]
+                (let [points (fit-chain (chain-points start bonds 1 0 flip?) end)]
+                  (+ (chain-attachment-error document atom (points 1))
+                     (chain-attachment-error document join (points (dec bonds))))))]
+    (< (error true) (- (error false) 1e-9))))
+
 (defn chain
   "Build a regular zigzag from a point or existing atom, fitting it to the optional endpoint atom."
   [document {:keys [at atom bonds angle flip? join] :or {angle 0}}]
@@ -501,7 +518,9 @@
   (when (and join (or (= atom join) (not (get-in document [:nodes join]))))
     (throw (ex-info "The chain's endpoint must be another existing atom" {})))
   (let [start (if atom (get-in document [:nodes atom :pos]) at)
-        flip? (if (some? flip?) flip? (preferred-flip? document atom angle))
+        flip? (cond (some? flip?) flip?
+                    join (preferred-join-flip? document start atom join bonds)
+                    :else (preferred-flip? document atom angle))
         points (chain-points start bonds (get-in document [:style :bond-length]) angle flip?)
         points (if join (fit-chain points (get-in document [:nodes join :pos])) points)
         before (m/all-items document)

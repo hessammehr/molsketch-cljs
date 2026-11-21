@@ -349,6 +349,23 @@
     (is (not (selection [:objects 3])))
     (is (= 13 (count selection)))))
 
+(deftest a-fitted-chain-uses-the-open-angles-at-both-fixed-atoms
+  (let [base (-> (assoc m/blank :nodes {1 {:pos [0 0] :elem :O} 2 {:pos [50 0] :elem :N}
+                                       3 {:pos [0 14]} 4 {:pos [50 14]}})
+                 (m/connect 1 3) (m/connect 2 4))
+        build (fn [options]
+                (let [{:keys [document atoms]} (construction/chain base (merge {:atom 1 :join 2 :bonds 4} options))]
+                  (mapv #(get-in document [:nodes % :pos]) atoms)))
+        [start first-bend _ last-bend end :as points] (build {})
+        lengths (map #(apply v/distance %) (partition 2 1 points))]
+    (is (= [0 0] start))
+    (is (= [50 0] end))
+    (is (every? #(< (abs (- (first lengths) %)) 1e-8) lengths))
+    (doseq [[origin bend] [[start first-bend] [end last-bend]]]
+      (is (< (abs (+ 0.5 (v/inner-product [0 1] (v/normalize (v/displacement origin bend) 1)))) 1e-8)))
+    (is (= [points (mapv (fn [[x y]] [x (- y)]) points)]
+           (sort-by #(second (% 1)) (map build [{:flip? false} {:flip? true}]))))))
+
 (deftest extending-a-terminal-chain-preserves-its-zigzag
   (let [{first-doc :document ids :atoms} (construction/chain m/blank {:at [0 0] :bonds 3})
         {extended :document more :atoms} (construction/chain first-doc {:atom (peek ids) :bonds 4})
