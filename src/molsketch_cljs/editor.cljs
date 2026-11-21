@@ -2263,12 +2263,18 @@
                  condition (assoc :text-anchor "middle"))
          caption (get-in base [:objects id] (with-drawing-colour state fresh))
          runs (captions/editing-runs caption)
-         size (or (some :size runs) (:font-size (drawing/style base caption)))
+         style (drawing/style base caption)
+         size (or (some :size runs) (:font-size style))
+         anchor (:text-anchor caption "start")
+         caret (if (and id position)
+                 (typography/caret-offset style anchor runs (:pos caption) position)
+                 (count (captions/text runs)))
+         range [caret caret]
          formula? (:formula-format? caption (or (nil? id) (= runs (formula-text/format-runs runs))))]
      (assoc state :text-edit {:base base :caption caption :id (or id (m/next-id base)) :existing? (some? id)
-                              :runs runs :initial-runs runs :anchor (:text-anchor caption "start")
-                              :formula? formula? :text-history (h/create {:runs runs :formula? formula?})
-                              :range [(count (captions/text runs)) (count (captions/text runs))]
+                              :runs runs :initial-runs runs :anchor anchor :formula? formula?
+                              :text-history (h/create {:runs runs :formula? formula? :range range})
+                              :range range :restore-range {:range range}
                               :initial-size size :size-input (str size) :condition condition
                               :positioned (if id caption (position-caption base nil caption condition))}))))
 
@@ -2329,18 +2335,27 @@
   (let [{:keys [runs anchor]} (:text-edit state)]
     (preview-caption (assoc-in state [:text-edit :condition :side] side) runs anchor)))
 
-(defn- change-caption-runs [state runs formula?]
-  (let [runs (if formula? (formula-text/format-runs runs) (formula-text/clear-automatic runs))]
+(defn- change-caption-runs [state runs formula? & [{:keys [before after]}]]
+  (let [runs (if formula? (formula-text/format-runs runs) (formula-text/clear-automatic runs))
+        content {:runs runs :formula? formula?}]
     (-> state
-        (update :text-edit (fn [draft] (-> draft (assoc :formula? formula?)
-                                           (update :text-history h/commit {:runs runs :formula? formula?}))))
+        (update :text-edit (fn [{:keys [text-history range] :as draft}]
+                             (let [after (or after range)
+                                   history (if (= content (dissoc (:present text-history) :range))
+                                             text-history
+                                             (h/commit (assoc-in text-history [:present :range] (or before range))
+                                                       (assoc content :range after)))]
+                               (assoc draft :formula? formula? :text-history history :range after))))
         (preview-caption runs (get-in state [:text-edit :anchor])))))
 
-(defn change-caption-text [state value]
+(defn change-caption-text [state value & [edit]]
   (let [{:keys [runs initial-runs formula? typing-face]} (:text-edit state)
         runs (if-let [style (when (empty? runs) (first initial-runs))]
                [(assoc style :text "")] runs)]
-    (change-caption-runs state (captions/change-text runs value typing-face) formula?)))
+    (change-caption-runs state (captions/change-text runs value typing-face edit) formula? edit)))
+
+(defn reset-caption-typing [state]
+  (update state :text-edit dissoc :typing-face))
 
 (defn change-caption-range [state range]
   (cond-> (assoc-in state [:text-edit :range] range)
@@ -2359,12 +2374,15 @@
     (change-caption-runs state runs (not formula?))))
 
 (defn caption-history [state redo?]
-  (let [history ((if redo? h/redo h/undo) (get-in state [:text-edit :text-history]))
-        {:keys [runs formula?]} (:present history)
+  (let [previous (get-in state [:text-edit :text-history])
+        history ((if redo? h/redo h/undo) previous)
+        {:keys [runs formula? range] :as snapshot} (:present history)
         anchor (get-in state [:text-edit :anchor])]
-    (-> state
-        (update :text-edit #(-> % (assoc :text-history history :formula? formula?) (dissoc :typing-face)))
-        (preview-caption runs anchor))))
+    (if (identical? history previous) state
+      (-> state
+          (update :text-edit #(-> % (assoc :text-history history :formula? formula?
+                                           :range range :restore-range snapshot) (dissoc :typing-face)))
+          (preview-caption runs anchor)))))
 
 (defn interpretable-caption [{:keys [base id condition positioned runs error]}]
   (when-not (or condition error (m/alternative-definition base [:objects id])

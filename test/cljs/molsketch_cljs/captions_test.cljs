@@ -22,6 +22,17 @@
     (is (= {:text "2" :face 64} (second script)))
     (is (= {:text "2"} (second (captions/toggle-face script 1 2 64))))))
 
+(deftest native-selection-identifies-which-repeated-character-changed
+  (let [runs [{:text "A" :face 1} {:text "A"} {:text "A" :face 2}]]
+    (is (= [{:text "A"} {:text "A" :face 2}]
+           (captions/change-text runs "AA" nil {:before [0 0] :after [0 0]})))
+    (is (= [{:text "A" :face 1} {:text "A" :face 2}]
+           (captions/change-text runs "AA" nil {:before [2 2] :after [1 1]})))
+    (is (= [{:text "A" :face 1} {:text "A" :face 64} {:text "A"} {:text "A" :face 2}]
+           (captions/change-text runs "AAAA" {:face 64} {:before [1 1] :after [2 2]})))
+    (is (= [{:text "A" :face 1} {:text "B"}]
+           (captions/change-text runs "AB" nil {:before [3 1] :after [2 2]})))))
+
 (deftest formula-formatting-distinguishes-counts-charges-and-ordinary-text
   (let [text "2 eq. BF4- in H2O; Fe3+ and [Fe(CN)6]3−, Heat 2 hours."
         runs (formula-text/format-runs [{:text text}])]

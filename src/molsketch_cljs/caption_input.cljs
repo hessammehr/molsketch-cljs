@@ -72,17 +72,24 @@
         zoom (.-zoom props)
         on-change (.-onChange props)
         on-selection (.-onSelection props)
+        on-navigate (.-onNavigate props)
+        restore-range (.-restoreRange props)
+        restored (react/useRef nil)
+        before (react/useRef nil)
         pending (react/useRef nil)
         painted (react/useRef nil)
         composing (react/useRef false)
         ref! (react/useCallback #(reset! element %) #js [element])
         read-input! (fn [input]
-                      (set! (.-current painted) nil)
-                      (set! (.-current pending) (selection input))
-                      (on-change (without-empty-line (.-innerText input))))
+                      (let [previous (.-current before)
+                            next (selection input)]
+                        (set! (.-current before) nil)
+                        (set! (.-current painted) nil)
+                        (set! (.-current pending) next)
+                        (on-change (without-empty-line (.-innerText input)) {:before previous :after next})))
         insert! (fn [input text]
                   (let [value (without-empty-line (.-innerText input))
-                        [anchor focus] (or (selection input) [(count value) (count value)])
+                        [anchor focus :as range] (or (selection input) [(count value) (count value)])
                         start (min anchor focus)
                         end (max anchor focus)
                         text (.replace text #"\r\n?" "\n")
@@ -91,36 +98,39 @@
                     (paint! input [{:text value}] style zoom [caret caret])
                     (set! (.-current painted) nil)
                     (set! (.-current pending) [caret caret])
-                    (on-change value)))]
+                    (on-change value {:before range :after [caret caret]})))]
     (react/useLayoutEffect
      (fn []
-       (when-let [input @element]
+       (let [input @element
+             capture #(set! (.-current before) (selection input))]
          (.focus input #js {:preventScroll true})
-         (let [end (count (captions/text runs))]
-           (set! (.-current pending) [end end])))
-       js/undefined)
+         (.addEventListener input "beforeinput" capture)
+         #(.removeEventListener input "beforeinput" capture)))
      #js [element])
     (react/useLayoutEffect
      (fn []
        (when-let [input @element]
-         (let [signature [runs style zoom]]
-           (when (and (not (.-current composing)) (not= signature (.-current painted)))
-             (let [range (or (.-current pending) (selection input))]
+         (let [signature [runs style zoom]
+               restore (when-not (identical? restore-range (.-current restored)) (:range restore-range))]
+           (when (and (not (.-current composing)) (or restore (not= signature (.-current painted))))
+             (let [range (or restore (.-current pending) (selection input))]
                (set! (.-current pending) nil)
+               (set! (.-current restored) restore-range)
                (set! (.-current painted) signature)
                (paint! input runs style zoom range)))))
        js/undefined)
-     #js [runs style zoom element])
+     #js [runs style zoom element restore-range])
     (react/createElement
      "div"
      #js {:className "inline-entry caption-input" :ref ref! :role "textbox" :aria-multiline true
           :aria-label (.-label props) :style (.-entryStyle props)
           :contentEditable "plaintext-only" :spellCheck false :autoCapitalize "off"
           :onSelect #(when-let [range (selection (.-currentTarget %))] (on-selection range))
+          :onPointerDown on-navigate
           :onCompositionStart #(set! (.-current composing) true)
           :onCompositionEnd #(do (set! (.-current composing) false) (read-input! (.-currentTarget %)))
           :onInput #(when-not (.-current composing) (read-input! (.-currentTarget %)))
-          :onPaste #(when-let [text (.getData (.-clipboardData %) "text/plain")]
+          :onPaste #(when-let [text (not-empty (.getData (.-clipboardData %) "text/plain"))]
                       (.preventDefault %)
                       (insert! (.-currentTarget %) text))
           :onDrop #(when-let [text (not-empty (.getData (.-dataTransfer %) "text/plain"))]
@@ -129,8 +139,10 @@
           :onKeyDown (fn [^js event]
                        (when-not (.-isComposing (.-nativeEvent event))
                          (let [key (.-key event)]
+                           (when (#{"ArrowLeft" "ArrowRight" "ArrowUp" "ArrowDown" "Home" "End" "PageUp" "PageDown"} key)
+                             (on-navigate event))
                            (when (and (= "Enter" key) (not (or (.-ctrlKey event) (.-metaKey event)))
-                                      (or (not (.-condition props)) (.-shiftKey event)))
+                                      (or (.-shiftKey event) (not ((.-submitOnEnter props)))))
                              (.preventDefault event)
                              (.stopPropagation event)
                              (insert! (.-currentTarget event) "\n")))))})))

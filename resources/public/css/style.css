@@ -162,10 +162,11 @@
 :where(.molsketch-editor) .empty-hint { position: absolute; pointer-events: none; top: 45%; width: 100%; text-align: center; color: #86918b; font-size: 13px; }
 :where(.molsketch-editor) .inline-text-editor { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
 :where(.molsketch-editor) .inline-entry { position: absolute; display: block; box-sizing: border-box; pointer-events: auto; margin: 0; padding: 3px 5px; border: 1px solid #367d80; border-radius: 3px; background: #fff; color: inherit; }
-:where(.molsketch-editor) .caption-input { white-space: pre; overflow: auto; outline: none; caret-color: #205f61; font-kerning: normal; }
+:where(.molsketch-editor) .caption-input { white-space: pre; overflow: auto; scrollbar-width: none; outline: none; caret-color: #205f61; font-kerning: normal; }
+:where(.molsketch-editor) .caption-input::-webkit-scrollbar { display: none; }
 :where(.molsketch-editor) .caption-input:empty::before { content: "Text"; color: #647870; pointer-events: none; }
 :where(.molsketch-editor) .caption-input::selection, :where(.molsketch-editor) .caption-input ::selection { background: #cde5df; }
-:where(.molsketch-editor) .caption-tools { position: absolute; pointer-events: auto; width: max-content; max-width: calc(100% - 12px); overflow: auto; padding: 3px; border: 1px solid #d5ded9; border-radius: 6px; background: white; box-shadow: 0 2px 9px #26383b16; font-size: 13px; }
+:where(.molsketch-editor) .inline-text-tools { position: absolute; pointer-events: auto; width: max-content; max-width: min(330px, calc(100% - 12px)); overflow: auto; padding: 3px; border: 1px solid #d5ded9; border-radius: 6px; background: white; box-shadow: 0 2px 9px #26383b16; font-size: 13px; }
 :where(.molsketch-editor) .caption-controls { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; }
 :where(.molsketch-editor) .caption-controls button { min-width: 27px; min-height: 27px; padding: 3px 6px; border-color: transparent; }
 :where(.molsketch-editor) .caption-controls button[aria-pressed=true] { color: #23544e; background: #e1ece6; }
@@ -175,11 +176,11 @@
 :where(.molsketch-editor) .caption-size { display: flex; gap: 4px; align-items: center; }
 :where(.molsketch-editor) .caption-size input[type=number] { width: 4em; }
 :where(.molsketch-editor) .atom-editor { position: absolute; z-index: 2; top: 16px; left: 12px; width: min(330px, calc(100% - 24px)); padding: 14px; background: #f5f5f2; border: 1px solid #d5ded9; border-radius: 6px; box-shadow: 0 3px 18px #26383b22; font-size: 14px; }
-:where(.molsketch-editor) .inline-controls { pointer-events: auto; overflow: auto; padding: 8px; width: min(330px, calc(100% - 12px)); }
+:where(.molsketch-editor) .atom-label-settings { box-sizing: border-box; width: 320px; max-width: 100%; padding: 7px 5px 3px; border-top: 1px solid #e1e8e5; }
 :where(.molsketch-editor) .atom-editor-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 14px; }
 :where(.molsketch-editor) .atom-editor-heading span { font-size: 12px; color: #6b7c7c; }
-:where(.molsketch-editor) .atom-editor label span { display: block; margin-bottom: 5px; color: #526865; }
-:where(.molsketch-editor) .atom-editor input:not([type=checkbox]), :where(.molsketch-editor) .atom-editor select { width: 100%; min-width: 0; padding: 7px; border: 1px solid #d5ded9; border-radius: 4px; background: white; color: inherit; font: inherit; }
+:where(.molsketch-editor) :is(.atom-editor, .atom-label-settings) label span { display: block; margin-bottom: 5px; color: #526865; }
+:where(.molsketch-editor) :is(.atom-editor, .atom-label-settings) :is(input:not([type=checkbox]), select) { width: 100%; min-width: 0; padding: 7px; border: 1px solid #d5ded9; border-radius: 4px; background: white; color: inherit; font: inherit; }
 :where(.molsketch-editor) .atom-properties { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 :where(.molsketch-editor) .atom-hydrogens { display: flex; align-items: center; gap: 6px; margin: 14px 0; }
 :where(.molsketch-editor) .atom-typography { margin: 0 0 12px; }

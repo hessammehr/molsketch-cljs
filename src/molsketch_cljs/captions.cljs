@@ -39,23 +39,38 @@
 (defn common-chars [a b]
   (map first (take-while (fn [[x y]] (= x y)) (map vector a b))))
 
-(defn change-text [runs value & [typing-face]]
+(defn- change-at-selection [old value {:keys [before after]}]
+  (when (and before after)
+    (let [start (min (apply min before) (apply min after))
+          end (apply max after)
+          previous-end (+ end (- (count old) (count value)))]
+      (when (and (<= 0 start end (count value)) (<= start previous-end (count old))
+                 (>= previous-end (apply max before))
+                 (= (subs old 0 start) (subs value 0 start))
+                 (= (subs old previous-end) (subs value end)))
+        [start previous-end end]))))
+
+(defn- change-by-content [old value]
+  (let [old-chars (array-seq (js/Array.from old))
+        new-chars (array-seq (js/Array.from value))
+        prefix (common-chars old-chars new-chars)
+        suffix (common-chars (reverse (drop (count prefix) old-chars))
+                             (reverse (drop (count prefix) new-chars)))
+        start (reduce + (map count prefix))
+        tail (reduce + (map count suffix))]
+    [start (- (count old) tail) (- (count value) tail)]))
+
+(defn change-text [runs value & [typing-face edit]]
   (let [old (text runs)]
     (if (= old value) runs
-      (let [old-chars (array-seq (js/Array.from old))
-            new-chars (array-seq (js/Array.from value))
-            prefix (common-chars old-chars new-chars)
-            suffix (common-chars (reverse (drop (count prefix) old-chars))
-                                 (reverse (drop (count prefix) new-chars)))
-            start (reduce + (map count prefix))
-            tail (reduce + (map count suffix))
+      (let [[start previous-end end] (or (change-at-selection old value edit) (change-by-content old value))
             [before rest] (split-runs runs start)
-            [replaced after] (split-runs rest (- (count old) start tail))
+            [replaced after] (split-runs rest (- previous-end start))
             inherited (or (first replaced) (peek before) (first after))
             inherited (cond-> inherited
                         (:auto-script? inherited) (-> (dissoc :auto-script?) (update :face bit-and 31))
                         typing-face (merge typing-face))
-            inserted (assoc inherited :text (subs value start (- (count value) tail)))]
+            inserted (assoc inherited :text (subs value start end))]
         (compact (concat before [inserted] after))))))
 
 (defn face-mask [face] (if (#{32 64} face) 96 face))

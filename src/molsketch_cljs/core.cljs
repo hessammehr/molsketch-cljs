@@ -355,7 +355,10 @@
       (.focus input #js {:preventScroll true})
       (caption-input/select! input range))))
 
-(defn caption-key! [{:keys [app-state caption-element] :as session} ^js event condition]
+(defn- caption-enter-applies? [{:keys [formula? condition]}]
+  (or formula? (some? condition)))
+
+(defn caption-key! [{:keys [app-state caption-element] :as session} ^js event]
   (when-not (.-isComposing (.-nativeEvent event))
     (let [key (.-key event)
           command? (or (.-metaKey event) (.-ctrlKey event))
@@ -369,7 +372,7 @@
           handled? (cond
                      (= "Escape" key) (do (finish-caption! session false) true)
                      (and (= "Enter" key)
-                          (or command? (and condition writing? (not shift?))))
+                          (or command? (and writing? (not shift?) (caption-enter-applies? (:text-edit @app-state)))))
                      (do (finish-caption! session true) true)
                      face (do (format-caption! session face) true)
                      (and writing? command? (= "z" (str/lower-case key)))
@@ -385,7 +388,9 @@
         bond (editor/selected-bond state)]
     (cond
       (editor/selected-arrow state) (swap! app-state editor/begin-arrow-edit)
-      caption (swap! app-state editor/begin-caption nil caption)
+      caption (let [point (editor/pointer-position state)
+                    at-caption? (and point (= [:objects caption] (editor/target state point)))]
+                (swap! app-state editor/begin-caption (when at-caption? point) caption))
       bond (swap! app-state editor/begin-bond-edit bond)
       :else (edit-atom! session))))
 
@@ -1091,40 +1096,56 @@
     [:div [:button {:type "button" :on-click #(do (swap! app-state dissoc :condense-edit) (some-> @svg-element .focus))} "Cancel"]
      [:button {:type "submit" :disabled (or (nil? preview) (str/blank? label))} "Condense"]]]])
 
-(defn inline-text-layout [{:keys [view size]} [anchor-x top] style value alignment min-width & [prefer-above? control-height]]
+(defn inline-text-layout [{:keys [view size]} [anchor-x top] style content alignment min-width
+                          & [prefer-above? control-height control-width]]
   (let [[canvas-width canvas-height] size
         zoom (:zoom view)
         font-size (* zoom (:font-size style))
-        lines (str/split (or value "") #"\n" -1)
-        line-height (* 1.18 font-size)
-        input-style (assoc style :font-size font-size)
-        text-width (reduce max 0 (map #(:width (typography/measure-run input-style {:text %})) lines))
+        runs (if (string? content) [{:text content}] content)
+        line-count (count (str/split (captions/text runs) #"\n" -1))
+        line-height (* font-size (:line-height style 1.2))
+        layout (typography/layout style runs)
+        [[ink-left ink-top] [ink-right ink-bottom]] (:box layout [[0 0] [0 0]])
+        normal-top (* -0.95 font-size)
+        normal-bottom (+ (* line-height (dec line-count)) (* 0.3 font-size))
+        [full-top full-bottom] (reduce (fn [[top bottom] {:keys [y size]}]
+                                          [(min top (* zoom (- y (* 0.95 size))))
+                                           (max bottom (* zoom (+ y (* 0.3 size))))])
+                                        [normal-top normal-bottom] (:runs layout))
+        extra-top (- normal-top full-top)
+        text-width (* zoom (+ (:width layout) (max 0 (- ink-left)) (max 0 (- ink-right (:width layout)))))
+        text-height (max (+ (* line-height line-count) extra-top (- full-bottom normal-bottom))
+                         (+ (* zoom (- ink-bottom ink-top)) (* 0.4 font-size)))
         width (min (max 26 (- canvas-width 12)) (max min-width (+ 18 text-width)))
-        height (min (max 26 (- canvas-height 12)) (+ 8 (* line-height (count lines))))
+        height (min (max 26 (- canvas-height 12)) (+ 10 text-height))
         [screen-x screen-y] (v/scale (v/displacement [(:x view) (:y view)] [anchor-x top]) zoom)
         align-offset (case alignment :center (/ width 2) :right (- width 5) 5)
         left (max 6 (min (- screen-x align-offset) (- canvas-width width 6)))
-        top (max 6 (min (- screen-y 4) (- canvas-height height 6)))
+        top (max 6 (min (- screen-y 4 extra-top) (- canvas-height height 6)))
         below (- canvas-height top height 14)
         above (- top 14)
         control-height (or control-height 165)
         below? (and (not (and prefer-above? (>= above control-height)))
                     (or (>= below control-height) (>= below above)))]
     {:entry {:left left :top top :width width :height height :line-height (str line-height "px")
-             :font-size font-size :font-family (str (:font style) ", Arial, sans-serif") :text-align (name alignment)}
-     :controls {:left (max 6 (min left (- canvas-width 336)))
+             :font-size font-size :font-family (str (:font style) ", Arial, sans-serif")
+             :text-align (name alignment) :padding-top (+ 3 extra-top)}
+     :controls {:left (max 6 (min left (- canvas-width (or control-width 336))))
                 :top (if below? (+ top height 6) "auto")
                 :bottom (when-not below? (+ (- canvas-height top) 6))
                 :max-height (max 46 (if below? below above))}}))
 
 (defn atom-editor [{:keys [app-state] :as session}]
   (let [state @app-state
-        {:keys [error fields id position base abbreviation? replacement? edited-fields]} (:atom-edit state)
+        {:keys [error fields id position base abbreviation? replacement? edited-fields settings?]} (:atom-edit state)
         layout (when id (drawing/label-layout base id))
         [x y] (or (get-in base [:nodes id :pos]) position)
         style (or (:style layout) (drawing/style base {}))
         anchor (if (seq (:runs layout)) (first (:box layout)) [x (- y (/ (:font-size style) 2))])
-        {:keys [entry controls]} (inline-text-layout state anchor style (:label fields) :left 65)]
+        {:keys [entry controls]} (inline-text-layout state anchor style (:label fields) :left 65
+                                                      false (if settings? 235 40) (if settings? 336 98))
+        settings-label (if abbreviation? "Label typography" "Atom properties")
+        apply-label (if id "Apply" "Place")]
     [:form.inline-text-editor {:role "dialog" :aria-label (cond replacement? "Replace group" abbreviation? "Edit abbreviation"
                                                                id "Edit atom" :else "Place atom")
                         :on-submit #(do (.preventDefault %) (finish-atom-edit! session true))
@@ -1139,31 +1160,37 @@
                                             (.preventDefault event)
                                             (finish-atom-edit! session true)))
                            :on-change #(swap! app-state editor/change-atom-field :label (.-value (.-target %)))}]
-     [:div.atom-editor.inline-controls {:style controls}
-      (when-not (or abbreviation? replacement?)
-        [:details.atom-typography
-         [:summary "Atom properties"]
-         [:div.atom-properties
-          [atom-field session :charge "Charge" {:input-mode "numeric"}]
-          [atom-field session :isotope "Isotope mass" {:input-mode "numeric" :placeholder "Natural"}]
-          [atom-choices session :radical "Radical" [["0" "None"] ["2" "Doublet (1 electron)"] ["1" "Singlet (2 electrons)"] ["3" "Triplet (2 electrons)"]]]
-          [atom-field session :hydrogens "Hydrogen count" {:input-mode "numeric" :placeholder "Auto"}]
-          [atom-choices session :visibility "Carbon label" [["auto" "Automatic"] ["show" "Show carbon and H"]]]
-          [atom-choices session :alignment "Label position" [["auto" "Automatic"] ["left" "Left aligned"] ["right" "Right aligned"] ["above" "Above atom"] ["below" "Below atom"]]]]
-         [:button.atom-hydrogens {:type "button" :role "switch" :aria-checked (:show-hydrogens fields)
-                                  :on-click #(swap! app-state editor/change-atom-field :show-hydrogens (not (:show-hydrogens fields)))}
-          "Show attached hydrogens"]])
-      (when-not replacement?
-        [:details.atom-typography
-         [:summary "Label typography"]
-         [:div.atom-properties
-          [atom-choices session :label-font "Label font" [["" "Keep current"] ["Helvetica" "Helvetica"] ["Arial" "Arial"]]]
-          [atom-field session :label-size "Label size (pt)" {:input-mode "decimal" :placeholder "Keep current"}]
-          [atom-choices session :typeface "Typeface" [["" "Keep current"] ["0" "Regular"] ["1" "Bold"] ["2" "Italic"] ["3" "Bold italic"]]]]])
-      (when error [:p.atom-error {:role "alert"} error])
-      [:div.atom-actions [:button {:type "button" :on-click #(finish-atom-edit! session false)} "Cancel"]
-       [:button {:type "submit" :disabled (or (boolean error) (and replacement? (not (contains? edited-fields :label))))}
-        (if id "Apply" "Place")]]]]))
+     [:div.inline-text-tools.atom-label-tools {:style controls}
+      [:div.caption-controls
+       (when-not replacement?
+         [:button {:type "button" :aria-label settings-label :title settings-label :aria-expanded (boolean settings?)
+                   :on-click #(swap! app-state update-in [:atom-edit :settings?] not)} "⋯"])
+       [:button {:type "button" :aria-label "Cancel" :title "Cancel · Esc"
+                 :on-click #(finish-atom-edit! session false)} [:span {:aria-hidden true} "×"]]
+       [:button {:type "submit" :aria-label apply-label :title (str apply-label " · Enter")
+                 :disabled (or (boolean error) (and replacement? (not (contains? edited-fields :label))))}
+        [:span {:aria-hidden true} "✓"]]]
+      (when settings?
+        [:div.atom-label-settings
+         (when-not abbreviation?
+           [:<>
+            [:div.atom-properties
+             [atom-field session :charge "Charge" {:input-mode "numeric"}]
+             [atom-field session :isotope "Isotope mass" {:input-mode "numeric" :placeholder "Natural"}]
+             [atom-choices session :radical "Radical" [["0" "None"] ["2" "Doublet (1 electron)"] ["1" "Singlet (2 electrons)"] ["3" "Triplet (2 electrons)"]]]
+             [atom-field session :hydrogens "Hydrogen count" {:input-mode "numeric" :placeholder "Auto"}]
+             [atom-choices session :visibility "Carbon label" [["auto" "Automatic"] ["show" "Show carbon and H"]]]
+             [atom-choices session :alignment "Label position" [["auto" "Automatic"] ["left" "Left aligned"] ["right" "Right aligned"] ["above" "Above atom"] ["below" "Below atom"]]]]
+            [:button.atom-hydrogens {:type "button" :role "switch" :aria-checked (:show-hydrogens fields)
+                                     :on-click #(swap! app-state editor/change-atom-field :show-hydrogens (not (:show-hydrogens fields)))}
+             "Show attached hydrogens"]])
+         (let [typography [:div.atom-properties
+                           [atom-choices session :label-font "Label font" [["" "Keep current"] ["Helvetica" "Helvetica"] ["Arial" "Arial"]]]
+                           [atom-field session :label-size "Label size (pt)" {:input-mode "decimal" :placeholder "Keep current"}]
+                           [atom-choices session :typeface "Typeface" [["" "Keep current"] ["0" "Regular"] ["1" "Bold"] ["2" "Italic"] ["3" "Bold italic"]]]]]
+           (if abbreviation? typography
+             [:details.atom-typography [:summary "Label typography"] typography]))])
+      (when error [:p.atom-error {:role "alert"} error])]]))
 
 (defn stereo-editor [{:keys [app-state] :as session} {:keys [ids kind number visibility pending error]}]
   [:div.dialog-shade
@@ -1199,26 +1226,28 @@
 
 (defn caption-editor [{:keys [app-state caption-element] :as session}
                       {:keys [runs anchor existing? positioned condition size-input error base id preview remove?
-                              formula? range typing-face settings?] :as draft}]
+                              formula? range restore-range typing-face settings?] :as draft}]
   (let [value (captions/text runs)
         atom-size (:font-size (drawing/style base {}))
-        run-size (some :size (captions/runs positioned))
+        display-runs (if (= value (:text positioned)) (captions/editing-runs positioned) runs)
+        run-size (some :size display-runs)
         style (let [style (drawing/style base positioned)]
-                (if run-size
+                (if (and run-size (every? #(= run-size (:size %)) display-runs))
                   (assoc style :font-size run-size)
                   style))
         definition (m/alternative-definition base [:objects id])
+        submit-on-enter? (caption-enter-applies? draft)
         [x y] (:pos positioned)
         top (cond
               (and condition preview (not remove?)) (second (picking/object-box preview id))
               existing? (second (picking/object-box base id))
               :else (- y (:font-size style)))
         alignment ({"start" :left "middle" :center "end" :right} anchor :left)
-        {:keys [entry controls]} (inline-text-layout @app-state [x top] style (if (empty? value) "Text" value) alignment 44
-                                                       (= :above (:side condition)) (if settings? 112 40))
+        {:keys [entry controls]} (inline-text-layout @app-state [x top] style (if (empty? value) "Text" display-runs) alignment 44
+                                                       (= :above (:side condition)) (if settings? 112 40) (if settings? 336 218))
         face-bits (:face typing-face (apply captions/face-at runs (sort range)))
         entry-style #js {:left (:left entry) :top (:top entry) :width (:width entry) :height (:height entry)
-                         :lineHeight (:line-height entry) :fontSize (:font-size entry)
+                         :lineHeight (:line-height entry) :fontSize (:font-size entry) :paddingTop (:padding-top entry)
                          :fontFamily (:font-family entry) :textAlign (:text-align entry)}
         label (cond definition "R-group name"
                     (and condition (not existing?)) "Reaction condition"
@@ -1227,13 +1256,15 @@
      {:role "dialog" :aria-label (cond definition "Edit R-group name" existing? "Edit caption"
                                       condition "Add reaction condition" :else "Place caption")
       :on-submit #(do (.preventDefault %) (finish-caption! session true))
-      :on-key-down #(caption-key! session % condition)}
+      :on-key-down #(caption-key! session %)}
      (r/create-element caption-input/field
-                       #js {:element caption-element :runs runs :textStyle style :zoom (get-in @app-state [:view :zoom])
-                            :entryStyle entry-style :label label :condition (some? condition)
-                            :onChange #(swap! app-state editor/change-caption-text %)
+                       #js {:element caption-element :runs display-runs :textStyle style :zoom (get-in @app-state [:view :zoom])
+                            :entryStyle entry-style :label label :restoreRange restore-range
+                            :submitOnEnter #(caption-enter-applies? (:text-edit @app-state))
+                            :onChange #(swap! app-state editor/change-caption-text %1 %2)
+                            :onNavigate (fn [_] (swap! app-state editor/reset-caption-typing))
                             :onSelection #(swap! app-state editor/change-caption-range %)})
-     [:div.caption-tools {:style controls}
+     [:div.inline-text-tools.caption-tools {:style controls}
       [:div.caption-controls {:role "group" :aria-label "Text formatting"}
        (for [[face label shortcut example] [[1 "Bold" "⌘/Ctrl+B" [:strong "B"]] [2 "Italic" "⌘/Ctrl+I" [:em "I"]]
                                            [32 "Subscript" "⌘/Ctrl+=" [:<> "x" [:sub "2"]]]
@@ -1251,7 +1282,7 @@
                  :on-mouse-down #(.preventDefault %)
                  :on-click #(swap! app-state update-in [:text-edit :settings?] not)} "⋯"]
        (let [action (cond remove? "Remove" existing? "Apply" :else "Place")]
-         [:button {:type "submit" :aria-label action :title (str action " · ⌘/Ctrl+Enter")
+         [:button {:type "submit" :aria-label action :title (str action (if submit-on-enter? " · Enter" " · ⌘/Ctrl+Enter"))
                    :disabled (or (and (not remove?) (str/blank? value)) (boolean error))}
           [:span {:aria-hidden true} (if remove? "×" "✓")]])]
       (when settings?
@@ -2342,7 +2373,9 @@
               marker (swap! app-state #(editor/begin-stereo-edit (assoc % :selection #{[:nodes marker]})))
               (#{:nodes :bonds} kind) (swap! app-state editor/select-molecule item extend?)
               step (reset! app-state step)
-              (#{:text :arrow} object-kind)
+              (= :text object-kind)
+              (swap! app-state #(editor/begin-caption (assoc % :selection #{item} :hover item) point id))
+              (= :arrow object-kind)
               (do (swap! app-state assoc :selection #{item} :hover item)
                   (edit-item! session)))))))))
 

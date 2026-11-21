@@ -81,6 +81,21 @@
   (case anchor "end" (- (get-in layout [:line-widths line]))
                "middle" (/ (get-in layout [:line-widths line]) -2) 0))
 
+(defn caret-offset [style anchor runs [x y] [px py]]
+  (let [layout (layout style runs)
+        lines (str/split (apply str (map :text runs)) #"\n" -1)
+        height (* (:font-size style) (:line-height style 1.2))
+        row (max 0 (min (dec (count lines)) (js/Math.round (/ (+ (- py y) (* 0.3 (:font-size style))) height))))
+        start (reduce + (map (comp inc count) (take row lines)))
+        target (- px x (anchor-offset layout anchor row))
+        positions (for [{:keys [line glyphs] run-x :x} (:runs layout) :when (= line row)
+                        {glyph-x :x code :character} glyphs]
+                    [(+ run-x glyph-x) code])]
+    (loop [offset start, [[left code] & more] positions]
+      (if (and code (>= target (/ (+ left (or (ffirst more) (get-in layout [:line-widths row]))) 2)))
+        (recur (+ offset (if (> code 0xffff) 2 1)) more)
+        offset))))
+
 (defn glyph-ink [style entity runs [x y]]
   (let [layout (layout style runs)]
     (vec (for [{:keys [run line size glyphs] dx :x dy :y} (:runs layout)

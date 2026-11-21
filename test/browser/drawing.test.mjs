@@ -1309,7 +1309,7 @@ test("format formulas and type superscripts directly in the caption", async t =>
   assert.ok((await script(32, "4").boundingBox()).y > (await plain.boundingBox()).y);
   assert.ok((await script(64, "-").boundingBox()).y < (await script(32, "4").boundingBox()).y);
 
-  await caption.press("Enter");
+  await caption.press("Shift+Enter");
   await page.keyboard.type("H2O");
   await page.waitForFunction(() => document.querySelector(".caption-input")?.innerText === "BF4-\nH2O");
   await script(32, "2").waitFor();
@@ -1317,7 +1317,7 @@ test("format formulas and type superscripts directly in the caption", async t =>
   await caption.locator('[data-text-face="32"], [data-text-face="64"]').first().waitFor({ state: "detached" });
   await formula.click();
   await script(64, "-").waitFor();
-  await caption.press("Enter");
+  await caption.press("Shift+Enter");
   await page.keyboard.type("x");
   await caption.press("Control+Shift+Equal");
   await page.keyboard.type("3");
@@ -1365,6 +1365,98 @@ test("interpret a formatted counterion as editable chemistry", async t => {
   const [download] = await Promise.all([page.waitForEvent("download"),
     tools.getByRole("button", { name: "Save SMILES", exact: true }).click()]);
   assert.equal((await readFile(await download.path(), "utf8")).trim(), "F[B-](F)(F)F");
+});
+
+test("apply formula text with Enter and grow mixed-size captions to fit", async t => {
+  const { page, canvas, tools, tool, click } = await drawing(t);
+  const field = page.getByRole("textbox", { name: "Caption", exact: true });
+  const formula = page.getByRole("button", { name: "Format chemical formulas", exact: true });
+  await tool("Text");
+  await click(300, 220);
+  await field.fill("BF4-");
+  await field.press("Enter");
+  await field.waitFor({ state: "detached" });
+  await canvas.locator("text").filter({ hasText: /^BF4-$/ }).waitFor();
+  await click(430, 220);
+  await field.fill("First line");
+  await formula.click();
+  await field.press("Enter");
+  await field.press("x");
+  await page.waitForFunction(() => document.querySelector(".caption-input")?.innerText === "First line\nx");
+  await field.press("Control+Enter");
+  await field.waitFor({ state: "detached" });
+
+  const file = tools.getByText("File", { exact: true });
+  await file.click();
+  await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+  await file.click();
+  await tools.locator('input[type="file"]').setInputFiles({
+    name: "mixed-caption-sizes.cdxml", mimeType: "chemical/x-cdxml",
+    buffer: Buffer.from('<CDXML LabelSize="10"><page id="1"><t id="2" p="60 60" InterpretChemically="no"><s size="8">a</s><s size="24" face="1">WWW</s><s size="18" face="64">2</s></t></page></CDXML>'),
+  });
+  const text = canvas.locator("text").filter({ hasText: /^aWWW2$/ });
+  await text.waitFor();
+  await text.hover();
+  await canvas.press("t");
+  await field.waitFor();
+  const sizes = await field.evaluate(el => {
+    const outer = el.getBoundingClientRect();
+    return { scrollX: el.scrollWidth - el.clientWidth, scrollY: el.scrollHeight - el.clientHeight,
+      fit: [...el.querySelectorAll("span")].every(span => {
+        const ink = span.getBoundingClientRect();
+        return ink.left >= outer.left - 1 && ink.right <= outer.right + 1;
+      }) };
+  });
+  assert.ok(sizes.scrollX <= 1 && sizes.scrollY <= 1 && sizes.fit, JSON.stringify(sizes));
+});
+
+test("edit a repeated letter at the pointed caret and undo with its formatting", async t => {
+  const { page, canvas, tools } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  await file.click();
+  await tools.locator('input[type="file"]').setInputFiles({
+    name: "caption-caret.cdxml", mimeType: "chemical/x-cdxml",
+    buffer: Buffer.from('<CDXML><page id="1"><t id="2" p="60 60" InterpretChemically="no"><s face="1">A</s><s>A</s></t></page></CDXML>'),
+  });
+  const artwork = canvas.locator("text").filter({ hasText: /^AA$/ });
+  await artwork.waitFor();
+  const box = await artwork.locator("tspan").first().boundingBox();
+  await page.mouse.move(box.x + 1, box.y + box.height / 2);
+  await canvas.press("t");
+  const editor = page.getByRole("dialog", { name: "Edit caption", exact: true });
+  const field = editor.getByRole("textbox", { name: "Caption", exact: true });
+  await field.waitFor();
+  const styled = field.locator('[data-text-face="1"]');
+  const normal = field.locator('[data-text-face="0"]');
+  const caret = () => field.evaluate(input => {
+    const selection = document.getSelection();
+    const range = document.createRange();
+    range.selectNodeContents(input);
+    range.setEnd(selection.anchorNode, selection.anchorOffset);
+    return range.toString().length;
+  });
+  assert.equal(await caret(), 0);
+  await field.press("Delete");
+  await styled.waitFor({ state: "detached" });
+  assert.equal(await normal.innerText(), "A");
+  await field.press("Control+z");
+  await styled.waitFor();
+  assert.equal(await caret(), 0);
+  await field.press("Control+Shift+z");
+  await styled.waitFor({ state: "detached" });
+  assert.equal(await caret(), 0);
+  const superButton = editor.getByRole("button", { name: "Superscript", exact: true });
+  await field.press("Control+Shift+Equal");
+  await page.waitForFunction(el => el.getAttribute("aria-pressed") === "true", await superButton.elementHandle());
+  await field.press("ArrowRight");
+  await field.press("x");
+  await canvas.locator("text").filter({ hasText: /^Ax$/ }).waitFor();
+  assert.equal(await normal.innerText(), "Ax");
+  await field.press("Control+Enter");
+  await field.waitFor({ state: "detached" });
+  await canvas.press("Control+z");
+  await artwork.waitFor();
+  assert.equal(await artwork.locator("tspan").first().getAttribute("font-weight"), "bold");
 });
 
 test("draw and edit hydrogen-first formulas as atoms", async t => {
@@ -1540,7 +1632,10 @@ test("charge a typed OH label and reopen the editable benzoate", async t => {
   await page.mouse.move(...site);
   await canvas.press("t");
   const inspector = page.getByRole("dialog", { name: "Edit atom", exact: true });
-  await inspector.getByText("Atom properties", { exact: true }).click();
+  const properties = inspector.getByRole("button", { name: "Atom properties", exact: true });
+  assert.equal(await properties.getAttribute("aria-expanded"), "false");
+  assert.ok((await inspector.locator(".atom-label-tools").boundingBox()).width < 110);
+  await properties.click();
   const charge = inspector.getByRole("textbox", { name: "Charge", exact: true });
   const hydrogens = inspector.getByRole("textbox", { name: "Hydrogen count", exact: true });
   await charge.fill("-1");
@@ -1560,7 +1655,7 @@ test("charge a typed OH label and reopen the editable benzoate", async t => {
 
   await page.mouse.move(...site);
   await canvas.press("t");
-  await inspector.getByText("Atom properties", { exact: true }).click();
+  await properties.click();
   await charge.fill("-1");
   await ion.waitFor();
   await inspector.getByRole("button", { name: "Apply", exact: true }).click();
@@ -1595,7 +1690,7 @@ test("charge a typed OH label and reopen the editable benzoate", async t => {
   await acid.waitFor();
   await page.mouse.move(...site);
   await canvas.press("t");
-  await inspector.getByText("Atom properties", { exact: true }).click();
+  await properties.click();
   await charge.fill("-1");
   await inspector.getByRole("button", { name: "Apply", exact: true }).click();
   await inspector.waitFor({ state: "detached" });
@@ -7510,7 +7605,7 @@ test("drag a lone pair around an atom and continue with a command plan", async t
   await electron.waitFor({ state: "detached" });
   await canvas.press("Enter");
   const inspector = page.getByRole("dialog", { name: "Edit atom", exact: true });
-  await inspector.getByText("Atom properties", { exact: true }).click();
+  await inspector.getByRole("button", { name: "Atom properties", exact: true }).click();
   await inspector.getByRole("combobox", { name: /^Radical/ }).selectOption("2");
   await inspector.getByRole("textbox", { name: "Atom or label" }).press("Enter");
   await inspector.waitFor({ state: "detached" });
