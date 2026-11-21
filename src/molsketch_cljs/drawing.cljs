@@ -649,6 +649,59 @@
                     [(point a (- w1)) (point b (- w2)) (point b w2) (point a w1)]))
                 (range count)))))))
 
+(defn- stereo-primitives [document bond p q s attrs]
+  (let [[a b] (m/ends bond)
+        display (:display bond)
+        [narrow wide p q] (if (m/reversed-wedge? bond) [b a q p] [a b p q])
+        ink (if (#{:hollow :hollow-end} display) attrs {:fill (:color s)})]
+    (map-indexed (fn [i outline]
+                   (with-meta [:polygon (assoc ink :points (points outline))] {:key i}))
+                 (stereo-outline document display narrow wide p q s))))
+
+(defn- overlaps-glyph? [vertices bounds {:keys [pos box scale] :as glyph}]
+  (let [glyph-bounds (into [] (mapcat #(v/translate pos (v/scale % scale))) box)]
+    (when (v/boxes-intersect? bounds glyph-bounds)
+      (when-let [overlap (reduce (fn [polygon angle]
+                                  (let [normal [(js/Math.cos angle) (js/Math.sin angle)]
+                                        limit (typography/ink-support glyph angle)]
+                                    (or (crossings/clip-half-plane polygon #(- limit (v/inner-product normal %)))
+                                        (reduced nil))))
+                                vertices typography/ink-plane-angles)]
+        (> (abs (aromatic/signed-area-twice overlap)) 1e-8)))))
+
+(defn- clear-stereo-label [document id other endpoint ink margin]
+  ;; Preserve the axis trim unless the painted taper or hollow border reaches ink.
+  (let [glyphs (label-glyphs document id nil)]
+    (if (some (fn [vertices]
+                (let [bounds (v/points-box vertices)]
+                  (some #(overlaps-glyph? vertices bounds %) glyphs))) ink)
+      (let [origin (get-in document [:nodes id :pos])
+            toward (get-in document [:nodes other :pos])
+            axis (v/normalize (v/displacement origin toward) 1)
+            across (arrows/normal axis)
+            vertices (mapcat identity ink)
+            width (* 2 (reduce max 0 (map #(abs (crossings/projection origin across %)) vertices)))
+            along #(crossings/projection origin axis %)
+            extension (max 0 (- (along endpoint) (apply min (map along vertices))))
+            trimmed (v/translate (clip-label document id toward width margin) (v/scale axis extension))]
+        (if (> (along trimmed) (along endpoint)) trimmed endpoint))
+      endpoint)))
+
+(defn- stereo-bond [document bond [p q :as axis] s attrs]
+  (let [[a b] (m/ends bond)
+        initial (stereo-primitives document bond p q s attrs)]
+    (if (or (seq (atom-runs document a)) (seq (atom-runs document b)))
+      (let [ink (mapv second (mapcat #(crossings/ink % false) initial))
+            margin (get-in bond [:style :margin])
+            start (clear-stereo-label document a b p ink margin)
+            end (clear-stereo-label document b a q ink margin)]
+        (cond
+          (= [start end] axis) {:axis axis :primitives initial}
+          (pos? (v/inner-product (v/displacement p q) (v/displacement start end)))
+          {:axis [start end] :primitives (stereo-primitives document bond start end s attrs)}
+          :else {:axis [p p]}))
+      {:axis axis :primitives initial})))
+
 (defn bond [document id]
   (let [b (get-in document [:bonds id]) [a z] (m/ends b)
         pa (get-in document [:nodes a :pos])
@@ -657,13 +710,13 @@
         s (style document b) color (:color s) width (:line-width s)
         order (bond-draw-order b) display (:display b :solid)
         stereo? (#{:wedge :wedge-end :hash :hash-end :hollow :hollow-end} display)
-        hollow? (#{:hollow :hollow-end} display)
-        [p q :as axis] (or (visible-bond-axis document a z (bond-clearance-width b s) margin) [pa pa])
+        visible (visible-bond-axis document a z (bond-clearance-width b s) margin)
+        attrs {:stroke color :stroke-width width :fill "none" :stroke-linecap "butt" :stroke-linejoin "miter"}
+        stereo (when (and stereo? visible) (stereo-bond document b visible s attrs))
+        [p q :as axis] (or (:axis stereo) visible [pa pa])
         direction (v/normalize (v/displacement p q) 1)
         [dx dy] direction normal [(- dy) dx]
-        shift #(v/translate %1 (v/scale normal %2))
-        attrs {:stroke color :stroke-width width :fill "none" :stroke-linecap "butt" :stroke-linejoin "miter"}
-        [narrow wide p q] (if (m/reversed-wedge? b) [z a q p] [a z p q])]
+        shift #(v/translate %1 (v/scale normal %2))]
     (with-meta
       [:g {:data-bond id}
        (when (not= p q)
@@ -682,11 +735,7 @@
                  ^{:key :head} [:polygon {:fill color
                                           :points (points [tip (local -10 2.5825) rear (local -10 -2.5825)])}]))
 
-         stereo?
-         (map-indexed (fn [i outline]
-                        (let [ink (if hollow? attrs {:fill color})]
-                          (with-meta [:polygon (assoc ink :points (points outline))] {:key i})))
-                      (stereo-outline document display narrow wide p q s))
+         stereo? (:primitives stereo)
          (m/crossed-double? b)
          (let [offset (/ (bond-separation document b) 2)
                start-joins (axial-joins document a z)

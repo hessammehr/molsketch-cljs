@@ -105,6 +105,38 @@ async function screenshot(page, name) {
   if (folder) await page.screenshot({ path: resolve(folder, name) });
 }
 
+async function paintedBondLabelOverlap(page, source, { bondSelector, labelText }) {
+  return page.evaluate(async ({ source, bondSelector, labelText }) => {
+    const root = new DOMParser().parseFromString(source, "image/svg+xml").documentElement;
+    const bond = root.querySelector(bondSelector);
+    const label = Array.from(root.querySelectorAll("text")).find(text => text.textContent.trim() === labelText);
+    const [, , width, height] = root.getAttribute("viewBox").split(/\s+/).map(Number);
+    const surface = document.createElement("canvas");
+    surface.width = Math.ceil(width * 24);
+    surface.height = Math.ceil(height * 24);
+    const context = surface.getContext("2d");
+    const raster = async layer => {
+      const layerSvg = root.cloneNode(false);
+      layerSvg.setAttribute("width", surface.width);
+      layerSvg.setAttribute("height", surface.height);
+      layerSvg.append(layer.cloneNode(true));
+      const image = new Image();
+      image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(layerSvg));
+      await image.decode();
+      context.clearRect(0, 0, surface.width, surface.height);
+      context.drawImage(image, 0, 0);
+      return context.getImageData(0, 0, surface.width, surface.height).data;
+    };
+    const labelInk = await raster(label);
+    const bondInk = await raster(bond);
+    let paintedOverlap = 0;
+    for (let i = 3; i < labelInk.length; i += 4) {
+      if (labelInk[i] > 127 && bondInk[i] > 127) paintedOverlap++;
+    }
+    return paintedOverlap;
+  }, { source, bondSelector, labelText });
+}
+
 function pathPoints(data) {
   return data.match(/-?\d+(?:\.\d+)?(?:e[+-]?\d+)?/gi).map(Number)
     .reduce((points, value, index, all) => index % 2 ? points : [...points, [value, all[index + 1]]], []);
@@ -4810,36 +4842,9 @@ test("a widened crossed double bond clears its isotope label", async t => {
   const save = format => saveChainFixture(page, tools, "isotope-crossed-double", format);
   assert.equal((await save("smiles")).buffer.toString().trim(), "CC=[13CH]C");
   const svg = await save("svg");
-  const overlap = await page.evaluate(async source => {
-    const root = new DOMParser().parseFromString(source, "image/svg+xml").documentElement;
-    const bond = Array.from(root.querySelectorAll("[data-bond]")).find(group => group.querySelectorAll("line").length === 2);
-    const label = Array.from(root.querySelectorAll("text")).find(text => text.textContent.includes("13CH"));
-    const [, , width, height] = root.getAttribute("viewBox").split(/\s+/).map(Number);
-    const surface = document.createElement("canvas");
-    surface.width = Math.ceil(width * 24);
-    surface.height = Math.ceil(height * 24);
-    const context = surface.getContext("2d");
-    const raster = async layer => {
-      const layerSvg = root.cloneNode(false);
-      layerSvg.setAttribute("width", surface.width);
-      layerSvg.setAttribute("height", surface.height);
-      layerSvg.append(layer.cloneNode(true));
-      const image = new Image();
-      image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(layerSvg));
-      await image.decode();
-      context.clearRect(0, 0, surface.width, surface.height);
-      context.drawImage(image, 0, 0);
-      return context.getImageData(0, 0, surface.width, surface.height).data;
-    };
-    const labelInk = await raster(label);
-    const bondInk = await raster(bond);
-    let paintedOverlap = 0;
-    for (let i = 3; i < labelInk.length; i += 4) {
-      if (labelInk[i] > 127 && bondInk[i] > 127) paintedOverlap++;
-    }
-    return paintedOverlap;
-  }, svg.buffer.toString());
-  assert.equal(overlap, 0, "The two strokes clear the label ink in the actual SVG download");
+  assert.equal(await paintedBondLabelOverlap(page, svg.buffer.toString(), {
+    bondSelector: "[data-bond]:has(line:nth-of-type(2))", labelText: "13CH",
+  }), 0, "The two strokes clear the label ink in the actual SVG download");
   const file = tools.getByText("File", { exact: true });
   for (const input of [await save("cdxml"), await save("cdx"), svg]) {
     await file.click();
@@ -4850,6 +4855,85 @@ test("a widened crossed double bond clears its isotope label", async t => {
     assert.equal(reopened.length, geometry.length);
     reopened.flat().forEach((value, i) => near(value, geometry.flat()[i], 0.0001));
     assert.equal((await save("smiles")).buffer.toString().trim(), "CC=[13CH]C");
+  }
+});
+
+test("a widened hollow wedge clears the isotope ink and retains its stereochemistry", async t => {
+  const { page, canvas, tools, tool, drag, click, point, countBonds } = await drawing(t);
+  await tool("Bond");
+  await page.keyboard.down("Alt");
+  await drag([450, 250], [492, 226]);
+  await page.keyboard.up("Alt");
+  await drag([450, 250], [468, 281]);
+  await drag([450, 250], [414, 250]);
+  await countBonds(3);
+
+  await tool("Text");
+  await click(492, 226);
+  const entry = page.getByRole("textbox", { name: "Atom or label" });
+  await entry.fill("¹⁸OH");
+  await entry.press("Enter");
+  const label = canvas.getByText("18OH", { exact: true });
+  await label.waitFor();
+  await tools.getByLabel("More elements", { exact: true }).click();
+  await tool("Chlorine (Cl)");
+  await click(414, 250);
+  await canvas.getByText("Cl", { exact: true }).waitFor();
+
+  await tool("Select");
+  await page.mouse.move(...await point([470, 239]));
+  await canvas.press("Enter");
+  const edit = page.getByRole("dialog", { name: "Edit bond" });
+  const wedge = canvas.locator('[data-bond] polygon[fill="none"]');
+  const outline = () => wedge.evaluate(polygon => Array.from(polygon.points, ({ x, y }) => [x, y]).flat());
+  await edit.getByLabel("Stroke", { exact: true }).selectOption({ label: "Hollow wedge from 1" });
+  const standard = await outline();
+  await edit.getByText("Dimensions", { exact: true }).click();
+  await edit.getByLabel("Bold width (pt)", { exact: true }).fill("4");
+  await page.waitForFunction(() => {
+    const points = document.querySelector('svg.canvas [data-bond] polygon[fill="none"]')?.points;
+    if (!points) return false;
+    const [a, b] = Array.from(points);
+    return Math.abs(Math.hypot(a.x - b.x, a.y - b.y) - 6) < 0.001;
+  });
+  const preview = await outline();
+  const capDistance = points => {
+    const [ax, ay, bx, by] = points;
+    const [x, y] = points.slice(-4, -2);
+    return Math.hypot((ax + bx) / 2 - x, (ay + by) / 2 - y);
+  };
+  assert.ok(capDistance(preview) < capDistance(standard) - 0.1,
+    "A wider cap pulls back along the axis to clear the oxygen-18 label");
+  await edit.getByRole("button", { name: "Apply", exact: true }).click();
+  await edit.waitFor({ state: "detached" });
+  assert.deepEqual(await outline(), preview);
+  await click(820, 469);
+  await canvas.locator("[data-transform-frame]").waitFor({ state: "detached" });
+  await screenshot(page, "isotope-wide-hollow-wedge.png");
+  await canvas.press("ControlOrMeta+z");
+  await wedge.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  assert.deepEqual(await outline(), preview);
+
+  const save = format => saveChainFixture(page, tools, "isotope-wide-hollow-wedge", format);
+  const smiles = () => save("smiles").then(({ buffer }) => buffer.toString().trim());
+  const identity = await smiles();
+  assert.equal(identity, "C[C@H]([18OH])Cl");
+  const svg = await save("svg");
+  assert.equal(await paintedBondLabelOverlap(page, svg.buffer.toString(), {
+    bondSelector: '[data-bond]:has(polygon[fill="none"])', labelText: "18OH",
+  }), 0, "The hollow outline clears the isotope ink in the SVG download");
+  const file = tools.getByText("File", { exact: true });
+  for (const input of [await save("cdxml"), await save("cdx"), svg]) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await page.getByRole("status").getByText(`Opened ${input.name}`, { exact: false }).waitFor();
+    await countBonds(3);
+    await label.waitFor();
+    const reopened = await outline();
+    assert.equal(reopened.length, preview.length);
+    reopened.forEach((value, i) => near(value, preview[i], 0.0001));
+    assert.equal(await smiles(), identity);
   }
 });
 

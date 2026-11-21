@@ -129,6 +129,8 @@
                 (apply max (for [a (map first box) b (map second box)] (+ (* a x) (* b y)))))]
     (+ (* (first pos) x) (* (second pos) y) (* scale units))))
 
+(def ink-plane-angles (mapv #(* % (/ js/Math.PI 18)) (range 36)))
+
 (defn ink-span [planes axis fixed]
   (let [[from to]
         (reduce (fn [[from to :as span] [along across bound]]
@@ -144,11 +146,11 @@
 
 (defn ink-clearance [glyph [px py] angle margin width]
   (let [ux (js/Math.cos angle) uy (js/Math.sin angle)
-        planes (mapv (fn [i]
-                       (let [a (* i (/ js/Math.PI 18)) nx (js/Math.cos a) ny (js/Math.sin a)]
+        planes (mapv (fn [a]
+                       (let [nx (js/Math.cos a) ny (js/Math.sin a)]
                          [(+ (* nx ux) (* ny uy)) (- (* ny ux) (* nx uy))
                           (- (ink-support glyph a) (* nx px) (* ny py))]))
-                     (range 36))
+                     ink-plane-angles)
         forward (- (ink-support glyph angle) (* px ux) (* py uy))]
     (if (some? width)
       (let [half-strip (+ margin (/ width 2))
