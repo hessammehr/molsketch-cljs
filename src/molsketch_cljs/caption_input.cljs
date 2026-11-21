@@ -1,0 +1,136 @@
+(ns molsketch-cljs.caption-input
+  "A canvas-anchored text field. The document owns runs and the browser owns the caret."
+  (:require ["react" :as react]
+            [clojure.string :as str]
+            [molsketch-cljs.captions :as captions]
+            [molsketch-cljs.typography :as typography]))
+
+(def ^:private empty-line "\u200b")
+
+(defn- without-empty-line [text] (str/replace text empty-line ""))
+
+(defn- offset [input node index]
+  (let [range (.createRange (.-ownerDocument input))]
+    (.selectNodeContents range input)
+    (.setEnd range node index)
+    (count (without-empty-line (.toString range)))))
+
+(defn selection [input]
+  (when input
+    (let [selection (.getSelection (.-ownerDocument input))
+          anchor (.-anchorNode selection)
+          focus (.-focusNode selection)]
+      (when (and (.contains input anchor) (.contains input focus))
+        [(offset input anchor (.-anchorOffset selection)) (offset input focus (.-focusOffset selection))]))))
+
+(defn- text-point [input offset]
+  (let [walker (.createTreeWalker (.-ownerDocument input) input 4)]
+    (loop [offset offset, last-node input, last-index 0]
+      (if-let [node (.nextNode walker)]
+        (let [length (.-length node)]
+          (if (< offset length) [node offset] (recur (- offset length) node length)))
+        [last-node last-index]))))
+
+(defn select! [input [anchor focus]]
+  (let [[anchor-node anchor-index] (text-point input anchor)
+        [focus-node focus-index] (text-point input focus)]
+    (.setBaseAndExtent (.getSelection (.-ownerDocument input)) anchor-node anchor-index focus-node focus-index)))
+
+(defn- span [document style zoom run]
+  (let [span (.createElement document "span")
+        {:keys [family bold? italic?]} (typography/font style run)
+        [{:keys [y size]}] (:runs (typography/layout style [(assoc run :text "H")]))
+        declaration (.-style span)]
+    (set! (.-fontFamily declaration) (str family ", Arial, sans-serif"))
+    (set! (.-fontSize declaration) (str (* zoom size) "px"))
+    (set! (.-fontWeight declaration) (if bold? "bold" "normal"))
+    (set! (.-fontStyle declaration) (if italic? "italic" "normal"))
+    (set! (.-lineHeight declaration) "0")
+    (set! (.-verticalAlign declaration) (str (* (- zoom) y) "px"))
+    (when-let [color (or (:color run) (:color style))]
+      (set! (.-color declaration) color))
+    (when (pos? (bit-and 4 (:face run 0)))
+      (set! (.-textDecoration declaration) "underline"))
+    (.setAttribute span "data-text-face" (str (:face run 0)))
+    (set! (.-textContent span) (:text run))
+    span))
+
+(defn- paint! [input runs style zoom range]
+  (let [document (.-ownerDocument input)
+        content (.createDocumentFragment document)]
+    (doseq [run runs] (.appendChild content (span document style zoom run)))
+    ;; A caret at the start of a trailing blank line needs an in-flow glyph.
+    (when (.endsWith (captions/text runs) "\n")
+      (.appendChild content (.createTextNode document empty-line)))
+    (.replaceChildren input content)
+    (when range (select! input range))))
+
+(defn field [^js props]
+  (let [element (.-element props)
+        runs (.-runs props)
+        style (.-textStyle props)
+        zoom (.-zoom props)
+        on-change (.-onChange props)
+        on-selection (.-onSelection props)
+        pending (react/useRef nil)
+        painted (react/useRef nil)
+        composing (react/useRef false)
+        ref! (react/useCallback #(reset! element %) #js [element])
+        read-input! (fn [input]
+                      (set! (.-current painted) nil)
+                      (set! (.-current pending) (selection input))
+                      (on-change (without-empty-line (.-innerText input))))
+        insert! (fn [input text]
+                  (let [value (without-empty-line (.-innerText input))
+                        [anchor focus] (or (selection input) [(count value) (count value)])
+                        start (min anchor focus)
+                        end (max anchor focus)
+                        text (.replace text #"\r\n?" "\n")
+                        caret (+ start (count text))
+                        value (str (subs value 0 start) text (subs value end))]
+                    (paint! input [{:text value}] style zoom [caret caret])
+                    (set! (.-current painted) nil)
+                    (set! (.-current pending) [caret caret])
+                    (on-change value)))]
+    (react/useLayoutEffect
+     (fn []
+       (when-let [input @element]
+         (.focus input #js {:preventScroll true})
+         (let [end (count (captions/text runs))]
+           (set! (.-current pending) [end end])))
+       js/undefined)
+     #js [element])
+    (react/useLayoutEffect
+     (fn []
+       (when-let [input @element]
+         (let [signature [runs style zoom]]
+           (when (and (not (.-current composing)) (not= signature (.-current painted)))
+             (let [range (or (.-current pending) (selection input))]
+               (set! (.-current pending) nil)
+               (set! (.-current painted) signature)
+               (paint! input runs style zoom range)))))
+       js/undefined)
+     #js [runs style zoom element])
+    (react/createElement
+     "div"
+     #js {:className "inline-entry caption-input" :ref ref! :role "textbox" :aria-multiline true
+          :aria-label (.-label props) :style (.-entryStyle props)
+          :contentEditable "plaintext-only" :spellCheck false :autoCapitalize "off"
+          :onSelect #(when-let [range (selection (.-currentTarget %))] (on-selection range))
+          :onCompositionStart #(set! (.-current composing) true)
+          :onCompositionEnd #(do (set! (.-current composing) false) (read-input! (.-currentTarget %)))
+          :onInput #(when-not (.-current composing) (read-input! (.-currentTarget %)))
+          :onPaste #(when-let [text (.getData (.-clipboardData %) "text/plain")]
+                      (.preventDefault %)
+                      (insert! (.-currentTarget %) text))
+          :onDrop #(when-let [text (not-empty (.getData (.-dataTransfer %) "text/plain"))]
+                     (.preventDefault %)
+                     (insert! (.-currentTarget %) text))
+          :onKeyDown (fn [^js event]
+                       (when-not (.-isComposing (.-nativeEvent event))
+                         (let [key (.-key event)]
+                           (when (and (= "Enter" key) (not (or (.-ctrlKey event) (.-metaKey event)))
+                                      (or (not (.-condition props)) (.-shiftKey event)))
+                             (.preventDefault event)
+                             (.stopPropagation event)
+                             (insert! (.-currentTarget event) "\n")))))})))

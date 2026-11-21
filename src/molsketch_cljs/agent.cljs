@@ -15,6 +15,7 @@
             [molsketch-cljs.construction :as construction]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
+            [molsketch-cljs.formula-text :as formula-text]
             [molsketch-cljs.mechanism-arrows :as mechanism-arrows]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reaction-edit :as reaction-edit]
@@ -107,8 +108,10 @@
                 (str (name key) " must be positive")))) value)
 
 (defn caption-properties [caption command]
-  (let [{:keys [text runs text-anchor]} command
+  (let [{:keys [text runs text-anchor formula]} command
         explicit-runs? (contains? command :runs)]
+    (when (contains? command :formula)
+      (require! (boolean? formula) "Caption formula must be true or false"))
     (when (contains? command :text)
       (require! (and (not explicit-runs?) (string? text) (not (str/blank? text)))
                 "Use nonempty caption text or styled runs"))
@@ -127,7 +130,12 @@
                    (contains? command :text) (captions/with-runs (captions/change-text (captions/editing-runs caption) text))
                    explicit-runs? (captions/with-runs (captions/compact runs))
                    (:style command) (update :style merge (style (:style command)))
-                   (some? text-anchor) (assoc :text-anchor (name (choice text-anchor #{:start :middle :end} "text anchor"))))]
+                   (some? text-anchor) (assoc :text-anchor (name (choice text-anchor #{:start :middle :end} "text anchor")))
+                   (some? formula) (assoc :formula-format? formula))
+          edited (cond
+                   (:formula-format? edited) (captions/with-runs edited (formula-text/format-runs (captions/runs edited)))
+                   (false? formula) (captions/with-runs edited (formula-text/clear-automatic (captions/runs edited)))
+                   :else edited)]
       (require! (not (str/blank? (:text edited))) "Caption text must not be empty")
       edited)))
 
@@ -267,7 +275,7 @@
    "stereo-group" [:items :group :show-label]
    "condense" [:id :items :label :atom] "expand" [:items] "replace-group" [:id :label]
    "define-r-group" [:id :query :query-bonds :ports :name]
-   "caption" [:id :pos :text :runs :style :text-anchor] "set-caption" [:id :text :runs :style :text-anchor]
+   "caption" [:id :pos :text :runs :style :text-anchor :formula] "set-caption" [:id :text :runs :style :text-anchor :formula]
    "plus" [:id :pos :style]
    "shape" [:id :shape :from :to :style]
    "brackets" [:id :shape :from :to :style]

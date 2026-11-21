@@ -81,6 +81,11 @@ async function fillColour(tools, value) {
   await palette.getByRole("button", { name: value, exact: true }).click();
 }
 
+async function textSettings(scope) {
+  const settings = scope.getByRole("button", { name: "Text settings", exact: true });
+  if (await settings.getAttribute("aria-expanded") !== "true") await settings.click();
+}
+
 async function screenshot(page, name) {
   const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
   if (folder) await page.screenshot({ path: resolve(folder, name) });
@@ -1257,6 +1262,7 @@ test("text opens at the drawing and selection follows the connected molecule", a
   await click(365, 460);
   const invalid = page.getByRole("dialog", { name: "Place caption" });
   await caption.fill("Invalid draft");
+  await textSettings(invalid);
   await invalid.getByLabel("Caption size in points").fill("0");
   await invalid.getByRole("alert").getByText("Enter a positive text size").waitFor();
   await page.mouse.click(...await point([854, 403]));
@@ -1279,6 +1285,86 @@ test("text opens at the drawing and selection follows the connected molecule", a
   await page.keyboard.up("Space");
   await page.waitForFunction(view => document.querySelector("[data-canvas-layer]")?.getAttribute("transform") !== view, view);
   assert.deepEqual(await lineGeometry(canvas), geometry);
+});
+
+test("format formulas and type superscripts directly in the caption", async t => {
+  const { page, canvas, tools, tool, click, point } = await drawing(t);
+  await tool("Text");
+  await click(300, 220);
+  const editor = page.getByRole("dialog", { name: "Place caption", exact: true });
+  const caption = editor.getByRole("textbox", { name: "Caption", exact: true });
+  const formula = editor.getByRole("button", { name: "Format chemical formulas", exact: true });
+  await caption.waitFor();
+  assert.ok(await caption.evaluate(el => el === document.activeElement));
+  assert.equal(await editor.getAttribute("aria-modal"), null);
+  assert.equal(await editor.getByRole("spinbutton").count(), 0);
+  assert.equal(await formula.getAttribute("aria-pressed"), "true");
+  const field = () => caption.evaluate(el => el.innerText);
+  const script = (face, text) => caption.locator(`[data-text-face="${face}"]`).filter({ hasText: text });
+  await page.keyboard.type("BF4-");
+  await script(32, "4").waitFor();
+  await script(64, "-").waitFor();
+  assert.equal(await field(), "BF4-");
+  const plain = caption.locator('[data-text-face="0"]').first();
+  assert.ok((await script(32, "4").boundingBox()).y > (await plain.boundingBox()).y);
+  assert.ok((await script(64, "-").boundingBox()).y < (await script(32, "4").boundingBox()).y);
+
+  await caption.press("Enter");
+  await page.keyboard.type("H2O");
+  await page.waitForFunction(() => document.querySelector(".caption-input")?.innerText === "BF4-\nH2O");
+  await script(32, "2").waitFor();
+  await formula.click();
+  await caption.locator('[data-text-face="32"], [data-text-face="64"]').first().waitFor({ state: "detached" });
+  await formula.click();
+  await script(64, "-").waitFor();
+  await caption.press("Enter");
+  await page.keyboard.type("x");
+  await caption.press("Control+Shift+Equal");
+  await page.keyboard.type("3");
+  await script(64, "3").waitFor();
+  await caption.press("Control+z");
+  await script(64, "3").waitFor({ state: "detached" });
+  await caption.press("Control+Shift+z");
+  await script(64, "3").waitFor();
+  await screenshot(page, "inline-formula-editor.png");
+
+  await page.mouse.click(...await point([788, 411]));
+  await editor.waitFor({ state: "detached" });
+  const ink = canvas.locator("text").filter({ hasText: /BF4-/ });
+  await ink.waitFor();
+  assert.deepEqual(await ink.locator("tspan").evaluateAll(spans => spans.map(el => el.textContent)),
+    ["BF", "4", "-", "H", "2", "O", "x", "3"]);
+  const file = tools.getByText("File", { exact: true });
+  await file.click();
+  await tools.getByLabel("Export format").selectOption("cdxml");
+  const [download] = await Promise.all([page.waitForEvent("download"),
+    tools.getByRole("button", { name: "Save CDXML", exact: true }).click()]);
+  const xml = new DOMParser().parseFromString(await readFile(await download.path(), "utf8"), "application/xml");
+  for (const [text, face] of [["4", 32], ["-", 64], ["2", 32], ["3", 64]]) {
+    assert.ok(Array.from(xml.getElementsByTagName("s")).some(run =>
+      run.textContent.trim() === text && (Number(run.getAttribute("face")) & face) === face));
+  }
+  await canvas.press("Control+z");
+  await ink.waitFor({ state: "detached" });
+});
+
+test("interpret a formatted counterion as editable chemistry", async t => {
+  const { page, canvas, tools, tool, click } = await drawing(t);
+  await tool("Text");
+  await click(300, 220);
+  const caption = page.getByRole("textbox", { name: "Caption", exact: true });
+  await caption.fill("BF4-");
+  await textSettings(page);
+  await page.getByRole("button", { name: "Interpret chemically", exact: true }).click();
+  await caption.waitFor({ state: "detached" });
+  const label = canvas.locator("text").filter({ hasText: /^BF4-$/ });
+  await label.waitFor();
+  assert.deepEqual(await label.locator("tspan").allTextContents(), ["BF", "4", "-"]);
+  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("Export format").selectOption("smiles");
+  const [download] = await Promise.all([page.waitForEvent("download"),
+    tools.getByRole("button", { name: "Save SMILES", exact: true }).click()]);
+  assert.equal((await readFile(await download.path(), "utf8")).trim(), "F[B-](F)(F)F");
 });
 
 test("draw and edit hydrogen-first formulas as atoms", async t => {
@@ -3375,6 +3461,7 @@ test("align a caption to stationary artwork with a canvas preview", async t => {
   await click(630, 365);
   const editor = page.getByRole("dialog", { name: "Place caption" });
   await editor.getByRole("textbox", { name: "Caption" }).fill("Phenyl precursor");
+  await textSettings(editor);
   await editor.getByLabel("Caption alignment").selectOption("middle");
   await editor.getByRole("button", { name: "Place", exact: true }).click();
   await tool("Select");
@@ -6064,7 +6151,7 @@ test("choose a hidden crossing bond and a caption from the same point", async t 
   await page.getByRole("menu", { name: "Caption options" }).getByRole("menuitem", { name: "Edit caption…" }).click();
   const edit = page.getByRole("dialog", { name: "Edit caption", exact: true });
   const caption = edit.getByRole("textbox", { name: "Caption", exact: true });
-  assert.equal(await caption.inputValue(), "Note");
+  assert.equal(await caption.innerText(), "Note");
   await caption.fill("Edited");
   await caption.press("Control+Enter");
   await edit.waitFor({ state: "detached" });
@@ -6677,6 +6764,7 @@ test("draw a Boc-protected chiral bromopyrrolidine with a labelled nitrogen", as
   const caption = page.getByRole("dialog", { name: "Place caption" });
   await click(335, 315);
   await caption.getByRole("textbox", { name: "Caption" }).fill("Protected pyrrolidine");
+  await textSettings(caption);
   await caption.getByLabel("Caption alignment").selectOption("middle");
   await caption.getByRole("button", { name: "Place", exact: true }).click();
   await canvas.getByText("Protected pyrrolidine", { exact: true }).waitFor();
@@ -7123,6 +7211,7 @@ test("new caption sizes follow the drawing's atom labels", async t => {
   const screenFont = field => field.evaluate(node => parseFloat(getComputedStyle(node).fontSize));
   await tool("Text");
   await click(200, 180);
+  await textSettings(page);
   await size.waitFor();
   assert.equal(await size.inputValue(), "10");
   assert.equal(await match.count(), 0);
@@ -7140,6 +7229,7 @@ test("new caption sizes follow the drawing's atom labels", async t => {
   assert.equal(renderedSize, 11);
   await tool("Text");
   await click(200, 180);
+  await textSettings(page);
   await size.waitFor();
   assert.equal(await size.inputValue(), "11");
   near(await screenFont(entry), renderedSize * scale, 0.02);
@@ -7153,6 +7243,7 @@ test("new caption sizes follow the drawing's atom labels", async t => {
   await existing.hover();
   await canvas.press("t");
   await page.getByRole("dialog", { name: "Edit caption", exact: true }).waitFor();
+  await textSettings(page);
   assert.equal(await size.inputValue(), "13");
   near(await screenFont(entry), 13 * scale, 0.02);
   await page.keyboard.press("Escape");
@@ -7160,11 +7251,12 @@ test("new caption sizes follow the drawing's atom labels", async t => {
 
   await existing.hover();
   await canvas.press("t");
+  await textSettings(page);
   await size.waitFor();
   assert.equal(await size.getAttribute("placeholder"), "11");
   await match.click();
   await page.waitForFunction(expected =>
-    Math.abs(parseFloat(getComputedStyle(document.querySelector('textarea[aria-label="Caption"]')).fontSize) - expected) < 0.02,
+    Math.abs(parseFloat(getComputedStyle(document.querySelector('.caption-input[aria-label="Caption"]')).fontSize) - expected) < 0.02,
     renderedSize * scale);
   assert.equal(await size.inputValue(), "");
   await page.getByRole("button", { name: "Apply", exact: true }).click();
@@ -9994,6 +10086,7 @@ test("drag a free plus sign to add a coproduct without redrawing the route", asy
   await click(792, 410);
   const caption = page.getByRole("dialog", { name: "Place caption", exact: true });
   await caption.getByRole("textbox", { name: "Caption", exact: true }).fill("+");
+  await textSettings(caption);
   await caption.getByRole("spinbutton", { name: "Caption size in points" }).fill("12");
   await caption.getByRole("combobox", { name: "Caption alignment" }).selectOption("middle");
   await caption.getByRole("button", { name: "Place", exact: true }).click();
@@ -10412,6 +10505,7 @@ test("place a condition directly on each step of a drawn route", async t => {
   await page.mouse.move(...await onShaft(1, 0.4));
   await canvas.press("t");
   await entry.fill("K₂CO₃");
+  await textSettings(dialog);
   await dialog.getByRole("combobox", { name: "Condition position" }).selectOption("below");
   await page.waitForFunction(() => {
     const canvas = document.querySelector("svg.canvas");
@@ -10501,7 +10595,10 @@ test("place a condition directly on each step of a drawn route", async t => {
   await caption.fill("H2O");
   const preview = canvas.locator("text").filter({ hasText: /^H2O$/ });
   await preview.waitFor({ state: "attached" });
-  await caption.evaluate(input => input.setSelectionRange(1, 2));
+  await edit.getByRole("button", { name: "Format chemical formulas", exact: true }).click();
+  await caption.press("Home");
+  await caption.press("ArrowRight");
+  await caption.press("Shift+ArrowRight");
   await edit.getByRole("button", { name: "Subscript", exact: true }).click();
   await preview.getByText("2", { exact: true }).waitFor({ state: "attached" });
   await caption.press("Control+Enter");
@@ -10557,10 +10654,11 @@ test("place long reaction conditions clear of the neighbouring molecules", async
   assert.ok(above.y + above.height < moleculeTop - 4, "long caption overlaps a reactant or product");
   assert.ok(Math.abs(above.x + above.width / 2 - axisX) < 3);
   const editorBox = await entry.boundingBox();
-  const controls = await dialog.locator(".inline-controls").boundingBox();
+  const controls = await dialog.locator(".caption-tools").boundingBox();
   assert.ok(Math.abs(editorBox.x + editorBox.width / 2 - axisX) < 3);
   assert.ok(controls.y + controls.height < editorBox.y);
   const chooseSide = async (side, boundary) => {
+    await textSettings(dialog);
     await dialog.getByRole("combobox", { name: "Condition position" }).selectOption(side);
     await page.waitForFunction(({ text, side, boundary }) => {
       const match = [...document.querySelectorAll("svg.canvas text")].find(node => node.textContent === text);
@@ -10660,6 +10758,7 @@ test("edit a linked reaction condition in place and keep long text clear", async
   await newCaption.waitFor();
   await screenshot(page, "edited-condition-preview.png");
   assert.ok((await newCaption.boundingBox()).y + old.height < top - 4, "an edited caption overlaps the rings");
+  await textSettings(edit);
   const side = edit.getByRole("combobox", { name: "Condition position" });
   await side.selectOption("below");
   await page.waitForFunction(({ expanded, y }) => {
@@ -10707,6 +10806,7 @@ test("edit a linked reaction condition in place and keep long text clear", async
   await check();
   await newCaption.hover();
   await canvas.press("t");
+  await textSettings(edit);
   await side.selectOption("below");
   await edit.getByRole("button", { name: "Apply", exact: true }).click();
   await check("Below");
@@ -10750,12 +10850,14 @@ test("attach a caption by dragging, move its step or side, and reopen its role",
   await tool("Text");
   await page.mouse.click(...shaftPoints[1]);
   await entry.fill("H2O");
+  await textSettings(dialog);
   await dialog.getByRole("combobox", { name: "Condition position" }).selectOption("below");
   await entry.press("Enter");
   await dialog.waitFor({ state: "detached" });
   await click(260, 140);
   const free = page.getByRole("dialog", { name: "Place caption", exact: true });
   await free.getByRole("textbox", { name: "Caption", exact: true }).fill("Heat");
+  await textSettings(free);
   await free.getByRole("spinbutton", { name: "Caption size in points" }).fill("9");
   await free.getByRole("button", { name: "Place", exact: true }).click();
   await free.waitFor({ state: "detached" });
@@ -11215,6 +11317,7 @@ test("resize a drawn reaction route without bringing its conditions onto the sha
   for (const [index, caption, side] of [[0, "H₂, Pd/C", "above"], [0, "EtOH, 25 °C", "above"], [1, "Heat", "below"]]) {
     await page.mouse.click(...await middle(index));
     await entry.fill(caption);
+    await textSettings(placement);
     await placement.getByRole("combobox", { name: "Condition position" }).selectOption(side);
     await entry.press("Enter");
     await placement.waitFor({ state: "detached" });
@@ -12345,7 +12448,10 @@ test("draw, arrange, and reopen a mapped three-step cycle", async t => {
     await canvas.press("t");
     const field = condition.getByRole("textbox", { name: "Reaction condition" });
     await field.fill(caption);
-    if (i === 2) await condition.getByLabel("Condition position").selectOption("below");
+    if (i === 2) {
+      await textSettings(condition);
+      await condition.getByLabel("Condition position").selectOption("below");
+    }
     await condition.getByRole("button", { name: "Place", exact: true }).click();
     await condition.waitFor({ state: "detached" });
   }
@@ -12477,7 +12583,10 @@ test("arrange a hand-drawn cycle with an incoming step and a branch", async t =>
     await page.mouse.move(...await midpoint(i));
     await canvas.press("t");
     await condition.getByRole("textbox", { name: "Reaction condition" }).fill(text);
-    if (i === 3) await condition.getByLabel("Condition position").selectOption("below");
+    if (i === 3) {
+      await textSettings(condition);
+      await condition.getByLabel("Condition position").selectOption("below");
+    }
     await condition.getByRole("button", { name: "Place", exact: true }).click();
     await condition.waitFor({ state: "detached" });
   }
@@ -12609,6 +12718,7 @@ test("draw and export a reductive amination with a co-reactant", async t => {
   for (const [x, label] of [[357, "−H₂O"], [731, "H₂ / Pd"]]) {
     await click(x, 241);
     await caption.getByRole("textbox", { name: "Caption" }).fill(label);
+    await textSettings(caption);
     await caption.getByLabel("Caption size in points").fill("9");
     await caption.getByRole("button", { name: "Place", exact: true }).click();
     await caption.waitFor({ state: "detached" });

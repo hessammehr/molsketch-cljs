@@ -59,6 +59,8 @@
      "SCN" (linked-cyano :S)
      "CF3" (trihalomethyl :F)
      "CCl3" (trihalomethyl :Cl)
+     "BF4-" (assoc (fragment [[{:elem :B :charge -1} 0 0] [:F 1 0] [:F 0 1] [:F -1 0] [:F 0 -1]]
+                              [[1 2] [1 3] [1 4] [1 5]]) :isolated? true)
      "CHO" (fragment [[:C 0 0] [:O 0.5 (- h)]] [[1 2 2]])
      "COMe" acyl-methyl
      "COCH3" acyl-methyl
@@ -206,6 +208,8 @@
         direction (if (< (v/len direction) 1e-9) [1 0] direction)
         angle (- (v/angle direction) (v/angle (:direction abbreviation)))
         length (if (and axis (> (v/len axis) 1e-9)) (v/len axis) (get-in document [:style :bond-length]))]
+    (when (and (:isolated? abbreviation) (seq external))
+      (throw (ex-info (str "Expand " label " before bonding to the ion") {:atom id})))
     (when (or (> (count external) (if ports (count ports) 1)) (some #(not= 1 (:order (val %) 1)) external))
       (throw (ex-info (str label " supports " (if ports (str (count ports) " single attachment bonds") "a single attachment bond")) {:atom id})))
     (when (and ports (some #(not (m/plain-single-bond? (val %))) external))

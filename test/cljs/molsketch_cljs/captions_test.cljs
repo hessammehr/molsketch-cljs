@@ -1,6 +1,7 @@
 (ns molsketch-cljs.captions-test
   (:require [cljs.test :refer-macros [deftest is]]
             [clojure.string :as str]
+            [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.captions :as captions]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
@@ -8,6 +9,7 @@
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.svg :as svg]
+            [molsketch-cljs.formula-text :as formula-text]
             [molsketch-cljs.model :as m]))
 
 (deftest changing-a-caption-preserves-untouched-ranges
@@ -19,6 +21,39 @@
     (is (= [{:text "H" :face 1} {:text "2" :face 32} {:text "O\n" :font "Arial"} {:text "Heat 🧫"}] changed))
     (is (= {:text "2" :face 64} (second script)))
     (is (= {:text "2"} (second (captions/toggle-face script 1 2 64))))))
+
+(deftest formula-formatting-distinguishes-counts-charges-and-ordinary-text
+  (let [text "2 eq. BF4- in H2O; Fe3+ and [Fe(CN)6]3−, Heat 2 hours."
+        runs (formula-text/format-runs [{:text text}])]
+    (is (= text (captions/text runs)))
+    (is (= [["4" 32] ["-" 64] ["2" 32] ["3+" 64] ["6" 32] ["3−" 64]]
+           (mapv (juxt :text :face) (filter :auto-script? runs))))
+    (is (= [{:text text}] (formula-text/clear-automatic runs)))
+    (is (= [{:text "BF4" :face 2} {:text "-" :face 66 :auto-script? true}]
+           (-> [{:text "BF" :face 2} {:text "4" :face 2 :manual-script? true} {:text "-" :face 2}]
+               formula-text/format-runs
+               (->> (map #(dissoc % :manual-script?)) captions/compact))))))
+
+(deftest chemical-text-becomes-an-editable-condensed-ion
+  (let [state (-> (editor/create m/blank) (editor/begin-caption [30 40] nil)
+                  (editor/change-caption-text "BF4-"))
+        committed (editor/interpret-caption state)
+        document (editor/document committed)
+        expanded (abbreviations/expand-all document)
+        binary (-> document chemdraw/write-binary cdx/read chemdraw/read)
+        xml (-> document cdxml/write cdxml/read)]
+    (is (empty? (:objects document)))
+    (is (= 1 (count (:nodes document))))
+    (is (= 4 (count (:bonds expanded))))
+    (is (= {:B 1 :F 4} (frequencies (map :elem (vals (:nodes expanded))))))
+    (is (= [-1] (keep :charge (vals (:nodes expanded)))))
+    (is (= [["BF" 0] ["4" 32] ["-" 64]]
+           (mapv (juxt :text #(:face % 0)) (drawing/atom-runs document (ffirst (:nodes document))))))
+    (is (= m/blank (editor/document (editor/undo committed))))
+    (doseq [restored [binary xml]
+            :let [expanded (abbreviations/expand-all restored)]]
+      (is (= 4 (count (:bonds expanded))))
+      (is (= [-1] (keep :charge (vals (:nodes expanded))))))))
 
 (deftest caption-size-is-editable-without-resizing-an-existing-drawing
   (let [base (assoc-in m/blank [:objects 1]

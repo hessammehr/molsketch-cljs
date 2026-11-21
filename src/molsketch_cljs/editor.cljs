@@ -13,6 +13,7 @@
             [molsketch-cljs.construction :as construction]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.formula-text :as formula-text]
             [molsketch-cljs.history :as h]
             [molsketch-cljs.mechanism-arrows :as mechanism-arrows]
             [molsketch-cljs.model :as m]
@@ -26,6 +27,7 @@
             [molsketch-cljs.selection :as selection]
             [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.templates :as templates]
+            [molsketch-cljs.typography :as typography]
             [molsketch-cljs.util :as v]))
 
 (defn create [document]
@@ -2261,9 +2263,12 @@
                  condition (assoc :text-anchor "middle"))
          caption (get-in base [:objects id] (with-drawing-colour state fresh))
          runs (captions/editing-runs caption)
-         size (or (some :size runs) (:font-size (drawing/style base caption)))]
+         size (or (some :size runs) (:font-size (drawing/style base caption)))
+         formula? (:formula-format? caption (or (nil? id) (= runs (formula-text/format-runs runs))))]
      (assoc state :text-edit {:base base :caption caption :id (or id (m/next-id base)) :existing? (some? id)
                               :runs runs :initial-runs runs :anchor (:text-anchor caption "start")
+                              :formula? formula? :text-history (h/create {:runs runs :formula? formula?})
+                              :range [(count (captions/text runs)) (count (captions/text runs))]
                               :initial-size size :size-input (str size) :condition condition
                               :positioned (if id caption (position-caption base nil caption condition))}))))
 
@@ -2274,7 +2279,7 @@
       state)))
 
 (defn preview-caption [state runs anchor]
-  (let [{:keys [base caption id existing? initial-runs initial-size size-input condition]} (:text-edit state)
+  (let [{:keys [base caption id existing? initial-runs initial-size size-input condition formula?]} (:text-edit state)
         inherit-size? (= "" size-input)
         size (js/Number size-input)
         sized? (and (js/Number.isFinite size) (pos? size))
@@ -2285,6 +2290,8 @@
         remove? (and existing? blank? (nil? definition))
         caption (cond-> caption
                   (not= runs initial-runs) (captions/with-runs runs)
+                  (or (contains? caption :formula-format?) (not formula?)
+                      (some :auto-script? runs)) (assoc :formula-format? formula?)
                   (not= anchor (:text-anchor caption "start")) (assoc :text-anchor anchor)
                   (and inherit-size? (contains? (:style caption) :font-size)) (update :style dissoc :font-size)
                   (and inherit-size? (some :size runs))
@@ -2322,15 +2329,66 @@
   (let [{:keys [runs anchor]} (:text-edit state)]
     (preview-caption (assoc-in state [:text-edit :condition :side] side) runs anchor)))
 
+(defn- change-caption-runs [state runs formula?]
+  (let [runs (if formula? (formula-text/format-runs runs) (formula-text/clear-automatic runs))]
+    (-> state
+        (update :text-edit (fn [draft] (-> draft (assoc :formula? formula?)
+                                           (update :text-history h/commit {:runs runs :formula? formula?}))))
+        (preview-caption runs (get-in state [:text-edit :anchor])))))
+
 (defn change-caption-text [state value]
-  (let [{:keys [runs anchor initial-runs]} (:text-edit state)
+  (let [{:keys [runs initial-runs formula? typing-face]} (:text-edit state)
         runs (if-let [style (when (empty? runs) (first initial-runs))]
                [(assoc style :text "")] runs)]
-    (preview-caption state (captions/change-text runs value) anchor)))
+    (change-caption-runs state (captions/change-text runs value typing-face) formula?)))
+
+(defn change-caption-range [state range]
+  (cond-> (assoc-in state [:text-edit :range] range)
+    (not= (first range) (second range)) (update :text-edit dissoc :typing-face)))
 
 (defn format-caption [state start end face]
-  (let [{:keys [runs anchor]} (:text-edit state)]
-    (preview-caption state (captions/toggle-face runs start end face) anchor)))
+  (let [{:keys [runs formula? typing-face]} (:text-edit state)]
+    (if (= start end)
+      (let [bits (captions/toggled-face (:face typing-face (captions/face-at runs start end)) face)]
+        (assoc-in state [:text-edit :typing-face]
+                  (cond-> (assoc typing-face :face bits) (= (captions/face-mask face) 96) (assoc :manual-script? true))))
+      (change-caption-runs state (captions/toggle-face runs start end face true) formula?))))
+
+(defn toggle-caption-formulas [state]
+  (let [{:keys [runs formula?]} (:text-edit state)]
+    (change-caption-runs state runs (not formula?))))
+
+(defn caption-history [state redo?]
+  (let [history ((if redo? h/redo h/undo) (get-in state [:text-edit :text-history]))
+        {:keys [runs formula?]} (:present history)
+        anchor (get-in state [:text-edit :anchor])]
+    (-> state
+        (update :text-edit #(-> % (assoc :text-history history :formula? formula?) (dissoc :typing-face)))
+        (preview-caption runs anchor))))
+
+(defn interpretable-caption [{:keys [base id condition positioned runs error]}]
+  (when-not (or condition error (m/alternative-definition base [:objects id])
+                (not= (str/trim (captions/text runs)) (captions/text runs)))
+    (formula-text/interpreted-label (captions/text runs))))
+
+(defn interpret-caption [state]
+  (let [{:keys [base positioned id existing?] :as draft} (:text-edit state)]
+    (if-let [node (interpretable-caption draft)]
+      (let [runs (formula-text/format-runs (captions/runs positioned))
+            style (drawing/style base positioned)
+            anchor (:text-anchor positioned "start")
+            layout (typography/layout style runs)
+            group (:abbreviation node)
+            element (get-in group [:nodes (:attachment group) :elem] (:elem node :C))
+            {:keys [x y ascent]} (typography/attachment style layout (name element) false)
+            [px py] (:pos positioned)
+            pos [(+ px x (typography/anchor-offset layout anchor 0)) (+ py y (- (/ ascent 2)))]
+            drawing (if existing? (m/delete-selection base #{[:objects id]}) base)
+            [drawing atom] (m/add-atom drawing pos
+                                       (assoc node :label-runs runs :label-pos [px py]
+                                              :label-anchor (keyword anchor) :style (:style positioned)))]
+        (assoc (commit state drawing) :selection #{[:nodes atom]} :hover nil :tool :select :message "Chemical label placed"))
+      state)))
 
 (defn apply-caption [state]
   (let [{:keys [base id preview existing? remove? runs error condition]} (:text-edit state)]
