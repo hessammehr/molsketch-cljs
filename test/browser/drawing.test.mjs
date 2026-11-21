@@ -16428,6 +16428,115 @@ test("erase a sweep of bonds and annotations with one undo", async t => {
   assert.equal(await canvas.getByText("CH4", { exact: true }).count(), 0);
 });
 
+test("clean a molecule beside a crowded reaction without crossing its neighbour", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  await tool("Bond");
+  await page.keyboard.down("Alt");
+  await drag([402, 270], [418, 270]);
+  await drag([397, 237], [397, 303]);
+  await page.keyboard.up("Alt");
+  await tool("Benzene");
+  await click(735, 270);
+  await tool("5-ring");
+  await click(1040, 270);
+  await countBonds(13);
+  await tool("Arrow");
+  await drag([410, 270], [735, 270]);
+  await drag([735, 270], [1040, 270]);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  await shafts.nth(1).waitFor({ state: "attached" });
+  await tool("Text");
+  await page.mouse.click(...await shafts.first().evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  }));
+  const condition = page.getByRole("dialog", { name: "Add reaction condition" });
+  await condition.getByRole("textbox", { name: "Reaction condition" }).fill("Heat");
+  await condition.getByRole("button", { name: "Place", exact: true }).click();
+  const heat = canvas.getByText("Heat", { exact: true });
+  await heat.waitFor();
+  await tool("Select");
+  const geometry = async () => ({
+    bonds: await lineGeometry(canvas),
+    shafts: await shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d"))),
+    caption: await heat.evaluate(mark => mark.closest("text").getAttribute("x")),
+  });
+  const before = await geometry();
+  const preview = page.getByRole("region", { name: "Geometry cleanup preview" });
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await saveChainFixture(page, tools, "crowded-reaction-before-cleanup", "cdxml");
+  const open = async () => {
+    await page.mouse.click(...await point([410, 270]), { button: "right" });
+    await page.getByRole("menuitem", { name: "Clean up molecule…", exact: true }).click();
+    await preview.getByRole("button", { name: "After", pressed: true, exact: true }).waitFor();
+  };
+  await open();
+  const after = await geometry();
+  const [x1, y1, x2, y2] = after.bonds[0];
+  const [oldX1, oldY1, oldX2, oldY2] = before.bonds[0];
+  const neighbourX = before.bonds[1][0];
+  assert.ok(Math.min(x1, x2) - neighbourX > 0.9071, "cleanup must clear the stationary stroke");
+  near((x1 + x2) / 2, (oldX1 + oldX2) / 2, 0.00002);
+  near((y1 + y2) / 2, (oldY1 + oldY2) / 2, 0.00002);
+  near(bondLength(after.bonds[0]), 14.3984375, 0.00003);
+  near(Math.abs(Math.atan2(y2 - y1, x2 - x1) * 180 / Math.PI), 60, 0.0003);
+  assert.deepEqual(after.bonds.slice(1), before.bonds.slice(1));
+  assert.notEqual(after.shafts[0], before.shafts[0]);
+  assert.equal(after.shafts[1], before.shafts[1]);
+  assert.notEqual(after.caption, before.caption);
+  await preview.getByRole("button", { name: "Before", exact: true }).click();
+  await preview.getByRole("button", { name: "Before", pressed: true, exact: true }).waitFor();
+  assert.deepEqual(await geometry(), before);
+  await preview.getByRole("button", { name: "After", exact: true }).click();
+  await preview.getByRole("button", { name: "After", pressed: true, exact: true }).waitFor();
+  await screenshot(page, "cleanup-next-to-reaction.png");
+  await canvas.press("Escape");
+  await preview.waitFor({ state: "detached" });
+  assert.deepEqual(await geometry(), before);
+
+  await open();
+  await preview.getByRole("button", { name: "Apply cleanup", exact: true }).click();
+  await preview.waitFor({ state: "detached" });
+  assert.deepEqual(await geometry(), after);
+  await canvas.press("ControlOrMeta+z");
+  await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await page.getByRole("status").getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), after);
+
+  await canvas.press("ControlOrMeta+z");
+  await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
+  await click(410, 270);
+  await canvas.press("ControlOrMeta+Shift+k");
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  await commands.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: snapshot.revision, commands: [{ op: "clean" }],
+  }));
+  await commands.getByRole("button", { name: "Preview commands" }).click();
+  await commands.getByRole("img", { name: "After commands" }).waitFor();
+  assert.deepEqual(await geometry(), before);
+  await commands.getByRole("button", { name: "Apply commands" }).click();
+  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  assert.deepEqual(await geometry(), after);
+
+  const save = format => saveChainFixture(page, tools, "cleaned-crowded-reaction", format);
+  const reactions = "CC>>c1ccccc1\nc1ccccc1>>C1CCCC1\nCC";
+  assert.equal((await save("smiles")).buffer.toString().trim(), reactions);
+  for (const format of ["cdx", "cdxml"]) {
+    const saved = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tool("New drawing");
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await countBonds(13);
+    await heat.waitFor();
+    assert.equal(await shafts.count(), 2);
+    assert.equal((await save("smiles")).buffer.toString().trim(), reactions);
+  }
+});
+
 test("preview geometry cleanup from a bond and keep its mechanism arrow attached", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const carbon = [570, 285], oxygen = [570, 215], piStroke = [576, 250];

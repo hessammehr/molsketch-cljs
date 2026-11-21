@@ -8,6 +8,7 @@
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.bridges :as bridges]
             [molsketch-cljs.cip :as cip]
+            [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.hydrogens :as hydrogens]
             [molsketch-cljs.model :as m]
@@ -625,27 +626,65 @@
         (.then (fn [{:keys [identity geometry stereo]}]
                  (verified-cleanup geometry identity graph stereo))))))
 
+(defn- cleanup-stroke [document bond]
+  (let [style (drawing/style document bond)
+        radius (/ (or (drawing/bond-clearance-width bond style) (:line-width style)) 2)
+        axis (mapv #(get-in document [:nodes % :pos]) (m/ends bond))]
+    {:axis axis :box (v/segment-box axis radius) :radius radius}))
+
+(defn- strokes-too-close? [{[a b :as axis] :axis box :box radius :radius}
+                           {[c d :as other] :axis other-box :box other-radius :radius}]
+  (and (v/boxes-intersect? box other-box)
+       (or (crossings/crossing-point [axis other])
+           (< (min (v/distance-line-section a b c) (v/distance-line-section a b d)
+                   (v/distance-line-section c d a) (v/distance-line-section c d b))
+              (+ radius other-radius)))))
+
+(defn- clear-cleanup-placement [document original cleaned]
+  (let [bonds (:bonds cleaned)
+        nearby (into [] (keep (fn [[id bond]]
+                                (when-not (bonds id) (cleanup-stroke document bond))))
+                     (:bonds document))
+        original-strokes (into {} (map (fn [[id bond]] [id (cleanup-stroke original bond)])) (:bonds original))
+        clear? (fn [candidate]
+                 (every? (fn [[id bond]]
+                           (let [stroke (cleanup-stroke candidate bond)]
+                             ;; Preserve contacts that were already present between these bonds.
+                             (not-any? #(and (strokes-too-close? stroke %)
+                                             (not (strokes-too-close? (original-strokes id) %))) nearby)))
+                         (:bonds candidate)))]
+    (if (clear? cleaned) cleaned
+      (let [center (centroid (map :pos (vals (:nodes cleaned))))]
+        (some (fn [angle]
+                (let [candidate (arrange/rotate cleaned #{} angle center)]
+                  (when (clear? candidate) candidate)))
+              [-30 30 -60 60 -90 90 -120 120 -150 150 180])))))
+
 (defn cleanup-result
-  "Clean complete molecules independently and report any whose chemistry could not be checked."
+  "Clean complete molecules independently and report any that could not be placed or checked."
   [document selection]
   (let [selected (m/selection-nodes document (m/expand-selection document selection))
         targets (filter #(or (empty? selection) (some selected %)) (m/components document))]
     (when-not (seq targets) (throw (ex-info "Select or draw a molecular structure first" {})))
     (-> (js/Promise.all
          (into-array
-          (for [ids targets :when (> (count ids) 1)
+          (for [ids (sort-by #(apply min %) targets) :when (> (count ids) 1)
                 :let [part (m/selected-document document (m/molecular-items document ids))]]
             (-> (js/Promise.resolve nil)
                 (.then #(cleaned-component part))
-                (.then #(when (not= part %) {:part %}))
+                (.then #(when (not= part %) {:original part :part %}))
                 (.catch (fn [error] {:error (.-message error) :atoms (vec (sort ids))}))))))
         (.then (fn [results]
-                 (reduce (fn [result {:keys [part error] :as entry}]
+                 (reduce (fn [{:keys [document] :as result} {:keys [part original error] :as entry}]
                            (cond
                              error (update result :skipped conj entry)
-                             part (-> result (update :cleaned inc)
-                                      (update :document (fn [doc] (-> doc (update :nodes merge (:nodes part))
-                                                                        (update :bonds merge (:bonds part))))))
+                             part (if-let [placed (clear-cleanup-placement document original part)]
+                                    (if (= original placed) result
+                                      (-> result (update :cleaned inc)
+                                          (assoc :document (-> document (update :nodes merge (:nodes placed))
+                                                                        (update :bonds merge (:bonds placed))))))
+                                    (update result :skipped conj {:atoms (vec (sort (keys (:nodes original))))
+                                                                  :error "Cleaned bonds would overlap a neighbouring molecule"}))
                              :else result))
                          {:document document :cleaned 0 :skipped []} (array-seq results))))
         (.then #(update % :document (partial m/reposition-anchored-arrows document))))))
@@ -653,12 +692,12 @@
 (defn clean-up
   "Apply cleanup atomically. Use cleanup-result to report separately on unchecked components."
   ([document] (clean-up document #{}))
-  ([document selection]
-   (-> (cleanup-result document selection)
+  ([before selection]
+   (-> (cleanup-result before selection)
        (.then (fn [{:keys [document skipped]}]
                 (when-let [{:keys [error] :as details} (first skipped)]
                   (throw (ex-info error details)))
-                document)))))
+                (reaction-geometry/follow-edited-participants before document))))))
 
 (defn combine-records [documents]
   (if (= 1 (count documents))

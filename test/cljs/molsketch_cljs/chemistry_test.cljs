@@ -553,6 +553,72 @@
           (.then (fn [_] (is false "Atomic cleanup must report the unsupported component") (done)))
           (.catch (fn [error] (is (str/includes? (.-message error) "R1")) (done)))))))
 
+(deftest cleanup-skips-a-molecule-when-every-orientation-crosses-its-neighbour
+  (async done
+    (let [document (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [4 0]}
+                                             3 {:pos [-1.5 -3.5]} 4 {:pos [5.5 -3.5]}
+                                             5 {:pos [5.5 3.5]} 6 {:pos [-1.5 3.5]}
+                                             7 {:pos [100 0]} 8 {:pos [106 0]}})
+                       (m/connect 1 2) (m/connect 3 4) (m/connect 4 5)
+                       (m/connect 5 6) (m/connect 6 3) (m/connect 7 8))
+          selection #{[:nodes 1] [:nodes 7]}]
+      (-> (chemistry/cleanup-result document selection)
+          (.then (fn [{cleaned :document :keys [skipped] count :cleaned}]
+                   (is (= 1 count))
+                   (is (= [{:atoms [1 2] :error "Cleaned bonds would overlap a neighbouring molecule"}] skipped))
+                   (is (= (select-keys (:nodes document) (range 1 7)) (select-keys (:nodes cleaned) (range 1 7))))
+                   (is (approx? (get-in document [:style :bond-length])
+                                (v/distance (get-in cleaned [:nodes 7 :pos]) (get-in cleaned [:nodes 8 :pos]))))
+                   (is (= (:bonds document) (:bonds cleaned)))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest cleanup-avoids-new-stroke-contact-and-retains-an-existing-crossing
+  (async done
+    (-> (js/Promise.all
+         (into-array
+          (for [[x expected-angle] [[-5.5 30] [1 0]]
+                :let [document (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [4 0]}
+                                                         3 {:pos [x -12]} 4 {:pos [x 12]}})
+                                   (m/connect 1 2) (m/connect 3 4))]]
+            (-> (chemistry/clean-up document #{[:nodes 1]})
+                (.then (fn [cleaned]
+                         (let [a (get-in cleaned [:nodes 1 :pos]) b (get-in cleaned [:nodes 2 :pos])]
+                           (is (approx? expected-angle (abs (v/angle (v/displacement a b)))))
+                           (is (approx? (get-in document [:style :bond-length]) (v/distance a b)))
+                           (is (= (select-keys (:nodes document) [3 4]) (select-keys (:nodes cleaned) [3 4]))))))))))
+        (.then (fn [_] (done)))
+        (.catch (fn [error] (is false (str error)) (done))))))
+
+(deftest reaction-cleanup-matches-browser-and-chemdraw-saves
+  (async done
+    (let [read-xml #(cdxml/read (fs/readFileSync (str "test/fixtures/" %) "utf8"))
+          before (read-xml "transfer/crowded-reaction-before-cleanup.cdxml")
+          browser (read-xml "transfer/cleaned-crowded-reaction.cdxml")
+          native (read-xml "native/cleaned-crowded-reaction.cdxml")
+          steps (vec (mapcat val (:schemes before)))
+          [first-arrow second-arrow] (mapv (comp first :arrows) steps)
+          caption (get-in steps [0 :above 0 :object])
+          layout-points (fn [document]
+                          (let [steps (mapcat val (:schemes document))]
+                            (concat (for [id (sort (keys (:nodes before)))] (get-in document [:nodes id :pos]))
+                                    (for [step steps id (:arrows step) end [:from :to]] (get-in document [:objects id end]))
+                                    (for [step steps {:keys [object]} (:above step) :when object]
+                                      (get-in document [:objects object :pos])))))
+          participants (fn [document] (mapv (juxt :reactants :products :above) (mapcat val (:schemes document))))]
+      (-> (chemistry/clean-up before #{[:bonds 3]})
+          (.then (fn [cleaned]
+                   (is (not= (get-in before [:objects first-arrow]) (get-in cleaned [:objects first-arrow])))
+                   (is (not= (get-in before [:objects caption :pos]) (get-in cleaned [:objects caption :pos])))
+                   (is (= (get-in before [:objects second-arrow]) (get-in cleaned [:objects second-arrow])))
+                   (doseq [saved [browser native]]
+                     (is (= (participants before) (participants cleaned) (participants saved)))
+                     (is (= 20 (count (layout-points cleaned)) (count (layout-points saved))))
+                     (is (< (apply max (map v/distance (layout-points cleaned) (layout-points saved))) 0.01))
+                     (is (= 13 (count (:bonds saved)))))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
 (deftest cleanup-on-the-private-reference-keeps-reaction-artwork
   (when-let [path (.-MOLSKETCH_REFERENCE_CDXML js/process.env)]
     (async done
