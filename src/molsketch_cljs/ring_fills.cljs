@@ -53,14 +53,12 @@
 
 (defonce ^:private face-shapes (js/WeakMap.))
 
+(defn- with-bounds [{:keys [points] :as shape}]
+  (assoc shape :edges (vec (aromatic/paired points)) :box (v/points-box points)))
+
 (defn- hit-shapes [document]
   (or (.get face-shapes document)
-      (let [shapes (for [face (faces document)
-                         :let [{:keys [points] :as shape} (face-shape document face)]
-                         :when shape
-                         :let [xs (map first points) ys (map second points)]]
-                     (assoc shape :edges (vec (aromatic/paired points))
-                            :box [(apply min xs) (apply min ys) (apply max xs) (apply max ys)]))
+      (let [shapes (keep #(some-> (face-shape document %) with-bounds) (faces document))
             shapes (vec (sort-by (juxt :area :face) shapes))]
         (.set face-shapes document shapes)
         shapes)))
@@ -148,3 +146,13 @@
                      (when-let [shape (face-shape document face)]
                        (assoc shape :colour colour)))))
            (sort-by (juxt (comp - :area) :face))))))
+
+(defonce ^:private painted-shapes (js/WeakMap.))
+
+(defn painted-shape-at [document point]
+  (when (seq (:ring-fills document))
+    (let [shapes (or (.get painted-shapes document)
+                     (let [shapes (mapv with-bounds (reverse (layers document)))]
+                       (.set painted-shapes document shapes)
+                       shapes))]
+      (containing-shape shapes point))))

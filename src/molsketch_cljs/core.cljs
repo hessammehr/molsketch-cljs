@@ -1041,6 +1041,9 @@
    (when-let [points (:points fill-target)]
      [:polygon {:points (drawing/points points) :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))
                 :stroke-opacity 0.65 :fill "none" :data-ring-fill-target true}])
+   (when-let [points (when (and (= :select (:tool state)) (not (or menu editing? (:gesture state))))
+                       (get-in state [:painted-ring-hover :points]))]
+     [:polygon {:points (drawing/points points) :stroke-opacity 0.6 :data-painted-ring-hover true}])
    (for [[kind id :as item] roots :when (= :groups kind)
          :let [members (set (groups/leaves (:groups document) item))
                [l t r b] (arrange/bounds document members) padding 3]]
@@ -2608,8 +2611,10 @@
     (when (and (#{:select :lasso} (:tool state))
                (not-any? state [:touch :reaction-edit :reaction-extension :alignment :structure-preview :branch-edit :alternative-edit]))
       (let [point (point session event)
-            document (editor/document state)]
-        (when-let [[kind id :as item] (editor/hover-target state point)]
+            document (editor/document state)
+            hit (editor/hover-target state point)
+            ring (editor/painted-ring-at state point hit)]
+        (when-let [[kind id :as item] (if ring [:nodes (first (:face ring))] hit)]
           (let [object-kind (when (= kind :objects) (get-in document [:objects id :kind]))
                 extend? (.-shiftKey event)
                 marker (when-not extend? (editor/stereo-label-at document point))
@@ -2719,6 +2724,7 @@
       [:svg.canvas {:ref attach-canvas :role "application" :aria-label (or label "Chemical structure editor")
                     :class (cond (= :transform (get-in state [:gesture :mode])) "transforming"
                                  (= :symbol-move (get-in state [:gesture :mode])) "moving-symbol"
+                                 (get-in state [:gesture :ring-interior?]) "moving-ring-interior"
                                  (= :arrow-handle (get-in state [:gesture :mode])) "reshaping-arrow"
                                  (and (= :move (get-in state [:gesture :mode]))
                                       (editor/arrow-item? document (get-in state [:gesture :target]))) "moving-arrow"
@@ -2726,6 +2732,7 @@
                                       (m/alternative-definition document (get-in state [:gesture :target]))) "moving-alternative"
                                  (or (:reaction-edit state) (:reaction-extension state) (:alternative-edit state) alignment branch) "reaction-pick"
                                  (= :erase (:tool state)) "erase"
+                                 (and (= :select (:tool state)) (:painted-ring-hover state) (nil? (:gesture state))) "ring-interior"
                                  (and (editor/hover-symbol state) (nil? (:gesture state))) "symbol-grip"
                                  (= :lasso (:tool state)) "lasso"
                                  (= :ring-fill (:tool state)) "ring-fill"
@@ -2865,6 +2872,8 @@
              (when-let [placement (:reaction-extension state)] (editor/extension-status placement))
              (editor/join-status state) (editor/transform-status state)
              (get-in state [:gesture :drag-hint])
+             (when (and (= :select (:tool state)) (:painted-ring-hover state) (nil? (:gesture state)))
+               "Click to select the molecule · Drag to move it")
              (:reaction-spacing-message (or (:gesture state) (:atom-edit state) (:bond-edit state) (:structure-preview state) state))
              (when-let [{:keys [preview summary pending-label]} (:structure-preview state)]
                (if preview summary pending-label))

@@ -158,8 +158,8 @@
 :where(.molsketch-editor) .item-charges button { text-align: center; }
 :where(.molsketch-editor) .canvas { display: block; height: 100%; width: 100%; touch-action: none; user-select: none; outline: none; }
 :where(.molsketch-editor) :is(.canvas.lasso, .canvas.erase, .canvas.ring-fill, .canvas.plus-placement, .canvas.shape-placement) { cursor: crosshair; }
-:where(.molsketch-editor) :is(.canvas.arrow-shaft, .canvas.alternative-frame, .canvas.symbol-grip) { cursor: grab; }
-:where(.molsketch-editor) :is(.canvas.moving-arrow, .canvas.moving-alternative, .canvas.moving-symbol) { cursor: grabbing; }
+:where(.molsketch-editor) :is(.canvas.arrow-shaft, .canvas.alternative-frame, .canvas.symbol-grip, .canvas.ring-interior) { cursor: grab; }
+:where(.molsketch-editor) :is(.canvas.moving-arrow, .canvas.moving-alternative, .canvas.moving-symbol, .canvas.moving-ring-interior) { cursor: grabbing; }
 :where(.molsketch-editor) .canvas.reshaping-arrow { cursor: grabbing; }
 :where(.molsketch-editor) .empty-hint { position: absolute; pointer-events: none; top: 45%; width: 100%; text-align: center; color: #86918b; font-size: 13px; }
 :where(.molsketch-editor) .inline-text-editor { position: absolute; inset: 0; z-index: 2; pointer-events: none; }

@@ -115,7 +115,7 @@
         (assoc :reaction-spacing-message (or (reaction-spacing-message reflow)
                                              (:reaction-spacing-message (or (:gesture state) (:atom-edit state) (:bond-edit state) (:branch-edit state)
                                                                            (:structure-preview state)))))
-        (dissoc :gesture :symbol-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
+        (dissoc :gesture :symbol-hover :painted-ring-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
                 :transform-edit :alignment :branch-edit :reaction-edit :reaction-extension :bridge :structure-preview
                 :stereocentre-edit :alternative-edit :math-edit)
         (update :selection #(m/expand-selection document (set/intersection % items)))
@@ -123,7 +123,7 @@
         (cond-> removed-maps? (assoc :message "Incompatible atom maps removed")))))
 
 (defn cancel [state]
-  (cond-> (dissoc state :gesture :symbol-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
+  (cond-> (dissoc state :gesture :symbol-hover :painted-ring-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
                   :transform-edit :alignment :branch-edit :template-preview :reaction-extension :bridge :structure-preview
                   :stereocentre-edit :alternative-edit :math-edit)
     (:alternative-edit state) (assoc :message "R-group cancelled")
@@ -707,6 +707,19 @@
     ;; still uses target so a repeat bracket stays on its crossing bonds.
     (or (when (and bracket (zero? distance)) bracket) (target state point) bracket)))
 
+(defn painted-ring-at [{:keys [view] :as state} point [kind id :as item]]
+  (when (and point (not= :nodes kind))
+    (let [doc (document state)]
+      (when-let [face (ring-fills/painted-shape-at doc point)]
+        (when (or (nil? item)
+                  (and (= :objects kind) (m/background-artwork? doc id))
+                  ;; Leave room to grab a small filled face at fit scale, while
+                  ;; giving visible bond ink and its immediate edge priority.
+                  (and (= :bonds kind)
+                       (not (selection/bond-at doc point (min (/ 3 (:zoom view))
+                                                            (/ (:bond-length (:style doc)) 6))))))
+          face)))))
+
 (defn targets-at [state point]
   (let [doc (document state)
         [kind id :as primary] (hover-target state point)
@@ -1107,6 +1120,9 @@
       (and (= kind :bonds)
            (every? #(contains? selection [:nodes %]) (get-in document [:bonds id :nodes])))))
 
+(defn- molecule-selection [document atom]
+  (m/expand-selection document (into #{} (map #(vector :nodes %)) (m/component document atom))))
+
 (defn- atom-drag [document selection [kind id :as target]]
   (when (and (= kind :nodes) (= selection #{target}))
     (let [neighbours (m/neighbours document id)
@@ -1162,14 +1178,22 @@
                       handle [:objects (first handle)]
                       (= :ring (:tool state)) (ring-target state point)
                       :else (target state point))
-        covered (when-not handle (selected-overlap state doc pressed point modifiers))
-        target (or covered pressed)
+        ring (when (and (= :select (:tool state)) (not (or grip handle (:pan modifiers))))
+               (painted-ring-at state point pressed))
+        covered (when-not (or handle ring) (selected-overlap state doc pressed point modifiers))
+        target (when-not ring (or covered pressed))
         arrow-body? (arrow-item? doc target)
-        target-items (if target (m/expand-selection doc #{target}) #{})
+        target-items (cond
+                       ring (molecule-selection doc (first (:face ring)))
+                       target (m/expand-selection doc #{target})
+                       :else #{})
+        already-selected? (if ring (set/subset? target-items (:selection state))
+                            (contains? (:selection state) target))
         selection (cond (or (:pan modifiers) grip (= :bridge (:tool state))) (:selection state)
                         (and (= :arrow (:tool state)) (not= :objects (first target))) #{}
                         (= :shape (:tool state)) #{}
                         (:shift modifiers) (into (:selection state) target-items)
+                        (and ring already-selected?) (:selection state)
                         (in-selection? doc (:selection state) target) (:selection state)
                         :else target-items)
         mode (cond (:pan modifiers) :pan
@@ -1183,7 +1207,7 @@
                    (= (:tool state) :shape) :shape
                    (= (:tool state) :bridge) :bridge
                    (= (:tool state) :template) :template
-                   target :move (= :lasso (:tool state)) :lasso :else :box)
+                   (or target ring) :move (= :lasso (:tool state)) :lasso :else :box)
         moving (if (= mode :move) (reaction-geometry/with-conditions doc selection) selection)
         atom (when (= mode :move) (atom-drag doc moving target))
         bond-only? (and (= :bonds (first target)) (= #{target} moving))
@@ -1192,7 +1216,7 @@
         condition (when (and (= mode :move) (seq (:schemes doc)) (nil? plus-drag))
                     (let [items (or (:molecule atom) moving)
                           entry (cond single-object {:object single-object}
-                                      (and (#{:nodes :bonds} (first target)) (not-any? #(= :objects (first %)) items))
+                                      (and (or ring (#{:nodes :bonds} (first target))) (not-any? #(= :objects (first %)) items))
                                       {:atoms (m/selection-nodes doc items)})]
                       (when entry (reaction-geometry/condition-drag doc entry))))
         branch (when (and (= mode :move) (not atom) (not bond-only?))
@@ -1209,6 +1233,8 @@
                        :gesture (cond-> {:mode mode :start point :last point :base doc :target target :points [point]
                                          :selection moving :target-items target-items :before-selection (:selection state)
                                          :view (:view state) :modifiers modifiers :handle handle}
+                                  already-selected? (assoc :toggle-selection? true)
+                                  ring (assoc :ring-interior? true)
                                   covered (assoc :click-selection (m/expand-selection doc #{pressed}))
                                   (= mode :move) (assoc :alignment (delay (arrange/alignment-geometry doc moving))
                                                         :join-anchor (movable-join-anchor doc selection target)
@@ -1554,7 +1580,7 @@
             (catch :default error {:kind :bonds :target target :error (.-message error)})))))))
 
 (defn preview-translation [state {:keys [base selection alignment join-anchor join-preview atom-drag bond-only?
-                                        duplicate moving-ring condition-drag plus-drag]} delta modifiers]
+                                        duplicate moving-ring condition-drag plus-drag ring-interior?]} delta modifiers]
   (let [free? (:alt modifiers)
         copy (when (and free? duplicate (not= [0 0] delta)) @duplicate)
         working (:document copy base)
@@ -1596,6 +1622,7 @@
                                            (name (:role drop)) " the highlighted arrow")
                                  bond-only? "Moving both bond ends · Alt to duplicate"
                                  whole "Moving the molecule · Alt to reshape one atom"
+                                 ring-interior? "Moving the molecule · Alt to duplicate"
                                  ring "Drag this edge onto another ring to fuse · Alt duplicates"
                                  separator "Release to link the plus sign · Shift bypasses linking"
                                  plus-drag "Drag between molecules to link the plus sign · Alt duplicates"
@@ -2172,7 +2199,7 @@
                            (v/scale (v/displacement start (:client modifiers)) (/ 1 (:zoom view))) delta)]
                (assoc state :view (-> view (update :x - (first delta)) (update :y - (second delta)))))
         state))
-    (let [state (track-pointer (dissoc state :symbol-hover) point modifiers)]
+    (let [state (track-pointer (dissoc state :symbol-hover :painted-ring-hover) point modifiers)]
       (cond
         (:alternative-edit state) (assoc-in state [:alternative-edit :hover] (alternative-pick-at state point))
         (:alignment state) (preview-alignment state point)
@@ -2188,14 +2215,17 @@
                           :hover (when (vector? target) target)))
           :bracket-annotation (assoc state :cursor point :hover (bracket-target state point))
           (:select :lasso :annotation)
-          (let [symbol (pointed-symbol state point)]
+          (let [symbol (pointed-symbol state point)
+                hit (when-not symbol
+                      (if (= :annotation (:tool state))
+                        (if (#{:overall-plus :overall-minus} (:annotation-brush state))
+                          (bracket-target state point)
+                          (when-let [id (annotation-target state point)] [:nodes id]))
+                        (hover-target state point)))
+                ring (when (and (= :select (:tool state)) (not symbol))
+                       (painted-ring-at state point hit))]
             (assoc state :cursor point :symbol-hover symbol
-                   :hover (when-not symbol
-                            (if (= :annotation (:tool state))
-                              (if (#{:overall-plus :overall-minus} (:annotation-brush state))
-                                (bracket-target state point)
-                                (when-let [id (annotation-target state point)] [:nodes id]))
-                              (hover-target state point)))))
+                   :painted-ring-hover ring :hover (when-not ring hit)))
           :plus (assoc state :cursor point :hover nil)
           :shape (assoc state :cursor point
                         :hover (when (brackets/shapes (:shape-brush state)) (bracket-target state point)))
@@ -2207,7 +2237,7 @@
 
 (defn pointer-leave [state]
   (if (:gesture state) state
-    (cond-> (dissoc state :hover :symbol-hover :pointer-offset :pointer-modifiers)
+    (cond-> (dissoc state :hover :symbol-hover :painted-ring-hover :pointer-offset :pointer-modifiers)
       (:alternative-edit state) (update :alternative-edit dissoc :hover)
       (and (:alignment state) (not= :axis (get-in state [:alignment :target])))
       (update :alignment dissoc :target :preview :error)
@@ -2311,7 +2341,7 @@
                          selection-preview (assoc :selection selection-preview))
                 :else (cond-> (cancel state)
                         click-selection (assoc :selection click-selection)
-                        (and (get-in gesture [:modifiers :shift]) (contains? (:before-selection gesture) (:target gesture)))
+                        (and (get-in gesture [:modifiers :shift]) (:toggle-selection? gesture))
                         (update :selection set/difference (:target-items gesture)))))
       :bond (if (get-in state [:gesture :error]) (cancel state) (commit state doc))
       :chain (if (and moved? (not (get-in state [:gesture :error])))
@@ -2499,8 +2529,7 @@
 (defn select-molecule [state target extend?]
   (let [doc (document state)]
     (if-let [atom (first (m/selection-nodes doc #{target}))]
-      (let [atoms (m/component doc atom)
-            picked (m/expand-selection doc (into #{} (map #(vector :nodes %)) atoms))]
+      (let [picked (molecule-selection doc atom)]
         (assoc state :selection (if extend? (into (:selection state) picked) picked)
                      :tool (if (= :lasso (:tool state)) :lasso :select) :hover nil :message nil))
       (assoc state :message "Point at an atom or bond to select its molecule"))))
@@ -2518,7 +2547,11 @@
         scope (if (= :route (:space state)) :route :step)
         state (dissoc state :space :space-panned?)]
     (if select?
-      (let [pointed (when-let [point (pointer-position state)] (target state point))
+      (let [pointed (when-let [point (pointer-position state)]
+                      (let [item (target state point)]
+                        (if-let [[atom] (:face (painted-ring-at state point item))]
+                          [:nodes atom]
+                          item)))
             [single & more] (:selection state)
             item (or pointed (when-not (seq more) single))]
         (or (case (first item)
