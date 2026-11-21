@@ -1,6 +1,7 @@
 (ns molsketch-cljs.formats.emf
   (:require [clojure.string :as str]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.formats.emf-bitmap :as bitmap]
             [molsketch-cljs.formats.emf-clip :as clipping]
             [molsketch-cljs.formats.emf-svg :as embedded-svg]
             [molsketch-cljs.typography :as typography]))
@@ -14,7 +15,8 @@
    :text-align 22 :text-color 24 :move-to 27 :save-dc 33 :restore-dc 34 :world-transform 35
    :select-object 37 :brush 39 :delete-object 40 :ellipse 42
    :line-to 54 :miter-limit 58 :begin-path 59 :end-path 60 :close-figure 61 :fill-path 62
-   :stroke-and-fill-path 63 :stroke-path 64 :select-clip-path 67 :font 82 :text 84 :pen 95})
+   :stroke-and-fill-path 63 :stroke-path 64 :select-clip-path 67 :stretch-dib 81
+   :font 82 :text 84 :pen 95 :alpha-blend 114})
 
 (defn packet [kind size]
   (let [bytes (js/Uint8Array. size)
@@ -149,7 +151,49 @@
            :close (record :close-figure [])))
        segments))
 
-(defn- embedded-records [{:keys [page-project] :as frame} {:keys [kind matrix style segments text paths rule items]}]
+(defn- bitmap-record [project {:keys [bounds width height ^js pixels]}]
+  (let [[left top right bottom] bounds
+        [x y] (project [left top])
+        [right bottom] (project [right bottom])
+        draw-width (max 1 (- right x)) draw-height (max 1 (- bottom y))
+        bounds [x y (+ x draw-width) (+ y draw-height)]
+        alpha? (.some pixels #(not= 255 (unsigned-bit-shift-right % 24)))
+        channels (if alpha? 4 3)
+        stride (* 4 (js/Math.ceil (/ (* width channels) 4)))
+        raster-length (* height stride)
+        info-offset (if alpha? 108 80)
+        bits-offset (+ info-offset 40)
+        [bytes view] (packet (if alpha? :alpha-blend :stretch-dib) (+ bits-offset raster-length))]
+    (dwords! view 8
+             (concat bounds
+                     (if alpha?
+                       ;; AC_SRC_OVER, source constant alpha of 255, AC_SRC_ALPHA.
+                       [x y draw-width draw-height 0x01ff0000 0 0
+                        0x3f800000 0 0 0x3f800000 0 0 0 0
+                        info-offset 40 bits-offset raster-length width height]
+                       [x y 0 0 width height info-offset 40 bits-offset raster-length
+                        0 0x00cc0020 draw-width draw-height])))
+    ;; BITMAPINFOHEADER, planes=1, BI_RGB. Rows run bottom to top.
+    (dwords! view info-offset [40 width height (bit-or 1 (bit-shift-left (* 8 channels) 16)) 0 0 0 0 0 0])
+    (dotimes [row height]
+      (let [source-row (* (- height row 1) width)
+            first-byte (+ bits-offset (* row stride))]
+        (dotimes [column width]
+          (let [pixel (aget pixels (+ source-row column))
+                offset (+ first-byte (* column channels))]
+            (if alpha?
+              (.setUint32 view offset pixel true)
+              (do (aset bytes offset (bit-and pixel 255))
+                  (aset bytes (+ 1 offset) (bit-and (unsigned-bit-shift-right pixel 8) 255))
+                  (aset bytes (+ 2 offset) (bit-and (unsigned-bit-shift-right pixel 16) 255))))))))
+    bytes))
+
+(defn- image-records [{:keys [images page-project warn!]} {:keys [source] :as item}]
+  (if-let [image (get images source)]
+    (when-let [placed (bitmap/prepare item image warn!)] [(bitmap-record page-project placed)])
+    (warn! (if (contains? images source) "embedded images that could not be decoded" "embedded raster images"))))
+
+(defn- embedded-records [{:keys [page-project] :as frame} {:keys [kind matrix style segments text paths rule items] :as item}]
   (case kind
     :path (let [evenodd? (= "evenodd" (:fill-rule style))
                 miter (:stroke-miterlimit style)
@@ -161,6 +205,8 @@
                     (when custom-miter? [(record :miter-limit [4])])
                     (when evenodd? [(record :fill-mode [2])])))
     :text (cons (transform-record frame matrix) (text-records frame style text))
+    :image (concat [(transform-record (assoc frame :origin embedded-svg/identity-matrix) embedded-svg/identity-matrix)]
+                   (image-records frame item))
     :clip (let [identity embedded-svg/identity-matrix
                 untransformed (transform-record (assoc frame :origin identity) identity)
                 contours (mapcat (fn [{:keys [matrix segments]}]
@@ -190,7 +236,7 @@
              (svg-records frame node)
              (mapcat #(artwork-records frame %) children))
         :text (mapcat #(artwork-records frame %) children)
-        :image ((:warn! frame) "embedded raster images")
+        :image (svg-records frame node)
         :tspan (text-records frame attrs (first children))
         :line (let [{:keys [x1 y1 x2 y2]} attrs]
                 (artwork-path frame attrs (polyline-records (:project frame) [[x1 y1] [x2 y2]] false)))
@@ -205,17 +251,17 @@
         (throw (ex-info "Unsupported artwork in the EMF export" {:element tag}))))
     (mapcat #(artwork-records frame %) node)))
 
-(defn export [document]
+(defn- encode [document structure images]
   (let [{:keys [left top width height]} (drawing/export-frame document)
         bounds [0 0 (units width) (units height)]
         omitted (volatile! #{})
-        frame {:bounds bounds :origin (embedded-svg/translation (- left) (- top))
+        frame {:bounds bounds :origin (embedded-svg/translation (- left) (- top)) :images images
                :project (fn [[x y]] [(units (- x left)) (units (- y top))])
                :warn! (fn [description] (vswap! omitted conj description) nil)}
         physical (fn [pt] (js/Math.round (* pt (/ 2540 72))))
         records (into [(record :background-mode [1]) (record :fill-mode [2])
                        (record :text-align [24]) (record :miter-limit [4])]
-                      (concat (artwork-records frame (drawing/structure document)) [(record :eof [0 16 20])]))
+                      (concat (artwork-records frame structure) [(record :eof [0 16 20])]))
         size (+ 108 (reduce + (map #(.-length %) records)))
         header (record :header (concat bounds [0 0 (physical width) (physical height)
                                                0x464d4520 0x10000 size (inc (count records))
@@ -227,5 +273,19 @@
                  [(str "EMF could not fully preserve " (str/join ", " (sort @omitted))
                        ". Save SVG for the complete artwork.")]
                  [])}))
+
+(defn export
+  "Encode vector artwork synchronously. Use export-drawing to also decode embedded bitmaps."
+  [document]
+  (encode document (drawing/structure document) {}))
+
+(defn export-drawing [document]
+  (let [structure (drawing/structure document)
+        sources (into #{} (keep (fn [node]
+                                  (when (and (sequential? node) (= :image (first node)))
+                                    (let [attrs (second node)] (or (:xlink-href attrs) (:href attrs))))))
+                      (tree-seq sequential? seq structure))]
+    (-> (js/Promise.all (into-array (map (fn [source] (.then (bitmap/load-image source) #(vector source %))) sources)))
+        (.then #(encode document structure (into {} (array-seq %)))))))
 
 (defn write [document] (:bytes (export document)))

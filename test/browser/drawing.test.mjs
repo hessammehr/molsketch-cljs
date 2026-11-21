@@ -216,10 +216,11 @@ test("embed images from Import, drop and paste and retain them in SVG", async t 
   const file = tools.getByText("File", { exact: true });
   const asset = name => readFile(new URL("../fixtures/transfer/" + name, import.meta.url));
   const payload = async (name, mimeType) => ({ name, mimeType, buffer: await asset(name) });
-  const [png, webp, jpeg] = await Promise.all([
+  const [png, webp, jpeg, gif] = await Promise.all([
     payload("transparent-artwork.png", "image/png"),
     payload("transparent-artwork.webp", "image/webp"),
     payload("placed-artwork.jpg", "image/jpeg"),
+    payload("offset-animation.gif", "image/gif"),
   ]);
   const asTransfer = async ({ name, mimeType, buffer }) => page.evaluateHandle(({ name, mimeType, bytes }) => {
     const transfer = new DataTransfer();
@@ -244,11 +245,11 @@ test("embed images from Import, drop and paste and retain them in SVG", async t 
   await images.first().waitFor();
   await click(550, 245);
   await tools.getByRole("button", { name: "Select", exact: true, pressed: true }).waitFor();
-  const artwork = async (index, { mimeType, buffer }) => {
+  const artwork = async (index, { mimeType, buffer }, [width, height] = [64, 41]) => {
     const image = images.nth(index);
     await image.waitFor();
-    assert.equal(await image.getAttribute("width"), "64");
-    assert.equal(await image.getAttribute("height"), "41");
+    assert.equal(await image.getAttribute("width"), String(width));
+    assert.equal(await image.getAttribute("height"), String(height));
     assert.equal(await image.getAttribute("xlink:href"), `data:${mimeType};base64,${buffer.toString("base64")}`);
   };
   await artwork(0, png);
@@ -266,6 +267,15 @@ test("embed images from Import, drop and paste and retain them in SVG", async t 
   await images.nth(2).waitFor({ state: "detached" });
   await page.keyboard.press("ControlOrMeta+Shift+z");
   await artwork(2, jpeg);
+  const gifTransfer = await asTransfer(gif);
+  const [gifX, gifY] = await point([1090, 245]);
+  await canvas.dispatchEvent("drop", { dataTransfer: gifTransfer, clientX: gifX, clientY: gifY });
+  await artwork(3, gif, [20, 18]);
+  const initialTransform = await images.first().getAttribute("transform");
+  await click(550, 245);
+  await canvas.press("BracketLeft");
+  await page.waitForFunction(transform =>
+    document.querySelector("svg.canvas image[data-raster-artwork]")?.getAttribute("transform") !== transform, initialTransform);
   assert.deepEqual(await lineGeometry(canvas), bonds);
   await screenshot(page, "raster-imports.png");
 
@@ -279,14 +289,26 @@ test("embed images from Import, drop and paste and retain them in SVG", async t 
   };
   const svg = await save("Save SVG");
   const source = new DOMParser().parseFromString(svg.toString(), "image/svg+xml");
-  assert.equal(source.getElementsByTagName("image").length, 3);
+  assert.equal(source.getElementsByTagName("image").length, 4);
   assert.equal(source.getElementsByTagName("line").length, 9);
   const nativeDrawing = await save("Save editable drawing");
   await file.click();
   await tools.getByLabel("Export format").selectOption("emf");
   const [emf] = await Promise.all([page.waitForEvent("download"), tool("Save EMF")]);
-  assert.ok(emfRecords(await readFile(await emf.path())).some(({ kind }) => kind === 64));
-  await page.getByRole("status").getByText(/EMF could not fully preserve embedded raster images/).waitFor();
+  const emfPackets = emfRecords(await readFile(await emf.path()));
+  assert.ok(emfPackets.some(({ kind }) => kind === 64));
+  const blended = emfPackets.filter(({ kind }) => kind === 114);
+  assert.equal(blended.length, 3);
+  assert.equal(emfPackets.filter(({ kind }) => kind === 81).length, 1);
+  assert.ok(blended.some(({ bytes }) => bytes.readUInt32LE(100) > 64 && bytes.readUInt32LE(104) > 41));
+  const animation = blended.find(({ bytes }) => bytes.readUInt32LE(100) === 20 && bytes.readUInt32LE(104) === 18);
+  assert.ok(animation);
+  const animationPixel = animation.bytes.readUInt32LE(92) + 4 * (6 + (17 - 7) * 20);
+  assert.deepEqual([...animation.bytes.subarray(animationPixel, animationPixel + 4)], [0, 0, 255, 255]);
+  await page.getByRole("status").getByText("Drawing exported", { exact: true }).waitFor();
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) {
+    await emf.saveAs(resolve(process.env.MOLSKETCH_BROWSER_ARTIFACTS, "embedded-structure.emf"));
+  }
   await file.click();
   await tools.getByLabel("Export format").selectOption("cdxml");
   const [download] = await Promise.all([page.waitForEvent("download"), tool("Save CDXML")]);
@@ -296,7 +318,7 @@ test("embed images from Import, drop and paste and retain them in SVG", async t 
   await page.getByRole("status").getByText(/embedded artwork as dashed frames/).waitFor();
   const cdxml = new DOMParser().parseFromString(await readFile(await download.path(), "utf8"), "application/xml");
   assert.equal(Array.from(cdxml.getElementsByTagName("graphic")).filter(g =>
-    g.getAttribute("GraphicType") === "Rectangle" && g.getAttribute("RectangleType").includes("Dashed")).length, 3);
+    g.getAttribute("GraphicType") === "Rectangle" && g.getAttribute("RectangleType").includes("Dashed")).length, 4);
 
   for (const [name, buffer] of [["embedded.molsketch", nativeDrawing], ["embedded.svg", svg]]) {
     await file.click();
@@ -306,6 +328,7 @@ test("embed images from Import, drop and paste and retain them in SVG", async t 
     await artwork(0, png);
     await artwork(1, webp);
     await artwork(2, jpeg);
+    await artwork(3, gif, [20, 18]);
     await countBonds(6);
   }
 });

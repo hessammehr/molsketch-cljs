@@ -151,7 +151,7 @@ In VectorCraft, use **Copy SVG** and paste for an editable group. In Inkscape fo
 
 In draw.io Desktop, use **Copy SVG**, then paste into the diagram. If draw.io disables Paste in a fresh window, use **Insert → Image**, paste in the URL field, and click **Apply**. You can also use **Insert → Image → Open** with the saved SVG. In Word for Mac, use **Insert → Pictures → Picture from File** with the saved SVG. Both apps store embedded, scalable graphics.
 
-In WordCraft, choose **EMF** in the export menu, then **Save EMF** and **Insert → Pictures**. EMF stores vector strokes, fills and text. Keep the molsketch drawing or CDXML for chemical editing.
+In WordCraft, choose **EMF** in the export menu, then **Save EMF** and **Insert → Pictures**. EMF stores vector strokes, fills and text alongside embedded images. Keep the molsketch drawing or CDXML for chemical editing.
 
 Delocalised ring artwork is retained in molsketch, SVG and EMF. CDX and CDXML carry editable circles for regular pyrrole rings at the reference scale and supported circles imported from ChemDraw. Other aromatic rings appear as editable bond lines in ChemDraw. Molsketch restores their circles on reopen. SMILES retains the molecular identity.
 
@@ -163,7 +163,7 @@ Use **File → Import…** to preview placing files into the current drawing. PN
 
 Choose **Math formula** from the **Text** chevron or press **Alt-T**, click the canvas, and enter LaTeX. The formula previews as you type. Press **Enter** to apply, or double-click a formula to edit it. Editable drawings and Molsketch SVGs retain the LaTeX source. SVG and PDF keep the typeset glyph outlines.
 
-Molsketch SVGs reopen with editable chemistry. Plain SVGs open as movable, resizable artwork. SVG and PDF retain embedded images, vector paths and text. EMF carries solid-colour vector artwork, clipping paths, text and formula outlines into WordCraft. EMF reports unsupported effects and raster images. CDX and CDXML show dashed frames in place of embedded artwork and report the substitution.
+Molsketch SVGs reopen with editable chemistry. Plain SVGs open as movable, resizable artwork. SVG and PDF retain embedded images, vector paths and text. EMF carries solid-colour vector artwork, clipping, text, formula outlines and embedded bitmaps into WordCraft. It uses a still frame for animated images. Use SVG with embedded PNGs for transparency in Inkscape. EMF reports omitted or simplified artwork. CDX and CDXML show dashed frames in place of embedded artwork and report the substitution.
 
 Press **Esc** to cancel a pending **Open**. If you resume editing while a file loads, your edit takes precedence.
 

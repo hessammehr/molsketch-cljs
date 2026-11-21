@@ -370,7 +370,9 @@ Recreate representative reference structures using the editor, including complex
 - [x] Embed static vector artwork from plain SVG with editable placement, preserved physical dimensions, and self-contained vector SVG export.
 - [x] Import PNG, JPEG, GIF and WebP as embedded images. File → Import previews placement and accepts multiple files. Verify placing, undoing, and reopening images from the picker, drops and the clipboard beside a stationary molecule. Inkscape reopens the three embedded images and preserves the benzene vectors on PDF export.
 - [x] Export solid-colour SVG paths, vector shapes, local reuse, clipping, and text in EMF, including vector formula outlines. Apply clipping to the vector geometry so the chart stays inside its plot in WordCraft. Inkscape reopens the chart with matching geometry and colours. WordCraft displays the combined molecule, SVG artwork and formulas and keeps the EMF byte for byte in DOCX.
-- [ ] Evaluate PDF as an additional vector input. Extend EMF to carry embedded raster images and more SVG paint effects. EMF reports unsupported artwork.
+- [x] Carry embedded PNG, JPEG, GIF and WebP through browser and headless EMF export. Preserve image rotation, SVG clipping and transparency in WordCraft while keeping chemistry and equations as vectors. The saved DOCX retained the 86,584-byte mixed EMF. Inkscape reads opaque EMF bitmaps and skips alpha-blended bitmaps.
+- [ ] Evaluate PDF as an additional vector input and extend EMF coverage of SVG paint effects.
+- [ ] Make embedded WebP visible in SVG viewers without a WebP decoder. Inkscape shows an image error for the embedded WebP control.
 - [x] Edit LaTeX formulas on the canvas or with Commands. Preserve editable source in native drawings and SVG, with scalable glyph paths in SVG and PDF.
 - [x] Export dashed ChemDraw frames for embedded vector and raster artwork, with an export notice. ChemDraw 18 displays three frames and the original benzene in the standalone CDXML control.
 - [x] Use dashed ChemDraw frames for mathematical formulas in CDX and CDXML. Report the placeholder on export.

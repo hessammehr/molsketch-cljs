@@ -1,5 +1,5 @@
 (ns molsketch-cljs.emf-test
-  (:require [cljs.test :refer-macros [deftest is]]
+  (:require [cljs.test :refer-macros [deftest is async]]
             [clojure.string :as str]
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.drawing :as drawing]
@@ -9,6 +9,7 @@
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.raster-artwork :as raster]
             [molsketch-cljs.model-test :refer [ethanol]]
             ["fs" :as fs]))
 
@@ -87,6 +88,67 @@
     (is (some #(str/includes? % "SVG gradients or patterns") warnings))
     (is (some #{(emf/record-types :stroke-path)} types))
     (is (not-any? #{(emf/record-types :fill-path)} types))))
+
+(deftest headless-raster-export-keeps-pixels-and-vector-chemistry
+  (async done
+    (let [files ["transparent-artwork.png" "offset-animation.gif" "transparent-artwork.webp" "placed-artwork.jpg"]
+          objects (into {} (map-indexed (fn [index file]
+                                          [(+ 6 index) (raster/from-bytes (fs/readFileSync (str "test/fixtures/transfer/" file)))]))
+                        files)]
+      (-> (emf/export-drawing (assoc ethanol :objects objects))
+          (.then (fn [{:keys [bytes warnings]}]
+                   (let [packets (records bytes)
+                         alpha (keep (fn [[tag view]] (when (= tag 114) view)) packets)
+                         rgb (keep (fn [[tag view]] (when (= tag 81) view)) packets)
+                         png (first alpha)
+                         gif (second alpha)
+                         bitmap-offset (.getUint32 png 92 true)
+                         ;; Known partial-coverage pixel in the PNG triangle.
+                         pixel (+ bitmap-offset (* 4 (+ 6 (* 64 (- 40 7)))))]
+                     (is (empty? warnings))
+                     (is (= 3 (count alpha)))
+                     (is (= 1 (count rgb)))
+                     (is (= [49 50 20 103] (mapv #(.getUint8 png %) (range pixel (+ pixel 4)))))
+                     (is (= [64 41] [(.getUint32 png 100 true) (.getUint32 png 104 true)]))
+                     (is (= [20 18] [(.getUint32 gif 100 true) (.getUint32 gif 104 true)]))
+                     (let [frame-pixel (+ (.getUint32 gif 92 true) (* 4 (+ 6 (* 20 (- 17 7)))))]
+                       (is (= [0 0 255 255] (mapv #(.getUint8 gif %) (range frame-pixel (+ frame-pixel 4))))))
+                     (is (some #{64} (map first packets))))
+                   (done)))
+          (.catch (fn [error] (is false (ex-message error)) (done)))))))
+
+(deftest export-images-inside-svg-viewports-with-opacity-and-clipping
+  (async done
+    (let [source (fs/readFileSync "test/fixtures/transfer/clipped-raster-artwork.svg" "utf8")]
+      (-> (emf/export-drawing (svg/read source))
+          (.then (fn [{:keys [bytes warnings]}]
+                   (let [packets (records bytes)
+                         [clipped turned :as images] (keep (fn [[tag view]] (when (= tag 114) view)) packets)
+                         alphas (fn [view]
+                                  (let [offset (.getUint32 view 92 true)
+                                        length (.getUint32 view 96 true)]
+                                    (map #(.getUint8 view %) (range (+ offset 3) (+ offset length) 4))))]
+                     (is (empty? warnings))
+                     (is (= 2 (count images)))
+                     (is (= [0 179] [(apply min (alphas clipped)) (apply max (alphas clipped))]))
+                     (is (= [0 255] [(apply min (alphas turned)) (apply max (alphas turned))]))
+                     (is (> (.getUint32 turned 100 true) 64))
+                     (is (some #{62 64} (map first packets))))
+                   (done)))
+          (.catch (fn [error] (is false (ex-message error)) (done)))))))
+
+(deftest failed-image-decode-keeps-the-vector-drawing
+  (async done
+    (let [png (fs/readFileSync "test/fixtures/transfer/transparent-artwork.png")
+          damaged (raster/from-bytes (.subarray png 0 32))]
+      (-> (emf/export-drawing (assoc-in ethanol [:objects 6] damaged))
+          (.then (fn [{:keys [bytes warnings]}]
+                   (let [types (map first (records bytes))]
+                     (is (some #(str/includes? % "images that could not be decoded") warnings))
+                     (is (some #{64} types))
+                     (is (not-any? #{81 114} types)))
+                   (done)))
+          (.catch (fn [error] (is false (ex-message error)) (done)))))))
 
 (deftest palette-colours-survive-vector-and-chemdraw-exports
   (let [colours (into {} m/drawing-colours)

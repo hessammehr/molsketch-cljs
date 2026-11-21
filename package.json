@@ -26,6 +26,7 @@
     "svgpath": "2.6.0"
   },
   "devDependencies": {
+    "@imagemagick/magick-wasm": "0.0.46",
     "esbuild": "0.28.2",
     "playwright": "1.64.1",
     "shadow-cljs": "^3.1.4"

@@ -46,7 +46,6 @@
   (case (str/lower-case (path/extname filename))
     (".molsketch" ".edn") (native/write document)
     ".svg" (svg/write document)
-    ".emf" (emf/write document)
     ".cdx" (js/Buffer.from (chemdraw/write-binary document))
     ".cdxml" (cdxml/write-for-transfer document)
     (".smi" ".smiles") (-> (reaction-smiles/write document) (.then #(str % "\n")))
@@ -69,8 +68,9 @@
         warnings (export-warnings document filename)]
     (cond
       (= ".emf" extension)
-      (let [{:keys [bytes] losses :warnings} (emf/export document)]
-        (js/Promise.resolve {:path filename :content bytes :warnings (into warnings losses)}))
+      (-> (emf/export-drawing document)
+          (.then (fn [{:keys [bytes] losses :warnings}]
+                   {:path filename :content bytes :warnings (into warnings losses)})))
       (#{".mol" ".sdf" ".rxn"} extension)
       (-> (if (= ".rxn" extension) (rxn/write document)
               (chemistry/export-ctfile document (if (= ".mol" extension) :mol :sdf)))

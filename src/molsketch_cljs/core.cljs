@@ -319,9 +319,10 @@
 (defn- download-drawing! [document format]
   (case format
     :svg (transfer/download (svg/write document) "image/svg+xml" "structure.svg")
-    :emf (let [{:keys [bytes warnings]} (emf/export document)]
-           (transfer/download bytes "image/emf" "structure.emf")
-           warnings)
+    :emf (-> (emf/export-drawing document)
+             (.then (fn [{:keys [bytes warnings]}]
+                      (transfer/download bytes "image/emf" "structure.emf")
+                      warnings)))
     :cdx (transfer/download (chemdraw/write-binary document) "chemical/x-cdx" "structure.cdx")
     :cdxml (transfer/download (cdxml/write-for-transfer document) "chemical/x-cdxml" "structure.cdxml")
     (:mol :sdf)

@@ -85,6 +85,21 @@
                   (empty? (combine (.. clipper -ClipType -ctDifference)
                                    #js [(integer-path (v/box-corners shape))] paths nil)))))))
 
+(defn- clip-contains? [contours x y]
+  (let [coordinate #js {:X (js/Math.round (* precision x)) :Y (js/Math.round (* precision y))}]
+    (reduce (fn [inside? contour]
+              (if (zero? (clipper/Clipper.PointInPolygon coordinate contour)) inside? (not inside?)))
+            false contours)))
+
+(defn raster-window [clip [left top right bottom :as bounds]]
+  (if (or (nil? clip) (covers? clip bounds))
+    {:bounds bounds}
+    (let [{:keys [paths rectangle?] [l t r b] :bounds} clip
+          left (max left l) top (max top t) right (min right r) bottom (min bottom b)]
+      (when (and (< left right) (< top bottom))
+        {:bounds [left top right bottom]
+         :includes? (when-not rectangle? (partial clip-contains? (array-seq paths)))}))))
+
 (defn- path-ink-bounds [{:keys [matrix segments style]}]
   (let [project #(svg/project matrix %)
         {:keys [points]}
@@ -157,6 +172,7 @@
             (cond
               (or (nil? clip) (covers? clip bounds)) [item]
               (v/boxes-intersect? (:bounds clip) bounds) (clipped-path item clip warn!)))
+    :image [(assoc item :clip clip)]
     :text (let [ink (:box (measure-text style text))]
             (when ink
               (let [{:keys [x y]} style

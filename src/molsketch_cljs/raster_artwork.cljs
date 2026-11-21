@@ -52,12 +52,18 @@
       (base64/decodeStringToUint8Array source)
       (catch :default _ nil))))
 
-(defn from-data-url [source]
+(defn read-data-url [source]
   (when-let [[prefix mime] (re-find data-url-pattern source)]
-    (let [object (from-bytes (decode (subs source (count prefix))))]
-      (when-not (= (str/lower-case mime) (get-in object [:artwork :mime]))
+    (let [bytes (decode (subs source (count prefix)))
+          image (info bytes)]
+      (when-not (= (str/lower-case mime) (:mime image))
         (throw (ex-info "The image data does not match its declared type." {})))
-      object)))
+      (assoc image :bytes bytes))))
+
+(defn from-data-url [source]
+  (when-let [{:keys [bytes pixels] :as image} (read-data-url source)]
+    (assoc (artwork/frame pixels) :kind :raster-artwork
+           :artwork (assoc (dissoc image :bytes) :base64 (base64/encodeByteArray bytes)))))
 
 (defn validate [{:keys [kind artwork] :as object}]
   (when (= kind :raster-artwork)

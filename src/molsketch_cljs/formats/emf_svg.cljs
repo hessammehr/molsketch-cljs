@@ -45,7 +45,7 @@
         resolved)
       (throw (ex-info "SVG lengths with unsupported units" {})))))
 
-(defn- viewport-map [[width height] [x y w h] aspect]
+(defn viewport-map [[width height] [x y w h] aspect]
   (let [[align fit] (str/split (str/replace (or aspect "xMidYMid meet") #"^defer\s+" "") #"\s+")
         sx (/ width w) sy (/ height h)
         scale ((if (= fit "slice") max min) sx sy)
@@ -209,6 +209,11 @@
 
 (declare walk with-clip)
 
+(defn- viewport-clip [matrix width height items]
+  [{:kind :clip
+    :paths [{:matrix matrix :segments (path-segments (rectangle-path 0 0 width height 0 0))}]
+    :items items}])
+
 (defn- svg-viewport [{[pw ph] :viewport :keys [matrix] :as context} attrs children]
   (let [x (length-in (:x attrs) pw) y (length-in (:y attrs) ph)
         w (length-in (:width attrs pw) pw) h (length-in (:height attrs ph) ph)
@@ -224,8 +229,20 @@
             items (with-clip view-context (:clip-path attrs) (into [] (mapcat #(walk view-context %)) children))]
         (if (or (empty? items) (= "visible" (:overflow attrs)))
           items
-          [{:kind :clip :paths [{:matrix local :segments (path-segments (rectangle-path 0 0 w h 0 0))}]
-            :items items}])))))
+          (viewport-clip local w h items))))))
+
+(defn image-item [{[vw vh] :viewport :keys [matrix]} attrs]
+  (let [x (length-in (:x attrs) vw) y (length-in (:y attrs) vh)
+        w (length-in (:width attrs) vw) h (length-in (:height attrs) vh)
+        source (or (:xlink-href attrs) (:href attrs))]
+    (when (and source (pos? w) (pos? h))
+      (let [local (multiply matrix (translation x y))
+            aspect (:preserveAspectRatio attrs)
+            items [{:kind :image :source source :matrix local :size [w h] :aspect aspect
+                    :opacity (min 1 (alpha (:opacity attrs)))}]]
+        (if (some-> aspect (str/ends-with? "slice"))
+          (viewport-clip local w h items)
+          items)))))
 
 (defn- clipping-paths [matrix viewport nodes]
   (into []
@@ -274,7 +291,7 @@
           (let [context (assoc context :matrix (multiply matrix (transform (:transform attrs)))
                                :style (inherit style attrs))
                 visible? (not (#{"hidden" "collapse"} (get-in context [:style :visibility])))]
-            (when (and (< (alpha (:opacity attrs)) 1) (not (#{:defs :symbol} tag)))
+            (when (and (< (alpha (:opacity attrs)) 1) (not (#{:defs :symbol :image} tag)))
               (warn! "partial SVG opacity"))
             (with-clip
               context (when (not= :svg tag) (:clip-path attrs))
@@ -286,7 +303,7 @@
                 (= :use tag) (use-items context attrs)
                 (= :text tag) (text-items context attrs children)
                 (not visible?) nil
-                (= :image tag) (warn! "embedded raster images")
+                (= :image tag) (image-item context attrs)
                 :else
                 (let [segments (geometry tag attrs viewport)
                       style (path-style context attrs)]
