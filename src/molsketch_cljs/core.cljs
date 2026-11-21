@@ -2281,21 +2281,30 @@
 
 (def ^:private bracket-annotation-hint "+ / − adjusts bracket charge · Shift+G toggles ‡")
 
+(defn- bracket-hint [state]
+  (let [document (editor/document state)
+        items (editor/active-selection state)
+        bracket (some (fn [item]
+                        (let [object (get-in document item)]
+                          (when (= :bracket (:kind object)) object)))
+                      items)]
+    (when bracket
+      (if (and (:bracket-members bracket) (= 1 (count items)))
+        (str "Enter edits the repeat unit · " bracket-annotation-hint)
+        bracket-annotation-hint))))
+
 (defn tool-hint [state]
   (or (when (= :symbol-move (get-in state [:gesture :mode])) "Release to place · Esc cancels")
       (when-let [{:keys [symbol]} (or (editor/selected-symbol state) (editor/hover-symbol state))]
         (if (= :annotation (:tool state)) "Drag to reposition · Use Select to remove a mark"
           (str "Drag to move the " (annotations/mark-name symbol) " · Delete to remove")))
       (case (:tool state)
-    :select (cond
-              (editor/selected-following-step state) "Drag the shaft to move · Drag an end onto a molecule to reconnect"
-              (editor/selected-arrow state) "Drag the shaft to move · Use the centre handle to bend"
-              (get-in (editor/document state) (conj (:hover state) :bracket-members))
-              (str "Enter edits the repeat unit · " bracket-annotation-hint)
-              (= :bracket (:kind (get-in (editor/document state) (:hover state))))
-              bracket-annotation-hint
-              :else "Double-click an atom or bond to select its molecule · Enter to edit")
-    :lasso "Drag around artwork to select"
+    :select (or (bracket-hint state)
+                (cond
+                  (editor/selected-following-step state) "Drag the shaft to move · Drag an end onto a molecule to reconnect"
+                  (editor/selected-arrow state) "Drag the shaft to move · Use the centre handle to bend"
+                  :else "Double-click an atom or bond to select its molecule · Enter to edit"))
+    :lasso (or (bracket-hint state) "Drag around artwork to select")
     :transition-state "Click a bracket to toggle its transition-state mark"
     :erase (if (seq (get-in state [:gesture :erased]))
              "Release to erase · Esc cancels"
@@ -2315,10 +2324,8 @@
               :else (str (or label "Single") " bond · Click an atom or drag")))
     :element (str (name (:element-tool state)) " · Click an atom to replace it, or click blank space to add one")
     :shape (if-let [title (some (fn [[shape _ title]] (when (= shape (:shape-brush state)) title)) bracket-presets)]
-             (cond
-               (:gesture state) "Release to draw brackets"
-               (:hover state) bracket-annotation-hint
-               :else (str title " · Drag to enclose artwork"))
+             (if (:gesture state) "Release to draw brackets"
+               (or (bracket-hint state) (str title " · Drag to enclose artwork")))
              (let [rectangle? (= :rectangle (:shape-brush state))]
                (str (if rectangle? "Rectangle" "Oval")
                     (if (:gesture state) " · Release to draw" " · Drag to draw")

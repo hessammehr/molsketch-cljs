@@ -107,14 +107,14 @@
   ;; Pointer and lasso hit tests reuse the sampled ink of each immutable drawing.
   (or (.get object-picking-cache document)
       (let [paths (into {} (for [[id object] (:objects document)
-                                 :when (or (:bracket-members object) (#{:arrow :shape} (:kind object)))
+                                 :when (#{:arrow :shape :bracket} (:kind object))
                                  :let [style (drawing/style document object)
                                        outlines (case (:kind object)
                                                   :arrow (map curves/samples (arrows/painted-paths object style))
                                                   :shape [(curves/samples (shapes/path object style))]
                                                   :bracket (let [{:keys [polyline curves]} (brackets/geometry object)]
                                                              [(or polyline (curves/samples curves))]))
-                                       labels (when (:bracket-members object)
+                                       labels (when (= :bracket (:kind object))
                                                 (keep :box [(drawing/bracket-label document id object style)
                                                             (drawing/bracket-annotation document object)]))]]
                              [id {:paths (into [] (keep sampled-path) outlines)
@@ -136,12 +136,10 @@
 (defn- object-distance [document point limit [id object]]
   (case (:kind object)
     (:text :plus) (box-distance (object-box document id) point)
-    :bracket (if (:bracket-members object)
-               (let [{:keys [paths label-boxes]} (get (object-picking document) id)
-                     width (:line-width (drawing/style document object))
-                     stroke (path-distance paths point limit (/ width 2) false)]
-                 (reduce min stroke (map #(box-distance % point) label-boxes)))
-               (box-distance (object-box document id) point))
+    :bracket (let [{:keys [paths label-boxes]} (get (object-picking document) id)
+                   width (:line-width (drawing/style document object))
+                   stroke (path-distance paths point limit (/ width 2) false)]
+               (reduce min stroke (map #(box-distance % point) label-boxes)))
     :arrow (let [style (drawing/style document object)
                  width ((if (= :bold (:line-type object)) :bold-width :line-width) style)]
              (path-distance (get-in (object-picking document) [id :paths]) point limit (/ width 2) false))

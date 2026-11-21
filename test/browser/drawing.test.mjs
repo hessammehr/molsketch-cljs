@@ -8010,7 +8010,7 @@ test("change bracket charge from the keyboard and add an attached transition-sta
     if (folder) await download.saveAs(resolve(folder, name));
     const buffer = await readFile(await download.path());
     if (format === "svg") assert.match(buffer.toString(), /‡ −/);
-    else buffers.push({ name, mimeType: "application/octet-stream", buffer });
+    buffers.push({ name, mimeType: format === "svg" ? "image/svg+xml" : "application/octet-stream", buffer });
   }
   buffers.push({ name: "native-transition-state.cdxml", mimeType: "application/xml",
     buffer: await readFile(new URL("../fixtures/native/transition-state.cdxml", import.meta.url)) });
@@ -8030,6 +8030,37 @@ test("change bracket charge from the keyboard and add an attached transition-sta
     await label("‡").waitFor();
     await canvas.press("ControlOrMeta+z");
     await label("‡ −").waitFor();
+  }
+});
+
+test("target a curved bracket's ink and annotate immediately after drawing", async t => {
+  const { page, canvas, tools, tool, click, drag } = await drawing(t);
+  const annotation = canvas.locator("[data-bracket-annotation]");
+  const status = page.getByRole("status");
+  const hint = status.getByText("+ / − adjusts bracket charge · Shift+G toggles ‡", { exact: true });
+  for (const [shape, left, right] of [["Round", 120, 370], ["Curly", 540, 790]]) {
+    await tools.getByLabel("Bracket styles", { exact: true }).click();
+    await tool(`${shape} brackets`);
+    await drag([left, 140], [right, 380]);
+    await hint.waitFor();
+    await page.keyboard.press("Shift+Equal");
+    await annotation.getByText("+", { exact: true }).waitFor();
+    await page.keyboard.press("Shift+g");
+    await annotation.getByText("‡ +", { exact: true }).waitFor();
+    await tool("Select");
+    await click(left - 35, 135);
+    // The drag corner is inside the bracket's bounds and clear of its ink.
+    await click(left + 2, 145);
+    await hint.waitFor({ state: "hidden" });
+    await page.keyboard.press("-");
+    await annotation.getByText("‡ +", { exact: true }).waitFor();
+    // The top tip is visibly inside the same bounding box.
+    await click(left + 40, 140);
+    await hint.waitFor();
+    await page.keyboard.press("-");
+    await annotation.getByText("‡", { exact: true }).waitFor();
+    await page.keyboard.press("Shift+g");
+    await annotation.waitFor({ state: "detached" });
   }
 });
 

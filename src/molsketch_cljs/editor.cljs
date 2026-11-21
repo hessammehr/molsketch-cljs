@@ -1914,13 +1914,12 @@
         to (v/translate start delta)
         visible? (every? #(> (* (:zoom view) (abs %)) 3) delta)
         kind (:shape-brush state)
-        id (m/next-id base)
-        preview (when visible?
-                  (if (brackets/shapes kind)
-                    (first (brackets/add-pair base kind from to (when-let [color (:drawing-colour state)] {:color color})))
-                    (when-let [object (shapes/from-corners kind from to)]
-                      (assoc-in base [:objects id] (with-drawing-colour state object)))))]
-    (assoc-in state [:gesture :preview] preview)))
+        [preview selection] (when visible?
+                              (if (brackets/shapes kind)
+                                (brackets/add-pair base kind from to (when-let [color (:drawing-colour state)] {:color color}))
+                                (when-let [object (shapes/from-corners kind from to)]
+                                  [(assoc-in base [:objects (m/next-id base)] (with-drawing-colour state object))])))]
+    (update state :gesture assoc :preview preview :selection selection)))
 
 (defn- swept-points [last point view]
   (let [pixels (* (:zoom view) (v/distance last point))
@@ -2133,7 +2132,10 @@
       :ring (if (get-in state [:gesture :error]) (cancel state)
               (assoc (commit state doc) :selection (get-in state [:gesture :selection])
                      :hover nil :ring-preview-paused? true :message "Ring added"))
-      :shape (repoint (if (get-in state [:gesture :preview]) (commit state doc) (cancel state)))
+      :shape (let [{:keys [preview selection]} (:gesture state)]
+               (repoint (if preview
+                          (cond-> (commit state doc) selection (assoc :selection selection))
+                          (cancel state))))
       :symbol-move (let [target (:symbol-target gesture)
                          state (if moved? (commit state doc) (cancel state))]
                      (repoint (cond-> state
