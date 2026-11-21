@@ -64,6 +64,17 @@
     (is (not-any? #(re-find #"editable ChemDraw curves" %)
                   (chemdraw/export-warnings (update document :objects dissoc 504))))))
 
+(deftest picking-follows-graphic-layers-and-group-painting
+  (let [shape (assoc (shapes/from-corners :rectangle [0 0] [20 20]) :filled? true)
+        base (assoc m/blank :objects {1 shape 2 shape 3 shape})
+        layered (assoc-in base [:objects 1 :z-order] 8)
+        grouped (assoc base :groups {10 #{[:objects 1] [:objects 3]}})
+        nested (assoc base :groups {10 #{[:objects 1] [:groups 11]} 11 #{[:objects 3]}})
+        order #(mapv second (selection/object-hits % [10 10] 1))]
+    (doseq [[document expected] [[base [3 2 1]] [layered [1 3 2]] [grouped [2 3 1]] [nested [2 3 1]]]]
+      (is (= expected (order document)))
+      (is (= [0 (first expected)] (selection/object-hit document [10 10] 1))))))
+
 (defn- source-record [document id]
   (first (filter #(= id (:id %)) (source/objects (get-in document [:cdx-source :tree])))))
 

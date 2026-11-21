@@ -368,6 +368,7 @@ Recreate representative reference structures using the editor, including complex
 ## Embedded graphics and mathematics
 
 - [x] Pick and lasso a rotated diagram by its frame. Edit an adjacent reaction arrow through a clear corner, resize the diagram from its actual opposite corner, and reopen the editable SVG with both reaction steps and the diagram angle intact.
+- [x] Pick overlapping graphics in paint order, including nested groups and native graphic layers. Choose a rear diagram from the context menu and drag it from the overlap. Verify Undo, Redo, unchanged reaction SMILES, and editable SVG reopen. In the ChemDraw 18 control, the front rectangle could be selected at its contour. Molsketch also picks a filled graphic from its interior.
 
 - [x] Embed static vector artwork from plain SVG with editable placement, preserved physical dimensions, and self-contained vector SVG export.
 - [x] Import PNG, JPEG, GIF and WebP as embedded images. File → Import previews placement and accepts multiple files. Verify placing, undoing, and reopening images from the picker, drops and the clipboard beside a stationary molecule. Inkscape reopens the three embedded images and preserves the benzene vectors on PDF export.

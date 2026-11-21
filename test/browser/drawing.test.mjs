@@ -336,6 +336,100 @@ test("rotate an imported diagram and edit a reaction arrow through the clear cor
   assert.equal((await readFile(await smiles.path(), "utf8")).trim(), "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1");
 });
 
+test("pick front artwork and drag a selected rear diagram from their overlap", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  await tool("Benzene");
+  await click(188, 350);
+  await tool("Ring");
+  await click(770, 350);
+  await countBonds(12);
+  const chemistry = await lineGeometry(canvas);
+  await tool("Arrow");
+  await drag([253, 350], [707, 350]);
+  await page.getByRole("status").getByText("Reaction step linked", { exact: true }).waitFor();
+  await tool("Select");
+
+  const diagrams = canvas.locator("[data-svg-artwork]");
+  for (const [name, fill, x] of [["Reactant trace", "#DDECE9", 470], ["Product trace", "#F3DFBE", 550]]) {
+    const transfer = await page.evaluateHandle(({ name, fill }) => {
+      const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="60">' +
+        '<rect width="100" height="60" rx="3" fill="' + fill + '"/>' +
+        '<text x="6" y="17" font-size="10">' + name + '</text>' +
+        '<path d="M6 46 L23 37 37 46 67 28 94 38" fill="none" stroke="#303D42" stroke-width="1.2"/></svg>';
+      const data = new DataTransfer();
+      data.items.add(new File([svg], "trace.svg", { type: "image/svg+xml" }));
+      return data;
+    }, { name, fill });
+    const [clientX, clientY] = await point([x, 260]);
+    await canvas.dispatchEvent("drop", { dataTransfer: transfer, clientX, clientY });
+    await diagrams.getByText(name, { exact: true }).waitFor();
+  }
+  const rear = diagrams.filter({ hasText: "Reactant trace" });
+  const front = diagrams.filter({ hasText: "Product trace" });
+  const [rearId, frontId] = await Promise.all([rear.getAttribute("data-svg-artwork"), front.getAttribute("data-svg-artwork")]);
+  const overlap = [510, 260];
+  const selectedAt = id => page.waitForFunction(id => {
+    const artwork = document.querySelector('svg.canvas [data-svg-artwork="' + id + '"] svg');
+    const frame = document.querySelector("svg.canvas [data-transform-frame] polygon");
+    if (!artwork || !frame) return false;
+    const a = artwork.getBoundingClientRect(), b = frame.getBoundingClientRect();
+    return Math.abs(a.x + a.width / 2 - b.x - b.width / 2) < 0.5 &&
+           Math.abs(a.y + a.height / 2 - b.y - b.height / 2) < 0.5;
+  }, id);
+  await click(1040, 470);
+  await click(...overlap);
+  await selectedAt(frontId);
+
+  const chooseRear = async () => {
+    await page.mouse.click(...await point(overlap), { button: "right" });
+    const menu = page.getByRole("menu", { name: "Drawing object options" });
+    const choices = menu.getByRole("menuitemradio", { name: "SVG artwork" });
+    await choices.nth(1).waitFor();
+    assert.deepEqual(await choices.evaluateAll(buttons => buttons.map(button => button.dataset.targetId)), [frontId, rearId]);
+    await choices.nth(1).click();
+    await menu.getByRole("menuitem", { name: "Select this item" }).click();
+    await selectedAt(rearId);
+  };
+  await chooseRear();
+  await click(...overlap);
+  await selectedAt(frontId);
+  await chooseRear();
+  const original = await rear.getAttribute("transform");
+  const stationary = await front.getAttribute("transform");
+  await drag(overlap, [409, 191]);
+  await page.waitForFunction(([id, before]) =>
+    document.querySelector('[data-svg-artwork="' + id + '"]')?.getAttribute("transform") !== before, [rearId, original]);
+  const moved = await rear.getAttribute("transform");
+  assert.notEqual(moved, original);
+  assert.equal(await front.getAttribute("transform"), stationary);
+  assert.deepEqual(await lineGeometry(canvas), chemistry);
+  const waitForDiagram = transform => page.waitForFunction(([id, expected]) =>
+    document.querySelector('[data-svg-artwork="' + id + '"]')?.getAttribute("transform") === expected, [rearId, transform]);
+  await canvas.press("ControlOrMeta+z");
+  await waitForDiagram(original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitForDiagram(moved);
+  await click(1040, 470);
+  await screenshot(page, "rearranged-reaction-diagrams.png");
+
+  const file = tools.getByText("File", { exact: true });
+  await file.click();
+  const [saved] = await Promise.all([page.waitForEvent("download"), tool("Save SVG")]);
+  const buffer = await readFile(await saved.path());
+  await file.click();
+  await tool("New drawing");
+  await countBonds(0);
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles({ name: "reaction-diagrams.svg", mimeType: "image/svg+xml", buffer });
+  await countBonds(12);
+  await waitForDiagram(moved);
+  assert.equal(await front.getAttribute("transform"), stationary);
+  await file.click();
+  await tools.getByLabel("Export format").selectOption("smiles");
+  const [smiles] = await Promise.all([page.waitForEvent("download"), tool("Save SMILES")]);
+  assert.equal((await readFile(await smiles.path(), "utf8")).trim(), "c1ccccc1>>C1CCCCC1");
+});
+
 test("embed images from Import, drop and paste and retain them in SVG", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const images = canvas.locator("image[data-raster-artwork]");

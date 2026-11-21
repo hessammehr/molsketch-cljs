@@ -1019,16 +1019,29 @@
      :reading (delay (reaction-suggestions/direct-context document boxes))
      :conditions (delay (reaction-geometry/new-arrow-condition-context document boxes))}))
 
+(defn- selected-overlap [state document pressed point modifiers]
+  (let [items (:selection state)]
+    (when (and (= :objects (first pressed)) (#{:select :lasso} (:tool state))
+               (not (or (:shift modifiers) (:pan modifiers) (contains? items pressed)))
+               (some #(= :objects (first %)) items))
+      (some (fn [[distance id]]
+              (let [item [:objects id]]
+                (when (and (zero? distance) (contains? items item)) item)))
+            (selection/object-hits document point (pointer-radius (:view state))
+                                   #(not (:bracket-members %)))))))
+
 (defn begin-gesture [state point modifiers]
   (let [state (cond-> state (not (:pan modifiers)) (dissoc :symbol-selection))
         doc (document state)
         frame (when-not (:pan modifiers) (selection-frame state))
         grip (transform-handle frame point)
         handle (when-not frame (handle-at state point))
-        target (cond (or grip (= :shape (:tool state))) nil
-                     handle [:objects (first handle)]
-                     (= :ring (:tool state)) (ring-target state point)
-                     :else (target state point))
+        pressed (cond (or grip (= :shape (:tool state))) nil
+                      handle [:objects (first handle)]
+                      (= :ring (:tool state)) (ring-target state point)
+                      :else (target state point))
+        covered (when-not handle (selected-overlap state doc pressed point modifiers))
+        target (or covered pressed)
         arrow-body? (arrow-item? doc target)
         target-items (if target (m/expand-selection doc #{target}) #{})
         selection (cond (or (:pan modifiers) grip (= :bridge (:tool state))) (:selection state)
@@ -1074,6 +1087,7 @@
                        :gesture (cond-> {:mode mode :start point :last point :base doc :target target :points [point]
                                          :selection moving :target-items target-items :before-selection (:selection state)
                                          :view (:view state) :modifiers modifiers :handle handle}
+                                  covered (assoc :click-selection (m/expand-selection doc #{pressed}))
                                   (= mode :move) (assoc :alignment (delay (arrange/alignment-geometry doc moving))
                                                         :join-anchor (movable-join-anchor doc selection target)
                                                         :atom-drag atom :bond-only? bond-only?)
@@ -2116,7 +2130,7 @@
     (case mode
       :pan (repoint (if (some state [:reaction-extension :alignment :structure-preview :branch-edit :alternative-edit])
                       (dissoc state :gesture) (cancel state)))
-      :move (let [{:keys [join-preview condition-drop plus-drop selection-preview]} (:gesture state)
+      :move (let [{:keys [join-preview condition-drop plus-drop selection-preview click-selection]} (:gesture state)
                   {:keys [target error selection kind]} join-preview]
               (cond
                 (and moved? error) (assoc (cancel state) :message error)
@@ -2130,6 +2144,7 @@
                          plus-drop (assoc :message (separator-message plus-drop))
                          selection-preview (assoc :selection selection-preview))
                 :else (cond-> (cancel state)
+                        click-selection (assoc :selection click-selection)
                         (and (get-in gesture [:modifiers :shift]) (contains? (:before-selection gesture) (:target gesture)))
                         (update :selection set/difference (:target-items gesture)))))
       :bond (if (get-in state [:gesture :error]) (cancel state) (commit state doc))

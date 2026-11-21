@@ -153,6 +153,15 @@
              (path-distance (get-in (object-picking document) [id :paths]) point limit (/ width 2) (:filled? object)))
     nil))
 
+(defonce ^:private front-objects-cache (js/WeakMap.))
+
+(defn- front-objects [document]
+  (or (.get front-objects-cache document)
+      (let [objects (:objects document)
+            entries (into [] (map #(vector % (objects %))) (reverse (drawing/object-paint-order document)))]
+        (.set front-objects-cache document entries)
+        entries)))
+
 (defn object-hit [document point radius]
   (reduce (fn [[nearest _ :as best] [id object :as entry]]
             (let [distance (when-not (:bracket-members object)
@@ -161,14 +170,14 @@
                 (= 0 distance) (reduced [0 id])
                 (and distance (< distance nearest)) [distance id]
                 :else best)))
-          [radius nil] (:objects document)))
+          [radius nil] (front-objects document)))
 
 (defn object-hits [document point radius & [include?]]
-  (sort (for [[id object :as entry] (:objects document)
-              :when (or (nil? include?) (include? object))
-              :let [distance (object-distance document point radius entry)]
-              :when (and distance (< distance radius))]
-          [distance id])))
+  (sort-by first (for [[id object :as entry] (front-objects document)
+                       :when (or (nil? include?) (include? object))
+                       :let [distance (object-distance document point radius entry)]
+                       :when (and distance (< distance radius))]
+                   [distance id])))
 
 (defn alternative-at [document point radius]
   (second (reduce (fn [[nearest _ :as best] definition]

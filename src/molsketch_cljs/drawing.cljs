@@ -951,7 +951,13 @@
           (.set cip-layout-cache document [values labels])
           labels)))))
 
-(defn structure [document & [base prefix]]
+(defn- uses-z-order? [document]
+  (some #(and (= :shape (:kind %)) (some? (:z-order %))) (vals (:objects document))))
+
+(defn- z-order [document [_ id :as item]]
+  [(get-in document (conj item :z-order) id) id])
+
+(defn- painted-shapes [document base prefix]
   (let [annotations (stereo-label-layouts document)
         {:keys [aromatic atoms bonds]} (bond-layout document base)
         shapes (concat
@@ -972,20 +978,35 @@
                   [item (with-meta (assoc-in (typography/text style {} runs pos) [1 :data-cip-label] (str (name kind) "-" id))
                           {:key (str "cip" (name kind) id)})])
                 (for [id (sort (keys (:objects document))) :let [shape (object document id prefix)] :when shape]
-                  [[:objects id] (with-meta shape {:key (str "o" id)})]))]
-    [:g {:shape-rendering "geometricPrecision"}
-     (for [{:keys [face colour] polygon :points} (ring-fills/layers document)]
-       ^{:key (str "fill" face)} [:polygon {:points (points polygon) :fill colour :data-ring-fill true}])
-     (let [shapes (if (some #(and (= :shape (:kind %)) (some? (:z-order %))) (vals (:objects document)))
-                    (sort-by (fn [[[_ id :as item]]] [(get-in document (conj item :z-order) id) id]) shapes)
-                    shapes)]
-       (if-let [groups (not-empty (:groups document))] (grouped-shapes groups shapes) (map second shapes)))
-     (for [{:keys [query-bonds]} (:alternative-definitions document)
-           [id order] (sort-by key query-bonds)]
-       ^{:key id} [:g (query-rank-marks document id order)])
-     (for [definition (:alternative-definitions document)
-           :let [frame (alternative-frame document definition nil)] :when frame]
-       (with-meta frame {:key (:title definition)}))]))
+                  [[:objects id] (with-meta shape {:key (str "o" id) ::object-id id})]))
+        shapes (if (uses-z-order? document) (sort-by #(z-order document (first %)) shapes) shapes)]
+    (if-let [groups (not-empty (:groups document))] (grouped-shapes groups shapes) (map second shapes))))
+
+(defn object-paint-order [document]
+  (if (seq (:groups document))
+    ;; Groups paint their children together, at the depth of their first visible member.
+    (letfn [(object-ids [shape]
+              (if-let [id (::object-id (meta shape))]
+                [id]
+                (when (get-in shape [1 :data-group-id])
+                  (mapcat object-ids (nth shape 2)))))]
+      (mapcat object-ids (painted-shapes document nil nil)))
+    (let [ids (keys (:objects document))]
+      (if (uses-z-order? document)
+        (sort-by #(z-order document [:objects %]) ids)
+        (sort ids)))))
+
+(defn structure [document & [base prefix]]
+  [:g {:shape-rendering "geometricPrecision"}
+   (for [{:keys [face colour] polygon :points} (ring-fills/layers document)]
+     ^{:key (str "fill" face)} [:polygon {:points (points polygon) :fill colour :data-ring-fill true}])
+   (painted-shapes document base prefix)
+   (for [{:keys [query-bonds]} (:alternative-definitions document)
+         [id order] (sort-by key query-bonds)]
+     ^{:key id} [:g (query-rank-marks document id order)])
+   (for [definition (:alternative-definitions document)
+         :let [frame (alternative-frame document definition nil)] :when frame]
+     (with-meta frame {:key (:title definition)}))])
 
 (defn bounds
   ([document] (bounds document (keys (:nodes document)) (keys (:objects document))))
