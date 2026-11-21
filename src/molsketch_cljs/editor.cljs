@@ -413,7 +413,9 @@
                                                     :else "Placement cancelled"))))
 
 (defn import-message [message fragment]
-  (str message (when-let [warning (first (:warnings fragment))] (str " · " (:message warning)))))
+  (str message
+       (when-let [notice (m/import-notice fragment)] (str " · " notice))
+       (when-let [warning (first (:warnings fragment))] (str " · " (:message warning)))))
 
 (defn- commit-import [state document]
   (let [before (get-in state [:history :present])
@@ -902,7 +904,7 @@
     (-> state
         (arm-template {:name "imported drawing" :fragment fragment :import-source fragment :snap? snap?})
         (hover-template position {})
-        (assoc :message (import-placement-hint snap?)))))
+        (assoc :message (import-message (import-placement-hint snap?) fragment)))))
 
 (defn enqueue-import [state request]
   (-> state (dissoc :pending-open)

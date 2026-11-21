@@ -100,9 +100,25 @@
       (svg-file? file) (.then (.text file) #(read-text % "artwork.svg" style))
       :else (.then (.text file) #(read-text % filename style)))))
 
+(defn- read-file-result [file style]
+  (-> (js/Promise.resolve file)
+      (.then #(read-file % style))
+      (.then #(hash-map :fragment %))
+      (.catch #(hash-map :file (.-name file) :error (or (some-> % .-message) "Unreadable file")))))
+
 (defn read-files [files style]
-  (-> (js/Promise.all (into-array (map #(read-file % style) files)))
-      (.then #(chemistry/combine-records (vec %)))))
+  (-> (js/Promise.all (into-array (map #(read-file-result % style) files)))
+      (.then (fn [results]
+               (let [results (array-seq results)
+                     fragments (into [] (keep :fragment) results)
+                     failures (filter :file results)
+                     names (str/join ", " (map :file failures))]
+                 (cond
+                   (empty? failures) (chemistry/combine-records fragments)
+                   (seq fragments) (m/with-import-notice (chemistry/combine-records fragments) (str "Skipped " names))
+                   :else (throw (ex-info (if (next failures)
+                                           (str "No readable files · " names)
+                                           (str names " · " (:error (first failures)))) {}))))))))
 
 (defn- clipboard-chemical-text [text]
   (cond

@@ -1073,6 +1073,11 @@
   ;; Import policy belongs to the transient fragment, not its saved drawing data.
   (vary-meta fragment assoc ::import-style-mode mode))
 
+(defn import-notice [fragment] (::import-notice (meta fragment)))
+
+(defn with-import-notice [fragment notice]
+  (vary-meta fragment assoc ::import-notice notice))
+
 (defn copied-entity [fragment kind id ids offset]
   (if (= kind :groups)
     (into #{} (map (fn [[kind _ :as item]] [kind (ids item)])) (get-in fragment [kind id]))

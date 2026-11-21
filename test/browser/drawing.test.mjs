@@ -928,6 +928,104 @@ test("paste SVG clipboard representations and retain independent files in a drop
   await count("[data-raster-artwork]", 2);
 });
 
+test("a mixed file import keeps the readable files together and reports the skipped names", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const vector = canvas.locator("[data-svg-artwork]");
+  const raster = canvas.locator("[data-raster-artwork]");
+  const molecule = { name: "paused-ethanol.smi", mimeType: "text/plain", buffer: Buffer.from("CCO\n") };
+  const bad = { name: "broken.png", mimeType: "image/png", buffer: Buffer.from("not a PNG") };
+  const brokenXML = { name: "truncated.cdxml", mimeType: "application/xml", buffer: Buffer.from("<CDXML><page") };
+  const chart = { name: "chart.svg", mimeType: "image/svg+xml",
+    buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="36" height="25"><rect width="32" height="20" fill="#3b7e88"/></svg>') };
+  const photo = { name: "picture.png", mimeType: "image/png",
+    buffer: await readFile(new URL("../fixtures/transfer/transparent-artwork.png", import.meta.url)) };
+  const drop = async files => {
+    const [clientX, clientY] = await point([825, 385]);
+    await canvas.evaluate((element, { files, clientX, clientY }) => {
+      const dataTransfer = new DataTransfer();
+      for (const { name, mimeType, bytes } of files) {
+        dataTransfer.items.add(new File([new Uint8Array(bytes)], name, { type: mimeType }));
+      }
+      element.dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true, clientX, clientY }));
+    }, { files: files.map(({ name, mimeType, buffer }) => ({ name, mimeType, bytes: [...buffer] })), clientX, clientY });
+  };
+  await tool("Benzene");
+  await click(245, 235);
+  await countBonds(6);
+  const startingBonds = await lineGeometry(canvas);
+  const { pending, finish } = await pauseFileReads(page);
+  await drop([molecule, bad, brokenXML, chart, photo]);
+  await pending(molecule.name);
+  assert.equal(await vector.count() + await raster.count(), 0);
+  assert.deepEqual(await lineGeometry(canvas), startingBonds);
+  await finish(molecule.name);
+  const completion = status.getByText(/Structure inserted|Could not drop drawing/);
+  await completion.waitFor();
+  assert.match(await completion.textContent(), /Structure inserted · Skipped broken\.png, truncated\.cdxml/);
+
+  const check = async () => {
+    await countBonds(8);
+    await vector.waitFor();
+    await raster.waitFor();
+    const label = canvas.getByText(/^(OH|HO)$/, { exact: true });
+    await label.waitFor();
+    const [a, b, c] = await Promise.all([label.boundingBox(), vector.boundingBox(), raster.boundingBox()]);
+    assert.ok(a.x + a.width < b.x && b.x + b.width < c.x, "Readable files retain their drop order");
+  };
+  await check();
+  await screenshot(page, "mixed-file-drop.png");
+  const placedBonds = await lineGeometry(canvas);
+  assert.deepEqual(placedBonds.slice(0, startingBonds.length), startingBonds);
+  await drop([bad, brokenXML]);
+  await status.getByText(/Could not drop drawing.*broken\.png.*truncated\.cdxml/).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), placedBonds);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(6);
+  assert.equal(await vector.count() + await raster.count(), 0);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await check();
+
+  const file = tools.getByText("File", { exact: true });
+  const previewImport = async () => {
+    await file.click();
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), tool("Import…")]);
+    await chooser.setFiles([bad, chart]);
+    await status.getByText(/Click or press Enter to place.*Skipped broken\.png/).waitFor();
+    await page.waitForFunction(() => document.querySelectorAll("svg.canvas [data-svg-artwork]").length === 2);
+  };
+  await previewImport();
+  await canvas.press("Escape");
+  await vector.nth(1).waitFor({ state: "detached" });
+  await check();
+  await previewImport();
+  await canvas.press("Enter");
+  await status.getByText(/Placed imported drawing.*Skipped broken\.png/).waitFor();
+  assert.equal(await vector.count(), 2);
+  await canvas.press("ControlOrMeta+z");
+  await vector.nth(1).waitFor({ state: "detached" });
+  await check();
+
+  const save = format => saveChainFixture(page, tools, "mixed-import", format);
+  assert.deepEqual((await save("smiles")).buffer.toString().trim().split(".").sort(), ["CCO", "c1ccccc1"]);
+  const svg = await save("svg");
+  const exported = new DOMParser().parseFromString(svg.buffer.toString(), "image/svg+xml");
+  assert.equal(exported.getElementsByTagName("image").length, 1);
+  assert.ok(Array.from(exported.getElementsByTagName("rect")).some(rect => rect.getAttribute("fill") === "#3b7e88"));
+
+  await file.click();
+  const [download] = await Promise.all([page.waitForEvent("download"), tool("Save editable drawing")]);
+  const saved = await readFile(await download.path());
+  assert.ok(!saved.toString().includes("broken.png"));
+  assert.ok(!saved.toString().includes("truncated.cdxml"));
+  for (const input of [{ name: "mixed-import.molsketch", mimeType: "text/plain", buffer: saved }, svg]) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await status.getByText(`Opened ${input.name}`, { exact: false }).waitFor();
+    await check();
+  }
+});
+
 test("paste native ChemDraw text ahead of its graphics previews", async t => {
   const { page, canvas, tools, tool, countBonds } = await drawing(t);
   const route = await readFile(new URL("../fixtures/native/clipboard-route.cdxml", import.meta.url), "utf8");
