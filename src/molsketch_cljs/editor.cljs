@@ -178,10 +178,11 @@
   (let [{:keys [base insertion]} (:structure-preview state)
         {:keys [bond element] :as options} (merge insertion changes)]
     (try
-      (let [{:keys [document fixed bend atom conflicts ring-size shared-edge]} (arrange/insert-atom-into-bond base bond options)
+      (let [{:keys [document fixed bend atom conflicts ring-size shared-edge shared-atom]} (arrange/insert-atom-into-bond base bond options)
             summary (cond
                       (pos? conflicts) "Preview overlaps nearby artwork"
                       shared-edge (str ring-size "-membered ring · Shared edge stays fixed")
+                      shared-atom (str ring-size "-membered ring · Shared atom stays fixed")
                       ring-size (str ring-size "-membered ring · Click Insert or press Enter")
                       :else "120° link · Click Insert or press Enter")]
         (-> state
@@ -212,10 +213,11 @@
 (defn- preview-linker-removal [state fixed]
   (let [{:keys [base removal]} (:structure-preview state)]
     (try
-      (let [{:keys [document bond fixed conflicts ring-size shared-edge]} (arrange/remove-linker base (:atom removal) fixed)
+      (let [{:keys [document bond fixed conflicts ring-size shared-edge shared-atom]} (arrange/remove-linker base (:atom removal) fixed)
             summary (cond
                       (pos? conflicts) "Preview overlaps nearby artwork"
                       shared-edge (str ring-size "-membered ring · Shared edge stays fixed")
+                      shared-atom (str ring-size "-membered ring · Shared atom stays fixed")
                       ring-size (str ring-size "-membered ring · Click Remove or press Enter")
                       :else "Connected by one bond · Click Remove or press Enter")]
         (-> state

@@ -185,6 +185,44 @@
                           (arrange/insert-atom-into-bond before (first bonds) {})))
     (is (= 7 (:ring-size (arrange/insert-atom-into-bond unknown (first bonds) {}))))))
 
+(deftest resizing-a-spiro-ring-checks-both-rays-at-the-shared-centre
+  (let [{:keys [document atoms bonds]} (construction/ring m/blank {:at [100 100] :size 6})
+        pin (apply max-key #(get-in document [:nodes % :pos 0]) atoms)
+        outer (construction/ring document {:atom pin :size 5})
+        original (:document outer)
+        edge (nth (:bonds outer) 2)
+        {expanded :document atom :atom shared :shared-atom} (arrange/insert-atom-into-bond original edge {:element :O})
+        {restored :document smaller :ring-size restored-pin :shared-atom} (arrange/remove-linker expanded atom pin)
+        [a b] (m/ends (get-in original [:bonds edge]))
+        at #(get-in %1 [:nodes %2 :pos])
+        near-pin (second (:atoms outer))
+        pivot (at original pin)
+        old-ray (v/displacement pivot (at original near-pin))
+        new-ray (v/displacement pivot (at expanded near-pin))
+        swing (v/signed-angle (- (v/angle new-ray) (v/angle old-ray)))
+        ;; Place a second ring just beyond the old spoke and put a wedge on its
+        ;; nearer edge. Widening the first ring would cross that fixed ray.
+        crowded-ray (v/normalize (v/translate old-ray new-ray) 14.4)
+        [crowded first-atom] (m/add-atom (m/selected-document original (:selection outer))
+                                        (v/translate pivot crowded-ray))
+        [crowded second-atom] (m/add-atom crowded (v/translate pivot (v/rotate-degrees crowded-ray (* (js/Math.sign swing) 42))))
+        crowded (-> crowded
+                    (m/connect pin first-atom {:display :wedge})
+                    (m/connect first-atom second-atom)
+                    (m/connect second-atom pin))
+        blocked (editor/begin-bond-insertion (editor/create crowded) edge)]
+    (is (= pin shared restored-pin))
+    (is (= 5 smaller))
+    (is (= (select-keys (:nodes original) atoms) (select-keys (:nodes expanded) atoms) (select-keys (:nodes restored) atoms)))
+    (is (= (select-keys (:bonds original) bonds) (select-keys (:bonds restored) bonds)))
+    (is (close? 6 (abs swing)))
+    (is (thrown-with-msg? js/Error #"shared atom stays fixed"
+                          (arrange/insert-atom-into-bond original edge {:fixed a})))
+    (is (thrown-with-msg? js/Error #"shared atom stays fixed"
+                          (arrange/remove-linker expanded atom b)))
+    (is (nil? (get-in blocked [:structure-preview :preview])))
+    (is (re-find #"change stereochemistry at the spiro junction" (get-in blocked [:structure-preview :pending-label])))))
+
 (deftest editing-an-outer-ring-leaves-the-fused-core-untouched
   (let [{:keys [document atoms bonds]} (construction/ring m/blank {:at [100 100] :size 6})
         lower (construction/ring document {:bond (nth bonds 3) :size 6})

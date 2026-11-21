@@ -2611,6 +2611,99 @@ test("edit a coloured outer ring without shifting the fused tricyclic core", asy
   }
 });
 
+test("resize one filled spiro ring and keep its neighbour fixed", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(400, 300);
+  await countBonds(6);
+  await tool("5-ring");
+  await page.getByLabel("On an atom", { exact: true }).selectOption("share");
+  await click(436, 300);
+  await countBonds(11);
+  await tool("Ring fill");
+  await click(400, 300);
+  await fillColour(tools, "#E7EEE1");
+  await click(463, 300);
+  await tool("Select");
+  const core = canvas.locator('[data-ring-fill][fill="#E1ECF3" i]');
+  const outer = canvas.locator('[data-ring-fill][fill="#E7EEE1" i]');
+  const pinned = await core.getAttribute("points");
+  const oldFace = await outer.getAttribute("points");
+  const original = await lineGeometry(canvas);
+  const insertion = await canvas.locator("[data-bond] line").evaluateAll(lines => {
+    const midpoints = lines.slice(6).map(line => new DOMPoint(
+      (line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM()));
+    const [edge] = midpoints.sort((a, b) => b.x - a.x);
+    return [edge.x, edge.y];
+  });
+  const openInsertion = async () => {
+    await page.mouse.click(...insertion, { button: "right" });
+    await page.getByRole("menuitem", { name: "Insert atom…", exact: true }).click();
+    await page.getByRole("region", { name: "Insert atom preview", exact: true }).waitFor();
+  };
+  await openInsertion();
+  await canvas.press("o");
+  const oxygen = canvas.getByText("O", { exact: true });
+  await oxygen.waitFor();
+  await countBonds(12);
+  assert.equal(await core.getAttribute("points"), pinned, "The other ring should stay in place during expansion");
+  assert.deepEqual((await lineGeometry(canvas)).slice(0, 6), original.slice(0, 6));
+  const expanded = await outer.getAttribute("points");
+  assert.notEqual(expanded, oldFace);
+  const status = page.getByRole("status");
+  await status.getByText("6-membered ring · Shared atom stays fixed", { exact: true }).waitFor();
+  await canvas.press("Enter");
+  await page.getByRole("region", { name: "Insert atom preview", exact: true }).waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(11);
+  assert.equal(await outer.getAttribute("points"), oldFace);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(12);
+  assert.equal(await outer.getAttribute("points"), expanded);
+  await click(900, 495);
+  await screenshot(page, "expanded-spiro-ring.png");
+
+  const file = tools.getByText("File", { exact: true });
+  const save = format => saveChainFixture(page, tools, "expanded-spiro-ring", format);
+  const identity = async () => (await save("smiles")).buffer.toString().trim();
+  const expandedIdentity = "C1CCC2(CC1)CCOCC2";
+  assert.equal(await identity(), expandedIdentity);
+  const exports = [await save("cdx"), await save("cdxml"), await save("svg")];
+  const previewRemoval = async () => {
+    await oxygen.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Remove atom and reconnect…", exact: true }).click();
+    await status.getByText("5-membered ring · Shared atom stays fixed", { exact: true }).waitFor();
+    await countBonds(11);
+    assert.equal(await core.getAttribute("points"), pinned);
+    const restored = pathPoints(await outer.getAttribute("points"));
+    restored.flat().forEach((value, i) => near(value, pathPoints(oldFace).flat()[i], 0.01));
+  };
+  await previewRemoval();
+  await canvas.press("Escape");
+  await countBonds(12);
+  assert.equal(await outer.getAttribute("points"), expanded);
+  await previewRemoval();
+  await canvas.press("Enter");
+  await oxygen.waitFor({ state: "detached" });
+  assert.equal(await identity(), "C1CCC2(CC1)CCCC2");
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(12);
+  assert.equal(await outer.getAttribute("points"), expanded);
+
+  for (const drawingFile of exports) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(drawingFile);
+    await status.getByText(`Opened ${drawingFile.name}`, { exact: false }).waitFor();
+    await countBonds(12);
+    await oxygen.waitFor();
+    const expected = pathPoints(pinned).flat();
+    (pathPoints(await core.getAttribute("points")).flat()).forEach((value, i) => near(value, expected[i], 0.01));
+    assert.equal(pathPoints(await outer.getAttribute("points")).length, 6);
+    assert.equal(await identity(), expandedIdentity);
+  }
+});
+
 test("resize a filled unsaturated ring fused to benzene and keep its double bond", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   await tool("Benzene");
