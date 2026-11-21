@@ -4649,6 +4649,112 @@ test("a widened double bond clears its isotope label", async t => {
   }
 });
 
+test("a widened crossed double bond clears its isotope label", async t => {
+  const { page, canvas, tools, tool, drag, click, point, countBonds } = await drawing(t);
+  await tool("Double bond");
+  await page.keyboard.down("Alt");
+  await drag([540, 260], [486, 291]);
+  await page.keyboard.up("Alt");
+  await tool("Bond");
+  await drag([540, 260], [576, 260]);
+  await drag([486, 291], [450, 291]);
+  await countBonds(3);
+  await tool("Text");
+  await click(540, 260);
+  const entry = page.getByRole("textbox", { name: "Atom or label" });
+  await entry.fill("¹³CH");
+  await entry.press("Enter");
+  await canvas.getByText("13CH", { exact: true }).waitFor();
+
+  await tool("Select");
+  const crossed = canvas.locator("[data-bond]").first();
+  const strokes = () => crossed.locator("line").evaluateAll(lines => lines.map(line =>
+    ["x1", "y1", "x2", "y2"].map(key => line[key].baseVal.value)));
+  const before = await strokes();
+  const [x1, y1, x2, y2] = before[0];
+  const axisLength = bondLength(before[0]);
+  const normal = [-(y2 - y1) / axisLength, (x2 - x1) / axisLength];
+  await page.mouse.move(...await point([515, 274]));
+  await canvas.press("Enter");
+  const edit = page.getByRole("dialog", { name: "Edit bond" });
+  await edit.getByLabel("Stroke", { exact: true }).selectOption({ label: "Crossed (unknown E/Z)" });
+  await edit.getByText("Dimensions", { exact: true }).click();
+  await edit.getByLabel("Stroke spacing (pt or %)", { exact: true }).fill("6.2 pt");
+  await page.waitForFunction(([nx, ny]) => {
+    const lines = document.querySelector("svg.canvas [data-bond]").querySelectorAll("line");
+    if (lines.length !== 2) return false;
+    const [a, b] = lines;
+    const dx = a.x2.baseVal.value - b.x2.baseVal.value;
+    const dy = a.y2.baseVal.value - b.y2.baseVal.value;
+    return Math.abs(Math.abs(nx * dx + ny * dy) - 6.2) < 0.001;
+  }, normal);
+  const preview = await strokes();
+  await edit.getByRole("button", { name: "Apply", exact: true }).click();
+  await edit.waitFor({ state: "detached" });
+  const geometry = await strokes();
+  assert.deepEqual(geometry, preview);
+  await screenshot(page, "isotope-crossed-double.png");
+  assert.equal(geometry.length, 2);
+  assert.ok(Math.abs(bondLength(geometry[0]) - bondLength(geometry[1])) > 1,
+    "Only the slanted stroke heading into the isotope label should shorten");
+  const side = ([x1, y1, x2, y2], x, y) => (x2 - x1) * (y - y1) - (y2 - y1) * (x - x1);
+  geometry.forEach((line, i) => {
+    const [x1, y1, x2, y2] = geometry[1 - i];
+    assert.ok(side(line, x1, y1) * side(line, x2, y2) < 0, "Both strokes still meet inside the cross");
+  });
+
+  await canvas.press("ControlOrMeta+z");
+  await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await strokes(), before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await page.getByRole("status").getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await strokes(), geometry);
+  const save = format => saveChainFixture(page, tools, "isotope-crossed-double", format);
+  assert.equal((await save("smiles")).buffer.toString().trim(), "CC=[13CH]C");
+  const svg = await save("svg");
+  const overlap = await page.evaluate(async source => {
+    const root = new DOMParser().parseFromString(source, "image/svg+xml").documentElement;
+    const bond = Array.from(root.querySelectorAll("[data-bond]")).find(group => group.querySelectorAll("line").length === 2);
+    const label = Array.from(root.querySelectorAll("text")).find(text => text.textContent.includes("13CH"));
+    const [, , width, height] = root.getAttribute("viewBox").split(/\s+/).map(Number);
+    const surface = document.createElement("canvas");
+    surface.width = Math.ceil(width * 24);
+    surface.height = Math.ceil(height * 24);
+    const context = surface.getContext("2d");
+    const raster = async layer => {
+      const layerSvg = root.cloneNode(false);
+      layerSvg.setAttribute("width", surface.width);
+      layerSvg.setAttribute("height", surface.height);
+      layerSvg.append(layer.cloneNode(true));
+      const image = new Image();
+      image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(layerSvg));
+      await image.decode();
+      context.clearRect(0, 0, surface.width, surface.height);
+      context.drawImage(image, 0, 0);
+      return context.getImageData(0, 0, surface.width, surface.height).data;
+    };
+    const labelInk = await raster(label);
+    const bondInk = await raster(bond);
+    let paintedOverlap = 0;
+    for (let i = 3; i < labelInk.length; i += 4) {
+      if (labelInk[i] > 127 && bondInk[i] > 127) paintedOverlap++;
+    }
+    return paintedOverlap;
+  }, svg.buffer.toString());
+  assert.equal(overlap, 0, "The two strokes clear the label ink in the actual SVG download");
+  const file = tools.getByText("File", { exact: true });
+  for (const input of [await save("cdxml"), await save("cdx"), svg]) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await page.getByRole("status").getByText(`Opened ${input.name}`, { exact: false }).waitFor();
+    await countBonds(3);
+    const reopened = await strokes();
+    assert.equal(reopened.length, geometry.length);
+    reopened.flat().forEach((value, i) => near(value, geometry.flat()[i], 0.0001));
+    assert.equal((await save("smiles")).buffer.toString().trim(), "CC=[13CH]C");
+  }
+});
+
 test("stretching double and triple bonds keeps the stroke spacing fixed", async t => {
   const { page, canvas, tool, drag, point, countBonds } = await drawing(t);
   for (const [key, y, count] of [["2", 220, 2], ["3", 390, 3]]) {

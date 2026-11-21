@@ -255,8 +255,8 @@
        origin))))
 
 (defn- clear-shifted-label [document id origin toward endpoint width margin]
-  ;; Parallel strokes normally share a trim plane. A shifted strip can still
-  ;; reach a script that the central axis clears.
+  ;; Strokes normally share a trim plane. An off-axis stroke can still reach
+  ;; a script that the central axis clears.
   (if (and (seq (atom-runs document id))
            (let [ink (clipped-label document id origin toward width 0)]
              (> (v/inner-product (v/displacement origin toward) (v/displacement endpoint ink)) 1e-8)))
@@ -691,13 +691,17 @@
          (let [offset (/ (bond-separation document b) 2)
                start-joins (axial-joins document a z)
                end-joins (axial-joins document z a)]
-           (map-indexed (fn [i offset]
-                          (let [from (shift p offset)
-                                to (shift q (- offset))]
-                            (with-meta (line (crossed-bond-end p from to start-joins color)
-                                             (crossed-bond-end q to from end-joins color) attrs)
-                                       {:key i})))
-                        [offset (- offset)]))
+           (keep-indexed
+            (fn [i offset]
+              (let [start (shift p offset)
+                    end (shift q (- offset))
+                    from (crossed-bond-end p start end start-joins color)
+                    to (crossed-bond-end q end start end-joins color)
+                    from (clear-shifted-label document a start end from width margin)
+                    to (clear-shifted-label document z end start to width margin)]
+                (when (pos? (v/inner-product direction (v/displacement from to)))
+                  (with-meta (line from to attrs) {:key i}))))
+            [offset (- offset)]))
          (= display :wavy)
          (let [wave (arrows/wavy-path [(curves/line q p)] s true)]
            (with-meta [:path (assoc attrs :d (curves/data wave))] {::crossings/curve wave}))
