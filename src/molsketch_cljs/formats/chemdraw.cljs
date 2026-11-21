@@ -1218,6 +1218,8 @@
      (conj "Some rings use bond lines in ChemDraw. Molsketch restores their circles on reopen. Use SVG or EMF to retain the circular artwork.")
      (:cross-fragment-edits tree)
      (conj "A joined structure spans native fragments with independent metadata. Verify editing after reopening in ChemDraw.")
+     (:unsplit-fragments tree)
+     (conj "A split structure still shares a native connection table because it has independent ChemDraw metadata.")
      (some (fn [[id node]]
              (> (count (get-in node [:abbreviation :ports]))
                 (count (abbreviations/external-bonds document id)))) (:nodes document))
@@ -1464,12 +1466,74 @@
                 (apply min (map first sources)))))
           (m/components {:nodes (select-keys (:nodes document) atoms) :bonds bonds}))))
 
+(def ^:private fragment-styles (into #{0x301 0x302} (vals geometry-styles)))
+
 (defn plain-connection-table? [{:keys [properties children xml]}]
-  (and (every? (into #{0xa 0x204 0x501} (vals geometry-styles)) (keys properties))
+  (and (every? (into fragment-styles [0xa 0x204 0x501]) (keys properties))
        (every? #(#{0x8004 0x8005} (:tag %)) children)
-       (every? #{"id" "Z" "BoundingBox" "Absolute" "BondLength" "BondSpacing" "BondSpacingAbs"
+       (every? #{"id" "Z" "BoundingBox" "Absolute" "color" "bgcolor" "BondLength" "BondSpacing" "BondSpacingAbs"
                  "LineWidth" "BoldWidth" "MarginWidth" "HashSpacing"} (keys (:attrs xml)))
        (not-any? #(and (map? %) (not (contains? % :object))) (:children xml))))
+
+(defn- clear-fragment-bounds [fragment]
+  (cond-> (update fragment :properties dissoc 0x204)
+    (:xml fragment) (update-in [:xml :attrs] dissoc "BoundingBox")))
+
+(defn- native-components [document]
+  (let [parents (groups/parent-index (:groups document))
+        together? (fn [ids] (apply = (map #(parents [:nodes %]) ids)))]
+    (m/coalesce-components (m/components document) (filter together? (m/correlated-stereo-groups document)))))
+
+(defn- cut-fragment-ids [tree document baseline]
+  (into #{}
+        (keep (fn [[id bond]]
+                (when (not= (:nodes bond) (get-in document [:bonds id :nodes]))
+                  (when-let [path (:cdx-path bond)]
+                    (let [fragment (get-in tree (pop (pop path)))]
+                      (when (= 0x8003 (:tag fragment)) (:id fragment)))))))
+        (:bonds baseline)))
+
+(defn- split-cut-fragments [tree document baseline cut-ids reaction-steps]
+  (if (empty? cut-ids) tree
+    (let [index (fn [components] (into {} (for [ids components, :let [head (apply min ids)], id ids] [id head])))
+          before (index (m/components baseline))
+          after (index (native-components document))
+          ;; Modelled reaction roles are rewritten against the resulting tables.
+          ;; Other native references still address the whole original fragment.
+          referenced (into #{} (mapcat (fn [{:keys [tag id] :as object}]
+                                        (source/references
+                                         (if (and (= 0x800e tag) (reaction-steps id))
+                                           (update object :properties #(apply dissoc % (vals reactions/role-tags)))
+                                           object))))
+                           (source/objects tree))
+          last-id (volatile! (max (m/next-id document) (source/maximum-id tree)))
+          skipped (volatile! #{})
+          part (fn [{:keys [tag id]}]
+                 (after (case tag
+                          0x8004 id
+                          0x8005 (first (m/ends (get-in document [:bonds id])))
+                          nil)))]
+      (letfn [(split [fragment]
+                (let [atoms (keep #(when (= 0x8004 (:tag %)) (:id %)) (:children fragment))
+                      original (set (keep before atoms))
+                      parts (set (keep after atoms))]
+                  (if (and (= 1 (count original)) (< 1 (count parts)))
+                    (let [tables (group-by part (:children fragment))]
+                      (if (and (plain-connection-table? fragment) (not (referenced (:id fragment)))
+                               (= parts (set (keys tables))))
+                        (let [fragment (clear-fragment-bounds fragment)]
+                          (map-indexed (fn [index [_ children]]
+                                         (cond-> (assoc fragment :children children)
+                                           (pos? index) (-> (assoc :id (vswap! last-id inc)) (dissoc :xml-index))))
+                                       (sort-by key tables)))
+                        (do (vswap! skipped conj (:id fragment)) [fragment])))
+                    [fragment])))
+              (visit [object]
+                (if (and (= 0x8003 (:tag object)) (cut-ids (:id object)))
+                  (split object)
+                  [(cond-> object (seq (:children object)) (update :children #(into [] (mapcat visit) %)))]))]
+        (let [result (first (visit tree))]
+          (cond-> result (seq @skipped) (assoc :unsplit-fragments @skipped)))))))
 
 (defn coalesce-joined-fragments [tree document targets]
   (reduce
@@ -1477,19 +1541,16 @@
      (if-let [target (first (sort (filter targets component)))]
        (let [host (fragment-containing tree 0x8004 target)
              paths (set (keep #(fragment-containing tree 0x8004 %) component))
-             geometry #(select-keys (get-in tree (conj % :properties)) (vals geometry-styles))]
+             style #(select-keys (get-in tree (conj % :properties)) fragment-styles)]
          (cond
            (< (count paths) 2) tree
-           (and host (apply = (map geometry paths)) (every? #(= (pop host) (pop %)) paths)
+           (and host (apply = (map style paths)) (every? #(= (pop host) (pop %)) paths)
                 (every? #(plain-connection-table? (get-in tree %)) paths))
            (let [incoming (mapv #(get-in tree %) (sort (disj paths host)))
                  remove-ids (set (map :id incoming))
                  host-id (get-in tree (conj host :id))
                  combined (reduce #(append-connection-children %1 host %2 (:children %2)) tree incoming)
-                 combined (update-in combined host
-                                     (fn [fragment]
-                                       (cond-> (update fragment :properties dissoc 0x204)
-                                         (:xml fragment) (update-in [:xml :attrs] dissoc "BoundingBox"))))]
+                 combined (update-in combined host clear-fragment-bounds)]
              (-> (reduce #(source/replace-reference %1 %2 host-id) combined (sort remove-ids))
                  (update-in (pop host) #(filterv (fn [object] (not (remove-ids (:id object)))) %))))
            :else (assoc tree :cross-fragment-edits true)))
@@ -1603,10 +1664,7 @@
                               :ring-fill-graphics (get-in paths [:cdx-source :ring-fill-graphics])})))))
 
 (defn allocate-fragments [tree page document baseline]
-  (let [parents (groups/parent-index (:groups document))
-        together? (fn [ids] (apply = (map #(parents [:nodes %]) ids)))
-        correlations (filter together? (m/correlated-stereo-groups document))
-        components (->> (m/coalesce-components (m/components document) correlations) (sort-by #(apply min %)))
+  (let [components (sort-by #(apply min %) (native-components document))
         inherited (fn [ids] (some #(some-> (get-in baseline [:nodes % :cdx-path]) pop pop) (sort ids)))
         last-id (atom (max (source/maximum-id tree) (m/next-id document)))
         add-fragment (fn [tree ids]
@@ -1705,6 +1763,7 @@
         resources (export-resources document (or tree (empty-tree document)) (merge annotations descriptors))
         tree (:tree resources)
         baseline (or baseline m/blank)
+        cut-ids (cut-fragment-ids tree document baseline)
         tree (patch-geometry-style tree (:style baseline) (:style document))
         page (or (page-path tree) [:children 0])
         [tree fragment-path] (allocate-fragments tree page document baseline)
@@ -1741,9 +1800,11 @@
         joined (into (set (vals rewired)) (cross-fragment-link-targets document baseline))
         tree (reduce-kv source/replace-reference (write-abbreviations document resources tree) rewired)
         retained-steps (into #{} (map :id) (mapcat val (:schemes (m/retain-schemes document))))
+        modelled-steps (into retained-steps (map :id) (mapcat val (:schemes baseline)))
         tree (source/restrict-tree tree baseline present partial? retained-steps)
         tree (alternatives/write-frames tree baseline document)
         tree (move-bracket-graphics tree baseline document)
+        tree (split-cut-fragments tree document baseline cut-ids modelled-steps)
         tree (if (seq joined) (coalesce-joined-fragments tree document joined) tree)]
     (-> (reactions/write-schemes (alternatives/write-definitions tree document) document (:schemes baseline)
                                  #(layout/write-groups % (:groups baseline) (:groups document) present))

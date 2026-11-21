@@ -455,6 +455,45 @@
     (is (empty? (filter #(#{1 51 52} (:id %)) (tagged tree 0x8004))))
     (is (no-dangling-references? tree))))
 
+(deftest splits-edited-source-tables-with-their-local-style
+  (let [read-chain (fn [attrs tail]
+                     (cdxml/read
+                      (str "<CDXML><page id='100'><group id='90'>"
+                           "<fragment id='20' LineWidth='1.35' color='1' Z='7' BoundingBox='20 29 94 31'" attrs ">"
+                           "<n id='1' p='20 30'/><n id='2' p='35 30'/><n id='3' p='50 30'/>"
+                           "<n id='4' p='65 30'/><n id='5' p='80 30'/><n id='6' p='95 30'/>"
+                           "<b id='11' B='1' E='2'/><b id='12' B='2' E='3'/><b id='13' B='3' E='4'/>"
+                           "<b id='14' B='4' E='5'/>" tail "</fragment></group></page></CDXML>")))
+        tail "<b id='15' B='5' E='6'/>"
+        cut #(m/delete-selection % #{[:nodes 3]})
+        edited (cut (read-chain "" tail))
+        tree (chemdraw/write edited)
+        [group] (tagged tree 0x8002)
+        tables (tagged tree 0x8003)
+        atom-ids #(set (map :id (tagged % 0x8004)))
+        opaque (chemdraw/write (cut (read-chain " custom='retained'" tail)))
+        disconnected (chemdraw/write (cut (read-chain "" "<n id='7' p='110 30' Element='8'/>")))]
+    (is (= [#{1 2} #{4 5 6}] (mapv atom-ids tables)))
+    (is (= 20 (:id (first tables))))
+    (is (= (set (map :id tables)) (set (map :id (:children group)))))
+    (doseq [table tables]
+      (is (= (cdx/coordinate 1.35) (get-in table [:properties 0x807])))
+      (is (= (cdx/bytes 1 2) (get-in table [:properties 0x301])))
+      (is (nil? (get-in table [:properties 0x204]))))
+    (is (no-dangling-references? tree))
+    (is (= #{#{1 2} #{4 5 6}} (set (m/components (cdxml/read (cdxml/write edited))))))
+    (is (= #{20} (:unsplit-fragments opaque)))
+    (is (= "retained" (get-in (first (tagged opaque 0x8003)) [:xml :attrs "custom"])))
+    (is (= 1 (count (tagged disconnected 0x8003))))))
+
+(deftest diagnoses-fragment-metadata-that-blocks-a-split-reaction-export
+  (let [source (fs/readFileSync "test/fixtures/transfer/intermediate-edit.cdxml" "utf8")
+        edited (-> (str/replace source "<fragment id=\"47\">" "<fragment id=\"47\" custom=\"retained\">")
+                   cdxml/read (m/delete-selection #{[:bonds 44]}))]
+    (is (thrown-with-msg? js/Error #"Independent ChemDraw metadata prevents splitting"
+                          (cdxml/write edited)))
+    (is (= (set (m/components edited)) (set (m/components (native/read (native/write edited))))))))
+
 (deftest portable-selection-does-not-embed-unselected-source
   (let [selected (m/selected-document (cdxml/read complex-source) #{[:nodes 4] [:nodes 5]})
         portable (native/write selected)

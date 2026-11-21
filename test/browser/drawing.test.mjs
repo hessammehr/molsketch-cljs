@@ -16234,6 +16234,7 @@ test("split a linked intermediate with the eraser and move each new participant"
   assert.equal(original[0].products[0].length, 8);
   assert.deepEqual(original[0].products, original[1].reactants);
   const arrows = await geometry();
+  const source = await saveChainFixture(page, tools, "unsplit-intermediate", "cdxml");
 
   await tool("Eraser");
   await page.mouse.move(...await point([421, 288]));
@@ -16307,18 +16308,52 @@ test("split a linked intermediate with the eraser and move each new participant"
     name: "split-intermediate-native.cdx", mimeType: "application/octet-stream",
     buffer: await readFile(new URL("../fixtures/native/split-intermediate.cdx", import.meta.url)),
   }];
-  for (const file of files) {
+  const open = async file => {
     await tools.getByText("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
     await tools.getByText("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
+  };
+  for (const file of files) {
+    await open(file);
     await countBonds(18);
     assert.equal(await identity(), reaction);
     const reopened = await steps();
     assert.deepEqual(reopened[0].products.map(atoms => atoms.length).sort(), [2, 6]);
     assert.deepEqual(reopened[0].products, reopened[1].reactants);
   }
+  const parse = file => new DOMParser().parseFromString(file.buffer.toString(), "application/xml");
+  const participant = new Set(separated[0].products[0].map(String));
+  const middle = new Set(original[0].products[0].map(String));
+  const cutBond = Array.from(parse(source).getElementsByTagName("b")).find(bond => {
+    const ends = ["B", "E"].map(key => bond.getAttribute(key));
+    return ends.every(id => middle.has(id)) && ends.filter(id => participant.has(id)).length === 1;
+  });
+  assert.ok(cutBond);
+  await open(source);
+  await countBonds(19);
+  await tool("Eraser");
+  const cutLine = canvas.locator(`[data-bond="${cutBond.getAttribute("id")}"] line`);
+  const cutPoint = await cutLine.evaluate(line => {
+    const position = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [position.x, position.y];
+  });
+  await page.mouse.click(...cutPoint);
+  await countBonds(18);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(19);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(18);
+  const split = parse(await saveChainFixture(page, tools, "split-imported-intermediate", "cdxml"));
+  assert.equal(split.getElementsByTagName("fragment").length, 4);
+  const [first, second] = Array.from(split.getElementsByTagName("step"));
+  const products = first.getAttribute("ReactionStepProducts").trim().split(/\s+/);
+  assert.equal(new Set(products).size, 2);
+  assert.equal(first.getAttribute("ReactionStepProducts"), second.getAttribute("ReactionStepReactants"));
+  await open(await saveChainFixture(page, tools, "split-imported-intermediate", "cdx"));
+  await countBonds(18);
+  assert.equal(await identity(), reaction);
 });
 
 test("edit an intermediate without drawing through its linked arrow", async t => {

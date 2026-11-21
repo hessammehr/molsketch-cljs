@@ -166,7 +166,8 @@
      :objects (into carrier-links (keep (fn [[{:keys [id properties]} _]]
                                (let [rendered (if-let [superseded (get properties 0x13)] (cdx/integer superseded false) id)]
                                  (when (get-in document [:objects rendered]) [id rendered])))) entries)
-     :nodes (:nodes document)}))
+     :nodes (:nodes document)
+     :unsplit-fragments (:unsplit-fragments tree)}))
 
 (defn native-ids [step role]
   (mapv #(cdx/integer (vec %) false) (partition 4 (get-in step [:properties (role-tags role)]))))
@@ -622,7 +623,11 @@
                                     (when (and (= tag 0x8003) (every? wanted atoms)) id)) molecules))
             represented (mapcat #(get-in molecules [% :atoms]) fragments)]
         (if (and (= (count atoms) (count represented)) (= wanted (set represented))) fragments
-          (throw (ex-info "A reaction participant does not match a complete ChemDraw fragment" {:atoms atoms})))))))
+          (let [blocked? (some #(some wanted (get-in molecules [% :atoms])) (:unsplit-fragments index))]
+            (throw (ex-info (if blocked?
+                              "Independent ChemDraw metadata prevents splitting a reaction participant. Save a MolSketch drawing to retain the edit."
+                              "A reaction participant does not match a complete ChemDraw fragment")
+                            {:atoms atoms}))))))))
 
 (defn step-tree [index step original]
   (if (and original (= (dissoc step :follow-participants?) (read-step index original))) original
