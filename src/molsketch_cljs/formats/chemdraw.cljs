@@ -1065,7 +1065,16 @@
           (update :properties #(merge (apply dissoc % managed) properties))))))
 
 (defn- transferable-equilibrium-pairs [document]
-  (into {} (filter (comp equilibrium/bezier-pair? val)) (:objects document)))
+  (let [{:keys [baseline tree]} (:cdx-source document)]
+    (into {} (filter (fn [[id arrow]]
+                      (and (equilibrium/curve-pair? arrow)
+                           (or (nil? (:arc arrow))
+                               (and (not= 1 (:equilibrium-ratio arrow 1))
+                                    (let [before (get-in baseline [:objects id])]
+                                      (or (equilibrium/group? (get-in tree (:cdx-path arrow)))
+                                          (not= before arrow)
+                                          (not= (drawing/style baseline before) (drawing/style document arrow)))))))))
+          (:objects document))))
 
 (defn- linked-arrows [document]
   (into #{} (mapcat :arrows) (mapcat val (:schemes (m/retain-schemes document)))))
@@ -1085,11 +1094,12 @@
       (conj "ChemDraw uses a different endpoint or head profile for some Bézier arrows. Use SVG for exact artwork.")
       (seq pairs)
       (conj (if (some (linked-arrows document) (keys transfers))
-              "Bézier equilibrium arrows open in ChemDraw as grouped curves with an invisible native arrow for the reaction link."
-              "Bézier equilibrium arrows open in ChemDraw as grouped curves."))
-      (some #(and (= :equilibrium (:arrow-type %)) (:arc %)) objects)
+              "Curved equilibrium arrows open in ChemDraw as editable curve groups. Linked groups retain a native reaction arrow."
+              "Curved equilibrium arrows open in ChemDraw as editable curve groups."))
+      (some #(and (= :equilibrium (:arrow-type %)) (:arc %) (not (pairs %))
+                  (not= 1 (:equilibrium-ratio % 1))) objects)
       (conj "ChemDraw may reposition the shorter shaft of a curved equilibrium arrow. Use SVG to preserve the visible alignment.")
-      (some #(and (some-> % :arc :angle abs pos?) (nil? (arc/native-arc %))) objects)
+      (some #(and (not (pairs %)) (some-> % :arc :angle abs pos?) (nil? (arc/native-arc %))) objects)
       (conj "Some arrows use a fitted curve within ChemDraw's coordinate range. Molsketch restores the original curve on reopen."))))
 
 (defn radical-warnings [document]
@@ -1657,7 +1667,10 @@
       (let [last-id (volatile! (source/maximum-id tree))
             fresh-id #(vswap! last-id inc)
             resources {:colors (color-table tree)}
-            linked (linked-arrows document)]
+            linked (linked-arrows document)
+            superseded (into {} (keep (fn [{:keys [id tag] :as object}]
+                                        (when (and (= tag 0x8007) (pairs (number-prop object 0x13 0)))
+                                          [id (number-prop object 0x13 0)]))) (source/objects tree))]
         (letfn [(pair-group [group]
                   (let [owner (equilibrium/reaction-owner group objects)]
                     (cond
@@ -1667,19 +1680,22 @@
                              group (object-tree document resources (fresh-id)
                                                 (select-keys (objects owner) [:kind :from :to]))))))
                 (visit [object]
-                  (let [arrow (pairs (:id object))]
-                    (cond
-                      (equilibrium/group? object) (pair-group object)
-                      (and arrow (= 0x8008 (:tag object)))
-                      (pair-group (equilibrium/project object arrow (drawing/style document arrow)
-                                                       #(color-id resources (str/lower-case %)) fresh-id))
-                      :else (cond-> object (seq (:children object)) (update :children #(mapv visit %))))))]
+                  (when-not (superseded (:id object))
+                    (let [arrow (pairs (:id object))]
+                      (cond
+                        (equilibrium/group? object) (pair-group object)
+                        (and arrow (#{0x8008 0x8021 0x8027} (:tag object)))
+                        (pair-group (equilibrium/project object arrow (drawing/style document arrow)
+                                                         #(color-id resources (str/lower-case %)) fresh-id))
+                        :else (cond-> object (seq (:children object)) (update :children #(into [] (keep visit) %)))))))]
           (let [projected (visit tree)
                 aliases (into {} (keep (fn [group]
                                          (when-let [owner (equilibrium/reaction-owner group objects)]
                                            (when-let [id (first (equilibrium/carrier-ids group))]
                                              [owner id]))))
-                              (source/objects projected))]
+                              (source/objects projected))
+                aliases (reduce-kv (fn [redirect legacy modern] (assoc redirect legacy (get aliases modern modern)))
+                                   aliases superseded)]
             (reactions/redirect-arrows projected aliases)))))))
 
 (defn- project-reaction-chords [tree document]

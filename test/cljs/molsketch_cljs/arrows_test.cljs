@@ -296,7 +296,7 @@
       (is (= 0.4 (get-in reopened [:objects 1 :equilibrium-ratio])))
       (is (near? spacing (get-in reopened [:objects 1 :shaft-spacing])))
       (is (< (abs (- (get-in result [:objects 1 :arc :angle]) (get-in reopened [:objects 1 :arc :angle]))) 0.05)))
-    (is (some #(str/includes? % "curved equilibrium") (chemdraw/arrow-warnings result)))))
+    (is (some #(str/includes? % "editable curve groups") (chemdraw/arrow-warnings result)))))
 
 (deftest arrow-appearance-edits-preserve-the-path
   (let [from [10 80] to [90 80]
@@ -776,6 +776,59 @@
              (select-keys (first (get-in reopened [:schemes 5]))
                           [:reactants :products :arrows :above :atom-map :manual-map]))))
     (is (near? 4.5 (get-in (chemdraw/read restyled-tree) [:objects 3 :shaft-spacing])))))
+
+(deftest unequal-circular-arrows-transfer-their-visible-curves-and-reaction-links
+  (let [from [87 90] to [168 90]
+        arrow (assoc (editor/arrow-draft :equilibrium from to)
+                     :arc (arrows/arc-through from [111 63] to) :equilibrium-ratio 0.5 :shaft-spacing 3.5)
+        step {:id 6 :reactants [[1]] :products [[2]] :arrows [3] :above [{:object 4}]
+              :atom-map [[1 2]] :manual-map [[1 2]]}
+        document (assoc m/blank :nodes {1 {:pos [54 90] :elem :O} 2 {:pos [223 90] :elem :O}}
+                               :objects {3 arrow 4 {:kind :text :pos [115 50] :text "EtOH"}}
+                               :schemes {5 [step]})
+        groups #(filter equilibrium/group? (source/objects %))
+        legacy (cdxml/read (fs/readFileSync "test/fixtures/native/drawn-curved-equilibrium.cdxml" "utf8"))
+        [old-id _] (first (:objects legacy))
+        edited (assoc-in legacy [:objects old-id :equilibrium-ratio] 0.75)
+        edited-tree (chemdraw/write-for-transfer edited)
+        authored (arrows/painted-paths arrow (drawing/style document arrow))]
+    (is (empty? (groups (chemdraw/write-for-transfer legacy))))
+    (is (= 1 (count (groups edited-tree))))
+    (is (not-any? #(= old-id (cdx/integer (get-in % [:properties 0x13]) false)) (source/objects edited-tree)))
+    (is (empty? (groups (chemdraw/write-for-transfer (assoc-in document [:objects 3 :equilibrium-ratio] 1)))))
+    (let [group (first (groups (chemdraw/write-for-transfer document)))]
+      (is (= 4 (count (filter #(= 0x8008 (:tag %)) (:children group)))))
+      (is (= 1 (count (equilibrium/carrier-ids group)))))
+    (doseq [reopened [(-> document cdxml/write-for-transfer cdxml/read)
+                      (-> document chemdraw/write-binary cdx/read chemdraw/read)]
+            :let [pair (get-in reopened [:objects 3])
+                  paths (arrows/painted-paths pair (drawing/style reopened pair))]]
+      (is (= 0.5 (:equilibrium-ratio pair)))
+      (is (near? (get-in arrow [:arc :angle]) (get-in pair [:arc :angle])))
+      (is (= step (select-keys (get-in reopened [:schemes 5 0]) (keys step))))
+      (is (= 4 (count authored) (count paths)))
+      (is (every? #(< % 0.003) (map path-difference authored paths))))))
+
+(deftest native-circular-curve-groups-retain-their-ink-and-editable-reaction
+  (let [source (cdxml/read (fs/readFileSync "test/fixtures/transfer/circular-equilibrium-pairs.cdxml" "utf8"))
+        prefix "test/fixtures/native/circular-equilibrium-pairs"
+        xml (cdxml/read (fs/readFileSync (str prefix ".cdxml") "utf8"))
+        binary (-> (fs/readFileSync (str prefix ".cdx")) cdx/read chemdraw/read)
+        native (native-cubic-paths (str prefix ".svg"))
+        pairs #(filter (comp equilibrium/curve-pair? val) (sort-by key (:objects %)))
+        ink (fn [document] (mapcat (fn [[_ arrow]] (arrows/painted-paths arrow (drawing/style document arrow)))
+                                    (pairs document)))
+        step #(select-keys (first (mapcat val (:schemes %))) [:arrows :reactants :products :above :manual-map])]
+    (is (= 12 (count (keep identity native))))
+    (is (= 8 (count (ink source))))
+    (doseq [[path reference] (map vector (ink source) (map native [0 1 2 4 6 7 8 10]))]
+      (is (< (apply max (map v/distance (mapcat identity path) (mapcat identity reference))) 0.001)))
+    (doseq [document [xml binary]]
+      (is (= [0.6 2] (mapv (comp :equilibrium-ratio val) (pairs document))))
+      (is (= (step source) (step document)))
+      (is (empty? (:groups document)))
+      (is (= 32 (get-in document [:objects 16 :runs 1 :face])))
+      (is (every? #(< % 0.025) (map path-difference (ink source) (ink document)))))))
 
 (deftest native-resave-preserves-the-browser-edited-equilibrium-ellipse
   (let [arrow (fn [folder suffix]

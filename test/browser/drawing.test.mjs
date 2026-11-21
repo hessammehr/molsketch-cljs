@@ -8242,6 +8242,12 @@ test("draw and edit a curved equilibrium arrow with two editable shafts", async 
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
     if (folder) await download.saveAs(resolve(folder, `curved-equilibrium.${format}`));
     const buffer = await readFile(await download.path());
+    if (format === "cdxml") {
+      const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+      assert.equal(xml.getElementsByTagName("group").length, 1);
+      assert.equal(xml.getElementsByTagName("curve").length, 4);
+      assert.equal(xml.getElementsByTagName("arrow").length, 0);
+    }
     await tools.getByText("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await shafts.first().waitFor({ state: "detached" });
@@ -8249,7 +8255,11 @@ test("draw and edit a curved equilibrium arrow with two editable shafts", async 
     await tools.locator("input[type=file]").setInputFiles({ name: `curved-equilibrium.${format}`, mimeType: "application/octet-stream", buffer });
     await shafts.nth(1).waitFor();
     await waitForJoins();
-    (await lengths()).forEach((length, i) => near(length, edited[i], 0.35));
+    (await lengths()).forEach((length, i) => near(length, edited[i], 0.03));
+    await selectShaft();
+    await bend.waitFor();
+    assert.equal(await balance.inputValue(), "0.5");
+    await click(746, 390);
   }
 });
 
@@ -8753,25 +8763,28 @@ test("bend an imported elliptical equilibrium arrow through straight without los
   };
   const cdxml = await save("cdxml");
   const cdx = await save("cdx");
-  const checkAxes = buffer => {
-    const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
-    const arrow = xml.getElementsByTagName("arrow").item(0);
-    const readPoint = attr => arrow.getAttribute(attr).split(" ").map(Number).slice(0, 2);
-    const origin = readPoint("Center3D");
-    const [u, v] = ["MajorAxisEnd3D", "MinorAxisEnd3D"].map(attr => readPoint(attr).map((n, i) => n - origin[i]));
+  const checkAxes = async () => {
+    await canvas.press("Control+Shift+k");
+    const panel = page.getByRole("dialog", { name: "Drawing commands" });
+    const snapshot = JSON.parse(await panel.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+    assert.equal(snapshot.objects.length, 1);
+    const [arrow] = snapshot.objects;
+    const { arc: { center, major, minor } } = arrow;
+    const [u, v] = [major, minor].map(point => point.map((n, i) => n - center[i]));
     near(Math.hypot(...v) / Math.hypot(...u), 0.6, 1e-4);
     near(Math.atan2(u[1], u[0]), rotation, 1e-4);
-    assert.ok(Number(arrow.getAttribute("AngularSize")) > 0);
-    assert.equal(arrow.getAttribute("ArrowEquilibriumRatio"), "200");
+    assert.ok(arrow.arc.angle > 0);
+    assert.equal(arrow["equilibrium-ratio"], 2);
+    await panel.getByRole("button", { name: "Close drawing commands" }).click();
   };
-  checkAxes(cdxml.buffer);
+  await checkAxes();
   for (const file of [cdx, cdxml]) {
     await tools.getByText("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await shafts.first().waitFor({ state: "detached" });
     await open(file);
     await shafts.nth(1).waitFor();
-    checkAxes((await save("cdxml")).buffer);
+    await checkAxes();
   }
 });
 

@@ -42,14 +42,14 @@
     (let [carriers (filter carrier? (:children group))]
       (map :id (sort-by #(if (= 0x8007 (:tag %)) 0 1) carriers)))))
 
-(defn bezier-pair? [arrow]
-  (and (= :equilibrium (:arrow-type arrow)) (nil? (:arc arrow))
-       (or (:control arrow) (seq (:beziers arrow)))))
+(defn curve-pair? [arrow]
+  (and (= :equilibrium (:arrow-type arrow))
+       (or (:arc arrow) (:control arrow) (seq (:beziers arrow)))))
 
 (defn reaction-owner [group objects]
   (when (group? group)
     (let [id (:id group)]
-      (if (bezier-pair? (objects id)) id
+      (if (curve-pair? (objects id)) id
         ;; A native edit can split the pair into individual curves. Retain
         ;; the association on its forward shaft if the marked shaft survived.
         (let [[shaft & others] (filter #(and (= 0x8008 (:tag %)) (tagged? % forward-bytes))
@@ -101,7 +101,7 @@
                    (= flags 129) (assoc 0xa37 [2 0] 0x302 color))}))
 
 (def ^:private arrow-fields
-  [:kind :arrow-type :from :to :control :control2 :beziers :outer-controls :head :tail :head-type
+  [:kind :arrow-type :from :to :arc :control :control2 :beziers :outer-controls :head :tail :head-type
    :line-type :shaft-spacing :equilibrium-ratio :no-go :no-go-size])
 
 (defn project [source arrow style color-id fresh-id]
@@ -148,7 +148,7 @@
             move #(v/translate (first saved-points) (transform (v/displacement origin %)))]
         ;; Collapse the group only if every visible curve still agrees with a
         ;; single transform. Independent native edits keep their own geometry.
-        (when (and (= :arrow (:kind arrow)) (bezier-pair? arrow) (> (v/len axis) 1e-8) (> (v/len measured) 1e-8)
+        (when (and (= :arrow (:kind arrow)) (curve-pair? arrow) (> (v/len axis) 1e-8) (> (v/len measured) 1e-8)
                    (= (count expected) (count actual)) (every? #(= 0x8008 (:tag %)) shapes)
                    (every? true? (map #(matching-paint? %1 (curve-paint %2 colors inherited-width) scale)
                                       expected shapes))
