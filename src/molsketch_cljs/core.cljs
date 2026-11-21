@@ -1149,9 +1149,11 @@
 (defn caption-editor [{:keys [app-state caption-element] :as session}
                       {:keys [runs anchor existing? positioned condition size-input error base id preview remove?]}]
   (let [value (captions/text runs)
+        atom-size (:font-size (drawing/style base {}))
+        run-size (some :size (captions/runs positioned))
         style (let [style (drawing/style base positioned)]
-                (if-let [size (some :size (captions/runs positioned))]
-                  (assoc style :font-size size)
+                (if run-size
+                  (assoc style :font-size run-size)
                   style))
         definition (m/alternative-definition base [:objects id])
         [x y] (:pos positioned)
@@ -1196,13 +1198,19 @@
           [:option {:value "start"} "Left"]
           [:option {:value "middle"} "Centre"]
           [:option {:value "end"} "Right"]])
-       [:label.caption-size "Size"
+       [:label.caption-size "Size (pt)"
         [:input {:type "number" :min "1" :step "any" :aria-label "Caption size in points" :value (or size-input "")
-                 :placeholder (str (:font-size (drawing/style base {})))
-                 :title "Clear to match the drawing's atom label size"
+                 :placeholder (str atom-size)
+                 :title (str "Atom label size is " atom-size " pt")
                  :on-change #(let [field (.-target %)]
                                (swap! app-state editor/change-caption-size
-                                      (when-not (.. field -validity -badInput) (.-value field))))}]]]
+                                      (when-not (.. field -validity -badInput) (.-value field))))}]]
+       (when (or run-size (get-in positioned [:style :font-size]))
+         [:button {:type "button" :aria-label "Match atom label size"
+                   :title (str "Use the drawing’s atom label size (" atom-size " pt)")
+                   :on-click #(do (swap! app-state editor/change-caption-size "")
+                                  (some-> @caption-element .focus))}
+          "Match labels"])]
       (when error [:p.atom-error {:role "alert"} error])
       [:div.atom-actions
        [:button {:type "button" :on-click #(finish-caption! session false)} "Cancel"]

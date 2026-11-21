@@ -6955,11 +6955,13 @@ test("new caption sizes follow the drawing's atom labels", async t => {
   const { page, canvas, tools, tool, click, point } = await drawing(t);
   const size = page.getByRole("spinbutton", { name: "Caption size in points" });
   const entry = page.getByRole("textbox", { name: "Caption", exact: true });
+  const match = page.getByRole("button", { name: "Match atom label size" });
   const screenFont = field => field.evaluate(node => parseFloat(getComputedStyle(node).fontSize));
   await tool("Text");
   await click(200, 180);
   await size.waitFor();
   assert.equal(await size.inputValue(), "10");
+  assert.equal(await match.count(), 0);
   await page.keyboard.press("Escape");
   const source = Buffer.from('<CDXML LabelSize="11"><page id="1"><fragment id="2"><n id="3" p="40 40" Element="7"/></fragment><t id="4" p="70 40"><s size="13">Existing caption</s></t></page></CDXML>');
   await tools.getByText("File", { exact: true }).click();
@@ -6996,10 +6998,11 @@ test("new caption sizes follow the drawing's atom labels", async t => {
   await canvas.press("t");
   await size.waitFor();
   assert.equal(await size.getAttribute("placeholder"), "11");
-  await size.fill("");
+  await match.click();
   await page.waitForFunction(expected =>
     Math.abs(parseFloat(getComputedStyle(document.querySelector('textarea[aria-label="Caption"]')).fontSize) - expected) < 0.02,
     renderedSize * scale);
+  assert.equal(await size.inputValue(), "");
   await page.getByRole("button", { name: "Apply", exact: true }).click();
   await entry.waitFor({ state: "detached" });
   assert.equal(await existing.getAttribute("font-size"), "11");
