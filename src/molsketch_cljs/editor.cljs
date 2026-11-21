@@ -108,6 +108,7 @@
         document (reflow-annotations previous document)
         {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants previous document)
         document (cip/discard-cold-values previous document)
+        document (if (seq (:aromatic document)) (m/retain-aromatic document) document)
         items (m/all-items document)]
     (-> state (update :history h/commit document)
         (assoc :reaction-spacing-message (or (reaction-spacing-message reflow)

@@ -8891,6 +8891,83 @@ test("press 9 to sprout a pair of bonds in one undo step", async t => {
   }
 });
 
+test("keep the chosen aromatic circles while editing a biphenyl substituent", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const circles = canvas.locator("circle[data-delocalized]");
+  const geometry = () => circles.evaluateAll(marks => marks.map(circle =>
+    [circle.cx.baseVal.value, circle.cy.baseVal.value, circle.r.baseVal.value]).sort(([x], [xx]) => x - xx));
+  const countCircles = n => page.waitForFunction(count =>
+    document.querySelectorAll("svg.canvas circle[data-delocalized]").length === count, n);
+  await tool("Benzene");
+  await click(300, 230);
+  await countBonds(6);
+  await click(336, 230);
+  await countBonds(13);
+  await tool("Select");
+  await page.mouse.move(...await point([950, 460]));
+  await canvas.press("m");
+  await countCircles(2);
+  const expected = await geometry();
+
+  await tool("Bond");
+  await drag([264, 230], [228, 230]);
+  await countBonds(14);
+  assert.deepEqual(await geometry(), expected);
+  await tool("Oxygen (O)");
+  await click(228, 230);
+  const oxygen = canvas.getByText(/^(OH|HO)$/);
+  await oxygen.waitFor();
+  assert.deepEqual(await geometry(), expected);
+  await tool("Select");
+  await click(830, 420);
+  await page.mouse.move(...await point([228, 230]));
+  await canvas.press("Delete");
+  await countBonds(13);
+  assert.deepEqual(await geometry(), expected);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(14);
+  await oxygen.waitFor();
+  assert.deepEqual(await geometry(), expected);
+
+  // The first benzene edge is a double bond before the circle hides its inner stroke.
+  await tool("Bond");
+  await click(327, 246);
+  await countCircles(1);
+  assert.deepEqual(await geometry(), [expected[1]]);
+  await canvas.press("ControlOrMeta+z");
+  await countCircles(2);
+  assert.deepEqual(await geometry(), expected);
+  await tool("Select");
+  await click(830, 420);
+  await screenshot(page, "biphenyl-circle-substitution.png");
+
+  const file = tools.getByText("File", { exact: true });
+  async function save(format) {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
+    const name = `biphenyl-circle-substitution.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    return { name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) };
+  }
+  const identity = "Oc1ccc(-c2ccccc2)cc1";
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  const nativeSave = resolve(import.meta.dirname, "../fixtures/native/biphenyl-circle-substitution.cdx");
+  const savedDrawings = [await save("svg"), await save("cdx"), await save("cdxml"), nativeSave];
+  for (const drawingFile of savedDrawings) {
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(drawingFile);
+    await countBonds(14);
+    await countCircles(2);
+    (await geometry()).forEach((circle, i) => circle.forEach((value, j) => near(value, expected[i][j], 0.02)));
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("keep separate aromatic circles through CDX and CDXML", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const marks = canvas.locator("circle[data-delocalized], [data-delocalized] circle");

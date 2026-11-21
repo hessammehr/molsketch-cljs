@@ -223,6 +223,7 @@
   {"id":"pyrrole","smiles":"c1cc[nH]c1","covers":["pyrrolic hydrogen","five-membered aromatic ring"]},
   {"id":"caffeine","smiles":"Cn1c(=O)c2c(ncn2C)n(C)c1=O","covers":["fused heterocycles","crowded labels","carbonyls"]},
   {"id":"naphthalene","smiles":"c1ccc2ccccc2c1","covers":["fused aromatic rings","ring junctions"]},
+  {"id":"biphenyl-circle-substitution","svg":"transfer/biphenyl-circle-substitution.svg","identity":"Oc1ccc(-c2ccccc2)cc1","covers":["aromatic circles preserved while drawing and deleting a substituent","matching circle outlines after saving and reopening","editable hydroxybiphenyl chemistry"]},
   {"id":"selective-aromatic","cdxml":"native/selective-aromatic.cdxml","identity":"C1CCCCC1.c1ccc(-c2ccccc2)cc1.c1ccc2ccccc2c1","covers":["one circle and alternating bonds on connected biphenyl rings","two circles on the fused rings of naphthalene","mixed aromatic depiction restored after a ChemDraw re-save"]},
   {"id":"spiro-rings","smiles":"C1CCC2(CC1)CCCC2","covers":["spiro ring junction"]},
   {"id":"bridged-rings","smiles":"C1CC2CCC1C2","covers":["bridged ring geometry"]},

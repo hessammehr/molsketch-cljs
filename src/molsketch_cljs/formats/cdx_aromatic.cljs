@@ -155,8 +155,9 @@
                                            odd?)]
                              (reduce-kv (fn [doc i id] (assoc-in doc [:bonds id :order] (if (double? i) 2 1)))
                                         doc edges))) document matches)
-        entries (mapv (fn [{:keys [atoms system]}]
-                        {:atoms atoms :signature (m/aromatic-signature document atoms) :systems [system]}) matches)]
+        entries (mapv (fn [{:keys [system]}]
+                        (let [atoms (vec (sort (m/component document (first (:boundary system)))))]
+                          {:atoms atoms :signature (m/aromatic-signature document atoms) :systems [system]})) matches)]
     {:document (cond-> document (seq entries) (assoc :aromatic entries))
      :graphics (into {} (map (fn [{:keys [system graphic]}] [(:bonds system) graphic])) matches)}))
 

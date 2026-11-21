@@ -374,6 +374,37 @@
               :when (= :circle kind)]
           ((juxt :cx :cy :r) circle))))
 
+(deftest aromatic-depiction-follows-each-ring-through-edits
+  (async done
+    (-> (chemistry/read-smiles "c1ccc(-c2ccccc2)cc1")
+        (.then #(chemistry/aromatic-depiction % #{} :circle))
+        (.then (fn [{:keys [document]}]
+                 (let [[left right] (-> document m/current-aromatic first :systems)
+                       left-atoms (set (:boundary left))
+                       [a b] (filter #(= 2 (count (m/neighbours document %))) (:boundary left))
+                       [outside terminal] (m/add-atom document [70 90] {:elem :O})
+                       substituted (m/connect outside a terminal)
+                       [branch-id] (first (filter (fn [[_ bond]] (= #{a terminal} (:nodes bond)))
+                                                  (:bonds substituted)))
+                       [join-id] (first (filter (fn [[_ bond]] (= 1 (count (filter left-atoms (:nodes bond)))))
+                                                (:bonds document)))
+                       detached (m/delete-selection document #{[:bonds join-id]})
+                       isolated (m/selected-document substituted (m/molecular-items substituted left-atoms))
+                       copied (first (m/append-document m/blank isolated [20 0]))
+                       systems #(into #{} (mapcat :systems) (m/current-aromatic %))]
+                   (is (= #{left right} (systems substituted)))
+                   (is (= #{left right} (systems (m/delete-selection substituted #{[:nodes terminal]}))))
+                   (is (= #{left right} (systems detached)))
+                   (is (= #{6} (set (map (comp count :atoms) (m/current-aromatic detached)))))
+                   (is (= 2 (count (m/current-aromatic detached))))
+                   (is (= #{left} (systems isolated)))
+                   (is (= 1 (count (circle-geometry copied))))
+                   (is (= #{right} (systems (m/connect substituted b terminal))))
+                   (is (= #{right} (systems (m/edit-bond substituted branch-id {:order 2}))))
+                   (is (= #{right} (systems (m/edit-bond substituted branch-id {:display :dative})))))
+                 (done)))
+        (.catch (fn [error] (is false (str error)) (done))))))
+
 (deftest native-resaves-preserve-aromatic-chemistry-and-depiction
   (async done
     (let [base "test/fixtures/native/aromatic-roundtrip"

@@ -284,21 +284,87 @@
   (remap-step-items (assoc step :id (get ids [:steps (:id step)]))
                     #(get ids [:nodes %]) #(get ids [:objects %])))
 
+(def ^:private aromatic-atom-keys
+  [:elem :charge :isotope :radical :hydrogen-count :valence :mass-difference :label
+   :abbreviation :generic-nickname :element-list :attachment-point])
+
+(defn- aromatic-order [bond]
+  (if (dative-bond? bond) 9 (:order bond 1)))
+
 (defn aromatic-signature [document ids]
   (when (every? (:nodes document) ids)
     (let [index (zipmap ids (range))]
-      [(mapv (fn [id] (select-keys (get-in document [:nodes id])
-                                  [:elem :charge :isotope :radical :hydrogen-count :valence :mass-difference :label :abbreviation])) ids)
+      [(mapv #(select-keys (get-in document [:nodes %]) aromatic-atom-keys) ids)
        (vec (sort (for [[_ bond] (:bonds document) :when (some index (:nodes bond))]
-                    [(vec (sort (map index (:nodes bond)))) (if (dative-bond? bond) 9 (:order bond 1))])))])))
+                    [(vec (sort (map index (:nodes bond)))) (aromatic-order bond)])))])))
+
+(defn- aromatic-snapshot [atoms [properties edges]]
+  {:nodes (zipmap atoms properties)
+   ;; A subset signature can describe a boundary bond without its exterior atom.
+   :bonds (into {}
+                (map-indexed (fn [i [pair order]]
+                               [i {:nodes (into #{} (map #(if (some? %) (get atoms %) [:external i])) pair)
+                                   :order order}]))
+                edges)})
+
+(declare hydrogens)
+
+(defn- aromatic-site [document id]
+  (let [atom (select-keys (get-in document [:nodes id]) aromatic-atom-keys)
+        element (:elem atom :C)
+        orders (map aromatic-order (incident-bonds document id))]
+    (if (and (#{:C :N} element)
+             (zero? (or (:charge atom) 0))
+             (or (nil? (:label atom)) (= (name element) (:label atom)))
+             (not-any? atom [:radical :valence :abbreviation :generic-nickname :element-list :attachment-point])
+             (every? #{1 1.5 2} orders))
+      ;; Replacing a hydrogen with a single attachment can leave the same pi system.
+      [(dissoc atom :hydrogen-count :label) (+ (reduce + orders) (hydrogens document id))]
+      [atom (frequencies orders)])))
+
+(defn- aromatic-environment [document core]
+  (let [{internal true outside false} (group-by #(every? core (:nodes %)) (vals (:bonds document)))
+        {attachments true exterior false} (group-by #(boolean (some core (:nodes %))) outside)
+        contacts (group-by #(first (remove core (:nodes %))) attachments)
+        exterior-graph {:bonds (into {} (map-indexed vector) exterior)}
+        ;; Retain exocyclic multiple bonds and paths back into the ring. A
+        ;; substituent with a single attachment cannot create a new circuit.
+        coupled (loop [pending (set (keys contacts)) result #{}]
+                  (if-let [id (first pending)]
+                    (let [part (component exterior-graph id)
+                          links (into [] (mapcat contacts) part)]
+                      (recur (set/difference pending part)
+                             (if (and (= 1 (count links)) (= 1 (aromatic-order (first links))))
+                               result (into result part))))
+                    result))]
+    [(into {} (map (fn [id] [id (aromatic-site document id)])) core)
+     (into {} (map (fn [id] [id (select-keys (get-in document [:nodes id]) aromatic-atom-keys)])) coupled)
+     (into #{} (map (juxt :nodes aromatic-order))
+           (concat internal
+                   (filter #(some coupled (:nodes %)) attachments)
+                   (filter #(every? coupled (:nodes %)) exterior)))]))
+
+(defn- current-aromatic-entry [document {:keys [atoms signature systems] :as entry}]
+  (when (and (seq atoms) (seq signature) (seq systems))
+    (let [valid? (fn [{:keys [boundary seams bonds]}]
+                   (and (>= (count boundary) 3) (set? seams)
+                        (every? (:nodes document) (into seams boundary))
+                        (seq bonds) (every? (:bonds document) bonds)))]
+      (if (and (= signature (aromatic-signature document atoms)) (every? valid? systems))
+        [entry]
+        (let [previous (aromatic-snapshot atoms signature)
+              unchanged? (fn [{:keys [boundary seams] :as system}]
+                           (let [core (into seams boundary)]
+                             (and (valid? system) (every? (:nodes previous) core)
+                                  (= (aromatic-environment previous core)
+                                     (aromatic-environment document core)))))]
+          (for [[ids retained] (group-by #(component document (first (:boundary %)))
+                                        (filter unchanged? systems))
+                :let [ids (vec (sort ids))]]
+            (assoc entry :atoms ids :signature (aromatic-signature document ids) :systems retained)))))))
 
 (defn current-aromatic [document]
-  (filterv (fn [{:keys [atoms signature systems]}]
-             (and (seq atoms) (seq signature) (seq systems) (= signature (aromatic-signature document atoms))
-                  (every? (fn [{:keys [boundary seams bonds]}]
-                            (and (>= (count boundary) 3) (set? seams) (every? (:nodes document) boundary)
-                                 (seq bonds) (every? (:bonds document) bonds))) systems)))
-           (:aromatic document)))
+  (into [] (mapcat #(current-aromatic-entry document %)) (:aromatic document)))
 
 (defn retain-aromatic [document]
   (if-let [active (not-empty (current-aromatic document))]
