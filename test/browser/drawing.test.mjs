@@ -884,6 +884,50 @@ test("preserve a sliced image crop when saving and copying an editable SVG", asy
   await nested.locator("image[clip-path]").waitFor();
 });
 
+test("paste SVG clipboard representations and retain independent files in a drop", async t => {
+  const { page, canvas, point } = await drawing(t);
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="36" height="25"><rect width="32" height="20" fill="#3b7e88"/></svg>';
+  const png = [...await readFile(new URL("../fixtures/transfer/transparent-artwork.png", import.meta.url))];
+  const vector = canvas.locator("[data-svg-artwork]");
+  const raster = canvas.locator("[data-raster-artwork]");
+  const count = async (selector, expected) => page.waitForFunction(({ selector, expected }) =>
+    document.querySelectorAll("svg.canvas " + selector).length === expected, { selector, expected });
+  const paste = async formats => canvas.evaluate((element, { formats, png }) => {
+    const clipboardData = new DataTransfer();
+    for (const [type, text] of Object.entries(formats)) clipboardData.setData(type, text);
+    clipboardData.items.add(new File([new Uint8Array(png)], "preview.png", { type: "image/png" }));
+    element.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  }, { formats, png });
+  for (const [index, formats] of [
+    { "image/svg+xml": svg },
+    { "text/html": '<p>Chart</p><img src="/unused-clipboard-image.svg">' + svg, "text/plain": "Chart" },
+    { "text/html": `<p><img src="data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}"></p>` },
+  ].entries()) {
+    await paste(formats);
+    await count("[data-svg-artwork]", index + 1);
+    assert.equal(await raster.count(), 0);
+  }
+  assert.deepEqual(await vector.locator("rect").evaluateAll(rects => rects.map(rect => rect.getAttribute("fill"))),
+    ["#3b7e88", "#3b7e88", "#3b7e88"]);
+  assert.ok(!(await page.evaluate(() => performance.getEntriesByType("resource")
+    .some(entry => entry.name.endsWith("/unused-clipboard-image.svg")))));
+  await paste({ "text/plain": "data:image/svg+xml;base64,%%%invalid%%%" });
+  await count("[data-raster-artwork]", 1);
+  await page.getByRole("status").getByText(/Could not read the SVG/).waitFor();
+  assert.equal(await vector.count(), 3);
+
+  const [clientX, clientY] = await point([440, 340]);
+  await canvas.evaluate((element, { svg, png, clientX, clientY }) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.setData("text/plain", svg);
+    dataTransfer.items.add(new File([svg], "chart.svg", { type: "image/svg+xml" }));
+    dataTransfer.items.add(new File([new Uint8Array(png)], "picture.png", { type: "image/png" }));
+    element.dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true, clientX, clientY }));
+  }, { svg, png, clientX, clientY });
+  await count("[data-svg-artwork]", 4);
+  await count("[data-raster-artwork]", 2);
+});
+
 test("embed images from Import, drop and paste and retain them in SVG", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const images = canvas.locator("image[data-raster-artwork]");
@@ -16409,9 +16453,63 @@ test("split a linked intermediate with the eraser and move each new participant"
   const products = first.getAttribute("ReactionStepProducts").trim().split(/\s+/);
   assert.equal(new Set(products).size, 2);
   assert.equal(first.getAttribute("ReactionStepProducts"), second.getAttribute("ReactionStepReactants"));
-  await open(await saveChainFixture(page, tools, "split-imported-intermediate", "cdx"));
+  const binary = await saveChainFixture(page, tools, "split-imported-intermediate", "cdx");
+  await tool("Select");
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await canvas.press("ControlOrMeta+a");
+  const file = tools.getByText("File", { exact: true });
+  await file.click();
+  await tool("Copy vector artwork");
+  await page.getByRole("status").getByText(/SVG (artwork|link) copied/).waitFor();
+  const vector = await page.evaluate(() => navigator.clipboard.readText());
+  assert.match(vector, /^data:image\/svg\+xml;base64,/);
+  await open(binary);
   await countBonds(18);
   assert.equal(await identity(), reaction);
+
+  await file.click();
+  await tool("New drawing");
+  await countBonds(0);
+  await tool("Ring");
+  await click(115, 150);
+  await countBonds(6);
+  await tool("Select");
+  await canvas.press("Shift+m");
+  const style = page.getByRole("dialog", { name: "Drawing style" });
+  await style.getByLabel("Line width (pt)", { exact: true }).fill("1.5");
+  await style.getByRole("button", { name: "Apply", exact: true }).click();
+  await style.waitFor({ state: "detached" });
+  await page.mouse.move(...await point([650, 250]));
+  const png = [...await readFile(new URL("../fixtures/transfer/transparent-artwork.png", import.meta.url))];
+  await canvas.evaluate((element, { vector, png }) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", vector);
+    clipboardData.items.add(new File([new Uint8Array(png)], "preview.png", { type: "image/png" }));
+    element.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  }, { vector, png });
+  await countBonds(24);
+  assert.equal(await canvas.locator("[data-raster-artwork]").count(), 0);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(6);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(24);
+  const widths = async () => canvas.locator("[data-bond] line").evaluateAll(lines =>
+    [...new Set(lines.map(line => Number(line.getAttribute("stroke-width"))))].sort((a, b) => a - b));
+  const [sourceWidth, hostWidth] = await widths();
+  near(sourceWidth, 0.907, 0.001);
+  near(hostWidth, 1.5, 0.001);
+  const pastedSteps = await steps();
+  assert.deepEqual(pastedSteps[0].products.map(atoms => atoms.length).sort(), [2, 6]);
+  assert.deepEqual(pastedSteps[0].products, pastedSteps[1].reactants);
+  await heat.waitFor();
+  await workup.waitFor();
+  const savedCopy = parse(await saveChainFixture(page, tools, "pasted-split-route", "cdxml"));
+  assert.equal(savedCopy.getElementsByTagName("fragment").length, 5);
+  assert.equal(savedCopy.getElementsByTagName("step").length, 2);
+  await open(await saveChainFixture(page, tools, "pasted-split-route", "cdx"));
+  await countBonds(24);
+  assert.deepEqual(await widths(), [sourceWidth, hostWidth]);
+  assert.equal(await identity(), reaction + "\nC1CCCCC1");
 });
 
 test("edit an intermediate without drawing through its linked arrow", async t => {

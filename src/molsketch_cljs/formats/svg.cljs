@@ -26,16 +26,21 @@
                              :message "SVG imported as artwork. Unsupported SVG content was omitted."}]))))))
 
 (def data-url-prefix "data:image/svg+xml;base64,")
+(def ^:private data-url-header #"(?i)^data:image/svg\+xml(?:;[^,]*)?,")
 
 (defn data-url [source]
   (str data-url-prefix (base64/encodeByteArray (crypt/stringToUtf8ByteArray source))))
 
 (defn data-url? [source]
-  (str/starts-with? source data-url-prefix))
+  (boolean (re-find data-url-header source)))
 
 (defn read-data-url [source]
-  (read (crypt/utf8ByteArrayToString (base64/decodeStringToByteArray
-                                     (subs source (count data-url-prefix))))))
+  (if-let [header (re-find data-url-header source)]
+    (let [payload (js/decodeURIComponent (subs source (count header)))]
+      (read (if (re-find #"(?i);base64,$" header)
+              (crypt/utf8ByteArrayToString (base64/decodeStringToByteArray payload))
+              payload)))
+    (throw (ex-info "Expected an SVG data URL" {}))))
 
 (defn- portable-image-clips [tree]
   (walk/postwalk

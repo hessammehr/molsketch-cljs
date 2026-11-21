@@ -313,12 +313,15 @@
     (let [document (assoc-in (cdxml/read source) [:objects 99]
                              {:kind :text :pos [40 20] :text "ΔG° & λ — 𝛼"})
           text (svg/write document)
-          clipboard-text (svg/data-url text)]
-      (is (svg/data-url? clipboard-text))
-      (-> (transfer/read-text (str " " clipboard-text "\n"))
+          clipboard-text [(svg/data-url text)
+                          (str "data:image/svg+xml;charset=utf-8," (js/encodeURIComponent text))
+                          (str "DATA:IMAGE/SVG+XML;CHARSET=utf-8;BASE64," (subs (svg/data-url text) (count svg/data-url-prefix)))]]
+      (is (every? svg/data-url? clipboard-text))
+      (-> (js/Promise.all (into-array (map #(transfer/read-text (str " " % "\n")) clipboard-text)))
           (.then (fn [restored]
-                   (is (= document restored))
-                   (is (= text (svg/write restored)))
+                   (doseq [copy (array-seq restored)]
+                     (is (= document copy))
+                     (is (= text (svg/write copy))))
                    (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 

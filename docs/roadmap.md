@@ -259,6 +259,7 @@ The standalone Chromium route walkthrough measured main toolbar heights of 43, 4
 
 - [x] Self-contained SVG selection/document export with tight bounds and explicit typography.
 - [x] Native SVG clipboard with feature detection and an explicit fallback.
+- [x] Prefer an editable SVG clipboard representation when the same paste carries a raster preview. Accept SVG MIME text, inline SVG in clipboard HTML, and embedded SVG data URLs. Report when an unreadable SVG falls back to another representation, and retain independent SVG and PNG files in a mixed drop. The split-intermediate walkthrough copies two reaction steps into a drawing with a different stroke width and checks Undo/Redo, both shared participants, captions and both ChemDraw formats.
 - [x] CDX object/property tree reader and writer retaining unknown data.
 - [x] Import the reference duplicate, its document styles, visible atoms/bonds, captions, and modern arrows.
 - [x] Untouched reference CDX export retains every source object/property and opens in ChemDraw.

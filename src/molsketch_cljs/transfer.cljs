@@ -83,12 +83,14 @@
         :else (read-smiles-input [text] style link-steps?))
       (catch :default error (js/Promise.reject error)))))
 
+(defn raster-file? [file]
+  (or (raster-artwork/filename? (.-name file)) (raster-artwork/mime? (.-type file))))
+
 (defn read-file [file & [style]]
   (let [filename (.-name file)]
     (cond
       (str/ends-with? (str/lower-case filename) ".cdx") (.then (.arrayBuffer file) read-binary)
-      (or (raster-artwork/filename? filename) (raster-artwork/mime? (.-type file)))
-      (.then (.arrayBuffer file) read-raster)
+      (raster-file? file) (.then (.arrayBuffer file) read-raster)
       (= "image/svg+xml" (.-type file)) (.then (.text file) #(read-text % "artwork.svg" style))
       :else (.then (.text file) #(read-text % filename style)))))
 
