@@ -210,6 +210,132 @@ test("drop plain SVG as vector artwork and save it beside editable chemistry", a
   await page.waitForFunction(() => document.querySelectorAll("svg.canvas > g [data-bond]").length === 1);
 });
 
+test("rotate an imported diagram and edit a reaction arrow through the clear corner", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  for (const [name, x] of [["Benzene", 190], ["Ring", 572], ["5-ring", 950]]) {
+    await tool(name);
+    await click(x, 350);
+  }
+  await countBonds(17);
+  const chemistry = await lineGeometry(canvas);
+  await tool("Arrow");
+  await drag([255, 350], [508, 350]);
+  await page.getByRole("status").getByText("Reaction step linked", { exact: true }).waitFor();
+  await drag([636, 350], [884, 350]);
+  await page.getByRole("status").getByText("Reaction step linked", { exact: true }).waitFor();
+  await tool("Select");
+
+  const source = '<svg xmlns="http://www.w3.org/2000/svg" width="112" height="26"><rect width="112" height="26" rx="3" fill="#DDECE9"/><path d="M6 20 L25 16 46 18 76 10 106 5" fill="none" stroke="#3B7E88" stroke-width="1.5"/></svg>';
+  const dataTransfer = await page.evaluateHandle(svg => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([svg], "yield.svg", { type: "image/svg+xml" }));
+    return transfer;
+  }, source);
+  const [clientX, clientY] = await point([400, 350]);
+  await canvas.dispatchEvent("drop", { dataTransfer, clientX, clientY });
+  const diagram = canvas.locator("[data-svg-artwork]");
+  const rotate = canvas.locator('[data-transform-handle="rotate"]');
+  const frame = canvas.locator("[data-transform-frame] polygon");
+  await diagram.waitFor();
+  await rotate.waitFor();
+  const corners = () => diagram.evaluate(element => {
+    const { width, height } = element.firstElementChild;
+    const w = width.baseVal.value, h = height.baseVal.value;
+    return [[0, 0], [w, 0], [w, h], [0, h]].map(([x, y]) => {
+      const p = new DOMPoint(x, y).matrixTransform(element.getScreenCTM());
+      return [p.x, p.y];
+    });
+  });
+  const [a, , c] = await corners();
+  const [cx, cy] = a.map((value, i) => (value + c[i]) / 2);
+  const grip = await rotate.boundingBox();
+  const start = [grip.x + grip.width / 2, grip.y + grip.height / 2];
+  const radius = cy - start[1];
+  await page.mouse.move(...start);
+  await page.mouse.down();
+  await page.mouse.move(cx + radius / Math.sqrt(2), cy - radius / Math.sqrt(2), { steps: 5 });
+  await page.mouse.up();
+
+  const blankCorner = await point([318, 344]);
+  const bounds = await diagram.locator("svg").boundingBox();
+  assert.ok(bounds.x < blankCorner[0] && blankCorner[0] < bounds.x + bounds.width);
+  assert.ok(bounds.y < blankCorner[1] && blankCorner[1] < bounds.y + bounds.height);
+  await page.mouse.click(...blankCorner);
+  await canvas.locator("[data-arrow-handle]").first().waitFor();
+  const shaftSelector = 'svg.canvas path[fill="none"][stroke-width]:not([data-svg-artwork] *)';
+  const shaft = page.locator(shaftSelector).first();
+  const path = await shaft.getAttribute("d");
+  await drag([318, 344], [318, 316]);
+  await page.waitForFunction(([selector, previous]) =>
+    document.querySelector(selector)?.getAttribute("d") !== previous, [shaftSelector, path]);
+  await canvas.press("ControlOrMeta+z");
+  await page.waitForFunction(([selector, previous]) =>
+    document.querySelector(selector)?.getAttribute("d") === previous, [shaftSelector, path]);
+  assert.deepEqual(await lineGeometry(canvas), chemistry);
+
+  await click(1090, 480);
+  const imageCorners = await corners();
+  const imageCentre = imageCorners[0].map((value, i) => (value + imageCorners[2][i]) / 2);
+  const polygon = imageCorners.map(p => p.map((value, i) => value + (value - imageCentre[i]) * 0.5));
+  await canvas.press("u");
+  await page.mouse.move(...polygon[0]);
+  await page.mouse.down();
+  for (const vertex of [...polygon.slice(1), polygon[0]]) {
+    await page.mouse.move(...vertex, { steps: 4 });
+  }
+  await page.mouse.up();
+  const checkFrame = () => frame.evaluate(polygon => {
+    const a = polygon.points.getItem(0);
+    const b = polygon.points.getItem(1);
+    return (b.y - a.y) / (b.x - a.x);
+  });
+  await frame.waitFor();
+  near(await checkFrame(), 1, 0.01);
+  await screenshot(page, "rotated-diagram-lasso.png");
+
+  const cornerGrip = await canvas.locator('[data-transform-handle="2"]').boundingBox();
+  const gripPoint = [cornerGrip.x + cornerGrip.width / 2, cornerGrip.y + cornerGrip.height / 2];
+  const originalTransform = await diagram.getAttribute("transform");
+  const fixed = imageCorners[0];
+  await page.mouse.move(...gripPoint);
+  await page.mouse.down();
+  await page.mouse.move(...gripPoint.map((value, i) => value + (value - fixed[i]) * 0.2), { steps: 4 });
+  await page.mouse.up();
+  const resized = await corners();
+  fixed.forEach((value, i) => near(resized[0][i], value, 0.25));
+  near(Math.hypot(...resized[2].map((value, i) => value - resized[0][i])) /
+       Math.hypot(...imageCorners[2].map((value, i) => value - fixed[i])), 1.2, 0.01);
+  const resizedTransform = await diagram.getAttribute("transform");
+  const waitForTransform = transform => page.waitForFunction(expected =>
+    document.querySelector("svg.canvas [data-svg-artwork]")?.getAttribute("transform") === expected, transform);
+  await canvas.press("ControlOrMeta+z");
+  await waitForTransform(originalTransform);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitForTransform(resizedTransform);
+
+  await click(1090, 480);
+  const file = tools.getByText("File", { exact: true });
+  await file.click();
+  const [saved] = await Promise.all([page.waitForEvent("download"), tool("Save SVG")]);
+  const buffer = await readFile(await saved.path());
+  await file.click();
+  await tool("New drawing");
+  await countBonds(0);
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles({ name: "route-and-diagram.svg", mimeType: "image/svg+xml", buffer });
+  await countBonds(17);
+  const reopened = await corners();
+  const interior = reopened[0].map((value, i) => 0.25 * value + 0.75 * reopened[2][i]);
+  await page.mouse.click(...interior);
+  await frame.waitFor();
+  near(await checkFrame(), 1, 0.01);
+  await click(1100, 480);
+  await file.click();
+  await tools.getByLabel("Export format").selectOption("smiles");
+  const [smiles] = await Promise.all([page.waitForEvent("download"), tool("Save SMILES")]);
+  assert.equal((await readFile(await smiles.path(), "utf8")).trim(), "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1");
+});
+
 test("embed images from Import, drop and paste and retain them in SVG", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const images = canvas.locator("image[data-raster-artwork]");

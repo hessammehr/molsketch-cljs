@@ -6,6 +6,7 @@
             [molsketch-cljs.groups :as groups]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.embedded-artwork :as artwork]
             [molsketch-cljs.reaction-geometry :as reaction-geometry]
             [molsketch-cljs.selection :as picking]
             [molsketch-cljs.util :as v]))
@@ -298,14 +299,17 @@
     (if (every? zero? delta) result
       (translate result selection delta))))
 
-(defn- box-frame [[l t r b :as box] zoom pair]
-  (let [point (if-let [[across down] (:axes pair)]
-                (fn [[x y]] (v/translate (v/scale across x) (v/scale down y)))
-                identity)
+(defn- box-frame [[l t r b :as box] zoom pair & [to-world]]
+  (let [point (or to-world
+                  (when-let [[across down] (:axes pair)]
+                    (fn [[x y]] (v/translate (v/scale across x) (v/scale down y))))
+                  identity)
         pad (/ 8 zoom)
         corners (mapv point [[(- l pad) (- t pad)] [(+ r pad) (- t pad)]
                              [(+ r pad) (+ b pad)] [(- l pad) (+ b pad)]])
-        anchors (if pair (mapv point (v/box-corners (:box pair))) corners)
+        anchors (cond pair (mapv point (v/box-corners (:box pair)))
+                      to-world (mapv point (v/box-corners box))
+                      :else corners)
         [x _ :as pivot] (center (or (:box pair) box))
         top [x (- t pad)]
         grips (mapv (fn [i p]
@@ -317,6 +321,16 @@
              :handles (conj grips {:id :rotation :operation :rotate :point (point [x (- (second top) (/ 16 zoom))])})}
       pair (assoc :pair pair))))
 
+(defn- artwork-frame [{:keys [center major minor]} zoom]
+  (let [across (v/displacement center major)
+        down (v/displacement center minor)
+        w (v/len across) h (v/len down)]
+    (when (and (> w 1e-10) (> h 1e-10))
+      (box-frame [(- w) (- h) w h] zoom nil
+                 (fn [[x y]]
+                   (v/translate center (v/translate (v/scale across (/ x w))
+                                                    (v/scale down (/ y h)))))))))
+
 (defn selection-frame [document selection zoom]
   (if-let [pair (brackets/selected-pair document selection)]
     (let [marks (keep #(drawing/bracket-annotation document (get-in document %)) (:items pair))
@@ -326,10 +340,12 @@
           outline (v/points-box (into (v/box-corners (:box pair)) vertices))]
       (box-frame outline zoom pair))
     (let [ids (m/selection-nodes document selection)
-          objects (keep (fn [[kind id]] (when (= :objects kind) id)) selection)]
-      (when (or (> (+ (count ids) (count objects)) 1)
-                (#{:shape :svg-artwork :raster-artwork :math-formula} (get-in document [:objects (first objects) :kind])))
-        (box-frame (bounds document selection) zoom nil)))))
+          objects (keep (fn [[kind id]] (when (= :objects kind) id)) selection)
+          object (get-in document [:objects (first objects)])]
+      (cond
+        (> (+ (count ids) (count objects)) 1) (box-frame (bounds document selection) zoom nil)
+        (artwork/embedded? object) (or (artwork-frame object zoom) (box-frame (bounds document selection) zoom nil))
+        (= :shape (:kind object)) (box-frame (bounds document selection) zoom nil)))))
 
 (defn- bracket-factors [{:keys [axes box lip-width]} zoom from to proportional?]
   (let [[l t r b] box

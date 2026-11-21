@@ -22,6 +22,7 @@
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.raster-artwork :as raster-artwork]
+            [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.symbols :as symbols]
             [molsketch-cljs.tool-icons :as tool-icons]
             [molsketch-cljs.typography :as typography]
@@ -909,7 +910,10 @@
                                      (assoc frame 1 {:data-alternative-highlight id}))
                                    (text-highlight (picking/object-box document id) zoom id colour))
                    :arrow (when erase? (arrows/render object (assoc (drawing/style document object) :color colour)))
-                   (:bracket :svg-artwork :raster-artwork :math-formula) (text-highlight (picking/object-box document id) zoom id colour)
+                   :bracket (text-highlight (picking/object-box document id) zoom id colour)
+                   (:svg-artwork :raster-artwork :math-formula)
+                   [:polygon {:points (drawing/points (shapes/corners object))
+                              :stroke colour :stroke-opacity 0.7 :data-artwork-highlight id}]
                    :shape (let [[tag attrs] (drawing/object document id)]
                             [tag (-> attrs (dissoc :data-shape :stroke-dasharray)
                                      (assoc :fill "none" :stroke colour :stroke-width (/ 2 zoom)
