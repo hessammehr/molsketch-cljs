@@ -1845,7 +1845,7 @@
         expandable? (seq (abbreviations/expandable-ids document (:selection state)))]
     [toolbox-menu "Edit" "edit-menu"
      [:div.toolbox-popover
-      [menu-action session "Undo" #(swap! app-state editor/undo) {:disabled (empty? (get-in state [:history :past])) :title "⌘/Ctrl-Z"}]
+      [menu-action session "Undo" #(swap! app-state editor/undo) {:disabled (not (editor/undo-available? state)) :title "⌘/Ctrl-Z"}]
       [menu-action session "Redo" #(swap! app-state editor/redo) {:disabled (empty? (get-in state [:history :future])) :title "⌘/Ctrl-Shift-Z"}]
       [menu-action session (if selected? "Edit item…" "Place atom…") #(edit-item! session) {:dialog? true :title "Enter"}]
       [menu-action session "Select all" #(swap! app-state assoc :selection (m/all-items document)) {:title "⌘/Ctrl-A"}]

@@ -413,10 +413,23 @@
 (defn import-message [message fragment]
   (str message (when-let [warning (first (:warnings fragment))] (str " · " (:message warning)))))
 
+(defn- commit-import [state document]
+  (let [before (get-in state [:history :present])
+        state (commit state document)
+        after (get-in state [:history :present])]
+    (cond-> state
+      (seq (:pending-imports state))
+      ;; Keep later requests eligible for Undo when an earlier import commits.
+      (update :pending-imports (fn [requests]
+                                 (mapv (fn [request]
+                                         (cond-> request
+                                           (identical? before (:before request)) (assoc :before after)))
+                                       requests))))))
+
 (defn insert-document [state fragment position]
   (let [state (cancel state)
         [document selection] (templates/place-import (document state) fragment position 0)]
-    (-> state (commit document) (dissoc :template :template-point :template-preview :template-modifiers)
+    (-> state (commit-import document) (dissoc :template :template-point :template-preview :template-modifiers)
         (assoc :selection selection :hover nil :tool :select :last-insert {:pos position :cursor (:cursor state)}
                :message (import-message (cond (seq (:schemes fragment)) "Reaction inserted"
                                               (and (empty? (:nodes fragment)) (seq (drawing/embedded-artwork-items fragment)))
@@ -448,7 +461,8 @@
         selection (if-let [bond (and import-source (get-in document [:bonds (or attachment fusion)]))]
                     (m/expand-selection document (m/molecular-items document (m/component document (first (m/ends bond)))))
                     selection)
-        state (-> state (commit document) (dissoc :template-point :template-preview :template-modifiers)
+        state (-> ((if import-source commit-import commit) state document)
+                  (dissoc :template-point :template-preview :template-modifiers)
                   (assoc :selection selection :hover nil))]
     (cond
       relocate (assoc (dissoc state :template) :tool :select :message "Branch moved")
@@ -889,7 +903,8 @@
         (assoc :message (import-placement-hint snap?)))))
 
 (defn enqueue-import [state request]
-  (-> state (dissoc :pending-open) (update :pending-imports (fnil conj []) request)
+  (-> state (dissoc :pending-open)
+      (update :pending-imports (fnil conj []) (assoc request :before (get-in state [:history :present])))
       (assoc :message "Reading drawing…")))
 
 (defn receive-import [state token result]
@@ -2417,7 +2432,22 @@
                 (assoc :history updated :selection #{} :hover nil))
       (not (identical? history updated)) (assoc :message message))))
 
-(defn undo [state] (history-step state h/undo "Undone"))
+(defn- pending-import-undo? [state]
+  (when-let [request (peek (:pending-imports state))]
+    (identical? (:before request) (get-in state [:history :present]))))
+
+(defn undo-available? [state]
+  (or (pending-import-undo? state) (import-placement? state) (seq (get-in state [:history :past]))))
+
+(defn undo [state]
+  (cond
+    (pending-import-undo? state)
+    (let [remaining (pop (:pending-imports state))]
+      (cond-> (cancel-imports state)
+        (seq remaining) (assoc :pending-imports remaining)))
+    (import-placement? state) (disarm-template state)
+    :else (history-step state h/undo "Undone")))
+
 (defn redo [state] (history-step state h/redo "Redone"))
 
 (defn active-selection [state]

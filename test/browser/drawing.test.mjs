@@ -3850,9 +3850,13 @@ test("all element keys from ChemDraw act at the atom hotspot", async t => {
   await page.waitForFunction(view => document.querySelector("[data-canvas-layer]")?.getAttribute("transform") !== view, before);
 });
 
-test("a delayed Open cannot replace newer artwork or a newer file", async t => {
-  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
-  const status = page.getByRole("status");
+function chainCDXML(chainLength) {
+  const atoms = Array.from({ length: chainLength }, (_, i) => `<n id="${i + 1}" p="${40 + 14.4 * i} 40"/>`);
+  const bonds = atoms.slice(1).map((_, i) => `<b id="${i + 100}" B="${i + 1}" E="${i + 2}"/>`);
+  return `<CDXML><page id="1000"><fragment id="1001">${atoms.join("")}${bonds.join("")}</fragment></page></CDXML>`;
+}
+
+async function pauseFileReads(page) {
   await page.evaluate(() => {
     const read = File.prototype.text;
     window.delayedFiles = new Map();
@@ -3863,21 +3867,122 @@ test("a delayed Open cannot replace newer artwork or a newer file", async t => {
       }));
     };
   });
-  function chainCDXML(chainLength) {
-    const atoms = Array.from({ length: chainLength }, (_, i) => `<n id="${i + 1}" p="${40 + 14.4 * i} 40"/>`);
-    const bonds = atoms.slice(1).map((_, i) => `<b id="${i + 100}" B="${i + 1}" E="${i + 2}"/>`);
-    return `<CDXML><page id="1000"><fragment id="1001">${atoms.join("")}${bonds.join("")}</fragment></page></CDXML>`;
+  return {
+    pending: name => page.waitForFunction(name => window.delayedFiles.has(name), name),
+    finish: name => page.evaluate(name => {
+      window.delayedFiles.get(name)();
+      return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }, name),
+  };
+}
+
+test("Undo cancels the latest pending paste and keeps the existing drawing", async t => {
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const { pending, finish } = await pauseFileReads(page);
+  async function paste(name, chainLength) {
+    await canvas.evaluate((element, { name, source }) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.items.add(new File([source], name, { type: "application/xml" }));
+      element.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
+    }, { name, source: chainCDXML(chainLength) });
+    await pending(name);
   }
+  const undo = () => canvas.press("ControlOrMeta+z");
+  const redo = () => canvas.press("ControlOrMeta+Shift+z");
+  const geometry = () => lineGeometry(canvas);
+
+  await tool("Benzene");
+  await click(250, 210);
+  await countBonds(6);
+  const original = await geometry();
+  const selection = canvas.locator("[data-transform-frame]");
+  await tool("Select");
+  await canvas.press("ControlOrMeta+a");
+  await selection.waitFor();
+  await page.mouse.move(...await point([720, 360]));
+  await paste("paused-first-paste.cdxml", 2);
+  await paste("paused-second-paste.cdxml", 4);
+  await finish("paused-second-paste.cdxml");
+  assert.deepEqual(await geometry(), original);
+  await undo();
+  await status.getByText(/^(Import cancelled|Undone)$/).waitFor();
+  assert.equal(await status.textContent(), "Import cancelled");
+  assert.deepEqual(await geometry(), original);
+  await selection.waitFor();
+  await finish("paused-first-paste.cdxml");
+  await countBonds(7);
+  const afterPaste = await geometry();
+  await undo();
+  await countBonds(6);
+  assert.deepEqual(await geometry(), original);
+  await redo();
+  await countBonds(7);
+  assert.deepEqual(await geometry(), afterPaste);
+
+  // A newer drawing edit still takes priority over an older read.
+  await paste("paused-before-edit.cdxml", 3);
+  await tool("Bond");
+  await drag([320, 410], [356, 410]);
+  await countBonds(8);
+  await undo();
+  await countBonds(7);
+  assert.deepEqual(await geometry(), afterPaste);
+  await finish("paused-before-edit.cdxml");
+  await countBonds(9);
+
+  // The earlier paste reaching the canvas does not supersede the newer request.
+  await paste("paused-earlier.cdxml", 2);
+  await paste("paused-later.cdxml", 4);
+  await finish("paused-earlier.cdxml");
+  await countBonds(10);
+  const afterEarlierPaste = await geometry();
+  await undo();
+  await status.getByText("Import cancelled", { exact: true }).waitFor();
+  await finish("paused-later.cdxml");
+  assert.deepEqual(await geometry(), afterEarlierPaste);
+  await undo();
+  await countBonds(9);
+
+  // Undo dismisses a preview without removing the last committed import.
+  const beforePreview = await geometry();
+  const [clientX, clientY] = await point([715, 280]);
+  await canvas.evaluate((element, { source, clientX, clientY }) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File([source], "preview.cdxml", { type: "application/xml" }));
+    element.dispatchEvent(new DragEvent("drop", {
+      bubbles: true, cancelable: true, dataTransfer, clientX, clientY, shiftKey: true,
+    }));
+  }, { source: chainCDXML(5), clientX, clientY });
+  await status.getByText(/Click or press Enter to place/).waitFor();
+  await undo();
+  await status.getByText("Placement cancelled", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), beforePreview);
+
+  // A single pending paste is undoable from the menu even on an empty drawing.
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  await canvas.waitFor();
+  await countBonds(0);
+  await pauseFileReads(page);
+  await paste("paused-menu-paste.cdxml", 2);
+  await tools.getByText("Edit", { exact: true }).click();
+  await tool("Undo");
+  await status.getByText("Import cancelled", { exact: true }).waitFor();
+  await finish("paused-menu-paste.cdxml");
+  assert.deepEqual(await geometry(), []);
+});
+
+test("a delayed Open cannot replace newer artwork or a newer file", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const { pending, finish } = await pauseFileReads(page);
   async function open(name, chainLength) {
     const buffer = Buffer.from(chainCDXML(chainLength));
     await tools.getByText("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/xml", buffer });
-    await page.waitForFunction(name => window.delayedFiles.has(name), name);
+    await pending(name);
   }
-  const finish = name => page.evaluate(name => {
-    window.delayedFiles.get(name)();
-    return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-  }, name);
 
   await tool("Benzene");
   await click(210, 210);
