@@ -5477,6 +5477,110 @@ test("resizing the drawing area keeps the artwork and pointer at the same scale"
     matrix.before[0]);
 });
 
+test("pan with Space during a drag and place a linked intermediate beyond the original viewport", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t, {
+    viewport: { width: 960, height: 650 },
+  });
+  await tool("Ring");
+  await click(155, 225);
+  await tool("Benzene");
+  await click(460, 225);
+  await tool("5-ring");
+  await click(775, 225);
+  await countBonds(17);
+  await tool("Arrow");
+  await drag([155, 225], [460, 225]);
+  await drag([460, 225], [775, 225]);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  await shafts.nth(1).waitFor({ state: "attached" });
+  await tool("Select");
+
+  const geometry = async () => ({
+    bonds: await lineGeometry(canvas),
+    shafts: await shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d"))),
+  });
+  const layer = canvas.locator("[data-canvas-layer]");
+  const pose = () => layer.getAttribute("transform");
+  const waitForLayer = previous => page.waitForFunction(pose =>
+    document.querySelector("[data-canvas-layer]").getAttribute("transform") !== pose, previous);
+  const status = page.getByRole("status");
+  const panning = status.getByText("Panning · Release Space to resume the drag", { exact: true });
+  const original = await geometry();
+  const initialPose = await pose();
+  const [a, b] = await Promise.all([lineEnd(canvas, 6, 1), lineEnd(canvas, 6, 2)]);
+  const x = (a[0] + b[0]) / 2, y = (a[1] + b[1]) / 2;
+  await page.mouse.dblclick(x, y);
+  await canvas.locator("[data-transform-frame]").waitFor();
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y + 35, { steps: 5 });
+  const preview = await geometry();
+  preview.shafts.forEach((path, i) => assert.notEqual(path, original.shafts[i]));
+  const previewEnd = await lineEnd(canvas, 6, 1);
+  await page.keyboard.down("Space");
+  await page.mouse.move(x, y - 190, { steps: 9 });
+  await waitForLayer(initialPose);
+  await panning.waitFor();
+  assert.deepEqual(await geometry(), preview);
+  const pannedEnd = await lineEnd(canvas, 6, 1);
+  near(pannedEnd[0], previewEnd[0], 0.01);
+  near(pannedEnd[1] - previewEnd[1], -225, 0.01);
+  const panned = await pose();
+  await page.keyboard.up("Space");
+  await panning.waitFor({ state: "detached" });
+  assert.deepEqual(await geometry(), preview);
+  await page.mouse.move(x, 525, { steps: 9 });
+  await page.mouse.up();
+  const moved = await geometry();
+  assert.equal(await pose(), panned);
+  assert.deepEqual(moved.bonds.slice(0, 6), original.bonds.slice(0, 6));
+  assert.deepEqual(moved.bonds.slice(15), original.bonds.slice(15));
+  moved.shafts.forEach((path, i) => assert.notEqual(path, preview.shafts[i]));
+  const canvasBox = await canvas.boundingBox();
+  const finalEnd = await lineEnd(canvas, 6, 1);
+  assert.ok(finalEnd[1] + previewEnd[1] - pannedEnd[1] > canvasBox.y + canvasBox.height);
+  moved.bonds.slice(6, 15).forEach((line, i) => {
+    near(bondLength(line), bondLength(original.bonds[i + 6]), 0.00004);
+  });
+  await screenshot(page, "pan-during-intermediate-drag.png");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), original);
+  assert.equal(await pose(), panned);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), moved);
+
+  const save = format => saveChainFixture(page, tools, "intermediate-after-pan", format);
+  const reactions = "C1CCCCC1>>c1ccccc1\nc1ccccc1>>C1CCCC1";
+  assert.equal((await save("smiles")).buffer.toString().trim(), reactions);
+  for (const format of ["cdxml", "cdx"]) {
+    const saved = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tool("New drawing");
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await countBonds(17);
+    assert.equal(await shafts.count(), 2);
+    const reopened = await lineGeometry(canvas);
+    // The ChemDraw exports can translate the complete drawing to the page margin.
+    const minimum = (lines, axis) => Math.min(...lines.flatMap(line => [line[axis], line[axis + 2]]));
+    const offset = [0, 1].map(axis => minimum(reopened, axis) - minimum(moved.bonds, axis));
+    const remaining = [...moved.bonds];
+    for (const stroke of reopened) {
+      const [x1, y1, x2, y2] = stroke.map((coordinate, i) => coordinate - offset[i % 2]);
+      const forward = [x1, y1, x2, y2], reverse = [x2, y2, x1, y1];
+      const matching = remaining.findIndex(expected => [forward, reverse].some(line =>
+        line.every((coordinate, i) => Math.abs(coordinate - expected[i]) < 0.012)));
+      assert.notEqual(matching, -1, `unmatched ${format} stroke at ${forward}`);
+      remaining.splice(matching, 1);
+    }
+    assert.equal(remaining.length, 0);
+    assert.equal((await save("smiles")).buffer.toString().trim(), reactions);
+  }
+});
+
 test("wheel navigation stays in the canvas and leaves a bond drag stable", async t => {
   const { page, canvas, tools, tool, drag, countBonds } = await drawing(t);
   const layer = canvas.locator("[data-canvas-layer]");

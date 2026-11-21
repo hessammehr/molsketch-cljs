@@ -604,6 +604,9 @@
 
       (#{"Backspace" "Delete"} key) true
 
+      (and (= " " key) (not align))
+      (do (when-not repeat? (swap! app-state editor/begin-drag-pan)) true)
+
       align (contains? #{"a" "c" "d" "g" "k" "p" "s" "x" "y" "z" "+" "=" "-"} lower)
 
       (and (= :ring mode) ring-key)
@@ -2225,7 +2228,7 @@
      ["Reshape an atom / duplicate a selection" "Option/Alt + drag"]
      ["Undo / redo" "⌘/Ctrl + Z / Shift + Z"] ["Copy as SMILES" "⌘/Ctrl + Shift + C"]
      ["Copy for ChemDraw" "⌘/Ctrl + Alt + C"]
-     ["Pan canvas" "Space + drag"] ["Fit drawing away from an atom / fit selection" "F / Shift + F"]
+     ["Pan canvas before or during a drag" "Hold Space"] ["Fit drawing away from an atom / fit selection" "F / Shift + F"]
      ["Cancel or return to Select" "Esc"]]]])
 
 (defn shortcuts-menu []
@@ -2607,6 +2610,9 @@
 
 (defn- touch-event? [event] (= "touch" (.-pointerType event)))
 
+(defn- canvas-point [state canvas event]
+  (some->> (events/svg-point canvas event) (editor/view-point (:view state))))
+
 (defn canvas-pointer-down! [{:keys [app-state] :as session} event]
   (when (#{0 1} (.-button event))
     (.preventDefault event)
@@ -2623,7 +2629,7 @@
         (or (:touch state) (:gesture state)) nil
         (and (:structure-preview state) (not (:pan modifiers)))
         (finish-structure-preview! session false)
-        :else (let [position (point session event)]
+        :else (when-let [position (canvas-point state canvas event)]
                 (.setPointerCapture canvas id)
                 (swap! app-state
                        (fn [state]
@@ -2637,13 +2643,15 @@
         (when-let [position (events/svg-point (.-currentTarget event) event)]
           (swap! app-state (case phase :move touch/move :up touch/release)
                  id position (modifiers session event))))
-      (let [{:keys [touch gesture]} @app-state
+      (let [{:keys [touch gesture] :as state} @app-state
             owner? (and gesture (= id (:pointer-id gesture)))]
         (when (and (not touch) (or (nil? gesture) owner?))
-          (case phase
-            :move (swap! app-state editor/pointer-move (point session event) (modifiers session event))
-            :up (when owner? (swap! app-state editor/pointer-up (point session event) (modifiers session event)))
-            :cancel (when owner? (swap! app-state #(-> % editor/cancel-gesture editor/pointer-leave)))))))))
+          (if (= :cancel phase)
+            (when owner? (swap! app-state #(-> % editor/cancel-gesture editor/pointer-leave)))
+            (when-let [position (canvas-point state (.-currentTarget event) event)]
+              (case phase
+                :move (swap! app-state editor/pointer-move position (modifiers session event))
+                :up (when owner? (swap! app-state editor/pointer-up position (modifiers session event)))))))))))
 
 (defn canvas-context-menu! [{:keys [app-state] :as session} event]
   (.preventDefault event)
@@ -2769,7 +2777,8 @@
        :else [toolbox session state document (or inspector? alignment branch)])
      [:div.canvas-wrap
       [:svg.canvas {:ref attach-canvas :role "application" :aria-label (or label "Chemical structure editor")
-                    :class (cond (= :transform (get-in state [:gesture :mode])) "transforming"
+                    :class (cond (get-in state [:gesture :drag-pan]) "panning"
+                                 (= :transform (get-in state [:gesture :mode])) "transforming"
                                  (= :symbol-move (get-in state [:gesture :mode])) "moving-symbol"
                                  (get-in state [:gesture :ring-interior?]) "moving-ring-interior"
                                  (= :arrow-handle (get-in state [:gesture :mode])) "reshaping-arrow"
@@ -2917,6 +2926,7 @@
                  (:limited? branch) "Limited by stereochemistry · Click or press Enter to apply"
                  :else "Move pointer or use ← → · Alt/Option for fine adjustment · Click or Enter to apply"))
              (when-let [placement (:reaction-extension state)] (editor/extension-status placement))
+             (when (get-in state [:gesture :drag-pan]) "Panning · Release Space to resume the drag")
              (editor/join-status state) (editor/transform-status state)
              (get-in state [:gesture :drag-hint])
              (when (and (= :select (:tool state)) (:painted-ring-hover state) (nil? (:gesture state)))

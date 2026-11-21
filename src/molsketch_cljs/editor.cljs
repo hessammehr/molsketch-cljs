@@ -2198,11 +2198,22 @@
         (update state :gesture assoc :preview nil :clearance-error (.-message error) :drag-hint (.-message error))
         (throw error)))))
 
+(defn begin-drag-pan [{:keys [gesture pointer-offset touch view] :as state}]
+  (if (and gesture (not touch) (not= :pan (:mode gesture)) pointer-offset (nil? (:drag-pan gesture)))
+    (assoc-in state [:gesture :drag-pan] {:view view :offset pointer-offset})
+    state))
+
+(defn- pan-during-drag [{:keys [pointer-offset] :as state} {:keys [view offset]}]
+  (let [[dx dy] (v/scale (v/displacement offset pointer-offset) (/ 1 (:zoom view)))]
+    (assoc state :view (-> view (update :x - dx) (update :y - dy)))))
+
 (defn pointer-move [state point modifiers]
-  (if-let [{:keys [mode start last base view] :as gesture} (:gesture state)]
+  (if-let [{:keys [mode start last base view drag-pan] :as gesture} (:gesture state)]
     (let [delta (movement start point modifiers)
-          state (assoc-in (track-pointer state point modifiers) [:gesture :last] point)]
-      (case mode
+          state (cond-> (track-pointer state point modifiers)
+                  (not drag-pan) (assoc-in [:gesture :last] point))]
+      (case (if drag-pan :drag-pan mode)
+        :drag-pan (pan-during-drag state drag-pan)
         :move (if (and (:branch-side gesture) (not (:alt modifiers)))
                 (preview-branch-drag state gesture point modifiers)
                 (preview-translation state gesture delta modifiers))
@@ -2315,6 +2326,8 @@
 (defn refresh-modifiers [state modifiers]
   (let [{:keys [mode start last]} (:gesture state)]
     (cond
+      (get-in state [:gesture :drag-pan]) (update state :pointer-modifiers merge modifiers)
+
       (and (#{:move :symbol-move :transform :bond :chain :ring :shape :template :bridge :arrow :arrow-handle :box :lasso} mode)
            (or (not= start last) (#{:ring :template :bridge :box :lasso} mode)))
       (pointer-move state last modifiers)
@@ -2353,7 +2366,9 @@
            :message (if attachment-warning "Reaction step linked in a separate scheme" "Reaction step linked"))))
 
 (defn pointer-up [state point modifiers]
-  (let [{:keys [mode base start] :as gesture} (:gesture state)
+  (let [{:keys [mode base start last drag-pan] :as gesture} (:gesture state)
+        state (if drag-pan (update (pointer-move state point modifiers) :gesture dissoc :drag-pan) state)
+        point (if drag-pan last point)
         state (pointer-move state point modifiers)
         doc (document state)
         moved? (> (v/distance start point) (/ 3 (get-in state [:view :zoom])))]
@@ -2590,25 +2605,28 @@
                  :hover nil :message (if (= scope :route) "Reaction route selected" "Reaction step selected"))))
 
 (defn release-space [state]
-  (let [select? (and (:space state)
-                     (not-any? state [:space-panned? :gesture :alignment :branch-edit :reaction-edit :reaction-extension
-                                     :alternative-edit]))
-        scope (if (= :route (:space state)) :route :step)
-        state (dissoc state :space :space-panned?)]
-    (if select?
-      (let [pointed (when-let [point (pointer-position state)]
-                      (let [item (target state point)]
-                        (if-let [[atom] (:face (painted-ring-at state point item))]
-                          [:nodes atom]
-                          item)))
-            [single & more] (:selection state)
-            item (or pointed (when-not (seq more) single))]
-        (or (case (first item)
-              (:nodes :bonds) (select-molecule state item false)
-              :objects (select-reaction-artwork state (second item) scope false)
-              nil)
-            (assoc state :tool :select :message nil)))
-      state)))
+  (let [{:keys [last drag-pan]} (:gesture state)]
+    (if drag-pan
+      (pointer-move (update state :gesture dissoc :drag-pan) last (:pointer-modifiers state))
+      (let [select? (and (:space state)
+                         (not-any? state [:space-panned? :gesture :alignment :branch-edit :reaction-edit :reaction-extension
+                                         :alternative-edit]))
+            scope (if (= :route (:space state)) :route :step)
+            state (dissoc state :space :space-panned?)]
+        (if select?
+          (let [pointed (when-let [point (pointer-position state)]
+                          (let [item (target state point)]
+                            (if-let [[atom] (:face (painted-ring-at state point item))]
+                              [:nodes atom]
+                              item)))
+                [single & more] (:selection state)
+                item (or pointed (when-not (seq more) single))]
+            (or (case (first item)
+                  (:nodes :bonds) (select-molecule state item false)
+                  :objects (select-reaction-artwork state (second item) scope false)
+                  nil)
+                (assoc state :tool :select :message nil)))
+          state)))))
 
 (defn delete-items
   ([state] (delete-items state (if (seq (:selection state)) (:selection state) (active-selection state))))

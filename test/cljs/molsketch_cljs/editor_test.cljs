@@ -776,6 +776,23 @@
     (is (= -40 (get-in state [:view :y])))
     (is (empty? (get-in state [:history :past])))))
 
+(deftest panning-during-a-bond-drag-keeps-its-endpoint-on-the-pointer
+  (let [initial (assoc (e/create m/blank) :tool :bond)
+        free {:alt true}
+        drawn (-> initial (e/pointer-down [100 100] free) (e/pointer-move [140 100] free))
+        panned (-> drawn e/begin-drag-pan (e/pointer-move [170 70] free))
+        resumed (e/release-space panned)
+        placed (e/pointer-up panned [150 115] free)
+        cancelled (e/cancel-gesture panned)]
+    (is (= {:x -50 :y 10 :zoom 2.5} (:view panned) (:view resumed) (:view cancelled)))
+    (is (= [140 100] (e/pointer-position panned) (e/pointer-position resumed)))
+    (is (= (e/document drawn) (e/document panned) (e/document resumed) (e/document placed)))
+    (is (= m/blank (e/document cancelled) (e/document (e/undo placed))))
+    (is (identical? (:history initial) (:history panned) (:history cancelled)))
+    (is (= {:x -60 :y -5 :zoom 2.5} (:view placed) (:view (e/undo placed))))
+    (is (nil? (get-in resumed [:gesture :drag-pan])))
+    (is (nil? (:gesture placed)))))
+
 (deftest fitted-view-centres-the-drawing-in-the-real-viewport
   (let [{:keys [x y zoom]} (e/fitted-view [10 20 610 1020] [900 740])]
     (is (= 0.66 zoom))
