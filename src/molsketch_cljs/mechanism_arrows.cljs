@@ -192,21 +192,35 @@
   (when (:point contact)
     (fit-ends document arrow {end contact})))
 
-(defn refit-transformed-anchors [before after]
+(defn- moved-anchors [original arrow]
+  (keep (fn [end]
+          (when-let [anchor (get-in arrow [:anchors end])]
+            (when (and (= anchor (get-in original [:anchors end])) (not= (original end) (arrow end)))
+              [end anchor])))
+        [:from :to]))
+
+(defn refit-transformed-anchors [before after & [require-clearance?]]
   ;; Upright type and stroke widths do not follow the coordinate transform.
   (reduce-kv (fn [document id original]
                (let [arrow (get-in document [:objects id])
-                     contacts (into (array-map)
-                                    (keep (fn [end]
-                                            (when-let [anchor (get-in arrow [:anchors end])]
-                                              (when (and (= anchor (get-in original [:anchors end]))
-                                                         (not= (original end) (arrow end)))
-                                                (when-let [contact (attached-contact after (arrow end) anchor)]
-                                                  [end contact])))))
-                                    [:from :to])]
-                 (if-let [fitted (when (seq contacts) (fit-ends after arrow contacts))]
-                   (cond-> document (not= fitted arrow) (assoc-in [:objects id] fitted))
-                   document)))
+                     moved (moved-anchors original arrow)
+                     contacts (into (array-map) (keep (fn [[end anchor]]
+                                                        (when-let [contact (attached-contact after (arrow end) anchor)]
+                                                          [end contact]))) moved)
+                     fitted (when (seq contacts) (fit-ends after arrow contacts))]
+                 (cond
+                   (and require-clearance?
+                        (or (and (seq contacts) (nil? fitted))
+                            (some (fn [[end anchor]]
+                                    (and (nil? (contacts end)) (attached-contact before (original end) anchor))) moved)))
+                   (throw (ex-info "Leave more space between the attached mechanism arrow ends"
+                                   {:feature :mechanism-clearance :arrow id}))
+
+                   (and fitted (or (not= (:anchors fitted) (:anchors arrow))
+                                   (some #(> (v/distance-squared (fitted %) (arrow %)) 1e-16) [:from :to])))
+                   (assoc-in document [:objects id] fitted)
+
+                   :else document)))
              after (:objects before)))
 
 (defn- reclip-end [before after arrow end anchor]

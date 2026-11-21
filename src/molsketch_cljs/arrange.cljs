@@ -697,15 +697,17 @@
           rotated (rotate document selection angle origin)]
       (drawing/reflow-imported-labels document rotated #{fixed}))))
 
-(defn scale [document selection factor origin]
+(defn- scale-artwork [document selection factor origin]
   (if (= 1 factor) document
     (let [origin (or origin (center (bounds document selection)))
           resize #(v/transform-with-origin (fn [p] (v/scale p factor)) % origin)]
       (if-let [[id caption] (single-caption document selection)]
         (let [size (:font-size (drawing/style document caption))]
           (assoc-in document [:objects id] (captions/scale-type (update caption :pos resize) size factor)))
-        (mechanism-arrows/refit-transformed-anchors document
-          (transform-artwork document (transform-items document selection) resize))))))
+        (transform-artwork document (transform-items document selection) resize)))))
+
+(defn scale [document selection factor origin]
+  (mechanism-arrows/refit-transformed-anchors document (scale-artwork document selection factor origin) true))
 
 (defn placement-center [document selection]
   (let [selection (m/expand-selection document selection)
@@ -715,12 +717,13 @@
 (defn transform [document selection {:keys [at angle factor] :or {angle 0 factor 1}}]
   (let [selection (m/expand-selection document selection)
         pivot (placement-center document selection)
-        result (-> document (scale selection factor pivot) (rotate selection (mod angle 360) pivot))
+        scaled (mechanism-arrows/refit-transformed-anchors document (scale-artwork document selection factor pivot))
+        result (rotate scaled selection (mod angle 360) pivot)
         delta (v/displacement (placement-center result selection) (or at pivot))]
     (when-not (every? js/Number.isFinite delta)
       (throw (ex-info "The transform exceeds the drawing’s coordinate range" {})))
-    (if (every? zero? delta) result
-      (translate result selection delta))))
+    (mechanism-arrows/refit-transformed-anchors document
+      (if (every? zero? delta) result (translate result selection delta)) true)))
 
 (defn- box-frame [[l t r b :as box] zoom pair & [to-world]]
   (let [point (or to-world

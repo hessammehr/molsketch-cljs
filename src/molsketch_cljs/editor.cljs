@@ -2068,20 +2068,28 @@
 (defn preview-transform [state gesture point modifiers]
   (let [{:keys [base selection frame grip start]} gesture]
     (if-let [{:keys [pivot operation value] :as transform} (arrange/frame-transform frame grip start point modifiers)]
-      (let [preview (case operation
-                      :rotate (arrange/rotate base selection value pivot)
-                      :scale (arrange/scale base selection value pivot)
-                      :stretch (brackets/stretch-pair base (:pair frame) value pivot))]
-        (update state :gesture assoc :transformation transform :preview preview))
+      (try
+        (let [preview (case operation
+                        :rotate (arrange/rotate base selection value pivot)
+                        :scale (arrange/scale base selection value pivot)
+                        :stretch (brackets/stretch-pair base (:pair frame) value pivot))]
+          (update state :gesture #(assoc (dissoc % :error) :transformation transform :preview preview)))
+        (catch :default error
+          (if (= :mechanism-clearance (:feature (ex-data error)))
+            (update state :gesture #(assoc (dissoc % :preview :transformation) :error (.-message error)))
+            (throw error))))
       state)))
 
 (defn transform-status [state]
-  (let [{:keys [operation value]} (get-in state [:gesture :transformation])]
-    (when value
-      (case operation
-        :rotate (str "Rotation " (js/Math.round value) "°")
-        :stretch "Resizing brackets · Shift keeps proportions · Alt from centre"
-        :scale (str "Scale " (js/Math.round (* value 100)) "%")))))
+  (let [{:keys [mode transformation error]} (:gesture state)
+        {:keys [operation value]} transformation]
+    (when (= :transform mode)
+      (or error
+          (when value
+            (case operation
+              :rotate (str "Rotation " (js/Math.round value) "°")
+              :stretch "Resizing brackets · Shift keeps proportions · Alt from centre"
+              :scale (str "Scale " (js/Math.round (* value 100)) "%")))))))
 
 (defn- preview-region-selection [state {:keys [base before-selection]} enclosed {:keys [shift]}]
   (assoc-in state [:gesture :selection-preview]
@@ -2311,9 +2319,11 @@
                              (or (not endpoint?) (> (v/distance from to) (:line-width (drawing/style doc arrow)))))
                         (commit state doc)
                         :else (cancel state)))
-      :transform (if (and moved? (not= base doc))
-                   (assoc (commit state doc) :message (transform-status state))
-                   (cancel state))
+      :transform (if-let [error (get-in state [:gesture :error])]
+                   (assoc (cancel state) :message error)
+                   (if (and moved? (not= base doc))
+                     (assoc (commit state doc) :message (transform-status state))
+                     (cancel state)))
       :bridge (finish-bridge-drag state point modifiers moved?)
       :ring (if (get-in state [:gesture :error]) (cancel state)
               (assoc (commit state doc) :selection (get-in state [:gesture :selection])
@@ -2363,7 +2373,9 @@
             factor (/ (transform-number :percent percent) 100)]
         (assoc state :transform-edit (assoc draft :preview (arrange/transform base selection {:at at :angle angle :factor factor}))))
       (catch :default error
-        (assoc state :transform-edit (assoc draft :error (.-message error) :error-field (:field (ex-data error))))))))
+        (let [{:keys [feature] marked-field :field} (ex-data error)]
+          (assoc state :transform-edit (assoc draft :error (.-message error)
+                                                   :error-field (or marked-field (when (= :mechanism-clearance feature) field)))))))))
 
 (defn begin-transform-edit [state]
   (let [state (cancel state)

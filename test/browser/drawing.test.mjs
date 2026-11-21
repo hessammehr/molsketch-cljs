@@ -12482,6 +12482,44 @@ test("transform a mechanism arrow with both isotope-labelled molecules", async t
 
   await tool("Select");
   const dialog = page.getByRole("dialog", { name: "Transform selection", exact: true });
+  const crowded = "Leave more space between the attached mechanism arrow ends";
+  await canvas.press("ControlOrMeta+a");
+  await canvas.press("Shift+d");
+  await dialog.getByLabel("Scale (%)").fill("2");
+  await dialog.getByRole("alert").getByText(crowded, { exact: true }).waitFor();
+  assert.ok(await dialog.getByRole("button", { name: "Apply" }).isDisabled());
+  await waitPath(original);
+  await dialog.getByLabel("Scale (%)").press("Enter");
+  await dialog.waitFor();
+  await dialog.getByLabel("Scale (%)").fill("55");
+  await dialog.getByRole("alert").waitFor({ state: "detached" });
+  assert.ok(await dialog.getByRole("button", { name: "Apply" }).isEnabled());
+  await checkSpacing();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await waitPath(original);
+
+  const gripCentre = async id => {
+    const { x, y, width, height } = await canvas.locator(`[data-transform-handle="${id}"]`).boundingBox();
+    return [x + width / 2, y + height / 2];
+  };
+  const corner = await gripCentre(2);
+  const opposite = await gripCentre(0);
+  const gripAt = factor => opposite.map((value, i) => value + factor * (corner[i] - value));
+  const blockedDrag = page.getByRole("status").getByText(crowded, { exact: true });
+  await page.mouse.move(...corner);
+  await page.mouse.down();
+  await page.mouse.move(...gripAt(0.04));
+  await blockedDrag.waitFor();
+  await waitPath(original);
+  await page.mouse.move(...gripAt(0.7));
+  await blockedDrag.waitFor({ state: "detached" });
+  await checkSpacing();
+  assert.notEqual(await path(), original);
+  await page.mouse.move(...gripAt(0.04));
+  await blockedDrag.waitFor();
+  await page.mouse.up();
+  await waitPath(original);
+
   const scale = async () => {
     await canvas.press("ControlOrMeta+a");
     await canvas.press("Shift+d");

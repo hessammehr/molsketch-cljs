@@ -135,6 +135,23 @@
         (is (not= (select-keys arrow [:from :to]) (select-keys fitted [:from :to])))
         (is (= (:anchors arrow) (:anchors fitted) (:anchors other)))))))
 
+(deftest scaling-protects-mechanism-attachments-to-painted-bonds
+  (let [document (-> (assoc m/blank :nodes {1 {:pos [50 80]} 2 {:pos [50 60] :elem :O :isotope 18}
+                                           3 {:pos [110 80]} 4 {:pos [110 60] :elem :O :isotope 17}})
+                     (m/connect 1 2 {:order 2})
+                     (m/connect 3 4 {:order 2}))
+        from {:item [:bonds 5] :fraction 0.5}
+        to {:item [:bonds 6] :fraction 0.5}
+        curve (arrows/set-handle {:kind :arrow :arrow-type :normal :from [52 70] :to [108 70]} :bend [80 63])
+        tailed (mechanism-arrows/attach-end document curve :from (mechanism-arrows/attached-contact document (:from curve) from))
+        fitted (mechanism-arrows/attach-end document tailed :to (mechanism-arrows/attached-contact document (:to tailed) to))
+        drawing (assoc-in document [:objects 7] fitted)
+        items (m/all-items drawing)
+        scaled (arrange/scale drawing items 0.7 [80 70])]
+    (is (= {:from from :to to} (:anchors fitted) (get-in scaled [:objects 7 :anchors])))
+    (is (thrown-with-msg? js/Error #"Leave more space" (arrange/scale drawing items 0.02 [80 70])))
+    (is (thrown-with-msg? js/Error #"Leave more space" (arrange/transform drawing items {:factor 0.02})))))
+
 (deftest chemdraw-resaved-mechanism-attachments-resolve-renumbered-arrows
   (let [path "test/fixtures/native/mechanism-attachments-roundtrip"]
     (doseq [document [(cdxml/read (fs/readFileSync (str path ".cdxml") "utf8"))
