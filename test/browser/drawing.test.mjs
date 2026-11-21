@@ -9563,6 +9563,114 @@ test("drag a free plus sign to add a coproduct without redrawing the route", asy
   }
 });
 
+test("link existing captions and a reagent while drawing a reaction arrow", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const condition = side => canvas.locator(`[data-arrow-condition="${side}"]`);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const caption = text => canvas.locator("text").filter({ hasText: new RegExp(`^${text}$`) });
+  const status = page.getByRole("status");
+  await tool("Ring");
+  await click(195, 358);
+  await click(595, 358);
+  await countBonds(12);
+  for (const [text, x, y] of [["EtOH", 319, 315], ["Heat", 340, 415], ["Notebook", 355, 238]]) {
+    await tool("Text");
+    await click(x, y);
+    const editor = page.getByRole("dialog", { name: "Place caption" });
+    await editor.getByRole("textbox", { name: "Caption", exact: true }).fill(text);
+    await editor.getByRole("button", { name: "Place", exact: true }).click();
+    await caption(text).waitFor();
+  }
+  await tool("Select");
+  await click(430, 316);
+  await canvas.press("n");
+  await caption("NH3").waitFor();
+  const positions = async () => {
+    const results = [];
+    for (const name of ["EtOH", "NH3", "Heat", "Notebook"]) {
+      results.push(await caption(name).evaluate(text => [text.getAttribute("x"), text.getAttribute("y")].map(Number)));
+    }
+    return results;
+  };
+  const original = await positions();
+  await tool("Arrow");
+
+  async function startArrow() {
+    await page.mouse.move(...await point([195, 358]));
+    await page.mouse.down();
+    await page.mouse.move(...await point([595, 358]), { steps: 5 });
+    await condition("above").nth(1).waitFor();
+    await condition("below").waitFor();
+  }
+  await startArrow();
+  await screenshot(page, "link-existing-conditions-preview.png");
+  await page.keyboard.down("Alt");
+  await condition("above").first().waitFor({ state: "detached" });
+  await page.keyboard.up("Alt");
+  await condition("above").nth(1).waitFor();
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await condition("above").first().waitFor({ state: "detached" });
+  assert.equal(await shafts.count(), 0);
+  assert.deepEqual(await positions(), original);
+
+  await startArrow();
+  await page.mouse.up();
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  assert.deepEqual(await positions(), original);
+  await tool("Select");
+
+  async function save(format) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
+    const name = `condition-first-step.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder && format !== "smiles") await download.saveAs(resolve(folder, name));
+    return { name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) };
+  }
+
+  await canvas.press("ControlOrMeta+z");
+  await shafts.waitFor({ state: "detached" });
+  assert.deepEqual(await positions(), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await shafts.waitFor({ state: "attached" });
+  assert.equal((await save("smiles")).buffer.toString().trim(), "C1CCCCC1>N>C1CCCCC1");
+  const xml = await save("cdxml");
+  const step = new DOMParser().parseFromString(xml.buffer.toString(), "application/xml").getElementsByTagName("step")[0];
+  assert.equal(step.getAttribute("ReactionStepObjectsAboveArrow").trim().split(/\s+/).length, 2);
+  assert.ok(step.getAttribute("ReactionStepObjectsBelowArrow"));
+  const binary = await save("cdx");
+
+  for (const file of [xml, binary]) {
+    const menu = tools.getByText("File", { exact: true });
+    await menu.click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await menu.click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await countBonds(12);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "C1CCCCC1>N>C1CCCCC1");
+    const before = await positions();
+    const [x, y] = await shafts.evaluate(shaft => {
+      const start = shaft.getPointAtLength(shaft.getTotalLength() * 0.25).matrixTransform(shaft.getScreenCTM());
+      return [start.x, start.y];
+    });
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y + 32, { steps: 5 });
+    await page.mouse.up();
+    await page.waitForFunction(previous => {
+      const label = [...document.querySelectorAll("svg.canvas text")].find(node => node.textContent === "EtOH");
+      return Number(label.getAttribute("y")) > previous + 3;
+    }, before[0][1]);
+    const moved = await positions();
+    for (const index of [1, 2]) near(moved[index][1] - before[index][1], moved[0][1] - before[0][1], 0.02);
+    assert.deepEqual(moved[3], before[3]);
+  }
+});
+
 test("link and move the molecules on both plus-separated sides of a reaction", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Bond");

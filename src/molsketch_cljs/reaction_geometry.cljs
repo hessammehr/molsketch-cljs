@@ -412,22 +412,59 @@
       {:source source :center (v/box-center (drawing/bounds document atoms (when object [object])))
        :destinations (delay (vec (condition-destinations document steps)))})))
 
+(defn- condition-at-point [point {:keys [frame slices] :as target} unit]
+  (let [{:keys [origin length axis normal above-side]} frame
+        delta (v/displacement origin point)
+        along (v/inner-product axis delta)]
+    (when (< 0 along length)
+      (when-let [outward (shaft-offset slices along (v/inner-product normal delta))]
+        (let [distance (abs outward)]
+          (when (<= distance (* 1.8 unit))
+            (assoc target :distance distance
+                   :role (if (or (< distance (* 0.2 unit)) (pos? (* above-side outward))) :above :below))))))))
+
+(defn new-arrow-condition-context [document boxes]
+  (let [steps (condition-steps document)]
+    {:destinations (vec (condition-destinations document steps))
+     :conditions
+     (concat (for [[id object] (:objects document)
+                   :when (and (= :text (:kind object)) (not (:overall-charge? object))
+                              (not (m/alternative-definition document [:objects id])))
+                   :let [{:keys [path entry]} (condition-source document steps id)]
+                   :when (and entry (nil? path))]
+               {:entry entry :box (drawing/bounds document [] [id])})
+             (for [[atoms box] boxes
+                   :let [{:keys [path entry]} (reagent-source document steps atoms)]
+                   :when (and entry (nil? path))]
+               {:entry entry :box box}))}))
+
+(defn new-arrow-conditions [document {:keys [conditions destinations]} arrow roles]
+  (when-let [frame (arrow-frame document arrow)]
+    (let [unit (:bond-length (drawing/style document arrow))
+          participants (into #{} cat (mapcat roles m/reaction-molecule-roles))]
+      (sort-by :along
+               (for [{:keys [entry box] :as condition} conditions
+                     :when (not-any? participants (:atoms entry))
+                     :let [point (v/box-center box)
+                           target (condition-at-point point {:frame frame} unit)
+                           {:keys [inside side along]} (projected-box frame box)]
+                     ;; Keep the authored pose and only predict a role for clear, local artwork.
+                     :when (and target (< 0 (first along) (second along) (:length frame))
+                                (>= inside (+ (shaft-edge frame side) (* 0.12 unit)))
+                                (not-any? (fn [other]
+                                            (when-let [nearby (condition-at-point point other unit)]
+                                              (<= (:distance nearby) (+ (:distance target) (* 0.2 unit)))))
+                                          destinations))]
+                 (assoc condition :role (if (= side (:above-side frame)) :above :below)
+                        :along (first along)))))))
+
 (defn condition-drop [document {:keys [source center destinations]} offset]
   (let [point (v/translate center offset)
         unit (get-in document [:style :bond-length])
         margin (* 0.2 unit)
         link? (nil? (:path source))
-        nearby (for [{:keys [frame slices] :as target} @destinations
-                     :let [{:keys [origin length axis normal above-side]} frame
-                           delta (v/displacement origin point)
-                           along (v/inner-product axis delta)]
-                     :when (< 0 along length)
-                     :let [outward (shaft-offset slices along (v/inner-product normal delta))]
-                     :when (some? outward)
-                     :let [distance (abs outward)]
-                     :when (and (<= distance (* 1.8 unit)) (or link? (<= margin distance)))]
-                 (assoc target :distance distance
-                        :role (if (or (< distance margin) (pos? (* above-side outward))) :above :below)))
+        nearby (into [] (comp (keep #(condition-at-point point % unit))
+                              (filter #(or link? (<= margin (:distance %))))) @destinations)
         [{:keys [path role arrow distance] :as target} other] (sort-by :distance nearby)]
     (when (and target (not= [path role] ((juxt :path :role) source))
                (or (nil? other) (> (- (:distance other) distance) margin)))

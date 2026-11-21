@@ -918,8 +918,9 @@
        ^{:key [kind item]}
        [:rect {:x (- l padding) :y (- t padding) :width (+ (- r l) (* 2 padding))
                :height (+ (- b t) (* 2 padding)) :rx padding
-               :data-arrow-participant (when (not= :separator kind) (name kind))
+               :data-arrow-participant (when (#{:reactant :product} kind) (name kind))
                :data-arrow-separator (when (= :separator kind) item)
+               :data-arrow-condition (when (#{:above :below} kind) (name kind))
                :stroke (when error "#A86B00") :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))}]))
    (when-let [{:keys [arrow role]} (get-in state [:gesture :condition-drop])]
      (let [[l t r b] (picking/object-box document arrow)
@@ -2213,6 +2214,8 @@
                (or (editor/arrow-item? (editor/document state) (:hover state)) (editor/selected-arrow state))
                "Drag the shaft to move · Use the centre handle to bend"
                (:error reaction-link) (str (:error reaction-link) " · Alt draws freely")
+               (some #(seq (get-in reaction-link [:roles %])) [:above :below])
+               "Release to link the step and its conditions · Alt draws freely"
                (seq (get-in reaction-link [:roles :pluses])) "Release to link the molecules and plus signs · Alt draws freely"
                reaction-link "Release to link this reaction step · Alt draws freely"
                (and reaction-source (get-in state [:pointer-modifiers :alt])) "Drawing freely · Release Alt to link molecules"

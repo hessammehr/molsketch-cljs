@@ -1042,7 +1042,9 @@
                                   (= mode :bond) (assoc :bond-properties (:bond-properties state {:order 1 :display :solid}))
                                   reaction-source (assoc :reaction-source reaction-source
                                                          :reaction-context (delay (let [boxes (reaction-geometry/participant-boxes doc)]
-                                                                                    {:boxes boxes :reading (reaction-suggestions/direct-context doc boxes)})))
+                                                                                    {:boxes boxes
+                                                                                     :reading (reaction-suggestions/direct-context doc boxes)
+                                                                                     :conditions (reaction-geometry/new-arrow-condition-context doc boxes)})))
                                   reaction-end (assoc :reaction-end reaction-end)
                                   carries-conditions? (assoc :carries-conditions? true)
                                   grip (assoc :frame frame :grip grip)))
@@ -1637,15 +1639,19 @@
       (let [arrow (assoc arrow :from start :to end)]
         (arrows/set-handle arrow :bend (arrows/bend-point arrow requested))))))
 
-(defn- reaction-link-preview [document {:keys [boxes reading]} id arrow source product]
+(defn- reaction-link-preview [document {:keys [boxes reading conditions]} id arrow source product]
   (let [link (reaction-geometry/arrow-between document boxes source product arrow)
         roles (reaction-suggestions/direct-roles reading id (:arrow link) source product)
         participants (for [[kind role] [[:reactant :reactants] [:product :products]]
                            atoms (get roles role)]
                        {:kind kind :item atoms :box (boxes (set atoms))})
         separators (for [id (:pluses roles)]
-                     {:kind :separator :item id :box (get-in reading [:plus-boxes id])})]
-    (assoc link :roles roles :highlights (into (vec participants) separators))))
+                     {:kind :separator :item id :box (get-in reading [:plus-boxes id])})
+        nearby (when-let [arrow (:arrow link)] (reaction-geometry/new-arrow-conditions document conditions arrow roles))
+        highlights (for [{:keys [role entry box]} nearby]
+                     {:kind role :item (or (:object entry) (:atoms entry)) :box box})]
+    (assoc link :roles (reduce (fn [result {:keys [role entry]}] (update result role (fnil conj []) entry)) roles nearby)
+           :highlights (into (vec participants) (concat separators highlights)))))
 
 (defn- preview-arrow-drag [state base start end modifiers view]
   (let [id (m/next-id base)

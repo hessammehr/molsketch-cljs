@@ -528,6 +528,55 @@
     (is (= direct (read (assoc-in suggestion-document [:objects 9 :pos] [43 119]) #{2} #{3})))
     (is (= direct (read (assoc-in suggestion-document [:objects 13] {:kind :arrow :from [46 90] :to [60 90]}) #{2} #{3})))))
 
+(deftest drawing-an-arrow-only-adopts-clear-unclaimed-conditions
+  (let [document (assoc m/blank
+                        :nodes {1 {:pos [10 55]} 2 {:pos [144 55]} 3 {:pos [103 42] :elem :N}
+                                4 {:pos [10 25]} 5 {:pos [144 25]}}
+                        :objects {6 {:kind :text :pos [54 49] :text "EtOH"}
+                                  7 {:kind :text :pos [52 75] :text "Heat"}
+                                  8 {:kind :text :pos [86 44] :text "Both"}
+                                  9 {:kind :text :pos [87 49] :text "Owned"}
+                                  10 {:kind :text :pos [55 58] :text "On shaft"}
+                                  11 {:kind :text :pos [116 49] :text "Outside"}
+                                  12 {:kind :arrow :from [30 25] :to [126 25]}}
+                        :schemes {13 [{:id 14 :arrows [12] :reactants [[4]] :products [[5]] :above [{:object 9}]}]})
+        arrow {:kind :arrow :from [30 55] :to [126 55]}
+        expected #{{:role :above :entry {:object 6}} {:role :above :entry {:atoms [3]}} {:role :below :entry {:object 7}}}
+        read (fn [document arrow roles]
+               (into #{} (map #(select-keys % [:role :entry]))
+                     (geometry/new-arrow-conditions document
+                                                    (geometry/new-arrow-condition-context document (geometry/participant-boxes document))
+                                                    arrow roles)))]
+    (is (= expected (read document arrow {:reactants [[1]] :products [[2]]})))
+    (is (= expected (read document (assoc arrow :from (:to arrow) :to (:from arrow)) {:reactants [[2]] :products [[1]]})))
+    (is (= (disj expected {:role :above :entry {:atoms [3]}})
+           (read document arrow {:reactants [[1] [3]] :products [[2]]})))
+    (is (= (conj expected {:role :above :entry {:object 8}} {:role :above :entry {:object 9}})
+           (read (dissoc document :schemes) arrow {:reactants [[1]] :products [[2]]})))))
+
+(deftest condition-first-native-resave-retains-placements-and-intended-roles
+  (let [load-drawing #(cdxml/read (fs/readFileSync (str "test/fixtures/" % "/condition-first-step.cdxml") "utf8"))
+        browser (load-drawing "transfer")
+        native (load-drawing "native")
+        expected-above #{"EtOH" [:N]}
+        condition-values (fn [document role]
+                           (let [[step] (reaction-smiles/steps document)]
+                             (into #{} (map (fn [{:keys [atoms object]}]
+                                             (if atoms
+                                               (mapv #(get-in document [:nodes % :elem]) atoms)
+                                               (get-in document [:objects object :text])))) (step role))))
+        positions (fn [document]
+                    (into (into {} (map (fn [[id node]] [id (:pos node)])) (:nodes document))
+                          (keep (fn [[_ object]] (when (= :text (:kind object)) [(:text object) (:pos object)])))
+                          (:objects document)))
+        before (positions browser)
+        after (positions native)]
+    (is (= expected-above (condition-values browser :above)))
+    (is (every? (condition-values native :above) expected-above))
+    (is (= #{"Heat"} (condition-values browser :below) (condition-values native :below)))
+    (is (= (set (keys before)) (set (keys after))))
+    (is (every? (fn [[id point]] (< (v/distance point (after id)) 0.002)) before))))
+
 (deftest placing-a-separator-keeps-existing-reaction-roles
   (let [step {:id 21 :reactants [[2]] :products [[3]] :arrows [8] :above [{:object 10}]}
         base (-> suggestion-document

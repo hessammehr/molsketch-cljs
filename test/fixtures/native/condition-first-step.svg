@@ -1,0 +1,29 @@
+<?xml version="1.0" standalone="no" ?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg width="194px" height="83px" viewBox="0 0 194 83" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" >
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -41 -66)" d="M 1021.25,2704.32 L 1010.78,2722.46 L 861.557,2464 L 882.505,2464 L 1021.25,2704.32 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -41 -66)" d="M 1298.75,2704.32 L 1309.22,2722.46 L 1010.78,2722.46 L 1021.25,2704.32 L 1298.75,2704.32 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -41 -66)" d="M 1437.49,2464 L 1458.44,2464 L 1309.22,2722.46 L 1298.75,2704.32 L 1437.49,2464 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -41 -66)" d="M 1298.75,2223.68 L 1309.22,2205.54 L 1458.44,2464 L 1437.49,2464 L 1298.75,2223.68 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -41 -66)" d="M 1021.25,2223.68 L 1010.78,2205.54 L 1309.22,2205.54 L 1298.75,2223.68 L 1021.25,2223.68 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -41 -66)" d="M 882.505,2464 L 861.557,2464 L 1010.78,2205.54 L 1021.25,2223.68 L 882.505,2464 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -41 -66)" d="M 4221.25,2704.32 L 4210.78,2722.46 L 4061.56,2464 L 4082.51,2464 L 4221.25,2704.32 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -41 -66)" d="M 4498.75,2704.32 L 4509.22,2722.46 L 4210.78,2722.46 L 4221.25,2704.32 L 4498.75,2704.32 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -41 -66)" d="M 4637.49,2464 L 4658.44,2464 L 4509.22,2722.46 L 4498.75,2704.32 L 4637.49,2464 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -41 -66)" d="M 4498.75,2223.68 L 4509.22,2205.54 L 4658.44,2464 L 4637.49,2464 L 4498.75,2223.68 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -41 -66)" d="M 4221.25,2223.68 L 4210.78,2205.54 L 4509.22,2205.54 L 4498.75,2223.68 L 4221.25,2223.68 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -41 -66)" d="M 4082.51,2464 L 4061.56,2464 L 4210.78,2205.54 L 4221.25,2223.68 L 4082.51,2464 Z " />
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 108.153 43.9864)" style="font:normal normal normal 200px 'Helvetica'" >
+NH</text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 122.597 46.2862)" style="font:normal normal normal 150px 'Helvetica'" >
+3</text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 66.6 40)" style="font:normal normal normal 200px 'Helvetica'" >
+EtOH</text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 75 80)" style="font:normal normal normal 200px 'Helvetica'" >
+Heat</text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 81 9.2)" style="font:normal normal normal 200px 'Helvetica'" >
+Notebook</text>
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -41 -66)" d="M 3839.61,2473 L 1591.95,2473 L 1591.95,2455 L 3839.61,2455 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -41 -66)" d="M 3928.05,2464 C 3928.05,2464 3825.91,2516.52 3825.91,2516.52 C 3825.91,2516.52 3838.61,2487 3838.61,2464 C 3838.61,2440.57 3825.91,2410.48 3825.91,2410.48 C 3825.91,2410.48 3928.05,2464 3928.05,2464 C 3928.05,2464 3928.05,2464 3928.05,2464 " />
+<path stroke="#000000" stroke-width="1" fill="transparent" transform="matrix(0.05 0 0 0.05 -41 -66)" d="M 3928.05,2464 C 3928.05,2464 3825.91,2516.52 3825.91,2516.52 C 3825.91,2516.52 3838.61,2487 3838.61,2464 C 3838.61,2440.57 3825.91,2410.48 3825.91,2410.48 C 3825.91,2410.48 3928.05,2464 3928.05,2464 C 3928.05,2464 3928.05,2464 3928.05,2464 " />
+</svg>
