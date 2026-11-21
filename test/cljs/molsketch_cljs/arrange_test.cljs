@@ -19,6 +19,41 @@
 
 (defn close? [a b] (< (abs (- a b)) 1e-6))
 
+(deftest inserting-an-atom-keeps-angles-at-the-old-bond-ends
+  (let [source (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [14 0]}
+                                         3 {:pos [21 12] :elem :F} 4 {:pos [21 -12] :elem :Cl}})
+                   (m/connect 1 2 {:style {:color "#315F58"}})
+                   (m/connect 2 3)
+                   (m/connect 2 4)
+                   (assoc-in [:nodes 2 :tetrahedral-order] [5 6 7 0]))
+        {:keys [document atom]} (arrange/insert-atom-into-bond source 5 {:element :O :fixed 1 :bend :left})
+        pos #(get-in document [:nodes % :pos])
+        before #(get-in source [:nodes % :pos])
+        angle (fn [point a b]
+                (let [axis #(v/normalize (v/displacement point %) 1)]
+                  (v/inner-product (axis a) (axis b))))]
+    (is (= [0 0] (pos 1)))
+    (is (= [14 0] (pos atom)))
+    (is (= [1 atom] (m/ends (get-in document [:bonds 5]))))
+    (is (= {:color "#315F58"} (get-in document [:bonds 9 :style])))
+    (is (= {:color "#315F58"} (get-in document [:nodes atom :style])))
+    (is (close? 14 (v/distance (pos atom) (pos 2))))
+    (is (close? -0.5 (angle (pos atom) (pos 1) (pos 2))))
+    (is (close? (angle (before 2) (before 1) (before 3)) (angle (pos 2) (pos atom) (pos 3))))
+    (is (close? (v/distance (before 2) (before 4)) (v/distance (pos 2) (pos 4))))
+    (is (= [9 6 7 0] (m/tetrahedral-order document 2)))
+    (is (nil? (arrange/insertion-sides (m/connect source 1 3) 5)))))
+
+(deftest bond-insertion-finds-the-clear-bend
+  (let [obstacle (v/translate [14 0] (v/rotate-degrees [14 0] 60))
+        source (m/connect (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [14 0]} 3 {:pos obstacle}}) 1 2)
+        automatic (arrange/insert-atom-into-bond source 4 {:fixed 1})
+        deliberate (arrange/insert-atom-into-bond source 4 {:fixed 1 :bend :left})]
+    (is (= :right (:bend automatic)))
+    (is (zero? (:conflicts automatic)))
+    (is (pos? (:conflicts deliberate)))
+    (is (= obstacle (get-in automatic [:document :nodes 3 :pos])))))
+
 (deftest bracket-pair-handles-follow-the-rotated-spines
   (let [[drawing _ group] (brackets/add-pair ethanol :curly [20 10] [60 34] {:line-width 1.1})
         selection #{[:groups group]}

@@ -232,6 +232,10 @@
                  :on-click #(do (swap! app-state editor/begin-bond-alignment (second target))
                                 (close! session))}
         "Orient by this bond…"])
+     (when (and (not atom?) (seq (arrange/insertion-sides document (second target))))
+       [:button {:type "button" :role "menuitem"
+                 :on-click #(choose (fn [] (swap! app-state editor/begin-bond-insertion (second target))) false)}
+        "Insert atom…"])
      (when (and (not atom?) (seq (arrange/branch-sides document (second target))))
        [:button {:type "button" :role "menuitem"
                  :on-click #(choose (fn [] (swap! app-state editor/begin-branch-edit (second target))) false)}

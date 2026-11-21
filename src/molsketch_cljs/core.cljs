@@ -608,6 +608,18 @@
       :else (or (= 1 (count key)) (contains? nudge-directions key)
                 (#{"Enter" "ContextMenu" "F10"} key)))))
 
+(defn- structure-preview-key! [{:keys [app-state] :as session} event key lower command]
+  (let [element ({"c" :C "n" :N "o" :O "s" :S} lower)
+        insertion (get-in @app-state [:structure-preview :insertion])]
+    (if (and insertion (not command) (or element (#{"ArrowLeft" "ArrowRight"} key)))
+      (do (when-not (.-repeat event)
+            (cond
+              element (swap! app-state editor/preview-bond-insertion {:element element})
+              (= key "ArrowLeft") (swap! app-state editor/swap-insertion-side)
+              :else (swap! app-state editor/flip-insertion-bend)))
+          true)
+      (placement-key session event key lower command finish-structure-preview!))))
+
 (defn key-down! [{:keys [app-state] :as session} event]
   (update-gesture-modifiers! session event)
   (when-not (or (.-defaultPrevented event) (editing-text? event)
@@ -636,7 +648,7 @@
           handled?
           (cond
             (:gesture state) (gesture-key! session event (get-in state [:gesture :mode]) ring-key bond-properties)
-            (:structure-preview state) (placement-key session event key lower command finish-structure-preview!)
+            (:structure-preview state) (structure-preview-key! session event key lower command)
             (:reaction-edit state) (reaction-key session event state key lower command)
             (:reaction-extension state) (placement-key session event key lower command finish-extension!)
             (:alignment state)
@@ -2600,10 +2612,22 @@
               (do (swap! app-state assoc :selection #{item} :hover item)
                   (edit-item! session)))))))))
 
-(defn structure-preview-controls [{:keys [app-state] :as session}
-                                  {:keys [preview before? inspecting? inspection-aromatic title apply-label]}]
+(defn structure-preview-controls [{:keys [app-state svg-element] :as session}
+                                  {:keys [preview before? inspecting? inspection-aromatic title apply-label insertion]}]
   [:section.reaction-panel.reaction-row {:aria-label (str title " preview")}
    [:strong title]
+   (when insertion
+     (let [change! (fn [f & args]
+                     (apply swap! app-state f args)
+                     (some-> @svg-element .focus))]
+       [:div.reaction-actions
+        [:div.reaction-roles {:role "group" :aria-label "Inserted element"}
+         (for [element arrange/insertion-elements]
+           ^{:key element}
+           [:button {:type "button" :aria-pressed (= element (:element insertion)) :title (name element)
+                     :on-click #(change! editor/preview-bond-insertion {:element element})} (name element)])]
+        [:button {:type "button" :title "Left arrow" :on-click #(change! editor/swap-insertion-side)} "Swap fixed end"]
+        [:button {:type "button" :title "Right arrow" :on-click #(change! editor/flip-insertion-bend)} "Flip bend"]]))
    [:div.reaction-actions
     [:button {:type "button" :aria-pressed (boolean before?) :disabled (nil? preview)
               :on-click #(swap! app-state update :structure-preview assoc :before? true :inspecting? false)} "Before"]
@@ -2739,7 +2763,10 @@
                    [overlay (or (:document branch-copy) ring-document document)
                     (cond-> state (:target preview) (assoc :hover (:target preview))
                             (:attachment branch-copy) (assoc :selection (:selection branch-copy))
-                            (:structure-preview state) (assoc :hover nil))]
+                            (:structure-preview state)
+                            (assoc :hover (when-not (get-in state [:structure-preview :before?])
+                                            (when-let [id (get-in state [:structure-preview :insertion :atom])]
+                                              [:nodes id]))))]
                    (when-let [pivot (get-in state [:gesture :branch-preview])]
                      [branch-overlay document pivot zoom])])])]
       (when (:atom-edit state) [atom-editor session])

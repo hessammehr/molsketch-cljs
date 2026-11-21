@@ -303,6 +303,7 @@
    "translate" [:items :delta :follow-conditions] "rotate" [:items :center :angle] "scale" [:items :center :factor]
    "rotate-branch" [:bond :fixed :angle]
    "resize-bond" [:bond :fixed :length]
+   "insert-bond-atom" [:bond :element :fixed :bend :id]
    "flip-alkene" [:bond :fixed]
    "transform" [:items :at :angle :factor]
    "group" [:id :items] "ungroup" [:items] "reaction" [:id :scheme :steps]
@@ -434,6 +435,13 @@
                                        (cond-> mark (:style command) (assoc :style (style (:style command)))))
                              (bind-id id :objects object-id)))
       "set-bond" (assoc context :document (construction/change-bond document (reference context :bonds id) (bond-properties properties)))
+      "insert-bond-atom" (let [bond (reference context :bonds (:bond command))
+                               element (choice (:element command "C") (set arrange/insertion-elements) "inserted element")
+                               fixed (when-let [endpoint (:fixed command)] (reference context :nodes endpoint))
+                               bend (when-let [bend (:bend command)] (choice bend #{:left :right} "bend"))
+                               {:keys [document atom]} (arrange/insert-atom-into-bond document bond {:element element :fixed fixed :bend bend})]
+                           (-> context (assoc :document document :selection #{[:nodes atom]})
+                               (bind-id id :nodes atom)))
       "invert-stereocentre" (-> (chemistry/invert-stereocentre document (reference context :nodes id))
                                (.then #(assoc context :document %)))
       "mark-stereo-unknown" (-> (chemistry/mark-stereo-unknown document (reference context :nodes id))

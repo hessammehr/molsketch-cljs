@@ -1793,6 +1793,123 @@ test("drag a painted pyrrolidine onto a cyclohexane edge to fuse the two rings",
   }
 });
 
+test("insert an ether oxygen into a branch and keep its reaction step editable", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(365, 250);
+  await countBonds(6);
+  await tool("Bond");
+  await drag([401, 250], [437, 250]);
+  await drag([437, 250], [468, 232]);
+  await countBonds(8);
+  await tool("Benzene");
+  await click(790, 250);
+  await countBonds(14);
+  await tool("Arrow");
+  await drag([365, 250], [790, 250]);
+  await page.getByRole("status").getByText("Reaction step linked").waitFor();
+
+  const file = tools.getByText("File", { exact: true });
+  const save = async (format, name) => {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder && name) await download.saveAs(resolve(folder, name));
+    return readFile(await download.path());
+  };
+  const original = await lineGeometry(canvas);
+  const attachment = Number(await canvas.locator("[data-bond]").nth(6).getAttribute("data-bond"));
+  await save("cdxml", "before-bond-insertion.cdxml");
+  await tool("Select");
+  const menu = page.getByRole("menu", { name: "Bond options" });
+  const action = menu.getByRole("menuitem", { name: "Insert atom…", exact: true });
+  const controls = page.getByRole("region", { name: "Insert atom preview", exact: true });
+  const showMenu = (x, y) => canvas.click({ button: "right", position: { x, y } });
+  const oxygen = canvas.getByText("O", { exact: true });
+  const waitGeometry = (points, equal = true) => page.waitForFunction(({ points, equal }) => {
+    const drawn = [...document.querySelectorAll("svg.canvas [data-bond] line")].map(line =>
+      ["x1", "y1", "x2", "y2"].map(key => line[key].baseVal.value));
+    return (JSON.stringify(drawn.slice(0, points.length)) === JSON.stringify(points)) === equal;
+  }, { points, equal });
+  const open = async () => {
+    await showMenu(419, 250);
+    await action.click();
+    await controls.waitFor();
+    await countBonds(15);
+  };
+  await showMenu(365, 281);
+  await menu.waitFor();
+  assert.equal(await action.count(), 0);
+  await canvas.press("Escape");
+  await open();
+  await controls.getByRole("button", { name: "O", exact: true }).click();
+  await oxygen.waitFor();
+  const ether = await lineGeometry(canvas);
+  assert.deepEqual(ether.slice(0, 6), original.slice(0, 6));
+  await controls.getByRole("button", { name: "Before", exact: true }).click();
+  await countBonds(14);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await controls.getByRole("button", { name: "After", exact: true }).click();
+  await oxygen.waitFor();
+  await controls.getByRole("button", { name: "Flip bend", exact: true }).click();
+  await waitGeometry(ether, false);
+  await canvas.press("ArrowRight");
+  await waitGeometry(ether);
+  await controls.getByRole("button", { name: "Swap fixed end", exact: true }).click();
+  await waitGeometry(original.slice(0, 6), false);
+  await canvas.press("Escape");
+  await countBonds(14);
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  await open();
+  await canvas.press("o");
+  await oxygen.waitFor();
+  await canvas.press("Enter");
+  await controls.waitFor({ state: "detached" });
+  await countBonds(15);
+  assert.deepEqual(await lineGeometry(canvas), ether);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(14);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(15);
+  assert.deepEqual(await lineGeometry(canvas), ether);
+  await screenshot(page, "bond-insertion-ether.png");
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(14);
+  await tools.getByText("Tools", { exact: true }).click();
+  await tool("Commands…");
+  const panel = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await panel.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  await panel.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: snapshot.revision,
+    commands: [{ op: "insert-bond-atom", bond: attachment, element: "O", id: "ether" }],
+  }));
+  await panel.getByRole("button", { name: "Preview commands" }).click();
+  await panel.getByRole("img", { name: "After commands" }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await panel.getByRole("button", { name: "Apply commands" }).click();
+  await countBonds(15);
+  assert.deepEqual(await lineGeometry(canvas), ether);
+  await panel.getByRole("button", { name: "Close drawing commands" }).click();
+
+  const identity = "CCOC1CCCCC1>>c1ccccc1";
+  assert.equal((await save("smiles")).toString().trim(), identity);
+  for (const format of ["cdx", "cdxml"]) {
+    const name = `bond-insertion-ether.${format}`;
+    const buffer = await save(format, name);
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator('input[type="file"]').setInputFiles({ name, mimeType: "application/octet-stream", buffer });
+    await countBonds(15);
+    await oxygen.waitFor();
+    assert.equal((await save("smiles")).toString().trim(), identity);
+  }
+});
+
 test("rotate an ethyl branch without moving the ring or stretching a bond", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Ring");

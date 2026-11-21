@@ -284,6 +284,64 @@
           (some #(when (= root (:moving %)) %) sides)
           (first sides))))))
 
+(def insertion-elements [:C :N :O :S])
+
+(defn insertion-sides [document id]
+  (when-let [bond (get-in document [:bonds id])]
+    (let [item [:bonds id]
+          ends (map #(get-in document [:nodes %]) (m/ends bond))]
+      (when (and (m/plain-single-bond? bond)
+                 (not-any? #(some (partial contains? %) [:abbreviation :generic-nickname :element-list :attachment-point]) ends)
+                 (not-any? #(some #{item} (:bracket-members %)) (vals (:objects document))))
+        (separable-bond-sides document id)))))
+
+(defn- crossing-pairs [document]
+  (into #{} (map (fn [{:keys [over under]}] #{over under})) (drawing/bond-crossings document)))
+
+(defn- insert-on-side [document id element {:keys [fixed moving atoms]} bend previous-crossings]
+  (let [original (get-in document [:bonds id])
+        position #(get-in document [:nodes % :pos])
+        a (position fixed)
+        joint (position moving)
+        length (v/distance a joint)
+        turn (if (= bend :left) 60 -60)
+        ;; Continue from the new joint with a rotated copy of the moving branch.
+        transform #(v/translate joint (v/rotate-degrees (v/displacement a %) turn))
+        style (select-keys (:style original) [:color])
+        [added atom] (m/add-atom document joint (cond-> {:elem element} (seq style) (assoc :style style)))
+        new-bond (m/next-id added)
+        ends (mapv #(if (= % moving) atom %) (m/ends original))
+        ;; Preserve the ID and direction of the stroke on the stationary side.
+        rewired (-> added
+                    (assoc-in [:bonds id] (assoc original :nodes (set ends) :ends ends))
+                    (cond-> (get-in added [:nodes moving :tetrahedral-order])
+                      (update-in [:nodes moving :tetrahedral-order]
+                                 #(mapv (fn [bond] (if (= bond id) new-bond bond)) %)))
+                    (m/connect atom moving (select-keys original [:display :style])))
+        moved (m/transform-selection rewired (m/molecular-items rewired atoms) transform)
+        stationary (into [] (keep (fn [[id node]] (when-not (atoms id) (:pos node)))) (:nodes document))
+        crowded? (some (fn [id]
+                         (let [at (get-in moved [:nodes id :pos])]
+                           (some #(< (v/distance-squared at %) (* 0.0625 length length)) stationary)))
+                       (conj atoms atom))
+        crossings (count (set/difference (crossing-pairs moved) previous-crossings))]
+    {:document moved :atom atom :fixed fixed :bend bend :conflicts (+ crossings (if crowded? 1 0))}))
+
+(defn insert-atom-into-bond [document id {:keys [element fixed bend] :or {element :C}}]
+  (let [sides (insertion-sides document id)
+        side (if fixed (some #(when (= fixed (:fixed %)) %) sides) (first sides))]
+    (when-not side (throw (ex-info "Choose a single bond outside a ring, abbreviation or repeat unit" {:bond id})))
+    (when-not (some #{element} insertion-elements)
+      (throw (ex-info "Choose a carbon, nitrogen, oxygen or sulfur atom" {:element element})))
+    (when-not (contains? #{nil :left :right} bend)
+      (throw (ex-info "Choose a left or right bend" {:bend bend})))
+    (let [crossings (crossing-pairs document)
+          initial (insert-on-side document id element side (or bend :left) crossings)]
+      (if (and (nil? bend) (pos? (:conflicts initial)))
+        (let [alternate (insert-on-side document id element side :right crossings)]
+          (if (< (:conflicts alternate) (:conflicts initial)) alternate initial))
+        initial))))
+
 (defn selected-branch [document selection]
   (when (every? #(#{:nodes :bonds} (first %)) selection)
     (let [atoms (m/selection-nodes document selection)]

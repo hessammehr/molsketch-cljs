@@ -152,13 +152,45 @@
             :reaction-spacing-message (reaction-spacing-message reflow))))
 
 (defn finish-structure-preview [state apply?]
-  (let [{:keys [base selection preview summary]} (:structure-preview state)]
+  (let [{:keys [base selection preview summary insertion]} (:structure-preview state)]
     (cond
       (not apply?) (dissoc state :structure-preview)
       (not= [base selection] [(get-in state [:history :present]) (:selection state)])
       (assoc (dissoc state :structure-preview) :message "The drawing or selection changed. Start the edit again.")
-      preview (assoc (commit state preview) :message summary)
+      preview (cond-> (assoc (commit state preview) :message summary)
+                insertion (assoc :selection (m/expand-selection preview #{[:nodes (:atom insertion)]})
+                                 :message (str "Inserted " (name (:element insertion)))))
       :else state)))
+
+(defn preview-bond-insertion [state changes]
+  (let [{:keys [base insertion]} (:structure-preview state)
+        {:keys [bond element] :as options} (merge insertion changes)
+        {:keys [document fixed bend atom conflicts]} (arrange/insert-atom-into-bond base bond options)
+        summary (if (pos? conflicts) "Preview overlaps nearby artwork · Try the other bend or fixed end"
+                    "120° link · Click Insert or press Enter")]
+    (-> state
+        (update :structure-preview assoc :before? false
+                :insertion (assoc options :fixed fixed :bend bend :atom atom))
+        (preview-structure document summary))))
+
+(defn begin-bond-insertion [state bond]
+  (let [state (cancel state)
+        base (document state)
+        selection #{[:bonds bond]}]
+    (-> state
+        (assoc :selection selection :hover nil :tool :select
+               :structure-preview {:base base :selection selection :title "Insert atom"
+                                   :apply-label "Insert" :insertion {:bond bond :element :C}})
+        (preview-bond-insertion {}))))
+
+(defn swap-insertion-side [state]
+  (let [{:keys [base insertion]} (:structure-preview state)
+        {:keys [bond fixed]} insertion
+        other (first (remove #{fixed} (m/ends (get-in base [:bonds bond]))))]
+    (preview-bond-insertion state {:fixed other :bend nil})))
+
+(defn flip-insertion-bend [state]
+  (preview-bond-insertion state {:bend (if (= :left (get-in state [:structure-preview :insertion :bend])) :right :left)}))
 
 (defn preview-repeat [state settings]
   (let [{:keys [base selection] :as draft} (merge (dissoc (:repeat-edit state) :preview :error) settings)]
