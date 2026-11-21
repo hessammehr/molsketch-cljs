@@ -2,17 +2,17 @@
   "Static SVG artwork with local references, kept separate from chemical data."
   (:require [clojure.string :as str]
             [molsketch-cljs.formats.xml :as xml]
-            [molsketch-cljs.shapes :as shapes]
-            [molsketch-cljs.util :as v]))
+            [molsketch-cljs.embedded-artwork :as artwork]
+            [molsketch-cljs.raster-artwork :as raster-artwork]))
 
 (def svg-uri "http://www.w3.org/2000/svg")
 
 (def ^:private elements
   #{"svg" "g" "defs" "symbol" "use" "path" "rect" "circle" "ellipse" "line" "polygon" "polyline"
-    "text" "tspan" "clipPath" "mask" "linearGradient" "radialGradient" "stop" "pattern" "marker"})
+    "text" "tspan" "clipPath" "mask" "linearGradient" "radialGradient" "stop" "pattern" "marker" "image"})
 
 (def ^:private drawing-elements
-  #{"use" "path" "rect" "circle" "ellipse" "line" "polygon" "polyline" "text"})
+  #{"use" "path" "rect" "circle" "ellipse" "line" "polygon" "polyline" "text" "image"})
 
 (def ^:private numeric-attributes
   #{"x" "y" "x1" "x2" "y1" "y2" "cx" "cy" "r" "rx" "ry" "fx" "fy" "fr" "width" "height"
@@ -67,21 +67,32 @@
                        [key (str/trim (str/replace value #"\s*!important$" ""))]))))
         (str/split (or source "") #";")))
 
+(defn- embedded-image-url [source]
+  (try
+    (some-> (raster-artwork/from-data-url (str/trim source)) :artwork raster-artwork/data-url)
+    (catch :default _ nil)))
+
 (defn- static-tree [{:keys [name attrs children] :as node} omitted]
   (cond
     (string? node) node
     (:cdata node) (:cdata node)
     (elements name)
-    (let [attrs (merge attrs (style-attributes (get attrs "style")))]
-      {:name name
-       :attrs (into {} (keep (fn [[key raw]]
-                               (let [value (str/trim raw)]
-                                 (cond
-                                   (safe-value? key value) [key value]
-                                   (or (reference-attributes key) (#{"href" "xlink:href" "filter"} key)
-                                       (str/starts-with? key "on"))
-                                   (do (vreset! omitted true) nil))))) attrs)
-       :children (into [] (keep #(static-tree % omitted)) children)})
+    (let [attrs (merge attrs (style-attributes (get attrs "style")))
+          image? (= name "image")
+          image-url (when image? (some-> (or (attrs "href") (attrs "xlink:href")) embedded-image-url))
+          attrs (if image? (dissoc attrs "href" "xlink:href") attrs)]
+      (if (and image? (nil? image-url))
+        (do (vreset! omitted true) nil)
+        {:name name
+         :attrs (into (if image-url {"xlink:href" image-url} {})
+                      (keep (fn [[key raw]]
+                              (let [value (str/trim raw)]
+                                (cond
+                                  (safe-value? key value) [key value]
+                                  (or (reference-attributes key) (#{"href" "xlink:href" "filter"} key)
+                                      (str/starts-with? key "on"))
+                                  (do (vreset! omitted true) nil))))) attrs)
+         :children (into [] (keep #(static-tree % omitted)) children)}))
     (or (:processing-instruction node) (and name (not (#{"metadata" "title" "desc" "namedview" "sodipodi:namedview"} name))))
     (do (vreset! omitted true) nil)))
 
@@ -127,19 +138,14 @@
 (defn from-source [source]
   (let [{:keys [tree size omitted?] :as parsed} (parse-artwork {:source source})
         source (xml/write-tree (update tree :attrs merge {"xmlns" svg-uri "xmlns:xlink" "http://www.w3.org/1999/xlink"}))
-        artwork {:source source}
-        [w h] (v/scale size 0.75)
-        shape (shapes/from-corners :rectangle [0 0] [w h])]
-    (when-not shape (throw (ex-info "The SVG artwork is too small to place." {})))
-    (.set parsed-cache artwork parsed)
-    [(-> shape (dissoc :shape) (assoc :kind :svg-artwork :artwork artwork)) omitted?]))
+        asset {:source source}]
+    (.set parsed-cache asset parsed)
+    [(assoc (artwork/frame size) :kind :svg-artwork :artwork asset) omitted?]))
 
 (defn validate [object]
   (when (= :svg-artwork (:kind object))
     (parse-artwork (:artwork object))
-    (doseq [point ((juxt :center :major :minor) object)]
-      (when-not (and (vector? point) (= 2 (count point)) (every? js/Number.isFinite point))
-        (throw (ex-info "The drawing contains invalid SVG artwork geometry." {}))))))
+    (artwork/validate-frame object)))
 
 (defn- svg-node [{:keys [name attrs children] :as node} ids prefix]
   (if (string? node) node
@@ -149,6 +155,7 @@
                               (= key "id") [:id (str prefix (ids value))]
                               (= key "xml:space") [:xml-space value]
                               (= key "font-kerning") [:style {:font-kerning value}]
+                              (and (= name "image") (= key "xlink:href")) [:xlink-href value]
                               (#{"href" "xlink:href"} key) (when-let [id (ids (local-ref value))]
                                                             [(if (= key "href") :href :xlink-href) (str "#" prefix id)])
                               (and (reference-attributes key) (paint-ref value))
@@ -161,10 +168,7 @@
   (let [{:keys [tree size]} (parse-artwork (:artwork object))
         [w h] size
         ids (into {} (map-indexed (fn [index id] [id index]))
-                  (distinct (keep #(get-in % [:attrs "id"]) (tree-seq map? :children tree))))
-        [a b] (v/scale (v/displacement (:center object) (:major object)) (/ 2 w))
-        [c d] (v/scale (v/displacement (:center object) (:minor object)) (/ 2 h))
-        [x y] (v/displacement (v/translate (v/scale [a b] (/ w 2)) (v/scale [c d] (/ h 2))) (:center object))]
-    [:g {:transform (str "matrix(" (str/join " " [a b c d x y]) ")")}
+                  (distinct (keep #(get-in % [:attrs "id"]) (tree-seq map? :children tree))))]
+    [:g {:transform (artwork/transform object size)}
      (-> (svg-node tree ids prefix)
          (update 1 #(assoc % :x 0 :y 0 :width w :height h)))]))

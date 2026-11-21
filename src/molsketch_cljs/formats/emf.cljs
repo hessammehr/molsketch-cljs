@@ -141,7 +141,7 @@
     (mapcat #(artwork-records frame %) node)))
 
 (defn write [document]
-  (let [document (drawing/without-svg-artwork document)
+  (let [document (drawing/without-embedded-artwork document)
         {:keys [left top width height]} (drawing/export-frame document)
         bounds [0 0 (units width) (units height)]
         frame {:bounds bounds :project (fn [[x y]] [(units (- x left)) (units (- y top))])}

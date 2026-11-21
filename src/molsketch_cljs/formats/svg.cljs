@@ -38,7 +38,7 @@
   [:svg (cond-> {:xmlns svg-artwork/svg-uri :version "1.1"
          :width (str width "pt") :height (str height "pt")
          :viewBox (str left " " top " " width " " height)}
-          (some #(= :svg-artwork (:kind %)) (vals (:objects document)))
+          (seq (drawing/embedded-artwork-items document))
           (assoc :xmlns:xlink "http://www.w3.org/1999/xlink"))
    (drawing/structure document)])
 

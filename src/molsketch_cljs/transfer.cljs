@@ -11,6 +11,7 @@
             [molsketch-cljs.formats.rxn :as rxn]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reaction-smiles :as reaction-smiles]
+            [molsketch-cljs.raster-artwork :as raster-artwork]
             [molsketch-cljs.chemistry :as chemistry]))
 
 (defn download [content mime filename]
@@ -54,6 +55,15 @@
 (defn read-binary [bytes]
   (restore-native-aromatic (chemdraw/read (cdx/read bytes))))
 
+(defn- raster-document [object]
+  (-> (raster-artwork/verify-display object)
+      (.then #(assoc m/blank :objects {1 %}))))
+
+(defn read-raster [bytes]
+  (-> (js/Promise.resolve bytes)
+      (.then raster-artwork/from-bytes)
+      (.then raster-document)))
+
 (defn read-text [text & [filename style {:keys [link-steps?]}]]
   (let [source text text (str/trimr text) name (str/lower-case (or filename ""))]
     (try
@@ -61,6 +71,7 @@
         (or (str/ends-with? name ".rxn") (re-find #"^\uFEFF?\$RXN\b" text)) (js/Promise.resolve (rxn/read source style))
         (str/starts-with? (str/triml text) "{") (js/Promise.resolve (native/read text))
         (svg/data-url? (str/triml text)) (js/Promise.resolve (svg/read-data-url (str/triml text)))
+        (raster-artwork/data-url? (str/triml text)) (raster-document (raster-artwork/from-data-url (str/triml text)))
         (re-find #"<CDXML\b" text) (restore-native-aromatic (cdxml/read source))
         (or (str/ends-with? name ".svg") (re-find #"<svg\b" text)) (js/Promise.resolve (svg/read text))
         (or (str/ends-with? name ".sdf") (str/includes? text "$$$$"))
@@ -73,9 +84,17 @@
       (catch :default error (js/Promise.reject error)))))
 
 (defn read-file [file & [style]]
-  (if (str/ends-with? (str/lower-case (.-name file)) ".cdx")
-    (.then (.arrayBuffer file) read-binary)
-    (.then (.text file) #(read-text % (.-name file) style))))
+  (let [filename (.-name file)]
+    (cond
+      (str/ends-with? (str/lower-case filename) ".cdx") (.then (.arrayBuffer file) read-binary)
+      (or (raster-artwork/filename? filename) (raster-artwork/mime? (.-type file)))
+      (.then (.arrayBuffer file) read-raster)
+      (= "image/svg+xml" (.-type file)) (.then (.text file) #(read-text % "artwork.svg" style))
+      :else (.then (.text file) #(read-text % filename style)))))
+
+(defn read-files [files style]
+  (-> (js/Promise.all (into-array (map #(read-file % style) files)))
+      (.then #(chemistry/combine-records (vec %)))))
 
 (defn- write-deferred-text [clipboard text]
   ;; WebKit requires initiating the write during the original click or key press.

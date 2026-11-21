@@ -244,5 +244,6 @@
   {"id":"added-co-reactant","cdx":"native/added-co-reactant.cdx","native":"native/added-co-reactant.svg","identity":"C1CCCC1.C1CCCC1.C1CCCCC1.c1ccccc1","covers":["centred plus sign and co-reactant added to an existing step","unchanged second step and shared intermediate","actual ChemDraw CDX re-save retaining the separator"]},
   {"id":"dragged-coproduct","cdx":"native/dragged-coproduct.cdx","identity":"C1CCCC1.C1CCCCC1.c1ccccc1.c1ccccc1","covers":["existing text plus centred by a drag","unchanged first step and shared intermediate","ChemDraw re-save preserving the 12 pt separator and its relationship"]},
   {"id":"split-intermediate","cdx":"native/split-intermediate.cdx","identity":"CC.C1CCCC1.c1ccccc1.c1ccccc1","covers":["erased connection in a shared intermediate","independent following arrows and their linked captions","native split of a two-step scheme recovered in authored order"]},
-  {"id":"inkscape-stereo-artwork","svg":"transfer/inkscape-stereo-artwork.svg","covers":["plain SVG at its original point dimensions","vector bonds and stereochemical labels from Inkscape","reopen as a movable artwork object"]}
+  {"id":"inkscape-stereo-artwork","svg":"transfer/inkscape-stereo-artwork.svg","covers":["plain SVG at its original point dimensions","vector bonds and stereochemical labels from Inkscape","reopen as a movable artwork object"]},
+  {"id":"embedded-raster-artwork","raster":"transfer/transparent-artwork.png","covers":["transparent embedded PNG","source bytes and physical dimensions","self-contained SVG reopen"]}
 ]

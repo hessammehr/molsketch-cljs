@@ -159,7 +159,9 @@ Groups and linked reaction steps persist in molsketch and editable SVG. CDX and 
 
 **Open** accepts CDX/CDXML, .molsketch, MOL/SDF, RXN, SMILES, and SVG. Paste chemical text or CDXML, or drop files, to insert drawings at the pointer. Reaction records open in separate rows. **Shift-drop**, or **Preview placement** in **Insert…**, lets you position the import before committing it with a click or **Enter**. Use **[ / ]** to rotate and **Esc** to cancel. For a single molecule, **Choose join site…** lets you pick an imported atom or ring bond, then click the destination in the drawing. With **Automatic site**, hold **Shift** to snap to a destination. **Alt** places freely. Brackets switch the fusion side. **Match drawing style** (**Shift-M**) matches the drawing’s bond dimensions and typography while preserving the source colours and relative text sizes.
 
-Molsketch SVGs reopen with editable chemistry. Plain SVGs open as one movable, resizable artwork object, which retains its paths and text in SVG and PDF. The importer reads static vector elements and local references, with inline styles for supported SVG properties. Export to CDX, CDXML or EMF reports that it omits imported SVG artwork.
+Use **File → Import…** to preview placing files into the current drawing. PNG, JPEG, GIF and WebP also work as embedded images. Drop a file or paste an image from the clipboard onto the canvas to place it at the pointer. Images move, resize and save with the drawing.
+
+Molsketch SVGs reopen with editable chemistry. Plain SVGs open as movable, resizable artwork. SVG and PDF retain embedded images, vector paths and text. The SVG importer supports static vector elements, local references and supported inline styles. CDX and CDXML show dashed frames in place of embedded artwork. EMF omits embedded artwork. Both export paths report the substitution.
 
 Press **Esc** to cancel a pending **Open**. If you resume editing while a file loads, your edit takes precedence.
 

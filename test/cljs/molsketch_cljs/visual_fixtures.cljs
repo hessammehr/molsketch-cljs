@@ -18,12 +18,13 @@
 (defn cases []
   (js->clj (js/JSON.parse (fs/readFileSync (str fixture-root "cases.json") "utf8")) :keywordize-keys true))
 
-(defn load-document [{:keys [cdx cdxml drawing svg sdf rxn smiles style commands]}]
+(defn load-document [{:keys [cdx cdxml drawing svg raster sdf rxn smiles style commands]}]
   (-> (cond
         cdx (js/Promise.resolve (chemdraw/read (binary/read (fs/readFileSync (str fixture-root cdx)))))
         cdxml (js/Promise.resolve (cdxml/read (fs/readFileSync (str fixture-root cdxml) "utf8")))
         drawing (js/Promise.resolve (native/read (fs/readFileSync (str fixture-root drawing) "utf8")))
         svg (transfer/read-text (fs/readFileSync (str fixture-root svg) "utf8") svg)
+        raster (transfer/read-raster (fs/readFileSync (str fixture-root raster)))
         sdf (transfer/read-text (fs/readFileSync (str fixture-root sdf) "utf8") sdf)
         rxn (transfer/read-text (fs/readFileSync (str fixture-root rxn) "utf8") rxn)
         commands (-> (agent/apply-plan model/blank #{} {:version 1 :base (agent/revision model/blank #{}) :commands commands})
@@ -37,8 +38,10 @@
 (defn artwork [document]
   (let [[left top right bottom] (drawing/bounds document)
         padding 6 width (+ (- right left) (* 2 padding)) height (+ (- bottom top) (* 2 padding))]
-    (xml/hiccup [:svg {:xmlns "http://www.w3.org/2000/svg" :width (str width "pt") :height (str height "pt")
-                      :viewBox (str (- left padding) " " (- top padding) " " width " " height)}
+    (xml/hiccup [:svg (cond-> {:xmlns "http://www.w3.org/2000/svg" :width (str width "pt") :height (str height "pt")
+                              :viewBox (str (- left padding) " " (- top padding) " " width " " height)}
+                       (seq (drawing/embedded-artwork-items document))
+                       (assoc :xmlns:xlink "http://www.w3.org/1999/xlink"))
                  (drawing/structure document)])))
 
 (defn output! [id source]

@@ -272,6 +272,7 @@
                  :shape (if (= :oval (:shape entity)) "Oval" "Rectangle")
                  :bracket "Bracket"
                  :svg-artwork "SVG artwork"
+                 :raster-artwork "Image"
                  "Drawing object"))))
 
 (defn- bond-direction [document [kind id]]

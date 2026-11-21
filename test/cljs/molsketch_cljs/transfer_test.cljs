@@ -14,6 +14,7 @@
             [molsketch-cljs.formats.native :as native]
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.formats.xml :as xml]
+            [molsketch-cljs.raster-artwork :as raster-artwork]
             [molsketch-cljs.reaction-smiles :as reaction-smiles]
             [molsketch-cljs.util :as v]
             [molsketch-cljs.cdxml-test :refer [source]]
@@ -38,9 +39,53 @@
     (is (zero? (.-length (.getElementsByTagName root "image"))))
     (is (= document (svg/read rendered) (native/read (native/write document))))
     (is (empty? (:objects (editor/document (editor/undo state)))))
-    (is (empty? (:objects (cdxml/read (cdxml/write-for-transfer document)))))
+    (is (= [:shape :rectangle true]
+           ((juxt :kind :shape :dashed?) (get-in (cdxml/read (cdxml/write-for-transfer document)) [:objects 1]))))
     (is (= (vec (js/Array.from (emf/write m/blank))) (vec (js/Array.from (emf/write document)))))
-    (is (some #(str/includes? % "omits imported SVG artwork") (cdxml/export-warnings document)))))
+    (is (some #(str/includes? % "dashed frames") (cdxml/export-warnings document)))))
+
+(deftest raster-artwork-retains-its-bytes-and-native-formats-show-a-placeholder
+  (doseq [[file mime] [["transparent-artwork.png" "image/png"]
+                       ["placed-artwork.jpg" "image/jpeg"]
+                       ["transparent-artwork.gif" "image/gif"]
+                       ["transparent-artwork.webp" "image/webp"]]]
+    (let [bytes (fs/readFileSync (str "test/fixtures/transfer/" file))
+          object (raster-artwork/from-bytes bytes)
+          asset (:artwork object)
+          document (assoc m/blank :objects {1 object})
+          rendered (svg/write document)
+          xml (xml/parse rendered)
+          img (.item (.getElementsByTagName xml "image") 0)]
+      (is (= {:mime mime :pixels [64 41]} (dissoc asset :base64)))
+      (is (= (.toString bytes "base64") (:base64 asset)))
+      (is (= [0 0 48 30.75] (drawing/bounds document)))
+      (is (= object (raster-artwork/from-data-url (.getAttribute img "xlink:href"))))
+      (is (= document (svg/read rendered) (native/read (native/write document))))
+      (doseq [restored [(cdxml/read (cdxml/write-for-transfer document))
+                        (chemdraw/read (cdx/read (chemdraw/write-binary document)))]]
+        (is (= [[:shape :rectangle true]]
+               (mapv (juxt :kind :shape :dashed?) (vals (:objects restored)))))
+        (is (empty? (:nodes restored))))
+      (is (thrown-with-msg? js/Error #"does not match"
+            (raster-artwork/from-data-url
+             (str "data:" (if (= mime "image/png") "image/jpeg" "image/png") ";base64," (:base64 asset)))))
+      (is (thrown? js/Error (native/read (native/write (assoc-in document [:objects 1 :artwork :pixels] [1 1]))))))))
+
+(deftest plain-svg-retains-a-safe-embedded-image-alongside-vector-paths
+  (let [asset (:artwork (raster-artwork/from-bytes (fs/readFileSync "test/fixtures/transfer/transparent-artwork.png")))
+        url (raster-artwork/data-url asset)
+        source (str "<svg xmlns='http://www.w3.org/2000/svg' width='64' height='41'>"
+                    "<image width='64' height='41' href='" url "'/>"
+                    "<path d='M 0 20 L 64 20' stroke='blue'/>"
+                    "<image width='4' height='5' href='https://example.invalid/external.png'/></svg>")
+        document (svg/read source)
+        rendered (svg/write (native/read (native/write document)))
+        tree (xml/parse rendered)]
+    (is (= 1 (.-length (.getElementsByTagName tree "image"))))
+    (is (= url (.getAttribute (.item (.getElementsByTagName tree "image") 0) "xlink:href")))
+    (is (= 1 (.-length (.getElementsByTagName tree "path"))))
+    (is (not (str/includes? rendered "example.invalid")))
+    (is (= :svg-import (get-in document [:warnings 0 :kind])))))
 
 (deftest imported-svg-only-renders-static-content-and-scopes-local-references
   (let [source (str "<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' "

@@ -15,3 +15,5 @@ for (const name of ['@xmldom/xmldom', 'react', 'react-dom']) {
   const root = dirname(require.resolve(`${name}/package.json`));
   await copyFile(join(root, 'LICENSE'), new URL(`${name.replaceAll('/', '-')}-LICENSE.txt`, destination));
 }
+await copyFile(join(dirname(require.resolve('image-size')), '..', '..', 'LICENSE'),
+               new URL('image-size-LICENSE.txt', destination));

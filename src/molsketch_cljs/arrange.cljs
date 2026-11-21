@@ -328,7 +328,7 @@
     (let [ids (m/selection-nodes document selection)
           objects (keep (fn [[kind id]] (when (= :objects kind) id)) selection)]
       (when (or (> (+ (count ids) (count objects)) 1)
-                (#{:shape :svg-artwork} (get-in document [:objects (first objects) :kind])))
+                (#{:shape :svg-artwork :raster-artwork} (get-in document [:objects (first objects) :kind])))
         (box-frame (bounds document selection) zoom nil)))))
 
 (defn- bracket-factors [{:keys [axes box lip-width]} zoom from to proportional?]

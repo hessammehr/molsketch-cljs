@@ -5,6 +5,7 @@
             [molsketch-cljs.model :as model]
             [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.symbols :as symbols]
+            [molsketch-cljs.raster-artwork :as raster-artwork]
             [molsketch-cljs.svg-artwork :as svg-artwork]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.molfile :as molfile]))
@@ -20,6 +21,7 @@
     (when-not (ring-fills/valid? document)
       (throw (ex-info "The drawing contains an invalid ring fill" {})))
     (run! svg-artwork/validate (vals (:objects document)))
+    (run! raster-artwork/validate (vals (:objects document)))
     (molfile/validate (-> (merge model/blank document)
                           (update :nodes update-vals symbols/identify-lone-pairs)
                           chemdraw/restore-legacy-brackets chemdraw/restore-legacy-alternatives

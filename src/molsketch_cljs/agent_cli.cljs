@@ -6,6 +6,7 @@
             [molsketch-cljs.cip :as cip]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.raster-artwork :as raster-artwork]
             [molsketch-cljs.reaction-smiles :as reaction-smiles]
             [molsketch-cljs.transfer :as transfer]
             [molsketch-cljs.formats.native :as native]
@@ -34,10 +35,12 @@
         :else (throw (ex-info (str "Unknown option " flag) {}))) result)))
 
 (defn read-input [filename link-steps?]
-  (case (str/lower-case (path/extname filename))
-    ".cdx" (transfer/read-binary (fs/readFileSync filename))
-    ".ket" (js/Promise.resolve (ket/read (fs/readFileSync filename "utf8")))
-    (transfer/read-text (fs/readFileSync filename "utf8") filename nil {:link-steps? link-steps?})))
+  (let [extension (str/lower-case (path/extname filename))]
+    (cond
+      (= extension ".cdx") (transfer/read-binary (fs/readFileSync filename))
+      (= extension ".ket") (js/Promise.resolve (ket/read (fs/readFileSync filename "utf8")))
+      (raster-artwork/filename? filename) (transfer/read-raster (fs/readFileSync filename))
+      :else (transfer/read-text (fs/readFileSync filename "utf8") filename nil {:link-steps? link-steps?}))))
 
 (defn encode [document filename]
   (case (str/lower-case (path/extname filename))
@@ -53,9 +56,11 @@
   (let [extension (str/lower-case (path/extname filename))]
     (cond-> (vec (case extension ".cdx" (chemdraw/export-warnings document) ".cdxml" (cdxml/export-warnings document)
                       ".svg" (drawing/artwork-warnings document)
-                      ".emf" (concat (drawing/artwork-warnings document) (drawing/svg-artwork-omission document))
-                      (".mol" ".sdf" ".rxn") (chemdraw/radical-warnings document)
-                      (".smi" ".smiles") (reaction-smiles/warnings document) []))
+                      ".emf" (concat (drawing/artwork-warnings document) (drawing/embedded-artwork-omission document))
+                      (".mol" ".sdf" ".rxn") (concat (chemdraw/radical-warnings document)
+                                                    (drawing/embedded-artwork-omission document))
+                      (".smi" ".smiles") (concat (reaction-smiles/warnings document)
+                                                 (drawing/embedded-artwork-omission document)) []))
       (and (#{".mol" ".sdf"} extension) (some #(not= :bracket (:kind %)) (vals (:objects document))))
       (conj "This chemical format omits captions and arrows; retain the drawing or SVG as well."))))
 

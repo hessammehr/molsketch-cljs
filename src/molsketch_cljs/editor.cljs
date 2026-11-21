@@ -332,8 +332,8 @@
     (-> state (commit document) (dissoc :template :template-point :template-preview :template-modifiers)
         (assoc :selection selection :hover nil :tool :select :last-insert {:pos position :cursor (:cursor state)}
                :message (import-message (cond (seq (:schemes fragment)) "Reaction inserted"
-                                              (and (empty? (:nodes fragment)) (seq (drawing/svg-artwork-items fragment)))
-                                              "SVG artwork inserted"
+                                              (and (empty? (:nodes fragment)) (seq (drawing/embedded-artwork-items fragment)))
+                                              "Artwork inserted"
                                               :else "Structure inserted") fragment)))))
 
 (defn template-placement [document {:keys [fragment anchor angle edge side import-source join-kind branch share-atom?]}
@@ -815,6 +815,16 @@
              (not (import-ready? state)))
     "Import ready · finish the current edit to place it"))
 
+(defn- fit-raster-import [state fragment]
+  (let [images (vals (:objects fragment))]
+    (if (and (seq images) (empty? (:nodes fragment)) (every? #(= :raster-artwork (:kind %)) images))
+      (let [[l t r b] (drawing/bounds fragment)
+            [w h] (:size state)
+            zoom (get-in state [:view :zoom])
+            factor (min 1 (/ (* 0.8 w) (* zoom (- r l))) (/ (* 0.8 h) (* zoom (- b t))))]
+        (if (< 0 factor 1) (m/transform-selection fragment #{} #(v/scale % factor)) fragment))
+      fragment)))
+
 (defn place-ready-import [state]
   (if (import-ready? state)
     (let [[{:keys [fragment error pos cursor preview?]} & remaining] (:pending-imports state)
@@ -822,8 +832,8 @@
       (try
         (cond
           error (assoc state :message error)
-          preview? (arm-import state fragment pos)
-          :else (assoc-in (insert-document state fragment pos) [:last-insert :cursor] cursor))
+          preview? (arm-import state (fit-raster-import state fragment) pos)
+          :else (assoc-in (insert-document state (fit-raster-import state fragment) pos) [:last-insert :cursor] cursor))
         (catch :default error (assoc state :message (str "Could not place drawing. " (.-message error))))))
     state))
 

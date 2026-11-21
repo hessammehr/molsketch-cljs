@@ -16,6 +16,7 @@
   "dependencies": {
     "@rdkit/rdkit": "2026.9.2",
     "@xmldom/xmldom": "0.9.12",
+    "image-size": "2.1.0",
     "react": "18.3.1",
     "react-dom": "18.3.1"
   },

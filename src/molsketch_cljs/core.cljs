@@ -20,6 +20,7 @@
             [molsketch-cljs.reaction-smiles :as reaction-smiles]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.ring-fills :as ring-fills]
+            [molsketch-cljs.raster-artwork :as raster-artwork]
             [molsketch-cljs.symbols :as symbols]
             [molsketch-cljs.tool-icons :as tool-icons]
             [molsketch-cljs.typography :as typography]
@@ -169,20 +170,22 @@
   (or (#{"INPUT" "TEXTAREA" "SELECT"} (.-tagName (.-target event))) (.-isContentEditable (.-target event))))
 
 (defn read-transfer [session data]
-  (let [files (vec (array-seq (.-files data)))
-        text (.getData data "text/plain")
-        style (:style (current session))]
-    (cond
-      (seq files) (-> (js/Promise.all (into-array (map #(transfer/read-file % style) files)))
-                      (.then #(chemistry/combine-records (vec %))))
-      (not (str/blank? text)) (transfer/read-text text nil style))))
+  (when data
+    (let [files (or (seq (array-seq (.-files data)))
+                    (keep (fn [item] (when (= "file" (.-kind item)) (.getAsFile item)))
+                          (array-seq (.-items data))))
+          text (.getData data "text/plain")
+          style (:style (current session))]
+      (cond
+        (seq files) (transfer/read-files files style)
+        (not (str/blank? text)) (transfer/read-text text nil style)))))
 
 (defn paste! [session event]
   (when-not (editing-text? event)
     (when-let [source (read-transfer session (.-clipboardData event))]
       (.preventDefault event)
       (.stopPropagation event)
-      (receive-import! session source (insert-position session true) false "Could not paste structure: "))))
+      (receive-import! session source (insert-position session true) false "Could not paste: "))))
 
 (defn drop! [{:keys [svg-element] :as session} event]
   (.preventDefault event)
@@ -336,12 +339,13 @@
 (defn- export-message [document format format-warnings]
   (let [warnings (seq (case format
                         :svg (drawing/artwork-warnings document)
-                        :emf (concat (drawing/artwork-warnings document) (drawing/svg-artwork-omission document))
+                        :emf (concat (drawing/artwork-warnings document) (drawing/embedded-artwork-omission document))
                         :cdx (chemdraw/export-warnings document)
                         :cdxml (cdxml/export-warnings document)
-                        (:mol :sdf) (concat (chemdraw/radical-warnings document) format-warnings)
-                        :smiles (reaction-smiles/warnings document)
-                        :rxn (concat (chemdraw/radical-warnings document) format-warnings) nil))]
+                        (:mol :sdf :rxn) (concat (chemdraw/radical-warnings document) format-warnings
+                                                 (drawing/embedded-artwork-omission document))
+                        :smiles (concat (reaction-smiles/warnings document) (drawing/embedded-artwork-omission document))
+                        nil))]
     (cond
       warnings (str/join " " warnings)
       (and (#{:mol :sdf} format) (some #(not= :bracket (:kind %)) (vals (:objects document))))
@@ -889,7 +893,7 @@
                                      (assoc frame 1 {:data-alternative-highlight id}))
                                    (text-highlight (picking/object-box document id) zoom id colour))
                    :arrow (when erase? (arrows/render object (assoc (drawing/style document object) :color colour)))
-                   (:bracket :svg-artwork) (text-highlight (picking/object-box document id) zoom id colour)
+                   (:bracket :svg-artwork :raster-artwork) (text-highlight (picking/object-box document id) zoom id colour)
                    :shape (let [[tag attrs] (drawing/object document id)]
                             [tag (-> attrs (dissoc :data-shape :stroke-dasharray)
                                      (assoc :fill "none" :stroke colour :stroke-width (/ 2 zoom)
@@ -1729,7 +1733,12 @@
                                                         (cond-> (editor/arm-ring-fill state colour)
                                                           custom? (assoc :custom-fill-colour colour)))))}]]))
 
-(defn file-menu [{:keys [app-state] :as session}]
+(defn- choose-drawing-files! [event import?]
+  (let [input (some-> (.closest (.-currentTarget event) "details") (.querySelector "input[type=file]"))]
+    (set! (.-multiple input) import?)
+    (.click input)))
+
+(defn file-menu [{:keys [app-state svg-element] :as session}]
   (let [{:keys [selection export-format chemdraw-stereobonds?] :or {export-format :svg}} @app-state
         format-name (str/upper-case (name export-format))
         pdf? (= :pdf export-format)
@@ -1738,14 +1747,23 @@
     [toolbox-menu "File" "file-menu"
      [:div.toolbox-popover
       [menu-action session "New drawing" #(new-drawing! session)]
-      [:button {:type "button" :on-click #(some-> (.closest (.-currentTarget %) "details")
-                                                   (.querySelector "input[type=file]") .click)} "Open…"]
-      [:input {:type "file" :hidden true :accept ".cdx,.cdxml,.molsketch,.edn,.svg,.mol,.sdf,.rxn,.smi,.smiles"
-               :on-change #(let [input (.-target %)]
-                             (when-let [file (aget (.-files input) 0)]
-                               (close-menu! (.closest input "details"))
-                               (load-file! session file)
-                               (set! (.-value input) "")))}]
+      [:button {:type "button" :on-click #(choose-drawing-files! % false)} "Open…"]
+      [:button {:type "button" :on-click #(choose-drawing-files! % true)} "Import…"]
+      [:input {:type "file" :hidden true
+               :accept (str ".cdx,.cdxml,.molsketch,.edn,.svg,.mol,.sdf,.rxn,.smi,.smiles," raster-artwork/accept)
+               :on-change (fn [event]
+                            (let [input (.-target event)
+                                  files (vec (array-seq (.-files input)))
+                                  import? (.-multiple input)]
+                              (set! (.-value input) "")
+                              (set! (.-multiple input) false)
+                              (when (seq files)
+                                (close-menu! (.closest input "details"))
+                                (if import?
+                                  (do (some-> @svg-element .focus)
+                                      (receive-import! session (transfer/read-files files (:style (current session)))
+                                                       (insert-position session true) true "Could not import: "))
+                                  (load-file! session (first files))))))}]
       [menu-action session "Save editable drawing" #(save! session :native) {:title "⌘/Ctrl-S"}]
       [menu-action session "Copy vector artwork" #(copy! session) {:title "⌘/Ctrl-C"}]
       [menu-action session "Copy for ChemDraw" #(copy-chemdraw! session) {:title "CDXML text (⌘/Ctrl-Alt-C)"}]

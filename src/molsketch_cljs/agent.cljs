@@ -64,7 +64,10 @@
          :bonds (mapv (fn [[id bond]] (assoc (select-keys bond [:order :display :display2 :double-side :z-order :style])
                                            :id id :ends (m/ends bond))) (sort-by key (:bonds document)))
          :crossings (drawing/bond-crossings document)
-         :objects (mapv (fn [[id object]] (assoc (dissoc object :cdx-path) :id id)) (sort-by key (:objects document)))
+         :objects (mapv (fn [[id object]]
+                          (cond-> (assoc (dissoc object :cdx-path) :id id)
+                            (= :raster-artwork (:kind object)) (update :artwork dissoc :base64)))
+                        (sort-by key (:objects document)))
          :groups (mapv (fn [[id members]] {:id id :members (vec (sort members))}) (sort-by key (:groups document)))
          :r-groups (mapv (fn [{:keys [title queries items query-bonds] :as definition}]
                            (cond-> {:title title :name (get-in document (conj title :text))

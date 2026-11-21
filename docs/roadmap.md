@@ -368,10 +368,11 @@ Recreate representative reference structures using the editor, including complex
 ## Embedded graphics and mathematics
 
 - [x] Embed static vector artwork from plain SVG with editable placement, preserved physical dimensions, and self-contained vector SVG export.
-- [ ] Embed common raster files through Open and placement, including browser-supported image clipboard and drag/drop. Persist the image, geometry, and transparency in editable drawings and verify graphics in vector exports alongside chemistry.
+- [x] Import PNG, JPEG, GIF and WebP as embedded images. File → Import previews placement and accepts multiple files. Verify placing, undoing, and reopening images from the picker, drops and the clipboard beside a stationary molecule. Inkscape reopens the three embedded images and preserves the benzene vectors on PDF export.
 - [ ] Evaluate additional vector inputs such as PDF. Extend EMF export to carry supported embedded paths, text, and raster images for WordCraft.
 - [ ] Add editable mathematical formulas to the drawing. Preserve source and scalable glyphs on reopen and in vector exports.
-- [ ] Show a visible placeholder and a format notice in ChemDraw exports when an embedded graphic or formula cannot transfer.
+- [x] Export dashed ChemDraw frames for embedded vector and raster artwork, with an export notice. ChemDraw 18 displays three frames and the original benzene in the standalone CDXML control.
+- [ ] Use the ChemDraw placeholder for mathematical formulas once formula editing is available.
 
 ## Ring interior colours
 

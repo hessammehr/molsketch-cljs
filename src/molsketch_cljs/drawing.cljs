@@ -12,6 +12,8 @@
             [molsketch-cljs.model :as m]
             [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.shapes :as shapes]
+            [molsketch-cljs.embedded-artwork :as artwork]
+            [molsketch-cljs.raster-artwork :as raster-artwork]
             [molsketch-cljs.svg-artwork :as svg-artwork]
             [molsketch-cljs.stereo-labels :as stereo-labels]
             [molsketch-cljs.typography :as typography]
@@ -742,6 +744,7 @@
       :bracket (bracket-artwork document id obj s)
       :shape (assoc-in (shapes/artwork obj s) [1 :data-shape] id)
       :svg-artwork (assoc-in (svg-artwork/render obj (str "svg-artwork-" prefix "-" id "-")) [1 :data-svg-artwork] id)
+      :raster-artwork (assoc-in (raster-artwork/render obj) [1 :data-raster-artwork] id)
       nil)))
 
 (defn grouped-shapes [groups shapes]
@@ -1026,7 +1029,7 @@
                                                    (:box (bracket-label document id object s))
                                                    (:box (bracket-annotation document object)))
                                   :shape (shapes/bounds-points object s)
-                                  :svg-artwork (shapes/corners object)
+                                  (:svg-artwork :raster-artwork) (shapes/corners object)
                                   []))) object-ids))]
      (if (seq ps)
        (let [xs (map first ps) ys (map second ps)] [(apply min xs) (apply min ys) (apply max xs) (apply max ys)])
@@ -1039,17 +1042,32 @@
      :width (+ (- right left) (* 2 padding))
      :height (+ (- bottom top) (* 2 padding))}))
 
-(defn svg-artwork-items [document]
-  (into #{} (keep (fn [[id object]] (when (= :svg-artwork (:kind object)) [:objects id]))) (:objects document)))
+(defn embedded-artwork-items [document]
+  (into #{} (keep (fn [[id object]] (when (artwork/embedded? object) [:objects id]))) (:objects document)))
 
-(defn without-svg-artwork [document]
-  (if-let [items (seq (svg-artwork-items document))]
-    (m/delete-selection document (set items))
+(defn without-embedded-artwork [document]
+  (if-let [items (not-empty (embedded-artwork-items document))]
+    (m/delete-selection document items)
     document))
 
-(defn svg-artwork-omission [document]
-  (when (seq (svg-artwork-items document))
-    ["This format omits imported SVG artwork. Save SVG for the complete artwork."]))
+(defn embedded-artwork-omission [document]
+  (when (seq (embedded-artwork-items document))
+    ["This format omits embedded artwork. Save SVG for the complete drawing."]))
+
+(defn with-artwork-placeholders [document]
+  (if (seq (embedded-artwork-items document))
+    (update document :objects update-vals
+            (fn [object]
+              (if (artwork/embedded? object)
+                (assoc (select-keys object [:center :major :minor :z-order])
+                       :kind :shape :shape :rectangle :dashed? true
+                       :style {:color "#7A8586" :line-width 0.65})
+                object)))
+    document))
+
+(defn artwork-placeholder-notice [document]
+  (when (seq (embedded-artwork-items document))
+    ["ChemDraw shows embedded artwork as dashed frames. Save SVG for the complete drawing."]))
 
 (defn artwork-warnings [document]
   (let [depictions (keep :bracket-members (vals (:objects document)))]

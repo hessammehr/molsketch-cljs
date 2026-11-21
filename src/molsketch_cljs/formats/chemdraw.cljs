@@ -1266,7 +1266,7 @@
     (cond-> (vec (concat (arrow-warnings document) (reaction-warnings document) (cdx-radical-warnings document)
                          (cdx-caption-warnings document) (bond-warnings document tree)
                          (stereo-warnings document tree) (bracket-warnings document tree) (ring-fill-warnings document)
-                         (mol-annotation-warnings document) (drawing/svg-artwork-omission document)))
+                         (mol-annotation-warnings document) (drawing/artwork-placeholder-notice document)))
       (some #(seq (get-in % [:cdx-source :tree :xml-losses]))
             (tree-seq #(seq (:cdx-imports %)) #(map :document (:cdx-imports %)) document))
       (conj "CDX conversion omits some CDXML-only properties or objects. Save CDXML or the drawing to retain them."))))
@@ -1712,7 +1712,7 @@
         (fills/write-fills document baseline #(color-id resources (str/lower-case %)) ring-fill-graphics))))
 
 (defn write [document]
-  (let [document (drawing/without-svg-artwork document)
+  (let [document (drawing/with-artwork-placeholders document)
         {:keys [tree baseline ring-fill-graphics reoriented-reaction-maps? ignored-mechanism-steps]} (:cdx-source document)
         output (if (and tree (not-any? (:cdx-source document) [:partial? :restored-reaction-roles?])
                         (not (fills/legacy-depth? tree ring-fill-graphics))
@@ -1866,5 +1866,5 @@
         (visit tree)))))
 
 (defn write-binary [document]
-  (let [document (-> document drawing/without-svg-artwork (update :objects update-vals binary-caption) place-on-page)]
+  (let [document (-> document (update :objects update-vals binary-caption) place-on-page)]
     (-> document write-for-transfer (binary-closed-shapes document) cdx/write)))

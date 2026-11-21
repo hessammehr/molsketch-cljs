@@ -189,6 +189,101 @@ test("drop plain SVG as vector artwork and save it beside editable chemistry", a
   await page.waitForFunction(() => document.querySelectorAll("svg.canvas > g [data-bond]").length === 1);
 });
 
+test("embed images from Import, drop and paste and retain them in SVG", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const images = canvas.locator("image[data-raster-artwork]");
+  const file = tools.getByText("File", { exact: true });
+  const asset = name => readFile(new URL("../fixtures/transfer/" + name, import.meta.url));
+  const payload = async (name, mimeType) => ({ name, mimeType, buffer: await asset(name) });
+  const [png, webp, jpeg] = await Promise.all([
+    payload("transparent-artwork.png", "image/png"),
+    payload("transparent-artwork.webp", "image/webp"),
+    payload("placed-artwork.jpg", "image/jpeg"),
+  ]);
+  const asTransfer = async ({ name, mimeType, buffer }) => page.evaluateHandle(({ name, mimeType, bytes }) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([new Uint8Array(bytes)], name, { type: mimeType }));
+    return transfer;
+  }, { name, mimeType, bytes: [...buffer] });
+  await tool("Benzene");
+  await click(300, 280);
+  await countBonds(6);
+  const bonds = await lineGeometry(canvas);
+  await file.click();
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), tool("Import…")]);
+  assert.equal(chooser.isMultiple(), true);
+  await chooser.setFiles(png);
+  await images.first().waitFor();
+  await page.keyboard.press("Escape");
+  await images.first().waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  await file.click();
+  const [again] = await Promise.all([page.waitForEvent("filechooser"), tool("Import…")]);
+  await again.setFiles(png);
+  await images.first().waitFor();
+  await click(550, 245);
+  await tools.getByRole("button", { name: "Select", exact: true, pressed: true }).waitFor();
+  const artwork = async (index, { mimeType, buffer }) => {
+    const image = images.nth(index);
+    await image.waitFor();
+    assert.equal(await image.getAttribute("width"), "64");
+    assert.equal(await image.getAttribute("height"), "41");
+    assert.equal(await image.getAttribute("xlink:href"), `data:${mimeType};base64,${buffer.toString("base64")}`);
+  };
+  await artwork(0, png);
+
+  const dropped = await asTransfer(webp);
+  const [clientX, clientY] = await point([730, 245]);
+  await canvas.dispatchEvent("drop", { dataTransfer: dropped, clientX, clientY });
+  await artwork(1, webp);
+  await page.mouse.move(...await point([900, 245]));
+  const pasted = await asTransfer(jpeg);
+  await canvas.evaluate((element, clipboardData) =>
+    element.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true })), pasted);
+  await artwork(2, jpeg);
+  await page.keyboard.press("ControlOrMeta+z");
+  await images.nth(2).waitFor({ state: "detached" });
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await artwork(2, jpeg);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  await screenshot(page, "raster-imports.png");
+
+  const save = async name => {
+    await file.click();
+    const [download] = await Promise.all([page.waitForEvent("download"), tool(name)]);
+    if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) {
+      await download.saveAs(resolve(process.env.MOLSKETCH_BROWSER_ARTIFACTS, "embedded-" + download.suggestedFilename()));
+    }
+    return readFile(await download.path());
+  };
+  const svg = await save("Save SVG");
+  const source = new DOMParser().parseFromString(svg.toString(), "image/svg+xml");
+  assert.equal(source.getElementsByTagName("image").length, 3);
+  assert.equal(source.getElementsByTagName("line").length, 9);
+  const nativeDrawing = await save("Save editable drawing");
+  await file.click();
+  await tools.getByLabel("Export format").selectOption("cdxml");
+  const [download] = await Promise.all([page.waitForEvent("download"), tool("Save CDXML")]);
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) {
+    await download.saveAs(resolve(process.env.MOLSKETCH_BROWSER_ARTIFACTS, "embedded-structure.cdxml"));
+  }
+  await page.getByRole("status").getByText(/embedded artwork as dashed frames/).waitFor();
+  const cdxml = new DOMParser().parseFromString(await readFile(await download.path(), "utf8"), "application/xml");
+  assert.equal(Array.from(cdxml.getElementsByTagName("graphic")).filter(g =>
+    g.getAttribute("GraphicType") === "Rectangle" && g.getAttribute("RectangleType").includes("Dashed")).length, 3);
+
+  for (const [name, buffer] of [["embedded.molsketch", nativeDrawing], ["embedded.svg", svg]]) {
+    await file.click();
+    await tool("New drawing");
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
+    await artwork(0, png);
+    await artwork(1, webp);
+    await artwork(2, jpeg);
+    await countBonds(6);
+  }
+});
+
 test("a terminal atom pivots and an internal atom moves the molecule", async t => {
   const { page, canvas, tools, tool, point, countBonds } = await drawing(t);
   await tool("Bond");

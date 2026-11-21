@@ -58,5 +58,7 @@ await Promise.all([
   copyFile(new URL('resources/public/css/style.css', root), new URL('style.css', destination)),
   copyFile(join(dirname(require.resolve('@xmldom/xmldom/package.json')), 'LICENSE'),
     new URL('xmldom-LICENSE.txt', destination)),
+  copyFile(join(dirname(require.resolve('image-size')), '..', '..', 'LICENSE'),
+    new URL('image-size-LICENSE.txt', destination)),
   copyFile(new URL('docs/react.md', root), new URL('README.md', destination)),
 ]);
