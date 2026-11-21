@@ -685,10 +685,12 @@
             (and (= lower "p") (.-shiftKey event)) (do (swap! app-state editor/begin-repeat) true)
             (and (= lower "d") (.-shiftKey event)) (do (swap! app-state editor/begin-transform-edit) true)
             (= lower "e") (do (swap! app-state editor/expand-abbreviations) true)
-            (#{"+" "="} key) (do (swap! app-state editor/adjust-charge 1 true) true)
-            (#{"-" "−"} key) (do (swap! app-state editor/adjust-charge -1 true) true)
+            (#{"+" "=" "-" "−"} key)
+            (do (swap! app-state editor/adjust-charge (if (#{"+" "="} key) 1 -1) true
+                       (editor/bracket-shortcut-item state)) true)
             (or (= key "‡") (and (= lower "g") (.-shiftKey event) (not (.-altKey event))))
-            (do (when-not (.-repeat event) (swap! app-state editor/toggle-transition-state)) true)
+            (do (when-not (.-repeat event)
+                  (swap! app-state editor/toggle-transition-state (editor/bracket-shortcut-item state))) true)
             (= key ".") (do (when-not (.-repeat event) (swap! app-state editor/cycle-radical)) true)
             (and (= lower "v") (.-shiftKey event))
             (do (when-not (.-repeat event)
@@ -1925,6 +1927,11 @@
    [:round :round-brackets "Round brackets"]
    [:curly :curly-brackets "Curly brackets"]])
 
+(def bracket-annotation-presets
+  [[:overall-plus "Increase bracket charge" "+"]
+   [:overall-minus "Decrease bracket charge" "−"]
+   [:double-dagger "Toggle transition-state double dagger" "Shift+G"]])
+
 (defn bracket-tool [{:keys [app-state] :as session} state]
   (let [active? (fn [[shape]] (and (= :shape (:tool state)) (= shape (:shape-brush state))))
         [shape icon title] (or (some #(when (= (first %) (:bracket-shape state)) %) bracket-presets)
@@ -1939,12 +1946,13 @@
                  ^{:key shape}
                  [menu-action session [tool-icons/icon icon] #(swap! app-state arm shape)
                   {:aria-label title :title title :pressed (active? preset)}])
-               [^{:key :double-dagger}
-                [menu-action session [tool-icons/icon :double-dagger]
-                 #(swap! app-state editor/arm-transition-state)
-                 {:aria-label "Toggle transition-state double dagger" :title "Transition-state double dagger (Shift+G)"
-                  :pressed (= :transition-state (:tool state))}]])
-       4]
+               (for [[brush label shortcut] bracket-annotation-presets]
+                 ^{:key brush}
+                 [menu-action session [tool-icons/icon brush]
+                  #(swap! app-state editor/arm-bracket-annotation brush)
+                  {:aria-label label :title (str label " (" shortcut ")")
+                   :pressed (and (= :bracket-annotation (:tool state)) (= brush (:bracket-annotation-brush state)))}]))
+       3]
       {:aria-label "Bracket styles" :title "Bracket styles (↓)"
        :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}]]))
 
@@ -2322,7 +2330,10 @@
                   (editor/selected-arrow state) "Drag the shaft to move · Use the centre handle to bend"
                   :else "Double-click an atom or bond to select its molecule · Enter to edit"))
     :lasso (or (bracket-hint state) "Drag around artwork to select")
-    :transition-state "Click a bracket to toggle its transition-state mark"
+    :bracket-annotation (case (:bracket-annotation-brush state)
+                          :overall-plus "Click a bracket to increase its charge"
+                          :overall-minus "Click a bracket to decrease its charge"
+                          :double-dagger "Click a bracket to toggle its transition-state mark")
     :erase (if (seq (get-in state [:gesture :erased]))
              "Release to erase · Esc cancels"
              "Click an item or drag across several to erase · Esc to finish")
@@ -2527,7 +2538,7 @@
                                  (= :erase (:tool state)) "erase"
                                  (= :ring-fill (:tool state)) "ring-fill"
                                  (= :plus (:tool state)) "plus-placement"
-                                 (#{:annotation :transition-state} (:tool state)) "plus-placement"
+                                 (#{:annotation :bracket-annotation} (:tool state)) "plus-placement"
                                  (= :shape (:tool state)) "shape-placement"
                                  (and (#{:select :lasso} (:tool state))
                                       (m/alternative-definition document (:hover state))) "alternative-frame"

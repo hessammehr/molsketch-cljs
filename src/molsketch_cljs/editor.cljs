@@ -1129,8 +1129,9 @@
   (assoc (cancel state) :tool :annotation :annotation-brush brush :selection #{} :hover nil
          :message (when (= brush :lone-pair) "Click an atom to add a lone pair · Drag to choose a side")))
 
-(defn arm-transition-state [state]
-  (assoc (cancel state) :tool :transition-state :selection #{} :hover nil :message nil))
+(defn arm-bracket-annotation [state brush]
+  (assoc (cancel state) :tool :bracket-annotation :bracket-annotation-brush brush
+         :selection #{} :hover nil :message nil))
 
 (defn- annotation-target [state point]
   (atom-at (document state) point (pointer-radius (:view state))))
@@ -1182,9 +1183,13 @@
   (when-let [item (bracket-target state point)]
     (first (brackets/annotation-targets (document state) #{item}))))
 
-(defn- place-transition-state [state point]
+(defn- place-bracket-annotation [state point]
   (if-let [id (bracket-at state point)]
-    (commit state (brackets/toggle-transition-state (document state) id))
+    (let [doc (document state)]
+      (commit state (case (:bracket-annotation-brush state)
+                      :overall-plus (brackets/adjust-charge doc id 1)
+                      :overall-minus (brackets/adjust-charge doc id -1)
+                      :double-dagger (brackets/toggle-transition-state doc id))))
     state))
 
 (defn- place-annotation [state point modifiers]
@@ -1316,7 +1321,7 @@
     (:reaction-extension state) (place-extension (preview-extension state point modifiers))
     (:reaction-edit state) (update state :reaction-edit reaction-edit/change reaction-edit/pick (target state point))
     (= :plus (:tool state)) (place-plus state point modifiers)
-    (= :transition-state (:tool state)) (place-transition-state state point)
+    (= :bracket-annotation (:tool state)) (place-bracket-annotation state point)
     (= :ring-fill (:tool state)) (begin-ring-fill state point modifiers)
     (= :erase (:tool state)) (begin-erase state point modifiers)
     (= :element (:tool state)) (place-element (assoc state :message nil) point)
@@ -1973,7 +1978,7 @@
           :template (hover-template state point modifiers)
           :bridge (preview-bridge state point modifiers)
           :ring-fill (assoc state :cursor point :hover nil)
-          :transition-state (assoc state :cursor point :hover (bracket-target state point))
+          :bracket-annotation (assoc state :cursor point :hover (bracket-target state point))
           (:select :lasso :annotation)
           (let [symbol (pointed-symbol state point)]
             (assoc state :cursor point :symbol-hover symbol
@@ -2634,16 +2639,24 @@
       (:H :D) (change-atoms state #(atoms/update-node % {:elem :H :label nil :isotope (when (= element :D) 2)}))
       (set-element state element))))
 
-(defn adjust-charge [state delta & [circled?]]
+(defn bracket-shortcut-item [state]
   (let [doc (document state)
-        ids (brackets/annotation-targets doc (active-selection state))]
+        bracket? #(= :bracket (:kind (get-in doc %)))
+        hover (:hover state)]
+    (if (bracket? hover) hover
+      (let [pointed (some->> (pointer-position state) (hover-target state))]
+        (when (bracket? pointed) pointed)))))
+
+(defn adjust-charge [state delta & [circled? bracket-item]]
+  (let [doc (document state)
+        ids (brackets/annotation-targets doc (if bracket-item #{bracket-item} (active-selection state)))]
     (if (seq ids)
       (commit state (reduce #(brackets/adjust-charge %1 %2 delta) doc ids))
       (update-selected-atoms state #(annotations/adjust-charge %1 %2 delta circled?)))))
 
-(defn toggle-transition-state [state]
+(defn toggle-transition-state [state & [bracket-item]]
   (let [doc (document state)
-        ids (brackets/annotation-targets doc (active-selection state))]
+        ids (brackets/annotation-targets doc (if bracket-item #{bracket-item} (active-selection state)))]
     (if (seq ids) (commit state (reduce brackets/toggle-transition-state doc ids))
       (assoc state :message "Select or point at a bracket"))))
 
