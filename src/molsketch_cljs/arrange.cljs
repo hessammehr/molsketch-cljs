@@ -2,6 +2,7 @@
   "Rigid fragment layout and drawing transforms, shared by manual and agent edits."
   (:require [clojure.set :as set]
             [molsketch-cljs.abbreviations :as abbreviations]
+            [molsketch-cljs.brackets :as brackets]
             [molsketch-cljs.groups :as groups]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.drawing :as drawing]
@@ -297,25 +298,44 @@
     (if (every? zero? delta) result
       (translate result selection delta))))
 
-(defn selection-frame [document selection zoom]
-  (let [ids (m/selection-nodes document selection)
-        objects (keep (fn [[kind id]] (when (= :objects kind) id)) selection)]
-    (when (or (> (+ (count ids) (count objects)) 1)
-              (= :shape (get-in document [:objects (first objects) :kind])))
-      (let [[l t r b :as box] (bounds document selection)
-            pad (/ 8 zoom)
-            corners [[(- l pad) (- t pad)] [(+ r pad) (- t pad)]
-                     [(+ r pad) (+ b pad)] [(- l pad) (+ b pad)]]
-            [x _ :as pivot] (center box)
-            top [x (- t pad)]
-            rotation [x (- (second top) (/ 16 zoom))]
-            grips (mapv (fn [i p]
-                          {:id i :operation :scale :point p :opposite (corners (mod (+ i 2) 4))})
-                        (range 4) corners)]
-        {:corners corners :top top :center pivot :zoom zoom
-         :handles (conj grips {:id :rotation :operation :rotate :point rotation})}))))
+(defn- box-frame [[l t r b :as box] zoom pair]
+  (let [point (if-let [[across down] (:axes pair)]
+                (fn [[x y]] (v/translate (v/scale across x) (v/scale down y)))
+                identity)
+        pad (/ 8 zoom)
+        corners (mapv point [[(- l pad) (- t pad)] [(+ r pad) (- t pad)]
+                             [(+ r pad) (+ b pad)] [(- l pad) (+ b pad)]])
+        anchors (if pair (mapv point [[l t] [r t] [r b] [l b]]) corners)
+        [x _ :as pivot] (center box)
+        top [x (- t pad)]
+        grips (mapv (fn [i p]
+                      (cond-> {:id i :operation (if pair :stretch :scale) :point p
+                               :opposite (anchors (mod (+ i 2) 4))}
+                        pair (assoc :anchor (anchors i))))
+                    (range 4) corners)]
+    (cond-> {:corners corners :top (point top) :center (point pivot) :zoom zoom
+             :handles (conj grips {:id :rotation :operation :rotate :point (point [x (- (second top) (/ 16 zoom))])})}
+      pair (assoc :pair pair))))
 
-(defn frame-transform [{:keys [center zoom]} {:keys [operation point opposite]} start end {:keys [alt shift]}]
+(defn selection-frame [document selection zoom]
+  (if-let [pair (brackets/selected-pair document selection)]
+    (box-frame (:box pair) zoom pair)
+    (let [ids (m/selection-nodes document selection)
+          objects (keep (fn [[kind id]] (when (= :objects kind) id)) selection)]
+      (when (or (> (+ (count ids) (count objects)) 1)
+                (= :shape (get-in document [:objects (first objects) :kind])))
+        (box-frame (bounds document selection) zoom nil)))))
+
+(defn- bracket-factors [{:keys [axes box lip-width]} zoom from to proportional?]
+  (let [[l t r b] box
+        min-size (/ 6 zoom)
+        minimum [(min 1 (/ (+ lip-width min-size) (- r l))) (min 1 (/ min-size (- b t)))]]
+    (if proportional?
+      (let [factor (max (apply max minimum) (/ (v/inner-product from to) (v/len-squared from)))]
+        [factor factor])
+      (mapv (fn [axis limit] (max limit (/ (v/inner-product axis to) (v/inner-product axis from)))) axes minimum))))
+
+(defn frame-transform [{:keys [center zoom pair]} {:keys [operation point opposite anchor]} start end {:keys [alt shift]}]
   (let [to (v/translate point (v/displacement start end))]
     (case operation
       :rotate (let [axis (v/displacement center to)]
@@ -328,7 +348,11 @@
                    raw (/ (v/inner-product axis (v/displacement pivot to)) (v/len-squared axis))
                    factor (if shift (/ (js/Math.round (* 10 raw)) 10) raw)
                    minimum (/ 4 (* zoom (v/len axis)))]
-               {:pivot pivot :operation :scale :value (max minimum factor)}))))
+               {:pivot pivot :operation :scale :value (max minimum factor)})
+      :stretch (let [pivot (if alt center opposite)
+                     from (v/displacement pivot anchor)]
+                 {:pivot pivot :operation :stretch
+                  :value (bracket-factors pair zoom from (v/translate from (v/displacement start end)) shift)}))))
 
 (defn moved-frame [frame {:keys [pivot operation value]} document selection]
   (let [f (if (= operation :rotate) #(v/rotate-degrees % value) #(v/scale % value))

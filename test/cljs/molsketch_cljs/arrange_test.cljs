@@ -2,6 +2,7 @@
   (:require [cljs.test :refer-macros [deftest is async]]
             ["node:fs" :as fs]
             [molsketch-cljs.arrows :as arrows]
+            [molsketch-cljs.brackets :as brackets]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.selection :as selection]
@@ -17,6 +18,35 @@
             [molsketch-cljs.util :as v]))
 
 (defn close? [a b] (< (abs (- a b)) 1e-6))
+
+(deftest bracket-pair-handles-follow-the-rotated-spines
+  (let [[drawing _ group] (brackets/add-pair ethanol :curly [20 10] [60 34] {:line-width 1.1})
+        selection #{[:groups group]}
+        rotated (arrange/rotate drawing selection 33 [0 0])
+        {:keys [pair handles center] :as frame} (arrange/selection-frame rotated selection 2.5)
+        {:keys [point anchor] :as grip} (handles 2)
+        [across down] (:axes pair)
+        resize (fn [delta modifiers]
+                 (let [{:keys [pivot value]} (arrange/frame-transform frame grip point
+                                                                     (v/translate point delta) modifiers)]
+                   (brackets/stretch-pair rotated pair value pivot)))
+        dimensions (fn [document]
+                     (let [[l t r b] (:box (brackets/selected-pair document selection))] [(- r l) (- b t)]))
+        width-only (resize (v/scale across 9) {})
+        centred (resize (v/scale down 5) {:alt true})
+        proportional (resize (v/scale (v/displacement center anchor) 0.4) {:alt true :shift true})
+        narrow (resize (v/scale across -100) {})]
+    (is (= :stretch (:operation grip)))
+    (is (every? true? (map close? [49 24] (dimensions width-only))))
+    (is (every? true? (map close? [40 34] (dimensions centred))))
+    (is (< (v/distance center (:center (arrange/selection-frame centred selection 2.5))) 1e-6))
+    (is (every? true? (map close? [56 33.6] (dimensions proportional))))
+    (is (close? 10.4 (first (dimensions narrow))))
+    (doseq [document [width-only centred proportional narrow]
+            item (:items pair)]
+      (is (= (select-keys (get-in rotated item) [:lip :style])
+             (select-keys (get-in document item) [:lip :style])))
+      (is (= (:nodes rotated) (:nodes document))))))
 
 (def area-document
   (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [10 0]} 3 {:pos [0 10]} 4 {:pos [10 10]}}

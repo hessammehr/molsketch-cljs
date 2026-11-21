@@ -10,6 +10,7 @@
             [molsketch-cljs.formats.cdx-equilibrium :as equilibrium]
             [molsketch-cljs.formats.cdx-aromatic :as circular]
             [molsketch-cljs.formats.cdx-bond-display :as bond-display]
+            [molsketch-cljs.formats.cdx-brackets :as bracket-format]
             [molsketch-cljs.formats.cdx-groups :as layout]
             [molsketch-cljs.formats.cdx-reaction-chords :as chords]
             [molsketch-cljs.formats.cdx-reactions :as reactions]
@@ -344,7 +345,7 @@
 (def bracket-types {3 :square 4 :curly 5 :round})
 (def bracket-codes (into {} (map (fn [[code shape]] [shape code])) bracket-types))
 
-(defn read-bracket [object]
+(defn read-bracket [object lip-offsets]
   (let [box (prop object 0x204)
         kind (bracket-types (number-prop object 0xa06 0))]
     (when (and kind (= 16 (count box)) (pos? (number-prop object 0x11 1)))
@@ -352,7 +353,7 @@
             axis (v/displacement from to)]
         (when (> (v/len axis) 1e-8)
           {:kind :bracket :bracket-type kind :from from :to to
-           :lip (v/scale (arrows/normal axis) (if (= kind :square) (/ 1 12) (/ 1 6)))})))))
+           :lip (bracket-format/read-lip lip-offsets kind axis)})))))
 
 (defn repeat-label [group fonts]
   (or (when (= (prop group 0xa2a) (get-in group [:xml :properties 0xa2a]))
@@ -501,6 +502,7 @@
         source-id (atom (reduce max 0 (map :id (tree-seq #(seq (:children %)) :children tree))))
         fresh-id #(swap! source-id inc)
         style (document-style tree fonts colors)
+        bracket-lips (bracket-format/read-lips tree)
         symbol-attachments (decorations/attachments tree)
         atom-marks (decorations/groups symbol-attachments #(object-style % colors))
         objects (source/objects tree)
@@ -579,7 +581,7 @@
                                {:kind :unsupported-graphic
                                 :message "An unsupported rectangle or oval is retained in the ChemDraw source."})))
                     (source/bracket-graphic? object)
-                    (when-let [mark (read-bracket object)]
+                    (when-let [mark (read-bracket object (bracket-lips id))]
                       (swap! result assoc-in [:objects id] (merge common mark)))
                     (source/plus-symbol? object)
                     (let [box (prop object 0x204)
@@ -1174,6 +1176,8 @@
     (cond-> []
       (some (fn [[items n]] (> n (get retained items 0))) expected)
       (conj "This export omits a bracketed group whose members or crossing bonds are missing.")
+      (some bracket-format/custom-lip? (vals (:objects document)))
+      (conj "ChemDraw draws its own bracket tips. Molsketch restores the saved tip lengths. Use SVG for the exact artwork.")
       (some #(or (seq (:repeat-head-bonds %)) (seq (:repeat-bond-pairs %))) (vals (:objects document)))
       (conj "CDX/CDXML retain the repeat and its crossing bonds. Explicit head bonds and bond correspondence require V3000 or editable SVG."))))
 
@@ -1629,6 +1633,7 @@
         (write-stereo-labels document annotations resources)
         (patch-repeat-units document baseline resources)
         (write-repeat-units document resources)
+        (bracket-format/write-lips document)
         (write-automatic-double-centres document)
         (spacing/write-bonds document)
         (anchors/write-tags document baseline)

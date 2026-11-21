@@ -20,6 +20,34 @@
           marks (map #(cond-> % (seq style) (assoc :style style)) (pair shape from to))]
       (m/group-items (update document :objects into (map vector ids marks)) items))))
 
+(defn selected-pair [document selection]
+  (let [items (sort (m/expand-selection document selection))
+        marks (map #(get-in document %) items)]
+    (when (and (= 2 (count items))
+               (every? #(and (= :bracket (:kind %)) (nil? (:bracket-members %))) marks))
+      (let [[first-mark second-mark] marks
+            [dx dy :as down] (v/normalize (v/displacement (:to first-mark) (:from first-mark)) 1)
+            across [dy (- dx)]
+            other-axis (v/displacement (:to second-mark) (:from second-mark))
+            [first-lip second-lip :as lips] (mapv #(v/inner-product across (:lip %)) marks)
+            separation (v/inner-product across (v/displacement (:from first-mark) (:from second-mark)))
+            project (fn [point] [(v/inner-product across point) (v/inner-product down point)])
+            [l t r b :as box] (v/points-box (map project (mapcat (juxt :from :to) marks)))]
+        (when (and (> (- r l) 1e-6) (> (- b t) 1e-6)
+                   (pos? (* separation first-lip)) (neg? (* separation second-lip))
+                   (< (abs (v/inner-product across other-axis)) (* 0.001 (v/len other-axis))))
+          {:items items :axes [across down] :box box :lip-width (reduce + (map abs lips))})))))
+
+(defn stretch-pair [document {:keys [items axes]} factors pivot]
+  (let [stretch (fn [p]
+                  (let [delta (v/displacement pivot p)]
+                    (reduce v/translate pivot
+                            (map (fn [axis factor] (v/scale axis (* factor (v/inner-product axis delta))))
+                                 axes factors))))]
+    (if (every? #(= 1 %) factors) document
+      (reduce #(update-in %1 %2 (fn [mark] (-> mark (update :from stretch) (update :to stretch))))
+              document items))))
+
 (defn geometry [{:keys [from to bracket-type lip]}]
   (let [axis (v/displacement from to)
         point (fn [along across] (v/translate from (v/translate (v/scale axis along) (v/scale lip across))))

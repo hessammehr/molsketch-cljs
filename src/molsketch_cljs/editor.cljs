@@ -900,7 +900,10 @@
 (defn selection-frame [state]
   (let [{:keys [mode frame transformation selection]} (:gesture state)]
     (cond
-      (= :transform mode) (if transformation (arrange/moved-frame frame transformation (document state) selection) frame)
+      (= :transform mode) (case (:operation transformation)
+                            :stretch (arrange/selection-frame (document state) selection (:zoom frame))
+                            (:rotate :scale) (arrange/moved-frame frame transformation (document state) selection)
+                            frame)
       (and (#{:select :lasso} (:tool state)) (not (#{:box :lasso} mode)))
       (arrange/selection-frame (document state) (or (get-in state [:gesture :selection-preview]) (:selection state))
                                (get-in state [:view :zoom])))))
@@ -1815,8 +1818,11 @@
 (defn preview-transform [state gesture point modifiers]
   (let [{:keys [base selection frame grip start]} gesture]
     (if-let [{:keys [pivot operation value] :as transform} (arrange/frame-transform frame grip start point modifiers)]
-      (let [f (case operation :rotate arrange/rotate :scale arrange/scale)]
-        (update state :gesture assoc :transformation transform :preview (f base selection value pivot)))
+      (let [preview (case operation
+                      :rotate (arrange/rotate base selection value pivot)
+                      :scale (arrange/scale base selection value pivot)
+                      :stretch (brackets/stretch-pair base (:pair frame) value pivot))]
+        (update state :gesture assoc :transformation transform :preview preview))
       state)))
 
 (defn transform-status [state]
@@ -1824,6 +1830,7 @@
     (when value
       (case operation
         :rotate (str "Rotation " (js/Math.round value) "°")
+        :stretch "Resizing brackets · Shift keeps proportions · Alt from centre"
         :scale (str "Scale " (js/Math.round (* value 100)) "%")))))
 
 (defn- preview-region-selection [state {:keys [base before-selection]} enclosed {:keys [shift]}]

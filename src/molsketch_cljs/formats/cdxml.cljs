@@ -7,6 +7,7 @@
             [molsketch-cljs.formats.cdx-equilibrium :as equilibrium]
             [molsketch-cljs.formats.cdx-aromatic :as aromatic]
             [molsketch-cljs.formats.cdx-bond-display :as bond-display]
+            [molsketch-cljs.formats.cdx-brackets :as bracket-format]
             [molsketch-cljs.formats.cdx-reaction-chords :as chords]
             [molsketch-cljs.formats.cdx-reactions :as reactions]
             [molsketch-cljs.formats.cdx-spacing :as spacing]
@@ -110,6 +111,7 @@
                                                                       (equilibrium/tag-name? value)
                                                                       (aromatic/tag-name? value)
                                                                       (bond-display/tag-name? value)
+                                                                      (bracket-format/tag-name? value)
                                                                       (spacing/tag-name? value)
                                                                       (chords/tag-name? value)
                                                                       (reactions/tag-name? value)))
@@ -223,6 +225,7 @@
                                                          (equilibrium/tag-bytes? data)
                                                          (aromatic/tag-bytes? data)
                                                          (bond-display/tag-bytes? data)
+                                                         (bracket-format/tag-bytes? data)
                                                          (spacing/tag-bytes? data)
                                                          (chords/tag-bytes? data)
                                                          (reactions/tag-bytes? data)))

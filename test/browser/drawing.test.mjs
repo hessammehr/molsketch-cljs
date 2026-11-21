@@ -7010,6 +7010,94 @@ test("new caption sizes follow the drawing's atom labels", async t => {
   await canvas.locator('tspan[font-size="13"]').filter({ hasText: /^Existing caption$/ }).waitFor();
 });
 
+test("resize a bracket pair independently around stationary chemistry", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const brackets = canvas.locator('[data-repeat-bracket="square"] polyline');
+  const grip = canvas.locator('[data-transform-handle="2"]');
+  const file = tools.getByText("File", { exact: true });
+  await tool("Benzene");
+  await click(400, 294);
+  await countBonds(6);
+  const bonds = await lineGeometry(canvas);
+  await tool("Brackets");
+  await drag([280, 222], [520, 366]);
+  await brackets.nth(1).waitFor();
+  await tool("Select");
+  await click(280, 293);
+  await grip.waitFor();
+
+  const rectangle = () => brackets.evaluateAll(marks => {
+    const point = (mark, index) => [mark.points.getItem(index).x, mark.points.getItem(index).y];
+    const [left, right] = marks;
+    const [lx, bottom] = point(left, 1);
+    const [rx, top] = point(right, 1);
+    return { lx, rx, top, bottom, lip: point(left, 0)[0] - lx };
+  });
+  const initial = await rectangle();
+  async function moveGrip(dx, dy, cancel = false) {
+    const box = await grip.boundingBox();
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y + dy, { steps: 4 });
+    if (cancel) {
+      await page.keyboard.press("Escape");
+      await page.getByRole("status").getByText("Transform cancelled", { exact: true }).waitFor();
+    }
+    await page.mouse.up();
+    await grip.waitFor();
+  }
+
+  await moveGrip(46, 0, true);
+  assert.deepEqual(await rectangle(), initial);
+  await moveGrip(46, 0);
+  const wide = await rectangle();
+  near(wide.rx - initial.rx, 18.4, 0.08);
+  for (const key of ["lx", "top", "bottom", "lip"]) near(wide[key], initial[key], 0.005);
+  await moveGrip(0, 45);
+  const tall = await rectangle();
+  near(tall.bottom - wide.bottom, 18, 0.08);
+  for (const key of ["lx", "rx", "top", "lip"]) near(tall[key], wide[key], 0.005);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  await canvas.press("ControlOrMeta+z");
+  await page.waitForFunction(bottom =>
+    Math.abs(document.querySelector('[data-repeat-bracket="square"] polyline').points.getItem(1).y - bottom) < 0.005,
+    wide.bottom);
+  assert.deepEqual(await rectangle(), wide);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await page.waitForFunction(bottom =>
+    Math.abs(document.querySelector('[data-repeat-bracket="square"] polyline').points.getItem(1).y - bottom) < 0.005,
+    tall.bottom);
+  await screenshot(page, "resize-bracket-pair.png");
+
+  async function save(format) {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
+    const name = `resized-brackets.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder && format !== "smiles") await download.saveAs(resolve(folder, name));
+    return { name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) };
+  }
+  assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1");
+  const fromNative = await readFile(new URL("../fixtures/native/resized-brackets.cdxml", import.meta.url));
+  const inputs = [await save("cdxml"), await save("cdx"),
+    { name: "native-resized-brackets.cdxml", mimeType: "application/xml", buffer: fromNative }];
+  for (const input of inputs) {
+    await file.click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await countBonds(6);
+    await brackets.nth(1).waitFor();
+    const reopened = await rectangle();
+    for (const key of Object.keys(tall)) near(reopened[key], tall[key], 0.008);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1");
+  }
+});
+
 test("draw a bracketed charged radical annotation from icon drawers", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const file = tools.getByText("File", { exact: true });
