@@ -120,14 +120,15 @@
                   (:warnings document))
         marker {:tag 0x8011 :id 0 :children []
                 :properties {0x8 order-review-bytes 0xd00 [3 0] 0xd04 [1]}}]
-    (if (empty? ids) tree
-      (letfn [(visit [{:keys [tag id children] :as object}]
-                (cond
-                  (and (= 0x8005 tag) (ids id) (not-any? order-review? children))
-                  (update object :children conj marker)
-                  (seq children) (update object :children #(mapv visit %))
-                  :else object))]
-        (visit tree)))))
+    (letfn [(visit [{:keys [tag id children] :as object}]
+              (cond
+                (= 0x8005 tag)
+                (if (ids id)
+                  (cond-> object (not-any? order-review? children) (update :children conj marker))
+                  (update object :children #(into [] (remove order-review?) %)))
+                (seq children) (update object :children #(mapv visit %))
+                :else object))]
+      (if (or (seq ids) (some order-review? (source/objects tree))) (visit tree) tree))))
 
 (defn read-circles [tree document colors]
   (let [matches (for [fragment (source/objects tree) :when (= 0x8003 (:tag fragment))

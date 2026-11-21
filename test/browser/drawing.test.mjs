@@ -6542,6 +6542,94 @@ test("warn before chemical export when a native ring circle has single bond orde
   }
 });
 
+test("review and restore both rings of a ChemDraw aromatic system", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  const review = page.getByRole("button", { name: "Review aromatic bonds…", exact: true });
+  const panel = page.getByRole("region", { name: "Review aromatic bonds preview" });
+  const nativeInk = canvas.locator("path[data-shape]");
+  const circles = canvas.locator("circle[data-delocalized], [data-delocalized] circle");
+  const load = async payload => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(payload);
+    await countBonds(11);
+  };
+  const save = async format => {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
+    const name = `reviewed-naphthalene.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    return { name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) };
+  };
+  const raw = await readFile(new URL("../fixtures/native/aromatic-native-alternatives.cdxml", import.meta.url), "utf8");
+  const xml = new DOMParser().parseFromString(raw, "application/xml");
+  const pageNode = xml.getElementsByTagName("page")[0];
+  for (const child of Array.from(pageNode.childNodes)) {
+    if (child.nodeType !== 1 || child.getAttribute("id") !== "11165") pageNode.removeChild(child);
+  }
+  await load({ name: "native-naphthalene.cdxml", mimeType: "application/xml",
+    buffer: Buffer.from(new XMLSerializer().serializeToString(xml)) });
+  await review.waitFor();
+  await nativeInk.nth(1).waitFor();
+  const original = await nativeInk.evaluateAll(paths => paths.map(path => {
+    const { x, y, width, height } = path.getBBox();
+    return [x + width / 2, y + height / 2, width / 2];
+  }).sort(([a], [b]) => a - b));
+  await review.click();
+  const apply = panel.getByRole("button", { name: "Restore aromatic bonds", exact: true });
+  await circles.nth(1).waitFor();
+  await panel.getByRole("button", { name: "Before", exact: true }).click();
+  await nativeInk.nth(1).waitFor();
+  await circles.first().waitFor({ state: "detached" });
+  await panel.getByRole("button", { name: "After", exact: true }).click();
+  await circles.nth(1).waitFor();
+  await panel.getByRole("button", { name: "Bond lines", exact: true }).click();
+  await circles.first().waitFor({ state: "detached" });
+  assert.equal(await canvas.locator("[data-bond] line").count(), 16);
+  await panel.getByRole("button", { name: "After", exact: true }).click();
+  await circles.nth(1).waitFor();
+  await screenshot(page, "naphthalene-review-preview.png");
+  await panel.getByRole("button", { name: "Cancel", exact: true }).click();
+  await nativeInk.nth(1).waitFor();
+  await review.click();
+  await circles.nth(1).waitFor();
+  await apply.click();
+  await review.waitFor({ state: "hidden" });
+  const actual = await circles.evaluateAll(marks => marks.map(circle =>
+    [circle.cx.baseVal.value, circle.cy.baseVal.value, circle.r.baseVal.value]).sort(([a], [b]) => a - b));
+  for (let i = 0; i < original.length; i++) {
+    for (let j = 0; j < 3; j++) near(actual[i][j], original[i][j], 0.02);
+  }
+  assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccc2ccccc2c1");
+  await canvas.press("ControlOrMeta+z");
+  await review.waitFor();
+  await nativeInk.nth(1).waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await review.waitFor({ state: "hidden" });
+  await circles.nth(1).waitFor();
+
+  const nativeName = "reviewed-naphthalene.cdxml";
+  const nativeSave = await readFile(new URL(`../fixtures/native/${nativeName}`, import.meta.url));
+  const exports = [await save("cdx"), await save("cdxml"), await save("svg"),
+    { name: nativeName, mimeType: "application/xml", buffer: nativeSave }];
+  for (const payload of exports) {
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await load(payload);
+    await circles.nth(1).waitFor();
+    assert.equal(await review.count(), 0);
+    assert.equal(await nativeInk.count(), 0);
+    const reopened = await circles.evaluateAll(marks => marks.map(circle =>
+      [circle.cx.baseVal.value, circle.cy.baseVal.value, circle.r.baseVal.value]).sort(([a], [b]) => a - b));
+    for (let i = 0; i < actual.length; i++) {
+      for (let j = 0; j < 3; j++) near(reopened[i][j], actual[i][j], 0.02);
+    }
+  }
+});
+
 test("switch aromatic depiction directly on one connected system", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const circles = canvas.locator("circle[data-delocalized], [data-delocalized] circle");

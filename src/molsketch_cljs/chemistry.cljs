@@ -3,6 +3,7 @@
             [clojure.set :as set]
             [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.aromatic :as aromatic]
+            [molsketch-cljs.aromatic-review :as aromatic-review]
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.bridges :as bridges]
@@ -441,6 +442,10 @@
   (with-molecule (molfile/write (require-chemical-graph document))
     (fn [^js molecule] {:smiles (.get_smiles molecule) :atoms (.get_num_atoms molecule) :bonds (.get_num_bonds molecule)})))
 
+(defn- rdkit-representation [^js molecule]
+  (let [data (js->clj (js/JSON.parse (.get_json molecule)) :keywordize-keys true)]
+    (some #(when (= "rdkitRepresentation" (:name %)) %) (get-in data [:molecules 0 :extensions]))))
+
 (defn aromatic-component [document ids]
   (let [part (m/selected-document document (into #{} (map #(vector :nodes %)) ids))
         graph (require-chemical-graph part)
@@ -449,8 +454,7 @@
         bond-ids (into {} (map (fn [[id bond]] [(:nodes bond) id])) (:bonds graph))]
     (with-molecule (molfile/write graph)
       (fn [^js molecule]
-        (let [data (js->clj (js/JSON.parse (.get_json molecule)) :keywordize-keys true)
-              perception (some #(when (= "rdkitRepresentation" (:name %)) %) (get-in data [:molecules 0 :extensions]))
+        (let [perception (rdkit-representation molecule)
               systems (aromatic/systems (mapv #(mapv atoms %) (:atomRings perception))
                                         (set (map atoms (:aromaticAtoms perception)))
                                         (set (map bonds (:aromaticBonds perception))) bond-ids)
@@ -487,6 +491,72 @@
                    {:document (cond-> (dissoc document :aromatic) (seq entries) (assoc :aromatic entries))
                     :mode mode :systems (reduce + (map #(count (:systems %)) (if (= mode :circle) verified prior)))
                     :unverified (count (filter #{:unverified} results))}))))))
+
+(defn- aromatic-repair-graph [document ids]
+  (require-chemical-graph (m/selected-document document (m/molecular-items document ids))))
+
+(defn- checked-aromatic-orders [document ids bonds]
+  (let [graph (aromatic-repair-graph document ids)
+        ring-atoms (into #{} (mapcat #(get-in graph [:bonds % :nodes])) bonds)
+        written-h (into {} (keep (fn [id]
+                                   (when (= 1 (get-in graph [:nodes id :hydrogen-count])) [id 1]))) ring-atoms)
+        input (reduce #(assoc-in %1 [:bonds %2 :order] 1.5) graph bonds)
+        ;; Use a temporary explicit H for a written NH. Fractional bond
+        ;; orders alone cannot express its valence in an MDL atom record.
+        {probe :document expanded :changes} (hydrogens/add-atoms input written-h)
+        probe (reduce #(update-in %1 [:nodes %2] dissoc :hydrogen-count :valence) probe (keys expanded))
+        atoms (vec (cons nil (sort (keys (:nodes probe)))))
+        bond-order (vec (sort (keys (:bonds probe))))]
+    (with-chemical-graph probe
+      (fn [^js molecule]
+        (let [perceived (into #{} (map bond-order) (:aromaticBonds (rdkit-representation molecule)))
+              printed (molfile/read (.get_v3Kmolblock molecule))
+              by-pair (into {} (map (fn [bond] [(into #{} (map atoms) (:nodes bond)) (:order bond)]))
+                            (vals (:bonds printed)))
+              orders (into {} (map (fn [id] [id (by-pair (get-in graph [:bonds id :nodes]))])) bonds)]
+          (when-not (and (set/subset? bonds perceived) (every? #{1 2} (vals orders)))
+            (throw (ex-info "The marked rings could not all be verified as aromatic" {})))
+          {:orders orders :identity (hydrogen-identity probe molecule) :atoms ids})))))
+
+(defn- verify-aromatic-orders [updated {:keys [atoms identity]}]
+  (let [graph (aromatic-repair-graph updated atoms)]
+    (-> (with-chemical-graph graph #(hydrogen-identity graph %))
+        (.then (fn [actual]
+                 (when-not (= identity actual)
+                   (throw (ex-info "The alternating bonds would change the proposed molecule" {})))
+                 (aromatic-component updated atoms))))))
+
+(defn- finish-aromatic-repair [before updated candidates bonds entries]
+  (let [recovered (select-aromatic-systems entries #(some bonds (:bonds %)))
+        drawn (into #{} (mapcat :bonds) (mapcat :systems recovered))
+        kept (select-aromatic-systems (m/current-aromatic before) #(not-any? drawn (:bonds %)))
+        existing (mapv #(assoc % :signature (m/aromatic-signature updated (:atoms %))) kept)
+        style-system (fn [system]
+                       (if-let [style (aromatic-review/circle-style candidates system)]
+                         (assoc system :circle-style style) system))
+        styled (map #(update % :systems (partial mapv style-system)) recovered)]
+    (when-not (set/subset? bonds drawn)
+      (throw (ex-info "The marked rings do not form a supported aromatic depiction" {})))
+    {:count (count candidates) :inspection-aromatic existing
+     :document (-> updated
+                   (m/delete-selection (into #{} (map #(vector :objects (:circle %))) candidates))
+                   (aromatic-review/clear-reviewed bonds)
+                   (assoc :aromatic (into existing styled)))}))
+
+(defn restore-aromatic-orders [document selection]
+  (let [candidates (aromatic-review/candidates document selection)
+        bonds (into #{} (mapcat :bonds) candidates)
+        affected (into #{} (mapcat #(get-in document [:bonds % :nodes])) bonds)
+        components (filter #(some affected %) (m/components document))
+        component-bonds (fn [ids] (into #{} (filter #(every? ids (get-in document [:bonds % :nodes]))) bonds))]
+    (if (empty? candidates) (js/Promise.resolve {:document document :count 0})
+      (-> (js/Promise.all (into-array (map #(checked-aromatic-orders document % (component-bonds %)) components)))
+          (.then (fn [results]
+                   (let [results (array-seq results)
+                         updated (reduce (fn [doc {:keys [orders]}]
+                                           (reduce-kv #(m/edit-bond %1 %2 {:order %3}) doc orders)) document results)]
+                     (-> (js/Promise.all (into-array (map #(verify-aromatic-orders updated %) results)))
+                         (.then #(finish-aromatic-repair document updated candidates bonds (array-seq %)))))))))))
 
 (defn centroid [points]
   (v/scale (reduce v/translate [0 0] points) (/ 1 (count points))))

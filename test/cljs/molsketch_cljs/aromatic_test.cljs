@@ -286,6 +286,65 @@
       (is (= (repeat 6 (if (= order 128) 1.5 1)) (map :order (vals (:bonds readback)))))
       (is (= #{replacement-id} (set (keys (:objects readback))))))))
 
+(deftest review-restores-fused-chemistry-without-editing-another-ring
+  (async done
+    (let [saved (artwork-control "native")
+          fused-items (into #{} (keep (fn [{:keys [id] :as object}]
+                                        (when-let [kind (source/visible-kind object)] [kind id])))
+                            (:children (control-object saved 11165)))
+          fused (m/selected-document saved fused-items)
+          benzene (cdxml/read (fs/readFileSync "test/fixtures/native/benzene-circle-review.cdxml" "utf8"))
+          [both _ ids] (m/append-document fused benzene [50 -60])
+          first-circle [:objects 11900]
+          other-bonds (into #{} (map #(ids [:bonds %])) (keys (:bonds benzene)))
+          forwarded (-> both chemdraw/write-binary cdx/read chemdraw/read)]
+      (-> (chemistry/restore-aromatic-orders forwarded #{first-circle})
+          (.then (fn [{repaired :document rings :count}]
+                   (is (= 2 rings))
+                   (is (= 2 (count (mapcat #(drawing/aromatic-faces repaired %)
+                                           (mapcat :systems (m/current-aromatic repaired))))))
+                   (is (= (:nodes forwarded) (:nodes repaired)))
+                   (is (= (select-keys (:bonds forwarded) other-bonds) (select-keys (:bonds repaired) other-bonds)))
+                   (is (= {1 6, 2 5} (frequencies (map :order (vals (select-keys (:bonds repaired)
+                                                                   (keys (:bonds fused))))))))
+                   (is (= (set (map (fn [id] [:bonds id]) other-bonds))
+                          (:items (first (:warnings repaired)))))
+                   (let [reopened (-> repaired chemdraw/write-binary cdx/read chemdraw/read)
+                         original-circles (keep (fn [[kind id]] (when (= kind :objects) id)) fused-items)]
+                     (is (= (:items (first (:warnings repaired))) (:items (first (:warnings reopened)))))
+                     (is (every? #(nil? (get-in repaired [:objects %])) original-circles)))
+                   (chemistry/write-smiles repaired)))
+          (.then (fn [smiles]
+                   (is (= "C1CCCCC1.c1ccc2ccccc2c1" smiles))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest review-keeps-written-hydrogen-and-needs-a-centred-circle
+  (async done
+    (let [original (cdxml/read (fs/readFileSync "test/fixtures/native/aromatic-roundtrip.cdxml" "utf8"))
+          tree (get-in original [:cdx-source :tree])
+          [fragment] (filter (fn [object] (and (= 0x8003 (:tag object)) (seq (native-circles object))))
+                             (source/objects tree))
+          bad (update fragment :children (fn [children]
+                                           (mapv #(cond-> % (= 0x8005 (:tag %)) (assoc-in [:properties 0x600] [1 0])) children)))
+          imported (chemdraw/read (update tree :children #(mapv (fn [page]
+                                                                 (cond-> page (= 0x8001 (:tag page)) (assoc :children [bad]))) %)))
+          [circle] (keys (:objects imported))
+          moved (m/transform-selection imported #{[:objects circle]} (fn [[x y]] [(+ x 1) y]))
+          nitrogen (some (fn [[id atom]] (when (= :N (:elem atom)) id)) (:nodes imported))]
+      (is (some? circle))
+      (is (= 1 (get-in imported [:nodes nitrogen :hydrogen-count])))
+      (-> (js/Promise.all #js [(chemistry/restore-aromatic-orders imported #{})
+                              (chemistry/restore-aromatic-orders moved #{})])
+          (.then (fn [[{:keys [document count]} skipped]]
+                   (is (= 1 count))
+                   (is (= {:document moved :count 0} skipped))
+                   (is (= (:nodes imported) (:nodes document)))
+                   (is (empty? (m/native-aromatic-warnings document)))
+                   (chemistry/write-smiles document)))
+          (.then (fn [smiles] (is (= "c1cc[nH]c1" smiles)) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
 (deftest track-unverified-ring-orders-through-native-and-chemical-exports
   (let [text (fs/readFileSync "test/fixtures/native/benzene-circle-review.cdxml" "utf8")
         document (cdxml/read text)

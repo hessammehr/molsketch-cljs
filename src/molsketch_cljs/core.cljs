@@ -202,14 +202,16 @@
       (message! session pending-label))
     (-> (js/Promise.resolve nil)
         (.then #(operation base selection))
-        (.then (fn [{:keys [document changed? summary]}]
+        (.then (fn [{:keys [document changed? summary inspection-aromatic]}]
                  (swap! app-state
                         (fn [state]
                           (cond
                             (not (request-current? state)) state
                             (not= [base selection] [(get-in state [:history :present]) (:selection state)])
                             (assoc (dissoc state :structure-preview) :message "The drawing or selection changed. Start the edit again.")
-                            (and request changed?) (editor/preview-structure state document summary)
+                            (and request changed?)
+                            (cond-> (editor/preview-structure state document summary)
+                              (some? inspection-aromatic) (assoc-in [:structure-preview :inspection-aromatic] inspection-aromatic))
                             changed? (assoc (editor/commit state document) :message summary)
                             :else (assoc (dissoc state :structure-preview) :message summary))))))
         (.catch (fn [error]
@@ -244,6 +246,19 @@
                       :summary (if (pos? count)
                                  (str (if explicit? "Added " "Collapsed ") count (if (= 1 count) " hydrogen" " hydrogens"))
                                  (if explicit? "No attached hydrogens to make explicit" "No ordinary hydrogens to collapse"))})))))))
+
+(defn- review-aromatic! [{:keys [svg-element] :as session}]
+  (some-> @svg-element .focus)
+  (run-structure-edit! session true
+    {:title "Review aromatic bonds" :apply-label "Restore aromatic bonds"
+     :pending-label "Checking the imported ring chemistry…" :failure-label "Could not restore aromatic bonds"}
+    (fn [base selection]
+      (-> (chemistry/restore-aromatic-orders base selection)
+          (.then (fn [{:keys [document count inspection-aromatic]}]
+                   {:document document :changed? (pos? count) :inspection-aromatic inspection-aromatic
+                    :summary (if (pos? count)
+                               (str "Proposed aromatic bond orders for " count (if (= count 1) " ring" " rings"))
+                               "Select a flagged ring with its original circle, or clear the selection to review all rings.")}))))))
 
 (defn depict-aromatic! [{:keys [app-state] :as session} mode & [at]]
   (let [base (current session) selection (:selection @app-state)]
@@ -1997,6 +2012,8 @@
        [menu-action session "Drawing style…" #(swap! app-state editor/begin-style-edit) {:title "Shift-M" :dialog? true}]
        [menu-choice "Aromatic bonds" "" [["" "Choose…"] ["circle" "Delocalised rings"] ["bonds" "Bond lines"]]
         #(when (seq %) (depict-aromatic! session (keyword %)))]
+       (when (seq (m/native-aromatic-warnings (editor/document state)))
+         [menu-action session "Review aromatic bonds…" #(review-aromatic! session) {}])
        [:div.toolbox-rule]
        [menu-action session "Commands…" #(agent-panel/open! app-state) {:title "⌘/Ctrl-Shift-K" :dialog? true}]]]]))
 
@@ -2432,14 +2449,18 @@
               (do (swap! app-state assoc :selection #{item} :hover item)
                   (edit-item! session)))))))))
 
-(defn structure-preview-controls [{:keys [app-state] :as session} {:keys [preview before? title apply-label]}]
+(defn structure-preview-controls [{:keys [app-state] :as session}
+                                  {:keys [preview before? inspecting? inspection-aromatic title apply-label]}]
   [:section.reaction-panel.reaction-row {:aria-label (str title " preview")}
    [:strong title]
    [:div.reaction-actions
     [:button {:type "button" :aria-pressed (boolean before?) :disabled (nil? preview)
-              :on-click #(swap! app-state assoc-in [:structure-preview :before?] true)} "Before"]
-    [:button {:type "button" :aria-pressed (and (some? preview) (not before?)) :disabled (nil? preview)
-              :on-click #(swap! app-state assoc-in [:structure-preview :before?] false)} "After"]
+              :on-click #(swap! app-state update :structure-preview assoc :before? true :inspecting? false)} "Before"]
+    [:button {:type "button" :aria-pressed (and (some? preview) (not (or before? inspecting?))) :disabled (nil? preview)
+              :on-click #(swap! app-state update :structure-preview assoc :before? false :inspecting? false)} "After"]
+    (when (some? inspection-aromatic)
+      [:button {:type "button" :aria-pressed (boolean inspecting?)
+                :on-click #(swap! app-state update :structure-preview assoc :before? false :inspecting? true)} "Bond lines"])
     [:button {:type "button" :on-click #(finish-structure-preview! session false) :title "Escape"} "Cancel"]
     [:button {:type "button" :on-click #(finish-structure-preview! session true) :title "Enter" :disabled (nil? preview)} apply-label]]])
 
@@ -2639,4 +2660,7 @@
              (when (= :template (:tool state)) (template-status state))
              (when (= :bridge (:tool state)) (:error (editor/bridge-preview state)))
              (editor/import-status state)
-             (:message state) (tool-hint state))]])]))
+             (:message state) (tool-hint state))]
+        (when (and (seq (m/native-aromatic-warnings document)) (not (editor/editing? state)))
+          [:button.review-aromatic {:type "button" :on-click #(review-aromatic! session)}
+           "Review aromatic bonds…"])])]))

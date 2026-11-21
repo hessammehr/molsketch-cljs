@@ -86,6 +86,7 @@ New documents follow the supplied reference's style (14.3984pt bonds and 10pt He
 | `clean` | optional `items`. Cleans complete molecules touched by the selection, or all molecules when nothing is selected. Keeps their centres, labels and atom IDs. A plan fails atomically if any target's chemistry cannot be verified. |
 | `fill-ring` | `at` point inside a bounded ring, plus `color` as a six-digit hex colour or `null` to clear the fill |
 | `aromatic` | `mode` set to `"circle"` or `"bonds"`, optional `items`; changes how the selected connected molecules are drawn |
+| `restore-aromatic-orders` | Optional `items`. Restores alternating bonds for flagged ChemDraw imports with intact centred ring circles. Omit `items` to include all flagged rings. Use when the intended aromatic chemistry is known. |
 
 `insert` accepts molecule and reaction SMILES, MOL/SDF, RXN, CDXML, native EDN, and molsketch SVG through the same importer as paste/drop. Its offset translates the imported coordinates. For reaction records, inspection returns the new scheme and atom pairs. The CLI writes one record per step with `--write route.smi`. For a drawing with one linked step, use `--write step.rxn` to transfer its molecular geometry, reagents and maps. For a step in a longer route, select its arrow in the live editor and use **Save selection as RXN**. Use CDXML for reaction artwork and cross-step links. Binary CDX can be loaded with CLI `--input` or browser Open/drop.
 

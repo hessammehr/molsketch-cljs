@@ -63,7 +63,9 @@
     (view-point view pointer-offset)))
 
 (defn document [state]
-  (or (when-not (get-in state [:structure-preview :before?]) (get-in state [:structure-preview :preview]))
+  (or (when-let [{:keys [preview before? inspecting? inspection-aromatic]} (:structure-preview state)]
+        (when-not before?
+          (cond-> preview inspecting? (assoc :aromatic inspection-aromatic))))
       (get-in state [:branch-edit :preview])
       (get-in state [:atom-edit :preview]) (get-in state [:arrow-edit :preview]) (get-in state [:bond-edit :preview])
       (get-in state [:style-edit :preview]) (get-in state [:text-edit :preview]) (get-in state [:repeat-edit :preview])

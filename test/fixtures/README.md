@@ -250,4 +250,6 @@ The annotated repeat fixture captures direct keyboard and pointer edits on the r
 
 The aromatic native alternatives are independent ChemDraw 18 CDXML and SVG saves of synthetic benzene and naphthalene controls. The test compares bond orders, the surviving reference tags, and the native stroke geometry at the midpoint of a naphthalene bond.
 
+The reviewed naphthalene fixture is ChemDraw 18’s CDXML re-save of the recovered browser CDX. ChemDraw retains all 11 editable bonds. Molsketch restores both circles from the depiction settings on reopening.
+
 Add each newly fixed rendering bug to this corpus. Extend the independent targets across more structures, fonts, scales and destination applications as those workflows are verified. The private full-reference checks remain optional local tests.

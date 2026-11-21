@@ -296,7 +296,8 @@
    "infer-reaction" [:id :items] "layout-reaction" [:scheme] "map-reaction" [:scheme :step]
    "extend-reaction" [:id :items :at :arrow :atoms :bonds :side :allow-overlap]
    "repeat-unit" [:items :shape :label :connectivity]
-   "aromatic" [:mode :items] "template" [:name :at :atom :bond :anchor :edge :side :angle :atoms :bonds :attachment :share-atom]
+   "aromatic" [:mode :items] "restore-aromatic-orders" [:items]
+   "template" [:name :at :atom :bond :anchor :edge :side :angle :atoms :bonds :attachment :share-atom]
    "hydrogens" [:mode :items]
    "duplicate" [:items :offset] "reflect" [:items :axis] "align" [:items :mode :to] "distribute" [:items :axis :gap]
    "orient-bond" [:bond :mode :to]
@@ -714,6 +715,11 @@
                        (.then (fn [{:keys [document systems unverified]}]
                                 (require! (or (pos? systems) (zero? unverified)) "No aromatic systems could be verified in the selected structures")
                                 (assoc context :document document)))))
+      "restore-aromatic-orders"
+      (-> (chemistry/restore-aromatic-orders document (items context (:items command)))
+          (.then (fn [{:keys [document count]}]
+                   (require! (pos? count) "Choose a flagged ring with its original circle")
+                   (assoc context :document document))))
       "reflect" (update context :document arrange/reflect (targets context command) (choice (:axis command) #{:x :y} "reflection axis"))
       "align" (update context :document arrange/align (targets context command)
                       (choice (:mode command) #{:left :center :right :top :middle :bottom} "alignment")
