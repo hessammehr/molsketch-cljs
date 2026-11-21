@@ -13591,6 +13591,161 @@ test("drag directly between molecules to create one linked route", async t => {
   }
 });
 
+async function drawCaptionedRoute({ page, canvas, tool, click, drag, countBonds }) {
+  for (const [name, x] of [["Benzene", 200], ["Ring", 560], ["5-ring", 920]]) {
+    await tool(name);
+    await click(x, 300);
+  }
+  await countBonds(17);
+  await tool("Arrow");
+  for (const x of [200, 560]) await drag([x, 300], [x + 360, 300]);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const midpoint = index => shafts.nth(index).evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const caption = name => canvas.getByText(name, { exact: true });
+  await tool("Text");
+  const placement = page.getByRole("dialog", { name: "Add reaction condition" });
+  const entry = placement.getByRole("textbox", { name: "Reaction condition", exact: true });
+  for (const [i, label] of ["Pd/C", "Heat"].entries()) {
+    await page.mouse.click(...await midpoint(i));
+    await entry.fill(label);
+    await entry.press("Enter");
+    await placement.waitFor({ state: "detached" });
+    await caption(label).waitFor();
+  }
+  await tool("Select");
+  return { shafts, midpoint, caption };
+}
+
+test("duplicate an arrow with its own caption and no extra reaction participants", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, click } = session;
+  const { shafts, midpoint, caption } = await drawCaptionedRoute(session);
+  const original = await lineGeometry(canvas);
+  const before = await midpoint(0);
+  const labelPoses = () => caption("Pd/C").evaluateAll(labels =>
+    labels.map(label => ["x", "y"].map(key => label[key].baseVal.getItem(0).value)));
+  await page.mouse.click(...before);
+  await canvas.press("ControlOrMeta+d");
+  await shafts.nth(2).waitFor({ state: "attached" });
+  assert.equal(await caption("Pd/C").count(), 2);
+  assert.equal(await caption("Heat").count(), 1);
+  await canvas.press("ControlOrMeta+z");
+  await shafts.nth(2).waitFor({ state: "detached" });
+  assert.equal(await caption("Pd/C").count(), 1);
+
+  await page.mouse.move(...before);
+  await page.mouse.down();
+  await page.mouse.move(before[0], before[1] + 150, { steps: 5 });
+  await page.keyboard.down("Alt");
+  await shafts.nth(2).waitFor({ state: "attached" });
+  assert.equal(await caption("Pd/C").count(), 2);
+  near((await labelPoses())[1][1] - (await labelPoses())[0][1], 60, 0.01);
+  const verify = () => page.waitForFunction(n =>
+    document.querySelectorAll('svg.canvas path[fill="none"][stroke-width]').length === n, 2);
+  await page.keyboard.up("Alt");
+  await verify();
+  assert.equal(await caption("Pd/C").count(), 1);
+  await page.keyboard.down("Alt");
+  await shafts.nth(2).waitFor({ state: "attached" });
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("ControlOrMeta+z");
+  await verify();
+  assert.equal(await caption("Pd/C").count(), 1);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await shafts.nth(2).waitFor({ state: "attached" });
+  assert.equal(await caption("Pd/C").count(), 2);
+  await click(1060, 460);
+  await screenshot(page, "duplicate-arrow-with-caption.png");
+  const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+  if (folder) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption("svg");
+    const [download] = await Promise.all([page.waitForEvent("download"), tool("Save SVG")]);
+    await download.saveAs(resolve(folder, "duplicate-arrow-with-caption.svg"));
+  }
+  await canvas.press("ControlOrMeta+Shift+k");
+  const snapshot = JSON.parse(await page.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  assert.equal(snapshot.schemes[0].steps.length, 2);
+  assert.equal(snapshot.objects.filter(object => object.kind === "arrow").length, 3);
+  assert.equal(snapshot.nodes.length, 17);
+});
+
+test("copy a reaction selection with its chosen captions and both editable steps", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, countBonds } = session;
+  const { caption } = await drawCaptionedRoute(session);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await canvas.press("ControlOrMeta+a");
+  await caption("Pd/C").click({ modifiers: ["Shift"] });
+  const file = tools.getByText("File", { exact: true });
+  await file.click();
+  await tool("Copy for ChemDraw");
+  await page.getByRole("status").getByText(/^CDXML copied\./).waitFor();
+  const payload = await page.evaluate(() => navigator.clipboard.readText());
+  const check = xml => {
+    const drawing = new DOMParser().parseFromString(xml, "application/xml");
+    const steps = Array.from(drawing.getElementsByTagName("step"));
+    assert.equal(steps.length, 2);
+    assert.equal(steps[0].getAttribute("ReactionStepProducts"), steps[1].getAttribute("ReactionStepReactants"));
+    assert.ok(!steps[0].getAttribute("ReactionStepObjectsAboveArrow"));
+    const labels = [...drawing.getElementsByTagName("t")];
+    assert.equal(labels.length, 1);
+    assert.equal(labels[0].textContent, "Heat");
+    assert.equal(steps[1].getAttribute("ReactionStepObjectsAboveArrow"), labels[0].getAttribute("id"));
+  };
+  check(payload);
+  assert.equal(await caption("Pd/C").count(), 1);
+  const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+  if (folder) await writeFile(resolve(folder, "copied-reaction-subset.cdxml"), payload);
+  async function save(format, selection = false, prefix = "copied-reaction-subset") {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const label = "Save " + (selection ? "selection as " : "") + format.toUpperCase();
+    const [download] = await Promise.all([page.waitForEvent("download"), tool(label)]);
+    const name = prefix + "." + format;
+    if (folder && selection) await download.saveAs(resolve(folder, name));
+    return { name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) };
+  }
+  const native = resolve(import.meta.dirname, "../fixtures/native/copied-reaction-subset.cdxml");
+  const copies = [await save("svg", true), await save("cdx", true), native];
+  await file.click();
+  await tool("New drawing");
+  await countBonds(0);
+  await canvas.evaluate((element, xml) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", xml);
+    element.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  }, payload);
+  await countBonds(17);
+  await canvas.press("Escape");
+  check((await save("cdxml")).buffer.toString());
+  for (const copy of copies) {
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(copy);
+    await countBonds(17);
+    await caption("Heat").waitFor();
+    assert.equal(await caption("Pd/C").count(), 0);
+    check((await save("cdxml")).buffer.toString());
+  }
+
+  await canvas.press("ControlOrMeta+a");
+  await caption("Heat").click({ modifiers: ["Shift"] });
+  const trimmed = await save("cdxml", true, "copy-imported-route-no-captions");
+  const xml = new DOMParser().parseFromString(trimmed.buffer.toString(), "application/xml");
+  const steps = Array.from(xml.getElementsByTagName("step"));
+  assert.equal(steps.length, 2);
+  assert.equal(xml.getElementsByTagName("t").length, 0);
+  assert.ok(steps.every(step => !step.getAttribute("ReactionStepObjectsAboveArrow")));
+});
+
 test("select and duplicate a linked route from its arrow", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   for (const [name, x, y] of [["Benzene", 180, 255], ["Ring", 470, 255],

@@ -95,7 +95,8 @@
 
 (defn duplicate [document selection offset]
   (when-not (seq selection) (throw (ex-info "Select something to duplicate" {})))
-  (m/append-document document (m/copy-document document selection) offset))
+  (let [items (reaction-geometry/with-conditions document selection)]
+    (m/append-document document (m/copy-document document items) offset)))
 
 (defn layer-artwork [document selection direction]
   (let [items (m/artwork-layer-items document selection)]

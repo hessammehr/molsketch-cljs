@@ -87,6 +87,26 @@
     (is (= #{1 3} (set (keys (:nodes joined)))))
     (is (= [1 3] (m/ends (first (vals (:bonds joined))))))))
 
+(deftest a-copied-reaction-uses-only-the-selected-annotations
+  (let [step {:id 11 :reactants [[1 2] [3]] :products [[4]] :arrows [9]
+              :pluses [10] :above [{:object 6} {:atoms [7 8]}]
+              :manual-map [[1 4]]}
+        base (-> (assoc m/blank :nodes (into {} (for [id [1 2 3 4 7 8]] [id {:pos [(* id 14) 0]}]))
+                                :objects {6 {:kind :text :text "Heat" :pos [60 -18]}
+                                          9 {:kind :arrow :from [53 0] :to [68 0]}
+                                          10 {:kind :plus :pos [40 0]}}
+                                :schemes {12 [step]})
+                 (m/connect 1 2) (m/connect 7 8))
+        selection #{[:nodes 1] [:nodes 2] [:nodes 3] [:nodes 4] [:nodes 7] [:objects 9] [:objects 6]}
+        copied (m/copy-document base selection)]
+    (is (= (assoc step :pluses [] :above [{:object 6}]) (get-in copied [:schemes 12 0])))
+    (is (= #{1 2 3 4 7} (set (keys (:nodes copied)))))
+    (is (= #{6 9} (set (keys (:objects copied)))))
+    (is (empty? (:schemes (m/copy-document base (disj selection [:nodes 2])))))
+    (is (empty? (:schemes (m/copy-document base (disj selection [:objects 9])))))
+    (is (= step (get-in (m/copy-document base (m/all-items base)) [:schemes 12 0])))
+    (is (= base (m/copy-document base #{})))))
+
 (deftest chemistry-and-degenerate-geometry
   (is (= 3 (m/hydrogens ethanol 1)))
   (is (= 2 (m/hydrogens ethanol 2)))

@@ -233,9 +233,26 @@
                                   (when-let [steps (seq (keep f steps))] [id (vec steps)]))) (:schemes document))]
       (if (seq schemes) (assoc document :schemes schemes) (dissoc document :schemes)))))
 
+(defn- step-present? [document step]
+  (and (every? (:nodes document) (step-atoms step))
+       (every? (:objects document) (step-objects step))))
+
 (defn retain-schemes [document]
-  (map-scheme-steps document #(when (and (every? (:nodes document) (step-atoms %))
-                                        (every? (:objects document) (step-objects %))) %)))
+  (map-scheme-steps document #(when (step-present? document %) %)))
+
+(defn- retain-copied-schemes [document]
+  (let [present? (fn [{:keys [atoms object]}]
+                   (if atoms (every? (:nodes document) atoms) (get-in document [:objects object])))]
+    (map-scheme-steps
+     document
+     (fn [step]
+       ;; An omitted condition or separator does not make the copied reaction incomplete.
+       (let [step (cond-> step
+                    (contains? step :pluses) (update :pluses #(filterv (:objects document) %)))
+             step (reduce (fn [step role]
+                            (cond-> step (contains? step role) (update role #(filterv present? %))))
+                          step reaction-condition-roles)]
+         (when (step-present? document step) step))))))
 
 (defn- component-membership [document]
   (into {} (for [component (components document) id component] [id component])))
@@ -594,30 +611,34 @@
       (if (seq definitions) (assoc document :alternative-definitions (vec definitions))
         (dissoc document :alternative-definitions)))))
 
+(defn- selection-contents [document selection]
+  (let [ids (selection-nodes document selection)]
+    (-> document
+        (assoc :nodes (select-keys (:nodes document) ids))
+        (assoc :bonds (into {} (filter (fn [[_ b]] (set/subset? (set (:nodes b)) ids))
+                                      (:bonds document))))
+        (assoc :objects (select-keys (:objects document)
+                                    (into (set (keep (fn [[k id]] (when (= k :objects) id)) selection))
+                                          (keep (fn [[id object]] (when (:bracket-members object) id)))
+                                          (:objects document))))
+        (assoc :records (records-for-nodes document ids))
+        (dissoc :source :mol-source)
+        (cond-> (or (:cdx-source document) (seq (:cdx-imports document)))
+          (assoc-in [:cdx-source :partial?] true))
+        retain-tetrahedral-orders retain-alternative-definitions retain-arrow-anchors retain-brackets retain-groups retain-warnings
+        retain-aromatic ring-fills/retain)))
+
 (defn selected-document [document selection]
-  (if (empty? selection)
-    document
-    (let [ids (selection-nodes document selection)]
-      (-> document
-          (assoc :nodes (select-keys (:nodes document) ids))
-          (assoc :bonds (into {} (filter (fn [[_ b]] (set/subset? (set (:nodes b)) ids))
-                                        (:bonds document))))
-          (assoc :objects (select-keys (:objects document)
-                                      (into (set (keep (fn [[k id]] (when (= k :objects) id)) selection))
-                                            (keep (fn [[id object]] (when (:bracket-members object) id)))
-                                            (:objects document))))
-          (assoc :records (records-for-nodes document ids))
-          (dissoc :source :mol-source)
-          (cond-> (or (:cdx-source document) (seq (:cdx-imports document)))
-            (assoc-in [:cdx-source :partial?] true))
-          retain-tetrahedral-orders retain-alternative-definitions retain-arrow-anchors retain-brackets retain-groups retain-warnings
-          retain-aromatic ring-fills/retain retain-schemes))))
+  (if (seq selection) (retain-schemes (selection-contents document selection)) document))
 
 (defn copy-document [document selection]
   ;; Include the definitions needed by a query when the drawing leaves its
   ;; source. Selection geometry and edits continue to use the selected items.
-  (selected-document document (if (and (seq selection) (seq (:alternative-definitions document)))
-                                (with-alternative-definitions document selection) selection)))
+  (if (seq selection)
+    (let [items (if (seq (:alternative-definitions document))
+                  (with-alternative-definitions document selection) selection)]
+      (retain-copied-schemes (selection-contents document items)))
+    document))
 
 (defn delete-selection [document selection]
   (let [ids (into #{} (keep (fn [[k id]] (when (= k :nodes) id))) selection)
