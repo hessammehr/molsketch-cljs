@@ -7216,6 +7216,7 @@ test("draw a bracketed charged radical annotation from icon drawers", async t =>
   await symbol("Increase formal charge with circled plus");
   await click(256, 270);
   await marked.waitFor();
+  for (const radius of ["rx", "ry"]) near(Number(await marked.locator("ellipse").getAttribute(radius)), 3.105);
   await symbol("Add or remove a lone pair on atom");
   await click(256, 270);
   await lonePair.waitFor();

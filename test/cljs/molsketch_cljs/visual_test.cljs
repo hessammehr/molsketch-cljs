@@ -18,6 +18,35 @@
 
 (defn digest [source] (.digest (.update (crypto/createHash "sha256") source) "hex"))
 
+(deftest default-circled-charges-have-a-larger-diameter
+  (let [oxygen (fn [x charge symbol]
+                 {:elem :O :pos [x 72] :charge charge :chemical-symbols [{:symbol symbol}]})
+        document (-> (assoc m/blank :nodes {1 {:pos [42 72]} 2 (oxygen 56.4 1 :circle-plus)
+                                           3 {:pos [92 72]} 4 (oxygen 106.4 -1 :circle-minus)})
+                     (m/connect 1 2) (m/connect 3 4))
+        from-cdx (-> document chemdraw/write-binary cdx/read chemdraw/read)
+        from-cdxml (-> document cdxml/write cdxml/read)
+        native (cdxml/read (fs/readFileSync "test/fixtures/native/circled-charge-size.cdxml" "utf8"))
+        diameter (* 0.46 10 1.35)
+        near? (fn [actual expected] (< (abs (- actual expected)) 0.001))]
+    (doseq [drawing [document from-cdx from-cdxml]
+            [id symbol] [[2 :circle-plus] [4 :circle-minus]]
+            :let [mark (first (drawing/atom-symbols drawing id))
+                  [[mark-left _]] (symbols/bounds mark)
+                  [[_ _] [label-right _]] (:box (drawing/label-layout drawing id))]]
+      (is (= symbol (:symbol mark)))
+      (is (every? #(near? % diameter) (:span mark)))
+      (is (near? (- mark-left label-right) 2.3)))
+    (doseq [[id symbol charge] [[2 :circle-plus 1] [5 :circle-minus -1]]
+            :let [mark (first (drawing/atom-symbols native id))]]
+      (is (= charge (get-in native [:nodes id :charge])))
+      (is (= symbol (:symbol mark)))
+      (is (every? #(near? % diameter) (:span mark))))
+    (let [legacy (update-in document [:nodes 2 :chemical-symbols 0] assoc :span [4.6 4.6] :offset [8 -4])
+          fixed (first (drawing/atom-symbols legacy 2))]
+      (is (= [4.6 4.6] (:span fixed)))
+      (is (= [64.4 68] (:pos fixed))))))
+
 (deftest native-saves-keep-chemical-symbols-and-plain-brackets-editable
   (let [input (cdxml/read (fs/readFileSync "test/fixtures/transfer/chemical-toolbar.cdxml" "utf8"))
         binary (-> (fs/readFileSync "test/fixtures/native/chemical-toolbar.cdx") cdx/read chemdraw/read)

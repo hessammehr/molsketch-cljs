@@ -152,14 +152,17 @@
       (let [s (style document node)
             [[_ top] [right _]] (or (:box (label-layout document id)) [(:pos node) (:pos node)])
             size (* 0.46 (:font-size s))
-            charge-position [(+ right size) (- top (* 0.12 size))]
             electron-position [(+ right (* 1.6 (:line-width s))) (+ top (* 0.12 (:font-size s)))]]
         (mapv (fn [{:keys [offset span symbol] :as mark}]
-                (assoc mark :pos (cond
-                                   offset (v/translate (:pos node) offset)
-                                   (= symbol :electron) electron-position
-                                   :else charge-position)
-                            :span (or span [size size]))) marks)))))
+                (let [circled? (#{:circle-plus :circle-minus} symbol)
+                      diameter (if circled? (* 1.35 size) size)
+                      span (or span [diameter diameter])
+                      width (if circled? (first span) size)]
+                  (assoc mark :pos (cond
+                                     offset (v/translate (:pos node) offset)
+                                     (= symbol :electron) electron-position
+                                     :else [(+ right (/ (+ size width) 2)) (- top (* 0.12 size))])
+                              :span span))) marks)))))
 
 (defn rich-text [document entity runs [x y]]
   (typography/text (style document entity) entity runs [x y]))
