@@ -331,7 +331,10 @@
         [document selection] (templates/place-import (document state) fragment position 0)]
     (-> state (commit document) (dissoc :template :template-point :template-preview :template-modifiers)
         (assoc :selection selection :hover nil :tool :select :last-insert {:pos position :cursor (:cursor state)}
-               :message (import-message (if (seq (:schemes fragment)) "Reaction inserted" "Structure inserted") fragment)))))
+               :message (import-message (cond (seq (:schemes fragment)) "Reaction inserted"
+                                              (and (empty? (:nodes fragment)) (seq (drawing/svg-artwork-items fragment)))
+                                              "SVG artwork inserted"
+                                              :else "Structure inserted") fragment)))))
 
 (defn template-placement [document {:keys [fragment anchor angle edge side import-source join-kind branch share-atom?]}
                           position [kind id] direction & [{:keys [alt align]}]]

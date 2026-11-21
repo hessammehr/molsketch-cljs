@@ -113,6 +113,82 @@ const bondLength = ([x1, y1, x2, y2]) => Math.hypot(x2 - x1, y2 - y1);
 const near = (actual, expected, tolerance = 1e-5) =>
   assert.ok(Math.abs(actual - expected) <= tolerance, `expected ${actual} within ${tolerance} of ${expected}`);
 
+test("drop plain SVG as vector artwork and save it beside editable chemistry", async t => {
+  const { page, canvas, tools, tool, drag, point, countBonds } = await drawing(t);
+  const svg = await readFile(new URL("../fixtures/transfer/inkscape-stereo-artwork.svg", import.meta.url), "utf8");
+  const art = canvas.locator("[data-svg-artwork]");
+  await tool("Bond");
+  await drag([300, 225], [336, 225]);
+  await countBonds(1);
+  const stationary = await lineGeometry(canvas);
+  const [clientX, clientY] = await point([650, 370]);
+  const dataTransfer = await page.evaluateHandle(source => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([source], "inkscape-stereo-artwork.svg", { type: "image/svg+xml" }));
+    return transfer;
+  }, svg);
+  const preview = () => canvas.dispatchEvent("drop", { dataTransfer, clientX, clientY, shiftKey: true });
+  await preview();
+  await art.getByText("(Z)", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await art.waitFor({ state: "detached" });
+  await preview();
+  await art.getByText("(S)", { exact: true }).waitFor();
+  await page.keyboard.press("Enter");
+  await tools.getByRole("button", { name: "Select", exact: true, pressed: true }).waitFor();
+  const bounds = () => art.locator("svg").boundingBox();
+  const before = await bounds();
+  const viewport = () => art.evaluate(element => {
+    const { a, b, c, d } = element.getScreenCTM();
+    const svg = element.firstElementChild;
+    return [Math.hypot(a, b) * svg.width.baseVal.value, Math.hypot(c, d) * svg.height.baseVal.value];
+  });
+  const [width, height] = await viewport();
+  near(width, 59.588732205810544 * 2.5, 0.05);
+  near(height, 46.42156982421875 * 2.5, 0.05);
+  await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(before.x + before.width / 2 + 72, before.y + before.height / 2 + 26, { steps: 5 });
+  await page.mouse.up();
+  near((await bounds()).x - before.x, 72, 0.7);
+  assert.deepEqual(await lineGeometry(canvas).then(lines => lines.slice(0, 1)), stationary);
+  await page.keyboard.press("ControlOrMeta+z");
+  const waitAt = x => page.waitForFunction(expected =>
+    Math.abs(document.querySelector("[data-svg-artwork] svg").getBoundingClientRect().x - expected) < 0.7, x);
+  await waitAt(before.x);
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await waitAt(before.x + 72);
+  const placed = await bounds();
+  await page.mouse.click(placed.x + placed.width / 2, placed.y + placed.height / 2);
+  const corner = canvas.locator('[data-transform-handle="2"]');
+  const handle = await corner.boundingBox();
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(handle.x + handle.width / 2 + 34, handle.y + handle.height / 2 + 26, { steps: 4 });
+  await page.mouse.up();
+  const [wider, taller] = await viewport();
+  assert.ok(wider > width + 20 && taller > height + 15);
+  await screenshot(page, "plain-svg-placement.png");
+
+  const file = tools.getByText("File", { exact: true });
+  await file.click();
+  const [download] = await Promise.all([page.waitForEvent("download"), tool("Save SVG")]);
+  const buffer = await readFile(await download.path());
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) {
+    await download.saveAs(resolve(process.env.MOLSKETCH_BROWSER_ARTIFACTS, "plain-svg-placement.svg"));
+  }
+  const exported = new DOMParser().parseFromString(buffer.toString(), "image/svg+xml");
+  assert.equal(exported.getElementsByTagName("image").length, 0);
+  assert.equal(exported.getElementsByTagName("text").length, 5);
+  assert.ok(exported.getElementsByTagName("line").length > 5);
+  await file.click();
+  await tool("New drawing");
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles({ name: "composite.svg", mimeType: "image/svg+xml", buffer });
+  await art.getByText("OH", { exact: true }).waitFor();
+  await page.waitForFunction(() => document.querySelectorAll("svg.canvas > g [data-bond]").length === 1);
+});
+
 test("a terminal atom pivots and an internal atom moves the molecule", async t => {
   const { page, canvas, tools, tool, point, countBonds } = await drawing(t);
   await tool("Bond");

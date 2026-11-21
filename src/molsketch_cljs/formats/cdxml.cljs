@@ -16,6 +16,7 @@
             [molsketch-cljs.formats.cdx-text :as text]
             [molsketch-cljs.formats.cdxml-schema :as schema]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
+            [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.formats.molfile :as molfile]
             [molsketch-cljs.formats.xml :as xml]))
 
@@ -274,7 +275,7 @@
   (serialize document (chemdraw/write document)))
 
 (defn write-for-transfer [document]
-  (let [document (chemdraw/place-on-page document)]
+  (let [document (chemdraw/place-on-page (drawing/without-svg-artwork document))]
     (serialize document (chemdraw/write-for-transfer document))))
 
 (def special-properties #{0xe 0x100 0x300 0x700 0x80a 0x80b})
@@ -298,7 +299,7 @@
     (cond-> (vec (concat (chemdraw/arrow-warnings document) (chemdraw/reaction-warnings document) (chemdraw/radical-warnings document)
                          (chemdraw/bond-warnings document tree) (chemdraw/stereo-warnings document tree)
                          (chemdraw/bracket-warnings document tree) (chemdraw/ring-fill-warnings document)
-                         (chemdraw/mol-annotation-warnings document)))
+                         (chemdraw/mol-annotation-warnings document) (drawing/svg-artwork-omission document)))
       (some changed-run-metadata? objects)
       (conj "Reformatting this text omits unsupported inline CDXML metadata. The original remains in the saved drawing.")
       (or (seq unknown) (seq unknown-objects))

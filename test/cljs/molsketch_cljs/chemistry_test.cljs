@@ -414,7 +414,7 @@
   (let [document (-> ethanol (assoc :name "<draw & edit>")
                      (assoc-in [:bonds 4 :display] :hash))]
     (is (= document (svg/read (svg/write document)))))
-  (is (thrown-with-msg? js/Error #"no molsketch chemical data" (svg/read "<svg xmlns='http://www.w3.org/2000/svg'/>"))))
+  (is (thrown-with-msg? js/Error #"no supported vector artwork" (svg/read "<svg xmlns='http://www.w3.org/2000/svg'/>"))))
 
 (deftest large-connection-tables
   (let [document (assoc m/blank :nodes (into {} (for [i (range 1001)] [i {:pos [(* i 14) 0]}])))

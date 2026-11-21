@@ -62,7 +62,7 @@
         (str/starts-with? (str/triml text) "{") (js/Promise.resolve (native/read text))
         (svg/data-url? (str/triml text)) (js/Promise.resolve (svg/read-data-url (str/triml text)))
         (re-find #"<CDXML\b" text) (restore-native-aromatic (cdxml/read source))
-        (re-find #"<svg\b" text) (js/Promise.resolve (svg/read text))
+        (or (str/ends-with? name ".svg") (re-find #"<svg\b" text)) (js/Promise.resolve (svg/read text))
         (or (str/ends-with? name ".sdf") (str/includes? text "$$$$"))
         (js/Promise.resolve (chemistry/combine-records (mapv chemistry/display-mol (molfile/sdf-records text))))
         (re-find #"V(?:2000|3000)" text) (js/Promise.resolve (chemistry/read-mol source))

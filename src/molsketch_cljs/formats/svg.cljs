@@ -4,16 +4,23 @@
             [goog.crypt.base64 :as base64]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.formats.native :as native]
-            [molsketch-cljs.formats.xml :as xml]))
+            [molsketch-cljs.formats.xml :as xml]
+            [molsketch-cljs.model :as m]
+            [molsketch-cljs.svg-artwork :as svg-artwork]))
 
 (defn read [text]
   (let [document (xml/parse text)
-        entries (.getElementsByTagName document "metadata")
+        entries (.-childNodes (.-documentElement document))
         metadata (first (for [i (range (.-length entries)) :let [node (.item entries i)]
-                              :when (= "molsketch" (.getAttribute node "id"))] node))]
-    (when-not metadata
-      (throw (ex-info "This SVG contains no molsketch chemical data. Open CDX, CDXML, MOL, or SMILES to edit its chemistry." {})))
-    (native/read (.-textContent metadata))))
+                              :when (and (= "metadata" (.-nodeName node))
+                                         (= "molsketch" (.getAttribute node "id")))] node))]
+    (if metadata
+      (native/read (.-textContent metadata))
+      (let [[object omitted?] (svg-artwork/from-source text)]
+        (cond-> (assoc m/blank :objects {1 object})
+          omitted?
+          (assoc :warnings [{:kind :svg-import :items #{[:objects 1]}
+                             :message "SVG imported as artwork. Unsupported SVG content was omitted."}]))))))
 
 (def data-url-prefix "data:image/svg+xml;base64,")
 
@@ -28,9 +35,11 @@
                                      (subs source (count data-url-prefix))))))
 
 (defn artwork [document {:keys [left top width height]}]
-  [:svg {:xmlns "http://www.w3.org/2000/svg" :version "1.1"
+  [:svg (cond-> {:xmlns svg-artwork/svg-uri :version "1.1"
          :width (str width "pt") :height (str height "pt")
          :viewBox (str left " " top " " width " " height)}
+          (some #(= :svg-artwork (:kind %)) (vals (:objects document)))
+          (assoc :xmlns:xlink "http://www.w3.org/1999/xlink"))
    (drawing/structure document)])
 
 (defn write [document]

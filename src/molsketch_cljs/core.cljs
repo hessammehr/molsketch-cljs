@@ -335,7 +335,8 @@
 
 (defn- export-message [document format format-warnings]
   (let [warnings (seq (case format
-                        (:svg :emf) (drawing/artwork-warnings document)
+                        :svg (drawing/artwork-warnings document)
+                        :emf (concat (drawing/artwork-warnings document) (drawing/svg-artwork-omission document))
                         :cdx (chemdraw/export-warnings document)
                         :cdxml (cdxml/export-warnings document)
                         (:mol :sdf) (concat (chemdraw/radical-warnings document) format-warnings)
@@ -888,7 +889,7 @@
                                      (assoc frame 1 {:data-alternative-highlight id}))
                                    (text-highlight (picking/object-box document id) zoom id colour))
                    :arrow (when erase? (arrows/render object (assoc (drawing/style document object) :color colour)))
-                   :bracket (text-highlight (picking/object-box document id) zoom id colour)
+                   (:bracket :svg-artwork) (text-highlight (picking/object-box document id) zoom id colour)
                    :shape (let [[tag attrs] (drawing/object document id)]
                             [tag (-> attrs (dissoc :data-shape :stroke-dasharray)
                                      (assoc :fill "none" :stroke colour :stroke-width (/ 2 zoom)
@@ -2601,13 +2602,14 @@
           [drawing/structure (or (:document aligned) (:document preview) ring-document document)
            (or (:base alignment) (:base branch) (:base spacing) (get-in state [:gesture :base])
                (when (get-in state [:template :branch]) (:base preview))
-               (when ring-document document))]
+               (when ring-document document))
+           (str id-prefix "-canvas")]
           (when (and (= :template (:tool state)) (:template-point state) (nil? (:gesture state)) (nil? preview)
                      (not (get-in state [:template :branch])))
             (let [{:keys [fragment angle import-source]} (:template state)
                   positioned (if import-source templates/positioned-import templates/positioned)]
               [:g {:opacity 0.45 :pointer-events "none"}
-               (drawing/structure (positioned fragment (:template-point state) angle))]))
+               (drawing/structure (positioned fragment (:template-point state) angle) nil (str id-prefix "-placement"))]))
           (cond
             (:alternative-edit state) [alternative-overlay document (:alternative-edit state) zoom]
             spacing [spacing-overlay spacing zoom]

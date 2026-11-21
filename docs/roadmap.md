@@ -260,6 +260,7 @@ The standalone Chromium route walkthrough measured main toolbar heights of 43, 4
 - [x] Retain disconnected components of imported SDF records together with their title, data fields and chiral flag. Check edits, selection, legacy drawings, reused atom IDs, and joining or separating records. Report data precedence and mixed chiral flags when a join merges records.
 - [x] Import an exported chiral MOL in ChemDraw and independently verify its canonical SMILES through the native clipboard.
 - [x] Reopen saved SVG as an editable drawing, including chemical and source-format metadata.
+- [x] Open and drop plain SVG as a movable vector object, with one-step Undo. Keep its point dimensions, paths and text in SVG. The standalone placement of an Inkscape save retained its five chemical labels beside an editable bond. Inkscape reopened the resulting SVG and produced a PDF with both Helvetica faces and no raster images.
 - [ ] Exact reference arrow geometry, arrowheads, curves, equilibrium shafts, and line joins.
 - [ ] Complete styled/structural CDX edit round trips: colours, text runs, abbreviations, fragment merges, deletion references, and unsupported-content diagnostics.
 - [x] Honour declared CDX font-table character sets and verify styled Unicode export in native ChemDraw.
@@ -363,6 +364,14 @@ The standalone Chromium route walkthrough measured main toolbar heights of 43, 4
 ## Completion evidence still required
 
 Recreate representative reference structures using the editor, including complex natural products; verify chemical identity/stereochemistry and visual fidelity; exercise all named application workflows; complete the capability checklist and tests. Importing the reference alone does not prove efficient construction or overall completion.
+
+## Embedded graphics and mathematics
+
+- [x] Embed static vector artwork from plain SVG with editable placement, preserved physical dimensions, and self-contained vector SVG export.
+- [ ] Embed common raster files through Open and placement, including browser-supported image clipboard and drag/drop. Persist the image, geometry, and transparency in editable drawings and verify graphics in vector exports alongside chemistry.
+- [ ] Evaluate additional vector inputs such as PDF. Extend EMF export to carry supported embedded paths, text, and raster images for WordCraft.
+- [ ] Add editable mathematical formulas to the drawing. Preserve source and scalable glyphs on reopen and in vector exports.
+- [ ] Show a visible placeholder and a format notice in ChemDraw exports when an embedded graphic or formula cannot transfer.
 
 ## Ring interior colours
 

@@ -271,6 +271,7 @@
                  :plus "Plus sign"
                  :shape (if (= :oval (:shape entity)) "Oval" "Rectangle")
                  :bracket "Bracket"
+                 :svg-artwork "SVG artwork"
                  "Drawing object"))))
 
 (defn- bond-direction [document [kind id]]

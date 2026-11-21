@@ -10,6 +10,7 @@
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
+            [molsketch-cljs.formats.emf :as emf]
             [molsketch-cljs.formats.native :as native]
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.formats.xml :as xml]
@@ -17,6 +18,55 @@
             [molsketch-cljs.util :as v]
             [molsketch-cljs.cdxml-test :refer [source]]
             ["fs" :as fs]))
+
+(deftest plain-svg-places-vector-artwork-with-its-original-size
+  (let [source (fs/readFileSync "test/fixtures/transfer/inkscape-stereo-artwork.svg" "utf8")
+        fragment (svg/read source)
+        state (editor/insert-document (editor/create m/blank) fragment [70 45])
+        document (editor/document state)
+        rendered (svg/write document)
+        [l t r b] (drawing/bounds document)
+        root (xml/parse rendered)]
+    (is (empty? (:nodes document)))
+    (is (empty? (:bonds document)))
+    (is (= :svg-artwork (get-in document [:objects 1 :kind])))
+    (is (< (abs (- (- r l) 59.588732205810544)) 1e-8))
+    (is (< (abs (- (- b t) 46.42156982421875)) 1e-8))
+    (is (= [70 45] (v/scale (v/translate [l t] [r b]) 0.5)))
+    (is (pos? (.-length (.getElementsByTagName root "line"))))
+    (is (= 5 (.-length (.getElementsByTagName root "text"))))
+    (is (zero? (.-length (.getElementsByTagName root "image"))))
+    (is (= document (svg/read rendered) (native/read (native/write document))))
+    (is (empty? (:objects (editor/document (editor/undo state)))))
+    (is (empty? (:objects (cdxml/read (cdxml/write-for-transfer document)))))
+    (is (= (vec (js/Array.from (emf/write m/blank))) (vec (js/Array.from (emf/write document)))))
+    (is (some #(str/includes? % "omits imported SVG artwork") (cdxml/export-warnings document)))))
+
+(deftest imported-svg-only-renders-static-content-and-scopes-local-references
+  (let [source (str "<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' "
+                    "width='120' height='64' viewBox='0 0 120 64' onload='alert(1)'>"
+                    "<defs><linearGradient id='paint'><stop offset='0' stop-color='#449988'/></linearGradient>"
+                    "<path id='outline' d='M 0 0 L 20 10 Z'/></defs>"
+                    "<use xlink:href='#outline' style='fill:url(#paint);stroke:#332211'/>"
+                    "<rect width='100' height='60' fill='url(https://example.invalid/paint.svg)'/>"
+                    "<script>bad()</script><foreignObject><div>untrusted</div></foreignObject>"
+                    "<use href='https://example.invalid/file.svg#x'/></svg>")
+        fragment (svg/read source)
+        document (chemistry/combine-records [fragment fragment])
+        rendered (svg/write document)
+        xml (xml/parse rendered)
+        uses (array-seq (js/Array.from (.getElementsByTagName xml "use")))
+        references (keep #(.getAttribute % "xlink:href") uses)
+        nonempty-refs (remove str/blank? references)]
+    (is (every? #(= :svg-artwork (:kind %)) (vals (:objects document))))
+    (is (= 2 (count (set nonempty-refs))))
+    (is (every? #(some? (.getElementById xml (subs % 1))) nonempty-refs))
+    (is (= 0 (.-length (.getElementsByTagName xml "foreignObject"))))
+    (is (= 0 (.-length (.getElementsByTagName xml "script"))))
+    (is (not (str/includes? rendered "example.invalid")))
+    (is (not (str/includes? rendered "onload")))
+    (is (every? #(= :svg-import (:kind %)) (:warnings document)))
+    (is (> (nth (drawing/bounds document) 2) 180))))
 
 (deftest inserted-smiles-retains-live-drawing-defaults
   (async done

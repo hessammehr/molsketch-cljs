@@ -12,7 +12,7 @@
     (str "<!doctype html><html><head><meta charset=\"utf-8\"><title>Molsketch structure</title>"
          "<style>@page{size:" paper-width "pt " paper-height "pt;margin:0}"
          "html,body{margin:0;padding:0;color-scheme:light;print-color-adjust:exact}"
-         "svg{position:absolute;display:block;left:" (/ (- paper-width width) 2)
+         "body>svg{position:absolute;display:block;left:" (/ (- paper-width width) 2)
          "pt;top:" (/ (- paper-height height) 2) "pt}</style></head><body>"
          (xml/hiccup (svg/artwork document frame)) "</body></html>")))
 

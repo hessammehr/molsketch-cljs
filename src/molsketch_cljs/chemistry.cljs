@@ -668,9 +668,10 @@
     (let [style (some #(when (m/import-style-mode %) (:style %)) documents)
           canvas (cond-> m/blank style (assoc :style style))
           reactions? (some (comp seq :schemes) documents)
+          artwork? (some (comp seq drawing/svg-artwork-items) documents)
           [combined] (reduce (fn [[canvas cursor] document]
                                (let [positions (map :pos (vals (:nodes document)))
-                                     [left top right bottom] (if reactions?
+                                     [left top right bottom] (if (or reactions? artwork?)
                                                               (drawing/bounds document)
                                                               [(reduce min 0 (map first positions)) (reduce min 0 (map second positions))
                                                                (reduce max 0 (map first positions)) nil])

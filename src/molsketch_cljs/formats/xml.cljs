@@ -21,7 +21,8 @@
                (let [value (if (and (= k :style) (map? value))
                              (str/join ";" (for [[property setting] (sort-by (comp name key) value)]
                                              (str (name property) ":" setting))) value)]
-                 (str " " (if (= k :xml-space) "xml:space" (name k)) "=\"" (escape-text value) "\"")))))
+                 (str " " (case k :xml-space "xml:space" :xlink-href "xlink:href" (name k))
+                      "=\"" (escape-text value) "\"")))))
 
 (defn hiccup [node]
   (cond

@@ -1,0 +1,170 @@
+(ns molsketch-cljs.svg-artwork
+  "Static SVG artwork with local references, kept separate from chemical data."
+  (:require [clojure.string :as str]
+            [molsketch-cljs.formats.xml :as xml]
+            [molsketch-cljs.shapes :as shapes]
+            [molsketch-cljs.util :as v]))
+
+(def svg-uri "http://www.w3.org/2000/svg")
+
+(def ^:private elements
+  #{"svg" "g" "defs" "symbol" "use" "path" "rect" "circle" "ellipse" "line" "polygon" "polyline"
+    "text" "tspan" "clipPath" "mask" "linearGradient" "radialGradient" "stop" "pattern" "marker"})
+
+(def ^:private drawing-elements
+  #{"use" "path" "rect" "circle" "ellipse" "line" "polygon" "polyline" "text"})
+
+(def ^:private numeric-attributes
+  #{"x" "y" "x1" "x2" "y1" "y2" "cx" "cy" "r" "rx" "ry" "fx" "fy" "fr" "width" "height"
+    "dx" "dy" "rotate" "viewBox" "stroke-width" "stroke-miterlimit" "stroke-dasharray" "stroke-dashoffset"
+    "opacity" "fill-opacity" "stroke-opacity" "stop-opacity" "offset" "font-size" "letter-spacing"
+    "word-spacing" "textLength" "refX" "refY" "markerWidth" "markerHeight"})
+
+(def ^:private presentation-attributes
+  (into #{"fill" "stroke" "color" "stop-color" "stroke-linecap" "stroke-linejoin" "fill-rule" "clip-rule"
+          "clip-path" "mask" "marker-start" "marker-mid" "marker-end" "display" "visibility" "vector-effect"
+          "shape-rendering" "text-rendering" "paint-order" "font-family" "font-weight" "font-style" "font-stretch" "font-kerning"
+          "text-anchor" "text-decoration" "dominant-baseline" "alignment-baseline" "baseline-shift"
+          "overflow" "transform"}
+        (remove #{"viewBox" "refX" "refY" "markerWidth" "markerHeight"}) numeric-attributes))
+
+(def ^:private reference-attributes #{"fill" "stroke" "clip-path" "mask" "marker-start" "marker-mid" "marker-end"})
+
+(def ^:private named-attributes
+  (into presentation-attributes
+        #{"preserveAspectRatio" "clipPathUnits" "maskUnits" "maskContentUnits"
+          "gradientUnits" "spreadMethod" "patternUnits" "patternContentUnits" "markerUnits" "orient" "lengthAdjust"}))
+
+(def ^:private fragment-id #"[-_A-Za-z0-9:.]+")
+
+(defn- local-ref [value]
+  (second (re-matches #"#([-_A-Za-z0-9:.]+)" value)))
+
+(defn- paint-ref [value]
+  (second (re-matches #"url\(\s*['\"]?#([-_A-Za-z0-9:.]+)['\"]?\s*\)" value)))
+
+(defn- safe-value? [key value]
+  (cond
+    (= key "id") (re-matches fragment-id value)
+    (#{"href" "xlink:href"} key) (local-ref value)
+    (= key "xml:space") (#{"preserve" "default"} value)
+    (reference-attributes key) (or (paint-ref value)
+                                   (re-matches #"[#A-Za-z0-9.,%+ /-]+" value)
+                                   (and (#{"fill" "stroke"} key)
+                                        (re-matches #"(?:rgb|rgba|hsl|hsla)\([0-9.,%+ /-]+\)" value)))
+    (#{"color" "stop-color"} key) (re-matches #"(?:#[a-fA-F0-9]+|[a-zA-Z]+|(?:rgb|rgba|hsl|hsla)\([0-9.,%+ /-]+\))" value)
+    (= key "font-family") (re-matches #"[\u0080-\uFFFFA-Za-z0-9\s_,'\"-]+" value)
+    (#{"transform" "gradientTransform" "patternTransform"} key)
+    (re-matches #"[A-Za-z0-9.,%+()\s-]+" value)
+    (#{"d" "points"} key) (re-matches #"[MmLlHhVvQqTtSsCcAaZz0-9eE.,+\s-]+" value)
+    (numeric-attributes key) (re-matches #"[A-Za-z0-9.,%+\s-]+" value)
+    (named-attributes key) (re-matches #"[A-Za-z0-9.,%+\s-]+" value)))
+
+(defn- style-attributes [source]
+  (into {} (keep (fn [declaration]
+                   (let [[key value] (map str/trim (str/split declaration #":" 2))]
+                     (when (and value (presentation-attributes key))
+                       [key (str/trim (str/replace value #"\s*!important$" ""))]))))
+        (str/split (or source "") #";")))
+
+(defn- static-tree [{:keys [name attrs children] :as node} omitted]
+  (cond
+    (string? node) node
+    (:cdata node) (:cdata node)
+    (elements name)
+    (let [attrs (merge attrs (style-attributes (get attrs "style")))]
+      {:name name
+       :attrs (into {} (keep (fn [[key raw]]
+                               (let [value (str/trim raw)]
+                                 (cond
+                                   (safe-value? key value) [key value]
+                                   (or (reference-attributes key) (#{"href" "xlink:href" "filter"} key)
+                                       (str/starts-with? key "on"))
+                                   (do (vreset! omitted true) nil))))) attrs)
+       :children (into [] (keep #(static-tree % omitted)) children)})
+    (or (:processing-instruction node) (and name (not (#{"metadata" "title" "desc" "namedview" "sodipodi:namedview"} name))))
+    (do (vreset! omitted true) nil)))
+
+(def ^:private number-source "[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+(def ^:private number-pattern (re-pattern number-source))
+(def ^:private length-pattern (re-pattern (str "(" number-source ")(px|pt|pc|in|cm|mm|Q)?")))
+
+(defn- svg-length [value]
+  (when-let [[_ magnitude unit] (re-matches length-pattern (str/trim (or value "")))]
+    (let [pixels (* (js/Number magnitude) ({"pt" (/ 96 72) "pc" 16 "in" 96 "cm" (/ 96 2.54)
+                                           "mm" (/ 96 25.4) "Q" (/ 96 101.6)} unit 1))]
+      (when (and (js/Number.isFinite pixels) (pos? pixels)) pixels))))
+
+(defn- viewport [{:strs [width height viewBox]}]
+  (let [parts (when viewBox (str/split (str/trim viewBox) #"[,\s]+"))
+        [x y w h] (when (and (= 4 (count parts)) (every? #(re-matches number-pattern %) parts)) (mapv js/Number parts))
+        ratio (when (and (every? js/Number.isFinite [x y w h]) (pos? w) (pos? h)) (/ w h))
+        width (svg-length width)
+        height (svg-length height)]
+    (when (and viewBox (not ratio)) (throw (ex-info "The SVG viewBox must have a positive width and height." {})))
+    (let [size [(or width (when (and height ratio) (* height ratio)) w 300)
+                (or height (when (and width ratio) (/ width ratio)) h 150)]]
+      (when-not (every? #(and (js/Number.isFinite %) (pos? %)) size)
+        (throw (ex-info "The SVG has invalid artwork dimensions." {})))
+      size)))
+
+(defonce ^:private parsed-cache (js/WeakMap.))
+
+(defn- parse-artwork [{:keys [source] :as artwork}]
+  (or (.get parsed-cache artwork)
+      (let [xml-document (xml/parse source)
+            root (.-documentElement xml-document)
+            omitted (volatile! false)]
+        (when-not (and (= "svg" (.-nodeName root)) (or (nil? (.-namespaceURI root)) (= svg-uri (.-namespaceURI root))))
+          (throw (ex-info "This file does not contain an SVG drawing." {})))
+        (let [tree (static-tree (xml/element-tree root) omitted)]
+          (when-not (some #(and (map? %) (drawing-elements (:name %))) (tree-seq map? :children tree))
+            (throw (ex-info "This SVG has no supported vector artwork." {})))
+          (let [result {:tree tree :size (viewport (:attrs tree)) :omitted? @omitted}]
+            (.set parsed-cache artwork result)
+            result)))))
+
+(defn from-source [source]
+  (let [{:keys [tree size omitted?] :as parsed} (parse-artwork {:source source})
+        source (xml/write-tree (update tree :attrs merge {"xmlns" svg-uri "xmlns:xlink" "http://www.w3.org/1999/xlink"}))
+        artwork {:source source}
+        [w h] (v/scale size 0.75)
+        shape (shapes/from-corners :rectangle [0 0] [w h])]
+    (when-not shape (throw (ex-info "The SVG artwork is too small to place." {})))
+    (.set parsed-cache artwork parsed)
+    [(-> shape (dissoc :shape) (assoc :kind :svg-artwork :artwork artwork)) omitted?]))
+
+(defn validate [object]
+  (when (= :svg-artwork (:kind object))
+    (parse-artwork (:artwork object))
+    (doseq [point ((juxt :center :major :minor) object)]
+      (when-not (and (vector? point) (= 2 (count point)) (every? js/Number.isFinite point))
+        (throw (ex-info "The drawing contains invalid SVG artwork geometry." {}))))))
+
+(defn- svg-node [{:keys [name attrs children] :as node} ids prefix]
+  (if (string? node) node
+    (into [(keyword name)
+           (into {} (keep (fn [[key value]]
+                            (cond
+                              (= key "id") [:id (str prefix (ids value))]
+                              (= key "xml:space") [:xml-space value]
+                              (= key "font-kerning") [:style {:font-kerning value}]
+                              (#{"href" "xlink:href"} key) (when-let [id (ids (local-ref value))]
+                                                            [(if (= key "href") :href :xlink-href) (str "#" prefix id)])
+                              (and (reference-attributes key) (paint-ref value))
+                              (when-let [id (ids (paint-ref value))]
+                                [(keyword key) (str "url(#" prefix id ")")])
+                              :else [(keyword key) value]))) attrs)]
+          (map #(svg-node % ids prefix)) children)))
+
+(defn render [object prefix]
+  (let [{:keys [tree size]} (parse-artwork (:artwork object))
+        [w h] size
+        ids (into {} (map-indexed (fn [index id] [id index]))
+                  (distinct (keep #(get-in % [:attrs "id"]) (tree-seq map? :children tree))))
+        [a b] (v/scale (v/displacement (:center object) (:major object)) (/ 2 w))
+        [c d] (v/scale (v/displacement (:center object) (:minor object)) (/ 2 h))
+        [x y] (v/displacement (v/translate (v/scale [a b] (/ w 2)) (v/scale [c d] (/ h 2))) (:center object))]
+    [:g {:transform (str "matrix(" (str/join " " [a b c d x y]) ")")}
+     (-> (svg-node tree ids prefix)
+         (update 1 #(assoc % :x 0 :y 0 :width w :height h)))]))

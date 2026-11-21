@@ -52,7 +52,8 @@
 (defn export-warnings [document filename]
   (let [extension (str/lower-case (path/extname filename))]
     (cond-> (vec (case extension ".cdx" (chemdraw/export-warnings document) ".cdxml" (cdxml/export-warnings document)
-                      (".svg" ".emf") (drawing/artwork-warnings document)
+                      ".svg" (drawing/artwork-warnings document)
+                      ".emf" (concat (drawing/artwork-warnings document) (drawing/svg-artwork-omission document))
                       (".mol" ".sdf" ".rxn") (chemdraw/radical-warnings document)
                       (".smi" ".smiles") (reaction-smiles/warnings document) []))
       (and (#{".mol" ".sdf"} extension) (some #(not= :bracket (:kind %)) (vals (:objects document))))

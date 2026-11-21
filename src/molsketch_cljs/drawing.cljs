@@ -12,6 +12,7 @@
             [molsketch-cljs.model :as m]
             [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.shapes :as shapes]
+            [molsketch-cljs.svg-artwork :as svg-artwork]
             [molsketch-cljs.stereo-labels :as stereo-labels]
             [molsketch-cljs.typography :as typography]
             [molsketch-cljs.util :as v]))
@@ -730,7 +731,7 @@
         paint {:stroke (:color style) :stroke-width (:line-width style)}]
     [:g (line [left y] [right y] paint) (line [x top] [x bottom] paint)]))
 
-(defn object [document id]
+(defn object [document id & [prefix]]
   (let [{:keys [kind pos runs text] :as obj} (get-in document [:objects id])
         s (style document obj)]
     (case kind
@@ -739,6 +740,7 @@
       :arrow (arrows/render obj s)
       :bracket (bracket-artwork document id obj s)
       :shape (assoc-in (shapes/artwork obj s) [1 :data-shape] id)
+      :svg-artwork (assoc-in (svg-artwork/render obj (str "svg-artwork-" prefix "-" id "-")) [1 :data-svg-artwork] id)
       nil)))
 
 (defn grouped-shapes [groups shapes]
@@ -943,7 +945,7 @@
           (.set cip-layout-cache document [values labels])
           labels)))))
 
-(defn structure [document & [base]]
+(defn structure [document & [base prefix]]
   (let [annotations (stereo-label-layouts document)
         {:keys [aromatic atoms bonds]} (bond-layout document base)
         shapes (concat
@@ -963,7 +965,7 @@
                 (for [[[kind id :as item] {:keys [style runs pos]}] (cip-label-layouts document)]
                   [item (with-meta (assoc-in (typography/text style {} runs pos) [1 :data-cip-label] (str (name kind) "-" id))
                           {:key (str "cip" (name kind) id)})])
-                (for [id (sort (keys (:objects document))) :let [shape (object document id)] :when shape]
+                (for [id (sort (keys (:objects document))) :let [shape (object document id prefix)] :when shape]
                   [[:objects id] (with-meta shape {:key (str "o" id)})]))]
     [:g {:shape-rendering "geometricPrecision"}
      (for [{:keys [face colour] polygon :points} (ring-fills/layers document)]
@@ -1023,6 +1025,7 @@
                                                    (:box (bracket-label document id object s))
                                                    (:box (bracket-annotation document object)))
                                   :shape (shapes/bounds-points object s)
+                                  :svg-artwork (shapes/corners object)
                                   []))) object-ids))]
      (if (seq ps)
        (let [xs (map first ps) ys (map second ps)] [(apply min xs) (apply min ys) (apply max xs) (apply max ys)])
@@ -1034,6 +1037,18 @@
     {:left (- left padding) :top (- top padding)
      :width (+ (- right left) (* 2 padding))
      :height (+ (- bottom top) (* 2 padding))}))
+
+(defn svg-artwork-items [document]
+  (into #{} (keep (fn [[id object]] (when (= :svg-artwork (:kind object)) [:objects id]))) (:objects document)))
+
+(defn without-svg-artwork [document]
+  (if-let [items (seq (svg-artwork-items document))]
+    (m/delete-selection document (set items))
+    document))
+
+(defn svg-artwork-omission [document]
+  (when (seq (svg-artwork-items document))
+    ["This format omits imported SVG artwork. Save SVG for the complete artwork."]))
 
 (defn artwork-warnings [document]
   (let [depictions (keep :bracket-members (vals (:objects document)))]
