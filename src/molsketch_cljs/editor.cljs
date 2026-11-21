@@ -100,27 +100,37 @@
   (->> (annotations/retain-lone-pairs before after) m/retain-arrow-anchors
        (mechanism-arrows/reflow-edited-ink before)))
 
-(defn commit [state document & [{:keys [opened?]}]]
-  (let [previous (get-in state [:history :present])
-        mapped (if opened? document (reactions/retain-compatible-atom-maps document previous))
-        removed-maps? (not= (:schemes document) (:schemes mapped))
-        document (if (identical? (:bonds mapped) (:bonds previous)) mapped
-                    (-> mapped m/retain-brackets m/synchronize-groups m/reconcile-schemes ring-fills/retain))
-        document (reflow-annotations previous document)
-        {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants previous document)
-        document (cip/discard-cold-values previous document)
-        document (if (seq (:aromatic document)) (m/retain-aromatic document) document)
-        items (m/all-items document)]
+(defn- record-document [state document spacing-message]
+  (let [items (m/all-items document)]
     (-> state (update :history h/commit document)
-        (assoc :reaction-spacing-message (or (reaction-spacing-message reflow)
-                                             (:reaction-spacing-message (or (:gesture state) (:atom-edit state) (:bond-edit state) (:branch-edit state)
-                                                                           (:structure-preview state)))))
+        (assoc :reaction-spacing-message spacing-message)
         (dissoc :gesture :symbol-hover :painted-ring-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
                 :transform-edit :alignment :branch-edit :reaction-edit :reaction-extension :bridge :structure-preview
                 :stereocentre-edit :alternative-edit :math-edit)
         (update :selection #(m/expand-selection document (set/intersection % items)))
-        (update :hover #(when (items %) %))
-        (cond-> removed-maps? (assoc :message "Incompatible atom maps removed")))))
+        (update :hover #(when (items %) %)))))
+
+(defn commit [state document]
+  (let [previous (get-in state [:history :present])
+        mapped (reactions/retain-compatible-atom-maps document previous)
+        removed-maps? (not= (:schemes document) (:schemes mapped))
+        document (if (identical? (:bonds mapped) (:bonds previous)) mapped
+                    (-> mapped m/retain-brackets m/synchronize-groups m/reconcile-schemes ring-fills/retain))
+        {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants previous (reflow-annotations previous document))
+        document (cip/discard-cold-values previous document)
+        document (if (seq (:aromatic document)) (m/retain-aromatic document) document)
+        edit (or (:gesture state) (:atom-edit state) (:bond-edit state) (:branch-edit state) (:structure-preview state))
+        spacing (or (reaction-spacing-message reflow) (:reaction-spacing-message edit))]
+    (cond-> (record-document state document spacing)
+      removed-maps? (assoc :message "Incompatible atom maps removed"))))
+
+(defn replace-document [state document]
+  ;; Object IDs identify edits within a drawing. A file may reuse the same IDs.
+  (-> (assoc state :selection #{} :hover nil)
+      (record-document document nil)
+      (dissoc :cursor :last-insert :template :template-point :template-preview :template-modifiers
+              :pending-imports :pending-open :touch)
+      (cond-> (= :template (:tool state)) (assoc :tool :select))))
 
 (defn cancel [state]
   (cond-> (dissoc state :gesture :symbol-hover :painted-ring-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit

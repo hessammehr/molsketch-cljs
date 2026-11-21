@@ -4861,6 +4861,95 @@ test("a delayed Open cannot replace newer artwork or a newer file", async t => {
   assert.equal(await status.textContent(), "New drawing");
 });
 
+test("open different versions of a route without refitting the saved arrow", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByText("File", { exact: true });
+  const shaft = canvas.locator('path[fill="none"][stroke-width]');
+  const condition = canvas.getByText("Hydrogenation", { exact: true });
+  const open = async input => {
+    await file.click();
+    await tools.locator('input[type="file"]').setInputFiles(input);
+    await status.getByText(`Opened ${input.name}`, { exact: false }).waitFor();
+  };
+  const geometry = async () => ({
+    bonds: await lineGeometry(canvas),
+    shaft: await shaft.getAttribute("d"),
+    condition: await condition.evaluate(label => label.closest("text").outerHTML),
+  });
+
+  await tool("Benzene");
+  await click(190, 350);
+  await tool("Ring");
+  await click(572, 350);
+  await countBonds(12);
+  await tool("Arrow");
+  await drag([255, 350], [508, 350]);
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  await tool("Text");
+  await click(380, 350);
+  const caption = page.getByRole("textbox", { name: "Reaction condition" });
+  await caption.fill("Hydrogenation");
+  await caption.press("Enter");
+  const authored = await saveChainFixture(page, tools, "original-route", "cdxml");
+  const modified = new DOMParser().parseFromString(authored.buffer.toString(), "application/xml");
+  const step = modified.getElementsByTagName("step").item(0);
+  const product = modified.getElementById(step.getAttribute("ReactionStepProducts"));
+  assert.ok(product);
+  for (const atom of Array.from(product.getElementsByTagName("n"))) {
+    const [x, y] = atom.getAttribute("p").split(/\s+/).map(Number);
+    atom.setAttribute("p", `${x + 36} ${y}`);
+  }
+  const shifted = { ...authored, name: "shifted-route.cdxml",
+    buffer: Buffer.from(new XMLSerializer().serializeToString(modified)) };
+  const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+  if (folder) await writeFile(resolve(folder, shifted.name), shifted.buffer);
+
+  await file.click();
+  await tool("New drawing");
+  await open(shifted);
+  const shiftedOnBlank = await geometry();
+  await file.click();
+  await tool("New drawing");
+  await open(authored);
+  const original = await geometry();
+  assert.notDeepEqual(shiftedOnBlank.bonds, original.bonds);
+  assert.equal(shiftedOnBlank.shaft, original.shaft);
+  assert.equal(shiftedOnBlank.condition, original.condition);
+
+  await open(shifted);
+  assert.deepEqual(await geometry(), shiftedOnBlank);
+  await canvas.press("Control+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), original);
+  await canvas.press("Control+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), shiftedOnBlank);
+  await screenshot(page, "opened-shifted-route.png");
+
+  const [x, y] = await canvas.locator("[data-bond] line").last().evaluate(line => {
+    const midpoint = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+    return [midpoint.x, midpoint.y];
+  });
+  await page.mouse.dblclick(x, y);
+  await canvas.locator("[data-transform-frame]").waitFor();
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 44, y, { steps: 5 });
+  await page.mouse.up();
+  const moved = await geometry();
+  assert.notEqual(moved.shaft, shiftedOnBlank.shaft);
+  assert.notEqual(moved.condition, shiftedOnBlank.condition);
+  await canvas.press("Control+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), shiftedOnBlank);
+  const saved = await saveChainFixture(page, tools, "unchanged-shifted-route", "svg");
+  await open(authored);
+  await open(saved);
+  assert.deepEqual(await geometry(), shiftedOnBlank);
+});
+
 test("draw a frame and a circle with live constraints and reopen the artwork", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   const shapes = canvas.locator("[data-shape]");

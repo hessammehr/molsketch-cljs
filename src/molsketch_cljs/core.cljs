@@ -51,9 +51,8 @@
   (reaction-smiles/selection-document (current session) (:selection @app-state)))
 
 (defn new-drawing! [{:keys [app-state] :as session}]
-  (swap! app-state #(-> % (editor/commit m/blank)
-                       (dissoc :cursor :last-insert :template :template-point :pending-imports :pending-open :touch)
-                       (assoc :selection #{} :hover nil :tool :select :view {:x -20 :y -20 :zoom 2.5})))
+  (swap! app-state #(-> % (editor/replace-document m/blank)
+                       (assoc :tool :select :view {:x -20 :y -20 :zoom 2.5})))
   (message! session "New drawing"))
 
 (defn update-viewport [state svg view size]
@@ -117,12 +116,9 @@
         (if failure
           (reset! app-state (assoc state :message failure))
           (do (reset! app-state
-                      (-> state (editor/commit document {:opened? true})
-                          (dissoc :cursor :last-insert :template :template-point :pending-imports)
-                          (cond-> (= :template (:tool state)) (assoc :tool :select))
-                          (assoc :selection #{} :hover nil
-                                 :message (str "Opened " filename (when-let [warning (first (:warnings document))]
-                                                                   (str " · " (:message warning)))))))
+                      (assoc (editor/replace-document state document)
+                             :message (str "Opened " filename (when-let [warning (first (:warnings document))]
+                                                               (str " · " (:message warning))))))
               (fit! session)))))))
 
 (defn load-file! [{:keys [app-state svg-element] :as session} file]
