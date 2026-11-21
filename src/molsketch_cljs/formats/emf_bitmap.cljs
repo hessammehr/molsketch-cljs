@@ -1,53 +1,17 @@
 (ns molsketch-cljs.formats.emf-bitmap
-  "Decode embedded images and prepare axis-aligned device-independent bitmap pixels."
+  "Prepare axis-aligned device-independent bitmap pixels."
   (:require [molsketch-cljs.formats.emf-clip :as clipping]
             [molsketch-cljs.formats.emf-svg :as svg]
-            [molsketch-cljs.raster-artwork :as raster]
+            [molsketch-cljs.raster-pixels :as raster-pixels]
             [molsketch-cljs.util :as v]))
-
-(goog-define BROWSER_ONLY false)
 
 ;; Keep uncompressed exports within a common browser canvas allocation limit.
 (defn- fit-bitmap [width height]
   (let [scale (min 1 (/ 16384 (max width height)) (js/Math.sqrt (/ 16000000 (* width height))))]
     [(max 1 (js/Math.floor (* width scale))) (max 1 (js/Math.floor (* height scale)))]))
 
-(defn- image-on-canvas [^js image width height]
-  (let [canvas (.createElement js/document "canvas")]
-    (set! (.-width canvas) width)
-    (set! (.-height canvas) height)
-    (let [^js context (.getContext canvas "2d")]
-      (set! (.-imageSmoothingQuality context) "high")
-      (.drawImage context image 0 0 width height)
-      #js {:width width :height height :rgba (.-data (.getImageData context 0 0 width height))})))
-
-(defn- decode-browser [bytes mime width height]
-  (let [blob (js/Blob. #js [bytes] #js {:type mime})]
-    (if (exists? js/createImageBitmap)
-      (-> (js/createImageBitmap blob #js {:resizeWidth width :resizeHeight height :resizeQuality "high"})
-          (.then (fn [^js image]
-                   (try (image-on-canvas image width height)
-                        (finally (.close image))))))
-      (let [url (.createObjectURL js/URL blob)
-            image (js/Image.)]
-        (set! (.-src image) url)
-        (-> (.decode image)
-            (.then #(image-on-canvas image width height))
-            (.finally #(.revokeObjectURL js/URL url)))))))
-
 (defn load-image [source]
-  (-> (js/Promise.resolve nil)
-      (.then (fn []
-               (when-let [{:keys [bytes mime pixels]} (raster/read-data-url source)]
-                 (let [[w h :as size] (apply fit-bitmap pixels)
-                       decoded (if (or BROWSER_ONLY (exists? js/document))
-                                 (decode-browser bytes mime w h)
-                                 ((js/require "../scripts/image-pixels.cjs") bytes mime w h))]
-                   (.then decoded (fn [^js image]
-                                    (let [rgba (.-rgba image)
-                                          width (.-width image) height (.-height image)]
-                                      (when (and (= width w) (= height h) (= (.-length rgba) (* 4 w h)))
-                                        {:width w :height h :rgba rgba :reduced? (not= size pixels)}))))))))
+  (-> (raster-pixels/rgba source #(apply fit-bitmap %))
       (.catch (constantly nil))))
 
 (defn- pack [b g r a]

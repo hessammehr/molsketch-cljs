@@ -24,6 +24,13 @@
 
 (defn data-url [{:keys [mime base64]}] (str "data:" mime ";base64," base64))
 
+(defn image-url [node]
+  (when (and (vector? node) (= :image (first node)))
+    (let [attrs (second node)] (or (:xlink-href attrs) (:href attrs)))))
+
+(defn image-urls [tree]
+  (into #{} (keep image-url) (tree-seq sequential? seq tree)))
+
 (defn- info [bytes]
   ;; Parse only the four formats that can be embedded here. Never dispatch
   ;; arbitrary binary files to the library's generic format detector.

@@ -163,7 +163,7 @@ Use **File → Import…** to preview placing files into the current drawing. PN
 
 Choose **Math formula** from the **Text** chevron or press **Alt-T**, click the canvas, and enter LaTeX. The formula previews as you type. Press **Enter** to apply, or double-click a formula to edit it. Editable drawings and Molsketch SVGs retain the LaTeX source. SVG and PDF keep the typeset glyph outlines.
 
-Molsketch SVGs reopen with editable chemistry. Plain SVGs open as movable, resizable artwork. SVG and PDF retain embedded images, vector paths and text. EMF carries solid-colour vector artwork, clipping, text, formula outlines and embedded bitmaps into WordCraft. It uses a still frame for animated images. Use SVG with embedded PNGs for transparency in Inkscape. EMF reports omitted or simplified artwork. CDX and CDXML show dashed frames in place of embedded artwork and report the substitution.
+Molsketch SVGs reopen with editable chemistry. Plain SVGs open as movable, resizable artwork. SVG and PDF retain embedded images, vector paths and text. SVG downloads and clipboard artwork encode WebP as PNG for compatibility. The editable drawing keeps the original image. EMF carries solid-colour vector artwork, clipping, text, formula outlines and embedded bitmaps into WordCraft. It uses a still frame for animated images. Use SVG for transparency in Inkscape. EMF reports omitted or simplified artwork. CDX and CDXML show dashed frames in place of embedded artwork and report the substitution.
 
 Press **Esc** to cancel a pending **Open**. If you resume editing while a file loads, your edit takes precedence.
 

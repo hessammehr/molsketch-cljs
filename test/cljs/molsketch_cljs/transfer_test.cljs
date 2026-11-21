@@ -15,6 +15,7 @@
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.formats.xml :as xml]
             [molsketch-cljs.raster-artwork :as raster-artwork]
+            [molsketch-cljs.raster-pixels :as raster-pixels]
             [molsketch-cljs.reaction-smiles :as reaction-smiles]
             [molsketch-cljs.util :as v]
             [molsketch-cljs.cdxml-test :refer [source]]
@@ -86,6 +87,52 @@
     (is (= 1 (.-length (.getElementsByTagName tree "path"))))
     (is (not (str/includes? rendered "example.invalid")))
     (is (= :svg-import (get-in document [:warnings 0 :kind])))))
+
+(deftest portable-svg-converts-only-visible-webp-payloads
+  (async done
+    (let [webp (raster-artwork/from-bytes (fs/readFileSync "test/fixtures/transfer/transparent-artwork.webp"))
+          jpeg (raster-artwork/from-bytes (fs/readFileSync "test/fixtures/transfer/placed-artwork.jpg"))
+          source (raster-artwork/data-url (:artwork webp))
+          nested (svg/read (str "<svg xmlns='http://www.w3.org/2000/svg' width='64' height='41'>"
+                                "<g transform='translate(2 3)'><image width='60' height='38' href='" source "'/></g>"
+                                "<path d='M0 0 L60 40' stroke='black'/></svg>"))
+          document (assoc m/blank :objects {1 webp 2 jpeg 3 (get-in nested [:objects 1])})]
+      (-> (svg/export-drawing document)
+          (.then (fn [{exported :source :keys [warnings]}]
+                   (let [xml (xml/parse exported)
+                         images (array-seq (js/Array.from (.getElementsByTagName xml "image")))
+                         urls (mapv #(.getAttribute % "xlink:href") images)
+                         pngs (filter #(str/starts-with? % "data:image/png;base64,") urls)]
+                     (is (empty? warnings))
+                     (is (= 3 (count urls)))
+                     (is (= 2 (count pngs)))
+                     (is (apply = pngs) "The same source is reused in a top-level and nested image")
+                     (is (some #{(raster-artwork/data-url (:artwork jpeg))} urls))
+                     (is (= 1 (.-length (.getElementsByTagName xml "path"))))
+                     (is (= "translate(2 3)" (.getAttribute (.-parentNode (last images)) "transform")))
+                     (is (= document (svg/read exported)) "The editable metadata keeps the original image source")
+                     (is (= [64 41] (:pixels (raster-artwork/read-data-url (first pngs)))))
+                     (js/Promise.all #js [(raster-pixels/rgba source identity)
+                                          (raster-pixels/rgba (first pngs) identity)]))))
+          (.then (fn [[original png]]
+                   (let [alpha #(take-nth 4 (drop 3 (array-seq (:rgba %))))]
+                     (is (= (vec (alpha original)) (vec (alpha png))))
+                     (is (some #(< 0 % 255) (alpha png))))
+                   (done)))
+          (.catch (fn [error] (is false (ex-message error)) (done)))))))
+
+(deftest undecodable-webp-survives-in-the-editable-svg-with-a-notice
+  (async done
+    (let [bytes (fs/readFileSync "test/fixtures/transfer/transparent-artwork.webp")
+          damaged (raster-artwork/from-bytes (.subarray bytes 0 30))
+          document (assoc m/blank :objects {1 damaged})]
+      (-> (svg/export-drawing document)
+          (.then (fn [{:keys [source warnings]}]
+                   (is (some #(str/includes? % "could not be converted to PNG") warnings))
+                   (is (= (svg/write document) source))
+                   (is (= document (svg/read source)))
+                   (done)))
+          (.catch (fn [error] (is false (ex-message error)) (done)))))))
 
 (deftest imported-svg-only-renders-static-content-and-scopes-local-references
   (let [source (str "<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' "

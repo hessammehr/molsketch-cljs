@@ -11,7 +11,7 @@ const formats = {
 };
 let ready;
 
-module.exports = async function imagePixels(bytes, mime, width, height) {
+module.exports = async function imagePixels(bytes, mime, width, height, encoding) {
   const format = formats[mime];
   if (!format) throw new Error('Unsupported raster image format');
   // This module is used by the headless exporter. The browser uses its own codecs.
@@ -35,8 +35,8 @@ module.exports = async function imagePixels(bytes, mime, width, height) {
       size.ignoreAspectRatio = true;
       image.resize(size);
     }
-    return image.write(MagickFormat.Rgba, data => ({
-      width: image.width, height: image.height, rgba: new Uint8Array(data),
-    }));
+    const output = encoding === 'png' ? MagickFormat.Png32 : MagickFormat.Rgba;
+    if (encoding === 'png') image.strip();
+    return image.write(output, data => new Uint8Array(data));
   });
 };

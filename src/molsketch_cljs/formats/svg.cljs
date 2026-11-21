@@ -1,11 +1,14 @@
 (ns molsketch-cljs.formats.svg
   (:require [clojure.string :as str]
+            [clojure.walk :as walk]
             [goog.crypt :as crypt]
             [goog.crypt.base64 :as base64]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.formats.native :as native]
             [molsketch-cljs.formats.xml :as xml]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.raster-artwork :as raster]
+            [molsketch-cljs.raster-pixels :as pixels]
             [molsketch-cljs.svg-artwork :as svg-artwork]))
 
 (defn read [text]
@@ -42,7 +45,32 @@
           (assoc :xmlns:xlink "http://www.w3.org/1999/xlink"))
    (drawing/structure document)])
 
+(defn- serialize [document [tag attributes drawing]]
+  (str "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+       (xml/hiccup [tag attributes [:metadata {:id "molsketch"} (native/write document)] drawing])))
+
 (defn write [document]
-  (let [[tag attributes drawing] (artwork document (drawing/export-frame document))]
-    (str "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-         (xml/hiccup [tag attributes [:metadata {:id "molsketch"} (native/write document)] drawing]))))
+  (serialize document (artwork document (drawing/export-frame document))))
+
+(defn- portable-images [tree replacements]
+  (walk/postwalk
+   (fn [node]
+     (if-let [png (some-> (raster/image-url node) replacements)]
+       (update node 1 #(assoc (dissoc % :href) :xlink-href png))
+       node))
+   tree))
+
+(defn export-drawing [document]
+  (let [tree (artwork document (drawing/export-frame document))
+        webp (filter #(str/starts-with? % "data:image/webp;base64,") (raster/image-urls tree))]
+    (if (seq webp)
+      (-> (js/Promise.all
+           (into-array (map (fn [source]
+                              (.then (pixels/png-data-url source) #(vector source %) (constantly nil)))
+                            webp)))
+          (.then (fn [results]
+                   (let [replacements (into {} (keep identity) (array-seq results))]
+                     {:source (serialize document (portable-images tree replacements))
+                      :warnings (when (< (count replacements) (count webp))
+                                  ["Some WebP images could not be converted to PNG and may be missing in other SVG applications."])}))))
+      (js/Promise.resolve {:source (serialize document tree)}))))

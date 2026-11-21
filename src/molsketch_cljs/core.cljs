@@ -318,7 +318,10 @@
 
 (defn- download-drawing! [document format]
   (case format
-    :svg (transfer/download (svg/write document) "image/svg+xml" "structure.svg")
+    :svg (-> (svg/export-drawing document)
+             (.then (fn [{:keys [source warnings]}]
+                      (transfer/download source "image/svg+xml" "structure.svg")
+                      warnings)))
     :emf (-> (emf/export-drawing document)
              (.then (fn [{:keys [bytes warnings]}]
                       (transfer/download bytes "image/emf" "structure.emf")
@@ -342,7 +345,7 @@
 
 (defn- export-message [document format format-warnings]
   (let [warnings (seq (case format
-                        :svg (drawing/artwork-warnings document)
+                        :svg (concat (drawing/artwork-warnings document) format-warnings)
                         :emf (concat (drawing/artwork-warnings document) format-warnings)
                         :cdx (chemdraw/export-warnings document)
                         :cdxml (cdxml/export-warnings document)

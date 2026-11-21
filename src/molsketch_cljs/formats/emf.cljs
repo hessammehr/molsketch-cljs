@@ -4,6 +4,7 @@
             [molsketch-cljs.formats.emf-bitmap :as bitmap]
             [molsketch-cljs.formats.emf-clip :as clipping]
             [molsketch-cljs.formats.emf-svg :as embedded-svg]
+            [molsketch-cljs.raster-artwork :as raster]
             [molsketch-cljs.typography :as typography]))
 
 ;; The reference device is 10 inches square at 3600 dpi. Logical positions
@@ -281,10 +282,7 @@
 
 (defn export-drawing [document]
   (let [structure (drawing/structure document)
-        sources (into #{} (keep (fn [node]
-                                  (when (and (sequential? node) (= :image (first node)))
-                                    (let [attrs (second node)] (or (:xlink-href attrs) (:href attrs))))))
-                      (tree-seq sequential? seq structure))]
+        sources (raster/image-urls structure)]
     (-> (js/Promise.all (into-array (map (fn [source] (.then (bitmap/load-image source) #(vector source %))) sources)))
         (.then #(encode document structure (into {} (array-seq %)))))))
 

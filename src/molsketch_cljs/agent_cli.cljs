@@ -67,6 +67,10 @@
   (let [extension (str/lower-case (path/extname filename))
         warnings (export-warnings document filename)]
     (cond
+      (= ".svg" extension)
+      (-> (svg/export-drawing document)
+          (.then (fn [{:keys [source] losses :warnings}]
+                   {:path filename :content source :warnings (into warnings losses)})))
       (= ".emf" extension)
       (-> (emf/export-drawing document)
           (.then (fn [{:keys [bytes] losses :warnings}]
