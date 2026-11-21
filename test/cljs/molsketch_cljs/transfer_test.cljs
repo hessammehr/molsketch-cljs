@@ -88,6 +88,30 @@
     (is (not (str/includes? rendered "example.invalid")))
     (is (= :svg-import (get-in document [:warnings 0 :kind])))))
 
+(deftest portable-svg-keeps-image-clips-in-their-own-coordinate-system
+  (let [fixture (fs/readFileSync "test/fixtures/transfer/clipped-raster-artwork.svg" "utf8")
+        source (-> fixture
+                   (str/replace-first "<image x=" "<image id='clipped-photo' transform='rotate(8 32 31)' x=")
+                   (str/replace "</svg>" "<use href='#clipped-photo' x='50'/></svg>"))
+        document (svg/read source)
+        output (svg/write document)
+        parsed (xml/parse output)
+        images (.getElementsByTagName parsed "image")
+        clipped (.item images 0)
+        scope (.-parentNode clipped)
+        reused (.item (.getElementsByTagName parsed "use") 0)
+        clip-id (.getAttribute (.item (.getElementsByTagName parsed "clipPath") 0) "id")]
+    (is (= 2 (.-length images)))
+    (is (= "g" (.-tagName scope)))
+    (is (= (str "url(#" clip-id ")") (.getAttribute scope "clip-path")))
+    (is (= "rotate(8 32 31)" (.getAttribute scope "transform")))
+    (is (= (str "#" (.getAttribute scope "id")) (.getAttribute reused "href")))
+    (is (not-any? #(.hasAttribute clipped %) ["id" "transform" "clip-path"]))
+    (is (= ["11" "9" "42" "44" "xMidYMid slice" ".7"]
+           (mapv #(.getAttribute clipped %) ["x" "y" "width" "height" "preserveAspectRatio" "opacity"])))
+    (is (= 1 (.-length (.getElementsByTagName parsed "path"))))
+    (is (= document (svg/read output)))))
+
 (deftest portable-svg-converts-only-visible-webp-payloads
   (async done
     (let [webp (raster-artwork/from-bytes (fs/readFileSync "test/fixtures/transfer/transparent-artwork.webp"))

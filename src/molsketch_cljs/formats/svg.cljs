@@ -37,13 +37,26 @@
   (read (crypt/utf8ByteArrayToString (base64/decodeStringToByteArray
                                      (subs source (count data-url-prefix))))))
 
+(defn- portable-image-clips [tree]
+  (walk/postwalk
+   (fn [node]
+     (let [attrs (when (and (vector? node) (= :image (first node))) (second node))]
+       (if (some-> (:clip-path attrs) (str/starts-with? "url(#"))
+         ;; Word offsets a clip attached directly to an image. Keep the clip,
+         ;; its transform and any <use> target in the same coordinate system.
+         (let [wrapper (select-keys attrs [:id :transform :clip-path])]
+           [:g wrapper (assoc node 1 (apply dissoc attrs (keys wrapper)))])
+         node)))
+   tree))
+
 (defn artwork [document {:keys [left top width height]}]
-  [:svg (cond-> {:xmlns svg-artwork/svg-uri :version "1.1"
-         :width (str width "pt") :height (str height "pt")
-         :viewBox (str left " " top " " width " " height)}
-          (seq (drawing/embedded-artwork-items document))
-          (assoc :xmlns:xlink "http://www.w3.org/1999/xlink"))
-   (drawing/structure document)])
+  (let [embedded? (seq (drawing/embedded-artwork-items document))
+        structure (drawing/structure document)]
+    [:svg (cond-> {:xmlns svg-artwork/svg-uri :version "1.1"
+                   :width (str width "pt") :height (str height "pt")
+                   :viewBox (str left " " top " " width " " height)}
+            embedded? (assoc :xmlns:xlink "http://www.w3.org/1999/xlink"))
+     (if embedded? (portable-image-clips structure) structure)]))
 
 (defn- serialize [document [tag attributes drawing]]
   (str "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"

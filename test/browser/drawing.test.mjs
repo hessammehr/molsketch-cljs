@@ -553,6 +553,103 @@ test("send a backdrop behind a filled fused ring and reopen its layer", async t 
   }
 });
 
+test("preserve a sliced image crop when saving and copying an editable SVG", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const source = await readFile(new URL("../fixtures/transfer/clipped-raster-artwork.svg", import.meta.url), "utf8");
+  await tool("Benzene");
+  await click(270, 290);
+  await countBonds(6);
+  const bonds = await lineGeometry(canvas);
+  const [clientX, clientY] = await point([510, 300]);
+  const dataTransfer = await page.evaluateHandle(source => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([source], "clipped-raster-artwork.svg", { type: "image/svg+xml" }));
+    return transfer;
+  }, source);
+  await tool("Select");
+  await canvas.dispatchEvent("drop", { dataTransfer, clientX, clientY });
+  const nested = canvas.locator("[data-svg-artwork]");
+  await nested.locator("image[clip-path]").waitFor();
+  await click(950, 600);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+
+  const file = tools.getByText("File", { exact: true });
+  await file.click();
+  const [download] = await Promise.all([page.waitForEvent("download"), tool("Save SVG")]);
+  const buffer = await readFile(await download.path());
+  const filename = "Clipped diagram and benzene.svg";
+  const artifacts = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+  if (artifacts) await download.saveAs(resolve(artifacts, filename));
+  const check = data => {
+    const svg = new DOMParser().parseFromString(data, "image/svg+xml");
+    const image = svg.getElementsByTagName("image").item(0);
+    assert.equal(image.getAttribute("preserveAspectRatio"), "xMidYMid slice");
+    assert.equal(image.hasAttribute("clip-path"), false);
+    assert.equal(image.parentNode.nodeName, "g");
+    assert.match(image.parentNode.getAttribute("clip-path"), /^url\(#.+\)$/);
+    assert.match(image.getAttribute("xlink:href"), /^data:image\/png;base64,/);
+    assert.ok(svg.getElementsByTagName("line").length >= 6);
+    assert.equal(svg.getElementsByTagName("path").length, 1);
+  };
+  check(buffer.toString());
+  const pixels = await page.evaluate(async source => {
+    const doc = new DOMParser().parseFromString(source, "image/svg+xml");
+    doc.querySelector("metadata").remove();
+    const render = async () => {
+      const encoded = new XMLSerializer().serializeToString(doc);
+      const image = new Image();
+      image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(encoded);
+      await image.decode();
+      const surface = document.createElement("canvas");
+      surface.width = 780;
+      surface.height = 360;
+      const ctx = surface.getContext("2d");
+      ctx.drawImage(image, 0, 0, surface.width, surface.height);
+      return ctx.getImageData(0, 0, surface.width, surface.height).data;
+    };
+    const exported = await render();
+    const wrapper = doc.querySelector("g[clip-path]");
+    const image = wrapper.firstElementChild;
+    image.setAttribute("clip-path", wrapper.getAttribute("clip-path"));
+    wrapper.replaceWith(image);
+    const original = await render();
+    let differing = 0;
+    let painted = 0;
+    for (let offset = 0; offset < original.length; offset += 4) {
+      if (original[offset + 3] > 0) painted++;
+      if ([0, 1, 2, 3].some(channel => original[offset + channel] !== exported[offset + channel])) differing++;
+    }
+    return { painted, differing };
+  }, buffer.toString());
+  assert.ok(pixels.painted > 2000);
+  assert.equal(pixels.differing, 0);
+
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await file.click();
+  await tool("Copy vector artwork");
+  await page.getByRole("status").getByText(/SVG (artwork|link) copied/).waitFor();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  assert.match(copied, /^data:image\/svg\+xml;base64,/);
+  assert.deepEqual(Buffer.from(copied.split(",")[1], "base64"), buffer);
+  await file.click();
+  await tool("New drawing");
+  await countBonds(0);
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles({ name: filename, mimeType: "image/svg+xml", buffer });
+  await countBonds(6);
+  await nested.locator("image[clip-path]").waitFor();
+  await file.click();
+  await tool("New drawing");
+  await countBonds(0);
+  await canvas.evaluate((element, text) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", text);
+    element.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  }, copied);
+  await countBonds(6);
+  await nested.locator("image[clip-path]").waitFor();
+});
+
 test("embed images from Import, drop and paste and retain them in SVG", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const images = canvas.locator("image[data-raster-artwork]");
