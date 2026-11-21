@@ -880,6 +880,36 @@
            (mapv #(dissoc (get-in flipped [:objects %]) :pos :native-pos :native-bounds) ids)))
     (is (= (participants document) (participants mirrored) (participants flipped)))))
 
+(deftest transforming-one-arrow-keeps-a-shared-condition-stationary
+  (let [arrow {:kind :arrow :arrow-type :normal :from [50 80] :to [110 80]}
+        caption {:kind :text :text "Hydrogen" :pos [70 59]}
+        shared {:kind :text :text "Heat" :pos [158 59]}
+        left {:id 21 :arrows [5] :reactants [[1]] :products [[2]]
+              :above [{:object 7} {:object 8}]}
+        right {:id 22 :arrows [6] :reactants [[2]] :products [[3]]
+               :above [{:object 8}]}
+        base (assoc m/blank :nodes {1 {:pos [30 80]} 2 {:pos [130 80]} 3 {:pos [230 80]}}
+                            :objects {5 arrow 6 (assoc arrow :from [150 80] :to [210 80]) 7 caption 8 shared}
+                            :schemes {20 [left right]})
+        picked #{[:objects 5]}
+        reflected (arrange/reflect base picked :y)
+        offset [10 4]
+        shifted (arrange/translate base picked offset)
+        turned (arrange/rotate base picked 30 [80 80])
+        spot #(v/box-center (drawing/bounds % [] [7]))]
+    (is (= arrow (get-in reflected [:objects 5])))
+    (is (> (second (spot reflected)) 80))
+    (is (close? 160 (+ (second (spot base)) (second (spot reflected)))))
+    (is (= [{:object 7}] (get-in reflected [:schemes 20 0 :below])))
+    (is (= [{:object 8}] (get-in reflected [:schemes 20 0 :above])))
+    (is (= (v/translate (:pos caption) offset) (get-in shifted [:objects 7 :pos])))
+    (is (= (select-keys caption [:text :style]) (select-keys (get-in turned [:objects 7]) [:text :style])))
+    (doseq [drawing [reflected shifted turned]]
+      (is (= (:nodes base) (:nodes drawing)))
+      (is (= shared (get-in drawing [:objects 8])))
+      (is (= (get-in base [:objects 6]) (get-in drawing [:objects 6])))
+      (is (= right (get-in drawing [:schemes 20 1]))))))
+
 (deftest reflection-preserves-absolute-and-alkene-stereochemistry
   (async done
     (-> (js/Promise.all

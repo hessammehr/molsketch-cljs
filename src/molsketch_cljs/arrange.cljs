@@ -112,17 +112,22 @@
         (reduce (fn [doc [id layer]] (assoc-in doc [:objects id :layer] layer))
                 document (map vector picked (iterate inc start)))))))
 
+(defn- transform-items [document selection & [stationary]]
+  (if (seq selection)
+    (reaction-geometry/with-conditions document (set selection) (set stationary))
+    (m/all-items document)))
+
 (defn translation [document selection offset]
-  (reaction-geometry/reflow-participants document
-    (m/transform-selection document selection #(v/translate % offset)) selection))
+  (let [items (transform-items document selection)]
+    (reaction-geometry/reflow-participants document
+      (m/transform-selection document items #(v/translate % offset)) items)))
 
 (defn translate [document selection offset]
   (:document (translation document selection offset)))
 
 (defn transform-artwork [document selection f & [stationary]]
   ;; Move the visible centre of a caption while keeping its own baseline angle.
-  (let [selection (if (seq selection) selection (m/all-items document))
-        transformed (reduce (fn [result [kind id]]
+  (let [transformed (reduce (fn [result [kind id]]
                               (let [object (get-in document [:objects id])]
                                 (if (and (= kind :objects) (= :text (:kind object)))
                                   (let [ink (center (picking/object-box document id))
@@ -150,8 +155,9 @@
               turned (update caption :pos f)]
           (assoc-in document [:objects id]
                     (if (zero? rotation) (dissoc turned :rotation) (assoc turned :rotation rotation))))
-        (let [rotated (transform-artwork document selection f stationary)
-              ids (m/selection-nodes document (if (seq selection) selection (m/all-items document)))]
+        (let [items (transform-items document selection stationary)
+              rotated (transform-artwork document items f stationary)
+              ids (m/selection-nodes document items)]
           (drawing/reflow-imported-labels document rotated ids))))))
 
 (defn- complete-bond-artwork [document bond components]
@@ -695,7 +701,7 @@
       (if-let [[id caption] (single-caption document selection)]
         (let [size (:font-size (drawing/style document caption))]
           (assoc-in document [:objects id] (captions/scale-type (update caption :pos resize) size factor)))
-        (transform-artwork document selection resize)))))
+        (transform-artwork document (transform-items document selection) resize)))))
 
 (defn placement-center [document selection]
   (let [selection (m/expand-selection document selection)
@@ -762,7 +768,7 @@
           object (get-in document [:objects (first objects)])
           caption (second (single-caption document selection))]
       (cond
-        (> (+ (count ids) (count objects)) 1) (box-frame (bounds document selection) zoom nil)
+        (> (+ (count ids) (count objects)) 1) (box-frame (bounds document (transform-items document selection)) zoom nil)
         (artwork/embedded? object) (or (artwork-frame object zoom) (box-frame (bounds document selection) zoom nil))
         caption (caption-frame document caption zoom)
         (= :shape (:kind object)) (box-frame (bounds document selection) zoom nil)))))
@@ -802,9 +808,9 @@
         moved (-> frame (update :corners #(mapv point %)) (update :top point)
                   (update :handles #(mapv (fn [handle] (update handle :point point)) %)))
         captions (when (= :scale operation)
-                   (keep (fn [[id object]]
-                           (when (and (= :text (:kind object)) (contains? selection [:objects id])) id))
-                         (:objects document)))]
+                   (keep (fn [[kind id]]
+                           (when (and (= :objects kind) (= :text (get-in document [:objects id :kind]))) id))
+                         (transform-items document selection)))]
     (if (seq captions)
       (let [[[l t] _ [r b]] (:corners moved)
             [left top right bottom] (drawing/bounds document [] captions)]
@@ -825,12 +831,13 @@
 (defn reflect [document selection axis]
   (when-not (seq selection) (throw (ex-info "Select something to reflect" {})))
   (when-not (#{:x :y} axis) (throw (ex-info "Reflection axis must be x or y" {})))
-  (let [ids (m/selection-nodes document selection)
+  (let [items (transform-items document selection)
+        ids (m/selection-nodes document items)
         _ (when-not (every? #(set/subset? (m/neighbours document %) ids) ids)
             (throw (ex-info "Select complete structures before reflecting to preserve stereochemistry" {})))
         origin (center (bounds document selection))
         f #(v/transform-with-origin (fn [[x y]] (if (= axis :x) [(- x) y] [x (- y)])) % origin)
-        result (transform-artwork document selection f)
+        result (transform-artwork document items f)
         alignment (if (= axis :x) {:left :right :right :left} {:above :below :below :above})
         result (reduce (fn [doc id]
                          (update-in doc [:nodes id]

@@ -126,10 +126,10 @@
             :when (seq items)]
         items))))
 
-(defn with-conditions [document selection]
+(defn with-conditions [document selection & [excluded]]
   (let [arrows (into #{} (keep (fn [[kind id]]
                                 (when (and (= :objects kind) (= :arrow (get-in document [kind id :kind]))) id))) selection)]
-    (into selection cat (condition-rows document arrows #{}))))
+    (into selection cat (condition-rows document arrows (or excluded #{})))))
 
 (defn- arrow-frame [document {:keys [from to] :as arrow}]
   (let [chord (v/displacement from to)
@@ -305,14 +305,16 @@
      (fn [document [path step]]
        (let [id (reactions/single-participant-arrow before step)
              item [:objects id]
+             original (get-in before item)
              arrow (get-in document item)]
-         (if (and id (contains? selection item) (not= (get-in before item) arrow)
-                  (some movable? (mapcat step m/reaction-condition-roles)))
-           (let [old-frame (arrow-frame before (get-in before item))
+         (if (and id (contains? selection item) (some movable? (mapcat step m/reaction-condition-roles)))
+           (let [old-frame (arrow-frame before original)
                  frame (arrow-frame document arrow)
                  rows (when (and old-frame frame)
                         (transformed-rows before document old-frame frame step movable?))]
-             (if (seq rows)
+             (if (and (seq rows)
+                      (or (not= original arrow)
+                          (some #(and (:movable? %) (not= (:old %) (:current %))) rows)))
                (let [{:keys [document]} (resolve-condition-rows before document old-frame frame rows)]
                  (if (some :role-changed? rows)
                    (reduce (fn [doc role]

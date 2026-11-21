@@ -274,7 +274,7 @@
     (if (and (nudge-ready? state) (or (not repeat?) continuing?))
       (let [state (if continuing? state (finish-nudge state))
             base (get-in state [:history :present])
-            selection (reaction-geometry/with-conditions base (m/expand-selection base (:selection state)))
+            selection (m/expand-selection base (:selection state))
             offset (v/translate (get-in state [:nudge :offset] [0 0]) delta)]
         (assoc state :nudge {:key key :offset offset
                              :preview (arrange/translate base selection offset)}

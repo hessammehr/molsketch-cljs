@@ -15118,6 +15118,149 @@ test("drag a drawn reagent onto a reaction step and transfer it to the next step
   assert.deepEqual(await smiles(), belowSecond);
 });
 
+test("transform just the selected reaction arrow and carry its conditions", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const geometry = index => shafts.nth(index).evaluate(path => {
+    const matrix = path.getScreenCTM();
+    const length = path.getTotalLength();
+    return [0, length / 2, length].map(distance => {
+      const point = path.getPointAtLength(distance).matrixTransform(matrix);
+      return [point.x, point.y];
+    });
+  });
+  const text = name => canvas.getByText(name, { exact: true });
+  const center = async label => {
+    const box = await text(label).boundingBox();
+    return [box.x + box.width / 2, box.y + box.height / 2];
+  };
+  const firstCaption = "Hydrogen";
+  const secondCaption = "Heat";
+  for (const [name, x] of [["Benzene", 200], ["Ring", 560], ["5-ring", 920]]) {
+    await tool(name);
+    await click(x, 305);
+  }
+  await countBonds(17);
+  await tool("Arrow");
+  for (const x of [200, 560]) await drag([x, 305], [x + 360, 305]);
+  await tool("Text");
+  const placement = page.getByRole("dialog", { name: "Add reaction condition" });
+  const entry = placement.getByRole("textbox", { name: "Reaction condition", exact: true });
+  for (const [index, caption] of [[0, firstCaption], [1, secondCaption]]) {
+    await page.mouse.click(...(await geometry(index))[1]);
+    await entry.fill(caption);
+    await entry.press("Enter");
+    await placement.waitFor({ state: "detached" });
+    await text(caption).waitFor();
+  }
+  await tool("Select");
+  const rings = await lineGeometry(canvas);
+  const first = await geometry(0);
+  const second = await geometry(1);
+  const fontSize = () => text(firstCaption).evaluate(node => getComputedStyle(node).fontSize);
+  const size = await fontSize();
+  const original = await center(firstCaption);
+  const stationary = await center(secondCaption);
+  assert.ok(original[1] < first[1][1] - 8);
+  const selectArrow = async () => page.mouse.click(...(await geometry(0))[1]);
+  const fixed = async () => {
+    assert.deepEqual(await lineGeometry(canvas), rings);
+    assert.deepEqual(await geometry(1), second);
+    assert.deepEqual(await center(secondCaption), stationary);
+  };
+  const flip = async () => {
+    await selectArrow();
+    await tools.getByText("Edit", { exact: true }).click();
+    await tools.getByLabel("Arrange selection").selectOption("flip-y");
+    await page.getByText("Selection arranged", { exact: true }).waitFor();
+  };
+  await flip();
+  const reflected = await center(firstCaption);
+  assert.ok(reflected[1] > first[1][1] + 8, "flipping only the arrow carries the caption below its shaft");
+  near(reflected[0], original[0], 0.01);
+  near(reflected[1] + original[1], 2 * first[1][1], 6);
+  assert.equal(await fontSize(), size);
+  await fixed();
+  await canvas.press("ControlOrMeta+z");
+  await page.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await center(firstCaption), original);
+
+  const dialog = page.getByRole("dialog", { name: "Transform selection", exact: true });
+  const openTransform = async () => {
+    await selectArrow();
+    await canvas.press("Shift+d");
+    await dialog.waitFor();
+    const x = dialog.getByLabel("Centre X (pt)");
+    await x.fill(String(Number(await x.inputValue()) + 8));
+    await dialog.getByLabel("Rotation (°)").fill("35");
+    await dialog.getByLabel("Scale (%)").fill("80");
+    await page.waitForFunction(() => {
+      const path = document.querySelector('svg.canvas path[fill="none"][stroke-width]');
+      return Math.abs(path.getPointAtLength(0).y - path.getPointAtLength(path.getTotalLength()).y) > 30;
+    });
+  };
+  await openTransform();
+  const previewGeometry = await geometry(0);
+  const previewCaption = await center(firstCaption);
+  const [x1, y1] = previewGeometry[0], [x2, y2] = previewGeometry[2];
+  const [cx, cy] = previewCaption;
+  const projected = ((cx - x1) * (x2 - x1) + (cy - y1) * (y2 - y1)) / ((x2 - x1) ** 2 + (y2 - y1) ** 2);
+  assert.ok(projected > 0.46 && projected < 0.56, "the caption stays centred along the rotated shaft");
+  assert.ok(Math.abs(previewCaption[0] - original[0]) > 6);
+  assert.equal(await fontSize(), size);
+  await fixed();
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await dialog.waitFor({ state: "detached" });
+  assert.deepEqual(await center(firstCaption), original);
+  await openTransform();
+  await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+  await dialog.waitFor({ state: "detached" });
+  assert.deepEqual(await center(firstCaption), previewCaption);
+  await canvas.press("ControlOrMeta+z");
+  await page.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await center(firstCaption), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await page.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await center(firstCaption), previewCaption);
+  await fixed();
+  await canvas.press("ControlOrMeta+z");
+  await page.getByText("Undone", { exact: true }).waitFor();
+  await flip();
+  await click(1080, 490);
+  await screenshot(page, "flipped-reaction-condition.png");
+
+  const file = tools.getByText("File", { exact: true });
+  async function save(format) {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
+    const name = `flipped-reaction-condition.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    return { name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) };
+  }
+  const native = resolve(import.meta.dirname, "../fixtures/native/flipped-reaction-condition.cdx");
+  const copies = [await save("cdxml"), await save("cdx"), await save("svg"), native];
+  const xml = new DOMParser().parseFromString(copies[0].buffer.toString(), "application/xml");
+  const captions = [...xml.getElementsByTagName("t")];
+  const [step, next] = [...xml.getElementsByTagName("step")];
+  const captionId = label => captions.find(caption => caption.textContent.trim() === label).getAttribute("id");
+  assert.equal(step.getAttribute("ReactionStepObjectsBelowArrow"), captionId(firstCaption));
+  assert.equal(next.getAttribute("ReactionStepObjectsAboveArrow"), captionId(secondCaption));
+  for (const saved of copies) {
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await countBonds(17);
+    assert.ok((await center(firstCaption))[1] > (await geometry(0))[1][1] + 8);
+    assert.ok((await center(secondCaption))[1] < (await geometry(1))[1][1] - 8);
+    const output = (await save("smiles")).buffer.toString().trim().split(/\r?\n/);
+    assert.deepEqual(output, ["c1ccccc1>>C1CCCCC1", "C1CCCCC1>>C1CCCC1"]);
+  }
+});
+
 test("resize a drawn reaction route without bringing its conditions onto the shafts", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   for (const [name, x] of [["Benzene", 180], ["Ring", 540], ["5-ring", 900]]) {
