@@ -109,6 +109,9 @@
   ;; Each key is the first history depth of a drawing opened or created in this session.
   (or (when views (ffirst (rsubseq views <= (count (:past history))))) 0))
 
+(defn- clear-drawing-imports [state]
+  (dissoc state :pending-imports :pending-open :last-insert))
+
 (defn- record-document [{:keys [history drawing-views] :as state} document spacing-message]
   (let [items (m/all-items document)
         updated (h/commit history document)]
@@ -141,8 +144,8 @@
   (let [history (:history state)
         next (-> (assoc state :selection #{} :hover nil)
                  (record-document document nil)
-                 (dissoc :cursor :last-insert :template :template-point :template-preview :template-modifiers
-                         :pending-imports :pending-open :touch)
+                 clear-drawing-imports
+                 (dissoc :cursor :template :template-point :template-preview :template-modifiers :touch)
                  (cond-> (= :template (:tool state)) (assoc :tool :select)))
         updated (:history next)]
     (cond-> next
@@ -2526,14 +2529,19 @@
                                                        "Selection arranged"))))
       (catch :default error (assoc state :message (.-message error))))))
 
-(defn- restore-drawing-view [{:keys [drawing-views history size] :as state} previous]
+(defn- resume-history [{:keys [drawing-views history size] :as state} previous message]
   (let [from (drawing-start drawing-views (:history previous))
-        to (drawing-start drawing-views history)
-        {:keys [center zoom]} (get drawing-views to)]
-    (if (and (not= from to) center)
-      (-> state (assoc-in [:drawing-views from] (view-bookmark previous))
-          (change-view (centered-view center zoom size) size))
-      state)))
+        to (drawing-start drawing-views history)]
+    (if (= from to)
+      (assoc state :message message)
+      (let [{:keys [center zoom]} (get drawing-views to)]
+        (-> state
+            clear-drawing-imports
+            (assoc-in [:drawing-views from] (view-bookmark previous))
+            (cond-> center (change-view (centered-view center zoom size) size))
+            (assoc :message (str message
+                                 (when (seq (:pending-imports previous)) " · Import cancelled")
+                                 (when (:pending-open previous) " · Open cancelled"))))))))
 
 (defn history-step [state step message]
   (let [history (:history state)
@@ -2541,9 +2549,9 @@
         next (-> (if (import-placement? state) (disarm-template state) (cancel state))
                  (dissoc :reaction-edit :bridge :reaction-spacing-message :ring-preview-paused?)
                  (assoc :history updated :selection #{} :hover nil))]
-    (cond-> (restore-drawing-view next state)
-      (= :ring-fill (:tool state)) (assoc :ring-preview-paused? true)
-      (not (identical? history updated)) (assoc :message message))))
+    (cond-> next
+      (not (identical? history updated)) (resume-history state message)
+      (= :ring-fill (:tool state)) (assoc :ring-preview-paused? true))))
 
 (defn- pending-import-undo? [state]
   (when-let [request (peek (:pending-imports state))]

@@ -177,7 +177,7 @@ Press **Esc** to cancel a pending **Open**. If you resume editing while a file l
 
 Choose **Rectangle** or **Oval** under **Tools** and drag in the drawing colour. Hold **Shift** for a square or circle and **Option/Alt** to start from the centre. Press **Esc** to cancel a drag. With **Select**, drag the outline to move it or click it to show resize and rotation handles. Filled shapes can also be picked from their interior. CDX and CDXML exports use editable curves for free ovals near molecules so ChemDraw keeps the bond orders. Molsketch restores their shape on reopen.
 
-Drops and pastes finish in the order you send them. An import waits for the current drag or edit, then uses the original placement. Press **Esc** on the idle canvas to cancel pending imports.
+Drops and pastes finish in the order you send them. An import waits for the current drag or edit, then uses the original placement. Switching drawings cancels pending reads. Press **Esc** on the idle canvas to cancel pending imports.
 
 **Copy SMILES** (⌘/Ctrl-Shift-C) copies the selection's chemistry. Choose SVG, CDX, CDXML, MOL, SDF, RXN, or SMILES in the export menu. Untouched CDXML keeps its exact original text. Edits patch known properties and retain unrelated XML content. Cross-format conversions report unmapped data. Chemical export reports unsupported annotations and unexpanded abbreviations. See [the capability checklist](docs/roadmap.md) for remaining interoperability and fidelity gaps.
 

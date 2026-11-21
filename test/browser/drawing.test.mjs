@@ -4737,6 +4737,10 @@ test("Undo cancels the latest pending paste and keeps the existing drawing", asy
   await undo();
   await countBonds(7);
   assert.deepEqual(await geometry(), afterPaste);
+  await redo();
+  await countBonds(8);
+  await undo();
+  await countBonds(7);
   await finish("paused-before-edit.cdxml");
   await countBonds(9);
 
@@ -4780,6 +4784,97 @@ test("Undo cancels the latest pending paste and keeps the existing drawing", asy
   await status.getByText("Import cancelled", { exact: true }).waitFor();
   await finish("paused-menu-paste.cdxml");
   assert.deepEqual(await geometry(), []);
+});
+
+test("switching drawings through history discards delayed imports from the previous drawing", async t => {
+  const { page, canvas, tools, tool, point, click, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByText("File", { exact: true });
+  const { pending, finish } = await pauseFileReads(page);
+  const open = async input => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+  };
+  async function sendFile(name, chainLength, method) {
+    const [clientX, clientY] = await point([835, 595]);
+    await canvas.evaluate((element, { name, source, method, clientX, clientY }) => {
+      const data = new DataTransfer();
+      data.items.add(new File([source], name, { type: "application/xml" }));
+      element.dispatchEvent(method === "paste"
+        ? new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data })
+        : new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: data, clientX, clientY,
+          shiftKey: method === "preview" }));
+    }, { name, source: chainCDXML(chainLength), method, clientX, clientY });
+  }
+  const undo = () => canvas.press("ControlOrMeta+z");
+  const redo = () => canvas.press("ControlOrMeta+Shift+z");
+  const geometry = () => lineGeometry(canvas);
+
+  await tool("Benzene");
+  await click(245, 290);
+  await countBonds(6);
+  const original = await geometry();
+  const route = await readFile(new URL("../fixtures/transfer/shifted-route.cdxml", import.meta.url));
+  await open({ name: "linked-route.cdxml", mimeType: "application/xml", buffer: route });
+  await countBonds(12);
+  const condition = canvas.getByText("Hydrogenation", { exact: true });
+  await condition.waitFor();
+  const linked = await geometry();
+  await undo();
+  await countBonds(6);
+
+  await sendFile("paused-old-paste.cdxml", 2, "paste");
+  await sendFile("paused-old-preview.cdxml", 5, "preview");
+  await pending("paused-old-paste.cdxml");
+  await pending("paused-old-preview.cdxml");
+  await finish("paused-old-preview.cdxml");
+  assert.deepEqual(await geometry(), original);
+  await redo();
+  await countBonds(12);
+  const notice = await status.textContent();
+  await finish("paused-old-paste.cdxml");
+  assert.deepEqual(await geometry(), linked);
+  assert.equal(notice, "Redone · Import cancelled");
+
+  await undo();
+  await countBonds(6);
+  assert.deepEqual(await geometry(), original);
+  await sendFile("paused-another-old-drop.cdxml", 4, "drop");
+  await pending("paused-another-old-drop.cdxml");
+  await open({ name: "paused-old-open.cdxml", mimeType: "application/xml", buffer: Buffer.from(chainCDXML(9)) });
+  await pending("paused-old-open.cdxml");
+  await redo();
+  await countBonds(12);
+  await status.getByText("Redone · Import cancelled · Open cancelled", { exact: true }).waitFor();
+
+  await sendFile("new-drop.cdxml", 3, "drop");
+  await countBonds(14);
+  const placed = await geometry();
+  await finish("paused-another-old-drop.cdxml");
+  await finish("paused-old-open.cdxml");
+  assert.deepEqual(await geometry(), placed);
+  await condition.waitFor();
+  await undo();
+  await countBonds(12);
+  assert.deepEqual(await geometry(), linked);
+
+  await open({ name: "paused-before-undo.cdxml", mimeType: "application/xml", buffer: Buffer.from(chainCDXML(9)) });
+  await pending("paused-before-undo.cdxml");
+  await undo();
+  await countBonds(6);
+  await status.getByText("Undone · Open cancelled", { exact: true }).waitFor();
+  await finish("paused-before-undo.cdxml");
+  assert.deepEqual(await geometry(), original);
+  await redo();
+  await countBonds(12);
+
+  const saved = await saveChainFixture(page, tools, "route-after-import-switch", "svg");
+  await open(saved);
+  await countBonds(12);
+  await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+  assert.deepEqual(await geometry(), linked);
+  await condition.waitFor();
+  await screenshot(page, "route-after-import-switch.png");
 });
 
 test("a delayed Open cannot replace newer artwork or a newer file", async t => {
