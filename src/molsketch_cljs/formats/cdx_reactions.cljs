@@ -523,15 +523,18 @@
 
 (defn- inferred-mechanism-step? [tree document {:keys [arrows] :as step}]
   (when (= 1 (count arrows))
-    (let [{:keys [cdx-path anchors]} (get-in document [:objects (first arrows)])]
+    (let [{:keys [cdx-path anchors]} (get-in document [:objects (first arrows)])
+          occupied (filter (comp seq step second) [[:from :reactants] [:to :products]])]
       (and (anchors/standalone-marked? (get-in tree cdx-path))
            (not-any? (comp seq step) (concat m/reaction-condition-roles m/reaction-map-roles [:pluses]))
-           (some (fn [[end role opposite]]
-                   (when (and (empty? (step opposite)) (= 1 (count (step role))))
+           (seq occupied)
+           (every? (fn [[end role]]
                      (let [[kind id] (get-in anchors [end :item])
-                           atom (case kind :nodes id :bonds (first (m/ends (get-in document [:bonds id]))) nil)]
-                       (and atom (= (set (first (step role))) (m/component document atom))))))
-                 [[:from :reactants :products] [:to :products :reactants]])))))
+                           atom (case kind :nodes id :bonds (first (m/ends (get-in document [:bonds id]))) nil)
+                           molecules (step role)]
+                       (and atom (= 1 (count molecules))
+                            (= (set (first molecules)) (m/component document atom)))))
+                   occupied)))))
 
 (defn without-inferred-mechanism-steps [tree ids]
   (if (empty? ids) tree

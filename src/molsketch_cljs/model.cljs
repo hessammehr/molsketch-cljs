@@ -456,9 +456,11 @@
   (let [objects (:objects document)]
     (if (some #(contains? % :anchors) (vals objects))
       (update document :objects update-vals
-              #(map-arrow-anchors % (fn [{:keys [item fraction] :as anchor}]
+              #(map-arrow-anchors % (fn [{:keys [item fraction pair-id] :as anchor}]
                                     (when (and (vector? item) (= 2 (count item))
                                                (#{:nodes :bonds} (first item)) (get-in document item)
+                                               (or (nil? pair-id)
+                                                   (and (= :nodes (first item)) (symbols/pair-by-id (get-in document item) pair-id)))
                                                (or (= :nodes (first item)) (and (number? fraction) (<= 0 fraction 1))))
                                       anchor))))
       document)))

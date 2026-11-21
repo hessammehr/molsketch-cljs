@@ -89,21 +89,24 @@
 
 (defn groups [attachments read-style]
   (reduce (fn [out {:keys [atom mark object]}]
-            (let [style (read-style object)]
+            (let [style (read-style object)
+                  mark (cond-> mark
+                         (and (= :lone-pair (:symbol mark)) (pos? (:id object))) (assoc :pair-id (:id object)))]
               (update out atom (fnil conj []) (cond-> mark (seq style) (assoc :style style)))))
           {} (map val (sort-by key attachments))))
 
-(defn- graphic [document colour-id id atom {:keys [symbol] :as mark}]
+(defn- graphic [document colour-id id atom {:keys [symbol pair-id] :as mark}]
   (let [style (drawing/style document mark)
         property (if (#{:lone-pair :electron} symbol) 0x422 0x421)
         ;; Native lone-pair graphics store the two dot centres in this field.
         points (if (= :lone-pair symbol) (symbols/dot-centres mark) (symbols/bounds mark))]
-    {:tag 0x8007 :id id :children []
-     :properties {0xa00 [7 0] 0xa07 (cdx/bytes (codes symbol) 2)
-                  0x204 (into [] (mapcat cdx/point) points)
-                  0x807 (cdx/coordinate (:line-width style))
-                  0x301 (cdx/bytes (colour-id (:color style)) 2)
-                  0xe (into (cdx/bytes atom 4) (cdx/bytes property 2))}}))
+    (cond-> {:tag 0x8007 :id id :children []
+             :properties {0xa00 [7 0] 0xa07 (cdx/bytes (codes symbol) 2)
+                          0x204 (into [] (mapcat cdx/point) points)
+                          0x807 (cdx/coordinate (:line-width style))
+                          0x301 (cdx/bytes (colour-id (:color style)) 2)
+                          0xe (into (cdx/bytes atom 4) (cdx/bytes property 2))}}
+      (and (= :lone-pair symbol) pair-id) (assoc :pair-site [:pairs atom pair-id]))))
 
 (defn write-marks [tree document existing colour-id]
   (let [marked (into #{} (keep (fn [[id node]] (when (seq (:chemical-symbols node)) id))) (:nodes document))

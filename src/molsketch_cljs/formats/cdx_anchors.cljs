@@ -33,10 +33,18 @@
     (when (and size (> size 1e-12))
       (max 0 (min 1 (/ (v/inner-product axis (v/displacement a point)) size))))))
 
-(defn restore [tree document]
-  (let [sites (reduce (fn [index {:keys [tag id] :as object}]
-                        (if-let [kind ({0x8004 :nodes 0x8005 :bonds} tag)]
-                          (reduce #(update %1 %2 (fnil conj #{}) [kind id]) index (tokens object))
+(defn- target-site [{:keys [id tag]} symbol-attachments]
+  (let [{:keys [atom mark]} (when (= 0x8007 tag) (symbol-attachments id))]
+    (case tag
+      0x8004 {:item [:nodes id]}
+      0x8005 {:item [:bonds id]}
+      0x8007 (when (= :lone-pair (:symbol mark)) {:item [:nodes atom] :pair-id id})
+      nil)))
+
+(defn restore [tree document symbol-attachments]
+  (let [sites (reduce (fn [index object]
+                        (if-let [site (target-site object symbol-attachments)]
+                          (reduce #(update %1 %2 (fnil conj #{}) site) index (tokens object))
                           index)) {} (source/objects tree))]
     (if (empty? sites) document
       (let [arrows (reduce-kv (fn [index id {:keys [kind cdx-path]}]
@@ -49,10 +57,10 @@
                        (if (and (= 1 (count candidates)) (= 1 (count targets)))
                          (let [id (first candidates)
                                end (if (str/starts-with? token "from/") :from :to)
-                               [kind target :as item] (first targets)
+                               {[kind target :as item] :item :as site} (first targets)
                                fraction (when (= kind :bonds) (bond-fraction doc target (get-in doc [:objects id end])))]
                            (if (and (get-in doc item) (or (= :nodes kind) (some? fraction)))
-                             (assoc-in doc [:objects id :anchors end] (cond-> {:item item} fraction (assoc :fraction fraction)))
+                             (assoc-in doc [:objects id :anchors end] (cond-> site fraction (assoc :fraction fraction)))
                              doc))
                          doc))) document arrows)))))
 
@@ -69,15 +77,16 @@
                          (let [index (cond-> index
                                        (and (seq anchors) (not (reaction-arrows id)))
                                        (update [:objects id] (fnil conj []) "standalone"))]
-                           (reduce (fn [index [end {:keys [item]}]]
-                                     (let [token (str (name end) "/" id)]
+                           (reduce (fn [index [end {:keys [item pair-id]}]]
+                                     (let [token (str (name end) "/" id)
+                                           target (if pair-id [:pairs (second item) pair-id] item)]
                                        (-> index (update [:objects id] (fnil conj []) token)
-                                           (update item (fnil conj []) token))))
+                                           (update target (fnil conj []) token))))
                                    index (sort-by key anchors))))
                        {} (sort-by key (:objects (m/retain-arrow-anchors document))))]
-      (letfn [(visit [{:keys [tag id children] :as object}]
+      (letfn [(visit [{:keys [tag id children pair-site] :as object}]
                 (let [kind (if (and (= 0x8002 tag) (get-in document [:objects id])) :objects (entity-kinds tag))
-                      new (tags [kind id])]
+                      new (tags (or pair-site [kind id]))]
                   (cond-> object
                     (or (seq children) (seq new))
                     (assoc :children (into (into [] (comp (remove anchor-tag?) (map visit)) children)

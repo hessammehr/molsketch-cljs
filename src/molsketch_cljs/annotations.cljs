@@ -2,6 +2,7 @@
   "Place chemical marks in the same drawing geometry used by the editor and command plans."
   (:require [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.mechanism-arrows :as mechanism-arrows]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.symbols :as symbols]
             [molsketch-cljs.util :as v]))
@@ -70,4 +71,6 @@
                   (and enabled (nil? found)) (conj marks mark)
                   (and (not enabled) found) (filterv #(not= found %) marks)
                   :else marks)]
-    (m/edit-atom document id (assoc node :chemical-symbols updated))))
+    (->> (m/edit-atom document id (symbols/identify-lone-pairs (assoc node :chemical-symbols updated)))
+         m/retain-arrow-anchors
+         (mechanism-arrows/reflow-edited-ink document))))

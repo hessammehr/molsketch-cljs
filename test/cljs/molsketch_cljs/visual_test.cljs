@@ -86,6 +86,32 @@
         :when (= :lone-pair (:symbol mark))]
     mark))
 
+(deftest chem-draw-saves-keep-the-lone-pair-arrow-attachment
+  (let [edited (cdxml/read (fs/readFileSync "test/fixtures/transfer/lone-pair-arrow.cdxml" "utf8"))
+        name "test/fixtures/native/lone-pair-arrow"
+        binary (-> (fs/readFileSync (str name ".cdx")) cdx/read chemdraw/read)
+        xml-source (fs/readFileSync (str name ".cdxml") "utf8")
+        xml (cdxml/read xml-source)
+        arrow (fn [document] (first (filter #(= :arrow (:kind (val %))) (:objects document))))
+        original (second (arrow edited))]
+    (doseq [document [edited binary xml]
+            :let [[id {:keys [from to anchors]}] (arrow document)
+                  {source :item pair-id :pair-id} (:from anchors)
+                  target (get-in anchors [:to :item])
+                  target-node (get-in document target)
+                  pair (symbols/pair-by-id (get-in document source) pair-id)
+                  copy (m/copy-document document #{[:objects id]})]]
+      (is (= :O (:elem (get-in document source))))
+      (is (= :lone-pair (:symbol pair)))
+      (is (and (= :nodes (first target)) (:pos target-node) (= :C (:elem target-node :C))))
+      (is (empty? (:schemes document)))
+      (is (< (v/distance from (:from original)) 0.005))
+      (is (< (v/distance to (:to original)) 0.005))
+      (is (nil? (get-in copy [:objects id :anchors]))))
+    (let [mapped (cdxml/read (str/replace xml-source "ReactionStepArrows=\"7\""
+                                              "ReactionStepArrows=\"7\" ReactionStepAtomMap=\"1 4\""))]
+      (is (= [[1 4]] (get-in mapped [:schemes 15 0 :atom-map]))))))
+
 (defn native-svg-dots [source]
   (for [path (array-seq (js/Array.from (.getElementsByTagName (xml/parse source) "path")))
         :let [arc (re-find #"^M ([-.0-9]+),([-.0-9]+) A ([.0-9]+),[.0-9]+ 0 1 0" (.getAttribute path "d"))]

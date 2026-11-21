@@ -1574,17 +1574,18 @@
   (:curve-bend state default-curve-bend))
 
 (defn- curve-contact [document point zoom]
-  (let [[kind id :as item] (curve-target document point zoom)]
-    (case kind
-      :nodes (mechanism-arrows/atom-contact document item)
-      :bonds (let [[a b :as ends] (mechanism-arrows/bond-ends document id)
-                   axis (v/displacement a b)
-                   length (v/len-squared axis)]
-               (when (> length 1e-8)
-                 (let [fraction (/ (v/inner-product axis (v/displacement a point)) length)]
-                   (when (< 0 fraction 1)
-                     (mechanism-arrows/bond-contact document item ends fraction point)))))
-      nil)))
+  (or (mechanism-arrows/pair-at document point zoom)
+      (let [[kind id :as item] (curve-target document point zoom)]
+        (case kind
+          :nodes (mechanism-arrows/atom-contact document item)
+          :bonds (let [[a b :as ends] (mechanism-arrows/bond-ends document id)
+                       axis (v/displacement a b)
+                       length (v/len-squared axis)]
+                   (when (> length 1e-8)
+                     (let [fraction (/ (v/inner-product axis (v/displacement a point)) length)]
+                       (when (< 0 fraction 1)
+                         (mechanism-arrows/bond-contact document item ends fraction point)))))
+          nil))))
 
 (defn- snap-curve-ends? [state {:keys [shift align]}]
   (and (curved-arrow-tool? state) (#{:normal :fishhook :both} (:arrow-style state :normal))

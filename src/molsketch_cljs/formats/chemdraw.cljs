@@ -627,7 +627,7 @@
                        order-warning (update :warnings (fnil conj []) order-warning))
             groups (layout/read-groups tree document)
             document (cond-> document (seq groups) (assoc :groups groups))
-            document (anchors/restore tree (attach-brackets document tree fonts))
+            document (anchors/restore tree (attach-brackets document tree fonts) symbol-attachments)
             document (alternatives/read-definitions tree document)
             {:keys [schemes corrected-arrows restored-captions free-captions reoriented-maps? merged-routes? ignored-mechanism-steps]}
             (reactions/read-schemes tree document)
@@ -1636,8 +1636,8 @@
         (bracket-format/write-lips document)
         (write-automatic-double-centres document)
         (spacing/write-bonds document)
-        (anchors/write-tags document baseline)
         (decorations/write-marks document previous-symbols #(color-id resources %))
+        (anchors/write-tags document baseline)
         (fills/write-fills document baseline #(color-id resources (str/lower-case %)) ring-fill-graphics))))
 
 (defn write [document]

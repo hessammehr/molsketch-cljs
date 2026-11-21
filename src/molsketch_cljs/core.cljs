@@ -17,6 +17,7 @@
             [molsketch-cljs.reaction-smiles :as reaction-smiles]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.ring-fills :as ring-fills]
+            [molsketch-cljs.symbols :as symbols]
             [molsketch-cljs.tool-icons :as tool-icons]
             [molsketch-cljs.typography :as typography]
             [molsketch-cljs.selection :as picking]
@@ -908,10 +909,12 @@
    (when bridge? [bridge-overlay document state zoom])
    (when-let [[a b] (editor/bridge-guide state)]
      (drawing/line a b {:stroke-dasharray "2 2" :opacity 0.6 :data-bridge-guide true}))
-   (when-let [{[x y] :point :keys [atom]} curve-start]
-     [:g {:data-curve-start (if atom "atom" "bond") :aria-hidden true}
-      (if atom (item-highlight document [:nodes atom] zoom false)
-        [:circle {:cx x :cy y :r (/ 5 zoom) :stroke-width (/ 1.5 zoom)}])])
+   (when-let [{[x y] :point :keys [atom pair]} curve-start]
+     [:g {:data-curve-start (cond pair "lone-pair" atom "atom" :else "bond") :aria-hidden true}
+      (cond
+        pair (let [[a b] (symbols/bounds pair)] (text-highlight (into a b) zoom nil "#367d80"))
+        atom (item-highlight document [:nodes atom] zoom false)
+        :else [:circle {:cx x :cy y :r (/ 5 zoom) :stroke-width (/ 1.5 zoom)}])])
    (for [[x y :as point] (distinct (get-in state [:gesture :curve-contacts]))]
      ^{:key point}
      (let [blocked? (get-in state [:gesture :curve-error])]
@@ -2216,7 +2219,9 @@
              (cond
                curve-error (str curve-error " · ⌘/Ctrl draws freely")
                (seq (get-in state [:gesture :curve-contacts])) "Release to place the arrow · ⌘/Ctrl frees the ends"
-               (:curve-start state) (str "Drag from this " (if (:atom (:curve-start state)) "atom" "bond")
+               (:curve-start state) (str "Drag from this " (cond (get-in state [:curve-start :pair]) "lone pair"
+                                                                (get-in state [:curve-start :atom]) "atom"
+                                                                :else "bond")
                                           " · ⌘/Ctrl draws freely")
                (or (editor/arrow-item? (editor/document state) (:hover state)) (editor/selected-arrow state))
                "Drag the shaft to move · Use the centre handle to bend"

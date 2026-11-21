@@ -19,6 +19,18 @@
 (defn with-electron [node]
   (cond-> node (not (electron? node)) (update :chemical-symbols (fnil conj []) {:symbol :electron})))
 
+(defn pair-by-id [node id]
+  (when id (some #(when (and (= :lone-pair (:symbol %)) (= id (:pair-id %))) %)
+                 (:chemical-symbols node))))
+
+(defn identify-lone-pairs [node]
+  (let [marks (:chemical-symbols node)
+        unnumbered? #(and (= :lone-pair (:symbol %)) (nil? (:pair-id %)))]
+    (if-not (some unnumbered? marks) node
+      (let [serial (volatile! (reduce max 0 (keep :pair-id marks)))]
+        (assoc node :chemical-symbols
+               (mapv #(cond-> % (unnumbered? %) (assoc :pair-id (vswap! serial inc))) marks))))))
+
 (defn lone-pair-separation [{:keys [separation span]}]
   ;; Older Molsketch drawings store a horizontal pair sized from its symbol span.
   (or separation [(* 0.55 (first span)) 0]))

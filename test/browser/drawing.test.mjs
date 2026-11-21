@@ -7643,6 +7643,121 @@ test("an attached mechanism arrow clears a label added after drawing", async t =
   assert.equal((await readFile(await download.path(), "utf8")).trim(), "CC(C)=O");
 });
 
+test("attach a mechanism arrow to one lone pair and move it with the dots", async t => {
+  const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
+  const donor = [376, 268], acceptor = [570, 278];
+  await tool("Bond");
+  await drag([340, 268], donor);
+  await countBonds(1);
+  await page.mouse.move(...await point(donor));
+  await canvas.press("o");
+  await tool("Double bond");
+  await drag(acceptor, [570, 242]);
+  await countBonds(2);
+  await page.mouse.move(...await point([570, 242]));
+  await canvas.press("o");
+
+  const pairs = canvas.locator('[data-chemical-symbol="lone-pair"]');
+  const upperPair = pairs.first();
+  const shaft = canvas.locator('path[fill="none"][stroke-width]');
+  const pairPoint = (mark, index) => mark.evaluate((group, index) => {
+    const dots = [...group.querySelectorAll("circle")];
+    const coords = dots.map(dot => [dot.cx.baseVal.value, dot.cy.baseVal.value]);
+    const [x, y] = index === null ? coords[0].map((v, i) => (v + coords[1][i]) / 2) : coords[index];
+    const p = new DOMPoint(x, y).matrixTransform(group.getScreenCTM());
+    return [p.x, p.y];
+  }, index);
+  const choosePair = async () => {
+    await tools.getByLabel("Charges, radicals and lone pairs", { exact: true }).click();
+    await tools.getByRole("button", { name: "Add or remove a lone pair on atom", exact: true }).click();
+  };
+  const move = async (from, to) => {
+    await page.mouse.move(...from);
+    await page.mouse.down();
+    await page.mouse.move(...to, { steps: 4 });
+    await page.mouse.up();
+  };
+  const path = () => shaft.getAttribute("d");
+  const awaitPath = expected => page.waitForFunction(d =>
+    document.querySelector('svg.canvas path[fill="none"][stroke-width]')?.getAttribute("d") === d, expected);
+
+  await choosePair();
+  await drag(donor, [donor[0], donor[1] - 44]);
+  await upperPair.waitFor();
+  await drag(donor, [donor[0], donor[1] + 44]);
+  await pairs.nth(1).waitFor();
+  await arrowStyle(tools, "Curved arrow");
+  const source = await pairPoint(upperPair, 1);
+  await page.mouse.move(...source);
+  const ready = canvas.locator("[data-curve-start]");
+  await ready.waitFor();
+  assert.equal(await ready.getAttribute("data-curve-start"), "lone-pair");
+  await move(source, await point(acceptor));
+  await shaft.waitFor();
+  const original = await path();
+  const tail = await shaft.evaluate(p => {
+    const start = p.getPointAtLength(0).matrixTransform(p.getScreenCTM());
+    return [start.x, start.y];
+  });
+  const centre = await pairPoint(upperPair, null);
+  const gap = Math.hypot(tail[0] - centre[0], tail[1] - centre[1]);
+  assert.ok(gap > 3 && gap < 15, `Unexpected tail clearance ${gap}px`);
+  await choosePair();
+  await page.mouse.click(...await pairPoint(pairs.nth(1), null));
+  await pairs.nth(1).waitFor({ state: "detached" });
+  await awaitPath(original);
+  await page.mouse.move(...centre);
+  await page.mouse.down();
+  await page.mouse.move(...await point([donor[0] + 48, donor[1] - 32]), { steps: 4 });
+  await page.waitForFunction(before =>
+    document.querySelector('svg.canvas path[fill="none"][stroke-width]')?.getAttribute("d") !== before, original);
+  const moved = await path();
+  await page.mouse.up();
+  await awaitPath(moved);
+  await canvas.press("ControlOrMeta+z");
+  await awaitPath(original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await awaitPath(moved);
+  await screenshot(page, "lone-pair-arrow-after-move.png");
+
+  const saved = [];
+  const file = tools.getByText("File", { exact: true });
+  for (const format of ["cdxml", "cdx"]) {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
+    const name = `lone-pair-arrow.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    saved.push({ name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) });
+  }
+  for (const format of ["cdxml", "cdx"]) {
+    saved.push({ name: `native-lone-pair-arrow.${format}`, mimeType: "application/octet-stream",
+      buffer: await readFile(new URL(`../fixtures/native/lone-pair-arrow.${format}`, import.meta.url)) });
+  }
+  for (const drawingFile of saved) {
+    await file.click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await file.click();
+    await tools.locator('input[type="file"]').setInputFiles(drawingFile);
+    await countBonds(2);
+    await upperPair.waitFor();
+    await shaft.waitFor();
+    const prior = await path();
+    const [x, y] = await pairPoint(upperPair, null);
+    await choosePair();
+    await move([x, y], [x - 55, y - 24]);
+    assert.notEqual(await path(), prior);
+    await canvas.press("ControlOrMeta+z");
+    await awaitPath(prior);
+    await page.mouse.click(...await pairPoint(upperPair, null));
+    await upperPair.waitFor({ state: "detached" });
+    await awaitPath(prior);
+  }
+});
+
 test("draw a two-arrow mechanism from atoms and bonds without covering chemical ink", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const oxygen = [570, 249], carbon = [570, 285], donor = [444, 239], piBond = [570, 267];
