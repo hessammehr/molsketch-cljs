@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="142" height="84">
+  <defs clip-rule="evenodd">
+    <path id="frame" transform="translate(1 2)" fill="none" d="M0 0H42V42H0Z M8 8H34V34H8Z"/>
+    <rect id="tab" width="56" height="40"/>
+    <clipPath id="outer"><rect x="14" y="20" width="118" height="40"/></clipPath>
+    <clipPath id="lower"><rect x="-5" y="15" width="61" height="23"/></clipPath>
+    <clipPath id="combined" clip-path="url(#outer)">
+      <use xlink:href="#frame" x="16" y="15" transform="translate(3 -1)"/>
+      <use href="#tab" x="58" y="16" clip-path="url(#lower)" clip-rule="nonzero"/>
+      <rect x="25" y="37" width="82" height="8"/>
+      <rect x="116" y="23" width="10" height="12" visibility="hidden"/>
+    </clipPath>
+  </defs>
+  <rect x="10" y="10" width="124" height="61" rx="4" fill="#E1ECF3"/>
+  <rect x="12" y="14" width="122" height="58" fill="#407D88" clip-path="url(#combined)"/>
+</svg>

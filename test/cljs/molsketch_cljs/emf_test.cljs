@@ -4,12 +4,15 @@
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.formats.emf :as emf]
+            [molsketch-cljs.formats.emf-clip :as emf-clip]
+            [molsketch-cljs.formats.emf-svg :as emf-svg]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.raster-artwork :as raster]
+            [molsketch-cljs.svg-artwork :as svg-artwork]
             [molsketch-cljs.model-test :refer [ethanol]]
             ["fs" :as fs]))
 
@@ -106,6 +109,40 @@
         {:keys [bytes warnings]} (output source)]
     (is (empty? warnings))
     (is (= (vec (:bytes (output expected))) (vec bytes)))))
+
+(deftest reuse-and-nested-clips-resolve-to-one-vector-silhouette
+  (let [source (fs/readFileSync "test/fixtures/transfer/reused-clip.svg" "utf8")
+        flattened (str/replace source #"<defs[\s\S]*?</defs>"
+                               (str "<defs><clipPath id='combined'><path clip-rule='evenodd'"
+                                    " d='M20 20H62V31H114V54H62V58H20Z"
+                                    " M28 24H54V37H28Z M28 45H54V50H28Z'/></clipPath></defs>"))
+        warnings (atom [])
+        render (fn [source]
+                 (let [artwork (get-in (svg/read source) [:objects 1])
+                       warn! #(swap! warnings conj %)
+                       scene (emf-svg/scene (svg-artwork/render artwork "test-") warn! (constantly {}))]
+                   (emf-clip/prepare scene warn! (constantly {}))))
+        clip (fn [output] (get-in output [0 :items 1]))
+        swatch #(get-in (clip %) [:items 0 :segments])
+        contour-points #(->> % (partition-by (comp #{:close} first)) (take-nth 2) (map (comp set (partial map second))) set)
+        actual (render source)
+        expected (render flattened)
+        native-clip (get-in (clip actual) [:paths 0 :segments])]
+    (is (empty? @warnings))
+    (is (= 3 (count (filter #(= :close (first %)) native-clip))))
+    (is (= (contour-points native-clip) (contour-points (swatch actual)) (contour-points (swatch expected))))))
+
+(deftest circular-clip-definitions-report-an-omission-without-losing-neighbours
+  (let [document (svg/read (str "<svg xmlns='http://www.w3.org/2000/svg' width='60' height='28'>"
+                                "<defs><clipPath id='a' clip-path='url(#b)'><rect width='20' height='20'/></clipPath>"
+                                "<clipPath id='b' clip-path='url(#a)'><circle cx='10' cy='10' r='8'/></clipPath></defs>"
+                                "<rect width='20' height='20' fill='#407D88' clip-path='url(#a)'/>"
+                                "<rect x='40' width='12' height='12' fill='#AD7C24'/></svg>"))
+        {:keys [bytes warnings]} (emf/export document)
+        colours (for [[tag view] (records bytes) :when (= tag (emf/record-types :brush))]
+                  (.getUint32 view 16 true))]
+    (is (some #(str/includes? % "circular SVG clip references") warnings))
+    (is (= [(emf/color-ref "#AD7C24")] colours))))
 
 (deftest an-unsupported-svg-paint-does-not-discard-supported-strokes
   (let [document (svg/read (str "<svg width='50' height='40' xmlns='http://www.w3.org/2000/svg'>"

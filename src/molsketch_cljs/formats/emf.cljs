@@ -200,7 +200,7 @@
     (when-let [placed (bitmap/prepare item image warn!)] [(bitmap-record page-project placed)])
     (warn! (if (contains? images source) "embedded images that could not be decoded" "embedded raster images"))))
 
-(defn- embedded-records [{:keys [page-project] :as frame} {:keys [kind matrix style segments text paths rule items] :as item}]
+(defn- embedded-records [{:keys [page-project] :as frame} {:keys [kind matrix style segments text paths items] :as item}]
   (case kind
     :path (let [evenodd? (= "evenodd" (:fill-rule style))
                 miter (:stroke-miterlimit style)
@@ -220,7 +220,7 @@
                                    (segment-records (assoc frame :project #(page-project (embedded-svg/project matrix %)))
                                                     segments))
                                  paths)]
-            (concat [(record :save-dc []) untransformed (record :fill-mode [(if (= rule "evenodd") 1 2)])
+            (concat [(record :save-dc []) untransformed (record :fill-mode [(if (= "evenodd" (:rule (first paths))) 1 2)])
                      (record :begin-path [])]
                     contours [(record :end-path []) (record :select-clip-path [1]) (record :fill-mode [2])]
                     (mapcat #(embedded-records frame %) items)

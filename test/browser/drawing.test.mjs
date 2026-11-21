@@ -553,23 +553,23 @@ test("send a backdrop behind a filled fused ring and reopen its layer", async t 
   }
 });
 
-test("export object-relative clipping as vectors beside editable chemistry", async t => {
+async function checkVectorClipExport(t, { fixture, filename, sourceSelector, clipCount, fillColours }) {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
-  const source = await readFile(new URL("../fixtures/transfer/bounds-clipped-svg.svg", import.meta.url), "utf8");
+  const source = await readFile(new URL(`../fixtures/transfer/${fixture}`, import.meta.url), "utf8");
   await tool("Benzene");
   await click(290, 320);
   await countBonds(6);
   const drawn = await lineGeometry(canvas);
   await tool("Select");
   const [clientX, clientY] = await point([600, 320]);
-  const dataTransfer = await page.evaluateHandle(source => {
+  const dataTransfer = await page.evaluateHandle(({ source, fixture }) => {
     const transfer = new DataTransfer();
-    transfer.items.add(new File([source], "bounds-clipped-svg.svg", { type: "image/svg+xml" }));
+    transfer.items.add(new File([source], fixture, { type: "image/svg+xml" }));
     return transfer;
-  }, source);
+  }, { source, fixture });
   await canvas.dispatchEvent("drop", { dataTransfer, clientX, clientY });
   const figure = canvas.locator("[data-svg-artwork]");
-  await figure.locator("clipPath[clipPathUnits=objectBoundingBox]").nth(1).waitFor({ state: "attached" });
+  await figure.locator(sourceSelector).first().waitFor({ state: "attached" });
   assert.deepEqual(await lineGeometry(canvas), drawn);
   await click(950, 600);
   const file = tools.getByText("File", { exact: true });
@@ -579,13 +579,13 @@ test("export object-relative clipping as vectors beside editable chemistry", asy
     const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
     await page.getByRole("status").getByText("Drawing exported", { exact: true }).waitFor();
     const artifacts = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
-    if (artifacts) await download.saveAs(resolve(artifacts, `Benzene with a clipped vector figure.${format}`));
+    if (artifacts) await download.saveAs(resolve(artifacts, `${filename}.${format}`));
     return readFile(await download.path());
   };
   const emf = emfRecords(await save("emf"));
-  assert.equal(emf.filter(record => record.kind === 67).length, 3);
+  assert.equal(emf.filter(record => record.kind === 67).length, clipCount);
   const colours = emf.filter(record => record.kind === 39).map(record => record.bytes.readUInt32LE(16));
-  assert.ok(colours.includes(0x887d40) && colours.includes(0x247cad), "Both cropped fills remain vector brushes");
+  assert.ok(fillColours.every(colour => colours.includes(colour)), "Cropped fills remain vector brushes");
   assert.equal(emf.filter(record => [81, 114].includes(record.kind)).length, 0);
   const buffer = await save("svg");
   await file.click();
@@ -594,8 +594,18 @@ test("export object-relative clipping as vectors beside editable chemistry", asy
   await file.click();
   await tools.locator("input[type=file]").setInputFiles({ name: "clipped.svg", mimeType: "image/svg+xml", buffer });
   await countBonds(6);
-  await figure.locator("clipPath[clipPathUnits=objectBoundingBox]").nth(1).waitFor({ state: "attached" });
-});
+  await figure.locator(sourceSelector).first().waitFor({ state: "attached" });
+}
+
+test("export object-relative clipping as vectors beside editable chemistry", t => checkVectorClipExport(t, {
+  fixture: "bounds-clipped-svg.svg", filename: "Benzene with a clipped vector figure",
+  sourceSelector: "clipPath[clipPathUnits=objectBoundingBox]", clipCount: 3, fillColours: [0x887d40, 0x247cad],
+}));
+
+test("export reused and nested clipping outlines as vectors beside editable chemistry", t => checkVectorClipExport(t, {
+  fixture: "reused-clip.svg", filename: "Benzene with a reused vector clip",
+  sourceSelector: "clipPath[clip-path] use[clip-path]", clipCount: 2, fillColours: [0x887d40],
+}));
 
 test("preserve a sliced image crop when saving and copying an editable SVG", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);

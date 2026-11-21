@@ -58,15 +58,18 @@
                 {:points [] :paths []} segments)]
     (cond-> paths (> (count points) 1) (conj {:points points}))))
 
-(defn- region-paths [{:keys [matrix segments rule]} default-rule]
-  (let [project #(svg/project matrix %)
-        paths (contours segments (/ tolerance (scale-bound matrix)))]
-    (combine (.. clipper -ClipType -ctUnion)
-             (into-array (map #(integer-path (map project (:points %))) paths)) nil
-             (or rule default-rule))))
+(declare clip-region)
 
-(defn- clip-region [paths rule]
-  (let [polygons (mapcat (fn [path] (array-seq (region-paths path rule))) paths)]
+(defn- region-paths [{:keys [kind matrix segments rule paths items]}]
+  (if (= :clip kind)
+    (intersection (clip-region items) (clip-region paths) nil)
+    (let [project #(svg/project matrix %)
+          paths (contours segments (/ tolerance (scale-bound matrix)))]
+      (combine (.. clipper -ClipType -ctUnion)
+               (into-array (map #(integer-path (map project (:points %))) paths)) nil rule))))
+
+(defn- clip-region [paths]
+  (let [polygons (mapcat (comp array-seq region-paths) paths)]
     (combine (.. clipper -ClipType -ctUnion) (into-array polygons) nil nil)))
 
 (defn- region [paths]
@@ -127,13 +130,16 @@
     (.Execute offset result (* 0.5 precision (:stroke-width style)))
     result))
 
+(defn- polygon-segments [polygons]
+  (into [] (mapcat (fn [polygon]
+                    (let [[first-point & rest-points] (map point (array-seq polygon))]
+                      (concat [[:move first-point]] (map #(vector :line %) rest-points) [[:close]]))))
+        (array-seq polygons)))
+
 (defn- polygon-ink [polygons fill]
   (when (seq polygons)
     {:kind :path :matrix svg/identity-matrix :style {:fill fill :fill-rule "nonzero"}
-     :segments (into [] (mapcat (fn [polygon]
-                                  (let [[first-point & rest-points] (map point (array-seq polygon))]
-                                    (concat [[:move first-point]] (map #(vector :line %) rest-points) [[:close]]))))
-                     (array-seq polygons))}))
+     :segments (polygon-segments polygons)}))
 
 (defn- clipped-path [{:keys [style matrix segments]} {:keys [paths]} warn!]
   (let [{:keys [fill fill-rule stroke stroke-dasharray]} style
@@ -153,12 +159,16 @@
 
 (declare clip-items)
 
-(defn- clip-item [{:keys [kind paths rule items matrix style text] :as item} clip warn! measure-text]
+(defn- clip-item [{:keys [kind paths items matrix style text] :as item} clip warn! measure-text]
   (case kind
-    :clip (let [local (clip-region paths rule)
+    :clip (let [local (clip-region paths)
                 effective (if clip (intersection local (:paths clip) nil) local)]
             (when (seq effective)
-              [(assoc item :items (clip-items items (region effective) warn! measure-text))]))
+              ;; A compound clip needs the same resolved silhouette in the EMF
+              ;; clip record as in the paths already clipped for other readers.
+              (let [contours (if (and (= 1 (count paths)) (= :path (:kind (first paths)))) paths
+                               [{:matrix svg/identity-matrix :segments (polygon-segments local)}])]
+                [(assoc item :paths contours :items (clip-items items (region effective) warn! measure-text))])))
     :path (when-let [bounds (path-ink-bounds item)]
             (cond
               (or (nil? clip) (covers? clip bounds)) [item]
