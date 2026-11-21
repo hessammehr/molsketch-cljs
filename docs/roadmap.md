@@ -324,6 +324,7 @@ The standalone Chromium route walkthrough measured main toolbar heights of 43, 4
 ## Destination workflows
 
 - [x] Browser clipboard SVG pastes into VectorCraft as an editable vector group. Verified the full specimen from the current Chrome editor, including the enlarged benzene and azulene circles, natural-product stereobonds, and reaction artwork.
+- [x] Paste the full specimen with a clipped, gradient-filled chart into VectorCraft and export the editable vector group. Its class-styled SVG reopens in Molsketch as vector artwork and renders identically in Chromium at matched SVG dimensions. The regression corpus includes the VectorCraft output and its expected Molsketch rendering.
 - [x] Exported untouched CDX opens in the installed ChemDraw.
 - [x] Gesture-created circular/fishhook arrows, equilibrium shafts, and wavy lines reopen in ChemDraw without import warnings.
 - [x] Browser-generated styled CDXML reopens in ChemDraw and exports intact isotope labels and Unicode artwork.
@@ -336,7 +337,7 @@ The standalone Chromium route walkthrough measured main toolbar heights of 43, 4
 - [x] Tested native SVG alone, SVG URL and HTML SVG image clipboard variants in Word. File insertion is the verified vector workflow on this installation.
 - [x] WordCraft 0.18.1 accepts the browser’s EMF download through Insert → Pictures. Verified the upright caffeine drawing, mechanism arrow shafts and heads, and labels. Saved WordCraft DOCX files retained the embedded EMFs byte for byte. The full specimen also rendered all three delocalisation circles, the natural products and the reaction artwork on one page. Its saved DOCX references the original 65,008-byte EMF. SVG pasted as text and the Pictures picker rejected SVG.
 - [x] draw.io Desktop 31.7.0 inserts the exported SVG through Insert → Image → Open. The saved diagram embeds the SVG and reopens with the same artwork. The importer removes bond data attributes and normalizes SVG dimensions to canvas units.
-- [x] Copy SVG in Chrome pastes into draw.io Desktop as an embedded SVG image through Edit → Paste when enabled. In a fresh window with Paste disabled, Insert → Image → paste the URL → Apply succeeds. Verified both the 41-atom control and the full 121-atom specimen. The specimen’s saved diagram retained all line, wedge, arrow and text geometry and all three circle radii. Its embedded SVG reopened in molsketch with the full canonical SMILES.
+- [x] Copy vector artwork in Chrome pastes into draw.io Desktop as an embedded SVG image through Edit → Paste when enabled. In a fresh window where Paste had no effect, Arrange → Insert → Image… accepted the clipboard URL. The saved diagram retained the full 121-atom specimen, all three aromatic circle radii and the gradient chart. Its embedded SVG reopened in Molsketch with the same canonical SMILES, editable objects and groups.
 - [ ] Edited/new CDX and CDXML reopen in ChemDraw with the expected chemistry and drawing style.
 - [ ] Final visual and chemical rechecks of every destination after the renderer/format work is complete.
 
