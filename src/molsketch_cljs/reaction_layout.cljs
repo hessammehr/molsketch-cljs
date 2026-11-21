@@ -3,6 +3,7 @@
   (:require [clojure.set :as set]
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.arrows :as arrows]
+            [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.mechanism-arrows :as mechanism-arrows]
@@ -249,7 +250,7 @@
         needs (reduce (fn [result {:keys [from to]}] (update result to conj from))
                       (zipmap (keys rows) (repeat #{})) edges)
         columns (rank-layers needs "Arrange the steps around a shared intermediate separately")
-        columns (mapv #(sort-by (fn [id] [(second (arrange/center (box id))) id]) %) columns)
+        columns (mapv #(vec (sort-by (fn [id] [(second (arrange/center (box id))) id]) %)) columns)
         origin (arrange/bounds document (into #{} (mapcat (comp row-items rows)) (first columns)))]
     (assoc geometry :columns columns :origin origin)))
 
@@ -313,15 +314,71 @@
 (defn- place-column-rows [document rows {:keys [lefts heights]}]
   (reduce (fn [doc [id x]] (place-row doc (rows id) x (heights id))) document lefts))
 
+(defn- route-chords [{:keys [rows edges]} {:keys [lefts from-y to-y]} unit]
+  (let [margin (* unit 0.9)]
+    (mapv (fn [i {:keys [from to]}]
+            [[(+ (lefts from) (:width (rows from)) margin) (from-y i)]
+             [(- (lefts to) margin) (to-y i)]])
+          (range) edges)))
+
 (defn place-route [document {:keys [rows edges] :as geometry} unit spacing]
-  (let [{:keys [lefts from-y to-y] :as positions} (column-positions geometry unit spacing)
-        margin (* unit 0.9)
+  (let [positions (column-positions geometry unit spacing)
         placed (place-column-rows document rows positions)]
-    (reduce (fn [doc [i {:keys [from to] :as edge}]]
-              (let [tail [(+ (lefts from) (:width (rows from)) margin) (from-y i)]
-                    head [(- (lefts to) margin) (to-y i)]]
-                (place-route-step doc edge tail head unit)))
-            placed (map-indexed vector edges))))
+    (reduce (fn [doc [edge [tail head]]] (place-route-step doc edge tail head unit))
+            placed (map vector edges (route-chords geometry positions unit)))))
+
+(defn- route-crossings [geometry unit]
+  ;; Use the actual ports, so steps spanning more than one column count too.
+  (let [chords (route-chords geometry (column-positions geometry unit 1) unit)
+        segments (map-indexed (fn [i chord] {:axis chord :id i :depth i :nodes #{}}) chords)]
+    (transduce (map count) + (vals (crossings/intersections segments)))))
+
+(defn- column-order-fractions [column]
+  (into {} (map-indexed (fn [i id] [id (/ (+ i 0.5) (count column))])) column))
+
+(defn- sweep-column-order [columns edges forwards?]
+  (let [[near far] (if forwards? [:from :to] [:to :from])
+        neighbours (group-by far edges)
+        indices (range (count columns))]
+    (first
+     (reduce (fn [[ordered ranks] i]
+               (let [ids (columns i)
+                     position (fn [id]
+                                (if-let [positions (seq (keep (comp ranks near) (neighbours id)))]
+                                  (/ (reduce + positions) (count positions))
+                                  (ranks id)))
+                     updated (vec (sort-by position ids))]
+                 [(assoc ordered i updated) (into ranks (column-order-fractions updated))]))
+             [columns (into {} (mapcat column-order-fractions) columns)]
+             (if forwards? indices (reverse indices))))))
+
+(defn- adjacent-column-orders [columns]
+  ;; Prefer to keep the order of earlier stages when either swap works.
+  (for [rank (reverse (range (count columns)))
+        :let [column (columns rank)]
+        i (range (dec (count column)))
+        :let [j (inc i)]]
+    (assoc columns rank (assoc column i (column j) j (column i)))))
+
+(defn- fewer-crossings [{:keys [columns edges] :as geometry} unit]
+  (let [score #(route-crossings (assoc geometry :columns %) unit)
+        improve (fn [start]
+                  (loop [order start n (score start)]
+                    (if-let [[reordered crossings]
+                             (when (pos? n)
+                               (some (fn [candidate]
+                                       (let [crossings (score candidate)]
+                                         (when (< crossings n) [candidate crossings])))
+                                     (adjacent-column-orders order)))]
+                      (recur reordered crossings)
+                      [n order])))
+        best (reduce (fn [[crossings :as best] forwards?]
+                       (if (zero? crossings)
+                         (reduced best)
+                         (let [[n :as candidate] (improve (sweep-column-order columns edges forwards?))]
+                           (if (< n crossings) candidate best))))
+                     (improve columns) [true false])]
+    (assoc geometry :columns (second best))))
 
 (defn- cycle-directions [centres]
   (let [n (count centres)]
@@ -480,8 +537,11 @@
                    (try-spacing #(place-connected document geometry layout unit %1 %2)
                                 (for [spacing spacings candidate (range attempts)] [spacing candidate])
                                 (assoc geometry :cycle true)))
-          :else (let [columns (column-layout document geometry)]
-                  (try-spacing #(place-route document columns unit %) [[1] [1.25] [1.6]] geometry)))
+          :else (let [columns (column-layout document geometry)
+                      ordered (fewer-crossings columns unit)]
+                  (try-spacing #(place-route document %1 unit %2)
+                               (for [layout (distinct [ordered columns]) spacing [1 1.25 1.6]] [layout spacing])
+                               geometry)))
         (throw (ex-info "This route still overlaps after arrangement. Move the crossing part of the drawing manually." {})))))
 
 (defn sequence? [steps]

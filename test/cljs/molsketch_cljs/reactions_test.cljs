@@ -4,6 +4,7 @@
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.atom-mapping :as mapping]
+            [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
@@ -980,6 +981,56 @@
                  (done)))
         (.catch (fn [error] (is false (str error)) (done))))))
 
+(defn- shaft-crossings [document steps]
+  (let [chords (mapv #(mapv (get-in document [:objects %]) [:from :to]) (mapcat :arrows steps))]
+    (count (for [i (range (count chords)) j (range (inc i) (count chords))
+                 :when (crossings/crossing-point [(chords i) (chords j)])]
+             [i j]))))
+
+(deftest orders-parallel-branches-and-steps-that-span-columns
+  (let [read-drawing #(cdxml/read (fs/readFileSync (str "test/fixtures/transfer/" % ".cdxml") "utf8"))
+        source (read-drawing "crossed-reaction-before-layout")
+        expected (read-drawing "uncrossed-reaction-branches")
+        [scheme steps] (first (:schemes source))
+        placed (layout/arrange-reaction source steps)
+        twice (layout/arrange-reaction placed steps)
+        id (m/next-id source)
+        shortcut (assoc source :objects (assoc (:objects source) id {:kind :arrow :from [170 54] :to [377 107]}))
+        extended-steps (conj steps {:id (inc id) :arrows [id] :reactants (:reactants (steps 2)) :products (:products (peek steps))})
+        shortcut (assoc-in shortcut [:schemes scheme] extended-steps)
+        extended (layout/arrange-reaction shortcut extended-steps)
+        anchors (concat (for [id (keys (:nodes expected))] [:nodes id :pos])
+                        (for [step steps id (:arrows step) end [:from :to]] [:objects id end])
+                        [[:objects (get-in steps [2 :above 0 :object]) :pos]])
+        offset (v/displacement (get-in expected (first anchors)) (get-in placed (first anchors)))]
+    (is (= 1 (shaft-crossings source steps)))
+    (is (= 2 (shaft-crossings shortcut extended-steps)))
+    (is (every? zero? [(shaft-crossings placed steps) (shaft-crossings twice steps)
+                       (shaft-crossings extended extended-steps)]))
+    (is (= (:schemes source) (:schemes placed) (:schemes twice)))
+    (is (= extended-steps (get-in extended [:schemes scheme])))
+    (is (= (:bonds source) (:bonds placed) (:bonds extended)))
+    (doseq [path anchors]
+      (is (< (v/distance (v/translate (get-in expected path) offset) (get-in placed path)) 0.001))
+      (is (< (v/distance (get-in placed path) (get-in twice path)) 1e-8)))))
+
+(deftest a-crossed-route-can-require-reordering-several-columns-together
+  (let [positions (into {1 [0 0] 10 [500 0]}
+                        (for [i (range 4) j (range 2)]
+                          [(+ 2 (* 2 i) j) [(* 100 (inc i)) (if (zero? j) -35 35)]]))
+        links [[1 2] [1 3] [2 4] [3 5] [4 7] [5 6] [6 8] [7 9] [8 10] [9 10]]
+        arrows (into {} (map-indexed (fn [i [a b]]
+                                       [(+ 11 i) {:kind :arrow :from (v/translate (positions a) [15 0])
+                                                  :to (v/translate (positions b) [-15 0])}])) links)
+        steps (mapv (fn [i [a b]] {:arrows [(+ 11 i)] :reactants [[a]] :products [[b]]}) (range) links)
+        original (assoc m/blank :nodes (update-vals positions #(hash-map :pos % :elem :N)) :objects arrows)
+        arranged (layout/arrange-reaction original steps)]
+    ;; Swapping just one column only moves the crossing to the previous or following stage.
+    (is (= 1 (shaft-crossings original steps)))
+    (is (zero? (shaft-crossings arranged steps)))
+    (is (< (get-in arranged [:nodes 7 :pos 1]) (get-in arranged [:nodes 6 :pos 1])))
+    (is (< (get-in arranged [:nodes 9 :pos 1]) (get-in arranged [:nodes 8 :pos 1])))))
+
 (deftest a-two-state-cycle-has-separated-forward-and-return-shafts
   (let [steps [{:id 17 :arrows [10] :reactants [[1 2]] :products [[4 5]]
                 :above [{:object 13}] :manual-map [[2 5]]}
@@ -1070,7 +1121,7 @@
     (is (< right fx))
     (is (< (first (get-in drawing [:nodes 2 :pos])) (first (get-in drawing [:nodes 1 :pos]))))))
 
-(defn- compare-native-cycle [{:keys [name atoms mapping tolerance identities]}]
+(defn- compare-native-arrangement [{:keys [name atoms mapping tolerance identities]}]
   (let [load-drawing #(cdxml/read (fs/readFileSync (str "test/fixtures/" %) "utf8"))
         drawn (load-drawing (str "transfer/" name ".cdxml"))
         native (load-drawing (str "native/" name "-native.cdxml"))
@@ -1096,11 +1147,15 @@
 (deftest chemdraw-preserves-arranged-cycles-and-branches
   (async done
     (-> (js/Promise.all
-         #js [(compare-native-cycle {:name "cyclic-reaction" :atoms 20 :mapping [0 [37 39]] :tolerance 0.007
+         #js [(compare-native-arrangement {:name "cyclic-reaction" :atoms 20 :mapping [0 [37 39]] :tolerance 0.007
                                       :identities ["C1CCC(=[O:1])CC1>>C1CCC([OH:1])CC1" "OC1CCCCC1>>C1=CCCCC1" "C1=CCCCC1>>O=C1CCCCC1"]})
-              (compare-native-cycle {:name "branched-cycle" :atoms 33 :mapping [4 [29 40]] :tolerance 0.006
+              (compare-native-arrangement {:name "branched-cycle" :atoms 33 :mapping [4 [29 40]] :tolerance 0.006
                                       :identities ["C1CCCCC1>>O=C1CCCCC1" "O=C1CCCCC1>>OC1CCCCC1" "OC1CCCCC1>>C1=CCCCC1"
-                                                   "C1=CCCCC1>>O=C1CCCCC1" "C1=[CH:1]CCCC1>>Br[CH:1]1CCCCC1"]})])
+                                                   "C1=CCCCC1>>O=C1CCCCC1" "C1=[CH:1]CCCC1>>Br[CH:1]1CCCCC1"]})
+              (compare-native-arrangement {:name "uncrossed-reaction-branches" :atoms 34 :mapping [2 [15 37]] :tolerance 0.007
+                                           :identities ["c1ccccc1>>C1CCCC1" "c1ccccc1>>C1CCOCC1"
+                                                        "C1CC[CH2:1]C1>>C1C[CH2:1]CN1" "C1CCOCC1>>C1CCNCC1"
+                                                        "C1CCNC1>>C1CCCCC1" "C1CCNCC1>>C1CCCCC1"]})])
         (.then (fn [_] (done)))
         (.catch (fn [error] (is false (str error)) (done))))))
 

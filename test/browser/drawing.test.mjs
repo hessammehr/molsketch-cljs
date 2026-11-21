@@ -20407,6 +20407,117 @@ test("add a precursor to a linked route and reopen all its steps", async t => {
   }
 });
 
+test("arrange crossed parallel branches into a readable fork and join", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const sites = [[145, 335], [405, 185], [405, 485], [715, 485], [715, 185], [1040, 335]];
+  for (const [index, name] of ["Benzene", "5-ring", "Ring", "5-ring", "Ring", "Ring"].entries()) {
+    await tool(name);
+    await click(...sites[index]);
+  }
+  await countBonds(34);
+  await tool("Oxygen (O)");
+  await click(441, 485);
+  await tool("Nitrogen (N)");
+  await page.mouse.click(...await lineEnd(canvas, 20, 1));
+  await click(751, 185);
+  await tool("Arrow");
+  for (const [a, b] of [[0, 1], [0, 2], [1, 3], [2, 4], [3, 5], [4, 5]]) await drag(sites[a], sites[b]);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  await shafts.nth(5).waitFor({ state: "attached" });
+  const pointAlong = (i, ratio) => shafts.nth(i).evaluate((path, ratio) => {
+    const p = path.getPointAtLength(ratio * path.getTotalLength()).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  }, ratio);
+  await tool("Text");
+  await page.mouse.click(...await pointAlong(2, 0.32));
+  const caption = page.getByRole("dialog", { name: "Add reaction condition" });
+  await caption.getByRole("textbox", { name: "Reaction condition" }).fill("Heat");
+  await caption.getByRole("button", { name: "Place", exact: true }).click();
+  await canvas.getByText("Heat", { exact: true }).waitFor();
+  await tool("Select");
+  await page.mouse.click(...await pointAlong(2, 0.32));
+  const open = page.getByRole("button", { name: "Reaction steps…", exact: true });
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  const step = scheme.getByLabel("Reaction step", { exact: true });
+  const apply = scheme.getByRole("button", { name: "Apply scheme", exact: true });
+  await open.click();
+  await step.selectOption("2");
+  await scheme.getByLabel("Pick reaction role").selectOption("atom-map");
+  for (const line of [11, 22]) await page.mouse.click(...await lineEnd(canvas, line, 1));
+  await canvas.locator('[data-atom-map="existing"]').nth(1).waitFor({ state: "attached" });
+  await apply.click();
+  await scheme.waitFor({ state: "detached" });
+
+  const geometry = async () => ({
+    bonds: await lineGeometry(canvas),
+    shafts: await shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d"))),
+    label: await canvas.getByText("Heat", { exact: true }).evaluate(mark => {
+      const text = mark.closest("text");
+      return [text.getAttribute("x"), text.getAttribute("y")];
+    }),
+  });
+  const crossings = async () => {
+    const segments = await shafts.evaluateAll(paths => paths.map(path => {
+      const a = path.getPointAtLength(0), b = path.getPointAtLength(path.getTotalLength());
+      return [[a.x, a.y], [b.x, b.y]];
+    }));
+    const side = ([ax, ay], [bx, by], [x, y]) => (bx - ax) * (y - ay) - (by - ay) * (x - ax);
+    return segments.flatMap(([a, b], i) => segments.slice(i + 1).filter(([c, d]) =>
+      side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0)).length;
+  };
+  const before = await geometry();
+  assert.equal(await crossings(), 1);
+  const save = format => saveChainFixture(page, tools, "uncrossed-reaction-branches", format);
+  const beforeSmiles = (await save("smiles")).buffer.toString().trim();
+  assert.equal(beforeSmiles.split("\n").length, 6);
+  assert.match(beforeSmiles.split("\n")[2], /\[CH2:1\].*>>.*\[CH2:1\]/);
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) {
+    await saveChainFixture(page, tools, "crossed-reaction-before-layout", "cdxml");
+  }
+  await page.mouse.click(...await pointAlong(0, 0.5));
+  const arrange = scheme.getByRole("button", { name: "Arrange reaction", exact: true });
+  await open.click();
+  const steps = step.locator("option");
+  await steps.nth(5).waitFor({ state: "attached" });
+  assert.equal(await steps.count(), 6);
+  await arrange.click();
+  await scheme.getByRole("button", { name: "Arrange reaction", exact: true, pressed: true }).waitFor();
+  const after = await geometry();
+  assert.notDeepEqual(after.shafts, before.shafts, await scheme.getByRole("status").textContent());
+  assert.equal(await crossings(), 0);
+  assert.notDeepEqual(after.label, before.label);
+  await canvas.press("f");
+  await screenshot(page, "uncrossed-reaction-preview.png");
+  await scheme.getByRole("button", { name: "Cancel", exact: true }).click();
+  await scheme.waitFor({ state: "detached" });
+  assert.deepEqual(await geometry(), before);
+  await open.click();
+  await arrange.click();
+  await apply.click();
+  await scheme.waitFor({ state: "detached" });
+  assert.deepEqual(await geometry(), after);
+  await canvas.press("ControlOrMeta+z");
+  await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await page.getByRole("status").getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), after);
+  assert.equal((await save("smiles")).buffer.toString().trim(), beforeSmiles);
+  for (const format of ["cdx", "cdxml", "svg"]) {
+    const saved = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tool("New drawing");
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await countBonds(34);
+    assert.equal(await shafts.count(), 6);
+    assert.equal(await crossings(), 0);
+    await canvas.getByText("Heat", { exact: true }).waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(), beforeSmiles);
+  }
+});
+
 test("draw, arrange, and reopen a mapped three-step cycle", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const rings = [[475, 180], [702, 349], [322, 422]];
