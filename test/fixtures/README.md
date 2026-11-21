@@ -238,4 +238,6 @@ npm test
 
 Normal tests never rewrite expected renders. Review baseline diffs alongside the implementation. Keep the independent native targets unchanged unless deliberately recreating the test in ChemDraw; record the reason when replacing them.
 
+The drawn amide fixture captures two lone pairs placed by repeated clicks on methylamide, with one hydrogen and a circled minus. The bracket fixture is ChemDraw 18’s CDXML re-save of a drawing with a double dagger and overall minus at the upper right. Both have expected SVG renders and standalone editing tests.
+
 Add each newly fixed rendering bug to this corpus. Extend the independent targets across more structures, fonts, scales and destination applications as those workflows are verified. The private full-reference checks remain optional local tests.

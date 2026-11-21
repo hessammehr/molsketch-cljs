@@ -1,0 +1,195 @@
+(ns molsketch-cljs.annotations-test
+  (:require [cljs.test :refer-macros [deftest is testing]]
+            [molsketch-cljs.annotations :as annotations]
+            [molsketch-cljs.atoms :as atoms]
+            [molsketch-cljs.brackets :as brackets]
+            [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.editor :as editor]
+            [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.cdxml :as cdxml]
+            [molsketch-cljs.formats.chemdraw :as chemdraw]
+            [molsketch-cljs.formats.svg :as svg]
+            [molsketch-cljs.model :as m]
+            [molsketch-cljs.util :as v]))
+
+(defn- site [properties orders]
+  (reduce (fn [document [pos order]]
+            (let [[document id] (m/add-atom document pos)]
+              (m/connect document 1 id {:order order})))
+          (first (m/add-atom m/blank [60 60] properties))
+          (map vector [[45 60] [75 60] [60 75] [60 45]] orders)))
+
+(defn- pairs [document]
+  (filterv #(= :lone-pair (:symbol %)) (drawing/atom-symbols document 1)))
+
+(deftest lone-pair-capacity-counts-charge-hydrogen-bonds-and-unpaired-electrons
+  (doseq [[label elem charge radical orders hydrogens capacity]
+          [["methane" :C 0 0 [] 4 0]
+           ["alkyl carbon" :C 0 0 [1] 3 0]
+           ["carbanion" :C -1 0 [1] 2 1]
+           ["carbocation" :C 1 0 [1] 2 0]
+           ["alkyl radical" :C 0 2 [1] 2 0]
+           ["singlet carbene" :C 0 1 [1 1] 0 1]
+           ["triplet carbene" :C 0 3 [1 1] 0 0]
+           ["ammonia" :N 0 0 [] 3 1]
+           ["amide ion" :N -1 0 [] 2 2]
+           ["ammonium" :N 1 0 [] 4 0]
+           ["primary amine" :N 0 0 [1] 2 1]
+           ["deprotonated primary amine" :N -1 0 [1] 1 2]
+           ["primary ammonium" :N 1 0 [1] 3 0]
+           ["imine" :N 0 0 [2] 1 1]
+           ["nitrile" :N 0 0 [3] 0 1]
+           ["pyridine nitrogen" :N 0 0 [2 1] 0 1]
+           ["N-alkylpyridinium" :N 1 0 [2 1 1] 0 0]
+           ["aminyl radical" :N 0 2 [1] 1 1]
+           ["water" :O 0 0 [] 2 2]
+           ["hydroxide" :O -1 0 [] 1 3]
+           ["hydronium" :O 1 0 [] 3 1]
+           ["alcohol" :O 0 0 [1] 1 2]
+           ["alkoxide" :O -1 0 [1] 0 3]
+           ["protonated alcohol" :O 1 0 [1] 2 1]
+           ["carbonyl oxygen" :O 0 0 [2] 0 2]
+           ["hydroxyl radical" :O 0 2 [] 1 2]
+           ["phosphine" :P 0 0 [1 1 1] 0 1]
+           ["pentavalent phosphorus" :P 0 0 [2 1 1 1] 0 0]
+           ["sulfide" :S 0 0 [1 1] 0 2]
+           ["tetravalent sulfur" :S 0 0 [2 1 1] 0 1]
+           ["hexavalent sulfur" :S 0 0 [2 2 1 1] 0 0]
+           ["borane" :B 0 0 [] 3 0]
+           ["borohydride" :B -1 0 [] 4 0]
+           ["alkyl fluoride" :F 0 0 [1] 0 3]
+           ["chloride" :Cl -1 0 [] 0 4]
+           ["hydrogen" :H 0 0 [1] 0 0]]]
+    (testing label
+      (let [document (site {:elem elem :charge charge :radical radical} orders)
+            explicit (assoc-in document [:nodes 1 :hydrogen-count] hydrogens)]
+        (is (= hydrogens (m/hydrogens document 1)))
+        (is (= capacity (annotations/lone-pair-capacity document 1)
+               (annotations/lone-pair-capacity explicit 1)))
+        (is (= (pos? capacity) (annotations/can-add-pair? document 1))))))
+  (testing "drawn hydrogens contribute through their bonds"
+    (let [document (-> (site {:elem :N :charge -1} [1 1])
+                       (assoc-in [:nodes 3 :elem] :H))]
+      (is (zero? (m/hydrogens document 1)))
+      (is (= 2 (annotations/lone-pair-capacity document 1)))))
+  (testing "isotope, hidden hydrogens and base label styling leave the electron count alone"
+    (let [document (site {:elem :O :isotope 18 :hide-hydrogens? true :label-face 1} [])]
+      (is (= [2 2] [(m/hydrogens document 1) (annotations/lone-pair-capacity document 1)]))))
+  (testing "opaque and fractional-valence source labels still accept explicit marks"
+    (doseq [document [(site {:elem :O :label "opaque"} [])
+                      (site {:elem :N} [1.5])
+                      (site {:elem :Fe} [1])]]
+      (is (nil? (annotations/lone-pair-capacity document 1)))
+      (is (= 1 (count (pairs (annotations/add-lone-pair document 1))))))))
+
+(deftest repeated-placement-fills-available-sides-without-changing-the-ion
+  (doseq [[properties orders capacity]
+          [[{:elem :N :charge -1 :hydrogen-count 1} [1] 2]
+           [{:elem :O :charge -1} [1] 3]
+           [{:elem :Cl :charge -1} [] 4]
+           [{:elem :O :charge 1} [1] 1]]]
+    (let [document (site properties orders)
+          full (nth (iterate #(annotations/add-lone-pair % 1) document) capacity)
+          placed (pairs full)]
+      (is (= capacity (count placed) (count (set (map :offset placed))) (count (set (map :pair-id placed)))))
+      (is (= (m/hydrogens document 1) (m/hydrogens full 1)))
+      (is (= (:charge properties) (get-in full [:nodes 1 :charge])))
+      (is (= (:bonds document) (:bonds full)))
+      (is (thrown-with-msg? js/Error #"different charge or hydrogen count" (annotations/add-lone-pair full 1)))))
+  (let [document (site {:elem :N :charge -1} [1])
+        once (annotations/set-lone-pair document 1 [60 0] true)]
+    (is (= once (annotations/set-lone-pair once 1 [60 0] true)))
+    (is (empty? (pairs (annotations/set-lone-pair once 1 [60 0] false))))))
+
+(deftest changing-charge-or-bond-valence-reconciles-shown-pairs
+  (let [anion (-> (site {:elem :N :charge -1 :hydrogen-count 1} [1])
+                  (annotations/add-lone-pair 1) (annotations/add-lone-pair 1))
+        linked-id (:pair-id (second (pairs anion)))
+        anchored (assoc-in anion [:objects (m/next-id anion)]
+                            {:kind :arrow :from [64 69] :to [86 80]
+                             :anchors {:from {:item [:nodes 1] :pair-id linked-id}}})
+        state (assoc (editor/create anchored) :selection #{[:nodes 1]})
+        neutral (editor/adjust-charge state 1 true)
+        doc (editor/document neutral)]
+    (is (= [nil 2] ((juxt :charge :hydrogen-count) (get-in doc [:nodes 1]))))
+    (is (= [linked-id] (mapv :pair-id (pairs doc))))
+    (is (= linked-id (get-in doc [:objects (m/next-id anion) :anchors :from :pair-id])))
+    (is (= anchored (editor/document (editor/undo neutral))))
+    (let [triple (m/edit-bond anion (first (keys (:bonds anion))) {:order 3})]
+      (is (= 1 (count (pairs (annotations/retain-lone-pairs anion triple))))))
+    (let [no-h (m/edit-atom anion 1 (atoms/update-atom anion 1 {:hydrogen-count 0}))]
+      (is (= (pairs anion) (pairs (annotations/retain-lone-pairs anion no-h)))))))
+
+(deftest attached-marks-stop-near-the-atom-and-lone-pairs-turn
+  (let [document (-> (site {:elem :O} [1])
+                     (annotations/adjust-charge 1 -1 true)
+                     (annotations/add-lone-pair 1))
+        reach (annotations/attachment-reach document 1)
+        directions [[1 0] [-1 2] [0 -1]]]
+    (doseq [symbol [:circle-minus :lone-pair]
+            direction directions]
+      (let [mark (some #(when (= symbol (:symbol %)) %) (drawing/atom-symbols document 1))
+            pick (annotations/at document (:pos mark) 2.5)
+            destination (v/translate [60 60] (v/scale direction 600))
+            moved (annotations/move-mark document pick (v/displacement (:pos mark) destination))
+            result (some #(when (= symbol (:symbol %)) %) (drawing/atom-symbols moved 1))]
+        (is (= symbol (:symbol pick)))
+        (is (< (v/distance (v/normalize direction reach) (:offset result)) 1e-8))
+        (is (= (:bonds document) (:bonds moved)))
+        (is (= [-1 0] [(get-in moved [:nodes 1 :charge]) (m/hydrogens moved 1)]))
+        (when (= symbol :lone-pair)
+          (is (< (abs (v/inner-product (:offset result) (:separation result))) 1e-8))
+          (is (= (:pair-id mark) (:pair-id result))))))
+    (let [wide-label (assoc-in document [:nodes 1 :label] "XXXXXXXXXXXXXX")]
+      (is (> (annotations/attachment-reach wide-label 1) reach))
+      (is (<= (v/len (:offset (last (pairs (annotations/set-lone-pair wide-label 1 [120 80] true)))))
+              (annotations/attachment-reach wide-label 1))))))
+
+(deftest unit-charge-preference-keeps-multiple-charges-in-formula-notation
+  (let [initial (assoc (editor/create (site {:elem :Fe} [])) :selection #{[:nodes 1]})
+        charge (fn [state delta] (editor/adjust-charge state delta true))
+        symbols #(mapv :symbol (drawing/atom-symbols (editor/document %) 1))
+        label #(apply str (map :text (drawing/atom-runs (editor/document %) 1)))
+        one (charge initial 1)
+        two (charge one 1)
+        back (charge two -1)
+        neutral (charge back -1)
+        negative (charge neutral -1)]
+    (is (= [:circle-plus] (symbols one) (symbols back)))
+    (is (= "Fe2+" (label two)))
+    (is (= "Fe" (label neutral) (label negative)))
+    (is (empty? (symbols two)))
+    (is (empty? (symbols neutral)))
+    (is (= [:circle-minus] (symbols negative)))))
+
+(deftest bracket-annotations-travel-with-the-pair-and-round-trip
+  (doseq [shape [:square :round :curly]]
+    (let [[document _] (brackets/add-pair (site {:elem :N} [1]) shape [31 38] [92 81] {})
+          items (into #{} (map #(vector :objects %)) (keys (:objects document)))
+          id (first (brackets/annotation-targets document items))
+          charged (-> document (brackets/adjust-charge id -2) (brackets/toggle-transition-state id))
+          shifted (m/transform-selection charged items #(v/translate % [13 9]))
+          annotation #(drawing/bracket-annotation % (get-in % [:objects id]))
+          copy (m/copy-document shifted items)]
+      (is (= id (apply max (keys (:objects document)))))
+      (is (= "‡ 2−" (:text (annotation shifted))))
+      (is (= [13 9] (v/displacement (:pos (annotation charged)) (:pos (annotation shifted)))))
+      (is (= (:nodes document) (:nodes shifted)))
+      (is (re-find #"‡ 2−" (svg/write shifted)))
+      (doseq [restored [copy (-> shifted cdxml/write cdxml/read)
+                        (-> shifted chemdraw/write-binary cdx/read chemdraw/read)]]
+        (is (= 2 (count (:objects restored))))
+        (is (= "‡ 2−" (:text (annotation restored))))
+        (is (= #{id} (brackets/annotation-targets restored #{[:objects (dec id)]}))))
+      (let [restored (-> shifted cdxml/write cdxml/read)
+            excerpt (m/copy-document restored items)
+            [pasted _ ids] (m/append-document restored excerpt [90 0])
+            paste-id (ids [:objects id])
+            reopened (-> pasted cdxml/write cdxml/read)
+            cleared (-> restored (brackets/adjust-charge id 2) (brackets/toggle-transition-state id))
+            rewritten (-> cleared cdxml/write cdxml/read)]
+        (is (= 4 (count (:objects reopened))))
+        (is (= "‡ 2−" (:text (annotation reopened))
+               (:text (drawing/bracket-annotation reopened (get-in reopened [:objects paste-id])))))
+        (is (nil? (annotation rewritten)))
+        (is (= 2 (count (:objects rewritten))))))))

@@ -699,6 +699,18 @@
             pos (or (first (filter clear? [preferred left])) [x (+ bottom margin (- (get-in box [0 1])))])]
         {:runs runs :pos pos :box (typography/translate-box box pos)}))))
 
+(defn bracket-annotation [document {:keys [from to bracket-charge transition-state?] :as bracket}]
+  (when (or bracket-charge transition-state?)
+    (let [{:keys [font-size line-width] :as style} (style document bracket)
+          text (brackets/annotation-text bracket)
+          runs [{:text text :size (* 0.78 font-size)}]
+          [[left _] [_ bottom]] (typography/bounds style bracket runs [0 0])
+          [x y] (first (sort-by (juxt second (comp - first)) [from to]))
+          clearance (max (* 1.4 line-width) (* 0.14 font-size))
+          pos [(+ x clearance (- left)) (- y (* 0.6 clearance) bottom)]]
+      {:kind :text :text text :runs runs :pos pos :style (:style bracket)
+       :box (typography/bounds style bracket runs pos)})))
+
 (defn bracket-artwork [document id bracket style]
   (let [{:keys [polyline curves]} (brackets/geometry bracket)
         pen {:stroke (:color style) :stroke-width (:line-width style) :fill "none"
@@ -707,7 +719,9 @@
      (if polyline [:polyline (assoc pen :points (points polyline))]
          [:path (assoc pen :d (curves/data curves))])
      (when-let [{:keys [runs pos]} (bracket-label document id bracket style)]
-       (rich-text document bracket runs pos))]))
+       (rich-text document bracket runs pos))
+     (when-let [{:keys [runs pos]} (bracket-annotation document bracket)]
+       [:g {:data-bracket-annotation true} (rich-text document bracket runs pos)])]))
 
 (defn plus-artwork [{[x y] :pos :as object} style]
   (let [[[left top] [right bottom]] (plus-corners object)
@@ -953,7 +967,8 @@
                                   :plus (plus-corners object)
                                   :arrow (arrows/bounds-points object s)
                                   :bracket (concat (brackets/outline (brackets/geometry object))
-                                                   (:box (bracket-label document id object s)))
+                                                   (:box (bracket-label document id object s))
+                                                   (:box (bracket-annotation document object)))
                                   :shape (shapes/bounds-points object s)
                                   []))) object-ids))]
      (if (seq ps)

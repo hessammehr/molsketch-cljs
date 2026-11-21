@@ -1,5 +1,6 @@
 (ns molsketch-cljs.brackets
   (:require [molsketch-cljs.curves :as curves]
+            [molsketch-cljs.groups :as groups]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.util :as v]))
 
@@ -68,3 +69,40 @@
   (let [[x y] (last (sort-by (juxt second first) [from to]))
         clearance (max 1.5 (* 0.55 (v/len lip)))]
     [(+ x clearance (max 0 (first lip))) (+ y clearance)]))
+
+(defn- annotation-owner [document [_ id :as item]]
+  (let [{:keys [bracket-peers]} (get-in document item)
+        groups (:groups document)
+        parents (groups/parent-index groups)
+        siblings (get-in groups [(second (parents item))])
+        ids (or (seq bracket-peers)
+                (when (and (= 2 (count siblings))
+                           (every? #(= :bracket (:kind (get-in document %))) siblings))
+                  (map second siblings))
+                [id])
+        marks (:objects document)]
+    (last (sort-by (fn [id]
+                     (let [{:keys [from to bracket-charge transition-state?]} (marks id)]
+                       [(boolean (or bracket-charge transition-state?)) (+ (first from) (first to)) id]))
+                   ids))))
+
+(defn annotation-targets [document items]
+  (into #{} (keep (fn [[kind :as item]]
+                    (when (and (= :objects kind) (= :bracket (:kind (get-in document item))))
+                      (annotation-owner document item))))
+        items))
+
+(defn adjust-charge [document id delta]
+  (update-in document [:objects id]
+             (fn [mark]
+               (let [charge (max -999 (min 999 (+ (:bracket-charge mark 0) delta)))]
+                 (if (zero? charge) (dissoc mark :bracket-charge) (assoc mark :bracket-charge charge))))))
+
+(defn toggle-transition-state [document id]
+  (update-in document [:objects id]
+             #(if (:transition-state? %) (dissoc % :transition-state?) (assoc % :transition-state? true))))
+
+(defn annotation-text [{:keys [bracket-charge transition-state?]}]
+  (let [charge (when bracket-charge (str (when (> (abs bracket-charge) 1) (abs bracket-charge))
+                                        (if (pos? bracket-charge) "+" "−")))]
+    (str (when transition-state? "‡") (when (and transition-state? charge) " ") charge)))

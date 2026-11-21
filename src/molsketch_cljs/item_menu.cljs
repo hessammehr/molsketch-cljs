@@ -283,9 +283,10 @@
   (let [document (editor/document @app-state)
         kind (if ring :ring (item-kind document target))
         multiple? (boolean (next targets))
-        basic? (#{:atom :bond :arrow :ring} kind)
+        basic? (#{:atom :bond :arrow :ring :bracket} kind)
         label (case kind :atom "Atom options" :bond "Bond options" :arrow "Arrow options"
-                    :ring "Ring options" :text "Caption options" :shape "Shape options" "Drawing object options")]
+                    :ring "Ring options" :text "Caption options" :shape "Shape options"
+                    :bracket "Bracket options" "Drawing object options")]
     [:div.item-menu (menu-attrs session style label)
      (when multiple? [target-choices app-state document menu])
      (case kind
@@ -294,6 +295,16 @@
        :ring [:button {:type "button" :role "menuitem" :title "M" :auto-focus true
                        :on-click #(do (close! session) (aromatic! ring))}
               "Switch aromatic depiction"]
+       :bracket [:<>
+                 [:div.item-charges {:role "none"}
+                  (for [[delta sign action] [[1 "+" "Increase bracket charge"] [-1 "−" "Decrease bracket charge"]]]
+                    ^{:key delta}
+                    [:button {:type "button" :role "menuitem" :aria-label action :title (str action " (" sign ")")
+                              :on-click #(choose! session #{target} (fn [] (swap! app-state editor/adjust-charge delta)) false)}
+                     (str "Charge " sign)])]
+                 [:button {:type "button" :role "menuitem"
+                           :on-click #(choose! session #{target} (fn [] (swap! app-state editor/toggle-transition-state)) false)}
+                  "Toggle transition-state double dagger"]]
        :text [:<>
               [:button {:type "button" :role "menuitem" :auto-focus (not multiple?)
                         :on-click #(choose! session #{target} edit! true)} "Edit caption…"]

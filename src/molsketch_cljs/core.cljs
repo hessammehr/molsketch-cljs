@@ -666,8 +666,8 @@
             (and (= lower "p") (.-shiftKey event)) (do (swap! app-state editor/begin-repeat) true)
             (and (= lower "d") (.-shiftKey event)) (do (swap! app-state editor/begin-transform-edit) true)
             (= lower "e") (do (swap! app-state editor/expand-abbreviations) true)
-            (#{"+" "="} key) (do (swap! app-state editor/adjust-charge 1) true)
-            (= key "-") (do (swap! app-state editor/adjust-charge -1) true)
+            (#{"+" "="} key) (do (swap! app-state editor/adjust-charge 1 true) true)
+            (= key "-") (do (swap! app-state editor/adjust-charge -1 true) true)
             (= key ".") (do (swap! app-state editor/cycle-radical) true)
             (and (= lower "v") (.-shiftKey event))
             (do (when-not (.-repeat event)
@@ -839,7 +839,7 @@
                                      (assoc frame 1 {:data-alternative-highlight id}))
                                    (text-highlight (picking/object-box document id) zoom id colour))
                    :arrow (when erase? (arrows/render object (assoc (drawing/style document object) :color colour)))
-                   :bracket (when erase? (text-highlight (picking/object-box document id) zoom id colour))
+                   :bracket (text-highlight (picking/object-box document id) zoom id colour)
                    :shape (let [[tag attrs] (drawing/object document id)]
                             [tag (-> attrs (dissoc :data-shape :stroke-dasharray)
                                      (assoc :fill "none" :stroke colour :stroke-width (/ 2 zoom)
@@ -1913,11 +1913,16 @@
       {:options? true :description "Brackets" :title title}]
      [toolbox-menu nil "tool-variants"
       [icon-drawer "Bracket presets" "bracket-picker"
-       (for [[shape icon title :as preset] bracket-presets]
-         ^{:key shape}
-         [menu-action session [tool-icons/icon icon] #(swap! app-state arm shape)
-          {:aria-label title :title title :pressed (active? preset)}])
-       3]
+       (concat (for [[shape icon title :as preset] bracket-presets]
+                 ^{:key shape}
+                 [menu-action session [tool-icons/icon icon] #(swap! app-state arm shape)
+                  {:aria-label title :title title :pressed (active? preset)}])
+               [^{:key :double-dagger}
+                [menu-action session [tool-icons/icon :double-dagger]
+                 #(swap! app-state editor/arm-transition-state)
+                 {:aria-label "Toggle transition-state double dagger" :title "Toggle transition-state double dagger"
+                  :pressed (= :transition-state (:tool state))}]])
+       4]
       {:aria-label "Bracket styles" :title "Bracket styles (↓)"
        :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}]]))
 
@@ -1925,7 +1930,7 @@
   [[:formal-plus "Increase formal charge"] [:formal-minus "Decrease formal charge"]
    [:circle-plus "Increase formal charge with circled plus"] [:circle-minus "Decrease formal charge with circled minus"]
    [:overall-plus "Place overall positive charge"] [:overall-minus "Place overall negative charge"]
-   [:radical "Toggle free radical on atom"] [:lone-pair "Add or remove a lone pair on atom"]])
+   [:radical "Toggle free radical on atom"] [:lone-pair "Add a lone pair on atom"]])
 
 (defn annotation-tool [{:keys [app-state] :as session} state]
   (let [brush (:annotation-brush state :circle-plus)
@@ -2010,6 +2015,7 @@
      ["Boron, sodium, silicon" "Shift + B N S"]
      ["Chlorine, nitrogen, oxygen aliases" "L W Q"]
      ["Add a bond to an atom" "0 / 1"] ["Double bond left / right / centre" "L / R / C"]
+     ["Adjust charge on atom or brackets" "+ / −"]
      ["Switch aromatic ring depiction" "M"]
      ["Invert a stereocentre" "Shift + I"]
      ["Reshape an atom / duplicate a selection" "Option/Alt + drag"]
@@ -2267,13 +2273,17 @@
 (defn tool-hint [state]
   (or (when (= :symbol-move (get-in state [:gesture :mode])) "Release to place · Esc cancels")
       (when-let [{:keys [symbol]} (or (editor/selected-symbol state) (editor/hover-symbol state))]
-        (str "Drag to move the " (annotations/mark-name symbol) " · Delete to remove"))
+        (if (= :annotation (:tool state)) "Drag to reposition · Use Select to remove a mark"
+          (str "Drag to move the " (annotations/mark-name symbol) " · Delete to remove")))
       (case (:tool state)
     :select (cond
               (editor/selected-following-step state) "Drag the shaft to move · Drag an end onto a molecule to reconnect"
               (editor/selected-arrow state) "Drag the shaft to move · Use the centre handle to bend"
+              (= :bracket (:kind (get-in (editor/document state) (:hover state))))
+              "+ / − sets bracket charge · Right-click for the transition-state mark"
               :else "Double-click an atom or bond to select its molecule · Enter to edit")
     :lasso "Drag around artwork to select"
+    :transition-state "Click a bracket to toggle its transition-state mark"
     :erase (if (seq (get-in state [:gesture :erased]))
              "Release to erase · Esc cancels"
              "Click an item or drag across several to erase · Esc to finish")
@@ -2469,7 +2479,7 @@
                                  (= :erase (:tool state)) "erase"
                                  (= :ring-fill (:tool state)) "ring-fill"
                                  (= :plus (:tool state)) "plus-placement"
-                                 (= :annotation (:tool state)) "plus-placement"
+                                 (#{:annotation :transition-state} (:tool state)) "plus-placement"
                                  (= :shape (:tool state)) "shape-placement"
                                  (and (#{:select :lasso} (:tool state))
                                       (m/alternative-definition document (:hover state))) "alternative-frame"

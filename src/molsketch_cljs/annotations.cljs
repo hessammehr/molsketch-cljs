@@ -75,6 +75,19 @@
     (let [tangent (v/normalize [(- y) x] (v/len axis))]
       (if (neg? (v/inner-product tangent axis)) (v/invert tangent) tangent))))
 
+(defn attachment-reach [document id]
+  (let [node (get-in document [:nodes id])
+        pos (:pos node)
+        {:keys [bond-length font-size line-width]} (drawing/style document node)
+        box (or (:box (drawing/label-layout document id)) [pos pos])
+        label-radius (reduce max 0 (map #(v/distance pos %) (v/box-corners (into (first box) (second box)))))]
+    ;; Wide labels need room for the mark's own ink beyond their last glyph.
+    (max (* 1.6 bond-length) (+ label-radius (* 0.4 font-size) (* 2 line-width)))))
+
+(defn- contain-offset [document id offset]
+  (let [limit (attachment-reach document id)]
+    (if (> (v/len-squared offset) (* limit limit)) (v/normalize offset limit) offset)))
+
 (defn- lone-pair-placement [document id point moving]
   (let [node (get-in document [:nodes id])
         pos (:pos node)
@@ -91,7 +104,7 @@
         ray (v/scale axis reach)
         exit (fn [start] (or (second (v/segment-box-interval start (v/translate start ray) padded)) 0))
         distance (reduce max padding (map #(* reach (exit %)) (symbols/dot-centres {:pos pos :separation separation})))]
-    {:offset (v/scale axis distance) :separation separation}))
+    {:offset (contain-offset document id (v/scale axis distance)) :separation separation}))
 
 (defn pair-at [node point radius]
   (->> (for [{:keys [symbol offset] :as mark} (:chemical-symbols node)
@@ -101,8 +114,41 @@
          [distance mark])
        (sort-by first) first second))
 
+(defn- save-pairs [document id node marks]
+  (->> (m/edit-atom document id (symbols/identify-lone-pairs (assoc node :chemical-symbols marks)))
+       m/retain-arrow-anchors
+       (mechanism-arrows/reflow-edited-ink document)))
+
+(defn add-lone-pair [document id]
+  (let [{:keys [pos chemical-symbols] :as node} (get-in document [:nodes id])
+        occupied (map symbols/bounds (drawing/atom-symbols document id))
+        incident (for [bond (m/incident-bonds document id)
+                       :let [other (first (disj (:nodes bond) id))
+                             {:keys [line-width bold-width]} (drawing/style document bond)]]
+                   [(get-in document [:nodes other :pos])
+                    (/ (if (= :solid (:display bond :solid)) line-width bold-width) 2)])
+        slot (fn [direction]
+               (let [{:keys [offset separation] :as mark} (lone-pair-placement document id (v/translate pos direction) nil)
+                     center (v/translate pos offset)
+                     dots (symbols/dot-centres {:pos center :separation separation})
+                     radius (symbols/lone-pair-radius separation)
+                     over-bond? (some (fn [[end width]]
+                                        (some #(<= (v/distance-line-section pos end %) (+ width radius)) dots))
+                                      incident)
+                     over-mark? (some (fn [box]
+                                        (let [[l t r b] (v/segment-box box radius)]
+                                          (some (fn [[x y]] (and (<= l x r) (<= t y b))) dots)))
+                                      occupied)]
+                 (when-not (or over-bond? over-mark?)
+                   (assoc mark :symbol :lone-pair))))]
+    (when-not (can-add-pair? document id)
+      (throw (ex-info lone-pair-limit-message {:atom id})))
+    (if-let [mark (some slot [[0 -2] [0 2] [2 0] [-2 0] [2 -2] [-2 -2] [2 2] [-2 2]])]
+      (save-pairs document id node (conj (vec chemical-symbols) mark))
+      document)))
+
 (defn set-lone-pair
-  "Set or toggle a pair by point, or edit an exact mark."
+  "Place or remove a pair at a point, or edit an exact mark."
   [document id point enabled & [moving]]
   (let [node (get-in document [:nodes id])
         {:keys [offset] :as placement} (when point (lone-pair-placement document id point moving))
@@ -114,13 +160,10 @@
                   moving (if (and found (not= moving found)) marks
                            (mapv #(if (= moving %) (merge % placement) %) marks))
                   (nil? found) (conj marks mark)
-                  (nil? enabled) (filterv #(not= found %) marks)
                   :else marks)]
     (when (and (> (count updated) (count marks)) (not (can-add-pair? document id)))
       (throw (ex-info lone-pair-limit-message {:atom id})))
-    (->> (m/edit-atom document id (symbols/identify-lone-pairs (assoc node :chemical-symbols updated)))
-         m/retain-arrow-anchors
-         (mechanism-arrows/reflow-edited-ink document))))
+    (save-pairs document id node updated)))
 
 (defonce ^:private pick-cache (js/WeakMap.))
 
@@ -199,7 +242,7 @@
 
 (defn move-mark [document {:keys [atom index run pos] :as target} delta]
   (let [node (get-in document [:nodes atom])
-        offset (v/displacement (:pos node) (v/translate pos delta))
+        offset (contain-offset document atom (v/displacement (:pos node) (v/translate pos delta)))
         updated (if run (separate-charge document node target offset)
                     (update-in node [:chemical-symbols index]
                                (fn [mark]

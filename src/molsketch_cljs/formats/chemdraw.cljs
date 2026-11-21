@@ -503,6 +503,8 @@
         fresh-id #(swap! source-id inc)
         style (document-style tree fonts colors)
         bracket-lips (bracket-format/read-lips tree)
+        bracket-annotations (bracket-format/read-annotations tree #(apply str (map :text (text-runs % fonts colors))))
+        bracket-captions (into #{} (map :caption) (vals bracket-annotations))
         symbol-attachments (decorations/attachments tree)
         atom-marks (decorations/groups symbol-attachments #(object-style % colors))
         objects (source/objects tree)
@@ -566,11 +568,12 @@
                   (swap! result assoc-in [:bonds id]
                          (reduce-kv m/set-bond-port (merge common (read-bond-data object)) (get attached id {})))
                   0x8006
-                  (let [runs (text-runs object fonts colors)]
-                    (swap! result assoc-in [:objects id]
-                           (cond-> (merge common {:kind :text :pos p :runs runs :text (apply str (map :text runs))}
-                                          (case (signed-prop object 0x701 0) -1 {:text-anchor "end"} 1 {:text-anchor "middle"} {}))
-                             (decorations/overall-charge? object) (assoc :overall-charge? true))))
+                  (when-not (bracket-captions id)
+                    (let [runs (text-runs object fonts colors)]
+                      (swap! result assoc-in [:objects id]
+                             (cond-> (merge common {:kind :text :pos p :runs runs :text (apply str (map :text runs))}
+                                            (case (signed-prop object 0x701 0) -1 {:text-anchor "end"} 1 {:text-anchor "middle"} {}))
+                               (decorations/overall-charge? object) (assoc :overall-charge? true)))))
                   0x8007
                   (cond
                     (source/shape-type object)
@@ -582,7 +585,7 @@
                                 :message "An unsupported rectangle or oval is retained in the ChemDraw source."})))
                     (source/bracket-graphic? object)
                     (when-let [mark (read-bracket object (bracket-lips id))]
-                      (swap! result assoc-in [:objects id] (merge common mark)))
+                      (swap! result assoc-in [:objects id] (merge common mark (get-in bracket-annotations [id :properties]))))
                     (source/plus-symbol? object)
                     (let [box (prop object 0x204)
                           [a b] (when (= 16 (count box))
@@ -683,7 +686,9 @@
                                :when (or (seq (m/bracket-crossings object))
                                          (and (= :text (:kind object))
                                               (not= (select-keys object caption-keys)
-                                                    (select-keys (get-in baseline [:objects id]) caption-keys))))] object))
+                                                    (select-keys (get-in baseline [:objects id]) caption-keys))))] object)
+                         (keep #(when (= :bracket (:kind %)) (drawing/bracket-annotation document %))
+                               (vals (:objects document))))
         runs (mapcat #(concat (:label-runs %) (:runs %)) entities)
         names (remove nil? (concat (when (seq entities) [(get-in document [:style :font] "Helvetica")])
                                   (map #(get-in % [:style :font]) entities) (map :font runs)))
@@ -1644,6 +1649,10 @@
         (patch-repeat-units document baseline resources)
         (write-repeat-units document resources)
         (bracket-format/write-lips document)
+        (bracket-format/write-annotations document
+          (fn [id bracket-id mark]
+            (-> (object-tree document resources id (drawing/bracket-annotation document mark))
+                (update :children conj (bracket-format/annotation-tag bracket-id mark)))))
         (write-automatic-double-positions document)
         (spacing/write-bonds document)
         (decorations/write-marks document previous-symbols #(color-id resources %))

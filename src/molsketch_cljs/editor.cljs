@@ -1117,7 +1117,10 @@
 
 (defn arm-annotation [state brush]
   (assoc (cancel state) :tool :annotation :annotation-brush brush :selection #{} :hover nil
-         :message (when (= brush :lone-pair) "Click an atom, or drag from it to choose a side")))
+         :message (when (= brush :lone-pair) "Click an atom to add a lone pair · Drag to choose a side")))
+
+(defn arm-transition-state [state]
+  (assoc (cancel state) :tool :transition-state :selection #{} :hover nil :message nil))
 
 (defn- annotation-target [state point]
   (atom-at (document state) point (pointer-radius (:view state))))
@@ -1136,7 +1139,7 @@
   (when (#{:select :lasso :annotation} (:tool state)) (:symbol-hover state)))
 
 (defn delete-symbol [state]
-  (when-not (:gesture state)
+  (when (and (#{:select :lasso} (:tool state)) (nil? (:gesture state)))
     (when-let [mark (or (selected-symbol state) (when (empty? (:selection state)) (hover-symbol state)))]
       (let [document (document state)]
         (assoc (commit state (annotations/remove-mark document mark))
@@ -1159,15 +1162,33 @@
            :gesture {:mode :symbol-move :base (document state) :start point :last point :symbol-target target
                      :before-symbol (:symbol-selection state)})))
 
+(defn- bracket-target [state point]
+  (let [doc (document state)
+        radius (pointer-radius (:view state))]
+    (some (fn [[_ id]]
+            (when (= :bracket (get-in doc [:objects id :kind])) [:objects id]))
+          (selection/object-hits doc point radius))))
+
+(defn- bracket-at [state point]
+  (when-let [item (bracket-target state point)]
+    (first (brackets/annotation-targets (document state) #{item}))))
+
+(defn- place-transition-state [state point]
+  (if-let [id (bracket-at state point)]
+    (commit state (brackets/toggle-transition-state (document state) id))
+    state))
+
 (defn- place-annotation [state point modifiers]
   (let [brush (:annotation-brush state)
         doc (document state)]
     (case brush
       :lone-pair (begin-lone-pair state point modifiers nil)
       (:overall-plus :overall-minus)
-      (let [charge (if (= brush :overall-plus) 1 -1)
-            caption (with-drawing-colour state (annotations/overall-charge doc point charge))]
-        (commit state (assoc-in doc [:objects (m/next-id doc)] caption)))
+      (let [charge (if (= brush :overall-plus) 1 -1)]
+        (commit state (if-let [id (bracket-at state point)]
+                        (brackets/adjust-charge doc id charge)
+                        (assoc-in doc [:objects (m/next-id doc)]
+                                  (with-drawing-colour state (annotations/overall-charge doc point charge))))))
       (if-let [id (annotation-target state point)]
         (try
           (let [updated (if (= brush :radical)
@@ -1286,6 +1307,7 @@
     (:reaction-extension state) (place-extension (preview-extension state point modifiers))
     (:reaction-edit state) (update state :reaction-edit reaction-edit/change reaction-edit/pick (target state point))
     (= :plus (:tool state)) (place-plus state point modifiers)
+    (= :transition-state (:tool state)) (place-transition-state state point)
     (= :ring-fill (:tool state)) (begin-ring-fill state point modifiers)
     (= :erase (:tool state)) (begin-erase state point modifiers)
     (= :element (:tool state)) (place-element (assoc state :message nil) point)
@@ -1943,12 +1965,15 @@
           :template (hover-template state point modifiers)
           :bridge (preview-bridge state point modifiers)
           :ring-fill (assoc state :cursor point :hover nil)
+          :transition-state (assoc state :cursor point :hover (bracket-target state point))
           (:select :lasso :annotation)
           (let [symbol (pointed-symbol state point)]
             (assoc state :cursor point :symbol-hover symbol
                    :hover (when-not symbol
                             (if (= :annotation (:tool state))
-                              (when-let [id (annotation-target state point)] [:nodes id])
+                              (if (#{:overall-plus :overall-minus} (:annotation-brush state))
+                                (bracket-target state point)
+                                (when-let [id (annotation-target state point)] [:nodes id]))
                               (target state point)))))
           (:plus :shape) (assoc state :cursor point :hover nil)
           :ring (cond-> (assoc state :cursor point :hover (ring-target state point))
@@ -2105,9 +2130,14 @@
                      (repoint (cond-> state
                                 (#{:select :lasso} (:tool state))
                                 (assoc :selection #{} :symbol-selection target))))
-      :lone-pair (commit state (if (get-in state [:gesture :dragged?]) doc
-                                (annotations/set-lone-pair base (:atom gesture) start
-                                                           (when (:mark gesture) false) (:mark gesture))))
+      :lone-pair (let [dragged? (get-in state [:gesture :dragged?])
+                       result (cond dragged? doc
+                                    (:mark gesture) base
+                                    :else (annotations/add-lone-pair base (:atom gesture)))]
+                   (cond
+                     (not= base result) (commit state result)
+                     (:mark gesture) (assoc (cancel state) :message "Use Select to remove a lone pair")
+                     :else (assoc (cancel state) :message "Drag from the atom to choose an open side")))
       :ring-fill (if (seq (get-in state [:gesture :painted]))
                    (assoc (commit state doc) :message (if (ring-fill-colour state) "Ring colours applied" "Ring fills cleared"))
                    (assoc (cancel state) :message "Click or drag through a bounded ring"))
@@ -2569,14 +2599,14 @@
         (catch :default error (assoc state :message (.-message error))))
       (assoc state :message "Select an expandable abbreviation first"))))
 
-(defn- update-selected-atoms [state update-node]
+(defn- update-selected-atoms [state edit-atom]
   (let [doc (document state) ids (m/selection-nodes doc (active-selection state))]
     (try
-      (commit state (m/retain-warnings (reduce (fn [doc id] (m/edit-atom doc id (update-node doc id))) doc ids)))
+      (commit state (m/retain-warnings (reduce edit-atom doc ids)))
       (catch :default error (assoc state :message (.-message error))))))
 
 (defn change-atoms [state f]
-  (update-selected-atoms state (fn [doc id] (f (get-in doc [:nodes id])))))
+  (update-selected-atoms state (fn [doc id] (m/edit-atom doc id (f (get-in doc [:nodes id]))))))
 
 (defn set-element [state element & [position]]
   (if (and position (empty? (m/selection-nodes (document state) (active-selection state))))
@@ -2591,8 +2621,18 @@
       (:H :D) (change-atoms state #(atoms/update-node % {:elem :H :label nil :isotope (when (= element :D) 2)}))
       (set-element state element))))
 
-(defn adjust-charge [state delta]
-  (update-selected-atoms state #(atoms/adjust-charge %1 %2 delta)))
+(defn adjust-charge [state delta & [circled?]]
+  (let [doc (document state)
+        ids (brackets/annotation-targets doc (active-selection state))]
+    (if (seq ids)
+      (commit state (reduce #(brackets/adjust-charge %1 %2 delta) doc ids))
+      (update-selected-atoms state #(annotations/adjust-charge %1 %2 delta circled?)))))
+
+(defn toggle-transition-state [state]
+  (let [doc (document state)
+        ids (brackets/annotation-targets doc (active-selection state))]
+    (if (seq ids) (commit state (reduce brackets/toggle-transition-state doc ids))
+      (assoc state :message "Select or point at a bracket"))))
 
 (defn cycle-radical [state]
   (change-atoms state #(atoms/update-node % {:radical (get {0 2 2 3 3 1 1 0} (:radical % 0) 0)})))
