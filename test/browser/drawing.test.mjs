@@ -1477,20 +1477,20 @@ test("format formulas and type superscripts directly in the caption", async t =>
   const script = (face, text) => caption.locator(`[data-text-face="${face}"]`).filter({ hasText: text });
   await page.keyboard.type("BF4-");
   await script(32, "4").waitFor();
-  await script(64, "-").waitFor();
-  assert.equal(await field(), "BF4-");
+  await script(64, "−").waitFor();
+  assert.equal(await field(), "BF4−");
   const plain = caption.locator('[data-text-face="0"]').first();
   assert.ok((await script(32, "4").boundingBox()).y > (await plain.boundingBox()).y);
-  assert.ok((await script(64, "-").boundingBox()).y < (await script(32, "4").boundingBox()).y);
+  assert.ok((await script(64, "−").boundingBox()).y < (await script(32, "4").boundingBox()).y);
 
   await caption.press("Shift+Enter");
   await page.keyboard.type("H2O");
-  await page.waitForFunction(() => document.querySelector(".caption-input")?.innerText === "BF4-\nH2O");
+  await page.waitForFunction(() => document.querySelector(".caption-input")?.innerText === "BF4−\nH2O");
   await script(32, "2").waitFor();
   await formula.click();
   await caption.locator('[data-text-face="32"], [data-text-face="64"]').first().waitFor({ state: "detached" });
   await formula.click();
-  await script(64, "-").waitFor();
+  await script(64, "−").waitFor();
   await caption.press("Shift+Enter");
   await page.keyboard.type("x");
   await caption.press("Control+Shift+Equal");
@@ -1504,17 +1504,17 @@ test("format formulas and type superscripts directly in the caption", async t =>
 
   await page.mouse.click(...await point([788, 411]));
   await editor.waitFor({ state: "detached" });
-  const ink = canvas.locator("text").filter({ hasText: /BF4-/ });
+  const ink = canvas.locator("text").filter({ hasText: /BF4−/ });
   await ink.waitFor();
   assert.deepEqual(await ink.locator("tspan").evaluateAll(spans => spans.map(el => el.textContent)),
-    ["BF", "4", "-", "H", "2", "O", "x", "3"]);
+    ["BF", "4", "−", "H", "2", "O", "x", "3"]);
   const file = tools.getByText("File", { exact: true });
   await file.click();
   await tools.getByLabel("Export format").selectOption("cdxml");
   const [download] = await Promise.all([page.waitForEvent("download"),
     tools.getByRole("button", { name: "Save CDXML", exact: true }).click()]);
   const xml = new DOMParser().parseFromString(await readFile(await download.path(), "utf8"), "application/xml");
-  for (const [text, face] of [["4", 32], ["-", 64], ["2", 32], ["3", 64]]) {
+  for (const [text, face] of [["4", 32], ["−", 64], ["2", 32], ["3", 64]]) {
     assert.ok(Array.from(xml.getElementsByTagName("s")).some(run =>
       run.textContent.trim() === text && (Number(run.getAttribute("face")) & face) === face));
   }
@@ -1531,9 +1531,9 @@ test("interpret a formatted counterion as editable chemistry", async t => {
   await textSettings(page);
   await page.getByRole("button", { name: "Interpret chemically", exact: true }).click();
   await caption.waitFor({ state: "detached" });
-  const label = canvas.locator("text").filter({ hasText: /^BF4-$/ });
+  const label = canvas.locator("text").filter({ hasText: /^BF4−$/ });
   await label.waitFor();
-  assert.deepEqual(await label.locator("tspan").allTextContents(), ["BF", "4", "-"]);
+  assert.deepEqual(await label.locator("tspan").allTextContents(), ["BF", "4", "−"]);
   await tools.getByText("File", { exact: true }).click();
   await tools.getByLabel("Export format").selectOption("smiles");
   const [download] = await Promise.all([page.waitForEvent("download"),
@@ -1550,7 +1550,7 @@ test("apply formula text with Enter and grow mixed-size captions to fit", async 
   await field.fill("BF4-");
   await field.press("Enter");
   await field.waitFor({ state: "detached" });
-  await canvas.locator("text").filter({ hasText: /^BF4-$/ }).waitFor();
+  await canvas.locator("text").filter({ hasText: /^BF4−$/ }).waitFor();
   await click(430, 220);
   await field.fill("First line");
   await formula.click();

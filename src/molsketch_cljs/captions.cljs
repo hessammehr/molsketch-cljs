@@ -2,6 +2,11 @@
   "Edit styled ranges using DOM text offsets."
   (:require [clojure.string :as str]))
 
+(defn chemical-charge-glyph [run]
+  (cond-> run
+    (and (:auto-script? run) (= 64 (bit-and (:face run 0) 96)))
+    (update :text str/replace "-" "−")))
+
 (defn runs [caption]
   (or (:runs caption) [{:text (:text caption "")}]))
 

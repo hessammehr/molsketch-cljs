@@ -43,7 +43,8 @@
                             (when (and (not label) (not element-list) (not hide-hydrogens?) (pos? h))
                               (cond-> [{:text "H"}] (> h 1) (conj {:text (str h) :face 32})))
                             (when (and (not (zero? charge)) (not-any? symbols/charge-signs marks))
-                              [{:text (str (when (> (abs charge) 1) (abs charge)) (if (pos? charge) "+" "-")) :face 64}])
+                              [{:text (str (when (> (abs charge) 1) (abs charge))
+                                           (cond (pos? charge) "+" label "−" :else "-")) :face 64}])
                             (when (and (pos? (or radical 0)) (not (marks :electron)))
                               [{:text (if (= radical 2) "•" ":") :face (if (= radical 2) 65 1)}])))))))
 

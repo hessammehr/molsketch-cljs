@@ -34,13 +34,14 @@
            (captions/change-text runs "AB" nil {:before [3 1] :after [2 2]})))))
 
 (deftest formula-formatting-distinguishes-counts-charges-and-ordinary-text
-  (let [text "2 eq. BF4- in H2O; Fe3+ and [Fe(CN)6]3−, Heat 2 hours."
+  (let [text "2 eq. BF4- in H2O; Fe3+ and [Fe(CN)6]3−, pre-mix for 2 hours."
+        formatted (str/replace text "BF4-" "BF4−")
         runs (formula-text/format-runs [{:text text}])]
-    (is (= text (captions/text runs)))
-    (is (= [["4" 32] ["-" 64] ["2" 32] ["3+" 64] ["6" 32] ["3−" 64]]
+    (is (= formatted (captions/text runs)))
+    (is (= [["4" 32] ["−" 64] ["2" 32] ["3+" 64] ["6" 32] ["3−" 64]]
            (mapv (juxt :text :face) (filter :auto-script? runs))))
-    (is (= [{:text text}] (formula-text/clear-automatic runs)))
-    (is (= [{:text "BF4" :face 2} {:text "-" :face 66 :auto-script? true}]
+    (is (= [{:text formatted}] (formula-text/clear-automatic runs)))
+    (is (= [{:text "BF4" :face 2} {:text "−" :face 66 :auto-script? true}]
            (-> [{:text "BF" :face 2} {:text "4" :face 2 :manual-script? true} {:text "-" :face 2}]
                formula-text/format-runs
                (->> (map #(dissoc % :manual-script?)) captions/compact))))))
@@ -58,13 +59,26 @@
     (is (= 4 (count (:bonds expanded))))
     (is (= {:B 1 :F 4} (frequencies (map :elem (vals (:nodes expanded))))))
     (is (= [-1] (keep :charge (vals (:nodes expanded)))))
-    (is (= [["BF" 0] ["4" 32] ["-" 64]]
+    (is (= [["BF" 0] ["4" 32] ["−" 64]]
            (mapv (juxt :text #(:face % 0)) (drawing/atom-runs document (ffirst (:nodes document))))))
     (is (= m/blank (editor/document (editor/undo committed))))
     (doseq [restored [binary xml]
             :let [expanded (abbreviations/expand-all restored)]]
       (is (= 4 (count (:bonds expanded))))
       (is (= [-1] (keep :charge (vals (:nodes expanded))))))))
+
+(deftest caption-charge-glyphs-have-a-compatible-binary-export
+  (let [fresh (-> (editor/create m/blank) (editor/begin-caption [30 40] nil)
+                  (editor/change-caption-text "BF4- at low-temperature") editor/apply-caption editor/document)
+        previous (-> fresh
+                     (update-in [:objects 1 :text] str/replace "−" "-")
+                     (update-in [:objects 1 :runs] #(mapv (fn [run] (update run :text str/replace "−" "-")) %)))
+        binary (-> fresh chemdraw/write-binary cdx/read chemdraw/read)
+        xml (-> fresh cdxml/write-for-transfer cdxml/read)]
+    (is (= (drawing/structure fresh) (drawing/structure previous)))
+    (is (= "BF4− at low-temperature" (get-in fresh [:objects 1 :text])))
+    (is (= "BF4− at low-temperature" (:text (first (vals (:objects xml))))))
+    (is (= "BF4– at low-temperature" (:text (first (vals (:objects binary))))))))
 
 (deftest caption-size-is-editable-without-resizing-an-existing-drawing
   (let [base (assoc-in m/blank [:objects 1]

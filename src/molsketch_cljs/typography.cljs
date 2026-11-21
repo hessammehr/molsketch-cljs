@@ -1,5 +1,6 @@
 (ns molsketch-cljs.typography
   (:require [clojure.string :as str]
+            [molsketch-cljs.captions :as captions]
             [molsketch-cljs.font-data :as data]))
 
 (defn font [style run]
@@ -41,7 +42,9 @@
         {:width (* scale x) :box box :glyphs glyphs}))))
 
 (defn layout [style runs]
-  (let [parts (mapcat (fn [run] (map #(assoc run :text %) (re-seq #"[^\r\n]+|\r\n|[\r\n]" (:text run)))) runs)
+  (let [parts (mapcat (fn [run]
+                        (let [run (captions/chemical-charge-glyph run)]
+                          (map #(assoc run :text %) (re-seq #"[^\r\n]+|\r\n|[\r\n]" (:text run))))) runs)
         line-height (* (:font-size style) (:line-height style 1.2))]
     (loop [parts parts x 0 line 0 result [] box nil widths {}]
       (if-let [run (first parts)]

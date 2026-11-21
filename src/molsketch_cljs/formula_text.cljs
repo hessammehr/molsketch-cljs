@@ -63,7 +63,8 @@
               [selected tail] (captions/split-runs rest (- end start))
               styled (map (fn [run]
                             (if (or (:manual-script? run) (pos? (bit-and (:face run 0) 96))) run
-                              (assoc run :face (bit-or (:face run 0) face) :auto-script? true))) selected)]
+                              (captions/chemical-charge-glyph
+                               (assoc run :face (bit-or (:face run 0) face) :auto-script? true)))) selected)]
           (recur more tail end (into (into result prefix) styled)))
         (captions/compact (into result remaining))))))
 

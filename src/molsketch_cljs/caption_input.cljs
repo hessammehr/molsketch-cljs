@@ -52,7 +52,7 @@
     (when (pos? (bit-and 4 (:face run 0)))
       (set! (.-textDecoration declaration) "underline"))
     (.setAttribute span "data-text-face" (str (:face run 0)))
-    (set! (.-textContent span) (:text run))
+    (set! (.-textContent span) (:text (captions/chemical-charge-glyph run)))
     span))
 
 (defn- paint! [input runs style zoom range]
