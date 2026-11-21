@@ -14538,6 +14538,17 @@ test("place a plus sign to add a co-reactant to an existing two-step route", asy
   assert.ok(id);
   assert.equal(Array.from(xml.getElementsByTagName("t")).find(t => t.getAttribute("id") === id)?.textContent, "+");
   assert.ok(!second.getAttribute("ReactionStepPlusses"));
+
+  // The toolbar sign can be unlinked before it has ever been saved as a caption.
+  await tool("Select");
+  await page.mouse.click(...sign, { button: "right" });
+  await page.getByRole("menuitem", { name: "Unlink plus sign", exact: true }).click();
+  await page.getByRole("status").getByText("Plus sign unlinked", { exact: true }).waitFor();
+  assert.deepEqual(await identity(), after);
+  const detached = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+  assert.ok(!detached.getElementsByTagName("step")[0].getAttribute("ReactionStepPlusses"));
+  await canvas.press("ControlOrMeta+z");
+
   files.push({ name: "added-co-reactant-native.cdx", mimeType: "application/octet-stream",
     buffer: await readFile(new URL("../fixtures/native/added-co-reactant.cdx", import.meta.url)) });
   for (const file of files) {
@@ -14662,14 +14673,42 @@ test("drag a free plus sign to add a coproduct without redrawing the route", asy
   await click(1080, 460);
   await screenshot(page, "dragged-coproduct.png");
 
+  const parse = file => new DOMParser().parseFromString(file.buffer.toString(), "application/xml");
+  const stepsIn = xml => Array.from(xml.getElementsByTagName("step"));
+  const checkSeparator = (xml, linked) => {
+    const steps = stepsIn(xml);
+    assert.equal(steps.length, 2);
+    assert.ok(!steps[0].getAttribute("ReactionStepPlusses"));
+    const id = steps[1].getAttribute("ReactionStepPlusses");
+    assert.equal(Boolean(id), linked);
+    if (linked) assert.equal(Array.from(xml.getElementsByTagName("t")).find(t => t.getAttribute("id") === id)?.textContent, "+");
+  };
+  const exportedSeparator = async linked => checkSeparator(parse(await save("cdxml")), linked);
+  const unlink = page.getByRole("menuitem", { name: "Unlink plus sign", exact: true });
+  const openSignMenu = () => sign.click({ button: "right" });
   const files = [await save("cdxml", true), await save("cdx", true)];
-  const xml = new DOMParser().parseFromString(files[0].buffer.toString(), "application/xml");
-  const steps = Array.from(xml.getElementsByTagName("step"));
-  const plusId = steps[1].getAttribute("ReactionStepPlusses");
-  assert.ok(!steps[0].getAttribute("ReactionStepPlusses"));
-  assert.ok(plusId);
-  assert.equal(Array.from(xml.getElementsByTagName("t")).find(t => t.getAttribute("id") === plusId)?.textContent, "+");
-  for (const file of files) {
+  files.push({ name: "chemdraw-coproduct.cdx", mimeType: "application/octet-stream",
+    buffer: await readFile(new URL("../fixtures/native/dragged-coproduct.cdx", import.meta.url)) });
+  checkSeparator(parse(files[0]), true);
+
+  // Repurposing the styled sign as a caption should release just its separator role.
+  await openSignMenu();
+  await page.getByRole("menuitem", { name: "Edit caption…", exact: true }).click();
+  const editCaption = page.getByRole("dialog", { name: "Edit caption", exact: true });
+  await editCaption.getByRole("textbox", { name: "Caption", exact: true }).fill("minor");
+  await editCaption.getByRole("button", { name: "Apply", exact: true }).click();
+  await editCaption.waitFor({ state: "detached" });
+  await canvas.getByText("minor", { exact: true }).waitFor();
+  await click(1080, 460);
+  await screenshot(page, "caption-in-place-of-separator.png");
+  await exportedSeparator(false);
+  assert.deepEqual(await identity(), after);
+  await canvas.press("ControlOrMeta+z");
+  await sign.waitFor();
+  assert.deepEqual(await signCenter(), centered);
+  await exportedSeparator(true);
+
+  const open = async file => {
     await tools.getByText("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
@@ -14678,7 +14717,44 @@ test("drag a free plus sign to add a coproduct without redrawing the route", asy
     await countBonds(23);
     assert.deepEqual(await identity(), after);
     await sign.waitFor();
+  };
+  for (const file of files) {
+    await open(file);
+    await openSignMenu();
+    await unlink.waitFor();
+    await page.keyboard.press("Escape");
   }
+
+  const nativeBonds = await lineGeometry(canvas);
+  const nativeCentre = await signCenter();
+  await openSignMenu();
+  await unlink.click();
+  await page.getByRole("status").getByText("Plus sign unlinked", { exact: true }).waitFor();
+  assert.deepEqual(await signCenter(), nativeCentre);
+  assert.deepEqual(await lineGeometry(canvas), nativeBonds);
+  await exportedSeparator(false);
+  await screenshot(page, "unlinked-reaction-separator.png");
+  const detached = await save("cdx");
+
+  await canvas.press("ControlOrMeta+z");
+  await openSignMenu();
+  await unlink.waitFor();
+  await page.keyboard.press("Escape");
+  await canvas.press("ControlOrMeta+Shift+z");
+  await exportedSeparator(false);
+  await page.mouse.move(...nativeCentre);
+  await page.mouse.down();
+  await page.mouse.move(nativeCentre[0] + 7, nativeCentre[1]);
+  await preview.waitFor();
+  await page.mouse.up();
+  await exportedSeparator(true);
+
+  await open(detached);
+  await openSignMenu();
+  await page.getByRole("menu", { name: "Caption options", exact: true }).waitFor();
+  assert.equal(await unlink.count(), 0);
+  await page.keyboard.press("Escape");
+  await exportedSeparator(false);
 });
 
 test("link existing captions and a reagent while drawing a reaction arrow", async t => {

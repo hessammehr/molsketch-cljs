@@ -351,9 +351,12 @@
              options previews edit! clean! flip! stereo! aromatic! cip!]
   (let [document (editor/document @app-state)
         kind (if ring :ring (item-kind document target))
+        [_ id] target
         repeat? (seq (:bracket-members (get-in document target)))
         multiple? (boolean (next targets))
         basic? (#{:atom :bond :arrow :ring :bracket} kind)
+        plus-link-count (when (and (= :objects (first target)) (reactions/plus-sign? (get-in document target)))
+                          (count (reactions/plus-links document id)))
         label (case kind :atom "Atom options" :bond "Bond options" :arrow "Arrow options"
                     :ring "Ring options" :text "Caption options" :shape "Shape options" :math-formula "Math formula options"
                     :bracket "Bracket options" "Drawing object options")]
@@ -377,6 +380,10 @@
        :math-formula [:button {:type "button" :role "menuitem" :auto-focus (not multiple?)
                                 :on-click #(choose! session #{target} edit! true)} "Edit formula…"]
        nil)
+     (when (pos? (or plus-link-count 0))
+       [:button {:type "button" :role "menuitem"
+                 :on-click #(choose! session #{target} (fn [] (swap! app-state editor/unlink-plus id)) false)}
+        (if (= 1 plus-link-count) "Unlink plus sign" (str "Unlink plus sign from " plus-link-count " steps"))])
      (when-let [items (m/artwork-layer-items document #{target})]
        (for [[label direction] [["Bring to front" :front] ["Send to back" :back]]]
          ^{:key direction}

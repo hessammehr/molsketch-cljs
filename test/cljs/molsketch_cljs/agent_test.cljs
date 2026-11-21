@@ -318,6 +318,31 @@
     (is (> (second (from-after 15)) (+ 10 (second (from-before 15)))))
     (is (thrown-with-msg? js/Error #"already has a role" (agent/execute context (assoc operation :atom 1))))))
 
+(deftest caption-edits-release-separator-links-when-the-sign-changes
+  (let [document (assoc m/blank
+                        :nodes {8 {:pos [20 60]} 9 {:pos [106 60]} 10 {:pos [145 60]}
+                                11 {:pos [216 60]} 12 {:pos [310 60]}}
+                        :objects {1 {:kind :text :text "+" :pos [100 60]}
+                                  2 {:kind :plus :pos [180 60] :span 3}
+                                  5 {:kind :arrow :from [42 60] :to [78 60]}
+                                  7 {:kind :arrow :from [237 60] :to [286 60]}}
+                        :schemes {3 [{:id 4 :pluses [1] :arrows [5] :reactants [[8]] :products [[9] [10]]}
+                                     {:id 6 :pluses [1 2] :arrows [7] :reactants [[9] [10] [11]] :products [[12]]
+                                      :atom-map [[10 12]] :manual-map [[10 12]]}]})
+        context {:document document :selection #{[:objects 1]}}
+        edit {:op "set-caption" :id 1}
+        restyled (agent/execute context (assoc edit :style {:font-size 12}))
+        {renamed :document :keys [selection]} (agent/execute restyled (assoc edit :text "Coproduct"))
+        expected (-> (:schemes document)
+                     (assoc-in [3 0 :pluses] [])
+                     (assoc-in [3 1 :pluses] [2]))]
+    (is (= (:schemes document) (get-in restyled [:document :schemes])))
+    (is (= expected (:schemes renamed)))
+    (is (= "Coproduct" (get-in renamed [:objects 1 :text])))
+    (is (= (get-in document [:objects 1 :pos]) (get-in renamed [:objects 1 :pos])))
+    (is (= 12 (get-in renamed [:objects 1 :style :font-size])))
+    (is (= (:selection context) selection))))
+
 (deftest place-a-condition-clear-of-either-side-of-a-curved-reaction
   (let [arrow {:kind :arrow :from [28 60] :to [128 60] :control [78 -80]}
         document (assoc m/blank :nodes {1 {:pos [0 60]} 2 {:pos [154 60]}}

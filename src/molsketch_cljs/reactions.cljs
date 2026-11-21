@@ -12,6 +12,20 @@
 (defn plus-sign? [{:keys [kind text overall-charge?]}]
   (or (= :plus kind) (and (= :text kind) (not overall-charge?) (= "+" text))))
 
+(defn plus-links [document id]
+  (filter #(some #{id} (:pluses %)) (mapcat val (:schemes document))))
+
+(defn unlink-plus [document id]
+  (m/map-scheme-steps document
+    (fn [step]
+      (cond-> step
+        (some #{id} (:pluses step)) (update :pluses #(filterv (complement #{id}) %))))))
+
+(defn replace-caption [document id caption]
+  (let [previous (get-in document [:objects id])]
+    (cond-> (assoc-in document [:objects id] caption)
+      (and (plus-sign? previous) (not (plus-sign? caption))) (unlink-plus id))))
+
 (defn normalize-step [step] (merge (zipmap roles (repeat [])) step))
 
 (defn linked-step [document arrow]

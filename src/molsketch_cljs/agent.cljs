@@ -504,7 +504,7 @@
                       (let [caption (caption-properties caption command)]
                         (if-let [definition (m/alternative-definition document [:objects object-id])]
                           (assoc context :document (alternatives/update-title document definition caption))
-                          (assoc-in context [:document :objects object-id] caption))))
+                          (assoc context :document (reactions/replace-caption document object-id caption)))))
       ("math-formula" "set-math-formula")
       (let [editing? (= "set-math-formula" op)
             object-id (if editing? (reference context :objects id) (m/next-id document))

@@ -2573,6 +2573,12 @@
              :message (if caption "Reaction condition unlinked" "Reaction reagent unlinked"))
       state)))
 
+(defn unlink-plus [state id]
+  (let [doc (document state)]
+    (if (and (reactions/plus-sign? (get-in doc [:objects id])) (seq (reactions/plus-links doc id)))
+      (assoc (commit state (reactions/unlink-plus doc id)) :message "Plus sign unlinked")
+      state)))
+
 (defn- position-caption [base id caption {:keys [arrow side original-side] :as condition}]
   (cond
     (nil? condition) caption
@@ -2640,7 +2646,8 @@
         preview (cond
                   remove? (m/delete-selection base #{[:objects id]})
                   (not blank?)
-                  (cond-> (if definition (alternatives/update-title base definition object) (assoc-in base [:objects id] object))
+                  (cond-> (if definition (alternatives/update-title base definition object)
+                              (reactions/replace-caption base id object))
                     (and condition (not existing?)) (update-in (conj step side) (fnil conj []) {:object id})
                     (and original-side (not= side original-side))
                     (-> (update-in (conj step original-side) #(filterv (partial not= entry) %))
