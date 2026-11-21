@@ -133,9 +133,6 @@
           :onPaste #(when-let [text (not-empty (.getData (.-clipboardData %) "text/plain"))]
                       (.preventDefault %)
                       (insert! (.-currentTarget %) text))
-          :onDrop #(when-let [text (not-empty (.getData (.-dataTransfer %) "text/plain"))]
-                     (.preventDefault %)
-                     (insert! (.-currentTarget %) text))
           :onKeyDown (fn [^js event]
                        (when-not (.-isComposing (.-nativeEvent event))
                          (let [key (.-key event)]

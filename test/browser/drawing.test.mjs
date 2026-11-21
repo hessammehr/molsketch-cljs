@@ -3579,6 +3579,103 @@ test("format formulas and type superscripts directly in the caption", async t =>
   await ink.waitFor({ state: "detached" });
 });
 
+test("drop formula text at the pointer inside a linked reaction caption", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(220, 350);
+  await tool("Benzene");
+  await click(810, 350);
+  await countBonds(12);
+  await tool("Arrow");
+  await drag([220, 350], [810, 350]);
+  await tool("Text");
+  await click(515, 350);
+  const start = page.getByRole("textbox", { name: "Reaction condition", exact: true });
+  await start.fill("Heat, 20 min");
+  await start.locator("span").filter({ hasText: /^Heat, 20 min$/ }).waitFor();
+  await start.press("Home");
+  for (let i = 0; i < 4; i++) await start.press("Shift+ArrowRight");
+  await start.press("ControlOrMeta+i");
+  await start.locator('[data-text-face="2"]').filter({ hasText: /^Heat$/ }).waitFor();
+  await start.press("Enter");
+  await start.waitFor({ state: "detached" });
+  const caption = canvas.getByText("Heat, 20 min", { exact: true });
+  await caption.click();
+  const field = page.getByRole("textbox", { name: "Caption", exact: true });
+  const italic = field.locator('[data-text-face="2"]').filter({ hasText: /^Heat$/ });
+  await italic.waitFor();
+  await field.press("Home");
+  const drop = await field.evaluate(input => {
+    const selection = document.getSelection();
+    const range = document.createRange();
+    range.selectNodeContents(input);
+    range.setEnd(selection.anchorNode, selection.anchorOffset);
+    if (range.toString() !== "") throw new Error("The typing caret must start before Heat");
+    const walker = document.createTreeWalker(input, NodeFilter.SHOW_TEXT);
+    let offset = "Heat, ".length;
+    let node = walker.nextNode();
+    while (offset > node.length) {
+      offset -= node.length;
+      node = walker.nextNode();
+    }
+    range.setStart(node, offset);
+    range.collapse(true);
+    const caret = range.getBoundingClientRect();
+    const field = input.getBoundingClientRect();
+    return { x: caret.x - field.x, y: caret.y - field.y + caret.height / 2 };
+  });
+  await page.evaluate(() => {
+    const source = document.createElement("div");
+    source.textContent = "Drag water formula";
+    source.draggable = true;
+    Object.assign(source.style, { position: "fixed", left: "1100px", top: "525px", zIndex: "10", pointerEvents: "auto" });
+    source.addEventListener("dragstart", event => event.dataTransfer.setData("text/plain", "H2O, "));
+    document.querySelector(".caption-editor").appendChild(source);
+  });
+  await page.getByText("Drag water formula", { exact: true }).dragTo(field, { targetPosition: drop });
+  const value = () => field.evaluate(input => input.innerText);
+  assert.equal(await value(), "Heat, H2O, 20 min");
+  const subscript = field.locator('[data-text-face="32"]');
+  assert.equal(await subscript.innerText(), "2");
+  assert.equal(await italic.innerText(), "Heat");
+  await field.press("ControlOrMeta+z");
+  await subscript.waitFor({ state: "detached" });
+  assert.equal(await value(), "Heat, 20 min");
+  await field.press("ControlOrMeta+Shift+z");
+  await subscript.waitFor();
+  assert.equal(await value(), "Heat, H2O, 20 min");
+  await field.press("Enter");
+  await field.waitFor({ state: "detached" });
+  const captionText = canvas.getByText("Heat, H2O, 20 min", { exact: true });
+  await captionText.waitFor();
+  await tool("Select");
+  await click(1050, 495);
+  await canvas.locator("[data-transform-frame]").waitFor({ state: "detached" });
+  await screenshot(page, "dropped-condition-formula.png");
+  await canvas.press("ControlOrMeta+z");
+  await caption.waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await captionText.waitFor();
+
+  const save = format => saveChainFixture(page, tools, "dropped-condition-formula", format);
+  const file = tools.getByText("File", { exact: true });
+  for (const source of [await save("cdxml"), await save("cdx"), await save("svg")]) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await page.getByRole("status").getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await captionText.waitFor();
+    await countBonds(12);
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const [step] = xml.getElementsByTagName("step");
+    const id = step.getAttribute("ReactionStepObjectsAboveArrow");
+    const condition = [...xml.getElementsByTagName("t")].find(text => text.getAttribute("id") === id);
+    assert.equal(condition?.textContent, "Heat, H2O, 20 min");
+    const runs = [...condition.getElementsByTagName("s")];
+    assert.ok(runs.some(run => run.textContent === "2" && (Number(run.getAttribute("face")) & 96) === 32));
+    assert.ok(runs.some(run => run.textContent === "Heat" && (Number(run.getAttribute("face")) & 2) === 2));
+  }
+});
+
 test("interpret a formatted counterion as editable chemistry", async t => {
   const { page, canvas, tools, tool, click } = await drawing(t);
   await tool("Text");
