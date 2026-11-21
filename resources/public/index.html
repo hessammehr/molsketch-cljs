@@ -12,6 +12,9 @@
       <p>Loading molsketch…</p>
     </div>
     <script src="vendor/RDKit_minimal.js"></script>
+    <script type="module">
+      globalThis.loadMolsketchFormulas = () => import("./vendor/formula-renderer.js").then(module => module.default);
+    </script>
     <script src="js/compiled/main.js" type="text/javascript"></script>
   </body>
 </html>

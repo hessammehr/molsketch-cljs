@@ -55,7 +55,7 @@
 (defn open! [state canvas targets client-point & [point]]
   (when (and canvas (not (#{:bridge :template} (:tool @state)))
              (not-any? @state [:gesture :alignment :branch-edit :reaction-edit :reaction-extension :atom-edit :bond-edit :arrow-edit
-                               :style-edit :text-edit :stereo-edit :repeat-edit :transform-edit :condense-edit
+                               :style-edit :text-edit :math-edit :stereo-edit :repeat-edit :transform-edit :condense-edit
                                :template-panel :structure-input :import-request :structure-preview :alternative-edit]))
     (let [document (editor/document @state)
           targets (filterv #(get-in document %) targets)
@@ -273,6 +273,7 @@
                  :bracket "Bracket"
                  :svg-artwork "SVG artwork"
                  :raster-artwork "Image"
+                 :math-formula "Math formula"
                  "Drawing object"))))
 
 (defn- bond-direction [document [kind id]]
@@ -341,7 +342,7 @@
         multiple? (boolean (next targets))
         basic? (#{:atom :bond :arrow :ring :bracket} kind)
         label (case kind :atom "Atom options" :bond "Bond options" :arrow "Arrow options"
-                    :ring "Ring options" :text "Caption options" :shape "Shape options"
+                    :ring "Ring options" :text "Caption options" :shape "Shape options" :math-formula "Math formula options"
                     :bracket "Bracket options" "Drawing object options")]
     [:div.item-menu (menu-attrs session style label)
      (when multiple? [target-choices app-state document menu])
@@ -360,8 +361,11 @@
                 [:button {:type "button" :role "menuitem"
                           :on-click #(choose! session #{target} (fn [] (swap! app-state editor/unlink-condition target)) false)}
                  "Unlink reaction condition"])]
+       :math-formula [:button {:type "button" :role "menuitem" :auto-focus (not multiple?)
+                                :on-click #(choose! session #{target} edit! true)} "Edit formula…"]
        nil)
      (when (and (not repeat?) (or multiple? (not basic?)))
-       [:button {:type "button" :role "menuitem" :auto-focus (not (or multiple? basic? (= :text kind)))
+       [:button {:type "button" :role "menuitem" :auto-focus (not (or multiple? basic? (#{:text :math-formula} kind)))
                  :on-click #(choose! session #{target} (fn [] (swap! app-state assoc :tool :select)) false)}
-        (str "Select this " (case kind :atom "atom" :bond "bond" :arrow "arrow" :text "caption" :shape "shape" "item"))])]))
+        (str "Select this " (case kind :atom "atom" :bond "bond" :arrow "arrow" :text "caption" :shape "shape"
+                                   :math-formula "formula" "item"))])]))

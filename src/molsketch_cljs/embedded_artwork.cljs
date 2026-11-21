@@ -3,7 +3,7 @@
             [molsketch-cljs.util :as v]))
 
 (defn embedded? [object]
-  (contains? #{:svg-artwork :raster-artwork} (:kind object)))
+  (contains? #{:svg-artwork :raster-artwork :math-formula} (:kind object)))
 
 (defn frame [[width height]]
   (let [[w h] (v/scale [width height] 0.75)]

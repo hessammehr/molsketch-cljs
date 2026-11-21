@@ -13,6 +13,7 @@
             [molsketch-cljs.agent-panel :as agent-panel]
             [molsketch-cljs.groups :as groups]
             [molsketch-cljs.item-menu :as item-menu]
+            [molsketch-cljs.math-editor :as math-editor]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reaction-edit :as reaction-edit]
             [molsketch-cljs.reaction-extension :as extension]
@@ -417,11 +418,13 @@
         caption (editor/selected-caption state)
         bond (editor/selected-bond state)
         items (editor/active-selection state)
-        repeat (when (= 1 (count items)) (first items))]
+        repeat (when (= 1 (count items)) (first items))
+        formula (editor/math-id (editor/document state) repeat)]
     (cond
       (and repeat (get-in (editor/document state) (conj repeat :bracket-members)))
       (swap! app-state editor/begin-repeat items)
       (editor/selected-arrow state) (swap! app-state editor/begin-arrow-edit)
+      formula (swap! app-state editor/begin-math-edit nil formula)
       caption (let [point (editor/pointer-position state)
                     at-caption? (and point (= [:objects caption] (editor/target state point)))]
                 (swap! app-state editor/begin-caption (when at-caption? point) caption))
@@ -603,7 +606,7 @@
                 (and (#{"Enter" " "} (.-key event)) (#{"BUTTON" "SUMMARY"} (.-tagName (.-target event))))
                 (:template-panel @app-state) (:condense-edit @app-state)
                 (:atom-edit @app-state) (:bond-edit @app-state) (:style-edit @app-state) (:arrow-edit @app-state) (:stereo-edit @app-state)
-                (:text-edit @app-state) (:repeat-edit @app-state) (:transform-edit @app-state))
+                (:text-edit @app-state) (:math-edit @app-state) (:repeat-edit @app-state) (:transform-edit @app-state))
     (let [key (.-key event) lower (str/lower-case key) command (or (.-metaKey event) (.-ctrlKey event))
           ring-key (or (when (#{"4" "5" "6" "7" "8"} key) key)
                        (when (or (.-altKey event) (.-shiftKey event))
@@ -734,6 +737,13 @@
             (= lower "a") (do (swap! app-state editor/arm-arrow (cond (.-shiftKey event) :equilibrium
                                                                      (.-altKey event) :wavy :else :normal) nil) true)
             (= lower "q") (do (swap! app-state editor/arm-arrow (if (.-shiftKey event) :fishhook :normal) :circular) true)
+            (and (.-altKey event) (not (.-shiftKey event)) (or (= lower "t") (= "KeyT" (.-code event))))
+            (do (when-not (.-repeat event)
+                  (let [point (editor/pointer-position state)
+                        id (editor/math-id (editor/document state)
+                                           (or (some->> point (editor/target state)) (item-menu/keyboard-target state)))]
+                    (swap! app-state (if id #(editor/begin-math-edit % point id) #(assoc % :tool :math)))))
+                true)
             (and (= lower "t") (.-shiftKey event))
             (do (template-panel/open! app-state) true)
             (= lower "t") (do (when-not (or (.-repeat event) (:gesture state))
@@ -893,7 +903,7 @@
                                      (assoc frame 1 {:data-alternative-highlight id}))
                                    (text-highlight (picking/object-box document id) zoom id colour))
                    :arrow (when erase? (arrows/render object (assoc (drawing/style document object) :color colour)))
-                   (:bracket :svg-artwork :raster-artwork) (text-highlight (picking/object-box document id) zoom id colour)
+                   (:bracket :svg-artwork :raster-artwork :math-formula) (text-highlight (picking/object-box document id) zoom id colour)
                    :shape (let [[tag attrs] (drawing/object document id)]
                             [tag (-> attrs (dissoc :data-shape :stroke-dasharray)
                                      (assoc :fill "none" :stroke colour :stroke-width (/ 2 zoom)
@@ -922,7 +932,7 @@
         [active-arrow active-grip] (when-not frame (editor/active-arrow-handle state))
         zoom (get-in state [:view :zoom])
         roots (when-not frame (groups/roots (:groups document) selected))
-        editing? (or (:atom-edit state) (:text-edit state))
+        editing? (or (:atom-edit state) (:text-edit state) (:math-edit state))
         curve-start (:curve-start state)
         hover (when-not (or bridge? editing? curve-start menu-target) (:hover state))]
    [:g {:pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.5 zoom) :fill "none"}
@@ -2084,6 +2094,7 @@
      ["Straight / equilibrium arrow" "A / Shift + A"] ["Curved arrow / fishhook" "Q / Shift + Q"]
      ["Bypass arrow bend snap while dragging" "⌘/Ctrl"]
      ["Edit text at the pointer" "T"] ["Place a caption at an atom with Text" "Alt + click"]
+     ["Place or edit a math formula" "Alt + T"]
      ["Insert SMILES or MOL" "⌘/Ctrl + K"]]]
    ["Edit and navigate"
     [["Select / lasso" "V / U"] ["Select molecule" "Double-click / Space"] ["Edit item under pointer" "Enter"]
@@ -2145,7 +2156,15 @@
    [:div.toolbox-group {:role "group" :aria-label "Arrows, brackets and text"}
     [arrow-tool session state]
     [bracket-tool session state]
-    [tool-button session :text "Text" "T"]]
+    [:div.toolbox-split {:role "group" :aria-label "Text tools"}
+     [toolbar-button session "Text" "T" (= :text (:tool state)) #(select-tool % :text)
+      {:options? true :icon :text}]
+     [toolbox-menu nil "tool-variants"
+      [icon-drawer "Text tools" nil
+       [menu-action session [tool-icons/icon :math] #(swap! app-state select-tool :math)
+        {:aria-label "Math formula" :title "Math formula (Alt+T)" :pressed (= :math (:tool state))}] 1]
+      {:aria-label "More text tools" :title "More text tools (↓)"
+       :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}]]]
    [:div.toolbox-group.toolbox-more
     [edit-menu session state document]
     [selection-colour-menu session state document]
@@ -2268,7 +2287,7 @@
             [toolbar-button session "Share atom" nil (get-in state [:template :share-atom?])
              editor/toggle-template-sharing {:title "Share matching terminal atoms at the join"}])])])
     (:select :lasso)
-    (when-not (some state [:gesture :arrow-edit :atom-edit :bond-edit :text-edit])
+    (when-not (some state [:gesture :arrow-edit :atom-edit :bond-edit :text-edit :math-edit])
       (if-let [{:keys [symbol]} (editor/selected-symbol state)]
         [:div.tool-controls
          [toolbar-button session [tool-icons/icon :eraser] nil false #(or (editor/delete-symbol %) %)
@@ -2467,6 +2486,7 @@
                    (editor/condition-target (editor/document state) (:hover state)))
             "Click to add a reaction condition · Alt-click for a free caption"
             "Click an atom to edit its label · Click blank space for a caption")
+    :math "Click to place or edit a LaTeX formula"
     :chain "Drag to draw a chain"
     nil)))
 
@@ -2507,6 +2527,8 @@
               step (reset! app-state step)
               (= :text object-kind)
               (swap! app-state #(editor/begin-caption (assoc % :selection #{item} :hover item) point id))
+              (= :math-formula object-kind)
+              (swap! app-state #(editor/begin-math-edit (assoc % :selection #{item}) point id))
               (= :arrow object-kind)
               (do (swap! app-state assoc :selection #{item} :hover item)
                   (edit-item! session)))))))))
@@ -2594,7 +2616,7 @@
                                  (and (#{:select :lasso} (:tool state))
                                       (m/alternative-definition document (:hover state))) "alternative-frame"
                                  (and (#{:select :arrow} (:tool state)) (editor/arrow-item? document (:hover state))) "arrow-shaft")
-                    :style (when (some state [:style-edit :repeat-edit :atom-edit :bond-edit :arrow-edit :text-edit])
+                    :style (when (some state [:style-edit :repeat-edit :atom-edit :bond-edit :arrow-edit :text-edit :math-edit])
                              {:pointer-events "none"})
                     :tab-index 0
                     :on-context-menu #(canvas-context-menu! session %)
@@ -2660,6 +2682,7 @@
       (when-let [edit (:arrow-edit state)] [arrow-editor session edit])
       (when (:agent-edit state) [agent-panel/panel app-state #(some-> @svg-element .focus)])
       (when-let [edit (:text-edit state)] [caption-editor session edit])
+      (when-let [edit (:math-edit state)] [math-editor/panel session edit])
       (when-let [menu (:item-menu state)]
         [item-menu/panel session menu brush-options brush-previews
          #(edit-item! session) #(clean! session true) #(begin-alkene-flip! session %)

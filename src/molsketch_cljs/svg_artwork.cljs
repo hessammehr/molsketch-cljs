@@ -142,8 +142,10 @@
     (.set parsed-cache asset parsed)
     [(assoc (artwork/frame size) :kind :svg-artwork :artwork asset) omitted?]))
 
+(defn size [object] (:size (parse-artwork (:artwork object))))
+
 (defn validate [object]
-  (when (= :svg-artwork (:kind object))
+  (when (#{:svg-artwork :math-formula} (:kind object))
     (parse-artwork (:artwork object))
     (artwork/validate-frame object)))
 

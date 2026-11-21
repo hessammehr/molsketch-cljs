@@ -284,6 +284,105 @@ test("embed images from Import, drop and paste and retain them in SVG", async t 
   }
 });
 
+test("place, edit and export a vector math formula beside a molecule", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  const formula = canvas.locator("[data-math-formula]");
+  const latex = page.getByRole("textbox", { name: "LaTeX" });
+  const initial = String.raw`k = \frac{k_{\mathrm B}T}{h}\exp\!\left(-\frac{\Delta G^{\ddagger}}{RT}\right)`;
+  const changed = String.raw`\begin{aligned}\Delta G &= -RT\ln K \\ k &= \sqrt{k_1k_2}\end{aligned}`;
+  const requests = [];
+  page.on("request", request => {
+    if (request.url().includes("formula-renderer.js")) requests.push(request.url());
+  });
+  await tool("Benzene");
+  await click(325, 300);
+  await countBonds(6);
+  const bonds = await lineGeometry(canvas);
+  assert.deepEqual(requests, []);
+
+  await tools.getByLabel("More text tools").click();
+  await tool("Math formula");
+  await click(570, 300);
+  await page.getByRole("dialog", { name: "Place math formula" }).waitFor();
+  const panel = await latex.boundingBox();
+  const [x, y] = await point([570, 300]);
+  assert.ok(Math.abs(panel.x + panel.width / 2 - x) < 100);
+  assert.ok(Math.abs(panel.y - y) < 60);
+  await latex.fill(initial);
+  await formula.waitFor({ timeout: 10000 });
+  assert.ok(await formula.locator("path").count() > 12);
+  assert.equal(requests.length, 1);
+  await latex.press("Enter");
+  await latex.waitFor({ state: "detached" });
+  await page.keyboard.press("ControlOrMeta+z");
+  await formula.waitFor({ state: "detached" });
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await formula.waitFor();
+
+  const before = await formula.boundingBox();
+  await formula.dblclick({ force: true });
+  assert.equal(await latex.inputValue(), initial);
+  await latex.fill(String.raw`\unknownCommand`);
+  await page.getByRole("alert").getByText(/undefined control sequence/i).waitFor();
+  assert.equal(await formula.getAttribute("aria-label"), initial);
+  await latex.press("Escape");
+  await latex.waitFor({ state: "detached" });
+  await formula.dblclick({ force: true });
+  await latex.fill(changed);
+  await page.getByRole("button", { name: "Apply", exact: true }).waitFor();
+  await page.waitForFunction(tex => document.querySelector("[data-math-formula]")?.getAttribute("aria-label") === tex, changed);
+  await page.mouse.click(...await point([840, 540]));
+  await latex.waitFor({ state: "detached" });
+  const after = await formula.boundingBox();
+  assert.ok(Math.abs((before.x + before.width / 2) - (after.x + after.width / 2)) < 3);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+
+  const save = async (format, label) => {
+    await file.click();
+    if (format) await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"), tool(label)]);
+    if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) {
+      await download.saveAs(resolve(process.env.MOLSKETCH_BROWSER_ARTIFACTS, "formula-" + download.suggestedFilename()));
+    }
+    return readFile(await download.path());
+  };
+  await screenshot(page, "math-formula.png");
+  const svg = await save(null, "Save SVG");
+  const source = new DOMParser().parseFromString(svg.toString(), "image/svg+xml");
+  assert.equal(source.getElementsByTagName("image").length, 0);
+  assert.ok(source.getElementsByTagName("path").length > 10);
+  const editable = await save(null, "Save editable drawing");
+  const xml = await save("cdxml", "Save CDXML");
+  await page.getByRole("status").getByText(/embedded artwork as dashed frames/).waitFor();
+  assert.match(xml.toString(), /RectangleType="Dashed"/);
+  for (const [name, buffer] of [["math.molsketch", editable], ["math.svg", svg]]) {
+    await file.click();
+    await tool("New drawing");
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
+    await formula.waitFor();
+    await countBonds(6);
+    await formula.dblclick({ force: true });
+    assert.equal(await latex.inputValue(), changed);
+    await latex.press("Escape");
+  }
+  await page.keyboard.press("ControlOrMeta+Shift+k");
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await commands.getByLabel("Drawing snapshot").inputValue());
+  const { id, tex } = snapshot.objects.find(object => object.kind === "math-formula");
+  assert.equal(tex, changed);
+  await commands.getByLabel("Command plan").fill(JSON.stringify({
+    version: 1, base: snapshot.revision, commands: [{ op: "set-math-formula", id, tex: initial }],
+  }));
+  await commands.getByRole("button", { name: "Preview commands" }).click();
+  await commands.getByRole("img", { name: "After commands" }).waitFor();
+  await commands.getByRole("button", { name: "Apply commands" }).click();
+  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  assert.equal(await formula.getAttribute("aria-label"), initial);
+  assert.equal(requests.length, 1);
+});
+
 test("a terminal atom pivots and an internal atom moves the molecule", async t => {
   const { page, canvas, tools, tool, point, countBonds } = await drawing(t);
   await tool("Bond");

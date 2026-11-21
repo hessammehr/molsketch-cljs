@@ -50,6 +50,8 @@ New documents follow the supplied reference's style (14.3984pt bonds and 10pt He
 | `define-r-group` | `query` atom ID or alias, `query-bonds` ordered bond IDs or aliases for a query with several attachments, `ports` array of alternative end atoms in rank order within each fragment, optional `name` such as `"R2"`, optional `id` alias for the title |
 | `caption` | `pos`, `text` or `runs`, optional `id` alias, `style`, and `text-anchor` of `"start"`, `"middle"`, or `"end"` |
 | `set-caption` | Existing caption `id` or alias. Optional `text` or `runs`, `style`, and `text-anchor`. Keeps the caption's position and reaction links. |
+| `math-formula` | Formula centre `pos:[x,y]`, LaTeX `tex`, optional `id` alias, `point-size` (defaults to the drawing's label size), and `style`. |
+| `set-math-formula` | Existing formula `id` or alias. Optional `tex`, `point-size` and `style`. Preserves the centre, rotation and frame scale. |
 | `plus` | `pos`, optional `id` alias and `style`. Assign the alias to `pluses` in a reaction step |
 | `arrow` | `from`, `to`, optional `bend` or `control` and optional `control2`, `id` alias, `style`, `arrow-type`, optional `equilibrium-ratio`, `shaft-spacing`, and `head-profile` |
 | `shape` | `shape` of `"rectangle"` or `"oval"`, opposite bounding-box corners `from` and `to`, optional `id` alias and `style`. Use the alias as an `objects` item for transforms. |

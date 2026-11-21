@@ -2,6 +2,7 @@
   (:require [cljs.reader :as reader]
             [molsketch-cljs.cip :as cip]
             [molsketch-cljs.groups :as groups]
+            [molsketch-cljs.math-formula :as math-formula]
             [molsketch-cljs.model :as model]
             [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.symbols :as symbols]
@@ -21,6 +22,7 @@
     (when-not (ring-fills/valid? document)
       (throw (ex-info "The drawing contains an invalid ring fill" {})))
     (run! svg-artwork/validate (vals (:objects document)))
+    (run! math-formula/validate (vals (:objects document)))
     (run! raster-artwork/validate (vals (:objects document)))
     (molfile/validate (-> (merge model/blank document)
                           (update :nodes update-vals symbols/identify-lone-pairs)

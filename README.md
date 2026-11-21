@@ -161,6 +161,8 @@ Groups and linked reaction steps persist in molsketch and editable SVG. CDX and 
 
 Use **File → Import…** to preview placing files into the current drawing. PNG, JPEG, GIF and WebP also work as embedded images. Drop a file or paste an image from the clipboard onto the canvas to place it at the pointer. Images move, resize and save with the drawing.
 
+Choose **Math formula** from the **Text** chevron or press **Alt-T**, click the canvas, and enter LaTeX. The formula previews as you type. Press **Enter** to apply, or double-click a formula to edit it. Editable drawings and Molsketch SVGs retain the LaTeX source. SVG and PDF keep the typeset glyph outlines.
+
 Molsketch SVGs reopen with editable chemistry. Plain SVGs open as movable, resizable artwork. SVG and PDF retain embedded images, vector paths and text. The SVG importer supports static vector elements, local references and supported inline styles. CDX and CDXML show dashed frames in place of embedded artwork. EMF omits embedded artwork. Both export paths report the substitution.
 
 Press **Esc** to cancel a pending **Open**. If you resume editing while a file loads, your edit takes precedence.

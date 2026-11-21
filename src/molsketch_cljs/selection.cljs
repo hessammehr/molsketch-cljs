@@ -135,7 +135,7 @@
 
 (defn- object-distance [document point limit [id object]]
   (case (:kind object)
-    (:text :plus :svg-artwork :raster-artwork) (box-distance (object-box document id) point)
+    (:text :plus :svg-artwork :raster-artwork :math-formula) (box-distance (object-box document id) point)
     :bracket (let [{:keys [paths label-boxes]} (get (object-picking document) id)
                    width (:line-width (drawing/style document object))
                    stroke (path-distance paths point limit (/ width 2) false)]

@@ -17,6 +17,7 @@
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.formula-text :as formula-text]
+            [molsketch-cljs.math-formula :as math-formula]
             [molsketch-cljs.mechanism-arrows :as mechanism-arrows]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reaction-edit :as reaction-edit]
@@ -66,7 +67,8 @@
          :crossings (drawing/bond-crossings document)
          :objects (mapv (fn [[id object]]
                           (cond-> (assoc (dissoc object :cdx-path) :id id)
-                            (= :raster-artwork (:kind object)) (update :artwork dissoc :base64)))
+                            (= :raster-artwork (:kind object)) (update :artwork dissoc :base64)
+                            (= :math-formula (:kind object)) (dissoc :artwork)))
                         (sort-by key (:objects document)))
          :groups (mapv (fn [[id members]] {:id id :members (vec (sort members))}) (sort-by key (:groups document)))
          :r-groups (mapv (fn [{:keys [title queries items query-bonds] :as definition}]
@@ -288,6 +290,7 @@
    "condense" [:id :items :label :atom] "expand" [:items] "replace-group" [:id :label]
    "define-r-group" [:id :query :query-bonds :ports :name]
    "caption" [:id :pos :text :runs :style :text-anchor :formula] "set-caption" [:id :text :runs :style :text-anchor :formula]
+   "math-formula" [:id :pos :tex :point-size :style] "set-math-formula" [:id :tex :point-size :style]
    "plus" [:id :pos :style]
    "shape" [:id :shape :from :to :style]
    "brackets" [:id :shape :from :to :style]
@@ -484,6 +487,21 @@
                         (if-let [definition (m/alternative-definition document [:objects object-id])]
                           (assoc context :document (alternatives/update-title document definition caption))
                           (assoc-in context [:document :objects object-id] caption))))
+      ("math-formula" "set-math-formula")
+      (let [editing? (= "set-math-formula" op)
+            object-id (if editing? (reference context :objects id) (m/next-id document))
+            previous (get-in document [:objects object-id])
+            _ (when editing? (require! (= :math-formula (:kind previous)) "Choose an existing math formula"))
+            center (if editing? (:center previous) (point (:pos command)))
+            default-size (:font-size (drawing/style document {}))
+            size (:point-size command (:point-size previous default-size))
+            properties (when (contains? command :style) (style (:style command)))]
+        (-> (math-formula/typeset (:tex command (:tex previous)) size)
+            (.then (fn [formula]
+                     (let [placed (cond-> (math-formula/placed formula center previous)
+                                    properties (update :style merge properties))]
+                       (cond-> (assoc-in context [:document :objects object-id] placed)
+                         (not editing?) (bind-id id :objects object-id)))))))
       "plus" (let [object-id (m/next-id document)
                    object (cond-> (m/plus-mark document (point (:pos command)))
                             (:style command) (assoc :style (style (:style command))))]

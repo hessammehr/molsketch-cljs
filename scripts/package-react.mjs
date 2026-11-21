@@ -1,6 +1,7 @@
 import {copyFile, readFile, writeFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import {dirname, join} from 'node:path';
+import {prepareFormulas} from './prepare-formulas.mjs';
 
 const root = new URL('../', import.meta.url);
 const destination = new URL('target/react/', root);
@@ -18,12 +19,13 @@ await writeFile(new URL('RDKit_minimal.mjs', destination), [
   'export default initRDKitModule;',
   '',
 ].join('\n'));
-await writeFile(new URL('index.js', destination), `import {MolsketchEditor, importKet, renderSvg, configureToolkit} from './editor.js';
+await writeFile(new URL('index.js', destination), `import {MolsketchEditor, importKet, renderSvg, configureToolkit, configureFormulas} from './editor.js';
 import initRDKitModule from './RDKit_minimal.mjs';
 
 configureToolkit(() => initRDKitModule({
   locateFile: () => new URL('./RDKit_minimal.wasm', import.meta.url).href,
 }));
+configureFormulas(() => import('./formula-renderer.js').then(module => module.default));
 
 export {MolsketchEditor, importKet, renderSvg};
 `);
@@ -61,4 +63,5 @@ await Promise.all([
   copyFile(join(dirname(require.resolve('image-size')), '..', '..', 'LICENSE'),
     new URL('image-size-LICENSE.txt', destination)),
   copyFile(new URL('docs/react.md', root), new URL('README.md', destination)),
+  prepareFormulas(destination),
 ]);

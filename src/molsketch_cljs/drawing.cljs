@@ -745,6 +745,8 @@
       :shape (assoc-in (shapes/artwork obj s) [1 :data-shape] id)
       :svg-artwork (assoc-in (svg-artwork/render obj (str "svg-artwork-" prefix "-" id "-")) [1 :data-svg-artwork] id)
       :raster-artwork (assoc-in (raster-artwork/render obj) [1 :data-raster-artwork] id)
+      :math-formula (update (svg-artwork/render obj (str "math-" prefix "-" id "-")) 1
+                            assoc :data-math-formula id :color (:color s) :role "img" :aria-label (:tex obj))
       nil)))
 
 (defn grouped-shapes [groups shapes]
@@ -1029,7 +1031,7 @@
                                                    (:box (bracket-label document id object s))
                                                    (:box (bracket-annotation document object)))
                                   :shape (shapes/bounds-points object s)
-                                  (:svg-artwork :raster-artwork) (shapes/corners object)
+                                  (:svg-artwork :raster-artwork :math-formula) (shapes/corners object)
                                   []))) object-ids))]
      (if (seq ps)
        (let [xs (map first ps) ys (map second ps)] [(apply min xs) (apply min ys) (apply max xs) (apply max ys)])

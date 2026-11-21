@@ -16,6 +16,7 @@
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.formula-text :as formula-text]
             [molsketch-cljs.history :as h]
+            [molsketch-cljs.math-formula :as math-formula]
             [molsketch-cljs.mechanism-arrows :as mechanism-arrows]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reaction-edit :as reaction-edit]
@@ -69,7 +70,8 @@
           (cond-> preview inspecting? (assoc :aromatic inspection-aromatic))))
       (get-in state [:branch-edit :preview])
       (get-in state [:atom-edit :preview]) (get-in state [:arrow-edit :preview]) (get-in state [:bond-edit :preview])
-      (get-in state [:style-edit :preview]) (get-in state [:text-edit :preview]) (get-in state [:repeat-edit :preview])
+      (get-in state [:style-edit :preview]) (get-in state [:text-edit :preview]) (get-in state [:math-edit :preview])
+      (get-in state [:repeat-edit :preview])
       (get-in state [:transform-edit :preview]) (get-in state [:reaction-edit :layout-preview])
       (get-in state [:alternative-edit :preview :document])
       (get-in state [:gesture :preview]) (get-in state [:nudge :preview]) (get-in state [:history :present])))
@@ -110,14 +112,14 @@
                                                                            (:structure-preview state)))))
         (dissoc :gesture :symbol-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
                 :transform-edit :alignment :branch-edit :reaction-edit :reaction-extension :bridge :structure-preview
-                :stereocentre-edit :alternative-edit)
+                :stereocentre-edit :alternative-edit :math-edit)
         (update :selection #(m/expand-selection document (set/intersection % items)))
         (update :hover #(when (items %) %)))))
 
 (defn cancel [state]
   (cond-> (dissoc state :gesture :symbol-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
                   :transform-edit :alignment :branch-edit :template-preview :reaction-extension :bridge :structure-preview
-                  :stereocentre-edit :alternative-edit)
+                  :stereocentre-edit :alternative-edit :math-edit)
     (:alternative-edit state) (assoc :message "R-group cancelled")
     (:stereocentre-edit state) (assoc :message "Stereocentre edit cancelled")
     (:nudge state) (assoc :message "Move cancelled")
@@ -131,12 +133,12 @@
 (defn nudge-ready? [state]
   (and (seq (:selection state)) (#{:select :lasso} (:tool state))
        (not-any? state [:gesture :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :reaction-edit :reaction-extension :template-panel
-                        :condense-edit :text-edit :repeat-edit :transform-edit :alignment :branch-edit
+                        :condense-edit :text-edit :math-edit :repeat-edit :transform-edit :alignment :branch-edit
                         :structure-input :structure-preview :alternative-edit])))
 
 (defn editing? [state]
   (some state [:gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit
-               :text-edit :repeat-edit :transform-edit :alignment :branch-edit :reaction-extension :reaction-edit
+               :text-edit :math-edit :repeat-edit :transform-edit :alignment :branch-edit :reaction-extension :reaction-edit
                :template-panel :template-preview :bridge :condense-edit :structure-input :structure-preview :alternative-edit]))
 
 (defn preview-structure [state document summary]
@@ -969,7 +971,7 @@
 (defn arm-shape [state shape]
   (assoc (cancel state) :tool :shape :shape-brush shape :selection #{} :hover nil :message nil))
 
-(declare pointer-move set-element begin-text-at)
+(declare pointer-move set-element begin-text-at begin-math-at)
 
 (defn movable-join-anchor [document selection [kind id :as target]]
   (when (and (= :nodes kind)
@@ -1351,6 +1353,7 @@
     (= :erase (:tool state)) (begin-erase state point modifiers)
     (= :element (:tool state)) (place-element (assoc state :message nil) point)
     (= :text (:tool state)) (begin-text-at state point modifiers)
+    (= :math (:tool state)) (begin-math-at state point)
     :else (if-let [symbol (pointed-symbol state point)]
             (begin-symbol-move state point modifiers symbol)
             (if (= :annotation (:tool state))
@@ -2348,6 +2351,45 @@
 (defn caption-id [document [kind id]]
   (when (and (= kind :objects) (= :text (get-in document [:objects id :kind]))) id))
 
+(defn math-id [document [kind id]]
+  (when (and (= kind :objects) (= :math-formula (get-in document [:objects id :kind]))) id))
+
+(defn begin-math-edit [state point id]
+  (let [state (cancel state)
+        base (document state)
+        previous (get-in base [:objects id])]
+    (assoc state :math-edit
+           {:id (or id (m/next-id base)) :previous previous :base base
+            :center (or (:center previous) point (view-center state))
+            :tex (:tex previous "") :size (str (:point-size previous (:font-size (drawing/style base {}))))
+            :colour (:drawing-colour state) :preview (when previous base)}
+           :hover nil :message nil)))
+
+(defn begin-math-at [state point]
+  (begin-math-edit state point (math-id (document state) (target state point))))
+
+(defn change-math [state field value token]
+  (update state :math-edit (fn [draft] (-> draft (assoc field value :pending token) (dissoc :error)))))
+
+(defn finish-math-preview [state token formula error]
+  (let [{:keys [pending base id previous center colour] :as draft} (:math-edit state)]
+    (if (identical? token pending)
+      (let [placed (when formula
+                     (cond-> (math-formula/placed formula center previous)
+                       (and (nil? previous) colour) (assoc :style {:color colour})))]
+        (assoc state :math-edit (cond-> (-> draft (assoc :error error) (dissoc :pending))
+                                  placed (assoc :preview (assoc-in base [:objects id] placed)))))
+      state)))
+
+(defn apply-math [state]
+  (let [{:keys [base preview id pending error tex]} (:math-edit state)]
+    (cond
+      (not= base (get-in state [:history :present])) (assoc (cancel state) :message "The drawing changed. Open the formula again.")
+      (or pending error (str/blank? tex) (nil? preview)) state
+      :else (-> (commit state preview)
+                (assoc :tool :select :selection (m/expand-selection preview #{[:objects id]})
+                       :hover nil :message "Formula applied")))))
+
 (defn selected-caption [state]
   (let [doc (document state)
         ids (keep #(caption-id doc %) (active-selection state))]
@@ -2715,18 +2757,22 @@
     (begin-caption state point nil)
     (let [[kind :as item] (target state point)
           doc (document state)]
-      (if (= kind :nodes)
-        (begin-atom-edit (assoc state :hover item) point)
-        (begin-caption state point (caption-id doc item) (condition-target doc item))))))
+      (if-let [id (math-id doc item)]
+        (begin-math-edit state point id)
+        (if (= kind :nodes)
+          (begin-atom-edit (assoc state :hover item) point)
+          (begin-caption state point (caption-id doc item) (condition-target doc item)))))))
 
 (defn text-shortcut [state]
   (let [point (pointer-position state)
         item (when point (target state point))
         armed (assoc state :tool :text :message nil)
         doc (document state)
-        condition (condition-target doc item)]
+        condition (condition-target doc item)
+        formula (math-id doc item)]
     (cond
       (= :nodes (first item)) (begin-atom-edit (assoc armed :hover item) point)
+      formula (begin-math-edit armed point formula)
       (or condition (caption-id doc item)) (begin-caption armed point (caption-id doc item) condition)
       :else armed)))
 
@@ -2940,7 +2986,8 @@
                 (assoc :selection (m/expand-selection preview #{[:bonds id]}) :hover nil :message "Bond updated")))))
 
 (def item-edit-appliers
-  {:atom-edit apply-atom-edit :text-edit apply-caption :bond-edit apply-bond-edit :arrow-edit apply-arrow})
+  {:atom-edit apply-atom-edit :text-edit apply-caption :bond-edit apply-bond-edit :arrow-edit apply-arrow
+   :math-edit apply-math})
 
 (defn item-edit-key [state]
   (some #(when (state %) %) (keys item-edit-appliers)))
