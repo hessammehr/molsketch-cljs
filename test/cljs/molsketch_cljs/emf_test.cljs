@@ -78,6 +78,35 @@
                                     (< (abs (- c 1)) 1e-5) (< (abs d) 1e-5))) matrices)
         "The rate label keeps its quarter-turn")))
 
+(deftest object-relative-clips-match-the-equivalent-fixed-svg-coordinates
+  (let [relative (fs/readFileSync "test/fixtures/transfer/bounds-clipped-svg.svg" "utf8")
+        fixed (-> relative
+                  (str/replace "id=\"lens\" clipPathUnits=\"objectBoundingBox\""
+                               "id=\"lens\" transform=\"matrix(42 0 0 40 11 12)\"")
+                  (str/replace "id=\"plot\" clipPathUnits=\"objectBoundingBox\" transform=\"translate(.025 0)\""
+                               "id=\"plot\" transform=\"translate(.025 0) scale(54 48)\""))
+        output (fn [source] (emf/export (svg/read source)))
+        {:keys [bytes warnings]} (output relative)
+        expected (output fixed)
+        types (map first (records bytes))]
+    (is (empty? warnings))
+    (is (= (vec (:bytes expected)) (vec bytes)))
+    (is (= 3 (count (filter #{(emf/record-types :select-clip-path)} types))))))
+
+(deftest object-relative-clips-resolve-percentages-and-hide-zero-area-geometry
+  (let [root "<svg xmlns='http://www.w3.org/2000/svg' width='100' height='50'>"
+        source (str root "<defs><clipPath id='area' clipPathUnits='objectBoundingBox'>"
+                    "<rect x='.25%' y='.2%' width='.5%' height='1.6%'/></clipPath></defs>"
+                    "<rect x='10' y='11' width='40' height='24' fill='#407D88' clip-path='url(#area)'/>"
+                    "<path d='M60 20H94' stroke='#AD7C24' stroke-width='3' clip-path='url(#area)'/></svg>")
+        expected (-> source
+                     (str/replace "x='.25%' y='.2%' width='.5%' height='1.6%'" "x='.25' y='.1' width='.5' height='.8'")
+                     (str/replace "<path d='M60 20H94' stroke='#AD7C24' stroke-width='3' clip-path='url(#area)'/>" ""))
+        output (fn [source] (emf/export (svg/read source)))
+        {:keys [bytes warnings]} (output source)]
+    (is (empty? warnings))
+    (is (= (vec (:bytes (output expected))) (vec bytes)))))
+
 (deftest an-unsupported-svg-paint-does-not-discard-supported-strokes
   (let [document (svg/read (str "<svg width='50' height='40' xmlns='http://www.w3.org/2000/svg'>"
                                 "<defs><linearGradient id='shade'><stop stop-color='red'/></linearGradient></defs>"

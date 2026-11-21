@@ -101,24 +101,15 @@
          :includes? (when-not rectangle? (partial clip-contains? (array-seq paths)))}))))
 
 (defn- path-ink-bounds [{:keys [matrix segments style]}]
-  (let [project #(svg/project matrix %)
-        {:keys [points]}
-        (reduce (fn [{:keys [current start] :as state} [command data]]
-                  (case command
-                    :move (-> state (assoc :current data :start data) (update :points conj (project data)))
-                    :line (-> state (assoc :current data) (update :points conj (project data)))
-                    :cubic (-> state (assoc :current (last data))
-                               (update :points into (curves/bounds-points [(mapv project (cons current data))])))
-                    :close (assoc state :current start)))
-                {:points []} segments)
-        radius (if (:stroke style)
+  (when-let [box (svg/path-bounds matrix segments)]
+    (let [radius (if (:stroke style)
                  (* (scale-bound matrix) (:stroke-width style) 0.5
                     (case (:stroke-linejoin style)
                       "round" (if (= "square" (:stroke-linecap style)) (js/Math.sqrt 2) 1)
                       "bevel" (js/Math.sqrt 2)
                       (max (js/Math.sqrt 2) (:stroke-miterlimit style))))
                  0)]
-    (mapv + (v/points-box points) [(- radius) (- radius) radius radius])))
+      (mapv + box [(- radius) (- radius) radius radius]))))
 
 (defn- outline [contours style error]
   (let [offset (clipper/ClipperOffset. (:stroke-miterlimit style) (* precision error))
@@ -168,7 +159,7 @@
                 effective (if clip (intersection local (:paths clip) nil) local)]
             (when (seq effective)
               [(assoc item :items (clip-items items (region effective) warn! measure-text))]))
-    :path (let [bounds (path-ink-bounds item)]
+    :path (when-let [bounds (path-ink-bounds item)]
             (cond
               (or (nil? clip) (covers? clip bounds)) [item]
               (v/boxes-intersect? (:bounds clip) bounds) (clipped-path item clip warn!)))

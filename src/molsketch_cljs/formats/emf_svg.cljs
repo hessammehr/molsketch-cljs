@@ -4,6 +4,7 @@
             ["colord" :as colour]
             ["colord/plugins/names" :as colour-names]
             ["svgpath" :as svgpath]
+            [molsketch-cljs.curves :as curves]
             [molsketch-cljs.util :as v]))
 
 (colour/extend #js [(or (.-default colour-names) colour-names)])
@@ -86,6 +87,19 @@
                     nil)))
       @result)))
 
+(defn path-bounds [matrix segments]
+  (let [project #(project matrix %)
+        {:keys [points]}
+        (reduce (fn [{:keys [current start] :as state} [command data]]
+                  (case command
+                    :move (assoc state :current data :start data)
+                    :line (-> state (assoc :current data) (update :points into (map project [current data])))
+                    :cubic (-> state (assoc :current (last data))
+                               (update :points into (curves/bounds-points [(mapv project (cons current data))])))
+                    :close (assoc state :current start)))
+                {:points []} segments)]
+    (when (seq points) (v/points-box points))))
+
 (defn- rectangle-path [x y width height rx ry]
   (when (and (pos? width) (pos? height))
     (let [rx (min (/ width 2) rx) ry (min (/ height 2) ry)
@@ -163,17 +177,20 @@
     [(+ (if-some [value (:x attrs)] (length-in value w) x) (length-in (:dx attrs) w))
      (+ (if-some [value (:y attrs)] (length-in value h) y) (length-in (:dy attrs) h))]))
 
-(defn- text-commands [{:keys [style matrix warn! text-width] :as context} attrs children start chunk]
+(defn- text-commands [{:keys [style matrix warn! measure-text measure?] :as context} attrs children start chunk]
   (when (some attrs [:rotate :textLength :lengthAdjust :letter-spacing :word-spacing :dominant-baseline :baseline-shift])
     (warn! "some SVG text positioning"))
   (let [style (inherit style attrs)
         opacity (alpha (:opacity attrs))
         size (length-in (:font-size style) (get-in context [:viewport 1]))
-        paint (paint-colour (assoc context :style style) :fill)
+        paint (when-not measure? (paint-colour (assoc context :style style) :fill))
+        visible? (and (pos? size)
+                      (or measure? (and paint (pos? opacity) (not (#{"hidden" "collapse"} (:visibility style))))))
         settings (assoc style :font-size size :fill paint)
         start (text-position start context attrs)
         chunk (if (some attrs [:x :y]) (js-obj) chunk)]
-    (when (and (pos? opacity) (or (< opacity 1) (paint-colour (assoc context :style style) :stroke)))
+    (when (and (not measure?) (pos? opacity)
+               (or (< opacity 1) (paint-colour (assoc context :style style) :stroke)))
       (warn! "SVG text strokes or opacity"))
     (reduce (fn [{:keys [position items chunk] :as state} child]
               (if (string? child)
@@ -183,12 +200,10 @@
                   (if (or (empty? text) (and (str/blank? text) (> (count children) 1)))
                     state
                     (let [[x y] position
-                          width (text-width settings text)]
+                          {:keys [width cell]} (measure-text settings text)]
                       {:position [(+ x width) y] :chunk chunk
-                       :items (conj items {:kind :text :matrix matrix :text text :width width :chunk chunk
-                                          :style (assoc settings :x x :y y)
-                                          :visible? (and (pos? size) paint (pos? opacity)
-                                                         (not (#{"hidden" "collapse"} (:visibility style))))})})))
+                       :items (conj items {:kind :text :matrix matrix :text text :width width :cell cell :chunk chunk
+                                          :style (assoc settings :x x :y y) :visible? visible?})})))
                 (let [[tag attrs children] (node-parts child)]
                   (if (and (= :tspan tag) (not= "none" (:display attrs)))
                     (let [subspan (text-commands (assoc context :style style) attrs children position chunk)]
@@ -209,12 +224,15 @@
 
 (declare walk with-clip)
 
+(defn- child-items [context children]
+  (into [] (mapcat #(walk context %)) children))
+
 (defn- viewport-clip [matrix width height items]
   [{:kind :clip
     :paths [{:matrix matrix :segments (path-segments (rectangle-path 0 0 width height 0 0))}]
     :items items}])
 
-(defn- svg-viewport [{[pw ph] :viewport :keys [matrix] :as context} attrs children]
+(defn- svg-viewport [{[pw ph] :viewport :keys [matrix measure?] :as context} attrs children]
   (let [x (length-in (:x attrs) pw) y (length-in (:y attrs) ph)
         w (length-in (:width attrs pw) pw) h (length-in (:height attrs ph) ph)
         box (numbers (:viewBox attrs))
@@ -226,12 +244,12 @@
                            (assoc context :viewport (subvec box 2)
                                   :matrix (multiply local (viewport-map [w h] box (:preserveAspectRatio attrs))))
                            (assoc context :viewport [w h] :matrix local))
-            items (with-clip view-context (:clip-path attrs) (into [] (mapcat #(walk view-context %)) children))]
-        (if (or (empty? items) (= "visible" (:overflow attrs)))
+            items (with-clip view-context (:clip-path attrs) #(child-items % children))]
+        (if (or measure? (empty? items) (= "visible" (:overflow attrs)))
           items
           (viewport-clip local w h items))))))
 
-(defn image-item [{[vw vh] :viewport :keys [matrix]} attrs]
+(defn image-item [{[vw vh] :viewport :keys [matrix measure?]} attrs]
   (let [x (length-in (:x attrs) vw) y (length-in (:y attrs) vh)
         w (length-in (:width attrs) vw) h (length-in (:height attrs) vh)
         source (or (:xlink-href attrs) (:href attrs))]
@@ -240,7 +258,7 @@
             aspect (:preserveAspectRatio attrs)
             items [{:kind :image :source source :matrix local :size [w h] :aspect aspect
                     :opacity (min 1 (alpha (:opacity attrs)))}]]
-        (if (some-> aspect (str/ends-with? "slice"))
+        (if (and (not measure?) (some-> aspect (str/ends-with? "slice")))
           (viewport-clip local w h items)
           items)))))
 
@@ -259,16 +277,38 @@
                             (throw (ex-info "unsupported SVG clipping geometry" {})))))))))
         nodes))
 
-(defn- with-clip [{:keys [ids matrix viewport]} source items]
-  (if-let [[_ id] (some->> source (re-matches #"url\(#([^)]+)\)"))]
-    (let [[tag attrs children] (some-> (ids id) node-parts)]
-      (when-not (and (= tag :clipPath) (not= "objectBoundingBox" (:clipPathUnits attrs)))
-        (throw (ex-info "unsupported SVG clipping geometry" {})))
-      (let [paths (clipping-paths (multiply matrix (transform (:transform attrs))) viewport children)
-            rule (or (:rule (first paths)) (:clip-rule attrs))]
-        (when (and (seq items) (seq paths))
-          [{:kind :clip :paths paths :rule rule :items items}])))
-    items))
+(defn- geometry-box [items]
+  (let [points (mapcat (fn [{:keys [kind matrix segments size cell width style]}]
+                         (case kind
+                           :path (some-> (path-bounds matrix segments) v/box-corners)
+                           :image (let [[w h] size] (map #(project matrix %) (v/box-corners [0 0 w h])))
+                           :text (let [{:keys [x y]} style [top bottom] cell]
+                                   (map #(project matrix %)
+                                        (v/box-corners [x (+ y top) (+ x width) (+ y bottom)])))))
+                       items)]
+    (when (seq points) (v/points-box points))))
+
+(defn- bounding-box-matrix [context render]
+  ;; Measure in the clipped element's own space before applying its clip or paint.
+  (when-let [[l t r b] (geometry-box (render (assoc context :measure? true :matrix identity-matrix)))]
+    (when (and (< l r) (< t b))
+      [(- r l) 0 0 (- b t) l t])))
+
+(defn- with-clip [{:keys [ids matrix viewport measure?] :as context} source render]
+  (let [items (render context)
+        [_ id] (when (and (seq items) (not measure?)) (some->> source (re-matches #"url\(#([^)]+)\)")))]
+    (if-not id items
+      (let [[tag attrs children] (some-> (ids id) node-parts)
+            relative? (= "objectBoundingBox" (:clipPathUnits attrs))
+            transformed (multiply matrix (transform (:transform attrs)))
+            local (if relative?
+                    (some->> (bounding-box-matrix context render) (multiply transformed))
+                    transformed)]
+        (when-not (= tag :clipPath) (throw (ex-info "unsupported SVG clipping geometry" {})))
+        (when local
+          (let [paths (clipping-paths local viewport children)
+                rule (or (:rule (first paths)) (:clip-rule attrs))]
+            (when (seq paths) [{:kind :clip :paths paths :rule rule :items items}])))))))
 
 (defn- use-items [{[w h] :viewport :keys [matrix ids visiting warn!] :as context} attrs]
   (let [id (some-> (or (:href attrs) (:xlink-href attrs)) (subs 1))
@@ -283,44 +323,46 @@
         (walk context node))
       (warn! "missing or circular SVG references"))))
 
-(defn- walk [{:keys [matrix style viewport warn!] :as context} node]
+(defn- element-items [{:keys [matrix viewport warn! measure?] :as context} tag attrs children]
+  (cond
+    (#{:defs :symbol :mask :clipPath :marker :linearGradient :radialGradient :pattern} tag) nil
+    (and (not measure?) (:mask attrs) (not= "none" (:mask attrs))) (warn! "masked SVG elements")
+    (= :g tag) (child-items context children)
+    (= :svg tag) (svg-viewport context attrs children)
+    (= :use tag) (use-items context attrs)
+    (= :text tag) (text-items context attrs children)
+    (and (not measure?) (#{"hidden" "collapse"} (get-in context [:style :visibility]))) nil
+    (= :image tag) (image-item context attrs)
+    :else (when-let [segments (seq (geometry tag attrs viewport))]
+            (let [style (when-not measure? (path-style context attrs))]
+              (when (or measure? (:fill style) (:stroke style))
+                (when (and (not measure?)
+                           (some #(let [value (attrs %)] (and value (not= value "none")))
+                                 [:marker-start :marker-mid :marker-end]))
+                  (warn! "SVG markers"))
+                [{:kind :path :matrix matrix :style style :segments segments}])))))
+
+(defn- walk [{:keys [matrix style warn! measure?] :as context} node]
   (when (vector? node)
     (let [[tag attrs children] (node-parts node)]
       (try
-        (when (and (not= "none" (:display attrs)) (pos? (alpha (:opacity attrs))))
+        (when (and (not= "none" (:display attrs)) (or measure? (pos? (alpha (:opacity attrs)))))
           (let [context (assoc context :matrix (multiply matrix (transform (:transform attrs)))
-                               :style (inherit style attrs))
-                visible? (not (#{"hidden" "collapse"} (get-in context [:style :visibility])))]
-            (when (and (< (alpha (:opacity attrs)) 1) (not (#{:defs :symbol :image} tag)))
+                               :style (inherit style attrs))]
+            (when (and (not measure?) (< (alpha (:opacity attrs)) 1) (not (#{:defs :symbol :image} tag)))
               (warn! "partial SVG opacity"))
             (with-clip
               context (when (not= :svg tag) (:clip-path attrs))
-              (cond
-                (#{:defs :symbol :mask :clipPath :marker :linearGradient :radialGradient :pattern} tag) nil
-                (and (:mask attrs) (not= "none" (:mask attrs))) (warn! "masked SVG elements")
-                (= :g tag) (into [] (mapcat #(walk context %)) children)
-                (= :svg tag) (svg-viewport context attrs children)
-                (= :use tag) (use-items context attrs)
-                (= :text tag) (text-items context attrs children)
-                (not visible?) nil
-                (= :image tag) (image-item context attrs)
-                :else
-                (let [segments (geometry tag attrs viewport)
-                      style (path-style context attrs)]
-                  (when (and (seq segments) (or (:fill style) (:stroke style)))
-                    (when (some #(let [value (attrs %)] (and value (not= value "none")))
-                                [:marker-start :marker-mid :marker-end])
-                      (warn! "SVG markers"))
-                    [{:kind :path :matrix (:matrix context) :style style :segments segments}]))))))
+              #(element-items % tag attrs children))))
         (catch cljs.core.ExceptionInfo error
           (warn! (ex-message error)))))))
 
-(defn scene [node warn! text-width]
+(defn scene [node warn! measure-text]
   (let [nodes (tree-seq vector? (fn [node] (nth (node-parts node) 2)) node)
         ids (into {} (keep (fn [node]
                             (when (vector? node)
                               (when-let [id (:id (second (node-parts node)))] [id node])))) nodes)]
     (walk {:matrix identity-matrix :viewport [300 150] :ids ids :visiting #{}
-           :warn! warn! :text-width text-width
+           :warn! warn! :measure-text measure-text
            :style {:color "#000000" :fill "#000000" :stroke-width 1
                    :font-size 16 :font-family "Arial, sans-serif"}} node)))

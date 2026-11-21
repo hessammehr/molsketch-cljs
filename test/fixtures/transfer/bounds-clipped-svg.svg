@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="142" height="82" viewBox="0 0 142 82">
+  <defs>
+    <clipPath id="lens" clipPathUnits="objectBoundingBox">
+      <circle cx=".5" cy=".5" r=".43"/>
+    </clipPath>
+    <clipPath id="plot" clipPathUnits="objectBoundingBox" transform="translate(.025 0)">
+      <rect x=".175" y=".1" width=".6" height=".8"/>
+    </clipPath>
+    <path id="curve" d="M0 20 C8 -12 26 46 44 14 L44 38 H0 Z"/>
+  </defs>
+  <rect x="8" y="8" width="48" height="48" rx="4" fill="#E1ECF3"/>
+  <rect x="11" y="12" width="42" height="40" fill="#407D88" clip-path="url(#lens)"/>
+  <g transform="translate(69 25) rotate(-12)" clip-path="url(#plot)">
+    <rect width="54" height="48" fill="none" stroke="none"/>
+    <use href="#curve" x="5" y="4" fill="#AD7C24"/>
+    <path d="M3 28H52" fill="none" stroke="#473E36" stroke-width="1.2"/>
+  </g>
+</svg>

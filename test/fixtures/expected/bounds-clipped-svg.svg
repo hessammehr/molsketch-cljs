@@ -1,0 +1,18 @@
+<svg height="73.5pt" viewBox="-6 -6 118.5 73.5" width="118.5pt" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><g shape-rendering="geometricPrecision"><g data-svg-artwork="1" transform="matrix(0.75 0 0 0.75 0 0)"><svg height="82" viewBox="0 0 142 82" width="142" x="0" y="0">
+  <defs>
+    <clipPath clipPathUnits="objectBoundingBox" id="svg-artwork--1-0">
+      <circle cx=".5" cy=".5" r=".43"></circle>
+    </clipPath>
+    <clipPath clipPathUnits="objectBoundingBox" id="svg-artwork--1-1" transform="translate(.025 0)">
+      <rect height=".8" width=".6" x=".175" y=".1"></rect>
+    </clipPath>
+    <path d="M0 20 C8 -12 26 46 44 14 L44 38 H0 Z" id="svg-artwork--1-2"></path>
+  </defs>
+  <rect fill="#E1ECF3" height="48" rx="4" width="48" x="8" y="8"></rect>
+  <rect clip-path="url(#svg-artwork--1-0)" fill="#407D88" height="40" width="42" x="11" y="12"></rect>
+  <g clip-path="url(#svg-artwork--1-1)" transform="translate(69 25) rotate(-12)">
+    <rect fill="none" height="48" stroke="none" width="54"></rect>
+    <use fill="#AD7C24" href="#svg-artwork--1-2" x="5" y="4"></use>
+    <path d="M3 28H52" fill="none" stroke="#473E36" stroke-width="1.2"></path>
+  </g>
+</svg></g></g></svg>

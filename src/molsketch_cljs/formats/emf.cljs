@@ -114,8 +114,11 @@
 
 (defn- measure-text [{:keys [font-size] :as style} text]
   (let [{:keys [family bold? italic?]} (font-settings style)
-        font (str family (when bold? " Bold") (when italic? " Italic"))]
-    (typography/measure-run {:font font :font-size font-size} {:text text})))
+        font (str family (when bold? " Bold") (when italic? " Italic"))
+        style {:font font :font-size font-size}
+        {:keys [units ascent descent]} (:metrics (typography/font style {}))
+        scale (/ font-size units)]
+    (assoc (typography/measure-run style {:text text}) :cell [(* (- ascent) scale) (* (- descent) scale)])))
 
 (defn- text-advances [style text]
   (let [{:keys [width glyphs]} (measure-text style text)]
@@ -224,8 +227,7 @@
                     [(record :restore-dc [-1])]))))
 
 (defn- svg-records [{:keys [warn!] :as frame} node]
-  (let [text-width (fn [style text] (:width (measure-text style text)))
-        items (clipping/prepare (embedded-svg/scene node warn! text-width) warn! measure-text)
+  (let [items (clipping/prepare (embedded-svg/scene node warn! measure-text) warn! measure-text)
         local-frame (assoc frame :page-project (:project frame) :project #(mapv units %) :transformed? true)]
     (when (seq items)
       (concat [(record :save-dc [])]
