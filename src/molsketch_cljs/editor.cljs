@@ -2644,7 +2644,9 @@
       (assoc state :message "Select or point at a bracket"))))
 
 (defn cycle-radical [state]
-  (change-atoms state #(atoms/update-node % {:radical (get {0 2 2 3 3 1 1 0} (:radical % 0) 0)})))
+  (update-selected-atoms state
+                         (fn [doc id]
+                           (m/edit-atom doc id (atoms/cycle-radical doc id)))))
 
 (defn begin-atom-edit [state position]
   (let [base (document state) ids (m/selection-nodes base (active-selection state))
@@ -2695,23 +2697,25 @@
   (let [parsed (atoms/properties fields)
         changed (into (set/intersection edited-fields #{:label :hydrogens})
                       (filter #(not= (get fields %) (get initial %))) (keys fields))
-        properties (if id (select-keys parsed (mapcat atom-field-properties changed)) parsed)]
-    (if (and (edited-fields :charge) (not (edited-fields :hydrogens)))
+        properties (if id (select-keys parsed (mapcat atom-field-properties changed)) parsed)
+        valence-edits (select-keys properties (filter edited-fields [:charge :radical]))]
+    (if (and (seq valence-edits) (not (edited-fields :hydrogens)))
       (let [node (get-in base [:nodes id] {})
-            ;; Rebuild the formula before the separate Charge field was changed.
-            seed (cond-> (dissoc properties :charge)
-                   (edited-fields :label) (assoc :charge (:charge (atoms/parse-label (:label fields)))))
+            edited-keys (keys valence-edits)
+            ;; Rebuild the typed formula before applying separate charge or spin controls.
+            formula (when (edited-fields :label) (atoms/parse-label (:label fields)))
+            seed (cond-> (apply dissoc properties edited-keys)
+                   formula (into (map (fn [key] [key (formula key)]) edited-keys)))
             seed (atoms/update-node node seed)
-            charge (when (not= (:charge seed 0) (:charge parsed))
-                     (atoms/charge-properties seed (if id (m/bond-order base id) 0) (:charge parsed)))]
-        (merge properties charge))
+            edits (atoms/with-valence-hydrogens seed (if id (m/bond-order base id) 0) valence-edits)]
+        (merge properties edits))
       properties)))
 
 (defn change-atom-field [state field value]
   (let [{:keys [base id position fields abbreviation? replacement? edited-fields] :as draft} (:atom-edit state)
         fields (assoc fields field value)
         edited-fields (cond-> (conj (or edited-fields #{}) field)
-                        (= field :label) (disj :charge :hydrogens))
+                        (= field :label) (disj :charge :radical :hydrogens))
         draft (assoc draft :fields fields :edited-fields edited-fields)
         state (assoc state :atom-edit draft)]
     (try

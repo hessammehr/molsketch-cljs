@@ -674,7 +674,7 @@
             (#{"-" "−"} key) (do (swap! app-state editor/adjust-charge -1 true) true)
             (or (= key "‡") (and (= lower "g") (.-shiftKey event) (not (.-altKey event))))
             (do (when-not (.-repeat event) (swap! app-state editor/toggle-transition-state)) true)
-            (= key ".") (do (swap! app-state editor/cycle-radical) true)
+            (= key ".") (do (when-not (.-repeat event) (swap! app-state editor/cycle-radical)) true)
             (and (= lower "v") (.-shiftKey event))
             (do (when-not (.-repeat event)
                   (swap! app-state editor/select-molecule (item-menu/keyboard-target state) false)) true)
@@ -2023,6 +2023,7 @@
      ["Chlorine, nitrogen, oxygen aliases" "L W Q"]
      ["Add a bond to an atom" "0 / 1"] ["Double bond left / right / centre" "L / R / C"]
      ["Adjust charge on atom or brackets" "+ / −"]
+     ["Cycle radical state at an atom" "."]
      ["Toggle the transition-state mark on brackets" "Shift + G"]
      ["Switch aromatic ring depiction" "M"]
      ["Invert a stereocentre" "Shift + I"]

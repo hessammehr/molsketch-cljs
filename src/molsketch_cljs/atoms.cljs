@@ -231,11 +231,11 @@
                  (update-node (assoc properties :label label) inherited-font))]
     (assoc atom :replace-source-atom? true :clear-source-stereo? true)))
 
-(defn- ordinary-charge-hydrogens [node order]
+(defn- ordinary-hydrogens [node order]
   (let [{:keys [elem charge] :or {elem :C charge 0}} node]
     (when (or (zero? charge) (contains? m/charged-valences [elem charge]))
       (when-let [valence (first (filter #(>= % order) (m/allowed-valences node)))]
-        (- valence order)))))
+        (- valence order (m/radical-valence node))))))
 
 (defn charge-properties
   "Adjust an ordinary explicit hydrogen count when changing formal charge."
@@ -244,18 +244,56 @@
         changed {:charge charge-after}
         hydrogens (when (and (not= charge target) (some? hydrogen-count) (nil? valence) (nil? abbreviation)
                              (zero? (or radical 0)) (simple-label? node))
-                    (let [before (ordinary-charge-hydrogens node order)
-                          after (ordinary-charge-hydrogens (assoc node :charge target) order)]
+                    (let [before (ordinary-hydrogens node order)
+                          after (ordinary-hydrogens (assoc node :charge target) order)]
                       (when (and (= before hydrogen-count) (int? after)) after)))]
     (cond-> changed (some? hydrogens) (assoc :hydrogen-count hydrogens))))
 
+(defn- radical-hydrogens [node order radical]
+  (when (and (nil? (:valence node)) (simple-label? node))
+    (ordinary-hydrogens (assoc node :radical radical) order)))
+
+(defn- radical-available? [node order radical]
+  (or (zero? radical)
+      (and (not (:abbreviation node))
+           (not (neg? (or (radical-hydrogens node order radical) 0))))))
+
+(defn radical-properties
+  "Adjust a conventional written hydrogen count when changing radical state."
+  [node order radical]
+  (let [current (:radical node 0)
+        target (or radical 0)
+        after (radical-hydrogens node order target)]
+    (when (and (not= current target) (not (radical-available? node order target)))
+      (throw (ex-info (if (:abbreviation node)
+                        "Expand the abbreviation before choosing a radical site"
+                        "This radical state needs room in the atom's valence") {})))
+    (cond-> {:radical radical}
+      (and (not= current target) (int? after) (<= 0 after)
+           (= (:hydrogen-count node) (radical-hydrogens node order current)))
+      (assoc :hydrogen-count after))))
+
+(defn with-valence-hydrogens [node order properties]
+  (let [charge (when (contains? properties :charge) (charge-properties node order (:charge properties)))
+        radical (when (contains? properties :radical)
+                  (radical-properties (merge node charge) order (:radical properties)))]
+    (merge properties charge radical)))
+
 (defn update-atom [document id properties]
   (let [node (get-in document [:nodes id])
-        adjust-hydrogens? (and (contains? properties :charge)
-                               (not-any? #(contains? properties %) [:elem :label :radical :hydrogen-count]))
-        properties (cond-> properties
-                     adjust-hydrogens? (merge (charge-properties node (m/bond-order document id) (:charge properties))))]
+        properties (if (and (some #(contains? properties %) [:charge :radical])
+                            (not-any? #(contains? properties %) [:elem :label :hydrogen-count]))
+                     (with-valence-hydrogens node (m/bond-order document id) properties)
+                     properties)]
     (update-node node properties (get-in document [:style :font]))))
+
+(defn cycle-radical [document id]
+  (let [node (get-in document [:nodes id])
+        order (m/bond-order document id)
+        next-state #(get {0 2 2 3 3 1 1 0} % 0)
+        candidates (take 3 (rest (iterate next-state (:radical node 0))))
+        radical (or (first (filter #(radical-available? node order %) candidates)) 2)]
+    (update-atom document id {:radical radical})))
 
 (defn adjust-charge [document id delta]
   (let [charge (get-in document [:nodes id :charge] 0)]

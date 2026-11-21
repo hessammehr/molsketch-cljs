@@ -1,5 +1,6 @@
 (ns molsketch-cljs.atoms-test
   (:require [cljs.test :refer-macros [deftest is async]]
+            [molsketch-cljs.annotations :as annotations]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.construction :as construction]
@@ -302,6 +303,48 @@
                   (editor/change-atom-field :charge "-1"))
         edited (editor/document (editor/apply-atom-edit draft))]
     (is (= [:O -1 0] ((juxt :elem :charge :hydrogen-count) (get-in edited [:nodes 1]))))))
+
+(deftest radical-changes-keep-ordinary-explicit-counts-in-step-with-valence
+  (let [source (assoc-in ethanol [:nodes 3 :hydrogen-count] 1)
+        start (assoc (editor/create source) :selection #{[:nodes 3]})
+        doublet (editor/cycle-radical start)
+        restored (editor/cycle-radical doublet)
+        direct (annotations/toggle-doublet source 3)
+        draft (-> (editor/begin-atom-edit start [0 0])
+                  (editor/change-atom-field :radical "2"))
+        properties #(select-keys (get-in % [:nodes 3]) [:elem :radical :hydrogen-count])]
+    (is (= {:elem :O :radical 2 :hydrogen-count 0}
+           (properties (editor/document doublet))
+           (properties direct)
+           (properties (editor/document draft))))
+    (is (= (properties source) (properties (editor/document restored))))
+    (is (= source (editor/document (editor/undo doublet))))
+    (is (= "0" (get-in draft [:atom-edit :preview-hydrogens])))
+    (is (= 1 (get-in (editor/document (editor/change-atom-field draft :hydrogens "1")) [:nodes 3 :hydrogen-count])))))
+
+(deftest radical-cycle-respects-bond-order-and-keeps-custom-counts
+  (doseq [[elem order hydrogens charges expected]
+          [[:C 1 3 {} [[2 2] [3 1] [1 1] [nil 3]]]
+           [:N 1 2 {} [[2 1] [3 0] [1 0] [nil 2]]]
+           [:C 3 1 {} [[2 0] [nil 1]]]
+           [:O 1 2 {:charge 1} [[2 1] [3 0] [1 0] [nil 2]]]
+           [:O 1 3 {} [[2 3] [nil 3]]]]]
+    (let [source (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 (merge {:pos [14 0] :elem elem :hydrogen-count hydrogens} charges)})
+                     (m/connect 1 2 {:order order}))
+          states (rest (iterate editor/cycle-radical (assoc (editor/create source) :selection #{[:nodes 2]})))]
+      (is (= expected (mapv (comp (juxt :radical :hydrogen-count) #(get-in % [:nodes 2]) editor/document)
+                            (take (count expected) states))))))
+  (let [source (reduce #(m/connect %1 1 %2)
+                       (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [-14 0]} 3 {:pos [14 0]}
+                                              4 {:pos [0 -14]} 5 {:pos [0 14]}})
+                       [2 3 4 5])
+        state (editor/cycle-radical (assoc (editor/create source) :selection #{[:nodes 1]}))]
+    (is (= source (editor/document state)))
+    (is (re-find #"needs room" (:message state))))
+  (let [node (atoms/update-node {:pos [14 0]} {:label "Boc"})
+        source (assoc m/blank :nodes {1 node})]
+    (is (thrown-with-msg? js/Error #"Expand the abbreviation"
+                          (annotations/toggle-doublet source 1)))))
 
 (deftest benzoate-retains-its-charge-when-resaved-in-chemdraw
   (async done

@@ -7669,6 +7669,102 @@ test("resize a bracket pair independently around stationary chemistry", async t 
   }
 });
 
+test("turn written amine and alcohol hydrogens into editable radical sites", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const marks = canvas.locator('[data-chemical-symbol="electron"]');
+  const inspector = page.getByRole("dialog", { name: "Edit atom" });
+  const input = inspector.getByRole("textbox", { name: "Atom or label" });
+  const file = tools.getByText("File", { exact: true });
+  for (const [x, label] of [[340, "NH2"], [530, "18OH"]]) {
+    await tool("Bond");
+    await drag([x - 36, 315], [x, 315]);
+    await tool("Text");
+    await click(x, 315);
+    await input.fill(label);
+    await input.press("Enter");
+    await inspector.waitFor({ state: "detached" });
+    await canvas.getByText(label, { exact: true }).waitFor();
+  }
+  await countBonds(2);
+  await tool("Select");
+  await page.mouse.move(...await point([340, 315]));
+  await canvas.focus();
+  await page.keyboard.down(".");
+  await page.keyboard.down(".");
+  await page.keyboard.up(".");
+  await canvas.getByText("NH", { exact: true }).waitFor();
+  await marks.first().waitFor();
+  assert.equal(await marks.count(), 1);
+  await canvas.press("ControlOrMeta+z");
+  await canvas.getByText("NH2", { exact: true }).waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await canvas.getByText("NH", { exact: true }).waitFor();
+
+  await tools.getByLabel("Charges, radicals and lone pairs", { exact: true }).click();
+  await tool("Toggle free radical on atom");
+  await click(530, 315);
+  await canvas.getByText("18O", { exact: true }).waitFor();
+  await marks.nth(1).waitFor();
+  await click(530, 315);
+  await canvas.getByText("18OH", { exact: true }).waitFor();
+  await marks.nth(1).waitFor({ state: "detached" });
+
+  await tool("Text");
+  await click(530, 315);
+  await inspector.getByRole("button", { name: "Atom properties", exact: true }).click();
+  const spin = inspector.getByRole("combobox", { name: /^Radical/ });
+  const hydrogens = inspector.getByRole("textbox", { name: "Hydrogen count", exact: true });
+  await spin.selectOption("2");
+  await canvas.getByText("18O", { exact: true }).waitFor();
+  assert.equal(await hydrogens.inputValue(), "0");
+  await spin.selectOption("0");
+  await canvas.getByText("18OH", { exact: true }).waitFor();
+  assert.equal(await hydrogens.inputValue(), "1");
+  await spin.selectOption("2");
+  await inspector.getByRole("button", { name: "Apply", exact: true }).click();
+  await inspector.waitFor({ state: "detached" });
+  await tool("Select");
+  await click(650, 340);
+  await screenshot(page, "written-radical-sites.png");
+  await canvas.press("?");
+  await tools.getByText("Cycle radical state at an atom", { exact: true }).waitFor();
+  await canvas.press("?");
+
+  async function save(format, keep = false) {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder && keep) await download.saveAs(resolve(folder, `written-radical-sites.${format}`));
+    return readFile(await download.path());
+  }
+  const smiles = "C[18O].C[NH]";
+  assert.equal((await save("smiles")).toString().trim(), smiles);
+  const files = [];
+  for (const format of ["cdx", "cdxml", "svg", "sdf"]) {
+    files.push({ name: `written-radical-sites.${format}`, mimeType: "application/octet-stream", buffer: await save(format, true) });
+  }
+  files.push({ name: "native-written-radical-sites.cdxml", mimeType: "application/xml",
+    buffer: await readFile(new URL("../fixtures/native/written-radical-sites.cdxml", import.meta.url)) });
+  for (const item of files) {
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(item);
+    await countBonds(2);
+    if (item.name.endsWith(".sdf")) {
+      await canvas.getByText("NH•", { exact: true }).waitFor();
+      await canvas.getByText("18O•", { exact: true }).waitFor();
+    } else {
+      await canvas.getByText("NH", { exact: true }).waitFor();
+      await canvas.getByText("18O", { exact: true }).waitFor();
+      await marks.nth(1).waitFor();
+    }
+    assert.equal((await save("smiles")).toString().trim(), smiles);
+  }
+});
+
 test("draw a bracketed charged radical annotation from icon drawers", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const file = tools.getByText("File", { exact: true });
