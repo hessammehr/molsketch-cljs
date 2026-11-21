@@ -118,6 +118,14 @@
       (.then #(message! session %))
       (.catch #(message! session (str "Could not copy: " (.-message %))))))
 
+(defn copy-chemdraw! [session]
+  (let [failed! #(message! session (str "Could not copy for ChemDraw: " (.-message %)))]
+    (try
+      (-> (transfer/copy-chemdraw (exported session))
+          (.then #(message! session %))
+          (.catch failed!))
+      (catch :default error (failed! error)))))
+
 (defn cut! [{:keys [app-state] :as session}]
   (let [state @app-state]
     (cond
@@ -657,6 +665,9 @@
             (do (when-not (.-repeat event) (swap! app-state (if (.-shiftKey event) editor/redo editor/undo))) true)
             (and command (= lower "y")) (do (when-not (.-repeat event) (swap! app-state editor/redo)) true)
             (and command (= lower "a")) (do (swap! app-state assoc :selection (m/all-items (current session))) true)
+            (and command (.-altKey event) (not (.-shiftKey event))
+                 (or (= lower "c") (= "KeyC" (.-code event))))
+            (do (when-not (.-repeat event) (copy-chemdraw! session)) true)
             (and command (= lower "c")) (do (if (.-shiftKey event) (copy-smiles! session) (copy! session)) true)
             (and command (= lower "x")) (do (when-not (.-repeat event) (cut! session)) true)
             (and command (= lower "k") (.-shiftKey event)) (do (agent-panel/open! app-state) true)
@@ -1736,6 +1747,7 @@
                                (set! (.-value input) "")))}]
       [menu-action session "Save editable drawing" #(save! session :native) {:title "⌘/Ctrl-S"}]
       [menu-action session "Copy vector artwork" #(copy! session) {:title "⌘/Ctrl-C"}]
+      [menu-action session "Copy for ChemDraw" #(copy-chemdraw! session) {:title "CDXML text (⌘/Ctrl-Alt-C)"}]
       [menu-action session "Copy SMILES" #(copy-smiles! session) {:title "⌘/Ctrl-Shift-C"}]
       [:div.toolbox-rule]
       [menu-choice "Export format" (name export-format)
@@ -2073,6 +2085,7 @@
      ["Invert a stereocentre" "Shift + I"]
      ["Reshape an atom / duplicate a selection" "Option/Alt + drag"]
      ["Undo / redo" "⌘/Ctrl + Z / Shift + Z"] ["Copy as SMILES" "⌘/Ctrl + Shift + C"]
+     ["Copy for ChemDraw" "⌘/Ctrl + Alt + C"]
      ["Pan canvas" "Space + drag"] ["Fit drawing away from an atom / fit selection" "F / Shift + F"]
      ["Cancel or return to Select" "Esc"]]]])
 

@@ -77,6 +77,34 @@
     (.then (.arrayBuffer file) read-binary)
     (.then (.text file) #(read-text % (.-name file) style))))
 
+(defn- write-deferred-text [clipboard text]
+  ;; WebKit requires initiating the write during the original click or key press.
+  (if (and (exists? js/ClipboardItem) (.-write clipboard))
+    (.write clipboard
+            #js [(js/ClipboardItem.
+                  #js {"text/plain" (.then text #(js/Blob. #js [%] #js {:type "text/plain"}))})])
+    (.then text #(.writeText clipboard %))))
+
+(defn copy-chemdraw [document]
+  (cond
+    (empty? (m/all-items document))
+    (js/Promise.reject (js/Error. "Draw or select artwork first."))
+
+    (not (some-> js/navigator .-clipboard))
+    (js/Promise.reject (js/Error. "Clipboard access is unavailable. Use Save CDXML."))
+
+    :else
+    (let [clipboard (.-clipboard js/navigator)
+          ordered? (some #(m/tetrahedral-order document %) (keys (:nodes document)))
+          prepared (if ordered? (chemistry/prepare-chemdraw-stereo document) document)
+          write (if ordered?
+                  (write-deferred-text clipboard (.then prepared cdxml/write-for-transfer))
+                  (.writeText clipboard (cdxml/write-for-transfer document)))]
+      (-> (js/Promise.all #js [prepared write])
+          (.then (fn [[document]]
+                   (str/join " · " (cons "CDXML copied. Use Paste Special in ChemDraw."
+                                         (cdxml/export-warnings document)))))))))
+
 (defn copy-smiles [document]
   (-> (reaction-smiles/write document)
       (.then (fn [text]

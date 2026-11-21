@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createReadStream } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, resolve, sep } from "node:path";
 import { after, before, test } from "node:test";
@@ -5043,6 +5043,69 @@ test("assemble Kanamycin A from chair templates and share two glycosidic oxygens
   }
 });
 
+test("copy an editable ChemDraw route without the neighbouring drawing", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  const status = page.getByRole("status");
+  const copied = () => page.evaluate(() => navigator.clipboard.readText());
+  const parse = text => new DOMParser().parseFromString(text, "application/xml");
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const source = await readFile(new URL("../fixtures/transfer/branched-cycle.cdxml", import.meta.url));
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles({ name: "branched-cycle.cdxml", buffer: source,
+    mimeType: "application/xml" });
+  await countBonds(33);
+  const firstShaft = canvas.locator('path[fill="none"][stroke-width]').first();
+  const arrow = await firstShaft.evaluate(path => {
+    const point = path.getPointAtLength(path.getTotalLength() * 0.5).matrixTransform(path.getScreenCTM());
+    return [point.x, point.y];
+  });
+  await tool("5-ring");
+  await click(1140, 680);
+  await countBonds(38);
+  await canvas.press("Escape");
+  await file.click();
+  await tool("Copy for ChemDraw");
+  await status.getByText(/^CDXML copied\./).waitFor();
+  assert.equal(parse(await copied()).getElementsByTagName("b").length, 38);
+  await page.mouse.move(...arrow);
+  await canvas.press("Shift+Space");
+  await status.getByText("Reaction route selected", { exact: true }).waitFor();
+  // Option-C produces ç on a Mac. The physical key still invokes the shortcut.
+  await canvas.dispatchEvent("keydown", { key: "ç", code: "KeyC", altKey: true, metaKey: true });
+  await status.getByText(/^CDXML copied\./).waitFor();
+  const payload = await copied();
+  const xml = parse(payload);
+  assert.equal(xml.getElementsByTagName("b").length, 33);
+  const steps = [...xml.getElementsByTagName("step")];
+  assert.equal(steps.length, 5);
+  assert.equal(steps.filter(step => (step.getAttribute("ReactionStepAtomMap") ?? "").trim()).length, 1);
+  const texts = [...xml.getElementsByTagName("s")].map(run => run.textContent);
+  for (const condition of ["Ring reduction", "Side product", "Starting material"]) assert.ok(texts.includes(condition));
+  await countBonds(38);
+  assert.equal(await canvas.locator("[data-transform-frame]").count(), 1);
+  const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+  if (folder) await writeFile(resolve(folder, "copied-for-chemdraw.cdxml"), payload);
+
+  await file.click();
+  await tool("New drawing");
+  await countBonds(0);
+  await canvas.press("Control+Alt+c");
+  await status.getByText(/Draw or select artwork first/).waitFor();
+  assert.equal(await copied(), payload);
+  await canvas.evaluate((element, xml) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", xml);
+    element.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  }, payload);
+  await countBonds(33);
+  await canvas.getByText("Ring reduction", { exact: true }).waitFor();
+  await canvas.press("ControlOrMeta+Shift+k");
+  const snapshot = JSON.parse(await page.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  assert.equal(snapshot.schemes[0].steps.length, 5);
+  assert.equal(snapshot.schemes[0].steps.flatMap(step => step["atom-map"]).length, 1);
+});
+
 test("copy and edit ChemDraw stereocentres stored without drawn wedges", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   const file = tools.getByText("File", { exact: true });
@@ -5075,6 +5138,15 @@ test("copy and edit ChemDraw stereocentres stored without drawn wedges", async t
     return { name, buffer: await readFile(await download.path()) };
   }
   await open("ordered-stereocentres.cdxml", source);
+  assert.equal(await markedBonds.count(), 0);
+  await copySMILES(identity);
+  await file.click();
+  await tool("Copy for ChemDraw");
+  await status.getByText(/^CDXML copied\./).waitFor();
+  const copiedXML = await page.evaluate(() => navigator.clipboard.readText());
+  const copied = new DOMParser().parseFromString(copiedXML, "application/xml");
+  assert.equal([...copied.getElementsByTagName("b")].filter(bond =>
+    /^(?:Wedge|WedgedHash)(?:Begin|End)$/.test(bond.getAttribute("Display") ?? "")).length, 3);
   assert.equal(await markedBonds.count(), 0);
   await copySMILES(identity);
   await screenshot(page, "ordered-stereocentres-open.png");

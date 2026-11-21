@@ -13,7 +13,10 @@
             [molsketch-cljs.formats.native :as native]
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.formats.xml :as xml]
-            [molsketch-cljs.cdxml-test :refer [source]]))
+            [molsketch-cljs.reaction-smiles :as reaction-smiles]
+            [molsketch-cljs.util :as v]
+            [molsketch-cljs.cdxml-test :refer [source]]
+            ["fs" :as fs]))
 
 (deftest inserted-smiles-retains-live-drawing-defaults
   (async done
@@ -82,6 +85,40 @@
                  (is (= source (cdxml/write document)))
                  (done)))
         (.catch (fn [error] (is false (str error)) (done))))))
+
+(deftest chemdraw-clipboard-paste-keeps-styled-route-and-mapped-chemistry
+  (async done
+    (let [read-clipboard #(transfer/read-text (fs/readFileSync % "utf8"))
+          sources [(read-clipboard "test/fixtures/transfer/clipboard-route.cdxml")
+                   (read-clipboard "test/fixtures/native/clipboard-route.cdxml")]
+          assignments (fn [document]
+                        (mapv #(select-keys % [:reactants :products :above :below :atom-map])
+                              (mapcat val (:schemes document))))
+          styled-captions (fn [document]
+                            (into {} (for [[id object] (:objects document) :when (= :text (:kind object))]
+                                       [id (mapv #(select-keys % [:text :size :face :font :color]) (:runs object))])))]
+      (-> (js/Promise.all (into-array sources))
+          (.then
+           (fn [[authored pasted]]
+             (is (= 33 (count (:nodes authored)) (count (:nodes pasted))))
+             (is (= 33 (count (:bonds authored)) (count (:bonds pasted))))
+             (is (= 5 (count (assignments authored))))
+             (is (= (assignments authored) (assignments pasted)))
+             (is (= [[29 40]] (vec (mapcat :atom-map (assignments pasted)))))
+             (is (= (styled-captions authored) (styled-captions pasted)))
+             (doseq [[id node] (:nodes authored)]
+               (is (< (v/distance (:pos node) (get-in pasted [:nodes id :pos])) 0.006)))
+             (let [accent (drawing/style pasted (get-in pasted [:bonds 7]))
+                   plain (drawing/style pasted (get-in pasted [:bonds 8]))]
+               (is (= "#0a805e" (:color accent)))
+               (is (< (abs (- 1.7 (:line-width accent))) 0.0001))
+               (is (< (abs (- 1.45 (:line-width plain))) 0.0001)))
+             (js/Promise.all #js [(reaction-smiles/write authored) (reaction-smiles/write pasted)])))
+          (.then (fn [[authored pasted]]
+                   (is (= authored pasted))
+                   (is (= 5 (count (str/split-lines pasted))))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
 
 (deftest svg-clipboard-url-retains-editable-data-and-unicode
   (async done
