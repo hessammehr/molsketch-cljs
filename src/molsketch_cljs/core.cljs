@@ -25,6 +25,7 @@
             [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.symbols :as symbols]
             [molsketch-cljs.tool-icons :as tool-icons]
+            [molsketch-cljs.touch :as touch]
             [molsketch-cljs.typography :as typography]
             [molsketch-cljs.selection :as picking]
             [molsketch-cljs.events :as events]
@@ -50,7 +51,7 @@
 
 (defn new-drawing! [{:keys [app-state] :as session}]
   (swap! app-state #(-> % (editor/commit m/blank)
-                       (dissoc :cursor :last-insert :template :template-point :pending-imports :pending-open)
+                       (dissoc :cursor :last-insert :template :template-point :pending-imports :pending-open :touch)
                        (assoc :selection #{} :hover nil :tool :select :view {:x -20 :y -20 :zoom 2.5})))
   (message! session "New drawing"))
 
@@ -798,7 +799,7 @@
 
 (defn leave-editor! [app-state]
   (swap! app-state (fn [state]
-                     (cond-> (dissoc state :item-menu :structure-preview :branch-edit)
+                     (cond-> (dissoc (touch/clear state) :item-menu :structure-preview :branch-edit)
                        (:nudge state) editor/finish-nudge
                        (:gesture state) editor/cancel
                        (:space state) (dissoc :space :space-panned?)))))
@@ -2533,28 +2534,51 @@
     :chain "Drag to draw a chain"
     nil)))
 
+(defn- touch-event? [event] (= "touch" (.-pointerType event)))
+
 (defn canvas-pointer-down! [{:keys [app-state] :as session} event]
   (when (#{0 1} (.-button event))
     (.preventDefault event)
     (let [canvas (.-currentTarget event)
-          point (point session event)
+          id (.-pointerId event)
           modifiers (modifiers session event)]
       (.focus canvas)
-      (if (and (:structure-preview @app-state) (not (:pan modifiers)))
+      (cond
+        (touch-event? event)
+        (when-let [position (events/svg-point canvas event)]
+          (.setPointerCapture canvas id)
+          (swap! app-state touch/press id position modifiers))
+        (:touch @app-state) nil
+        (and (:structure-preview @app-state) (not (:pan modifiers)))
         (finish-structure-preview! session false)
-        (do (.setPointerCapture canvas (.-pointerId event))
-            (swap! app-state editor/pointer-down point modifiers))))))
+        :else (do (.setPointerCapture canvas id)
+                  (swap! app-state editor/pointer-down (point session event) modifiers))))))
+
+(defn- canvas-pointer-change! [{:keys [app-state] :as session} event phase]
+  (if (touch-event? event)
+    (let [id (.-pointerId event)]
+      (if (= :cancel phase) (swap! app-state touch/cancel id)
+        (when-let [position (events/svg-point (.-currentTarget event) event)]
+          (swap! app-state (case phase :move touch/move :up touch/release)
+                 id position (modifiers session event)))))
+    (when-not (:touch @app-state)
+      (case phase
+        :move (swap! app-state editor/pointer-move (point session event) (modifiers session event))
+        :up (when (:gesture @app-state) (swap! app-state editor/pointer-up (point session event) (modifiers session event)))
+        :cancel (swap! app-state editor/cancel-gesture)))))
 
 (defn canvas-context-menu! [{:keys [app-state] :as session} event]
   (.preventDefault event)
-  (let [at (point session event)
-        targets (editor/targets-at @app-state at)]
-    (item-menu/open! app-state (.-currentTarget event) targets [(.-clientX event) (.-clientY event)] at)))
+  (when-not (= :navigate (get-in @app-state [:touch :mode]))
+    (let [at (point session event)
+          targets (editor/targets-at @app-state at)]
+      (when (item-menu/open! app-state (.-currentTarget event) targets [(.-clientX event) (.-clientY event)] at)
+        (swap! app-state touch/clear)))))
 
 (defn canvas-double-click! [{:keys [app-state] :as session} event]
   (let [state @app-state]
     (when (and (#{:select :lasso} (:tool state))
-               (not-any? state [:reaction-edit :reaction-extension :alignment :structure-preview :branch-edit :alternative-edit]))
+               (not-any? state [:touch :reaction-edit :reaction-extension :alignment :structure-preview :branch-edit :alternative-edit]))
       (let [point (point session event)
             document (editor/document state)]
         (when-let [[kind id :as item] (editor/hover-target state point)]
@@ -2664,10 +2688,11 @@
                     :tab-index 0
                     :on-context-menu #(canvas-context-menu! session %)
                     :on-pointer-down #(canvas-pointer-down! session %)
-                    :on-pointer-move #(swap! app-state editor/pointer-move (point session %) (modifiers session %))
-                    :on-pointer-leave #(swap! app-state editor/pointer-leave)
-                    :on-pointer-up #(when (:gesture @app-state) (swap! app-state editor/pointer-up (point session %) (modifiers session %)))
-                    :on-pointer-cancel #(swap! app-state editor/cancel-gesture)
+                    :on-pointer-move #(canvas-pointer-change! session % :move)
+                    :on-pointer-leave #(when-not (:touch @app-state) (swap! app-state editor/pointer-leave))
+                    :on-pointer-up #(canvas-pointer-change! session % :up)
+                    :on-pointer-cancel #(canvas-pointer-change! session % :cancel)
+                    :on-lost-pointer-capture #(when (touch-event? %) (swap! app-state touch/cancel (.-pointerId %)))
                     :on-double-click #(canvas-double-click! session %)
                     :on-wheel #(do (.preventDefault %)
                                    (zoom-at! session (point session %) (js/Math.exp (* -0.001 (.-deltaY %)))

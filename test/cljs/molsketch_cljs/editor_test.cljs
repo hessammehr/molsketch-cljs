@@ -10,8 +10,23 @@
             [molsketch-cljs.groups :as groups]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.templates :as templates]
+            [molsketch-cljs.touch :as touch]
             [molsketch-cljs.util :as v]
             [molsketch-cljs.model-test :refer [ethanol]]))
+
+(deftest the-finger-left-after-a-pinch-continues-panning
+  (let [initial (assoc (e/create ethanol) :tool :element :element-tool :N :selection #{[:nodes 1]})
+        two-fingers (-> initial (touch/press 4 [100 120] {}) (touch/press 6 [240 120] {}))
+        zoomed (touch/move two-fingers 6 [280 120] {})
+        remaining (touch/release zoomed 6 [280 120] {})
+        fixed (e/view-point (:view remaining) [100 120])
+        panned (touch/move remaining 4 [140 155] {})
+        done (touch/release panned 4 [140 155] {})]
+    (is (= (:zoom (:view zoomed)) (:zoom (:view done))))
+    (is (< (v/distance fixed (e/view-point (:view done) [140 155])) 1e-8))
+    (is (identical? (:history initial) (:history done)))
+    (is (= (:selection initial) (:selection done)))
+    (is (nil? (:touch done)))))
 
 (deftest pointer-targets-drawn-bond-strokes
   (let [base (assoc m/blank :nodes {1 {:pos [0 -18]} 2 {:pos [0 18]}

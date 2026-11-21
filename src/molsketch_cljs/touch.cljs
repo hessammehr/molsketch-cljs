@@ -1,0 +1,89 @@
+(ns molsketch-cljs.touch
+  "Turn canvas contacts into a drawing edit or viewport movement."
+  (:require [molsketch-cljs.editor :as editor]
+            [molsketch-cljs.util :as v]))
+
+(def ^:private drag-distance 4)
+
+(defn- contact-span [points]
+  (let [[a b] (vals points)]
+    (if b [(v/scale (v/translate a b) 0.5) (v/distance a b)] [a 0])))
+
+(defn- moved-view [view previous current]
+  (let [[from old-gap] (contact-span previous)
+        [to gap] (contact-span current)
+        factor (if (and (> old-gap 1) (> gap 1)) (/ gap old-gap) 1)
+        zoomed (editor/zoomed-view view (editor/view-point view from) factor)
+        [dx dy] (v/scale (v/displacement to from) (/ 1 (:zoom zoomed)))]
+    (-> zoomed (update :x + dx) (update :y + dy))))
+
+(defn- restore-selection [state]
+  (if (= :drawing (get-in state [:touch :mode]))
+    (merge (dissoc state :gesture :symbol-selection) (get-in state [:touch :before]))
+    state))
+
+(defn clear [state]
+  (-> state restore-selection (dissoc :touch)))
+
+(defn press [state id point modifiers]
+  (let [{:keys [points] :as touch} (:touch state)]
+    (cond
+      (contains? points id) state
+      touch (-> state restore-selection editor/pointer-leave
+                (assoc :touch {:mode :navigate :points (assoc points id point)}))
+      (:gesture state) state
+      :else (assoc state :touch {:mode :pending :points (sorted-map id point) :start point
+                                 :history (:history state) :tool (:tool state) :view (:view state)
+                                 :modifiers modifiers}))))
+
+(defn- begin-edit [state {:keys [history tool view start modifiers]}]
+  (when (and (identical? history (:history state)) (= tool (:tool state)) (= view (:view state)))
+    (if (and (:structure-preview state) (not (:pan modifiers)))
+      (editor/finish-structure-preview state false)
+      (editor/pointer-down state (editor/view-point view start) modifiers))))
+
+(defn- move-finger [state point modifiers]
+  (editor/pointer-move state (editor/view-point (:view state) point) modifiers))
+
+(defn move [state id point modifiers]
+  (let [{:keys [mode points start] :as touch} (:touch state)]
+    (if-not (contains? points id) state
+      (let [current (assoc points id point)
+            state (assoc-in state [:touch :points] current)]
+        (case mode
+          :navigate (assoc state :view (moved-view (:view state) points current))
+          :drawing (if (:gesture state) (move-finger state point modifiers) state)
+          :pending (if (> (v/distance start point) drag-distance)
+                     (let [edited (begin-edit state touch)]
+                       (if (:gesture edited)
+                         (-> edited
+                             (update :touch assoc :mode :drawing
+                                     :before (select-keys state [:selection :symbol-selection]))
+                             (move-finger point modifiers))
+                         (assoc-in state [:touch :mode] :ignored)))
+                     state)
+          state)))))
+
+(defn release [state id point modifiers]
+  (let [{:keys [mode points start] :as touch} (:touch state)]
+    (if-not (contains? points id) state
+      (case mode
+        :navigate (if-let [remaining (not-empty (dissoc points id))]
+                    (assoc-in state [:touch :points] remaining)
+                    (dissoc state :touch))
+        :drawing (cond-> (dissoc state :touch)
+                   (:gesture state) (editor/pointer-up (editor/view-point (:view state) point) modifiers))
+        :pending (let [state (dissoc state :touch)
+                       edited (when (<= (v/distance start point) drag-distance) (begin-edit state touch))]
+                   (cond
+                     (:gesture edited) (editor/pointer-up edited (editor/view-point (:view state) start) modifiers)
+                     edited edited
+                     :else state))
+        (dissoc state :touch)))))
+
+(defn cancel [state id]
+  (let [{:keys [mode points]} (:touch state)]
+    (cond
+      (not (contains? points id)) state
+      (= :navigate mode) (release state id nil nil)
+      :else (-> state clear editor/pointer-leave))))

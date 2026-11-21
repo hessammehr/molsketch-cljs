@@ -39,8 +39,8 @@ after(async () => {
   server?.close();
 });
 
-async function drawing(t) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 850 }, acceptDownloads: true });
+async function drawing(t, contextOptions = {}) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 850 }, acceptDownloads: true, ...contextOptions });
   t.after(() => context.close());
   const page = await context.newPage();
   page.setDefaultTimeout(2500);
@@ -126,6 +126,116 @@ async function lineEnd(canvas, index, end) {
 const bondLength = ([x1, y1, x2, y2]) => Math.hypot(x2 - x1, y2 - y1);
 const near = (actual, expected, tolerance = 1e-5) =>
   assert.ok(Math.abs(actual - expected) <= tolerance, `expected ${actual} within ${tolerance} of ${expected}`);
+
+test("pinch and pan a drawing on touch without committing either finger as an edit", async t => {
+  const { page, canvas, tools, point, countBonds } = await drawing(t, {
+    hasTouch: true, isMobile: true, viewport: { width: 480, height: 740 },
+  });
+  const tapTool = name => tools.getByRole("button", { name, exact: true }).tap();
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type, ...positions) => cdp.send("Input.dispatchTouchEvent", {
+    type, touchPoints: positions.map(([x, y], id) => ({ x, y, id })),
+  });
+  const layer = canvas.locator("[data-canvas-layer]");
+  const pose = () => layer.evaluate(el => {
+    const { a, e, f } = el.getCTM();
+    return { zoom: a, offset: [e, f] };
+  });
+  const benzene = [220, 270];
+  await tapTool("Benzene");
+  await page.touchscreen.tap(...await point(benzene));
+  await countBonds(6);
+  const original = await lineGeometry(canvas);
+  const view = await pose();
+  const start = await point([130, 240]);
+  const end = await point([310, 240]);
+  const pinchOut = [[start[0] - 45, start[1] + 30], [end[0] + 45, end[1] + 30]];
+  await tapTool("Bond");
+  await touch("touchStart", await point([95, 240]));
+  await touch("touchMove", start);
+  await countBonds(7);
+  await touch("touchStart", start, end);
+  await countBonds(6);
+  await touch("touchMove", ...pinchOut);
+  await touch("touchEnd");
+  const zoomed = await pose();
+  near(zoomed.zoom, view.zoom * 1.5, 0.02);
+  const offset = [220, 240].map((centre, i) =>
+    centre - 1.5 * (centre - view.offset[i]) + (i === 1 ? 30 : 0));
+  zoomed.offset.forEach((value, i) => near(value, offset[i], 1));
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  // The element brush commits a tap, so let the second finger take over
+  // before a first touch on an atom can relabel it.
+  await tapTool("Nitrogen (N)");
+  const atom = await lineEnd(canvas, 0, 1);
+  const second = await point([360, 360]);
+  await touch("touchStart", atom);
+  await touch("touchStart", atom, second);
+  await touch("touchMove", [atom[0] + 24, atom[1] + 15], [second[0] + 24, second[1] + 15]);
+  await touch("touchEnd");
+  const panned = await pose();
+  near(panned.zoom, zoomed.zoom, 0.02);
+  near(panned.offset[0] - zoomed.offset[0], 24, 1);
+  near(panned.offset[1] - zoomed.offset[1], 15, 1);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  assert.equal(await canvas.getByText("N", { exact: true }).count(), 0);
+
+  await page.touchscreen.tap(...await lineEnd(canvas, 0, 1));
+  await canvas.getByText("N", { exact: true }).waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await canvas.getByText("N", { exact: true }).waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  // Touch cancellation discards a preview and releases the canvas for a
+  // subsequent contact. Then fuse a ring at the visible, zoomed edge.
+  await tapTool("Bond");
+  await touch("touchStart", await point([134, 451]));
+  await touch("touchMove", await point([177, 451]));
+  await countBonds(7);
+  await touch("touchCancel");
+  await countBonds(6);
+  const midpoint = await canvas.locator("[data-bond] line").first().evaluate(line => {
+    const p = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await tapTool("5-ring");
+  await page.touchscreen.tap(...midpoint);
+  await countBonds(10);
+
+  await tapTool("Select");
+  await canvas.press("ControlOrMeta+a");
+  const frame = canvas.locator("[data-transform-frame]");
+  await frame.waitFor();
+  const fused = await lineGeometry(canvas);
+  const contacts = [await point([140, 215]), await point([310, 215])];
+  await touch("touchStart", ...contacts);
+  await touch("touchMove", ...contacts.map(([x, y]) => [x, y - 16]));
+  await touch("touchEnd");
+  await frame.waitFor();
+  assert.deepEqual(await lineGeometry(canvas), fused);
+  await screenshot(page, "touch-fused-indane.png");
+
+  const file = tools.getByText("File", { exact: true });
+  for (const format of ["smiles", "cdxml", "cdx"]) {
+    await file.tap();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"), tapTool(`Save ${format.toUpperCase()}`)]);
+    const buffer = await readFile(await download.path());
+    if (format === "smiles") {
+      assert.equal(buffer.toString().trim(), "c1ccc2c(c1)CCC2");
+    } else {
+      await file.tap();
+      await tapTool("New drawing");
+      await countBonds(0);
+      await file.tap();
+      await tools.locator('input[type="file"]').setInputFiles({
+        name: `touch-indane.${format}`, mimeType: "application/octet-stream", buffer,
+      });
+      await countBonds(10);
+    }
+  }
+});
 
 test("drop plain SVG as vector artwork and save it beside editable chemistry", async t => {
   const { page, canvas, tools, tool, drag, point, countBonds } = await drawing(t);

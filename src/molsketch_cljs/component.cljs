@@ -10,7 +10,8 @@
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.rdkit :as rdkit]
-            [molsketch-cljs.template-panel :as template-panel]))
+            [molsketch-cljs.template-panel :as template-panel]
+            [molsketch-cljs.touch :as touch]))
 
 (defn stored-document [storage-key]
   (try
@@ -108,7 +109,7 @@
 (defn listen-for-window-blur! [{:keys [app-state standalone?] :as session}]
   (let [blur (fn [_]
                (if standalone?
-                 (swap! app-state #(-> % editor/cancel (dissoc :space :space-panned?)))
+                 (swap! app-state #(-> % touch/clear editor/cancel (dissoc :space :space-panned?)))
                  (core/leave-editor! app-state)))
         keyboard #(when (identical? (.-target %) (.-body js/document))
                     (case (.-type %)
