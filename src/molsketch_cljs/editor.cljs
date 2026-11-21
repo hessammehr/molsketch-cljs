@@ -1759,8 +1759,10 @@
                 start (if tail (mechanism-arrows/clear-end document tail (mechanism-arrows/inward-tangent path :from) style) from)
                 end (if head (mechanism-arrows/clear-end document head (mechanism-arrows/inward-tangent path :to) style) to)]
             (if (mechanism-arrows/clear-span? from to start end (:line-width style))
-              {:arrow (m/with-arrow-anchors (assoc arrow :from start :to end)
-                        (cond-> {} tail (assoc :from (:anchor tail)) head (assoc :to (:anchor head))))
+              {:arrow (mechanism-arrows/fit-contact-heads
+                       document (m/with-arrow-anchors (shape-curve (assoc arrow :from start :to end) bend bezier?)
+                                  (cond-> {} tail (assoc :from (:anchor tail)) head (assoc :to (:anchor head))))
+                       {:from tail :to head})
                :contacts (:contacts result)}
               result)))))))
 
@@ -1811,7 +1813,7 @@
         bend (curve-bend state)
         snapped (when (snap-curve-ends? state modifiers)
                   (snap-curve base arrow (:zoom view) bend bezier?))
-        arrow (if curved? (shape-curve (:arrow snapped arrow) bend bezier?) arrow)
+        arrow (or (:arrow snapped) (if curved? (shape-curve arrow bend bezier?) arrow))
         {:keys [reaction-source reaction-context]} (:gesture state)
         link (when (and reaction-context (not (:alt modifiers)) (> (v/distance start end) (/ 3 (:zoom view))))
                (let [{:keys [boxes unit] :as context} @reaction-context
@@ -1871,6 +1873,9 @@
         updated (or attached (if (= end :bend)
                                (bend-arrow base arrow grip point snap (drawing/style base arrow))
                                (arrows/set-handle arrow end (snap-control arrow end point snap))))
+        updated (if (and (seq (:anchors updated)) (not (or (#{:from :to} end) (:align modifiers))))
+                  (mechanism-arrows/fit-attached-heads base updated)
+                  updated)
         preview (or (:document linked) (reaction-geometry/update-arrow base id updated (not (:alt modifiers))))]
     (update state :gesture assoc :preview preview :curve-contacts (when attached [(:point contact)]) :reaction-link linked
             :drag-hint (cond (and (:alt modifiers) carries-conditions?) "Conditions stay in place · Release Alt to carry them"

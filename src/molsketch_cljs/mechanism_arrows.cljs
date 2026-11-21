@@ -95,6 +95,78 @@
   (let [chord (v/displacement from to)]
     (> (v/inner-product chord (v/displacement start end)) (* width (v/len chord)))))
 
+(defn- polygon [points]
+  {:points points :box (v/points-box points)
+   :edges (mapv vector points (concat (rest points) [(first points)]))})
+
+(defn- overlaps? [{a :points ax :box ae :edges} {b :points bx :box be :edges}]
+  (and (v/boxes-intersect? ax bx)
+       (or (some #(v/inside-polygon? ae %) b)
+           (some #(v/inside-polygon? be %) a)
+           (some (fn [edge] (some #(crossings/crossing-point [edge %]) be)) ae))))
+
+(defn- contact-ink [document {:keys [atom anchor]}]
+  (let [[kind id] (:item anchor)
+        bonds (cond atom (keep (fn [[id bond]] (when (contains? (:nodes bond) atom) id)) (:bonds document))
+                    (= :bonds kind) [id])
+        artwork (when (seq bonds) (drawing/bond-artwork document))]
+    (into []
+          (comp (mapcat #(drawing/bond-primitives (artwork %)))
+                (mapcat #(crossings/ink % true))
+                (keep (fn [[paint points]]
+                        (when (and paint (not= "none" paint) (seq points)) (polygon points)))))
+          bonds)))
+
+(defn- head-index [arrow end]
+  (let [headed? (not= :none (arrows/head-shape arrow))]
+    (case end
+      :to (when headed? 0)
+      :from (when (not= :none (arrows/tail-shape arrow)) (if headed? 1 0)))))
+
+(defn- head-overlap? [layout index ink]
+  (when-let [contour (get-in layout [:heads index :contour])]
+    (let [outline (polygon (curves/samples contour))]
+      (some #(overlaps? outline %) ink))))
+
+(defn- move-end [arrow end target]
+  (m/with-arrow-anchors (arrows/set-handle arrow end target) (:anchors arrow)))
+
+(defn- fit-contact-head [arrow end {:keys [point atom]} style ink]
+  (if-let [index (when (seq ink) (head-index arrow end))]
+    (let [collides? #(head-overlap? (arrows/layout % style) index ink)]
+      (if (collides? arrow)
+        (let [{:keys [from to]} arrow
+              endpoint (arrow end)
+              offset (v/displacement point endpoint)
+              step (max 0.45 (:line-width style))
+              limit (* 0.5 (:bond-length style))
+              ;; Keep the bent shaft and shorten or sidestep its end. A bond
+              ;; contact stays on the normal of its chosen attachment point.
+              directions (map #(v/rotate-degrees (v/normalize offset 1) %)
+                              (if atom [0 45 -45 90 -90] [0]))]
+          (or (first (for [distance (range step limit step)
+                           direction directions
+                           :let [placed (move-end arrow end (v/translate endpoint (v/scale direction distance)))]
+                           :when (and (clear-span? from to (:from placed) (:to placed) (:line-width style))
+                                      (not (collides? placed)))]
+                       placed))
+              arrow))
+        arrow))
+    arrow))
+
+(defn fit-contact-heads [document arrow contacts]
+  (let [style (drawing/style document arrow)]
+    (reduce-kv (fn [arrow end contact]
+                 (if (and contact (head-index arrow end))
+                   (fit-contact-head arrow end contact style (contact-ink document contact))
+                   arrow))
+               arrow contacts)))
+
+(defn fit-attached-heads [document arrow]
+  (let [contacts (into {} (map (fn [[end anchor]] [end (attached-contact document (arrow end) anchor)]))
+                       (:anchors arrow))]
+    (fit-contact-heads document arrow contacts)))
+
 (defn attach-end [document arrow end contact]
   (let [point (:point contact)
         opposite (arrow (if (= end :from) :to :from))
@@ -104,8 +176,8 @@
       (let [path (arrows/path (arrows/set-handle arrow end point))
             endpoint (clear-end document contact (inward-tangent path end) style)]
         (when (clear-span? point opposite endpoint opposite width)
-          (-> (arrows/set-handle arrow end endpoint)
-              (assoc-in [:anchors end] (:anchor contact))))))))
+          (let [attached (assoc-in (arrows/set-handle arrow end endpoint) [:anchors end] (:anchor contact))]
+            (fit-contact-heads document attached {end contact})))))))
 
 (defn- reclip-end [before after arrow end anchor]
   (let [endpoint (arrow end)
@@ -122,17 +194,31 @@
                                          (v/displacement (:point current) new-end)) 1e-12))
           new-end)))))
 
+(defn- refit-edited-heads [before after original arrow style]
+  (reduce-kv (fn [arrow end anchor]
+               (if (head-index arrow end)
+                 (let [old (attached-contact before (original end) anchor)
+                       current (attached-contact after (arrow end) anchor)
+                       ink (contact-ink after current)]
+                   (if (and (seq ink) (not= ink (contact-ink before old)))
+                     (fit-contact-head arrow end current style ink)
+                     arrow))
+                 arrow))
+             arrow (:anchors arrow)))
+
 (defn reflow-edited-ink [before after]
   (if (every? #(identical? (before %) (after %)) [:nodes :bonds :style])
     after
     (reduce-kv
      (fn [result id {:keys [anchors from to] :as arrow}]
        (if (and (seq anchors) (= arrow (get-in after [:objects id])))
-         (let [start (or (when-let [anchor (:from anchors)] (reclip-end before after arrow :from anchor)) from)
-               end (or (when-let [anchor (:to anchors)] (reclip-end before after arrow :to anchor)) to)]
-           (if (and (not= [from to] [start end])
-                    (clear-span? from to start end (:line-width (drawing/style after arrow))))
-             (assoc-in result [:objects id] (m/fit-arrow-ends arrow [start end]))
-             result))
+         (let [style (drawing/style after arrow)
+               start (or (when-let [anchor (:from anchors)] (reclip-end before after arrow :from anchor)) from)
+               end (or (when-let [anchor (:to anchors)] (reclip-end before after arrow :to anchor)) to)
+               reclipped (if (and (not= [from to] [start end]) (clear-span? from to start end (:line-width style)))
+                           (m/fit-arrow-ends arrow [start end])
+                           arrow)
+               adjusted (refit-edited-heads before after arrow reclipped style)]
+           (if (= adjusted arrow) result (assoc-in result [:objects id] adjusted)))
          result))
      after (:objects before))))

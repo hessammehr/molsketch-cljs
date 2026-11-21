@@ -10404,11 +10404,26 @@ test("erase electron marks in a mechanism without erasing their atom or moving t
   await arrowStyle(tools, "Curved arrow");
   await page.mouse.move(...upper);
   await canvas.locator('[data-curve-start="lone-pair"]').waitFor();
+  const head = canvas.locator('path[fill="#000000"][d$=" Z"]');
+  const overlappingSamples = () => head.evaluate(path => {
+    const { x, y, width, height } = path.getBBox();
+    const strokes = Array.from(path.ownerSVGElement.querySelectorAll("[data-bond] line"));
+    let hits = 0;
+    for (let dy = 0; dy < height; dy += 0.1) {
+      for (let dx = 0; dx < width; dx += 0.1) {
+        const sample = new DOMPoint(x + dx, y + dy);
+        if (path.isPointInFill(sample) && strokes.some(line => line.isPointInStroke(sample))) hits++;
+      }
+    }
+    return hits;
+  });
   await page.mouse.down();
   await page.mouse.move(...await point(acceptor), { steps: 4 });
+  assert.equal(await overlappingSamples(), 0, "The preview head should clear the substituent strokes");
+  const previewShaft = await shaft.getAttribute("d");
   await page.mouse.up();
-  await shaft.waitFor();
   const original = await shaft.getAttribute("d");
+  assert.equal(original, previewShaft);
   const geometry = await lineGeometry(canvas);
 
   await tool("Eraser");
@@ -10477,6 +10492,7 @@ test("erase electron marks in a mechanism without erasing their atom or moving t
     await countBonds(4);
     await charge.waitFor();
     await shaft.waitFor();
+    assert.equal(await overlappingSamples(), 0, `The ${format} arrowhead should clear the substituent strokes`);
     assert.equal(await pairs.count(), 0);
   }
 });

@@ -130,6 +130,21 @@
     (is (not-any? #(#{0x800d 0x800e} (:tag %)) (source/objects (chemdraw/write document))))
     (is (= 1 (count (:schemes moved))))))
 
+(deftest adding-a-substituent-refits-the-overlapping-arrowhead
+  (let [crowded (-> (fs/readFileSync "test/fixtures/native/erased-mechanism.cdx") cdx/read chemdraw/read)
+        sparse (update crowded :bonds dissoc 10)
+        fitted (mechanism-arrows/reflow-edited-ink sparse crowded)
+        [old] (vals (:objects sparse))
+        [arrow] (vals (:objects fitted))
+        atom (get-in crowded [:nodes 4 :pos])]
+    (is (not (near-point? (:to old) (:to arrow))))
+    (is (< (v/distance atom (:to arrow)) (/ (get-in crowded [:style :bond-length]) 2)))
+    (is (= (:from old) (:from arrow)))
+    (is (= (:anchors old) (:anchors arrow)))
+    (is (= (:nodes crowded) (:nodes fitted)))
+    (is (= (:bonds crowded) (:bonds fitted)))
+    (is (= arrow (mechanism-arrows/fit-attached-heads fitted arrow)))))
+
 (deftest cubic-geometry-and-bounds
   (let [arch [[0 0] [0 10] [10 10] [10 0]]
         [a b] (curves/split arch 0.3)
