@@ -12,6 +12,7 @@
             [molsketch-cljs.model :as m]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.embedded-artwork :as artwork]
+            [molsketch-cljs.mechanism-arrows :as mechanism-arrows]
             [molsketch-cljs.reaction-geometry :as reaction-geometry]
             [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.selection :as picking]
@@ -160,7 +161,7 @@
         (let [items (transform-items document selection stationary)
               rotated (transform-artwork document items f stationary)
               ids (m/selection-nodes document items)]
-          (drawing/reflow-imported-labels document rotated ids))))))
+          (mechanism-arrows/refit-transformed-anchors document (drawing/reflow-imported-labels document rotated ids)))))))
 
 (defn- complete-bond-artwork [document bond components]
   (loop [selection (m/expand-selection document #{[:bonds bond]})]
@@ -268,7 +269,7 @@
                             (every? #(<= -32768 % (/ 2147483647 65536)) (get-in resized [:nodes atom :pos])))
                           atoms)
           (throw (ex-info "The resized molecule exceeds the drawing’s coordinate range" {:field :length})))
-        resized))))
+        (mechanism-arrows/refit-transformed-anchors document resized)))))
 
 (defn- pivot-sides [document id]
   (when (= 1 (get-in document [:bonds id :order] 1))
@@ -703,7 +704,8 @@
       (if-let [[id caption] (single-caption document selection)]
         (let [size (:font-size (drawing/style document caption))]
           (assoc-in document [:objects id] (captions/scale-type (update caption :pos resize) size factor)))
-        (transform-artwork document (transform-items document selection) resize)))))
+        (mechanism-arrows/refit-transformed-anchors document
+          (transform-artwork document (transform-items document selection) resize))))))
 
 (defn placement-center [document selection]
   (let [selection (m/expand-selection document selection)
@@ -848,7 +850,7 @@
                                         (:label-alignment node) (update :label-alignment #(get alignment % %))
                                         (and (= axis :x) (:label-anchor node)) (update :label-anchor #(get {:start :end :end :start} % %))
                                         (and (= axis :x) (contains? node :label-reverse?)) (update :label-reverse? not))))) result ids)]
-    (reflect-bonds result ids)))
+    (mechanism-arrows/refit-transformed-anchors document (reflect-bonds result ids))))
 
 (defn flip-alkene-side [document {:keys [fixed moving atoms]}]
   (let [origin (get-in document [:nodes fixed :pos])
@@ -862,7 +864,8 @@
         selection (into #{} (map #(vector :nodes %)) atoms)
         transformed (transform-artwork document selection mirror)
         adjusted (reduce #(update-in %1 [:nodes %2] abbreviations/reflect-hidden) transformed atoms)]
-    (drawing/reflow-imported-labels document (reflect-bonds adjusted atoms) atoms)))
+    (mechanism-arrows/refit-transformed-anchors document
+      (drawing/reflow-imported-labels document (reflect-bonds adjusted atoms) atoms))))
 
 (defn- include-linked-conditions [document parts & [stationary]]
   (if-not (seq (:schemes document)) parts

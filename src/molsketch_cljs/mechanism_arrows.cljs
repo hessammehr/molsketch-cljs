@@ -179,6 +179,22 @@
           (let [attached (assoc-in (arrows/set-handle arrow end endpoint) [:anchors end] (:anchor contact))]
             (fit-contact-heads document attached {end contact})))))))
 
+(defn refit-transformed-anchors [before after]
+  ;; Upright type and stroke widths do not follow the coordinate transform.
+  (reduce-kv (fn [document id original]
+               (let [arrow (get-in document [:objects id])]
+                 (if (seq (:anchors arrow))
+                   (let [fitted (reduce-kv (fn [result end anchor]
+                                             (if (and (= anchor (get-in original [:anchors end]))
+                                                      (not= (original end) (arrow end)))
+                                               (or (when-let [contact (attached-contact after (result end) anchor)]
+                                                     (attach-end after result end contact))
+                                                   result)
+                                               result)) arrow (:anchors arrow))]
+                     (cond-> document (not= fitted arrow) (assoc-in [:objects id] fitted)))
+                   document)))
+             after (:objects before)))
+
 (defn- reclip-end [before after arrow end anchor]
   (let [endpoint (arrow end)
         old (attached-contact before endpoint anchor)

@@ -12314,6 +12314,121 @@ test("an attached mechanism arrow clears a label added after drawing", async t =
   assert.equal((await readFile(await download.path(), "utf8")).trim(), "CC(C)=O");
 });
 
+test("keep a mechanism arrow clear when transforming its labelled molecule", async t => {
+  const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
+  const oxygen = [560, 285];
+  const carbon = [596, 285];
+  const label = canvas.locator("text").filter({ hasText: /^18O$/ });
+  const head = canvas.locator('path[stroke-width][fill]:not([fill="none"])');
+  const tip = () => head.evaluate(path => {
+    const p = path.getPointAtLength(0).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const geometry = () => head.getAttribute("d");
+  const tail = () => canvas.locator('path[fill="none"][stroke-width]').evaluate(path => {
+    const p = path.getPointAtLength(0);
+    return [p.x, p.y];
+  });
+  const waitForHead = d => page.waitForFunction(d =>
+    document.querySelector('svg.canvas path[stroke-width][fill]:not([fill="none"])')?.getAttribute("d") === d, d);
+  const checkClearance = async () => {
+    const box = await label.boundingBox();
+    const [x, y] = await tip();
+    assert.ok(x < box.x + 4, `arrow tip ${x},${y} must clear isotope label at ${JSON.stringify(box)}`);
+    return box.x - x;
+  };
+
+  await tool("Double bond");
+  await drag(carbon, oxygen);
+  await tool("Bond");
+  await drag(carbon, [614, 254]);
+  await drag(carbon, [614, 316]);
+  await countBonds(3);
+  await tool("Select");
+  await page.mouse.move(...await point(oxygen));
+  await canvas.press("t");
+  const formula = page.getByRole("textbox", { name: "Atom or label" });
+  await formula.fill("¹⁸O");
+  await formula.press("Enter");
+  await label.waitFor();
+  await arrowStyle(tools, "Curved arrow");
+  await page.getByRole("slider", { name: "New arrow bend" }).fill("5");
+  await page.mouse.move(...await point([406, 285]));
+  await page.mouse.down();
+  await page.mouse.move(...await point(oxygen));
+  await canvas.locator("[data-curve-contact]").waitFor();
+  await page.mouse.up();
+  await head.waitFor();
+  await checkClearance();
+  const original = await geometry();
+  const freeEnd = await tail();
+  const originalBonds = await lineGeometry(canvas);
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await saveChainFixture(page, tools, "mechanism-before-scale", "cdxml");
+
+  const dialog = page.getByRole("dialog", { name: "Transform selection", exact: true });
+  const openTransform = async () => {
+    await tool("Select");
+    await page.mouse.dblclick(...await point(carbon));
+    await canvas.press("Shift+d");
+    await dialog.waitFor();
+  };
+  const waitForDifferentHead = () => page.waitForFunction(d =>
+    document.querySelector('svg.canvas path[stroke-width][fill]:not([fill="none"])')?.getAttribute("d") !== d, original);
+  const scaled = async () => {
+    await openTransform();
+    await dialog.getByLabel("Scale (%)").fill("35");
+    await page.waitForFunction(() => {
+      const lines = [...document.querySelectorAll("svg.canvas [data-bond] line")];
+      return lines.length >= 2 && lines.every(line => line.getTotalLength() < 6);
+    });
+    return geometry();
+  };
+  const preview = await scaled();
+  assert.notEqual(preview, original);
+  await checkClearance();
+  (await tail()).forEach((value, i) => near(value, freeEnd[i], 0.0001));
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await waitForHead(original);
+  assert.deepEqual(await lineGeometry(canvas), originalBonds);
+
+  await openTransform();
+  await dialog.getByLabel("Scale (%)").fill("200");
+  await waitForDifferentHead();
+  const gap = await checkClearance();
+  assert.ok(gap < 8, `enlarging opened a ${gap}px gap at the attachment`);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await waitForHead(original);
+
+  await openTransform();
+  await dialog.getByLabel("Rotation (°)").fill("180");
+  await waitForDifferentHead();
+  await checkClearance();
+  (await tail()).forEach((value, i) => near(value, freeEnd[i], 0.0001));
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await waitForHead(original);
+
+  assert.equal(await scaled(), preview);
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  await waitForHead(preview);
+  await canvas.press("ControlOrMeta+z");
+  await waitForHead(original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitForHead(preview);
+  await checkClearance();
+  await screenshot(page, "scaled-mechanism-attachment.png");
+
+  const file = tools.getByText("File", { exact: true });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await saveChainFixture(page, tools, "scaled-mechanism-attachment", format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(3);
+    await checkClearance();
+    assert.equal((await saveChainFixture(page, tools, "scaled-mechanism-attachment", "smiles")).buffer.toString().trim(), "CC(C)=[18O]");
+  }
+});
+
 test("attach a mechanism arrow to one lone pair and move it with the dots", async t => {
   const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
   const donor = [376, 268], acceptor = [570, 278];
