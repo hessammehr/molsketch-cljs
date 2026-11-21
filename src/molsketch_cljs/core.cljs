@@ -87,6 +87,22 @@
   (assoc (drawing-modifiers event) :client [(.-clientX event) (.-clientY event)]
          :pan (or (= 1 (.-button event)) (:space @app-state))))
 
+(defn canvas-wheel! [{:keys [app-state] :as session} event]
+  (let [mode (.-deltaMode event)
+        dx (.-deltaX event) dy (.-deltaY event)
+        {:keys [view size gesture touch]} @app-state]
+    (when (or (not (zero? dx)) (not (zero? dy)))
+      (.preventDefault event)
+      (when-not (or gesture touch)
+        (let [position (point session event)
+              mods (modifiers session event)
+              horizontal? (and (not (:align mods)) (> (abs dx) (abs dy)))
+              unit (case mode 1 16, 2 (if horizontal? (first size) (second size)), 1)]
+          (if horizontal?
+            (let [panned (update view :x + (/ (* unit dx) (:zoom view)))]
+              (swap! app-state #(editor/change-view (editor/track-pointer % position mods) panned size)))
+            (zoom-at! session position (js/Math.exp (* -0.001 unit dy)) mods)))))))
+
 (defn- finish-file-open! [{:keys [app-state svg-element] :as session} {:keys [history filename] :as request}
                           document error]
   (let [state @app-state]
@@ -2730,9 +2746,6 @@
                     :on-pointer-cancel #(canvas-pointer-change! session % :cancel)
                     :on-lost-pointer-capture #(when (touch-event? %) (swap! app-state touch/cancel (.-pointerId %)))
                     :on-double-click #(canvas-double-click! session %)
-                    :on-wheel #(do (.preventDefault %)
-                                   (zoom-at! session (point session %) (js/Math.exp (* -0.001 (.-deltaY %)))
-                                             (modifiers session %)))
                     :on-drag-over #(.preventDefault %)
                     :on-drop #(drop! session %)}
        (let [preview (case (:tool state)

@@ -141,7 +141,7 @@ Click **Ring fill**, then click or drag through ring interiors. The chevron open
 - **⌘/Ctrl-Shift-K** or **Commands…**: inspect the current drawing and selection, preview a JSON command plan, and apply it as one undoable edit. Plans reject intervening drawing/selection changes.
 - Right-click a single bond and choose **Insert atom…** to add C, N, O or S. On a chain, preview either bend and choose which end stays fixed.
 - Right-click a neutral atom between two single bonds and choose **Remove atom and reconnect…** to preview the shorter chain or ring. Insertion and removal carry substituents, double bonds and fill on convex rings. A partially unsaturated ring needs an sp³ carbon on its perimeter. For a ring fused along one edge, work on the outside perimeter. The shared edge and neighbouring rings stay in place.
-- Use the wheel to zoom around the pointer, or **Space-drag** or middle-button drag to pan. On a touchscreen, draw with one finger and pinch or pan with two.
+- Scroll vertically or pinch on a trackpad to zoom around the pointer. Scroll horizontally to pan sideways, or use **Space-drag** or middle-button drag to pan in any direction. On a touchscreen, draw with one finger and pinch or pan with two.
 - **⌘/Ctrl-Z** undoes an edit and **⌘/Ctrl-Shift-Z** redoes it. **Escape** cancels a gesture. **Delete** removes the selection, or the item at the pointer when nothing is selected.
 - **⌘/Ctrl-X** or **Edit → Cut selection** copies the selection as editable SVG and then removes it. **⌘/Ctrl-V** pastes it at the pointer. Undo restores a cut in one step.
 

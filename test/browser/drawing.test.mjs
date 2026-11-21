@@ -5111,6 +5111,110 @@ test("resizing the drawing area keeps the artwork and pointer at the same scale"
     matrix.before[0]);
 });
 
+test("wheel navigation stays in the canvas and leaves a bond drag stable", async t => {
+  const { page, canvas, tools, tool, drag, countBonds } = await drawing(t);
+  const layer = canvas.locator("[data-canvas-layer]");
+  const scale = () => layer.evaluate(g => g.getScreenCTM().a);
+  await tool("Bond");
+  await drag([275, 230], [311, 230]);
+  await countBonds(1);
+  const original = await lineGeometry(canvas);
+  const initialScale = await scale();
+  await page.evaluate(() => {
+    const footer = document.createElement("footer");
+    footer.style.height = "100vh";
+    document.body.append(footer);
+    window.addEventListener("wheel", event => {
+      document.body.dataset.wheel = event.defaultPrevented ? "consumed" : "scroll";
+    });
+  });
+  const wheel = async (dx, dy, draggingAt) => {
+    await page.evaluate(() => { delete document.body.dataset.wheel; });
+    if (draggingAt) {
+      // Playwright's wheel helper omits the held mouse buttons in Chromium.
+      const cdp = await page.context().newCDPSession(page);
+      const [x, y] = draggingAt;
+      await cdp.send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, buttons: 1, deltaX: dx, deltaY: dy });
+      await cdp.detach();
+    } else {
+      await page.mouse.wheel(dx, dy);
+    }
+    await page.waitForFunction(() => document.body.dataset.wheel === "consumed");
+  };
+  const waitForScale = (initial, direction) => page.waitForFunction(([initial, direction]) =>
+    direction * (document.querySelector("[data-canvas-layer]").getScreenCTM().a - initial) > 0,
+    [initial, direction]);
+
+  const endpoint = await lineEnd(canvas, 0, 2);
+  await page.mouse.move(...endpoint.map(Math.round));
+  await wheel(0, 160);
+  await waitForScale(initialScale, -1);
+  const beforePinch = await scale();
+  const pageScale = await page.evaluate(() => visualViewport.scale);
+  await page.keyboard.down("Control");
+  try {
+    await wheel(0, -60);
+    await waitForScale(beforePinch, 1);
+  } finally {
+    await page.keyboard.up("Control");
+  }
+  const zoomed = await lineEnd(canvas, 0, 2);
+  zoomed.forEach((coordinate, i) => near(coordinate, endpoint[i], 0.05));
+  assert.equal(await page.evaluate(() => visualViewport.scale), pageScale);
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  const zoom = await scale();
+  await wheel(42, 0);
+  await page.waitForFunction(x => {
+    const line = document.querySelector("[data-bond] line");
+    return new DOMPoint(line.x2.baseVal.value, line.y2.baseVal.value).matrixTransform(line.getScreenCTM()).x < x - 40;
+  }, zoomed[0]);
+  const panned = await lineEnd(canvas, 0, 2);
+  near(panned[0], zoomed[0] - 42, 0.01);
+  near(panned[1], zoomed[1], 0.01);
+  near(await scale(), zoom);
+  assert.equal(await page.evaluate(() => scrollY), 0);
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  await tool("Select");
+  const start = [panned[0] - bondLength(original[0]) * zoom / 2, panned[1]];
+  const end = [start[0] + 36, start[1] + 25];
+  await page.mouse.move(...start);
+  await page.mouse.down();
+  await page.mouse.move(...end, { steps: 4 });
+  const preview = await lineGeometry(canvas);
+  assert.notDeepEqual(preview, original);
+  await wheel(0, 180, end);
+  near(await scale(), zoom);
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  await page.mouse.up();
+  await page.getByText("Moving both bond ends", { exact: false }).waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  await canvas.press("Control+z");
+  await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("Control+Shift+z");
+  await page.getByRole("status").getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  near(bondLength((await lineGeometry(canvas))[0]), bondLength(original[0]));
+
+  const saved = await saveChainFixture(page, tools, "wheel-navigation", "svg");
+  await tools.getByText("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles(saved);
+  await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+  await countBonds(1);
+  assert.equal((await saveChainFixture(page, tools, "wheel-navigation", "smiles")).buffer.toString().trim(), "CC");
+
+  const footer = page.locator("footer").last();
+  await footer.scrollIntoViewIfNeeded();
+  await footer.hover({ position: { x: 250, y: 350 } });
+  const beforeScroll = await page.evaluate(() => scrollY);
+  const view = await layer.getAttribute("transform");
+  await page.mouse.wheel(0, -160);
+  await page.waitForFunction(before => scrollY < before, beforeScroll);
+  assert.equal(await layer.getAttribute("transform"), view);
+});
+
 test("set point gaps in the inspectors and retain them in both ChemDraw downloads", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const rows = [[180, 450], [240, 525], [300, 450], [360, 525]];

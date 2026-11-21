@@ -25,14 +25,19 @@
   (let [document (native/read source)]
     (if (seq (m/all-items document)) (svg/write document) "")))
 
-(defn canvas-ref [svg-element app-state fit-initial?]
+(defn canvas-ref [{:keys [svg-element app-state] :as session} fit-initial?]
   (let [observer (atom nil)
-        fit? (atom fit-initial?)]
+        fit? (atom fit-initial?)
+        wheel! #(core/canvas-wheel! session %)]
     (fn [element]
+      (when-let [previous @svg-element]
+        (.removeEventListener previous "wheel" wheel!))
       (some-> @observer .disconnect)
       (reset! observer nil)
       (reset! svg-element element)
       (when-let [parent (some-> element .-parentElement)]
+        ;; Consume canvas navigation before the page can scroll or zoom.
+        (.addEventListener element "wheel" wheel! #js {:passive false})
         (let [measure! (fn []
                          (let [width (.-clientWidth parent) height (.-clientHeight parent)]
                            (when (and (pos? width) (pos? height))
@@ -65,17 +70,15 @@
                            (try [(native/read source) nil]
                                 (catch :default _ [m/blank "Could not read the initial molsketch drawing."]))
                            [(or (stored-document document-storage-key) m/blank) nil])
-        app-state (r/atom (cond-> (editor/create document) error (assoc :message error)))
-        svg-element (atom nil)]
-    {:app-state app-state
-     :standalone? standalone?
-     :id-prefix id-prefix
-     :document-storage-key document-storage-key
-     :template-storage-key template-storage-key
-     :library (r/atom (template-panel/restored-library template-storage-key))
-     :svg-element svg-element
-     :caption-element (atom nil)
-     :attach-canvas (canvas-ref svg-element app-state (and (not standalone?) (seq (m/all-items document))))}))
+        session {:app-state (r/atom (cond-> (editor/create document) error (assoc :message error)))
+                 :standalone? standalone?
+                 :id-prefix id-prefix
+                 :document-storage-key document-storage-key
+                 :template-storage-key template-storage-key
+                 :library (r/atom (template-panel/restored-library template-storage-key))
+                 :svg-element (atom nil)
+                 :caption-element (atom nil)}]
+    (assoc session :attach-canvas (canvas-ref session (and (not standalone?) (seq (m/all-items document)))))))
 
 (defn watch-drawing! [{:keys [app-state document-storage-key svg-element] :as session} on-change]
   (when (or document-storage-key on-change)
