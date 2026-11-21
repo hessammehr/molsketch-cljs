@@ -458,11 +458,22 @@
               ids (vec (sort ids))]
           (when (seq visible) {:atoms ids :signature (m/aromatic-signature document ids) :systems visible}))))))
 
-(defn aromatic-depiction [document selection mode]
-  (let [selected (m/selection-nodes document selection)
-        targets (filterv #(or (empty? selection) (some selected %)) (m/components document))
+(defn- select-aromatic-systems [entries match?]
+  (keep (fn [entry]
+          (when-let [systems (not-empty (filterv match? (:systems entry)))]
+            (assoc entry :systems systems))) entries))
+
+(defn aromatic-depiction [document selection mode & [at]]
+  (let [selected (if (seq at) (set at) (m/selection-nodes document selection))
+        all? (and (empty? selection) (empty? at))
+        targets (filterv #(or all? (some selected %)) (m/components document))
         touched (into #{} cat targets)
-        [prior untouched] ((juxt filter remove) #(some touched (:atoms %)) (m/current-aromatic document))
+        active (m/current-aromatic document)
+        at-system? (fn [{:keys [boundary seams]}] (every? (into seams boundary) at))
+        [prior untouched] (if (seq at)
+                            [(select-aromatic-systems active at-system?)
+                             (select-aromatic-systems active (complement at-system?))]
+                            ((juxt filter remove) #(some touched (:atoms %)) active))
         mode (if (= mode :toggle) (if (seq prior) :bonds :circle) mode)]
     (-> (if (= mode :circle)
           (js/Promise.all (into-array (for [ids targets]
@@ -471,7 +482,7 @@
           (js/Promise.resolve #js []))
         (.then (fn [values]
                  (let [results (array-seq values)
-                       verified (filter map? results)
+                       verified (cond-> (filter map? results) (seq at) (select-aromatic-systems at-system?))
                        entries (vec (concat untouched verified))]
                    {:document (cond-> (dissoc document :aromatic) (seq entries) (assoc :aromatic entries))
                     :mode mode :systems (reduce + (map #(count (:systems %)) (if (= mode :circle) verified prior)))

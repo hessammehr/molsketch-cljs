@@ -6222,6 +6222,88 @@ test("warn before chemical export when a native ring circle has single bond orde
   }
 });
 
+test("switch aromatic depiction directly on one connected system", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const circles = canvas.locator("circle[data-delocalized], [data-delocalized] circle");
+  const geometry = () => circles.evaluateAll(marks => marks.map(circle =>
+    [circle.cx.baseVal.value, circle.cy.baseVal.value, circle.r.baseVal.value]).sort(([x], [xx]) => x - xx));
+  const countCircles = n => page.waitForFunction(count =>
+    document.querySelectorAll("svg.canvas circle[data-delocalized], svg.canvas [data-delocalized] circle").length === count, n);
+  const switchRing = async position => {
+    await page.mouse.click(...await point(position), { button: "right" });
+    await page.getByRole("menu", { name: "Ring options" }).getByRole("menuitem", { name: "Switch aromatic depiction" }).click();
+  };
+  const save = async format => {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"), tools.getByRole("button", {
+      name: `Save ${format.toUpperCase()}`, exact: true,
+    }).click()]);
+    const name = `selective-aromatic.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    return { name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) };
+  };
+
+  await tool("Benzene");
+  await click(300, 230);
+  await countBonds(6);
+  await click(336, 230);
+  await countBonds(13);
+  await click(720, 270);
+  await countBonds(19);
+  await click(747, 286);
+  await countBonds(24);
+  await tool("Ring");
+  await click(950, 270);
+  await countBonds(30);
+  await tool("Select");
+  await click(1100, 570);
+
+  await switchRing([300, 230]);
+  await countCircles(1);
+  const left = await geometry();
+  const ringX = circle => circle.evaluate(el => new DOMPoint(el.cx.baseVal.value, el.cy.baseVal.value)
+    .matrixTransform(el.getScreenCTM()).x);
+  near(await ringX(circles.first()), (await point([300, 230]))[0], 1);
+  await canvas.press("ControlOrMeta+z");
+  await countCircles(0);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countCircles(1);
+
+  await page.mouse.move(...await point([408, 230]));
+  await canvas.press("m");
+  await countCircles(2);
+  assert.deepEqual((await geometry())[0], left[0]);
+  await canvas.press("m");
+  await countCircles(1);
+  assert.deepEqual(await geometry(), left);
+
+  await page.mouse.move(...await point([720, 270]));
+  await canvas.press("Shift+F10");
+  await page.getByRole("menuitem", { name: "Switch aromatic depiction" }).press("Enter");
+  await countCircles(3);
+  const expected = await geometry();
+  await page.mouse.move(...await point([950, 270]));
+  await canvas.press("m");
+  await page.getByRole("status").getByText("No aromatic ring at the pointer", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), expected);
+  await screenshot(page, "selective-aromatic.png");
+
+  const identity = (await save("smiles")).buffer.toString().trim().split(".").sort();
+  assert.deepEqual(identity, ["C1CCCCC1", "c1ccc(-c2ccccc2)cc1", "c1ccc2ccccc2c1"].sort());
+  for (const file of [await save("cdxml"), await save("cdx")]) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator('input[type="file"]').setInputFiles(file);
+    await countBonds(30);
+    await countCircles(3);
+    (await geometry()).forEach((circle, i) => circle.forEach((value, j) => near(value, expected[i][j], 0.02)));
+  }
+});
+
 test("keep separate aromatic circles through CDX and CDXML", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const marks = canvas.locator("circle[data-delocalized], [data-delocalized] circle");

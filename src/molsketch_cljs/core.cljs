@@ -243,19 +243,29 @@
                                  (str (if explicit? "Added " "Collapsed ") count (if (= 1 count) " hydrogen" " hydrogens"))
                                  (if explicit? "No attached hydrogens to make explicit" "No ordinary hydrogens to collapse"))})))))))
 
-(defn depict-aromatic! [{:keys [app-state] :as session} mode]
+(defn depict-aromatic! [{:keys [app-state] :as session} mode & [at]]
   (let [base (current session) selection (:selection @app-state)]
-    (-> (chemistry/aromatic-depiction base selection mode)
+    (-> (chemistry/aromatic-depiction base selection mode at)
         (.then (fn [{:keys [document mode systems unverified]}]
                  (if (and (= base (current session)) (= selection (:selection @app-state)))
                    (do (when (not= base document) (swap! app-state editor/commit document))
                        (message! session (str (cond
-                                        (zero? systems) "No aromatic depiction changed"
+                                        (zero? systems) (if at "No aromatic ring at the pointer" "No aromatic depiction changed")
                                         (= mode :circle) "Delocalised depiction enabled"
                                         :else "Bond-line depiction restored")
                                       (when (pos? unverified) (str " · " unverified " structures could not be verified")))))
                    (message! session "The drawing or selection changed. Apply aromatic depiction again."))))
         (.catch #(message! session (str "Could not change aromatic depiction: " (.-message %)))))))
+
+(defn- pointed-ring [state]
+  (when-let [point (editor/pointer-position state)]
+    (let [document (editor/document state)
+          [kind id :as item] (editor/target state point)]
+      (or (ring-fills/at document point)
+          (case kind
+            :nodes [id]
+            :bonds (m/ends (get-in document item))
+            nil)))))
 
 (defn close-stereo! [{:keys [app-state svg-element]}]
   (swap! app-state dissoc :stereo-edit)
@@ -646,7 +656,9 @@
                                 (swap! app-state editor/text-shortcut)) true)
             (= lower "f") (do (fit! session (.-shiftKey event)) true)
             (= lower "l") (do (clean! session) true)
-            (= lower "m") (do (depict-aromatic! session :toggle) true)
+            (= lower "m") (do (when-not (.-repeat event)
+                                (depict-aromatic! session :toggle (when (empty? (:selection state)) (pointed-ring state))))
+                              true)
             (and (.-altKey event) (or (= lower "r") (= "KeyR" (.-code event))))
             (do (swap! app-state editor/begin-extension) true)
             (and (= lower "r") (.-shiftKey event))
@@ -1912,6 +1924,7 @@
      ["Boron, sodium, silicon" "Shift + B N S"]
      ["Chlorine, nitrogen, oxygen aliases" "L W Q"]
      ["Add a bond to an atom" "0 / 1"] ["Double bond left / right / centre" "L / R / C"]
+     ["Switch aromatic ring depiction" "M"]
      ["Invert a stereocentre" "Shift + I"]
      ["Reshape an atom / duplicate a selection" "Option/Alt + drag"]
      ["Undo / redo" "⌘/Ctrl + Z / Shift + Z"] ["Copy as SMILES" "⌘/Ctrl + Shift + C"]
@@ -2264,8 +2277,9 @@
 
 (defn canvas-context-menu! [{:keys [app-state] :as session} event]
   (.preventDefault event)
-  (item-menu/open! app-state (.-currentTarget event) (editor/targets-at @app-state (point session event))
-                   [(.-clientX event) (.-clientY event)]))
+  (let [at (point session event)
+        targets (editor/targets-at @app-state at)]
+    (item-menu/open! app-state (.-currentTarget event) targets [(.-clientX event) (.-clientY event)] at)))
 
 (defn canvas-double-click! [{:keys [app-state] :as session} event]
   (let [state @app-state]
@@ -2431,7 +2445,7 @@
       (when-let [menu (:item-menu state)]
         [item-menu/panel session menu brush-options brush-previews
          #(edit-item! session) #(clean! session true) #(begin-alkene-flip! session %)
-         #(change-stereocentre! session %1 %2)])
+         #(change-stereocentre! session %1 %2) #(depict-aromatic! session :toggle %)])
       (when (and (empty? (:nodes document)) (empty? (:objects document)) (not (editor/import-placement? state)))
         [:div.empty-hint "Choose Bond or Ring to start drawing. You can also paste SMILES or drop a file."])]
      (when (:template-panel state) [template-panel/panel session])

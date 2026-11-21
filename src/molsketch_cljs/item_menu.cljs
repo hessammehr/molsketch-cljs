@@ -9,6 +9,7 @@
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reaction-geometry :as reaction-geometry]
             [molsketch-cljs.reactions :as reactions]
+            [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.util :as v]))
 
 (def elements
@@ -43,23 +44,28 @@
   (let [p (.matrixTransform (js/DOMPoint. x y) (.getScreenCTM (events/canvas-layer canvas)))]
     [(.-x p) (.-y p)]))
 
-(defn open! [state canvas targets client-point]
+(defn open! [state canvas targets client-point & [point]]
   (when (and canvas (not (#{:bridge :template} (:tool @state)))
              (not-any? @state [:gesture :alignment :branch-edit :reaction-edit :reaction-extension :atom-edit :bond-edit :arrow-edit
                                :style-edit :text-edit :stereo-edit :repeat-edit :transform-edit :condense-edit
                                :template-panel :structure-input :import-request :structure-preview :alternative-edit]))
     (let [document (editor/document @state)
           targets (filterv #(get-in document %) targets)
-          target (first targets)]
-      (when-let [position (and target (or client-point (some->> (target-position document target) (client-position canvas))))]
-        (swap! state assoc :item-menu {:target target :targets targets :style (position-style canvas position)})
-        true))))
+          target (first targets)
+          ring (when (and point (nil? target)) (ring-fills/at document point))]
+      (when (or target ring)
+        (when-let [position (or client-point (some->> (target-position document target) (client-position canvas)))]
+          (swap! state assoc :item-menu {:target target :targets targets :ring ring :style (position-style canvas position)})
+          true)))))
 
 (defn open-keyboard! [state canvas]
-  (when-let [target (and canvas (keyboard-target @state))]
-    (if-let [point (and (= target (:hover @state)) (editor/pointer-position @state))]
-      (open! state canvas (editor/targets-at @state point) (client-position canvas point))
-      (open! state canvas [target] nil))))
+  (when canvas
+    (let [snapshot @state
+          target (keyboard-target snapshot)
+          point (editor/pointer-position snapshot)]
+      (if (and point (or (nil? target) (= target (:hover snapshot))))
+        (open! state canvas (editor/targets-at snapshot point) (client-position canvas point) point)
+        (when target (open! state canvas [target] nil))))))
 
 (defn- close! [{:keys [app-state svg-element]}]
   (swap! app-state dissoc :item-menu)
@@ -272,18 +278,22 @@
         (bond-direction document item)
         [:span label]])]))
 
-(defn panel [{:keys [app-state] :as session} {:keys [target targets style] :as menu} options previews edit! clean! flip! stereo!]
+(defn panel [{:keys [app-state] :as session} {:keys [target targets style ring] :as menu}
+             options previews edit! clean! flip! stereo! aromatic!]
   (let [document (editor/document @app-state)
-        kind (item-kind document target)
+        kind (if ring :ring (item-kind document target))
         multiple? (boolean (next targets))
-        basic? (#{:atom :bond :arrow} kind)
+        basic? (#{:atom :bond :arrow :ring} kind)
         label (case kind :atom "Atom options" :bond "Bond options" :arrow "Arrow options"
-                    :text "Caption options" :shape "Shape options" "Drawing object options")]
+                    :ring "Ring options" :text "Caption options" :shape "Shape options" "Drawing object options")]
     [:div.item-menu (menu-attrs session style label)
      (when multiple? [target-choices app-state document menu])
      (case kind
        (:atom :bond) [atom-bond-actions session target multiple? options previews edit! clean! flip! stereo!]
        :arrow [arrow-actions session target (not multiple?) edit!]
+       :ring [:button {:type "button" :role "menuitem" :title "M" :auto-focus true
+                       :on-click #(do (close! session) (aromatic! ring))}
+              "Switch aromatic depiction"]
        :text [:<>
               [:button {:type "button" :role "menuitem" :auto-focus (not multiple?)
                         :on-click #(choose! session #{target} edit! true)} "Edit caption…"]
