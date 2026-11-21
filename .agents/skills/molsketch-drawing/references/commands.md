@@ -39,6 +39,7 @@ New documents follow the supplied reference's style (14.3984pt bonds and 10pt He
 | `lone-pair` | Atom `id` and `toward:[x,y]`. Places a pair on that side of the atom. Pass its `pair-id` as `pair` to reposition that pair. Set `enabled:false` to remove the specified pair or the pair at `toward`. |
 | `overall-charge` | `pos`, signed integer `charge`, optional `id` alias and `style`. Places an editable charge sign for the artwork. |
 | `set-bond` | `id` numeric/alias, `properties` |
+| `crossing-order` | Bond IDs or aliases `over` and `under`. Read the bond IDs and position `at` in the snapshot's `crossings` array. Moves the gap to the lower bond and preserves the other crossings. A cyclic stack rejects the plan. |
 | `invert-stereocentre` | Atom `id` or alias. Inverts one tetrahedral configuration marked with a wedge or hashed wedge. Verifies the remaining stereochemistry and keeps the atom positions and group memberships. |
 | `mark-stereo-unknown` | Atom `id` or alias. Replaces this centre’s wedges with one wavy bond and removes the centre from its stereo group. Verifies the other stereochemical assignments. |
 | `stereo-group` | optional `items`, `group` and/or `show-label` (boolean). Select the atoms at the stereocentre ends of wedge or hashed-wedge bonds. |

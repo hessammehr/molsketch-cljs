@@ -44,6 +44,14 @@
   (let [p (.matrixTransform (js/DOMPoint. x y) (.getScreenCTM (events/canvas-layer canvas)))]
     [(.-x p) (.-y p)]))
 
+(defn- nearby-crossings [document targets point view]
+  (let [bonds (into #{} (keep (fn [[kind id]] (when (= kind :bonds) id))) targets)]
+    (when (and point (> (count bonds) 1))
+      (let [radius (min (/ 8 (:zoom view)) (/ (get-in document [:style :bond-length]) 3))]
+        (filterv (fn [{:keys [over under at]}]
+                   (and (bonds over) (bonds under) (<= (v/distance at point) radius)))
+                 (drawing/bond-crossings document))))))
+
 (defn open! [state canvas targets client-point & [point]]
   (when (and canvas (not (#{:bridge :template} (:tool @state)))
              (not-any? @state [:gesture :alignment :branch-edit :reaction-edit :reaction-extension :atom-edit :bond-edit :arrow-edit
@@ -55,7 +63,9 @@
           ring (when (and point (nil? target)) (ring-fills/at document point))]
       (when (or target ring)
         (when-let [position (or client-point (some->> (target-position document target) (client-position canvas)))]
-          (swap! state assoc :item-menu {:target target :targets targets :ring ring :style (position-style canvas position)})
+          (swap! state assoc :item-menu {:target target :targets targets :ring ring
+                                        :crossings (nearby-crossings document targets point (:view @state))
+                                        :style (position-style canvas position)})
           true)))))
 
 (defn open-keyboard! [state canvas]
@@ -116,7 +126,7 @@
                :on-click #(choose! session #{target} edit! true)}
       "Edit arrow…"]]))
 
-(defn- atom-bond-actions [{:keys [app-state] :as session} target multiple? options previews edit! clean! flip! stereo!]
+(defn- atom-bond-actions [{:keys [app-state] :as session} target multiple? order-actions options previews edit! clean! flip! stereo!]
   (let [state @app-state
         document (editor/document state)
         atom? (= :nodes (first target))
@@ -144,6 +154,7 @@
                        :else "Edit bond…")]]
     [:<>
      (when multiple? inspect)
+     order-actions
      (cond
        (:ports abbreviation) nil
        atom?
@@ -263,6 +274,21 @@
        [:line {:x1 (- 9 dx) :y1 (- 9 dy) :x2 (+ 9 dx) :y2 (+ 9 dy)
                :stroke "currentColor" :stroke-width 1.5 :stroke-linecap "round"}]])))
 
+(defn- crossing-actions [{:keys [app-state] :as session} document [_ id] crossings]
+  (let [peers (filter #(or (= id (:over %)) (= id (:under %))) crossings)
+        multiple? (boolean (next peers))]
+    (for [{:keys [over under]} peers
+          :let [in-front? (= over id)
+                peer [:bonds (if in-front? under over)]
+                label (if in-front? "Send bond behind" "Bring bond in front")]]
+      ^{:key peer}
+      [:button {:type "button" :role "menuitem"
+                :title (str label (if in-front? " " " of ") (target-label document peer))
+                :on-click #(do (close! session) (swap! app-state editor/set-crossing-order under over))}
+       label
+       (when multiple?
+         [:<> (if in-front? " " " of ") (target-label document peer) (bond-direction document peer)])])))
+
 (defn- target-choices [app-state document {:keys [target targets]}]
   (let [preview! (fn [item] (swap! app-state #(cond-> % (:item-menu %) (assoc-in [:item-menu :preview] item))))]
     [:div.item-targets {:role "group" :aria-label "Items at the pointer"
@@ -278,7 +304,7 @@
         (bond-direction document item)
         [:span label]])]))
 
-(defn panel [{:keys [app-state] :as session} {:keys [target targets style ring] :as menu}
+(defn panel [{:keys [app-state] :as session} {:keys [target targets style ring crossings] :as menu}
              options previews edit! clean! flip! stereo! aromatic!]
   (let [document (editor/document @app-state)
         kind (if ring :ring (item-kind document target))
@@ -290,7 +316,8 @@
     [:div.item-menu (menu-attrs session style label)
      (when multiple? [target-choices app-state document menu])
      (case kind
-       (:atom :bond) [atom-bond-actions session target multiple? options previews edit! clean! flip! stereo!]
+       (:atom :bond) [atom-bond-actions session target multiple? (when (= :bond kind) (crossing-actions session document target crossings))
+                      options previews edit! clean! flip! stereo!]
        :arrow [arrow-actions session target (not multiple?) edit!]
        :ring [:button {:type "button" :role "menuitem" :title "M" :auto-focus true
                        :on-click #(do (close! session) (aromatic! ring))}

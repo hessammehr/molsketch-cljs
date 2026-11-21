@@ -2750,6 +2750,12 @@
                             doc (active-selection state)))
       (catch :default error (assoc state :message (.-message error))))))
 
+(defn set-crossing-order [state over under]
+  (try
+    (-> (commit state (drawing/set-crossing-order (document state) over under))
+        (assoc :message "Crossing order changed"))
+    (catch :default error (assoc state :message (.-message error)))))
+
 (defn selected-bond [state]
   (let [ids (keep (fn [[kind id]] (when (= :bonds kind) id)) (active-selection state))]
     (when (= 1 (count ids)) (first ids))))

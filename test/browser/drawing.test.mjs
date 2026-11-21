@@ -6278,6 +6278,106 @@ test("choose a hidden crossing bond and a caption from the same point", async t 
   }
 });
 
+test("swap the visible bond at one crossing and preserve its other crossing", async t => {
+  const { page, canvas, tools, tool, point, countBonds, drag } = await drawing(t);
+  const popup = page.getByRole("menu", { name: "Bond options" });
+  const body = page.getByRole("status");
+  const file = tools.getByText("File", { exact: true });
+  const c = await point([365, 280]), d = await point([450, 280]);
+  await tool("Bond");
+  await page.keyboard.down("Alt");
+  await drag([310, 280], [495, 280]);
+  await drag([365, 230], [365, 340]);
+  await drag([450, 224], [450, 339]);
+  await page.keyboard.up("Alt");
+  await countBonds(3);
+  await page.mouse.move(...await point([365, 340]));
+  await canvas.press("o");
+  await page.mouse.move(...await point([450, 339]));
+  await canvas.press("n");
+  await tool("Select");
+  await page.mouse.move(...c);
+  await canvas.press("Shift+F10");
+  const idAt = async name => Number(await popup.getByRole("menuitemradio", {name, exact: true}).getAttribute("data-target-id"));
+  const horizontal = await idAt("Single C–C bond");
+  const oxygenBond = await idAt("Single C–O bond");
+  await popup.getByRole("menuitem", {name: "Send bond behind", exact: true}).press("Enter");
+  await popup.waitFor({state: "detached"});
+  await body.getByText("Crossing order changed").waitFor();
+  await page.mouse.click(...d, {button: "right"});
+  const nitrogenBond = await idAt("Single C–N bond");
+  await popup.getByRole("menuitem", {name: "Send bond behind", exact: true}).waitFor();
+  await page.keyboard.press("Escape");
+
+  const sites = await canvas.locator(`[data-bond="${horizontal}"]`).evaluate((group, points) => {
+    const inverse = group.getScreenCTM().inverse();
+    return points.map(([x, y]) => {
+      const p = new DOMPoint(x, y).matrixTransform(inverse);
+      return [p.x, p.y];
+    });
+  }, [c, d]);
+  // Inspect the exported paths' actual painted ink in each crossing.
+  const fronts = (first, second) => page.waitForFunction(({first, second, sites}) => {
+    const paint = ([x, y], id) => {
+      const group = document.querySelector(`svg.canvas [data-bond="${id}"]`);
+      if (!group) return false;
+      const local = new DOMPoint(x, y);
+      return [...group.children].some(el => el.isPointInFill(local) || el.isPointInStroke(local));
+    };
+    return first.every(([id, visible]) => paint(sites[0], id) === visible)
+      && second.every(([id, visible]) => paint(sites[1], id) === visible);
+  }, {
+    first: [[horizontal, first], [oxygenBond, !first]],
+    second: [[horizontal, second], [nitrogenBond, !second]], sites,
+  });
+  await fronts(true, false);
+  await canvas.press("ControlOrMeta+z");
+  await fronts(false, false);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await fronts(true, false);
+
+  await canvas.press("Control+Shift+k");
+  const panel = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await panel.getByLabel("Drawing snapshot").inputValue());
+  assert.deepEqual(snapshot.crossings.map(({over, under}) => [over, under]).sort(),
+    [[horizontal, oxygenBond], [nitrogenBond, horizontal]].sort());
+  await panel.getByLabel("Command plan").fill(JSON.stringify({ version: 1, base: snapshot.revision,
+    commands: [{ op: "crossing-order", over: horizontal, under: nitrogenBond }] }));
+  await panel.getByRole("button", { name: "Preview commands" }).click();
+  await panel.getByRole("img", { name: "After commands" }).waitFor();
+  await panel.getByRole("button", { name: "Apply commands" }).click();
+  await panel.getByRole("button", { name: "Close drawing commands", exact: true }).click();
+  await fronts(true, true);
+  await canvas.press("ControlOrMeta+z");
+  await fronts(true, false);
+  await screenshot(page, "crossing-order.png");
+  const outputs = [];
+  for (const format of ["cdxml", "cdx", "svg", "smiles"]) {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
+    const name = `crossing-order.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    const buffer = await readFile(await download.path());
+    if (format === "smiles") assert.equal(buffer.toString().trim(), "CC.CN.CO");
+    else {
+      if (folder) await download.saveAs(resolve(folder, name));
+      outputs.push({name, mimeType: "application/octet-stream", buffer});
+    }
+  }
+  outputs.push({name: "native-crossing-order.cdxml", mimeType: "application/xml",
+    buffer: await readFile(new URL("../fixtures/native/crossing-order.cdxml", import.meta.url))});
+  for (const output of outputs) {
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(output);
+    await countBonds(3);
+    await fronts(true, false);
+  }
+});
+
 test("reflect a fused ring and fishhook with their painted sides intact", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   await tool("Benzene");

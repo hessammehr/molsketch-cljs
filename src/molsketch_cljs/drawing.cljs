@@ -798,11 +798,13 @@
 (defn bond-depth [id bond]
   [(or (:z-order bond) id) id])
 
-(defn- paint-bonds [document shapes]
-  (let [axis #(-> (shapes %) meta ::axis)
-        gaps (crossings/intersections
-              (for [[id bond] (:bonds document)]
-                {:id id :axis (axis id) :nodes (:nodes bond) :depth (bond-depth id bond)}))]
+(defn- bond-intersections [document shapes]
+  (crossings/intersections
+   (for [[id bond] (:bonds document)]
+     {:id id :axis (-> (shapes id) meta ::axis) :nodes (:nodes bond) :depth (bond-depth id bond)})))
+
+(defn- paint-bonds [document shapes gaps]
+  (let [axis #(-> (shapes %) meta ::axis)]
     (reduce-kv
      (fn [artwork id intersections]
        (let [shape (shapes id)
@@ -857,7 +859,9 @@
                                         (bond drawn id))]))
                          (:bonds drawn))
             atoms (atom-artwork drawn (get previous :atoms {}) changed)
-            layout {:aromatic aromatic :shapes shapes :atoms atoms :bonds (paint-bonds drawn shapes)}]
+            gaps (bond-intersections drawn shapes)
+            layout {:aromatic aromatic :shapes shapes :atoms atoms :gaps gaps
+                    :bonds (paint-bonds drawn shapes gaps)}]
         (.set bond-layouts document layout)
         layout)))
 
@@ -865,6 +869,16 @@
   ([document] (bond-artwork document true))
   ([document crossing-gaps?]
    ((if crossing-gaps? :bonds :shapes) (bond-layout document))))
+
+(defn bond-crossings [document]
+  (vec (sort-by (juxt :under :over)
+                (for [[under entries] (:gaps (bond-layout document)), [over at] entries]
+                  {:under under :over over :at at}))))
+
+(defn set-crossing-order [document over under]
+  (if-let [levels (crossings/reorder (bond-crossings document) #(bond-depth % (get-in document [:bonds %])) over under)]
+    (reduce-kv #(assoc-in %1 [:bonds %2 :z-order] %3) document levels)
+    (throw (ex-info "This swap would reverse another crossing" {:over over :under under}))))
 
 (defn- place-stereo-labels [document]
   (let [nodes (:nodes document)

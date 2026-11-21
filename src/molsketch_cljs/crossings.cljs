@@ -35,6 +35,53 @@
                         result active)]))
            [[] {}] (sort-by (juxt :left :id) (map bond-bounds bonds)))))
 
+(defn- neighbours [edges]
+  (reduce (fn [links [a b]]
+            (-> links (update a (fnil conj #{}) b) (update b (fnil conj #{}) a)))
+          {} edges))
+
+(defn- connected [links root]
+  (loop [pending [root] seen #{root}]
+    (if-let [id (peek pending)]
+      (let [next (remove seen (links id))]
+        (recur (into (pop pending) next) (into seen next)))
+      seen)))
+
+(defn- ordered [depth ids edges]
+  (let [above (reduce (fn [index [lower upper]] (update index lower (fnil conj []) upper)) {} edges)
+        counts (frequencies (map second edges))
+        by-depth #(compare (depth %1) (depth %2))
+        ready (into (sorted-set-by by-depth) (remove counts ids))]
+    (loop [ready ready, counts counts, order []]
+      (if-let [id (first ready)]
+        (let [[ready counts] (reduce (fn [[ready counts] peer]
+                                       (let [left (dec (counts peer))]
+                                         [(cond-> ready (zero? left) (conj peer)) (assoc counts peer left)]))
+                                     [(disj ready id) counts] (above id))]
+          (recur ready counts (conj order id)))
+        (when (= (count order) (count ids)) order)))))
+
+(defn reorder
+  "Put over above under while preserving every other crossing relationship.
+   Returns updated native Z values, or nil if a single bond order is impossible."
+  [crossings depth over under]
+  (let [edges (into #{} (map (juxt :under :over)) crossings)]
+    (when-not (or (edges [under over]) (edges [over under]))
+      (throw (ex-info "Choose two bonds that cross" {:over over :under under})))
+    (if (edges [under over]) {}
+      (let [ids (connected (neighbours edges) over)
+            local (filter #(ids (first %)) (conj (disj edges [over under]) [under over]))]
+        (when-let [order (ordered depth ids local)]
+          (let [levels (sort (map (comp first depth) ids))
+                earliest (first levels)
+                n (count order)
+                start (max -32768 (min earliest (- 32768 n)))
+                ;; Reuse the original levels wherever they fit in the native field.
+                slots (if (and (apply < levels) (<= -32768 earliest (last levels) 32767))
+                        levels
+                        (range start (+ start n)))]
+            (when (<= n 65536) (zipmap order slots))))))))
+
 (defn normal [from to]
   (let [[dx dy] (v/normalize (v/displacement from to) 1)] [(- dy) dx]))
 

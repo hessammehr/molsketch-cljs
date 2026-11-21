@@ -704,3 +704,17 @@
             error (fn [point] (apply min (map #(v/distance % point) expected)))]
         (is (= 4 (count actual) (count expected)))
         (is (every? #(< (error %) 0.01) actual))))))
+
+(deftest native-resave-of-a-local-crossing-swap-retains-both-gaps
+  (let [load #(cdxml/read (fs/readFileSync (str "test/fixtures/" % "/crossing-order.cdxml") "utf8"))
+        native (vec (native-polygons "test/fixtures/native/crossing-order.svg"))]
+    (doseq [document [(load "transfer") (load "native")]]
+      (is (= #{[3 6] [9 3]} (into #{} (map (juxt :over :under)) (drawing/bond-crossings document))))
+      (doseq [[id site] [[6 [126 92]] [3 [160 92]]]]
+        (let [near? #(<= (v/distance site %) 4)
+              renderer (filterv near? (mapcat identity (shape-polygons (get (drawing/bond-artwork document) id))))
+              exported (vec (distinct (filterv near? (mapcat identity native))))
+              ;; The upper bond has no cut edges in this neighbourhood.
+              edges (filterv #(> (v/distance site %) 1) exported)]
+          (is (= 4 (count renderer) (count edges)))
+          (is (< (js/Math.sqrt (polygon-error renderer edges)) 0.02)))))))

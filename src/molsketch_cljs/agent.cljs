@@ -60,6 +60,7 @@
                                       (:abbreviation node) (assoc :expandable? true))) (sort-by key (:nodes document)))
    :bonds (mapv (fn [[id bond]] (assoc (select-keys bond [:order :display :display2 :double-side :z-order :style])
                                      :id id :ends (m/ends bond))) (sort-by key (:bonds document)))
+   :crossings (drawing/bond-crossings document)
    :objects (mapv (fn [[id object]] (assoc (dissoc object :cdx-path) :id id)) (sort-by key (:objects document)))
    :groups (mapv (fn [[id members]] {:id id :members (vec (sort members))}) (sort-by key (:groups document)))
    :r-groups (mapv (fn [{:keys [title queries items query-bonds] :as definition}]
@@ -269,6 +270,7 @@
    "ring" [:at :atom :bond :attach-to :size :angle :side :alternating :allow-crossings :allow-overlap :atoms :bonds :attachment]
    "fill-ring" [:at :color]
    "set-atom" [:id :properties] "adjust-charge" [:id :delta :circled] "set-bond" [:id :properties]
+   "crossing-order" [:over :under]
    "lone-pair" [:id :toward :enabled :pair] "overall-charge" [:id :pos :charge :style]
    "invert-stereocentre" [:id]
    "mark-stereo-unknown" [:id]
@@ -396,6 +398,9 @@
                         (when (contains? command :circled)
                           (require! (boolean? circled) "circled must be true or false"))
                         (update context :document annotations/adjust-charge atom-id delta circled))
+      "crossing-order" (update context :document drawing/set-crossing-order
+                               (reference context :bonds (:over command))
+                               (reference context :bonds (:under command)))
       "lone-pair" (let [atom-id (reference context :nodes id)
                         enabled (:enabled command true)
                         pair (when (contains? command :pair)
