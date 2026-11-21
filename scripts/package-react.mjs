@@ -62,6 +62,12 @@ await Promise.all([
     new URL('xmldom-LICENSE.txt', destination)),
   copyFile(join(dirname(require.resolve('image-size')), '..', '..', 'LICENSE'),
     new URL('image-size-LICENSE.txt', destination)),
+  copyFile(join(dirname(require.resolve('svgpath/package.json')), 'LICENSE'),
+    new URL('svgpath-LICENSE.txt', destination)),
+  copyFile(join(dirname(require.resolve('colord/package.json')), 'LICENSE.md'),
+    new URL('colord-LICENSE.txt', destination)),
+  copyFile(new URL('resources/public/third-party/clipper-lib-LICENSE.txt', root),
+    new URL('clipper-lib-LICENSE.txt', destination)),
   copyFile(new URL('docs/react.md', root), new URL('README.md', destination)),
   prepareFormulas(destination),
 ]);

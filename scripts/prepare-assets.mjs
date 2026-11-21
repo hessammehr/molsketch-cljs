@@ -12,9 +12,10 @@ for (const file of ['RDKit_minimal.js', 'RDKit_minimal.wasm']) {
 }
 await copyFile(new URL('../resources/public/third-party/rdkit-LICENSE.txt', import.meta.url),
                new URL('RDKit-LICENSE.txt', destination));
-for (const name of ['@xmldom/xmldom', 'react', 'react-dom']) {
+for (const name of ['@xmldom/xmldom', 'react', 'react-dom', 'svgpath', 'colord']) {
   const root = dirname(require.resolve(`${name}/package.json`));
-  await copyFile(join(root, 'LICENSE'), new URL(`${name.replaceAll('/', '-')}-LICENSE.txt`, destination));
+  await copyFile(join(root, name === 'colord' ? 'LICENSE.md' : 'LICENSE'),
+    new URL(`${name.replaceAll('/', '-')}-LICENSE.txt`, destination));
 }
 await copyFile(join(dirname(require.resolve('image-size')), '..', '..', 'LICENSE'),
                new URL('image-size-LICENSE.txt', destination));

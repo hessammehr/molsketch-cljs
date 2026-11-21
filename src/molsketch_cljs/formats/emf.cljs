@@ -1,6 +1,8 @@
 (ns molsketch-cljs.formats.emf
   (:require [clojure.string :as str]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.formats.emf-clip :as clipping]
+            [molsketch-cljs.formats.emf-svg :as embedded-svg]
             [molsketch-cljs.typography :as typography]))
 
 ;; The reference device is 10 inches square at 3600 dpi. Logical positions
@@ -9,9 +11,10 @@
 
 (def record-types
   {:header 1 :bezier-to 5 :eof 14 :background-mode 18 :fill-mode 19
-   :text-align 22 :text-color 24 :move-to 27 :select-object 37 :brush 39 :delete-object 40 :ellipse 42
+   :text-align 22 :text-color 24 :move-to 27 :save-dc 33 :restore-dc 34 :world-transform 35
+   :select-object 37 :brush 39 :delete-object 40 :ellipse 42
    :line-to 54 :miter-limit 58 :begin-path 59 :end-path 60 :close-figure 61 :fill-path 62
-   :stroke-and-fill-path 63 :stroke-path 64 :font 82 :text 84 :pen 95})
+   :stroke-and-fill-path 63 :stroke-path 64 :select-clip-path 67 :font 82 :text 84 :pen 95})
 
 (defn packet [kind size]
   (let [bytes (js/Uint8Array. size)
@@ -52,10 +55,12 @@
 
 (defn select-object [handle] (record :select-object [handle]))
 
-(defn pen-record [{:keys [stroke stroke-width stroke-dasharray]}]
-  (let [dashes (when stroke-dasharray (mapv #(max 1 (units (js/parseFloat %))) (str/split stroke-dasharray #"\s+")))
-        ;; PS_GEOMETRIC | PS_ENDCAP_FLAT | PS_JOIN_MITER.
-        style (bit-or 0x00012200 (if (seq dashes) 7 0))]
+(defn pen-record [{:keys [stroke stroke-width stroke-dasharray stroke-linecap stroke-linejoin]}]
+  (let [dash-lengths (if (string? stroke-dasharray) (map js/parseFloat (str/split stroke-dasharray #"\s+")) stroke-dasharray)
+        dashes (mapv #(max 1 (units %)) dash-lengths)
+        cap (case stroke-linecap "round" 0 "square" 0x100 0x200)
+        join (case stroke-linejoin "round" 0 "bevel" 0x1000 0x2000)
+        style (bit-or 0x10000 cap join (if (seq dashes) 7 0))]
     (record :pen (into [1 0 0 0 0 style (max 1 (units stroke-width)) 0 (color-ref stroke) 0 (count dashes)] dashes))))
 
 (defn artwork-path [{:keys [bounds]} {:keys [fill stroke] :as paint} segments]
@@ -96,24 +101,31 @@
     (utf16! view 40 (subs family 0 (min 31 (count family))))
     bytes))
 
-(defn text-advances [style text]
-  (let [{:keys [width glyphs]} (typography/measure-run style {:text text})]
+(defn- font-settings [{:keys [font-family font-weight font-style]}]
+  {:family (-> (str/split font-family #",\s*") first (str/replace #"^['\"]|['\"]$" ""))
+   :bold? (boolean (#{"bold" "600" "700" "800" "900"} font-weight))
+   :italic? (boolean (#{"italic" "oblique"} font-style))})
+
+(defn- measure-text [{:keys [font-size] :as style} text]
+  (let [{:keys [family bold? italic?]} (font-settings style)
+        font (str family (when bold? " Bold") (when italic? " Italic"))]
+    (typography/measure-run {:font font :font-size font-size} {:text text})))
+
+(defn- text-advances [style text]
+  (let [{:keys [width glyphs]} (measure-text style text)]
     (mapcat (fn [[a b]]
               (let [advance (- (units (:x b)) (units (:x a)))]
                 (if (> (:character a) 0xffff) [0 advance] [advance])))
             (partition 2 1 (conj glyphs {:x width})))))
 
-(defn text-records [{:keys [project bounds]}
-                   {:keys [x y fill font-size font-family font-weight font-style text-decoration]} text]
-  (let [family (first (str/split font-family #",\s*"))
-        bold? (= font-weight "bold")
-        italic? (= font-style "italic")
-        style {:font (str family (when bold? " Bold") (when italic? " Italic")) :font-size font-size}
+(defn text-records [{:keys [project bounds transformed?]}
+                   {:keys [x y fill font-size text-decoration] :as style} text]
+  (let [{:keys [family bold? italic?]} (font-settings style)
         length (count text)
         dx-offset (+ 76 (* 4 (quot (inc length) 2)))
         [bytes view] (packet :text (+ dx-offset (* length 4)))]
-    ;; GM_COMPATIBLE, unit exScale/eyScale, explicit UTF-16 spacing array.
-    (dwords! view 8 (concat bounds [1 0x3f800000 0x3f800000] (project [x y])
+    ;; Unit exScale/eyScale and explicit UTF-16 spacing array.
+    (dwords! view 8 (concat bounds [(if transformed? 2 1) 0x3f800000 0x3f800000] (project [x y])
                             [length 76 0 0 0 -1 -1 dx-offset]))
     (utf16! view 76 text)
     (dwords! view dx-offset (text-advances style text))
@@ -121,11 +133,64 @@
      (select-object 3) (record :text-color [(color-ref fill)]) bytes
      (select-object system-font) (record :delete-object [3])]))
 
+(defn- transform-record [{:keys [origin]} matrix]
+  (let [[bytes view] (packet :world-transform 32)
+        [a b c d x y] (embedded-svg/multiply origin matrix)]
+    (doseq [[index value] (map-indexed vector [a b c d (* x 50) (* y 50)])]
+      (.setFloat32 view (+ 8 (* 4 index)) value true))
+    bytes))
+
+(defn- segment-records [{:keys [project bounds]} segments]
+  (map (fn [[command data]]
+         (case command
+           :move (record :move-to (project data))
+           :line (record :line-to (project data))
+           :cubic (record :bezier-to (concat bounds [3] (mapcat project data)))
+           :close (record :close-figure [])))
+       segments))
+
+(defn- embedded-records [{:keys [page-project] :as frame} {:keys [kind matrix style segments text paths rule items]}]
+  (case kind
+    :path (let [evenodd? (= "evenodd" (:fill-rule style))
+                miter (:stroke-miterlimit style)
+                custom-miter? (and (:stroke style) (not= miter 4))]
+            (concat [(transform-record frame matrix)]
+                    (when evenodd? [(record :fill-mode [1])])
+                    (when custom-miter? [(record :miter-limit [(js/Math.round miter)])])
+                    (artwork-path frame style (segment-records frame segments))
+                    (when custom-miter? [(record :miter-limit [4])])
+                    (when evenodd? [(record :fill-mode [2])])))
+    :text (cons (transform-record frame matrix) (text-records frame style text))
+    :clip (let [identity embedded-svg/identity-matrix
+                untransformed (transform-record (assoc frame :origin identity) identity)
+                contours (mapcat (fn [{:keys [matrix segments]}]
+                                   (segment-records (assoc frame :project #(page-project (embedded-svg/project matrix %)))
+                                                    segments))
+                                 paths)]
+            (concat [(record :save-dc []) untransformed (record :fill-mode [(if (= rule "evenodd") 1 2)])
+                     (record :begin-path [])]
+                    contours [(record :end-path []) (record :select-clip-path [1]) (record :fill-mode [2])]
+                    (mapcat #(embedded-records frame %) items)
+                    [(record :restore-dc [-1])]))))
+
+(defn- svg-records [{:keys [warn!] :as frame} node]
+  (let [text-width (fn [style text] (:width (measure-text style text)))
+        items (clipping/prepare (embedded-svg/scene node warn! text-width) warn! measure-text)
+        local-frame (assoc frame :page-project (:project frame) :project #(mapv units %) :transformed? true)]
+    (when (seq items)
+      (concat [(record :save-dc [])]
+              (mapcat #(embedded-records local-frame %) items)
+              [(record :restore-dc [-1])]))))
+
 (defn artwork-records [frame [tag & content :as node]]
   (if (keyword? tag)
     (let [[attrs children] (if (map? (first content)) [(first content) (rest content)] [{} content])]
       (case tag
-        (:g :text) (mapcat #(artwork-records frame %) children)
+        :g (if (or (:data-svg-artwork attrs) (:data-math-formula attrs))
+             (svg-records frame node)
+             (mapcat #(artwork-records frame %) children))
+        :text (mapcat #(artwork-records frame %) children)
+        :image ((:warn! frame) "embedded raster images")
         :tspan (text-records frame attrs (first children))
         :line (let [{:keys [x1 y1 x2 y2]} attrs]
                 (artwork-path frame attrs (polyline-records (:project frame) [[x1 y1] [x2 y2]] false)))
@@ -140,11 +205,13 @@
         (throw (ex-info "Unsupported artwork in the EMF export" {:element tag}))))
     (mapcat #(artwork-records frame %) node)))
 
-(defn write [document]
-  (let [document (drawing/without-embedded-artwork document)
-        {:keys [left top width height]} (drawing/export-frame document)
+(defn export [document]
+  (let [{:keys [left top width height]} (drawing/export-frame document)
         bounds [0 0 (units width) (units height)]
-        frame {:bounds bounds :project (fn [[x y]] [(units (- x left)) (units (- y top))])}
+        omitted (volatile! #{})
+        frame {:bounds bounds :origin (embedded-svg/translation (- left) (- top))
+               :project (fn [[x y]] [(units (- x left)) (units (- y top))])
+               :warn! (fn [description] (vswap! omitted conj description) nil)}
         physical (fn [pt] (js/Math.round (* pt (/ 2540 72))))
         records (into [(record :background-mode [1]) (record :fill-mode [2])
                        (record :text-align [24]) (record :miter-limit [4])]
@@ -155,4 +222,10 @@
                                                4 0 0 0 36000 36000 254 254 0 0 0 254000 254000]))
         file (js/Uint8Array. size)]
     (reduce (fn [offset bytes] (.set file bytes offset) (+ offset (.-length bytes))) 0 (cons header records))
-    file))
+    {:bytes file
+     :warnings (if (seq @omitted)
+                 [(str "EMF could not fully preserve " (str/join ", " (sort @omitted))
+                       ". Save SVG for the complete artwork.")]
+                 [])}))
+
+(defn write [document] (:bytes (export document)))

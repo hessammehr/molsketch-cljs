@@ -41,7 +41,7 @@
     (is (empty? (:objects (editor/document (editor/undo state)))))
     (is (= [:shape :rectangle true]
            ((juxt :kind :shape :dashed?) (get-in (cdxml/read (cdxml/write-for-transfer document)) [:objects 1]))))
-    (is (= (vec (js/Array.from (emf/write m/blank))) (vec (js/Array.from (emf/write document)))))
+    (is (empty? (:warnings (emf/export document))))
     (is (some #(str/includes? % "dashed frames") (cdxml/export-warnings document)))))
 
 (deftest raster-artwork-retains-its-bytes-and-native-formats-show-a-placeholder

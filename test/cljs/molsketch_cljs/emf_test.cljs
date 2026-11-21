@@ -9,7 +9,8 @@
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.model :as m]
-            [molsketch-cljs.model-test :refer [ethanol]]))
+            [molsketch-cljs.model-test :refer [ethanol]]
+            ["fs" :as fs]))
 
 (defn records [file]
   (let [view (js/DataView. (.-buffer file))]
@@ -52,6 +53,40 @@
     (is (some #(< 0 (.getUint32 (second %) 48 true)) paints) "Dashes retain explicit lengths")
     (is (some #{"ΔG° — 𝛼"} texts) "The text run and supplementary UTF-16 character survive")
     (is (every? (set (vals emf/record-types)) kinds) "Only vector and drawing-state records are emitted")))
+
+(deftest embedded-svg-retains-clipping-vector-paths-and-transformed-text
+  (let [artwork (svg/read (fs/readFileSync "test/fixtures/transfer/affine-svg-artwork.svg" "utf8"))
+        {:keys [bytes warnings]} (emf/export (assoc ethanol :objects (:objects artwork)))
+        packets (records bytes)
+        kind-values (fn [kind f] (keep (fn [[tag view]] (when (= tag (emf/record-types kind)) (f view))) packets))
+        clips (kind-values :select-clip-path #(.getUint32 % 8 true))
+        masks (kind-values :fill-mode #(.getUint32 % 8 true))
+        texts (kind-values :text record-text)
+        cubics (kind-values :bezier-to #(.getUint32 % 24 true))
+        solid-fills (kind-values :brush #(.getUint32 % 16 true))
+        lines (kind-values :line-to #(.getUint32 % 8 true))
+        matrices (kind-values :world-transform (fn [view] (mapv #(.getFloat32 view (+ 8 (* 4 %)) true) (range 6))))]
+    (is (empty? warnings))
+    (is (= [1 1] clips) "The viewport and local clipping path both intersect the clip region")
+    (is (some #{1} masks) "The icon opening uses even-odd fill")
+    (is (= #{"Time" "Rate"} (set (filter #{"Time" "Rate"} texts))))
+    (is (<= 4 (count cubics)) "The elliptical point inside the clip retains cubic segments")
+    (is (< 50 (count lines)) "The crossing stroke is outlined and clipped as vector geometry")
+    (is (= 2 (count (filter #{(emf/color-ref "#4682B4")} solid-fills))) "Both the curve and point keep their inherited colour")
+    (is (some (fn [[a b c d]] (and (< (abs a) 1e-5) (< (abs (+ b 1)) 1e-5)
+                                    (< (abs (- c 1)) 1e-5) (< (abs d) 1e-5))) matrices)
+        "The rate label keeps its quarter-turn")))
+
+(deftest an-unsupported-svg-paint-does-not-discard-supported-strokes
+  (let [document (svg/read (str "<svg width='50' height='40' xmlns='http://www.w3.org/2000/svg'>"
+                                "<defs><linearGradient id='shade'><stop stop-color='red'/></linearGradient></defs>"
+                                "<path d='M5 5 H45 V35 H5 Z' fill='url(#shade)' stroke='#21773F'/>"
+                                "</svg>"))
+        {:keys [bytes warnings]} (emf/export document)
+        types (map first (records bytes))]
+    (is (some #(str/includes? % "SVG gradients or patterns") warnings))
+    (is (some #{(emf/record-types :stroke-path)} types))
+    (is (not-any? #{(emf/record-types :fill-path)} types))))
 
 (deftest palette-colours-survive-vector-and-chemdraw-exports
   (let [colours (into {} m/drawing-colours)

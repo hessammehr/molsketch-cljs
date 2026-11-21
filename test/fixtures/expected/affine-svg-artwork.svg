@@ -1,0 +1,17 @@
+<svg height="78pt" viewBox="-6 -6 140 78" width="140pt" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><g shape-rendering="geometricPrecision"><g data-svg-artwork="1" transform="matrix(0.75 0 0 0.75 0 0)"><svg height="88" viewBox="10 20 128 66" width="170.66666666666666" x="0" y="0">
+  <defs>
+    <clipPath id="svg-artwork--1-0"><rect height="33" width="92" x="0" y="0"></rect></clipPath>
+    <path d="M 0,-2.3 a 2.3,2.3 0 1 1 0,4.6 2.3,2.3 0 1 1 0,-4.6 z" id="svg-artwork--1-1"></path>
+  </defs>
+  <g transform="translate(32 28)">
+    <rect fill="#E1ECF3" height="33" width="92"></rect>
+    <g clip-path="url(#svg-artwork--1-0)" color="steelblue">
+      <path d="M-8 40 Q18 30 29 15 T98 -5" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.2"></path>
+      <use fill="currentColor" href="#svg-artwork--1-1" x="29" y="15"></use>
+    </g>
+    <path d="M0 0V33H92" fill="none" stroke="#26383B" stroke-width=".65"></path>
+    <text fill="#26383B" font-family="Helvetica" font-size="8" text-anchor="middle" x="46" y="47">Time</text>
+    <text fill="#26383B" font-family="Helvetica" font-size="8" text-anchor="middle" transform="rotate(-90 -16 16.5)" x="-16" y="16.5">Rate</text>
+    <path d="M78 23h8v8h-8z m2 2h4v4h-4z" fill="#345E5C" fill-rule="evenodd"></path>
+  </g>
+</svg></g></g></svg>

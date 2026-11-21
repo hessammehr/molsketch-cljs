@@ -71,6 +71,20 @@ async function arrowStyle(tools, name) {
   await tools.locator(".arrow-picker").getByRole("button", { name, exact: true }).click();
 }
 
+function emfRecords(buffer) {
+  assert.equal(buffer.readUInt32LE(40), 0x464d4520);
+  assert.equal(buffer.readUInt32LE(48), buffer.length);
+  const records = [];
+  for (let offset = 0; offset < buffer.length;) {
+    const length = buffer.readUInt32LE(offset + 4);
+    assert.ok(length >= 8 && length % 4 === 0 && offset + length <= buffer.length);
+    records.push({ kind: buffer.readUInt32LE(offset), bytes: buffer.subarray(offset, offset + length) });
+    offset += length;
+  }
+  assert.equal(records.length, buffer.readUInt32LE(52));
+  return records;
+}
+
 async function openColours(tools, label) {
   await tools.locator(`summary[aria-label="${label}"]`).click();
   return tools.getByRole("group", { name: label, exact: true });
@@ -182,6 +196,13 @@ test("drop plain SVG as vector artwork and save it beside editable chemistry", a
   assert.equal(exported.getElementsByTagName("text").length, 5);
   assert.ok(exported.getElementsByTagName("line").length > 5);
   await file.click();
+  await tools.getByLabel("Export format").selectOption("emf");
+  const [emf] = await Promise.all([page.waitForEvent("download"), tool("Save EMF")]);
+  const packets = emfRecords(await readFile(await emf.path()));
+  assert.equal(packets.filter(({ kind }) => kind === 84).length, 5);
+  assert.ok(packets.some(({ kind }) => kind === 35));
+  await page.getByRole("status").getByText("Drawing exported", { exact: true }).waitFor();
+  await file.click();
   await tool("New drawing");
   await file.click();
   await tools.locator("input[type=file]").setInputFiles({ name: "composite.svg", mimeType: "image/svg+xml", buffer });
@@ -261,6 +282,11 @@ test("embed images from Import, drop and paste and retain them in SVG", async t 
   assert.equal(source.getElementsByTagName("image").length, 3);
   assert.equal(source.getElementsByTagName("line").length, 9);
   const nativeDrawing = await save("Save editable drawing");
+  await file.click();
+  await tools.getByLabel("Export format").selectOption("emf");
+  const [emf] = await Promise.all([page.waitForEvent("download"), tool("Save EMF")]);
+  assert.ok(emfRecords(await readFile(await emf.path())).some(({ kind }) => kind === 64));
+  await page.getByRole("status").getByText(/EMF could not fully preserve embedded raster images/).waitFor();
   await file.click();
   await tools.getByLabel("Export format").selectOption("cdxml");
   const [download] = await Promise.all([page.waitForEvent("download"), tool("Save CDXML")]);
@@ -353,6 +379,10 @@ test("place, edit and export a vector math formula beside a molecule", async t =
   assert.equal(source.getElementsByTagName("image").length, 0);
   assert.ok(source.getElementsByTagName("path").length > 10);
   const editable = await save(null, "Save editable drawing");
+  const emf = emfRecords(await save("emf", "Save EMF"));
+  assert.ok(emf.filter(({ kind }) => kind === 5).length > 50);
+  assert.ok(emf.some(({ kind }) => kind === 62));
+  assert.ok(!emf.some(({ kind }) => kind === 81 || kind === 114));
   const xml = await save("cdxml", "Save CDXML");
   await page.getByRole("status").getByText(/embedded artwork as dashed frames/).waitFor();
   assert.match(xml.toString(), /RectangleType="Dashed"/);

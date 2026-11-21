@@ -1047,11 +1047,6 @@
 (defn embedded-artwork-items [document]
   (into #{} (keep (fn [[id object]] (when (artwork/embedded? object) [:objects id]))) (:objects document)))
 
-(defn without-embedded-artwork [document]
-  (if-let [items (not-empty (embedded-artwork-items document))]
-    (m/delete-selection document items)
-    document))
-
 (defn embedded-artwork-omission [document]
   (when (seq (embedded-artwork-items document))
     ["This format omits embedded artwork. Save SVG for the complete drawing."]))

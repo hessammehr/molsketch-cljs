@@ -56,7 +56,7 @@
   (let [extension (str/lower-case (path/extname filename))]
     (cond-> (vec (case extension ".cdx" (chemdraw/export-warnings document) ".cdxml" (cdxml/export-warnings document)
                       ".svg" (drawing/artwork-warnings document)
-                      ".emf" (concat (drawing/artwork-warnings document) (drawing/embedded-artwork-omission document))
+                      ".emf" (drawing/artwork-warnings document)
                       (".mol" ".sdf" ".rxn") (concat (chemdraw/radical-warnings document)
                                                     (drawing/embedded-artwork-omission document))
                       (".smi" ".smiles") (concat (reaction-smiles/warnings document)
@@ -67,12 +67,16 @@
 (defn encode-file [document filename]
   (let [extension (str/lower-case (path/extname filename))
         warnings (export-warnings document filename)]
-    (if (#{".mol" ".sdf" ".rxn"} extension)
+    (cond
+      (= ".emf" extension)
+      (let [{:keys [bytes] losses :warnings} (emf/export document)]
+        (js/Promise.resolve {:path filename :content bytes :warnings (into warnings losses)}))
+      (#{".mol" ".sdf" ".rxn"} extension)
       (-> (if (= ".rxn" extension) (rxn/write document)
               (chemistry/export-ctfile document (if (= ".mol" extension) :mol :sdf)))
           (.then (fn [{:keys [text] :as result}]
                    {:path filename :content text :warnings (into warnings (:warnings result))})))
-      (-> (js/Promise.resolve (encode document filename))
+      :else (-> (js/Promise.resolve (encode document filename))
           (.then (fn [content] {:path filename :content content :warnings warnings}))))))
 
 (defn run [{:keys [input new plan inspect write link-steps? chemdraw-stereobonds?]}]
