@@ -10,6 +10,7 @@
             [molsketch-cljs.caption-input :as caption-input]
             [molsketch-cljs.captions :as captions]
             [molsketch-cljs.cip :as cip]
+            [molsketch-cljs.construction :as construction]
             [molsketch-cljs.agent-panel :as agent-panel]
             [molsketch-cljs.groups :as groups]
             [molsketch-cljs.item-menu :as item-menu]
@@ -587,6 +588,7 @@
 
 (defn gesture-key! [{:keys [app-state] :as session} event mode ring-key bond-properties]
   (let [key (.-key event) lower (str/lower-case key) repeat? (.-repeat event)
+        ring-step ({"[" -1 "]" 1 "{" -1 "}" 1} key)
         {:keys [shift align] :as modifiers} (drawing-modifiers event)]
     (cond
       (or (= "Escape" key) (and align (= "z" lower) (not shift)))
@@ -599,6 +601,15 @@
       (and (= :ring mode) ring-key)
       (do (when-not repeat?
             (swap! app-state editor/change-gesture-ring (js/parseInt ring-key) modifiers)) true)
+
+      (and (= :ring mode) ring-step)
+      (do (when-not repeat?
+            (swap! app-state
+                   (fn [state]
+                     (let [size (+ (:ring-size state 6) ring-step)]
+                       (if (construction/ring-size? size)
+                         (editor/change-gesture-ring state size modifiers)
+                         state))))) true)
 
       (and (= :bond mode) bond-properties)
       (do (when-not repeat?
@@ -1949,12 +1960,30 @@
    (and (= :ring (:tool state)) (= size (:ring-size state 6)) (= alternating? (boolean (:alternating state))))
    #(editor/arm-ring % size alternating?) options])
 
+(defn ring-size-entry [{:keys [app-state svg-element]} size]
+  [:form.ring-size-entry
+   {:on-submit (fn [event]
+                 (.preventDefault event)
+                 (let [form (.-currentTarget event)
+                       size (.-valueAsNumber (.namedItem (.-elements form) "size"))]
+                   (when (construction/ring-size? size)
+                     (swap! app-state #(editor/arm-ring % size (:ring-picker-alternating? % false)))
+                     (close-menu! (.closest form "details.toolbox-menu"))
+                     (some-> @svg-element .focus))))}
+   [:label "Ring size"
+    [:input {:name "size" :type "number" :required true :step 1
+             :min construction/min-ring-size :max construction/max-ring-size :default-value size}]]
+   [:button {:type "submit"} "Use size"]])
+
 (defn drawing-tool [session state tool label shortcut]
   (let [{:keys [app-state]} session
         title (str label " options")]
     [:div.toolbox-split {:role "group" :aria-label (str label " tool")}
      (if (= tool :ring)
-       [ring-tool session state label shortcut 6 false {:options? true :icon :ring}]
+       [toolbar-button session label shortcut
+        (and (= :ring (:tool state))
+             (not (#{[5 false] [6 true]} [(:ring-size state 6) (boolean (:alternating state))])))
+        #(editor/arm-ring % 6 false) {:options? true :icon :ring}]
        [bond-tool session state label shortcut {:order 1 :display :solid} {:options? true :icon :bond}])
      [toolbox-menu nil "tool-variants"
       (case tool
@@ -1973,6 +2002,7 @@
             ^{:key size}
             [menu-action session size #(swap! app-state (fn [state] (editor/arm-ring state size (:ring-picker-alternating? state false))))
              {:aria-label name :title name :pressed (= size (:ring-size state 6))}])]
+         ^{:key (:ring-size state 6)} [ring-size-entry session (:ring-size state 6)]
          [:button.toolbox-check {:type "button" :role "switch" :aria-label "Alternating double bonds"
                                  :aria-checked (boolean (:ring-picker-alternating? state))
                                  :on-click #(swap! app-state (fn [state]
@@ -2507,7 +2537,7 @@
     :ring (let [{:keys [error link replaced-hydrogens]} (or (:gesture state) (:ring-preview state))]
             (or error
                 (str (if (= :ring (get-in state [:gesture :mode]))
-                       (str (:ring-size state 6) "-membered ring · Release to place · 4–8 changes size")
+                       (str (:ring-size state 6) "-membered ring · Release to place · [ / ] adjusts size")
                        (case (first (:hover state))
                        :bonds "Click to fuse along this bond · Drag across it to choose the side"
                        :nodes (if link "Click to attach by a single bond · Drag to set direction"

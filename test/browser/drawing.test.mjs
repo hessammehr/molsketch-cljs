@@ -10016,6 +10016,116 @@ test("resize a ring and change a bond brush during a drag without committing a s
   }
 });
 
+test("draw and edit a custom macrocycle from the ring drawer", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t, {
+    viewport: { width: 360, height: 710 },
+  });
+  const options = tools.getByLabel("Ring options", { exact: true });
+  const size = tools.getByRole("spinbutton", { name: "Ring size", exact: true });
+  await options.click();
+  await size.waitFor();
+  const drawer = await tools.locator(".ring-picker").boundingBox();
+  assert.ok(drawer.x >= 0 && drawer.x + drawer.width <= 360);
+  await screenshot(page, "macrocycle-size-drawer.png");
+  await size.fill("65");
+  assert.equal(await size.evaluate(input => input.validity.rangeOverflow), true);
+  await size.press("Enter");
+  assert.ok(await size.isVisible());
+  await countBonds(0);
+  await size.fill("17");
+  await size.press("Enter");
+  await size.waitFor({ state: "hidden" });
+  assert.ok(await canvas.evaluate(svg => document.activeElement === svg));
+
+  const centre = [180, 290], direction = [226, 315];
+  const waitForPreview = n => page.waitForFunction(n =>
+    document.querySelector("svg.canvas polygon[data-ring-preview]")?.points.length === n, n);
+  await page.mouse.move(...await point(centre));
+  await waitForPreview(17);
+  const startDrag = async () => {
+    await page.mouse.move(...await point(centre));
+    await page.mouse.down();
+    await page.mouse.move(...await point(direction), { steps: 5 });
+  };
+  await startDrag();
+  await canvas.press("]");
+  await countBonds(18);
+  await canvas.press("[");
+  await countBonds(17);
+  await canvas.press("]");
+  await countBonds(18);
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await countBonds(0);
+
+  await options.click();
+  assert.equal(await size.inputValue(), "18");
+  await tools.getByRole("button", { name: "Use size", exact: true }).click();
+  await startDrag();
+  await countBonds(18);
+  const vertices = await canvas.locator("[data-bond] line").evaluateAll(lines =>
+    lines.map(line => {
+      const p = new DOMPoint(line.x1.baseVal.value, line.y1.baseVal.value).matrixTransform(line.getScreenCTM());
+      return [p.x, p.y];
+    }));
+  await screenshot(page, "macrocycle-preview.png");
+  await page.mouse.up();
+  await countBonds(18);
+  const geometry = await lineGeometry(canvas);
+  assert.equal(geometry.length, 18);
+  const length = bondLength(geometry[0]);
+  for (const edge of geometry) near(bondLength(edge), length, 0.00003);
+  await canvas.press("Control+z");
+  await countBonds(0);
+  await canvas.press("Control+Shift+z");
+  await countBonds(18);
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+
+  await tool("Oxygen (O)");
+  for (const [i, vertex] of vertices.entries()) {
+    if (i % 3 === 0) await page.mouse.click(...vertex);
+  }
+  const oxygens = canvas.getByText("O", { exact: true });
+  await oxygens.nth(5).waitFor();
+  assert.equal(await oxygens.count(), 6);
+  await fillColour(tools, "#E7EEE1");
+  await click(...centre);
+  const fill = canvas.locator('[data-ring-fill][fill="#E7EEE1" i]');
+  await fill.waitFor();
+  const file = tools.getByText("File", { exact: true });
+  const save = format => saveChainFixture(page, tools, "custom-ring-crown", format);
+  assert.equal((await save("smiles")).buffer.toString().trim(), "C1COCCOCCOCCOCCOCCO1");
+
+  // Fuse opposite C–C edges so the oxygen spacing stays symmetric.
+  const y = (await point(centre))[1];
+  const end = vertices.map((vertex, index) =>
+    [index, Math.abs((vertex[1] + vertices[(index + 1) % 18][1]) / 2 - y)])
+    .filter(([index]) => index % 3 === 1).sort((a, b) => b[1] - a[1])[0][0];
+  for (const [i, index] of [end, (end + 9) % 18].entries()) {
+    const a = vertices[index], b = vertices[(index + 1) % 18];
+    await tool("Benzene");
+    await page.mouse.click((a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+    await countBonds(18 + 5 * (i + 1));
+  }
+  await fill.waitFor();
+  await tool("Select");
+  await page.mouse.move(...await point([330, 450]));
+  await screenshot(page, "crown-ether-drawn.png");
+
+  const identity = "c1ccc2c(c1)OCCOCCOc1ccccc1OCCOCCO2";
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  for (const format of ["cdx", "cdxml", "svg"]) {
+    const saved = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(28);
+    await fill.waitFor();
+    assert.equal(await oxygens.count(), 6);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("size picker uses its own bond pattern and previews new double strokes", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const buffer = await readFile(new URL("../fixtures/native/condition-linked-route.cdxml", import.meta.url));

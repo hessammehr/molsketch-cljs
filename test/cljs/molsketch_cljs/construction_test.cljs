@@ -46,7 +46,9 @@
     (is (= result (editor/document (editor/redo (editor/undo branched)))))))
 
 (deftest regular-ring-geometry-and-explicit-attachments
-  (doseq [length [(get-in m/blank [:style :bond-length]) 30] size (range 3 13) angle [0 37 90 -180]]
+  (doseq [length [(get-in m/blank [:style :bond-length]) 30]
+          size (concat (range 3 13) [18 32 construction/max-ring-size])
+          angle [0 37 90 -180]]
     (let [before (assoc-in m/blank [:style :bond-length] length)
           {:keys [document atoms bonds]} (construction/ring before {:at [7 11] :size size :angle angle})
           points (mapv #(get-in document [:nodes % :pos]) atoms)]
@@ -61,6 +63,24 @@
     (is (= 2 (count (m/components separate))))
     (is (= 6 (count (:nodes attached))))
     (is (= 1 (count (m/components attached))))))
+
+(deftest a-custom-ring-size-keeps-its-shared-edge
+  (let [before (-> m/blank
+                   (assoc :nodes {1 {:pos [12 15]} 2 {:pos [24 20]}})
+                   (m/connect 1 2))
+        seam (first (keys (:bonds before)))
+        options {:bond seam :side :left :size 18}
+        {:keys [document atoms bonds]} (construction/ring before options)
+        points (mapv #(get-in document [:nodes % :pos]) atoms)]
+    (is (= 18 (count atoms) (count bonds)))
+    (is (= [1 2] (subvec atoms 0 2)))
+    (is (= (get-in before [:bonds seam]) (get-in document [:bonds seam])))
+    (is (= [[12 15] [24 20]] (subvec points 0 2)))
+    (is (every? #(< (abs (- 13 (apply v/distance %))) 1e-8)
+                (partition 2 1 (conj points (first points)))))
+    (doseq [invalid [2 18.5 (inc construction/max-ring-size)]]
+      (is (thrown-with-msg? js/Error #"between 3 and 64 atoms"
+                            (construction/ring before (assoc options :size invalid)))))))
 
 (deftest fused-and-spiro-rings-preserve-existing-chemistry
   (let [{base :document atoms :atoms bonds :bonds} (construction/ring m/blank {:at [0 0] :alternating? true})]

@@ -574,7 +574,7 @@
                     (plan ethanol #{} [{:op "chain" :at [0 js/NaN] :bonds 2}])
                     (plan ethanol #{} [{:op "chain" :atom 3 :bonds 2 :flip "yes"}])
                     (plan ethanol #{} [{:op "ring" :at [0 0] :size 2}])
-                    (plan ethanol #{} [{:op "ring" :at [0 0] :size 13}])
+                    (plan ethanol #{} [{:op "ring" :at [0 0] :size (inc construction/max-ring-size)}])
                     (plan ethanol #{} [{:op "ring" :at [0 0] :size 4.5}])
                     (plan ethanol #{} [{:op "ring" :at [0 0] :atom 1}])
                     (plan ethanol #{} [{:op "ring" :at [0 0] :attach-to 1}])

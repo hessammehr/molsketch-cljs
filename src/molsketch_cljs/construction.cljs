@@ -7,6 +7,11 @@
             [molsketch-cljs.util :as v]))
 
 (def max-chain-bonds 128)
+(def min-ring-size 3)
+(def max-ring-size 64)
+
+(defn ring-size? [size]
+  (and (js/Number.isInteger size) (<= min-ring-size size max-ring-size)))
 
 (defn ring-radius [size length]
   (/ length (* 2 (js/Math.sin (/ js/Math.PI size)))))
@@ -365,8 +370,8 @@
 
 (defn ring-layout [document {:keys [at atom bond attach-to size angle side allow-crossings? allow-overlap?]
                              :or {size 6}}]
-  (when-not (and (js/Number.isInteger size) (<= 3 size 12))
-    (throw (ex-info "A ring needs between 3 and 12 atoms" {})))
+  (when-not (ring-size? size)
+    (throw (ex-info (str "A ring needs between " min-ring-size " and " max-ring-size " atoms") {:size size})))
   (when-not (= 1 (count (filter some? [at atom bond attach-to])))
     (throw (ex-info "Supply one ring position, shared atom, shared bond, or attachment atom" {})))
   (when (and atom (not (get-in document [:nodes atom]))) (throw (ex-info "The ring's starting atom is missing" {})))
