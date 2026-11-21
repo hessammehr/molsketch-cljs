@@ -2205,7 +2205,7 @@
                    (if (pos? rings)
                      (str rings (if (= rings 1) " ring" " rings") " · Release to apply · Esc cancels")
                      "Drag through ring interiors · Esc cancels")))
-    :arrow (let [{:keys [reaction-source reaction-link curve-error]} (:gesture state)]
+    :arrow (let [{:keys [reaction-source reaction-context reaction-link curve-error]} (:gesture state)]
              (cond
                curve-error (str curve-error " · ⌘/Ctrl draws freely")
                (seq (get-in state [:gesture :curve-contacts])) "Release to place the arrow · ⌘/Ctrl frees the ends"
@@ -2218,11 +2218,11 @@
                "Release to link the step and its conditions · Alt draws freely"
                (seq (get-in reaction-link [:roles :pluses])) "Release to link the molecules and plus signs · Alt draws freely"
                reaction-link "Release to link this reaction step · Alt draws freely"
-               (and reaction-source (get-in state [:pointer-modifiers :alt])) "Drawing freely · Release Alt to link molecules"
+               (and reaction-context (get-in state [:pointer-modifiers :alt])) "Drawing freely · Release Alt to link molecules"
                reaction-source "Drag to another molecule to link a step · Alt draws freely"
                (editor/curved-arrow-tool? state) "Drag from tail to head · Point at an atom or bond to snap"
                (#{:normal :equilibrium} (:arrow-style state :normal))
-               "Drag between molecules to link them, or drag in blank space for a free arrow"
+               "Drag from molecule to molecule or in their gap · Alt draws freely"
                :else "Drag an arrow from tail to head"))
     :plus (if-let [{:keys [role molecule]} (get-in state [:plus-preview :link])]
             (str (cond

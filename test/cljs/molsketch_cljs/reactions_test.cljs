@@ -528,6 +528,37 @@
     (is (= direct (read (assoc-in suggestion-document [:objects 9 :pos] [43 119]) #{2} #{3})))
     (is (= direct (read (assoc-in suggestion-document [:objects 13] {:kind :arrow :from [46 90] :to [60 90]}) #{2} #{3})))))
 
+(deftest gap-ends-pick-nearby-unambiguous-molecules-along-the-shaft
+  (let [boxes {#{1} [10 10 24 24] #{2} [60 10 74 24]}
+        near (fn [boxes endpoint opposite] (geometry/participant-beyond boxes 14 endpoint opposite))]
+    (is (= #{1} (near (assoc boxes #{3} [31 20 44 31]) [40 17] [51 17])))
+    (is (= #{2} (near boxes [51 17] [40 17])))
+    (is (= #{1} (near boxes [40 33] [60 53])))
+    (is (nil? (near boxes [52 17] [65 17])))
+    (is (nil? (near boxes [40 17] [51 29])))
+    (is (nil? (near (assoc boxes #{3} [10 8 25 21]) [40 17] [51 17])))
+    (is (= #{1} (near (assoc boxes #{3} [2 10 18 24]) [40 17] [51 17])))))
+
+(deftest native-resave-of-a-route-drawn-in-the-gaps-keeps-both-shafts
+  (let [[browser native :as documents]
+        (mapv #(cdxml/read (fs/readFileSync (str "test/fixtures/" % "/arrows-in-gaps.cdxml") "utf8"))
+              ["transfer" "native"])
+        endpoints (fn [document]
+                    (mapv (fn [step]
+                            (mapv (juxt :from :to) (map (:objects document) (:arrows step))))
+                          (reaction-smiles/steps document)))]
+    (doseq [document documents
+            :let [[first-step second-step & rest] (reaction-smiles/steps document)]]
+      (is (empty? rest))
+      (is (= [6 6 5] (mapv #(count (first %)) [(:reactants first-step) (:products first-step) (:products second-step)])))
+      (is (= (:products first-step) (:reactants second-step)))
+      (is (empty? (:above first-step)))
+      (is (= ["EtOH"] (mapv #(get-in document [:objects (:object %) :text]) (:above second-step)))))
+    (is (= (endpoints browser) (endpoints native)))
+    (is (= (set (keys (:nodes browser))) (set (keys (:nodes native)))))
+    (is (every? (fn [[id node]] (< (v/distance (:pos node) (get-in native [:nodes id :pos])) 0.006))
+                (:nodes browser)))))
+
 (deftest drawing-an-arrow-only-adopts-clear-unclaimed-conditions
   (let [document (assoc m/blank
                         :nodes {1 {:pos [10 55]} 2 {:pos [144 55]} 3 {:pos [103 42] :elem :N}

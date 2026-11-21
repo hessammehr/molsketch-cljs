@@ -19,6 +19,19 @@
 (defn- padded-box [[l t r b] margin]
   (v/segment-box [[l t] [r b]] margin))
 
+(defn participant-beyond [boxes unit endpoint opposite]
+  (let [reach (* 1.5 unit)
+        probe (v/translate endpoint (v/normalize (v/displacement opposite endpoint) reach))
+        margin (* 0.15 unit)
+        [[nearest atoms] [second-distance]]
+        (sort-by first
+                 (keep (fn [[atoms box]]
+                         (when-let [[entry] (v/segment-box-interval endpoint probe (padded-box box margin))]
+                           [(* reach entry) atoms]))
+                       boxes))]
+    (when (and atoms (or (nil? second-distance) (> (- second-distance nearest) (* 0.3 unit))))
+      atoms)))
+
 (defn- obstructed? [boxes source product from to margin]
   (some (fn [[atoms box]]
           (and (not (#{source product} atoms))

@@ -973,6 +973,12 @@
              (not ((:claimed-objects (separator-context document)) id)))
     {:id id :box (drawing/bounds document [] [id])}))
 
+(defn- reaction-drag-context [document]
+  (let [boxes (reaction-geometry/participant-boxes document)]
+    {:boxes boxes :unit (:bond-length (drawing/style document {}))
+     :reading (delay (reaction-suggestions/direct-context document boxes))
+     :conditions (delay (reaction-geometry/new-arrow-condition-context document boxes))}))
+
 (defn begin-gesture [state point modifiers]
   (let [doc (document state)
         frame (when-not (:pan modifiers) (selection-frame state))
@@ -1015,8 +1021,9 @@
                       (when entry (reaction-geometry/condition-drag doc entry))))
         branch (when (and (= mode :move) (not atom) (not bond-only?))
                  (arrange/selected-branch doc moving))
-        reaction-source (when (and (= :arrow mode (:tool state)) (not (curved-arrow-tool? state))
-                                   (#{:normal :equilibrium} (:arrow-style state :normal)))
+        reaction-drag? (and (= :arrow mode) (not (curved-arrow-tool? state))
+                            (#{:normal :equilibrium} (:arrow-style state :normal)))
+        reaction-source (when reaction-drag?
                           (reaction-geometry/participant doc (reaction-target doc point (get-in state [:view :zoom]))))
         reaction-end (when (= mode :arrow-handle)
                        (reaction-geometry/reaction-end doc (first handle) (second handle)))
@@ -1040,11 +1047,8 @@
                                                               :alignment (delay (arrange/alignment-geometry drawing items))})))
                                   (= mode :bridge) (assoc :bridge-start (or (get-in state [:bridge :start]) (bridge-atom target)))
                                   (= mode :bond) (assoc :bond-properties (:bond-properties state {:order 1 :display :solid}))
-                                  reaction-source (assoc :reaction-source reaction-source
-                                                         :reaction-context (delay (let [boxes (reaction-geometry/participant-boxes doc)]
-                                                                                    {:boxes boxes
-                                                                                     :reading (reaction-suggestions/direct-context doc boxes)
-                                                                                     :conditions (reaction-geometry/new-arrow-condition-context doc boxes)})))
+                                  reaction-drag? (assoc :reaction-source reaction-source
+                                                        :reaction-context (delay (reaction-drag-context doc)))
                                   reaction-end (assoc :reaction-end reaction-end)
                                   carries-conditions? (assoc :carries-conditions? true)
                                   grip (assoc :frame frame :grip grip)))
@@ -1641,13 +1645,14 @@
 
 (defn- reaction-link-preview [document {:keys [boxes reading conditions]} id arrow source product]
   (let [link (reaction-geometry/arrow-between document boxes source product arrow)
+        reading @reading
         roles (reaction-suggestions/direct-roles reading id (:arrow link) source product)
         participants (for [[kind role] [[:reactant :reactants] [:product :products]]
                            atoms (get roles role)]
                        {:kind kind :item atoms :box (boxes (set atoms))})
         separators (for [id (:pluses roles)]
                      {:kind :separator :item id :box (get-in reading [:plus-boxes id])})
-        nearby (when-let [arrow (:arrow link)] (reaction-geometry/new-arrow-conditions document conditions arrow roles))
+        nearby (when-let [arrow (:arrow link)] (reaction-geometry/new-arrow-conditions document @conditions arrow roles))
         highlights (for [{:keys [role entry box]} nearby]
                      {:kind role :item (or (:object entry) (:atoms entry)) :box box})]
     (assoc link :roles (reduce (fn [result {:keys [role entry]}] (update result role (fnil conj []) entry)) roles nearby)
@@ -1665,11 +1670,14 @@
                   (snap-curve base arrow (:zoom view) bend bezier?))
         arrow (if curved? (shape-curve (:arrow snapped arrow) bend bezier?) arrow)
         {:keys [reaction-source reaction-context]} (:gesture state)
-        link (when (and reaction-source (not (:alt modifiers)))
-               (let [target (reaction-target base end (:zoom view))
-                     product (reaction-geometry/participant base target)]
-                 (when (and product (not= reaction-source product))
-                   (reaction-link-preview base @reaction-context id arrow reaction-source product))))
+        link (when (and reaction-context (not (:alt modifiers)) (> (v/distance start end) (/ 3 (:zoom view))))
+               (let [{:keys [boxes unit] :as context} @reaction-context
+                     source (or reaction-source (reaction-geometry/participant-beyond boxes unit start end))
+                     product (when source
+                               (or (reaction-geometry/participant base (reaction-target base end (:zoom view)))
+                                   (reaction-geometry/participant-beyond boxes unit end start)))]
+                 (when (and product (not= source product))
+                   (reaction-link-preview base context id arrow source product))))
         error (:error snapped)
         preview (if (or error (:error link)) base (assoc-in base [:objects id] (:arrow link arrow)))]
     (update state :gesture assoc :preview preview :curve-contacts (:contacts snapped)

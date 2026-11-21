@@ -38,6 +38,8 @@ The drawing-colours sheet exercises the eight palette colours at reference-scale
 
 The branched repeat-unit sheet checks native-scale square and round marks crossing three and four bonds. The tests reopen each bracket’s crossing-bond list from CDX and CDXML, preserve it through copies, and check that removing a crossing invalidates the group.
 
+The arrows-in-gaps control draws both steps in the clear spaces between three molecules. The ChemDraw 18 CDXML re-save retains the shared intermediate and the caption on the second step. Its SVG provides an independent render of the same composition.
+
 The condition-first control draws a reaction arrow after placing EtOH, ammonia, Heat, and a distant note. Both standalone exports retain the original positions and the three intended conditions. ChemDraw 18 re-saves those roles and also adds Notebook above the arrow. Its SVG records the visible layout.
 
 The RXN control comes from a two-step route drawn in the standalone browser. The downloaded step carries cyclohexanone, ammonia, the enol, and the shared oxygen map. The ChemDraw CDXML and SVG record its independent readback and placement at the native scale. Two further RXN files come directly from ChemDraw V2000 and V3000 saves of the exact-bond-length control. Both retain the E alkene, tetrahedral configuration, and elongated bond. [CTfile Formats](https://www.wincept.eu/toxlab/pdf/ctfile.pdf)

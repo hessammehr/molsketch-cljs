@@ -8923,6 +8923,87 @@ test("draw, link and reopen a two-step route with a fused ring and a mechanism a
   await products.waitFor();
 });
 
+test("draw both reaction arrows in the gaps of a three-molecule route", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const highlights = canvas.locator("[data-arrow-participant]");
+  const status = page.getByRole("status");
+  for (const [name, x] of [["Benzene", 190], ["Ring", 572], ["5-ring", 950]]) {
+    await tool(name);
+    await click(x, 350);
+  }
+  await countBonds(17);
+  await tool("Text");
+  await click(745, 307);
+  const caption = page.getByRole("dialog", { name: "Place caption" });
+  await caption.getByRole("textbox", { name: "Caption", exact: true }).fill("EtOH");
+  await caption.getByRole("button", { name: "Place", exact: true }).click();
+  await canvas.getByText("EtOH", { exact: true }).waitFor();
+  await tool("Arrow");
+
+  await drag([300, 350], [468, 350]);
+  await shafts.first().waitFor({ state: "attached" });
+  assert.equal(await status.getByText("Reaction step linked", { exact: true }).count(), 0);
+  await canvas.press("ControlOrMeta+z");
+  await shafts.first().waitFor({ state: "detached" });
+
+  await page.mouse.move(...await point([255, 350]));
+  await page.mouse.down();
+  await page.mouse.move(...await point([508, 350]), { steps: 5 });
+  await highlights.nth(1).waitFor();
+  await page.keyboard.down("Alt");
+  await highlights.first().waitFor({ state: "detached" });
+  await page.keyboard.up("Alt");
+  await highlights.nth(1).waitFor();
+  await screenshot(page, "arrow-in-gap-preview.png");
+  await page.mouse.up();
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  const endpoints = await shafts.first().evaluate(shaft => [shaft, shaft.nextElementSibling].map(path =>
+    path.getPointAtLength(0).matrixTransform(path.getScreenCTM()).x));
+  near(endpoints[0], (await point([255, 350]))[0], 0.04);
+  near(endpoints[1], (await point([508, 350]))[0], 0.04);
+
+  await drag([636, 350], [884, 350]);
+  await shafts.nth(1).waitFor({ state: "attached" });
+  await tool("Select");
+  await canvas.press("ControlOrMeta+z");
+  await shafts.nth(1).waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await shafts.nth(1).waitFor({ state: "attached" });
+
+  async function save(format) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
+    const name = `arrows-in-gaps.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder && format !== "smiles") await download.saveAs(resolve(folder, name));
+    return { name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) };
+  }
+
+  const identity = "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1";
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  const xml = await save("cdxml");
+  const steps = new DOMParser().parseFromString(xml.buffer.toString(), "application/xml").getElementsByTagName("step");
+  assert.equal(steps.length, 2);
+  assert.equal(steps[0].getAttribute("ReactionStepProducts"), steps[1].getAttribute("ReactionStepReactants"));
+  assert.ok(steps[1].getAttribute("ReactionStepObjectsAboveArrow"));
+  const binary = await save("cdx");
+  for (const file of [xml, binary]) {
+    const menu = tools.getByText("File", { exact: true });
+    await menu.click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await menu.click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await countBonds(17);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+    await canvas.getByText("EtOH", { exact: true }).waitFor();
+  }
+  await screenshot(page, "arrows-in-gaps-reopened.png");
+});
+
 test("drag directly between molecules to create one linked route", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   await tool("Benzene");
@@ -12058,8 +12139,11 @@ test("draw and export a reductive amination with a co-reactant", async t => {
     await preview.waitFor({ state: "detached" });
     assert.equal(await plus.getAttribute("aria-pressed"), "false");
   }
+  // Leave these arrows free so the walkthrough exercises the later role suggestion.
+  await page.keyboard.down("Alt");
   await drag([330, 270], [437, 270]);
   await drag([708, 270], [817, 270]);
+  await page.keyboard.up("Alt");
   await tool("Text");
   const caption = page.getByRole("dialog", { name: "Place caption" });
   for (const [x, label] of [[357, "−H₂O"], [731, "H₂ / Pd"]]) {
