@@ -32,6 +32,33 @@
                                          :anchors {:from {:item [:nodes 1]} :to {:item [:bonds 4] :fraction 0.4}}}
                                         :bend [11 -4])}}))
 
+(deftest both-equilibrium-shafts-and-heads-reflect-with-their-arrow
+  (let [style m/reference-style
+        base {:kind :arrow :arrow-type :equilibrium :from [40 60] :to [140 85]
+              :equilibrium-ratio 2.4 :shaft-spacing 5.7
+              :head :half-left :tail :half-right :no-go :cross}
+        ink (fn [arrow]
+              (let [{:keys [shafts heads]} (arrows/layout arrow style)]
+                (mapv #(vec (mapcat identity %)) (concat (map :path shafts) (map :contour heads)))))
+        decoration (fn [arrow] (mapcat identity (mapcat identity (:decoration (arrows/layout arrow style)))))]
+    (doseq [arrow [base
+                   (assoc base :line-type :wavy)
+                   (arrows/set-handle base :bend [96 45])
+                   (assoc base :control [65 30] :control2 [110 158])]
+            reflect [(fn [[x y]] [(- 170 x) y]) (fn [[x y]] [x (- 150 y)])]]
+      (let [mirrored (m/transform-object arrow reflect)
+            expected (mapv #(mapv reflect %) (ink arrow))
+            actual (ink mirrored)
+            marks (decoration mirrored)]
+        (is (= (reflect (:from arrow)) (:from mirrored)))
+        (is (= (reflect (:to arrow)) (:to mirrored)))
+        (is (= (:equilibrium-ratio arrow) (:equilibrium-ratio mirrored)))
+        (is (= [:half-right :half-left] ((juxt :head :tail) mirrored)))
+        (is (= (mapv count expected) (mapv count actual)))
+        (is (every? true? (map near-point? (mapcat identity expected) (mapcat identity actual))))
+        (is (every? (fn [point] (some #(near-point? point %) marks)) (map reflect (decoration arrow))))
+        (is (= arrow (m/transform-object mirrored reflect)))))))
+
 (deftest mechanism-ends-follow-their-targets-through-edits
   (let [document attached-arrow-drawing
         original (get-in document [:objects 5])
@@ -626,6 +653,26 @@
                                    (partition 2 (map js/Number (re-seq #"-?\d+(?:\.\d+)?" data))))]
                   (mapv vec (partition 4 3 points))))))
           (array-seq paths))))
+
+(deftest reflected-equilibrium-keeps-native-artwork-and-reaction-assignment
+  (let [file "test/fixtures/native/reflected-equilibrium"
+        source (svg/read (fs/readFileSync "test/fixtures/transfer/reflected-equilibrium.svg" "utf8"))
+        reopened (chemdraw/read (cdx/read (fs/readFileSync (str file ".cdx"))))
+        paths (native-cubic-paths (str file ".svg"))
+        [original restored] (map #(first (vals (:objects %))) [source reopened])
+        ink #(arrows/painted-paths %2 (drawing/style %1 %2))
+        authored (ink source original)
+        fields [:arrow-type :head :tail :equilibrium-ratio :reflected-shafts?]
+        roles (fn [document]
+                (select-keys (first (mapcat val (:schemes document))) [:reactants :products :arrows]))]
+    (is (= (select-keys original fields) (select-keys restored fields)))
+    (is (true? (:reflected-shafts? restored)))
+    (is (= (roles source) (roles reopened)))
+    (is (= 4 (count authored) (count (ink reopened restored))))
+    (doseq [[before after] (map vector authored (ink reopened restored))]
+      (is (< (path-difference before after) 0.001)))
+    (doseq [[before after] (map vector authored (map paths [0 1 2 4]))]
+      (is (< (path-difference before after) 0.001)))))
 
 (defn native-line-outlines [filename]
   (let [paths (.getElementsByTagName (xml/parse (fs/readFileSync filename "utf8")) "path")]

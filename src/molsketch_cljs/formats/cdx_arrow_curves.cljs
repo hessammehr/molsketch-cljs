@@ -54,7 +54,7 @@
 
 (defn curve-pair? [arrow]
   (and (= :equilibrium (:arrow-type arrow))
-       (or (:arc arrow) (:control arrow) (seq (:beziers arrow)))))
+       (or (:reflected-shafts? arrow) (:arc arrow) (:control arrow) (seq (:beziers arrow)))))
 
 (defn- bezier? [arrow]
   (and (= :arrow (:kind arrow)) (or (:control arrow) (seq (:beziers arrow)))))
@@ -124,7 +124,7 @@
 
 (def ^:private arrow-fields
   [:kind :arrow-type :from :to :arc :control :control2 :beziers :outer-controls :head :tail :head-type
-   :line-type :shaft-spacing :equilibrium-ratio :no-go :no-go-size])
+   :line-type :shaft-spacing :equilibrium-ratio :reflected-shafts? :no-go :no-go-size])
 
 (defn project [source arrow style color-id fresh-id]
   (let [parts (ink style arrow)

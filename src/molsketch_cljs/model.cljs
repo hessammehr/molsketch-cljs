@@ -691,11 +691,15 @@
 
 (defn- reflect-arrow-heads [arrow]
   (let [opposite {:half-left :half-right :half-right :half-left}
-        head (opposite (or (:head arrow) (when (= :fishhook (:arrow-type arrow)) :half-left)))
-        tail (opposite (:tail arrow))]
+        equilibrium? (= :equilibrium (:arrow-type arrow))
+        default-head (when (or equilibrium? (= :fishhook (:arrow-type arrow))) :half-left)
+        head (opposite (or (:head arrow) default-head))
+        tail (opposite (or (:tail arrow) (when equilibrium? :half-left)))]
     (cond-> arrow
       head (assoc :head head)
-      tail (assoc :tail tail))))
+      tail (assoc :tail tail)
+      (and equilibrium? (:reflected-shafts? arrow)) (dissoc :reflected-shafts?)
+      (and equilibrium? (not (:reflected-shafts? arrow))) (assoc :reflected-shafts? true))))
 
 (defn transform-object [object f]
   (let [result (reduce (fn [o k] (if (get o k) (update o k f) o)) object
@@ -711,8 +715,7 @@
       (:arc object) (update :arc (fn [arc]
                                   (cond-> (reduce #(update %1 %2 f) arc [:center :major :minor])
                                     reflection? (update :angle -))))
-      (and reflection? (= :arrow (:kind object)) (not= :equilibrium (:arrow-type object)))
-      reflect-arrow-heads)))
+      (and reflection? (= :arrow (:kind object))) reflect-arrow-heads)))
 
 (defn- anchor-atoms [document {[kind id] :item}]
   (case kind

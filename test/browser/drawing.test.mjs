@@ -8610,6 +8610,103 @@ test("reflect a fused ring and fishhook with their painted sides intact", async 
   }
 });
 
+test("reflect both shafts of a linked asymmetric equilibrium arrow", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]:not([stroke="none"])');
+  const painted = () => shafts.first().evaluate(path =>
+    [...path.parentNode.querySelectorAll("path[d]")].map(part => part.getAttribute("d")));
+  const points = paths => paths.flatMap(pathPoints);
+  const sameArtwork = (before, after, reflect = false, tolerance = 1e-5) => {
+    assert.equal(after.length, before.length);
+    const expected = points(before).map(([x, y]) => [x, reflect ? -y : y]);
+    const actual = points(after);
+    assert.equal(actual.length, expected.length);
+    const [dx, dy] = actual[0].map((value, axis) => value - expected[0][axis]);
+    actual.forEach(([x, y], i) => {
+      near(x, expected[i][0] + dx, tolerance);
+      near(y, expected[i][1] + dy, tolerance);
+    });
+  };
+
+  await tool("Benzene");
+  await click(245, 276);
+  await tool("Ring");
+  await click(658, 276);
+  await countBonds(12);
+  await arrowStyle(tools, "Equilibrium arrows");
+  await drag([245, 276], [658, 276]);
+  await tool("Select");
+  const selectShaft = async () => page.mouse.click(...await shafts.first().evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  }));
+  await selectShaft();
+  const balance = page.getByRole("combobox", { name: "Balance", exact: true });
+  await balance.selectOption({ label: "Forward longer" });
+  await page.waitForFunction(() => {
+    const [a, b] = document.querySelectorAll('svg.canvas path[fill="none"][stroke-width]:not([stroke="none"])');
+    return a.getTotalLength() > 1.5 * b.getTotalLength();
+  });
+  const before = await painted();
+  assert.equal(before.length, 4);
+  const side = Math.sign(pathPoints(before[0])[0][1] - pathPoints(before[1])[0][1]);
+  const flip = async expectedSide => {
+    await canvas.press("ControlOrMeta+a");
+    await tools.getByText("Edit", { exact: true }).click();
+    await tools.getByLabel("Arrange selection").selectOption("flip-y");
+    await waitForSide(expectedSide);
+  };
+  const waitForSide = expectedSide => page.waitForFunction(expectedSide => {
+    const [forward, reverse] = document.querySelectorAll('svg.canvas path[fill="none"][stroke-width]:not([stroke="none"])');
+    return Math.sign(forward.getPointAtLength(0).y - reverse.getPointAtLength(0).y) === expectedSide;
+  }, expectedSide);
+  await flip(-side);
+  const reflected = await painted();
+  sameArtwork(before, reflected, true);
+  await canvas.press("ControlOrMeta+z");
+  await page.waitForFunction(d => document.querySelector('svg.canvas path[fill="none"][stroke-width]')?.getAttribute("d") === d, before[0]);
+  assert.deepEqual(await painted(), before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await page.waitForFunction(d => document.querySelector('svg.canvas path[fill="none"][stroke-width]')?.getAttribute("d") === d, reflected[0]);
+  await click(875, 430);
+  await canvas.locator(".transform-grip").first().waitFor({ state: "detached" });
+  await screenshot(page, "reflected-equilibrium.png");
+
+  const file = tools.getByText("File", { exact: true });
+  async function save(format) {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
+    const name = `reflected-equilibrium.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    return { name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) };
+  }
+  const identity = "c1ccccc1>>C1CCCCC1";
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  const native = resolve(import.meta.dirname, "../fixtures/native/reflected-equilibrium.cdx");
+  const copies = [await save("cdxml"), await save("cdx"), await save("svg"), native];
+  for (const copy of copies) {
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(copy);
+    await countBonds(12);
+    await shafts.nth(1).waitFor({ state: "attached" });
+    sameArtwork(reflected, await painted(), false, 0.03);
+    await selectShaft();
+    assert.equal(await balance.inputValue(), "3");
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+  await flip(side);
+  sameArtwork(before, await painted(), false, 0.03);
+  const normal = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+  assert.equal(normal.getElementsByTagName("curve").length, 0);
+  assert.equal(normal.getElementsByTagName("arrow").length, 1);
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+});
+
 test("warn before chemical export when a native ring circle has single bond orders", async t => {
   const { page, tools, countBonds } = await drawing(t);
   const warning = "Verify the intended chemistry before export.";

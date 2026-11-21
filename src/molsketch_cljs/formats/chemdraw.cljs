@@ -1156,7 +1156,7 @@
                             edited? #(or (arrow-curves/group? (get-in tree (:cdx-path arrow)))
                                          (not= before arrow)
                                          (not= (drawing/style baseline before) (drawing/style document arrow)))]
-                        (or (and pair? (nil? (:arc arrow)))
+                        (or (and pair? (or (:reflected-shafts? arrow) (nil? (:arc arrow))))
                             (and (or (arrow-curves/custom-bezier? arrow)
                                      (and pair? (not= 1 (:equilibrium-ratio arrow 1))))
                                  (edited?))))))
@@ -1177,8 +1177,8 @@
       (conj "Bézier arrows with custom artwork open in ChemDraw as editable curve groups. Molsketch restores their arrow controls.")
       (seq pairs)
       (conj (if (some (linked-arrows document) pairs)
-              "Curved equilibrium arrows open in ChemDraw as editable curve groups. Linked groups retain a native reaction arrow."
-              "Curved equilibrium arrows open in ChemDraw as editable curve groups."))
+              "Curved and reflected equilibrium arrows open in ChemDraw as editable curve groups. Linked groups retain a native reaction arrow."
+              "Curved and reflected equilibrium arrows open in ChemDraw as editable curve groups."))
       (some #(and (= :equilibrium (:arrow-type %)) (:arc %) (not (curved %))
                   (not= 1 (:equilibrium-ratio % 1))) objects)
       (conj "ChemDraw may reposition the shorter shaft of a curved equilibrium arrow. Use SVG to preserve the visible alignment.")

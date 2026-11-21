@@ -508,16 +508,26 @@
   (let [style (head-style style)
         geometry (if (= :equilibrium (:arrow-type object))
                    (equilibrium-layout object style) (single-layout object style))
-        fit-tail? (or (seq (:heads geometry)) (:arc object) (:control object) (seq (:beziers object)))
-        geometry (update geometry :shafts #(mapv (fn [shaft]
-                                                  (cond-> shaft (= :wavy (:line-type shaft))
-                                                    (update :path wavy-path style fit-tail?))) %))
-        decoration (when (= :cross (:no-go object))
-                     (let [[x y] (curves/point (path object) 0.5)
-                           r (/ (:no-go-size object (* 4 (:head-width style))) 2)]
-                       [[(curves/line [(- x r) (- y r)] [(+ x r) (+ y r)])]
-                        [(curves/line [(- x r) (+ y r)] [(+ x r) (- y r)])]]))]
-    (assoc geometry :decoration decoration)))
+        fit-tail? (or (seq (:heads geometry)) (:arc object) (:control object) (seq (:beziers object)))]
+    (update geometry :shafts #(mapv (fn [shaft]
+                                    (cond-> shaft (= :wavy (:line-type shaft))
+                                      (update :path wavy-path style fit-tail?))) %))))
+
+(defn- no-go-decoration [object style]
+  (when (= :cross (:no-go object))
+    (let [[x y] (curves/point (path object) 0.5)
+          r (/ (:no-go-size object (* 4 (:head-width (head-style style)))) 2)]
+      [[(curves/line [(- x r) (- y r)] [(+ x r) (+ y r)])]
+       [(curves/line [(- x r) (+ y r)] [(+ x r) (- y r)])]])))
+
+(defn- reflected-layout [{:keys [from to] :as object} style]
+  ;; Lay out the two offsets and heads in the usual orientation, then mirror
+  ;; their ink together. The logical arrow endpoints stay in the same order.
+  (let [reflect (v/reflection-through from to)
+        reflect-path #(mapv (fn [segment] (mapv reflect segment)) %)]
+    (-> (compute-layout (m/transform-object object reflect) style)
+        (update :shafts #(mapv (fn [shaft] (update shaft :path reflect-path)) %))
+        (update :heads #(mapv (fn [head] (update head :contour reflect-path)) %)))))
 
 (defonce ^:private layouts (js/WeakMap.))
 
@@ -526,7 +536,9 @@
   (let [[previous-style geometry] (.get layouts object)]
     (if (and geometry (= previous-style style))
       geometry
-      (let [geometry (compute-layout object style)]
+      (let [layout (if (:reflected-shafts? object) (reflected-layout object style)
+                     (compute-layout object style))
+            geometry (assoc layout :decoration (no-go-decoration object style))]
         (.set layouts object [style geometry])
         geometry))))
 
