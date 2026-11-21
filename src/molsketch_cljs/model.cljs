@@ -387,6 +387,20 @@
   (if-let [active (not-empty (current-aromatic document))]
     (assoc document :aromatic active) (dissoc document :aromatic)))
 
+(defn- drawing-colour [document]
+  (or (get-in document [:style :color]) (:color reference-style)))
+
+(defn aromatic-colour [document {:keys [bonds circle-style]}]
+  (or (:color circle-style)
+      (let [base (drawing-colour document)
+            colours (into #{} (map #(or (get-in document [:bonds % :style :color]) base)) bonds)]
+        (if (= 1 (count colours)) (first colours) base))))
+
+(defn- with-aromatic-colour [document system colour]
+  (if (= colour (aromatic-colour document system))
+    system
+    (assoc-in system [:circle-style :color] colour)))
+
 (defn retain-warnings [document]
   (let [items (all-items document)
         cleared? (fn [{:keys [feature items]}]
@@ -490,8 +504,24 @@
             (if (some properties [:font :font-size]) (dissoc result :label-pos :label-box) result)
             [:label-runs :runs])))
 
+(defn- restyle-aromatic [before document selected colour]
+  (let [bonds (into #{} (keep (fn [[kind id]] (when (= kind :bonds) id))) selected)
+        paint (fn [system]
+                (let [ring (:bonds system)]
+                  (if (some bonds ring)
+                    (with-aromatic-colour document system
+                      (if (every? bonds ring)
+                        (or colour (drawing-colour document))
+                        (aromatic-colour before system)))
+                    system)))]
+    (cond-> document
+      (seq bonds) (update :aromatic #(mapv (fn [entry] (update entry :systems (partial mapv paint))) %)))))
+
 (defn style-items [document selection properties]
-  (reduce #(update-in %1 %2 restyle properties) document selection))
+  (let [styled (reduce #(update-in %1 %2 restyle properties) document selection)]
+    (if (and (contains? properties :color) (seq (:aromatic document)))
+      (restyle-aromatic document styled selection (:color properties))
+      styled)))
 
 (defn retain-groups [document]
   (if-let [groups (not-empty (groups/retain (:groups document) (all-items document)))]
@@ -1129,6 +1159,15 @@
     (cond-> fragment
       (seq mapping) (update :nodes update-vals #(remap-atom-stereo % mapping)))))
 
+(defn- copy-aromatic-system [source document ids system]
+  (let [node-id #(ids [:nodes %])
+        copied (-> system (update :boundary #(mapv node-id %))
+                   (update :seams #(into #{} (map node-id) %))
+                   (update :bonds #(into #{} (map (fn [id] (ids [:bonds id]))) %)))]
+    (if (import-style-mode source)
+      copied
+      (with-aromatic-colour document copied (aromatic-colour source system)))))
+
 (defn append-document
   "Copy a drawing at an offset, reusing any explicitly matched nodes and bonds.
   Return the drawing, new selection and item ID map."
@@ -1142,17 +1181,15 @@
         ids (into (or shared {}) (map-indexed (fn [i item] [item (+ start i)]) (concat entities scheme-items)))
         node-id #(ids [:nodes %])
         reused (into #{} (map (fn [[[kind _] id]] [kind id])) shared)
-        result (reduce (fn [doc [kind id :as item]]
-                         (let [entity (copied-entity fragment kind id ids offset)]
-                           (assoc-in doc [kind (ids item)] (if (= kind :groups) (set/difference entity reused) entity))))
-                       document entities)
+        result (cond-> (reduce (fn [doc [kind id :as item]]
+                                 (let [entity (copied-entity fragment kind id ids offset)]
+                                   (assoc-in doc [kind (ids item)] (if (= kind :groups) (set/difference entity reused) entity))))
+                               document entities)
+                 (and (not keep-drawing-style?) (not (import-style-mode fragment)) (empty? (all-items document)))
+                 (assoc :style (:style fragment)))
         aromatic (mapv (fn [entry]
                          (-> entry (update :atoms #(mapv node-id %))
-                             (update :systems (fn [systems]
-                                                (mapv (fn [system]
-                                                        (-> system (update :boundary #(mapv node-id %))
-                                                            (update :seams #(into #{} (map node-id) %))
-                                                            (update :bonds #(into #{} (map (fn [id] (ids [:bonds id]))) %)))) systems)))))
+                             (update :systems #(mapv (partial copy-aromatic-system fragment result ids) %))))
                        (current-aromatic fragment))
         fills (ring-fills/remap (:ring-fills fragment) node-id)
         item-id (fn [[kind :as item]] (when-let [id (ids item)] [kind id]))
@@ -1171,8 +1208,6 @@
         schemes (into {} (map (fn [[id steps]] [(ids [:schemes id]) (mapv #(remap-step % ids) steps)])) (:schemes fragment))
         records (or (drawing-records fragment) [(drawing-record fragment)])]
     [(-> result
-         (cond-> (and (not keep-drawing-style?) (not (import-style-mode fragment)) (empty? (all-items document)))
-           (assoc :style (:style fragment)))
          (cond-> (seq aromatic) (update :aromatic (fnil into []) aromatic))
          (cond-> (seq fills) (update :ring-fills merge fills))
          (cond-> (seq definitions) (update :alternative-definitions (fnil into []) definitions))

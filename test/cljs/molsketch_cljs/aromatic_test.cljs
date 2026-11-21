@@ -428,6 +428,23 @@
                    (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest a-single-bond-recolour-preserves-the-current-circle-ink
+  (async done
+    (-> (chemistry/read-smiles "c1ccccc1")
+        (.then #(chemistry/aromatic-depiction % #{} :circle))
+        (.then (fn [{:keys [document]}]
+                 (let [system #(-> % m/current-aromatic first :systems first)
+                       bonds (into #{} (map #(vector :bonds %)) (:bonds (system document)))
+                       red (m/style-items document bonds {:color "#E54438"})
+                       mixed (m/style-items red #{(first bonds)} {:color "#21773F"})
+                       style #(second (drawing/delocalized-shape % (system %)))]
+                   (is (= "#E54438" (:stroke (style red)) (:stroke (style mixed))))
+                   (is (nil? (get-in (system red) [:circle-style :color])))
+                   (is (= (dissoc (style red) :stroke) (dissoc (style mixed) :stroke)))
+                   (is (= "#21773F" (:stroke (style (m/style-items mixed bonds {:color "#21773F"}))))))
+                 (done)))
+        (.catch (fn [error] (is false (str error)) (done))))))
+
 (deftest native-depiction-tags-require-complete-aromatic-bonds
   (async done
     (let [style {:line-width 0.91 :radius-ratio 0.44 :color "#3B7E88"}]

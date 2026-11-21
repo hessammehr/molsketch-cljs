@@ -9916,6 +9916,108 @@ test("keep the chosen aromatic circles while editing a biphenyl substituent", as
   }
 });
 
+test("preserve the circle colour of pasted aromatic artwork and recolour it with its ring", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  const circle = canvas.locator("circle[data-delocalized]");
+  const strokes = canvas.locator("[data-bond] line");
+  const colours = () => strokes.evaluateAll(lines => lines.map(line => line.getAttribute("stroke").toUpperCase()));
+  const waitForColour = (colour, count) => page.waitForFunction(([colour, count]) =>
+    [...document.querySelectorAll("svg.canvas [data-bond] line")]
+      .filter(line => line.getAttribute("stroke")?.toUpperCase() === colour).length === count, [colour, count]);
+  const geometry = () => circle.evaluate(mark => [Number(mark.getAttribute("r")), Number(mark.getAttribute("stroke-width"))]);
+  const checkInk = async expected => {
+    await canvas.locator(`circle[data-delocalized][stroke="${expected}" i]`).waitFor();
+  };
+  const midpoint = index => strokes.nth(index).evaluate(line => {
+    const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const paint = async colour => (await openColours(tools, "Selection colour")).getByRole("button", { name: colour, exact: true }).click();
+  const open = async input => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await page.getByRole("status").getByText(`Opened ${input.name}`, { exact: false }).waitFor();
+  };
+
+  await tool("Benzene");
+  await click(315, 240);
+  await countBonds(6);
+  await tool("Select");
+  await page.mouse.move(...await point([845, 420]));
+  await canvas.press("m");
+  await checkInk("#000000");
+  const original = await geometry();
+  const checkGeometry = async (tolerance = 0.0001) =>
+    (await geometry()).forEach((value, i) => near(value, original[i], tolerance));
+  await click(845, 420);
+  await page.mouse.click(...await midpoint(0));
+  await paint("#21773F");
+  await waitForColour("#21773F", 1);
+  await checkInk("#000000");
+  assert.equal((await colours()).filter(colour => colour === "#21773F").length, 1);
+  await canvas.press("ControlOrMeta+a");
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await file.click();
+  await tool("Copy vector artwork");
+  await page.getByRole("status").getByText(/SVG (artwork|link) copied/).waitFor();
+  const vector = await page.evaluate(() => navigator.clipboard.readText());
+
+  await open({ name: "plum-drawing.cdxml", mimeType: "application/xml", buffer: Buffer.from(
+    '<CDXML color="4"><colortable><color r="1" g="1" b="1"/><color r="0" g="0" b="0"/>' +
+    '<color r="0.470588" g="0.309804" b="0.52549"/></colortable><page id="1"><fragment id="2">' +
+    '<n id="3" p="35 50"/><n id="4" p="49.4 50"/><b id="5" B="3" E="4"/>' +
+    '</fragment></page></CDXML>') });
+  await countBonds(1);
+  assert.deepEqual(await colours(), ["#784F86"]);
+  await page.mouse.move(...await point([750, 315]));
+  await canvas.evaluate((element, text) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", text);
+    element.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  }, vector);
+  await countBonds(7);
+  await circle.waitFor();
+  assert.equal((await circle.getAttribute("stroke")).toUpperCase(), "#000000");
+  assert.equal((await colours()).filter(colour => colour === "#21773F").length, 1);
+  await checkGeometry();
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(1);
+  await circle.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await checkInk("#000000");
+
+  await page.mouse.dblclick(...await midpoint(1));
+  await paint("#E54438");
+  await checkInk("#E54438");
+  assert.equal((await colours()).filter(colour => colour === "#E54438").length, 6);
+  await canvas.press("ControlOrMeta+z");
+  await checkInk("#000000");
+  await canvas.press("ControlOrMeta+Shift+z");
+  await checkInk("#E54438");
+  await click(1040, 520);
+  await page.mouse.click(...await midpoint(1));
+  await paint("#21773F");
+  await waitForColour("#21773F", 1);
+  await checkInk("#E54438");
+  assert.equal((await colours()).filter(colour => colour === "#21773F").length, 1);
+  await checkGeometry();
+
+  await screenshot(page, "pasted-aromatic-ink.png");
+  const save = format => saveChainFixture(page, tools, "pasted-aromatic-ink", format);
+  for (const exported of [await save("cdxml"), await save("cdx"), await save("svg")]) {
+    await open(exported);
+    await countBonds(7);
+    await checkInk("#E54438");
+    assert.equal((await colours()).filter(colour => colour === "#784F86").length, 1);
+    assert.equal((await colours()).filter(colour => colour === "#21773F").length, 1);
+    assert.equal((await colours()).filter(colour => colour === "#E54438").length, 5);
+    await checkGeometry(0.007);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "CC.c1ccccc1");
+  }
+});
+
 test("keep separate aromatic circles through CDX and CDXML", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const marks = canvas.locator("circle[data-delocalized], [data-delocalized] circle");

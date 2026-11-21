@@ -858,9 +858,8 @@
         styles (map #(style document (get-in document [:bonds %])) (sort bonds))
         widths (map :line-width styles)
         width (or (:line-width circle-style) (apply max widths))
-        colors (set (map :color styles))
         s (style document {})
-        attrs {:stroke (or (:color circle-style) (if (= 1 (count colors)) (first colors) (:color s))) :stroke-width width
+        attrs {:stroke (m/aromatic-colour document system) :stroke-width width
                :fill "none" :stroke-linecap "round"}
         marker {:data-delocalized (first boundary)}
         circles (mapv (fn [index face]
