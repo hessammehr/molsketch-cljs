@@ -1204,11 +1204,13 @@
 
 (defn empty-tree [document]
   (let [s (:style document) id (m/next-id document)
-        properties (geometry-style-properties s)]
+        properties (geometry-style-properties s)
+        text-style (fn [face] (vec (concat [3 0 face 0] (cdx/bytes (* 20 (:font-size s)) 2) [3 0])))]
     {:tag 0x8000 :id 0
      :properties (assoc properties
                         0x804 (cdx/bytes (* 1000 (:bond-spacing s)) 2)
-                        0x80a (vec (concat [3 0 96 0] (cdx/bytes (* 20 (:font-size s)) 2) [3 0]))
+                        0x80a (text-style 96)
+                        0x80b (text-style 0)
                         0x100 (text/write-fonts {3 {:name (:font s) :charset 65001}})
                         0x300 [2 0 255 255 255 255 255 255 0 0 0 0 0 0])
      :children [{:tag 0x8001 :id id :properties {} :children []}]}))

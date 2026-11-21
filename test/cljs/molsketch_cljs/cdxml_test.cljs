@@ -41,6 +41,15 @@
     (is (seq (chemdraw/export-warnings document)))
     (is (empty? (cdxml/export-warnings document)))))
 
+(deftest new-native-documents-match-caption-and-atom-label-defaults
+  (let [document (assoc-in m/blank [:style :font-size] 11.5)
+        binary (-> document chemdraw/write cdx/write cdx/read chemdraw/read)]
+    (doseq [drawing [document binary]
+            :let [attrs (:attrs (parsed (cdxml/write drawing)))]]
+      (is (= "11.5" (get attrs "LabelSize") (get attrs "CaptionSize")))
+      (is (= (get attrs "LabelFont") (get attrs "CaptionFont")))
+      (is (= "0" (get attrs "CaptionFace"))))))
+
 (deftest edited-native-captions-are-literal-text
   (let [runs [{:text "H"} {:text "2" :face 32} {:text "O"}]]
     (doseq [interpretation [nil "yes" "no"]]
