@@ -589,6 +589,8 @@
   (let [load-drawing #(cdxml/read (fs/readFileSync (str "test/fixtures/" % "/condition-first-step.cdxml") "utf8"))
         browser (load-drawing "transfer")
         native (load-drawing "native")
+        tagged [(cdxml/read (fs/readFileSync "test/fixtures/native/condition-first-tagged.cdxml" "utf8"))
+                (chemdraw/read (cdx/read (fs/readFileSync "test/fixtures/native/condition-first-tagged.cdx")))]
         expected-above #{"EtOH" [:N]}
         condition-values (fn [document role]
                            (let [[step] (reaction-smiles/steps document)]
@@ -603,10 +605,20 @@
         before (positions browser)
         after (positions native)]
     (is (= expected-above (condition-values browser :above)))
-    (is (every? (condition-values native :above) expected-above))
+    (is (= (conj expected-above "Notebook") (condition-values native :above)))
     (is (= #{"Heat"} (condition-values browser :below) (condition-values native :below)))
     (is (= (set (keys before)) (set (keys after))))
-    (is (every? (fn [[id point]] (< (v/distance point (after id)) 0.002)) before))))
+    (is (every? (fn [[id point]] (< (v/distance point (after id)) 0.002)) before))
+    (doseq [reopened tagged
+            :let [raw-step (some #(when (= 0x800e (:tag %)) %) (source/objects (get-in reopened [:cdx-source :tree])))
+                  [note] (for [[id object] (:objects reopened) :when (= "Notebook" (:text object))] id)
+                  reopened-positions (positions reopened)]]
+      (is (some #{note} (native-reactions/native-ids raw-step :above)))
+      (is (= expected-above (condition-values reopened :above)))
+      (is (= #{"Heat"} (condition-values reopened :below)))
+      (is (= #{[:objects note]}
+             (some #(when (= :restored-free-captions (:kind %)) (:items %)) (:warnings reopened))))
+      (is (every? (fn [[id point]] (< (v/distance point (reopened-positions id)) 0.002)) before)))))
 
 (deftest placing-a-separator-keeps-existing-reaction-roles
   (let [step {:id 21 :reactants [[2]] :products [[3]] :arrows [8] :above [{:object 10}]}
@@ -1417,6 +1429,49 @@
     (is (empty? (first-role (native-move arrow 0x208 [111 100] chemdraw/point3))))
     (is (empty? (first-role reassigned)))
     (is (= [{:object caption}] (get-in (roles reassigned) [1 1])))))
+
+(deftest native-caption-inference-respects-an-unchanged-standalone-note
+  (let [drawing (assoc m/blank
+                       :nodes {1 {:pos [20 60] :elem :O} 2 {:pos [130 60] :elem :N}}
+                       :objects {3 {:kind :arrow :from [40 60] :to [110 60]}
+                                 4 {:kind :text :pos [70 21] :text "Notebook"}})
+        [document] (reactions/save-scheme drawing nil [{:reactants [[1]] :products [[2]] :arrows [3]}])
+        tree (chemdraw/write document)
+        [step] (native-steps tree)
+        change (fn change [object target edit]
+                 (cond-> (update object :children #(mapv (fn [child] (change child target edit)) %))
+                   (= target (:id object)) edit))
+        wrongly-linked (change tree (:id step) #(assoc-in % [:properties (native-reactions/role-tags :above)] (cdx/bytes 4 4)))
+        read #(chemdraw/read (cdx/read (cdx/write %)))
+        repaired (read wrongly-linked)
+        moved-note (change wrongly-linked 4 #(assoc-in % [:properties 0x200] (cdx/point [70 45])))
+        moved-arrow (change wrongly-linked 3 #(assoc-in % [:properties 0x207] (chemdraw/point3 [110 65])))
+        rewritten-note (->> (chemdraw/write (assoc-in document [:objects 4 :text] "Reagent"))
+                            source/objects (some #(when (= 4 (:id %)) (get-in % [:properties 0x700]))))
+        edited-note (change wrongly-linked 4 #(assoc-in % [:properties 0x700] rewritten-note))
+        translated (-> wrongly-linked
+                       (change 4 #(assoc-in % [:properties 0x200] (cdx/point [150 111])))
+                       (change 3 #(update % :properties merge
+                                          {0x208 (chemdraw/point3 [120 150]) 0x207 (chemdraw/point3 [190 150])})))
+        unmarked (change wrongly-linked 4 #(assoc % :children []))
+        strip-tags (fn strip-tags [object]
+                     (update object :children #(into [] (comp (remove (fn [child] (= 0x8011 (:tag child))))
+                                                             (map strip-tags)) %)))
+        imported (read (strip-tags wrongly-linked))
+        detached (m/map-scheme-steps imported #(assoc % :above []))
+        reinferred (change (chemdraw/write detached) (:id step)
+                           #(assoc-in % [:properties (native-reactions/role-tags :above)] (cdx/bytes 4 4)))
+        above #(-> % reaction-smiles/steps first :above)]
+    (is (empty? (above repaired)))
+    (is (= "Notebook" (get-in repaired [:objects 4 :text])))
+    (is (= #{[:objects 4]} (some #(when (= :restored-free-captions (:kind %)) (:items %)) (:warnings repaired))))
+    (is (empty? (native-reactions/native-ids (first (native-steps (chemdraw/write repaired))) :above)))
+    (is (empty? (above (cdxml/read (cdxml/write repaired)))))
+    (is (empty? (above (read translated))))
+    (is (= [{:object 4}] (above imported)))
+    (is (empty? (above (read reinferred))))
+    (doseq [edited [moved-note moved-arrow edited-note unmarked]]
+      (is (= [{:object 4}] (above (read edited)))))))
 
 (deftest linked-reaction-round-trips-and-follows-the-artwork
   (async done

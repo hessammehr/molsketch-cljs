@@ -627,7 +627,7 @@
             document (cond-> document (seq groups) (assoc :groups groups))
             document (anchors/restore tree (attach-brackets document tree fonts))
             document (alternatives/read-definitions tree document)
-            {:keys [schemes corrected-arrows restored-captions reoriented-maps? merged-routes? ignored-mechanism-steps]}
+            {:keys [schemes corrected-arrows restored-captions free-captions reoriented-maps? merged-routes? ignored-mechanism-steps]}
             (reactions/read-schemes tree document)
             document (cond-> document
                        (seq schemes) (assoc :schemes schemes)
@@ -640,9 +640,14 @@
                        (update :warnings (fnil conj [])
                                {:kind :restored-reaction-conditions
                                 :items (into #{} (map #(vector :objects %)) restored-captions)
-                                :message "Restored saved links between reaction captions and their arrows."}))]
+                                :message "Restored saved links between reaction captions and their arrows."})
+                       (seq free-captions)
+                       (update :warnings (fnil conj [])
+                               {:kind :restored-free-captions
+                                :items (into #{} (map #(vector :objects %)) free-captions)
+                                :message "Kept saved captions separate after ChemDraw added them to a reaction step."}))]
         (assoc document :cdx-source (cond-> {:tree tree :baseline document}
-                                      (or merged-routes? (seq corrected-arrows) (seq restored-captions))
+                                      (or merged-routes? (seq corrected-arrows) (seq restored-captions) (seq free-captions))
                                       (assoc :restored-reaction-roles? true)
                                       reoriented-maps? (assoc :reoriented-reaction-maps? true)
                                       (seq ignored-mechanism-steps) (assoc :ignored-mechanism-steps ignored-mechanism-steps)

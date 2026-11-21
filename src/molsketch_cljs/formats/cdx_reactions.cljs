@@ -81,7 +81,15 @@
     (for [atoms (m/components document) :when (not-any? assigned atoms)]
       [(apply min atoms) (str unassigned-tag-prefix (count atoms) "/" (str/join "/" (molecule-mark document atoms)))])))
 
-(defn- condition-tags [document {:keys [id arrows] :as step}]
+(defn- free-caption-tags [document schemes]
+  (let [assigned (into #{} (mapcat m/step-objects) (mapcat val schemes))]
+    (for [[id {:keys [kind pos text overall-charge?] :as object}] (:objects document)
+          :when (and (= :text kind) pos (not (str/blank? text)) (not (assigned id))
+                     (not overall-charge?) (not (reactions/plus-sign? object))
+                     (not (m/alternative-definition document [:objects id])))]
+      [id (str unassigned-tag-prefix "t/" (hash text) "/" (str/join "/" (coordinate-mark [pos])))])))
+
+(defn- condition-tags [document free-captions? {:keys [id arrows] :as step}]
   (let [[arrow] arrows
         ends ((juxt :from :to) (get-in document [:objects arrow]))
         prefix (str condition-tag-prefix id "/")
@@ -90,27 +98,47 @@
                       :let [{:keys [kind pos]} (get-in document [:objects object])]
                       :when (and (= :text kind) pos)]
                   [object (str prefix code "/" rank "/" (str/join "/" (coordinate-mark [pos])))])]
-    (when (and (= 1 (count arrows)) (every? some? ends) (seq entries))
-      (cons [arrow (str prefix "a/" (str/join "/" (coordinate-mark ends)))] entries))))
+    (when (and (= 1 (count arrows)) (every? some? ends))
+      (let [coordinates (str/join "/" (coordinate-mark ends))]
+        (concat (when (seq entries) (cons [arrow (str prefix "a/" coordinates)] entries))
+                (when free-captions? [[arrow (str prefix "f/" coordinates)]]))))))
 
-(defn- tags-for-step [document scheme rank ordered? tag-participants? {:keys [id arrows pluses follow-participants?] :as step}]
+(defn- tags-for-step [document scheme rank ordered? tag-participants? free-captions?
+                      {:keys [id arrows pluses follow-participants?] :as step}]
   (let [separator (str separator-tag-prefix id)
         arrow (reactions/single-participant-arrow document step)]
     (concat (when ordered? (map #(vector % (str step-order-tag-prefix scheme "/" rank)) arrows))
             (when (and arrow follow-participants?) [[arrow follow-participants-tag]])
             (when (and arrow tag-participants?) (participant-tags document arrow step))
-            (condition-tags document step)
+            (condition-tags document free-captions? step)
             (when (seq pluses)
               (concat (map #(vector % separator) arrows)
                       (map-indexed #(vector %2 (str separator "/" %1)) pluses))))))
 
-(defn- write-tags [tree document schemes ordered participant-steps]
-  (let [entries (for [[scheme steps] (sort-by key schemes)
+(defn- write-tags [tree document schemes {:keys [ordered participant-steps previous-steps previous-free-arrows]}]
+  (let [free-captions (free-caption-tags document schemes)
+        free-ids (into #{} (map first) free-captions)
+        free-caption-steps
+        (when (seq free-ids)
+          (into #{}
+                (keep (fn [{:keys [id] :as step}]
+                        (when-let [arrow (reactions/single-straight-arrow document step)]
+                          (let [before (previous-steps id)
+                                old-conditions (mapcat #(get before %) m/reaction-condition-roles)]
+                            ;; Protect authored notes and explicit unlinks. An unrelated edit to a
+                            ;; native drawing should not give its existing steps new semantics.
+                            (when (or (participant-steps id) (previous-free-arrows arrow)
+                                      (some (comp free-ids :object) old-conditions))
+                              id)))))
+                (mapcat val schemes)))
+        entries (for [[scheme steps] (sort-by key schemes)
                       [rank step] (map-indexed vector steps)
-                      entry (tags-for-step document scheme rank (ordered scheme) (participant-steps (:id step)) step)]
+                      entry (tags-for-step document scheme rank (ordered scheme) (participant-steps (:id step))
+                                           (contains? free-caption-steps (:id step)) step)]
                   entry)
         tags (reduce (fn [index [id name]] (update index id (fnil conj []) name)) {}
-                     (concat entries (when (seq participant-steps) (unassigned-tags document schemes))))]
+                     (concat entries (when (seq free-caption-steps) free-captions)
+                             (when (seq participant-steps) (unassigned-tags document schemes))))]
     (letfn [(visit [{:keys [id tag] :as object}]
               (update object :children (fn [children]
                                          (cond-> (into [] (comp (remove reaction-tag?) (map visit)) children)
@@ -205,9 +233,9 @@
               {kind-in-drawing :kind :keys [pos from to]} (get-in document [:objects object])]
         :when (and step (re-matches #"[1-9][0-9]{0,9}" step))
         :let [mark (case kind
-                     "a" (when (and (= :arrow kind-in-drawing) from to)
-                           (when-let [shift (condition-shift values [from to])]
-                             {:arrow object :shift shift}))
+                     ("a" "f") (when (and (= :arrow kind-in-drawing) from to)
+                                 (when-let [shift (condition-shift values [from to])]
+                                   {:arrow object :shift shift :free? (= kind "f")}))
                      ("u" "d") (let [[rank & coordinates] values]
                                  (when (and (= :text kind-in-drawing) pos rank (re-matches #"[0-9]{1,10}" rank))
                                    (when-let [shift (condition-shift coordinates [pos])]
@@ -217,17 +245,49 @@
         :when mark]
     (assoc mark :key [(get-in index [:pages id]) step])))
 
+(defn- tagged-condition-steps [tree document index steps]
+  (let [by-arrow (group-by (comp first :arrows) (filter #(= 1 (count (:arrows %))) steps))]
+    (for [[[page] marks] (group-by :key (distinct (condition-marks tree document index)))
+          :let [arrows (filter :arrow marks)
+                [{owner :arrow :keys [shift]} & others] (distinct (map #(dissoc % :free?) arrows))
+                [step & rest-steps] (by-arrow owner)]
+          :when (and owner (empty? others) step (empty? rest-steps))]
+      {:page page :shift shift :step step :free? (some :free? arrows) :captions (filter :object marks)})))
+
+(defn- free-caption-marks [tree document index]
+  (into {}
+        (for [{:keys [id children]} (source/objects tree)
+              :let [object (get-in index [:objects id])
+                    {:keys [kind pos text]} (get-in document [:objects object])]
+              :when (and (= :text kind) pos (string? text))
+              :let [[tag & others] (keep #(tag-suffix % unassigned-tag-prefix) children)
+                    [type fingerprint & values] (when tag (str/split tag #"/"))]
+              :when (and (empty? others) (= type "t") (= fingerprint (str (hash text))))
+              :let [shift (condition-shift values [pos])]
+              :when shift]
+          [object {:page (get-in index [:pages id]) :shift shift}])))
+
+(defn- inferred-caption-links [document tagged notes]
+  (into {}
+        (for [[id [{:keys [page shift step free?]} & others]] (group-by (comp :id :step) tagged)
+              :when (and free? page (empty? others) (reactions/single-straight-arrow document step))
+              :let [extras (into #{}
+                                 (keep (fn [{:keys [object]}]
+                                         (let [note (notes object)]
+                                           (when (and (= page (:page note)) (matching-coordinates? shift (:shift note)))
+                                             object))))
+                                 (mapcat step m/reaction-condition-roles))]
+              :when (seq extras)]
+          [id extras])))
+
 (defn- restore-conditions [tree document index schemes]
   (let [steps (mapcat val schemes)
+        tagged (tagged-condition-steps tree document index steps)
         used (into #{} (mapcat m/step-objects) steps)
-        by-arrow (group-by (comp first :arrows) (filter #(= 1 (count (:arrows %))) steps))
-        candidates (for [marks (vals (group-by :key (distinct (condition-marks tree document index))))
-                         :let [[{owner :arrow shift :shift} & others] (filter :arrow marks)
-                               [step & rest-steps] (by-arrow owner)]
-                         :when (and owner (empty? others) step (empty? rest-steps))
+        candidates (for [{:keys [step shift captions]} tagged
                          ;; A native page translation moves the arrow and its caption together.
-                         {:keys [object] :as mark} marks
-                         :when (and object (not (used object)) (matching-coordinates? shift (:shift mark)))]
+                         {:keys [object] :as mark} captions
+                         :when (and (not (used object)) (matching-coordinates? shift (:shift mark)))]
                      (assoc mark :step (:id step)))
         slot (juxt :step :role :rank)
         objects (frequencies (map :object candidates))
@@ -238,10 +298,17 @@
                  (update step role (fn [entries]
                                      (let [slot (min (count entries) rank)]
                                        (into (conj (subvec entries 0 slot) {:object object})
-                                             (subvec entries slot))))))]
-    {:schemes (:schemes (m/map-scheme-steps (assoc document :schemes schemes)
-                                           #(reduce insert % (sort-by :rank (by-step (:id %))))))
-     :restored-captions (into #{} (map :object) matches)}))
+                                             (subvec entries slot))))))
+        inferred (inferred-caption-links document tagged (free-caption-marks tree document index))
+        repair (fn [{:keys [id] :as step}]
+                 (let [step (if-let [extras (inferred id)]
+                              (reduce (fn [step role] (update step role #(filterv (comp not extras :object) %)))
+                                      step m/reaction-condition-roles)
+                              step)]
+                   (reduce insert step (sort-by :rank (by-step id)))))]
+    {:schemes (:schemes (m/map-scheme-steps (assoc document :schemes schemes) repair))
+     :restored-captions (into #{} (map :object) matches)
+     :free-captions (into #{} cat (vals inferred))}))
 
 (defn- order-tags-by-arrow [tree index]
   (let [marks (for [{:keys [id children]} (source/objects tree)
@@ -489,12 +556,13 @@
           {restored :schemes :keys [maps-moved?]} (restore-participants tree document index separated)
           restored (restore-following tree document index restored)
           {restored :schemes merged-routes? :merged?} (restore-routes tree index restored)
-          {restored :schemes restored-captions :restored-captions} (restore-conditions tree document index restored)
+          {restored :schemes :keys [restored-captions free-captions]} (restore-conditions tree document index restored)
           raw (into {} (map (juxt :id identity)) (mapcat val models))
           corrected (into #{} (comp (remove #(covered-roles? (raw (:id %)) %)) (mapcat :arrows))
                           (mapcat val restored))
           oriented (update-vals restored #(mapv orient-maps %))]
-      {:schemes oriented :corrected-arrows corrected :restored-captions restored-captions :merged-routes? merged-routes?
+      {:schemes oriented :corrected-arrows corrected :restored-captions restored-captions :free-captions free-captions
+       :merged-routes? merged-routes?
        :reoriented-maps? (or maps-moved? (not= oriented restored)) :ignored-mechanism-steps ignored})))
 
 (defn- id-bytes [ids]
@@ -577,6 +645,7 @@
             index (project arranged document)
             previous-order (order-tags-by-arrow arranged index)
             previous-participants (into #{} (keep :arrow) (participant-marks arranged document index))
+            previous-free-arrows (into #{} (comp (filter :free?) (keep :arrow)) (condition-marks arranged document index))
             roles #(select-keys % m/reaction-molecule-roles)
             participant-steps (into #{} (keep (fn [{:keys [id arrows follow-participants?] :as step}]
                                                  (when (and (reactions/single-participant-arrow document step)
@@ -608,4 +677,6 @@
                   (if (= 0x8001 (:tag object))
                     (update object :children into (map second (by-page (:id object))))
                     (update object :children #(mapv visit %))))]
-          (write-tags (visit arranged) document schemes ordered participant-steps))))))
+          (write-tags (visit arranged) document schemes {:ordered ordered :participant-steps participant-steps
+                                                        :previous-steps previous-steps
+                                                        :previous-free-arrows previous-free-arrows}))))))

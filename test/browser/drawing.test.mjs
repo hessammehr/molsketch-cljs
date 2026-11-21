@@ -9719,12 +9719,22 @@ test("link existing captions and a reagent while drawing a reaction arrow", asyn
   await shafts.waitFor({ state: "attached" });
   assert.equal((await save("smiles")).buffer.toString().trim(), "C1CCCCC1>N>C1CCCCC1");
   const xml = await save("cdxml");
-  const step = new DOMParser().parseFromString(xml.buffer.toString(), "application/xml").getElementsByTagName("step")[0];
+  const doc = new DOMParser().parseFromString(xml.buffer.toString(), "application/xml");
+  const step = doc.getElementsByTagName("step")[0];
   assert.equal(step.getAttribute("ReactionStepObjectsAboveArrow").trim().split(/\s+/).length, 2);
   assert.ok(step.getAttribute("ReactionStepObjectsBelowArrow"));
+  const note = Array.from(doc.getElementsByTagName("t")).find(text => text.textContent === "Notebook");
+  assert.match(note.getElementsByTagName("objecttag")[0].getAttribute("Name"), /^\/molsketch\/reaction-unassigned\/t\//);
+  assert.ok(Array.from(doc.getElementsByTagName("arrow")[0].getElementsByTagName("objecttag"))
+    .some(tag => /\/reaction-condition\/\d+\/f\//.test(tag.getAttribute("Name"))));
   const binary = await save("cdx");
+  const native = await Promise.all(["cdx", "cdxml"].map(async format => {
+    const name = `condition-first-tagged.${format}`;
+    return { name, mimeType: "application/octet-stream",
+      buffer: await readFile(new URL(`../fixtures/native/${name}`, import.meta.url)) };
+  }));
 
-  for (const file of [xml, binary]) {
+  for (const file of [xml, binary, ...native]) {
     const menu = tools.getByText("File", { exact: true });
     await menu.click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
@@ -9732,6 +9742,9 @@ test("link existing captions and a reagent while drawing a reaction arrow", asyn
     await menu.click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await countBonds(12);
+    if (native.includes(file)) {
+      await status.getByText("Kept saved captions separate", { exact: false }).waitFor();
+    }
     assert.equal((await save("smiles")).buffer.toString().trim(), "C1CCCCC1>N>C1CCCCC1");
     const before = await positions();
     const [x, y] = await shafts.evaluate(shaft => {
