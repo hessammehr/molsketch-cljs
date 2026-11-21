@@ -187,6 +187,22 @@
     (is (< 5.4 (v/distance bottom [0 0]) 5.8))
     (is (= [-30 0] (drawing/clip-label document 2 [0 0])))))
 
+(deftest bond-clearance-reflects-label-edits-and-stroke-margins
+  (let [document (-> m/blank
+                     (assoc :nodes {1 {:pos [0 0]} 2 {:pos [14 0] :elem :O}})
+                     (m/connect 1 2))
+        axis (fn [doc margin] (drawing/visible-bond-axis doc 1 2 0.9 margin))
+        ordinary (axis document 1)
+        wider (axis document 3)
+        [bonded carbon] (m/add-atom document [25 7])
+        ether (m/connect bonded 2 carbon)
+        turned (assoc-in document [:nodes 2 :pos] [0 14])]
+    (is (= ["O" "H"] (mapv :text (drawing/atom-runs document 2))))
+    (is (= ["O"] (mapv :text (drawing/atom-runs ether 2))))
+    (is (> (get-in ordinary [1 0]) (get-in wider [1 0])))
+    (is (= 0 (get-in (axis turned 1) [1 0])))
+    (is (= ordinary (axis document 1)))))
+
 (defn- native-bond-polygons [svg]
   (for [{:keys [name attrs]} (:children (xml/element-tree (.-documentElement svg))) :when (= "path" name)]
     (mapv (fn [[x y]] [(* 0.05 (js/parseFloat x)) (* 0.05 (js/parseFloat y))])

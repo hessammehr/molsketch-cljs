@@ -20,14 +20,24 @@
             [molsketch-cljs.typography :as typography]
             [molsketch-cljs.util :as v]))
 
+(defonce ^:private base-styles (js/WeakMap.))
+
 (defn style [document entity]
-  (m/inherit-style (m/inherit-style m/reference-style (:style document)) (:style entity)))
+  (let [base (if-let [overrides (:style document)]
+               (or (.get base-styles overrides)
+                   (let [base (m/inherit-style m/reference-style overrides)]
+                     (.set base-styles overrides base)
+                     base))
+               m/reference-style)]
+    (if-let [overrides (:style entity)]
+      (m/inherit-style base overrides)
+      base)))
 
 (defn formula-runs [text]
   (mapv (fn [part] {:text part :face (if (re-matches #"[0-9]+" part) 32 0)})
         (re-seq #"[0-9]+|[^0-9]+" text)))
 
-(defn atom-runs [document id]
+(defn- compute-atom-runs [document id]
   (let [{:keys [elem label label-runs label-face label-visibility hide-hydrogens? charge isotope radical element-list]
          :or {elem :C charge 0 label-face 0} :as node} (get-in document [:nodes id])
         hydrogen-isotope (when (= elem :H) (get {2 "D" 3 "T"} isotope))
@@ -50,6 +60,23 @@
                                            (cond (pos? charge) "+" label "−" :else "-")) :face 64}])
                             (when (and (pos? (or radical 0)) (not (marks :electron)))
                               [{:text (if (= radical 2) "•" ":") :face (if (= radical 2) 65 1)}])))))))
+
+(defn- cached-geometry [cache document key compute]
+  ;; Use the immutable snapshot as the owner so an edit cannot stale a result.
+  (let [entries (or (.get cache document)
+                    (let [entries (volatile! {})]
+                      (.set cache document entries)
+                      entries))]
+    (if-let [entry (find @entries key)]
+      (val entry)
+      (let [result (compute)]
+        (vswap! entries assoc key result)
+        result))))
+
+(defonce ^:private atom-run-cache (js/WeakMap.))
+
+(defn atom-runs [document id]
+  (cached-geometry atom-run-cache document id #(compute-atom-runs document id)))
 
 (defn formula-groups [runs]
   (let [radical (when (#{":" "•"} (:text (last runs))) (last runs))
@@ -148,8 +175,10 @@
      :box (if measured-scripts? (or ink native-box) native-box)
      :native-box native-box}))
 
+(defonce ^:private label-layout-cache (js/WeakMap.))
+
 (defn label-layout [document id]
-  (layout-label document id (atom-runs document id)))
+  (cached-geometry label-layout-cache document id #(layout-label document id (atom-runs document id))))
 
 (defn label-glyphs [document id include?]
   (let [{:keys [style runs pos anchor]} (label-layout document id)]
@@ -203,35 +232,43 @@
     (or (typography/caption-corners (style document caption) caption (captions/runs caption) pos) [pos])))
 
 (defn atom-label [document id]
-  (let [runs (atom-runs document id)]
-    (when (seq runs)
-      (let [{:keys [runs pos anchor style]} (layout-label document id runs)]
-        (rich-text document (assoc (get-in document [:nodes id]) :text-anchor anchor :style style) runs pos)))))
+  (when (seq (atom-runs document id))
+    (let [{:keys [runs pos anchor style]} (label-layout document id)]
+      (rich-text document (assoc (get-in document [:nodes id]) :text-anchor anchor :style style) runs pos))))
+
+(defn- clipped-label [document id origin toward width margin]
+  (let [{:keys [runs pos anchor style]} (label-layout document id)
+        [dx dy :as axis] (v/displacement origin toward)
+        length (v/len axis)]
+    (if (zero? length) origin
+      (let [clearance (typography/label-clearance style {:text-anchor anchor} runs pos origin
+                                                  (js/Math.atan2 dy dx) (or margin (:margin style)) width)]
+        (v/translate origin (v/scale axis (/ clearance length)))))))
 
 (defn clip-label
   ([document id toward] (clip-label document id toward (:line-width (style document {}))))
   ([document id toward width] (clip-label document id toward width nil))
   ([document id toward width margin]
-   (let [p (get-in document [:nodes id :pos])
-         runs (atom-runs document id)
-         [dx dy :as axis] (v/displacement p toward)
-         length (v/len axis)]
-     (if (or (empty? runs) (zero? length)) p
-         (let [{:keys [runs pos anchor style]} (layout-label document id runs)
-               clearance (typography/label-clearance style {:text-anchor anchor} runs pos p
-                                                    (js/Math.atan2 dy dx) (or margin (:margin style)) width)]
-           (v/translate p (v/scale axis (/ clearance length))))))))
+   (let [origin (get-in document [:nodes id :pos])]
+     (if (seq (atom-runs document id))
+       (clipped-label document id origin toward width margin)
+       origin))))
+
+(defonce ^:private visible-axis-cache (js/WeakMap.))
+
+(defn- clipped-axis [document a b width margin]
+  (let [from (get-in document [:nodes a :pos])
+        to (get-in document [:nodes b :pos])
+        p (clip-label document a to width margin)
+        q (clip-label document b from width margin)]
+    (when (pos? (v/inner-product (v/displacement from to) (v/displacement p q)))
+      [p q])))
 
 (defn visible-bond-axis
   ([document a b] (visible-bond-axis document a b (:line-width (style document {}))))
   ([document a b width] (visible-bond-axis document a b width nil))
   ([document a b width margin]
-   (let [from (get-in document [:nodes a :pos])
-         to (get-in document [:nodes b :pos])
-         p (clip-label document a to width margin)
-         q (clip-label document b from width margin)]
-     (when (pos? (v/inner-product (v/displacement from to) (v/displacement p q)))
-       [p q]))))
+   (cached-geometry visible-axis-cache document [a b width margin] #(clipped-axis document a b width margin))))
 
 (defn space-new-bond
   ([document anchor terminal]
@@ -411,7 +448,7 @@
       {:side (if (< a b) (first begin) (first end)) :write-side? true}
       (and (not start-label?) (not end-label?) (some #{side} begin) (some #{side} end)) {:side side})))
 
-(defn automatic-double-placement [document bond]
+(defn- compute-double-placement [document bond]
   (or (when (= 2 (:order bond)) (when-let [side (aldehyde-side document (m/ends bond))] {:side side}))
       (let [[a b] (m/ends bond)]
         (if-let [ring (m/ring-path document a b)]
@@ -426,6 +463,12 @@
                 [dx dy] (v/displacement pa pb) [cx cy] (v/displacement pa center)]
             {:side (if (pos? (- (* dx cy) (* dy cx))) 1 -1)})
           (when (= 2 (:order bond)) (chain-double-placement document a b))))))
+
+(defonce ^:private double-placement-cache (js/WeakMap.))
+
+(defn automatic-double-placement [document bond]
+  (cached-geometry double-placement-cache document [(m/ends bond) (:order bond)]
+                   #(compute-double-placement document bond)))
 
 (defn automatic-double-side [document bond] (:side (automatic-double-placement document bond)))
 

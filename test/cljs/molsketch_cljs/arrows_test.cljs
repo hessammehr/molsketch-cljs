@@ -172,6 +172,17 @@
     (is (< (apply min (map second points)) -3))
     (is (> (apply max (map second points)) 3))))
 
+(deftest a-shared-arrow-uses-the-current-drawing-style
+  (let [arrow {:kind :arrow :from [0 0] :to [64 0] :line-type :wavy :head :none}
+        document (assoc m/blank :objects {1 arrow})
+        heavier (assoc-in document [:style :bold-width] 4)
+        wave (fn [doc] (get-in (arrows/layout arrow (drawing/style doc arrow)) [:shafts 0 :path]))
+        original (wave document)
+        changed (wave heavier)]
+    (is (< (apply max (map second (curves/bounds-points original)))
+           (apply max (map second (curves/bounds-points changed)))))
+    (is (= original (wave document)))))
+
 (deftest tight-arcs-reserve-room-for-the-shaft
   (doseq [y [-7 7]
           head-type [:normal :both]]

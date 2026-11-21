@@ -504,7 +504,7 @@
                     [(point a height) (point (+ a (* (- b a) k)) height) (point b (* height k)) (point b 0)])))
               (range quarters))))))
 
-(defn layout [object style]
+(defn- compute-layout [object style]
   (let [style (head-style style)
         geometry (if (= :equilibrium (:arrow-type object))
                    (equilibrium-layout object style) (single-layout object style))
@@ -518,6 +518,17 @@
                        [[(curves/line [(- x r) (- y r)] [(+ x r) (+ y r)])]
                         [(curves/line [(- x r) (+ y r)] [(+ x r) (- y r)])]]))]
     (assoc geometry :decoration decoration)))
+
+(defonce ^:private layouts (js/WeakMap.))
+
+(defn layout [object style]
+  ;; Unchanged arrows are shared by successive drawing previews.
+  (let [[previous-style geometry] (.get layouts object)]
+    (if (and geometry (= previous-style style))
+      geometry
+      (let [geometry (compute-layout object style)]
+        (.set layouts object [style geometry])
+        geometry))))
 
 (defn painted-paths [object style]
   (let [{:keys [shafts heads decoration]} (layout object style)]
