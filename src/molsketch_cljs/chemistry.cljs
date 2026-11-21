@@ -681,6 +681,8 @@
       (conj "Rewriting the connection table replaces the original abbreviation bond vectors.")
       (some :shape-changed? (mol-repeats/export-groups document))
       (conj "MOL/SDF use square brackets for curly or mixed bracket styles. The repeat membership and crossing bonds are retained.")
+      (some #(or (:bracket-charge %) (:transition-state? %)) (vals (:objects document)))
+      (conj "MOL/SDF omit overall bracket charges and transition-state marks. CDX, CDXML and editable SVG retain them.")
       (seq joined)
       (conj "Joined SDF records use the first imported title and any conflicting property values. Other fields are retained.")
       (and (not explicit-stereo?) (some #(> (count (set (map :mol-chiral %))) 1) joined))

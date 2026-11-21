@@ -157,16 +157,16 @@
       (assoc state :repeat-edit (assoc draft :preview (repeat-units/save base selection (select-keys draft [:shape :label :connectivity]))))
       (catch :default error (assoc state :repeat-edit (assoc draft :error (.-message error)))))))
 
-(defn begin-repeat [state]
+(defn begin-repeat [state & [items]]
   (let [state (cancel state)
         base (document state)
-        selection (:selection state)]
+        selection (or items (:selection state))]
     (try
       (let [marks (repeat-units/selected-unit base selection)]
         (-> state
             (assoc :repeat-edit (assoc (repeat-units/settings marks)
                                        :base base :selection selection :editing? (boolean (seq marks)))
-                   :hover nil)
+                   :hover nil :message nil)
             (preview-repeat {})))
       (catch :default error (assoc state :message (.-message error))))))
 
@@ -564,9 +564,16 @@
         (hit doc point radius)
         (when picking? (selection/alternative-at doc point (/ radius 2))))))
 
+(defn hover-target [state point]
+  (let [[distance id] (first (selection/object-hits (document state) point (pointer-radius (:view state)) :bracket-members))
+        repeat (when id [:objects id])]
+    ;; An exact hit on a repeat's ink takes priority for editing. Dragging
+    ;; still uses target, so a bracket cannot slide off its crossing bonds.
+    (or (when (and repeat (zero? distance)) repeat) (target state point) repeat)))
+
 (defn targets-at [state point]
   (let [doc (document state)
-        [kind id :as primary] (target state point)
+        [kind id :as primary] (hover-target state point)
         ;; Bound the narrower context radius at fit scale so adjacent atoms
         ;; on an ordinary bond do not crowd out the crossing itself.
         radius (min (/ 5 (get-in state [:view :zoom])) (/ (get-in doc [:style :bond-length]) 3))
@@ -1166,9 +1173,8 @@
 (defn- bracket-target [state point]
   (let [doc (document state)
         radius (pointer-radius (:view state))]
-    (some (fn [[_ id]]
-            (when (= :bracket (get-in doc [:objects id :kind])) [:objects id]))
-          (selection/object-hits doc point radius))))
+    (when-let [[_ id] (first (selection/object-hits doc point radius #(= :bracket (:kind %))))]
+      [:objects id])))
 
 (defn- bracket-at [state point]
   (when-let [item (bracket-target state point)]
@@ -1975,7 +1981,7 @@
                               (if (#{:overall-plus :overall-minus} (:annotation-brush state))
                                 (bracket-target state point)
                                 (when-let [id (annotation-target state point)] [:nodes id]))
-                              (target state point)))))
+                              (hover-target state point)))))
           :plus (assoc state :cursor point :hover nil)
           :shape (assoc state :cursor point
                         :hover (when (brackets/shapes (:shape-brush state)) (bracket-target state point)))

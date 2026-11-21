@@ -82,7 +82,8 @@
   (some-> @svg-element .focus))
 
 (defn- choose! [{:keys [app-state svg-element]} selection change! dialog?]
-  (swap! app-state #(-> % (dissoc :item-menu) (assoc :selection selection :hover nil)))
+  (swap! app-state #(cond-> (-> % (dissoc :item-menu) (assoc :hover nil))
+                      selection (assoc :selection selection)))
   (change!)
   (when-not dialog? (some-> @svg-element .focus)))
 
@@ -304,10 +305,30 @@
         (bond-direction document item)
         [:span label]])]))
 
+(defn- bracket-actions [{:keys [app-state] :as session} target repeat? autofocus?]
+  (let [change (fn [action dialog?]
+                 (choose! session (when-not repeat? #{target})
+                          #(swap! app-state (fn [state] (action (assoc state :hover target)))) dialog?))]
+    [:<>
+     (when repeat?
+       [:button {:type "button" :role "menuitem" :title "Enter" :auto-focus autofocus?
+                 :on-click #(change (fn [state] (editor/begin-repeat state #{target})) true)}
+        "Edit repeat unit…"])
+     [:div.item-charges {:role "none"}
+      (for [[delta sign action] [[1 "+" "Increase bracket charge"] [-1 "−" "Decrease bracket charge"]]]
+        ^{:key delta}
+        [:button {:type "button" :role "menuitem" :aria-label action :title (str action " (" sign ")")
+                  :on-click #(change (fn [state] (editor/adjust-charge state delta)) false)}
+         (str "Charge " sign)])]
+     [:button {:type "button" :role "menuitem" :title "Toggle transition-state double dagger (Shift+G)"
+               :on-click #(change editor/toggle-transition-state false)}
+      "Toggle transition-state double dagger"]]))
+
 (defn panel [{:keys [app-state] :as session} {:keys [target targets style ring crossings] :as menu}
              options previews edit! clean! flip! stereo! aromatic!]
   (let [document (editor/document @app-state)
         kind (if ring :ring (item-kind document target))
+        repeat? (seq (:bracket-members (get-in document target)))
         multiple? (boolean (next targets))
         basic? (#{:atom :bond :arrow :ring :bracket} kind)
         label (case kind :atom "Atom options" :bond "Bond options" :arrow "Arrow options"
@@ -322,16 +343,7 @@
        :ring [:button {:type "button" :role "menuitem" :title "M" :auto-focus true
                        :on-click #(do (close! session) (aromatic! ring))}
               "Switch aromatic depiction"]
-       :bracket [:<>
-                 [:div.item-charges {:role "none"}
-                  (for [[delta sign action] [[1 "+" "Increase bracket charge"] [-1 "−" "Decrease bracket charge"]]]
-                    ^{:key delta}
-                    [:button {:type "button" :role "menuitem" :aria-label action :title (str action " (" sign ")")
-                              :on-click #(choose! session #{target} (fn [] (swap! app-state editor/adjust-charge delta)) false)}
-                     (str "Charge " sign)])]
-                 [:button {:type "button" :role "menuitem" :title "Toggle transition-state double dagger (Shift+G)"
-                           :on-click #(choose! session #{target} (fn [] (swap! app-state editor/toggle-transition-state)) false)}
-                  "Toggle transition-state double dagger"]]
+       :bracket [bracket-actions session target repeat? (not multiple?)]
        :text [:<>
               [:button {:type "button" :role "menuitem" :auto-focus (not multiple?)
                         :on-click #(choose! session #{target} edit! true)} "Edit caption…"]
@@ -340,7 +352,7 @@
                           :on-click #(choose! session #{target} (fn [] (swap! app-state editor/unlink-condition target)) false)}
                  "Unlink reaction condition"])]
        nil)
-     (when (or multiple? (not basic?))
+     (when (and (not repeat?) (or multiple? (not basic?)))
        [:button {:type "button" :role "menuitem" :auto-focus (not (or multiple? basic? (= :text kind)))
                  :on-click #(choose! session #{target} (fn [] (swap! app-state assoc :tool :select)) false)}
         (str "Select this " (case kind :atom "atom" :bond "bond" :arrow "arrow" :text "caption" :shape "shape" "item"))])]))

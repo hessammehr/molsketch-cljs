@@ -3,6 +3,7 @@
             [molsketch-cljs.annotations :as annotations]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.brackets :as brackets]
+            [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.formats.cdx :as cdx]
@@ -176,6 +177,8 @@
       (is (= [13 9] (v/displacement (:pos (annotation charged)) (:pos (annotation shifted)))))
       (is (= (:nodes document) (:nodes shifted)))
       (is (re-find #"‡ 2−" (svg/write shifted)))
+      (doseq [format [:mol :sdf]]
+        (is (some #(re-find #"omit overall bracket charges" %) (chemistry/mol-warnings shifted format))))
       (doseq [restored [copy (-> shifted cdxml/write cdxml/read)
                         (-> shifted chemdraw/write-binary cdx/read chemdraw/read)]]
         (is (= 2 (count (:objects restored))))

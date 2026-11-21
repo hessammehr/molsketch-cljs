@@ -386,8 +386,12 @@
 (defn edit-item! [{:keys [app-state] :as session}]
   (let [state @app-state
         caption (editor/selected-caption state)
-        bond (editor/selected-bond state)]
+        bond (editor/selected-bond state)
+        items (editor/active-selection state)
+        repeat (when (= 1 (count items)) (first items))]
     (cond
+      (and repeat (get-in (editor/document state) (conj repeat :bracket-members)))
+      (swap! app-state editor/begin-repeat items)
       (editor/selected-arrow state) (swap! app-state editor/begin-arrow-edit)
       caption (let [point (editor/pointer-position state)
                     at-caption? (and point (= [:objects caption] (editor/target state point)))]
@@ -2285,6 +2289,8 @@
     :select (cond
               (editor/selected-following-step state) "Drag the shaft to move · Drag an end onto a molecule to reconnect"
               (editor/selected-arrow state) "Drag the shaft to move · Use the centre handle to bend"
+              (get-in (editor/document state) (conj (:hover state) :bracket-members))
+              (str "Enter edits the repeat unit · " bracket-annotation-hint)
               (= :bracket (:kind (get-in (editor/document state) (:hover state))))
               bracket-annotation-hint
               :else "Double-click an atom or bond to select its molecule · Enter to edit")
@@ -2401,13 +2407,15 @@
                (not-any? state [:reaction-edit :reaction-extension :alignment :structure-preview :branch-edit :alternative-edit]))
       (let [point (point session event)
             document (editor/document state)]
-        (when-let [[kind id :as item] (editor/target state point)]
+        (when-let [[kind id :as item] (editor/hover-target state point)]
           (let [object-kind (when (= kind :objects) (get-in document [:objects id :kind]))
                 extend? (.-shiftKey event)
                 marker (when-not extend? (editor/stereo-label-at document point))
                 step (when (= :arrow object-kind) (editor/select-reaction-artwork state id :step extend?))]
             (cond
               marker (swap! app-state #(editor/begin-stereo-edit (assoc % :selection #{[:nodes marker]})))
+              (and (= :objects kind) (get-in document [:objects id :bracket-members]))
+              (swap! app-state #(editor/begin-repeat (assoc % :selection #{}) #{item}))
               (#{:nodes :bonds} kind) (swap! app-state editor/select-molecule item extend?)
               step (reset! app-state step)
               (= :text object-kind)

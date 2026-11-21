@@ -1,5 +1,6 @@
 (ns molsketch-cljs.selection
   (:require [molsketch-cljs.arrows :as arrows]
+            [molsketch-cljs.brackets :as brackets]
             [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.drawing :as drawing]
@@ -95,25 +96,30 @@
         inside? (partial inside-box? box)]
     (enclosed-items document inside? (fn [id _] (every? inside? (box-corners (object-box document id)))))))
 
-(defonce ^:private object-path-cache (js/WeakMap.))
+(defonce ^:private object-picking-cache (js/WeakMap.))
 
-(defn- sampled-path [path]
-  (let [points (curves/samples path)]
-    (when (seq points)
-      {:points points :box (v/points-box points)
-       :segments (bound-segments (partition 2 1 points) 0)})))
+(defn- sampled-path [points]
+  (when (seq points)
+    {:points points :box (v/points-box points)
+     :segments (bound-segments (partition 2 1 points) 0)}))
 
-(defn- object-paths [document]
+(defn- object-picking [document]
   ;; Pointer and lasso hit tests reuse the sampled ink of each immutable drawing.
-  (or (.get object-path-cache document)
+  (or (.get object-picking-cache document)
       (let [paths (into {} (for [[id object] (:objects document)
-                                 :when (#{:arrow :shape} (:kind object))
+                                 :when (or (:bracket-members object) (#{:arrow :shape} (:kind object)))
                                  :let [style (drawing/style document object)
                                        outlines (case (:kind object)
-                                                  :arrow (arrows/painted-paths object style)
-                                                  :shape [(shapes/path object style)])]]
-                             [id (into [] (keep sampled-path) outlines)]))]
-        (.set object-path-cache document paths)
+                                                  :arrow (map curves/samples (arrows/painted-paths object style))
+                                                  :shape [(curves/samples (shapes/path object style))]
+                                                  :bracket (let [{:keys [polyline curves]} (brackets/geometry object)]
+                                                             [(or polyline (curves/samples curves))]))
+                                       labels (when (:bracket-members object)
+                                                (keep :box [(drawing/bracket-label document id object style)
+                                                            (drawing/bracket-annotation document object)]))]]
+                             [id {:paths (into [] (keep sampled-path) outlines)
+                                  :label-boxes (mapv (fn [[a b]] (into a b)) labels)}]))]
+        (.set object-picking-cache document paths)
         paths)))
 
 (defn- box-distance [[left top right bottom] [x y]]
@@ -129,26 +135,33 @@
 
 (defn- object-distance [document point limit [id object]]
   (case (:kind object)
-    (:text :plus :bracket) (when-not (:bracket-members object)
-                              (box-distance (object-box document id) point))
+    (:text :plus) (box-distance (object-box document id) point)
+    :bracket (if (:bracket-members object)
+               (let [{:keys [paths label-boxes]} (get (object-picking document) id)
+                     width (:line-width (drawing/style document object))
+                     stroke (path-distance paths point limit (/ width 2) false)]
+                 (reduce min stroke (map #(box-distance % point) label-boxes)))
+               (box-distance (object-box document id) point))
     :arrow (let [style (drawing/style document object)
                  width ((if (= :bold (:line-type object)) :bold-width :line-width) style)]
-             (path-distance (get (object-paths document) id) point limit (/ width 2) false))
+             (path-distance (get-in (object-picking document) [id :paths]) point limit (/ width 2) false))
     :shape (let [width (shapes/stroke-width object (drawing/style document object))]
-             (path-distance (get (object-paths document) id) point limit (/ width 2) (:filled? object)))
+             (path-distance (get-in (object-picking document) [id :paths]) point limit (/ width 2) (:filled? object)))
     nil))
 
 (defn object-hit [document point radius]
-  (reduce (fn [[nearest _ :as best] [id :as entry]]
-            (let [distance (object-distance document point nearest entry)]
+  (reduce (fn [[nearest _ :as best] [id object :as entry]]
+            (let [distance (when-not (:bracket-members object)
+                             (object-distance document point nearest entry))]
               (cond
                 (= 0 distance) (reduced [0 id])
                 (and distance (< distance nearest)) [distance id]
                 :else best)))
           [radius nil] (:objects document)))
 
-(defn object-hits [document point radius]
-  (sort (for [[id :as entry] (:objects document)
+(defn object-hits [document point radius & [include?]]
+  (sort (for [[id object :as entry] (:objects document)
+              :when (or (nil? include?) (include? object))
               :let [distance (object-distance document point radius entry)]
               :when (and distance (< distance radius))]
           [distance id])))
@@ -180,9 +193,10 @@
           prepared (bound-segments edges boundary-slop)
           bounds (v/points-box polygon)
           inside? #(and (inside-box? bounds %) (inside-edges? edges prepared %))
-          paths (object-paths document)]
+          layout (object-picking document)]
       (enclosed-items document inside?
                       (fn [id object]
                         (if (#{:arrow :shape} (:kind object))
-                          (and (seq (paths id)) (every? #(path-inside? inside? prepared %) (paths id)))
+                          (let [paths (get-in layout [id :paths])]
+                            (and (seq paths) (every? #(path-inside? inside? prepared %) paths)))
                           (every? inside? (box-corners (object-box document id)))))))))

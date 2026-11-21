@@ -3964,10 +3964,43 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
   });
   const [, , , , , , , branch] = await lineGeometry(canvas);
   assert.ok(labelRight < Math.min(branch[0], branch[2]) - 0.25);
+  const repeatLabel = canvas.getByText("m", { exact: true });
+  const bondGeometry = await lineGeometry(canvas);
+  await repeatLabel.hover({ force: true });
+  await canvas.press("-");
+  const charge = brackets.locator("[data-bracket-annotation]");
+  await charge.getByText("−", { exact: true }).waitFor();
+  await canvas.press("Shift+g");
+  await charge.getByText("‡ −", { exact: true }).waitFor();
+  await canvas.press("Enter");
+  await inspector.getByText("Edit repeat unit", { exact: true }).waitFor();
+  await inspector.getByLabel("Repeat label").fill("p");
+  await inspector.getByRole("button", { name: "Apply", exact: true }).click();
+  await canvas.getByText("p", { exact: true }).waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await repeatLabel.waitFor();
+  assert.deepEqual(await lineGeometry(canvas), bondGeometry);
+  const repeatStroke = brackets.nth(3).locator("path").first();
+  const pointOnBracket = await repeatStroke.evaluate(path => {
+    const local = path.getPointAtLength(path.getTotalLength() * 0.15);
+    const screen = local.matrixTransform(path.getScreenCTM());
+    return [screen.x, screen.y];
+  });
+  await page.mouse.dblclick(...pointOnBracket);
+  await inspector.getByText("Edit repeat unit", { exact: true }).waitFor();
+  await inspector.getByRole("button", { name: "Cancel", exact: true }).click();
+  await inspector.waitFor({ state: "detached" });
+  await canvas.locator("[data-transform-frame]").waitFor({ state: "detached" });
+  await page.mouse.click(...pointOnBracket, { button: "right" });
+  await page.getByRole("menu", { name: "Bracket options" }).getByRole("menuitem", { name: "Edit repeat unit…" }).click();
+  await inspector.getByText("Edit repeat unit", { exact: true }).waitFor();
+  await inspector.getByRole("button", { name: "Cancel", exact: true }).click();
+  await inspector.waitFor({ state: "detached" });
+  await page.mouse.move(750, 450);
   await screenshot(page, "standalone-repeat-units.png");
 
   const files = new Map();
-  for (const format of ["cdxml", "cdx"]) {
+  for (const format of ["cdxml", "cdx", "svg"]) {
     await tools.getByText("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
@@ -3975,7 +4008,7 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
     ]);
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
-    if (folder) await download.saveAs(resolve(folder, `standalone-repeat-units.${format}`));
+    if (folder) await download.saveAs(resolve(folder, `annotated-repeat-unit.${format}`));
     files.set(format, await readFile(await download.path()));
   }
   const xml = new DOMParser().parseFromString(files.get("cdxml").toString(), "application/xml");
@@ -3986,10 +4019,16 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
     attachment => attachment.getElementsByTagName("crossingbond").length).sort()), [[1, 1], [1, 2]]);
   const marks = Array.from(xml.getElementsByTagName("graphic"));
   assert.deepEqual(marks.map(mark => mark.getAttribute("BracketUsage") || null), [null, "SRU", null, "SRU"]);
-  assert.deepEqual(Array.from(xml.getElementsByTagName("objecttag"), tag => [tag.getAttribute("Name"), tag.textContent]),
+  const tags = [...xml.getElementsByTagName("objecttag")];
+  assert.deepEqual(tags.filter(tag => tag.getAttribute("Name") === "bracketusage").map(tag => [tag.getAttribute("Name"), tag.textContent]),
     [["bracketusage", "n"], ["bracketusage", "m"]]);
+  const annotated = tags.filter(tag => tag.getAttribute("Name")?.startsWith("/molsketch/bracket-annotation/"));
+  assert.equal(annotated.length, 1);
+  assert.equal(annotated[0].parentNode.textContent, "‡ −");
+  assert.ok([...xml.getElementsByTagName("n")].every(atom => !Number(atom.getAttribute("Charge"))));
 
   files.set("native.cdxml", await readFile(new URL("../fixtures/native/repeat-units-roundtrip.cdxml", import.meta.url)));
+  files.set("native-annotated.cdxml", await readFile(new URL("../fixtures/native/annotated-repeat-unit.cdxml", import.meta.url)));
   for (const [format, buffer] of files) {
     await tools.getByText("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
@@ -4000,6 +4039,7 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
     await brackets.nth(3).waitFor();
     await canvas.getByText("n", { exact: true }).waitFor();
     await canvas.getByText("m", { exact: true }).waitFor();
+    if (format !== "native.cdxml") await charge.getByText("‡ −", { exact: true }).waitFor();
     await pickInterior(4, 5);
     await canvas.press("Shift+p");
     await inspector.getByText("Edit repeat unit", { exact: true }).waitFor();
