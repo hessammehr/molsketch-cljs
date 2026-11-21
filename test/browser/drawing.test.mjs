@@ -12566,6 +12566,8 @@ test("paste a mapped route with one editable intermediate and reopen its file ex
     await canvas.press("Control+k");
     const field = dialog.getByRole("textbox");
     await field.fill(input.split("\n")[0]);
+    await dialog.getByRole("button", { name: "Insert", exact: true })
+      .and(dialog.locator("button:enabled")).waitFor();
     assert.equal(await checkbox.count(), 0);
     await field.fill(input);
     await checkbox.waitFor();
