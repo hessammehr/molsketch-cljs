@@ -7,12 +7,16 @@
             [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.util :as v]))
 
-(defn shaft [{:keys [kind from to control arc beziers arrow-type line-type head no-go]}]
-  (when (and (= kind :arrow) from to (not (or control arc (seq beziers)))
+(defn- reaction-span [{:keys [kind from to arrow-type line-type head no-go]}]
+  (when (and (= kind :arrow) from to
              (#{:normal :equilibrium} (or arrow-type :normal))
              (not= :wavy line-type) (not= :none head)
              (not= :cross no-go) (> (v/distance from to) 1e-8))
     [from to]))
+
+(defn shaft [{:keys [control control2 arc beziers] :as arrow}]
+  (when-not (or control control2 arc (seq beziers))
+    (reaction-span arrow)))
 
 (defn- positioned [entry [left top right bottom :as box]]
   (assoc entry :point (v/box-center box) :outline [[left top] [right top] [left bottom] [right bottom]]))
@@ -119,17 +123,19 @@
            :claimed-objects (into #{} (mapcat m/step-objects) steps)
            :steps (vec (for [[scheme steps] (:schemes document)
                              [index step] (map-indexed vector steps)
-                             :let [arrow (reactions/single-straight-arrow document step)]
-                             :when (= 1 (uses arrow))]
-                         [[:schemes scheme index] arrow step])))))
+                             :let [arrow (reactions/single-participant-arrow document step)
+                                   span (some-> (get-in document [:objects arrow]) reaction-span)]
+                             :when (and span (= 1 (uses arrow)))]
+                         [[:schemes scheme index] arrow step span])))))
 
 (defn separator-link [{:keys [boxes claimed steps entries plus-boxes unit shafts]} id box]
   (let [entries (cond->> entries (contains? plus-boxes id) (filterv #(not= id (:object %))))
         entries (conj entries (positioned {:kind :plus :object id} box))
         [target other]
         (take 2
-              (for [[path arrow step] steps
-                    :let [reading (read-arrow step shafts entries unit true)]
+              (for [[path arrow step span] steps
+                    ;; A linked bend leaves the participant lane between its endpoints intact.
+                    :let [reading (read-arrow step (assoc shafts arrow span) entries unit true)]
                     role m/reaction-molecule-roles
                     :let [{:keys [molecules pluses]} (get reading role)
                           prior (into #{} (map set) (step role))

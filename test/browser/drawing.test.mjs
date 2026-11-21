@@ -15692,6 +15692,126 @@ test("place a plus sign to add a co-reactant to an existing two-step route", asy
   }
 });
 
+test("place and drag plus signs on the two sides of a curved reaction route", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  for (const [name, x] of [["5-ring", 95], ["Ring", 260], ["Benzene", 515], ["5-ring", 785], ["Ring", 955]]) {
+    await tool(name);
+    await click(x, 350);
+  }
+  await countBonds(28);
+  const bonds = await lineGeometry(canvas);
+  const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  const save = format => saveChainFixture(page, tools, "curved-route-separators", format);
+  const identity = async () => (await save("smiles")).buffer.toString().trim().split(/\n/).sort();
+  await tool("Arrow");
+  await drag([260, 350], [515, 350]);
+  await drag([515, 350], [785, 350]);
+  await shafts.nth(1).waitFor({ state: "attached" });
+  await tool("Select");
+  const bend = canvas.locator('[data-arrow-handle=":bend"]');
+  const midpoint = index => shafts.nth(index).evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  for (const [index, displacement] of [[0, -75], [1, 84]]) {
+    await click(1100, 520);
+    await bend.waitFor({ state: "detached" });
+    const center = await midpoint(index);
+    await page.mouse.click(...center);
+    const grip = await bend.evaluate(circle => {
+      const p = new DOMPoint(circle.cx.baseVal.value, circle.cy.baseVal.value).matrixTransform(circle.getScreenCTM());
+      return [p.x, p.y];
+    });
+    await page.mouse.move(...grip);
+    await page.mouse.down();
+    await page.mouse.move(grip[0], grip[1] + displacement, { steps: 6 });
+    await page.mouse.up();
+    const diff = (await midpoint(index))[1] - center[1];
+    assert.ok(diff * Math.sign(displacement) > 60, `Arrow ${index + 1} should bow by over 60 pixels`);
+  }
+  await click(1100, 520);
+  await bend.waitFor({ state: "detached" });
+  const curveData = () => shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+  const samples = async () => {
+    const [[x, y]] = await lineGeometry(canvas);
+    return shafts.evaluateAll((paths, [x, y]) => paths.flatMap(path =>
+      [0, 0.25, 0.5, 0.75, 1].flatMap(t => {
+        const p = path.getPointAtLength(t * path.getTotalLength());
+        return [p.x - x, p.y - y];
+      })), [x, y]);
+  };
+  const curvePositions = await samples();
+  const curved = await curveData();
+  assert.equal(curved.length, 2);
+  curved.forEach(path => assert.match(path, /[AC]/));
+  const before = await identity();
+  assert.deepEqual(before, ["C1CCCC1.C1CCCCC1", "C1CCCCC1>>c1ccccc1", "c1ccccc1>>C1CCCC1"].sort());
+
+  await tool("Arrow");
+  const plus = page.getByRole("button", { name: "Plus sign", exact: true });
+  await plus.click();
+  const left = await point([175, 343]);
+  const incoming = canvas.locator('[data-plus-link="reactants"]');
+  await page.mouse.move(...left);
+  await incoming.waitFor();
+  await page.keyboard.down("Shift");
+  await incoming.waitFor({ state: "detached" });
+  await page.keyboard.up("Shift");
+  await incoming.waitFor();
+  await page.mouse.click(...left);
+  const status = page.getByRole("status");
+  await status.getByText("Reactant and plus sign linked", { exact: true }).waitFor();
+  const withReactant = await identity();
+  assert.equal(withReactant.length, 3);
+  assert.ok(withReactant.some(line =>
+    ["C1CCCC1.C1CCCCC1>>c1ccccc1", "C1CCCCC1.C1CCCC1>>c1ccccc1"].includes(line)));
+
+  await plus.click();
+  await click(870, 510);
+  await tool("Select");
+  const right = [867, 343];
+  const outgoing = canvas.locator('[data-plus-drop="products"]');
+  await page.mouse.move(...await point([870, 510]));
+  await page.mouse.down();
+  await page.mouse.move(...await point(right), { steps: 7 });
+  await outgoing.waitFor();
+  await canvas.press("Escape");
+  await outgoing.waitFor({ state: "detached" });
+  await page.mouse.up();
+  assert.deepEqual(await identity(), withReactant);
+  await drag([870, 510], right);
+  await status.getByText("Product and plus sign linked", { exact: true }).waitFor();
+  const both = await identity();
+  assert.equal(both.length, 2);
+  assert.ok(both.some(line =>
+    ["c1ccccc1>>C1CCCC1.C1CCCCC1", "c1ccccc1>>C1CCCCC1.C1CCCC1"].includes(line)));
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  assert.deepEqual(await curveData(), curved);
+
+  await canvas.press("ControlOrMeta+z");
+  assert.deepEqual(await identity(), withReactant);
+  await canvas.press("ControlOrMeta+Shift+z");
+  assert.deepEqual(await identity(), both);
+  await click(1100, 520);
+  await screenshot(page, "curved-route-separators.png");
+  const file = tools.getByText("File", { exact: true });
+  const sources = [await save("cdxml"), await save("cdx"), await save("svg")];
+  for (const source of sources) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(28);
+    assert.deepEqual(await identity(), both);
+    const reopened = await curveData();
+    assert.equal(reopened.length, 2);
+    reopened.forEach(path => assert.match(path, /[AC]/));
+    (await samples()).forEach((position, i) => near(position, curvePositions[i], 0.04));
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const signs = [...xml.getElementsByTagName("step")].map(step => step.getAttribute("ReactionStepPlusses"));
+    assert.equal(new Set(signs.filter(Boolean)).size, 2);
+  }
+});
+
 test("drag a free plus sign to add a coproduct without redrawing the route", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   for (const [name, x] of [["Benzene", 140], ["Ring", 420], ["5-ring", 700], ["Benzene", 880]]) {

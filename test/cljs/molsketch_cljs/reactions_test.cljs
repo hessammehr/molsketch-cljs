@@ -632,12 +632,19 @@
                      (assoc-in [:schemes 20 0] (reactions/reverse-step step))
                      (assoc-in [:objects 8 :from] [157 90])
                      (assoc-in [:objects 8 :to] [90 90]))
+        curved (update-in base [:objects 8] #(arrows/set-handle % :bend [124 57]))
+        bezier (update-in curved [:objects 8] #(arrows/editable-bezier % false))
         with-free-sign (assoc-in base [:objects 9] (m/plus-mark base [63 90]))
         two-shafts (-> base
                        (assoc-in [:objects 23] (get-in base [:objects 8]))
                        (update-in [:schemes 20] conj (assoc step :id 22 :arrows [23])))]
     (is (= {:path [:schemes 20 0] :arrow 8 :role :reactants :molecule [1]}
            (select-keys (link base [43 90]) [:path :arrow :role :molecule])))
+    (doseq [document [curved bezier]]
+      (is (nil? (suggestions/shaft (get-in document [:objects 8]))))
+      (is (= (link base [43 90]) (link document [43 90])))
+      (is (nil? (link (assoc document :schemes {}) [43 90]))))
+    (is (nil? (link (assoc-in curved [:objects 8 :no-go] :cross) [43 90])))
     (is (= [1] (:molecule (link opposite [43 90]))))
     (is (= :products (:role (link opposite [43 90]))))
     (is (= [1] (:molecule (suggestions/separator-link
