@@ -223,6 +223,29 @@
     (is (nil? (get-in blocked [:structure-preview :preview])))
     (is (re-find #"change stereochemistry at the spiro junction" (get-in blocked [:structure-preview :pending-label])))))
 
+(deftest a-shortened-ring-fits-a-wide-chord-between-two-spiro-centres
+  (let [{:keys [document atoms]} (construction/ring m/blank {:at [100 100] :size 6})
+        [a removed _ b] atoms
+        left (construction/ring document {:atom a :size 5})
+        right (construction/ring (:document left) {:atom b :size 5})
+        original (:document right)
+        fixed (into (set (:atoms left)) (:atoms right))
+        pins #{a b}
+        {contracted :document shared :shared-atoms size :ring-size}
+        (arrange/remove-linker original removed nil)
+        face (some #(when (= (set %) (disj (set atoms) removed)) %) (ring-fills/faces contracted))
+        points (ring-fills/points contracted face)
+        lengths (map #(apply v/distance %) (partition 2 1 (conj points (first points))))
+        original-length (get-in document [:style :bond-length])]
+    (is (= pins (set shared)))
+    (is (= 5 size (count face)))
+    (is (= (select-keys (:nodes original) fixed) (select-keys (:nodes contracted) fixed)))
+    ;; Two original-length bonds could only form a straight path along this
+    ;; chord. A regular pentagon has room to bow above the chord.
+    (is (> (first lengths) original-length))
+    (is (every? #(close? (first lengths) %) lengths))
+    (is (= 3 (count (ring-fills/faces contracted))))))
+
 (deftest editing-an-outer-ring-leaves-the-fused-core-untouched
   (let [{:keys [document atoms bonds]} (construction/ring m/blank {:at [100 100] :size 6})
         lower (construction/ring document {:bond (nth bonds 3) :size 6})
