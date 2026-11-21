@@ -12919,7 +12919,7 @@ test("correct the element of a mapped reaction intermediate in both steps", asyn
   const pickStep = scheme.getByLabel("Reaction step", { exact: true });
   const pickRole = scheme.getByLabel("Pick reaction role");
   const highlightedMaps = canvas.locator('[data-atom-map="existing"]');
-  const mapPrompt = scheme.getByText(/^Click a reactant atom, then its product atom/);
+  const mapPrompt = scheme.getByText(/^Pick one atom per side/);
   const openMaps = async () => {
     await tool("Select");
     await page.mouse.click(...await midpoint());
@@ -13010,6 +13010,131 @@ test("correct the element of a mapped reaction intermediate in both steps", asyn
   Array.from(legacy.getElementsByTagName("n")).find(atom => atom.getAttribute("id") === middleOxygen).setAttribute("Element", "7");
   await open({ ...intact, name: "legacy-mapped-intermediate.cdxml", buffer: Buffer.from(new XMLSerializer().serializeToString(legacy)) });
   assert.deepEqual(mapsIn(await save("cdxml")), [["6", "6", "8", "7"], ["6", "6", "7", "8"]]);
+});
+
+test("remove exactly one imported atom map by picking its ends or using Step actions", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t);
+  const parse = buffer => new DOMParser().parseFromString(buffer.toString(), "application/xml");
+  const source = parse(await readFile(new URL("../fixtures/native/cyclic-reaction-native.cdxml", import.meta.url)));
+  const first = source.getElementsByTagName("step")[0];
+  const legacyPair = first.getAttribute("ReactionStepAtomMapManual").split(/\s+/);
+  const nitrogen = Array.from(source.getElementsByTagName("n")).find(atom => atom.getAttribute("id") === legacyPair[1]);
+  nitrogen.setAttribute("Element", "7");
+  nitrogen.setAttribute("NumHydrogens", "2");
+  nitrogen.getElementsByTagName("s")[0].textContent = "NH2";
+  const fragments = new Map(Array.from(source.getElementsByTagName("fragment"), f => [f.getAttribute("id"), f]));
+  const carbonPair = ["Reactants", "Products"].map(role => {
+    const fragment = fragments.get(first.getAttribute(`ReactionStep${role}`));
+    return Array.from(fragment.getElementsByTagName("n")).find(atom => !atom.hasAttribute("Element")).getAttribute("id");
+  });
+  for (const kind of ["ReactionStepAtomMap", "ReactionStepAtomMapManual"]) {
+    first.setAttribute(kind, [...carbonPair, ...legacyPair].join(" "));
+  }
+
+  const fileMenu = tools.getByText("File", { exact: true });
+  const open = async file => {
+    await fileMenu.click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(20);
+  };
+  await open({ name: "imported-map.cdxml", mimeType: "application/xml",
+    buffer: Buffer.from(new XMLSerializer().serializeToString(source)) });
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  const markers = canvas.locator("[data-atom-map]");
+  const hint = scheme.getByRole("status");
+  const openMaps = async () => {
+    await tool("Select");
+    const shaft = await canvas.locator('path[fill="none"][stroke-width]').first().evaluate(path => {
+      const point = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+      return [point.x, point.y];
+    });
+    await page.mouse.click(...shaft);
+    await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+    await scheme.getByLabel("Reaction step", { exact: true }).selectOption("0");
+    await scheme.getByLabel("Pick reaction role").selectOption("atom-map");
+    await markers.nth(3).waitFor();
+  };
+  const finish = async label => {
+    await scheme.getByRole("button", { name: label, exact: true }).click();
+    await scheme.waitFor({ state: "detached" });
+  };
+  const centresOfMappedAtoms = () => markers.evaluateAll(elements => elements.map(element => {
+    const point = new DOMPoint().matrixTransform(element.getScreenCTM());
+    return [point.x - 9, point.y + 9];
+  }));
+  const waitForCount = count => page.waitForFunction(count => document.querySelectorAll("svg [data-atom-map]").length === count, count);
+
+  await openMaps();
+  const [leftCarbon, rightCarbon, leftOxygen, rightNitrogen] = await centresOfMappedAtoms();
+  await page.mouse.click(...rightCarbon);
+  await hint.getByText("Click the corresponding reactant atom", { exact: true }).waitFor();
+  await page.mouse.click(...rightCarbon);
+  await hint.getByText(/^Pick one atom per side/).waitFor();
+  await page.mouse.click(...leftCarbon);
+  await page.mouse.click(...rightNitrogen);
+  await hint.getByText("Map atoms of the same element", { exact: true }).waitFor();
+  assert.equal(await markers.count(), 4);
+  await page.mouse.click(...leftOxygen);
+  await page.mouse.click(...rightNitrogen);
+  await waitForCount(2);
+
+  await page.mouse.click(...rightCarbon);
+  await hint.getByText("Click the corresponding reactant atom", { exact: true }).waitFor();
+  await page.mouse.click(...leftCarbon);
+  await waitForCount(0);
+  await page.mouse.click(...rightCarbon);
+  await page.mouse.click(...leftCarbon);
+  await waitForCount(2);
+  await finish("Cancel");
+
+  await openMaps();
+  await page.setViewportSize({ width: 420, height: 680 });
+  const actions = scheme.getByLabel("Reaction step actions");
+  await actions.selectOption("fit");
+  await actions.selectOption({ label: "Pair 2 · O → N" });
+  await waitForCount(2);
+  await screenshot(page, "corrected-imported-atom-map-compact.png");
+  const compactTransform = await canvas.locator("[data-canvas-layer]").getAttribute("transform");
+  await page.setViewportSize({ width: 1280, height: 850 });
+  await actions.selectOption("fit");
+  await page.waitForFunction(transform => document.querySelector("[data-canvas-layer]").getAttribute("transform") !== transform,
+    compactTransform);
+  await screenshot(page, "corrected-imported-atom-map.png");
+  await finish("Apply scheme");
+  const save = format => saveChainFixture(page, tools, "corrected-imported-map", format);
+  const stepArrows = xml => {
+    const drawings = new Map(["arrow", "graphic"].flatMap(tag => Array.from(xml.getElementsByTagName(tag),
+      element => [element.getAttribute("id"), element])));
+    const steps = Array.from(xml.getElementsByTagName("step")).filter(step => step.hasAttribute("ReactionStepArrows"));
+    return steps.map(step => {
+      const link = drawings.get(step.getAttribute("ReactionStepArrows").trim());
+      const arrow = drawings.get(link.getAttribute("SupersededBy")) ?? link;
+      return ["Tail3D", "Head3D"].flatMap(key => arrow.getAttribute(key).trim().split(/\s+/).map(Number));
+    });
+  };
+  const originalArrows = stepArrows(source);
+  const check = (input, expected) => {
+    const xml = parse(input.buffer);
+    const steps = Array.from(xml.getElementsByTagName("step")).filter(step => step.hasAttribute("ReactionStepArrows"));
+    assert.deepEqual(steps.map(step => step.getAttribute("id")), ["66", "67", "68"]);
+    stepArrows(xml).forEach((points, i) => points.forEach((coordinate, j) => near(coordinate, originalArrows[i][j], 0.006)));
+    assert.equal(steps[0].getAttribute("ReactionStepAtomMap"), expected.join(" "));
+    assert.equal(steps[0].getAttribute("ReactionStepAtomMapManual"), expected.join(" "));
+    assert.deepEqual(steps.map((step, i) => step.getAttribute(i === 2 ? "ReactionStepObjectsBelowArrow" : "ReactionStepObjectsAboveArrow")),
+      ["48", "49", "50"]);
+  };
+  const xml = await save("cdxml");
+  check(xml, carbonPair);
+  const binary = await save("cdx");
+  await canvas.press("ControlOrMeta+z");
+  check(await save("cdxml"), [...carbonPair, ...legacyPair]);
+  await canvas.press("ControlOrMeta+Shift+z");
+  check(await save("cdxml"), carbonPair);
+  for (const file of [xml, binary]) {
+    await open(file);
+    check(await save("cdxml"), carbonPair);
+  }
 });
 
 test("save a mapped reaction with both shafts of its Bézier equilibrium arrow", async t => {

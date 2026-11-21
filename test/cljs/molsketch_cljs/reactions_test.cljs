@@ -1540,6 +1540,24 @@
     (is (= changed (editor/document (editor/redo (editor/undo saved)))))
     (is (= (:schemes changed) (:schemes (cdxml/read (cdxml/write changed)))))))
 
+(deftest removing-an-imported-pair-preserves-other-pairs-with-the-same-atom
+  (let [step {:reactants [[1]] :products [[2] [3]] :arrows [4]
+              :atom-map [[1 2] [1 3]] :manual-map [[1 2]] :auto-map [[1 2] [1 3]]}
+        document (assoc m/blank :nodes {1 {:pos [20 60] :elem :O}
+                                       2 {:pos [100 60] :elem :N}
+                                       3 {:pos [150 60] :elem :O}}
+                        :objects {4 {:kind :arrow :from [40 60] :to [80 60]}})
+        draft {:base document :steps [step] :active 0 :role :atom-map}
+        removed (-> draft (edit/pick [:nodes 2]) (edit/pick [:nodes 1]))
+        expected (assoc step :atom-map [[1 3]] :manual-map [] :auto-map [[1 3]])]
+    (is (= expected (edit/current-step removed)))
+    (is (= removed (edit/remove-map draft [1 2])))
+    (is (= expected (reactions/manual-pair step [1 2])))
+    (is (= removed (edit/remove-map removed [1 2])))
+    (let [rejected (-> removed (edit/pick [:nodes 2]) (edit/pick [:nodes 1]))]
+      (is (= "Map atoms of the same element" (:error rejected)))
+      (is (= expected (edit/current-step rejected))))))
+
 (deftest atom-edits-remove-only-newly-incompatible-map-pairs
   (let [pairs [[1 11] [2 12] [3 13] [4 14] [5 15] [6 16]]
         step {:id 31 :arrows [20] :reactants (mapv (comp vector first) pairs)

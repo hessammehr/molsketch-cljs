@@ -121,12 +121,16 @@
              (seq wrong-isotope) (-> (update :auto-map #(filterv (complement wrong-isotope) %))
                                      (update :atom-map #(filterv (complement (reduce disj wrong-isotope (:manual-map step))) %))))))))))
 
+(defn remove-pair [step pair]
+  (update-maps step #(filterv (complement #{pair}) %)))
+
 (defn manual-pair [step [a b :as pair]]
-  (let [present? (some #{pair} (mapped-pairs step))
-        clear #(filterv (fn [[from to]] (if present? (not= [from to] pair) (and (not= a from) (not= b to)))) %)
-        step (update-maps step clear)]
-    (cond-> step
-      (not present?) (-> (update :atom-map conj pair) (update :manual-map conj pair)))))
+  (if (some #{pair} (mapped-pairs step))
+    (remove-pair step pair)
+    (-> step
+        (update-maps #(filterv (fn [[from to]] (and (not= a from) (not= b to))) %))
+        (update :atom-map conj pair)
+        (update :manual-map conj pair))))
 
 (defn apply-draft [document scheme steps]
   (if (seq steps)

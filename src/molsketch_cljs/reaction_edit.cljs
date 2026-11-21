@@ -196,14 +196,24 @@
         (catch :default error (assoc draft :error (.-message error))))
       (assoc draft :error "Link reactants and products before suggesting atom maps"))))
 
+(defn remove-map [draft pair]
+  (if (some #{pair} (some-> (current-step draft) reactions/mapped-pairs))
+    (-> draft (update-step reactions/remove-pair pair) (dissoc :map-start :error :suggestion))
+    draft))
+
 (defn pick-map [{:keys [map-start base] :as draft} atom]
-  (let [[left right] (reactions/atom-roles (current-step draft))
+  (let [step (current-step draft)
+        [left right] (reactions/atom-roles step)
+        reactant? (contains? left atom)
+        pair (if reactant? [atom map-start] [map-start atom])
         element #(get-in base [:nodes % :elem] :C)]
     (cond
-      (left atom) (update draft :map-start #(when (not= atom %) atom))
-      (not (and map-start (right atom))) (assoc draft :error "Choose a reactant atom, then its product atom")
+      (not (or reactant? (right atom))) (assoc draft :error "Choose an atom in a reactant or product")
+      (= atom map-start) (dissoc draft :map-start)
+      (or (nil? map-start) (= reactant? (contains? left map-start))) (assoc draft :map-start atom)
+      (some #{pair} (reactions/mapped-pairs step)) (remove-map draft pair)
       (not= (element map-start) (element atom)) (assoc draft :error "Map atoms of the same element")
-      :else (-> draft (update-step reactions/manual-pair [map-start atom]) (dissoc :map-start)))))
+      :else (-> draft (update-step reactions/manual-pair pair) (dissoc :map-start)))))
 
 (defn pick [{:keys [base role active steps] :as draft} [kind id]]
   (let [object (when (= kind :objects) (get-in base [:objects id]))

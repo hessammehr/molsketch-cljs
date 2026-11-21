@@ -10,7 +10,7 @@
    [:below "Below arrow" "#536876" "Click a caption or molecule below the arrow"]
    [:pluses "Plus signs" "#536876" "Click a plus sign"]
    [:arrows "Arrows" "#355CAB" "Click an arrow to add or remove it from this step"]
-   [:atom-map "Atom maps" "#784F86" "Click a reactant atom, then its product atom. Press M to suggest more pairs."]])
+   [:atom-map "Atom maps" "#784F86" "Pick one atom per side. Repeat to remove. M suggests maps."]])
 
 (def shortcuts
   (into {} (map-indexed (fn [i [role]] [(str (inc i)) role]) role-controls)))
@@ -19,13 +19,20 @@
 
 (defn pressed [value] {:aria-pressed value :class (when value "active")})
 
-(defn panel [{:keys [steps active role error map-start scheme layout? layout-error layout-offset suggestion attachment-warning] :as draft} change! finish! fit!]
+(defn- map-atom-label [document id]
+  (let [{:keys [elem isotope] :or {elem :C}} (get-in document [:nodes id])]
+    (str isotope (name elem))))
+
+(defn panel [{:keys [base steps active role error map-start scheme layout? layout-error layout-offset suggestion attachment-warning] :as draft} change! finish! fit!]
   (let [step (edit/current-step draft)
+        pairs (when step (reactions/mapped-pairs step))
         prompt (cond
                  (or error layout-error) (or error layout-error)
                  attachment-warning attachment-warning
                  (= role :new-step) "Click an arrow to add a step"
-                 map-start "Click the corresponding product atom"
+                 map-start (if (some #(some #{map-start} %) (:reactants step))
+                             "Click the corresponding product atom"
+                             "Click the corresponding reactant atom")
                  (and layout-offset (not= [0 0] layout-offset)) "Shifted to clear nearby artwork · Apply scheme to keep it"
                  suggestion suggestion
                  :else (nth (first (filter #(= role (first %)) role-controls)) 3 nil))]
@@ -51,18 +58,22 @@
                    :on-change #(change! edit/choose-role (keyword (.-value (.-target %))))}
           (when (= role :new-step) [:option {:value ""} "Choose role"])
           (for [[slot label] role-controls
-                :let [n (count (if (= slot :atom-map) (reactions/mapped-pairs step) (get step slot)))]]
+                :let [n (count (if (= slot :atom-map) pairs (get step slot)))]]
             ^{:key slot} [:option {:value (name slot)} (str label " · " n)])]
          [:select {:aria-label "Reaction step actions" :value ""
-                   :on-change #(case (.-value (.-target %))
-                                 "earlier" (change! edit/move-step -1)
-                                 "later" (change! edit/move-step 1)
-                                 "remove" (change! edit/remove-step)
-                                 "suggest" (change! edit/suggest-roles)
-                                 "maps" (change! edit/suggest-maps)
-                                 "all-maps" (change! edit/suggest-all-maps)
-                                 "fit" (fit!)
-                                 nil)}
+                   :on-change (fn [event]
+                                (let [action (.-value (.-target event))]
+                                  (case action
+                                    "earlier" (change! edit/move-step -1)
+                                    "later" (change! edit/move-step 1)
+                                    "remove" (change! edit/remove-step)
+                                    "suggest" (change! edit/suggest-roles)
+                                    "maps" (change! edit/suggest-maps)
+                                    "all-maps" (change! edit/suggest-all-maps)
+                                    "fit" (fit!)
+                                    (when-let [[_ index] (re-matches #"remove-map-(\d+)" action)]
+                                      (when-let [pair (get pairs (js/parseInt index 10))]
+                                        (change! edit/remove-map pair))))))}
           [:option {:value ""} "Step actions…"]
           [:option {:value "earlier" :disabled (zero? active)} "Move earlier"]
           [:option {:value "later" :disabled (= active (dec (count steps)))} "Move later"]
@@ -71,6 +82,11 @@
           [:option {:value "maps" :disabled (not (edit/mappable? step))} "Suggest atom maps (M)"]
           (when (> (count steps) 1)
             [:option {:value "all-maps" :disabled (not-any? edit/mappable? steps)} "Suggest maps for all steps (Shift-M)"])
+          (when (and (= role :atom-map) (seq pairs))
+            [:optgroup {:label "Remove atom map"}
+             (for [[index [a b :as pair]] (map-indexed vector pairs)]
+               ^{:key pair} [:option {:value (str "remove-map-" index)}
+                             (str "Pair " (inc index) " · " (map-atom-label base a) " → " (map-atom-label base b))])])
           [:option {:value "fit"} "Fit drawing"]]
          [:button {:type "button" :title "G" :disabled (not-any? edit/unassigned? steps)
                    :on-click #(change! edit/suggest-roles)}
