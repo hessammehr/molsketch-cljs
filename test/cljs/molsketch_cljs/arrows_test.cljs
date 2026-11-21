@@ -2,6 +2,7 @@
   (:require [cljs.test :refer-macros [deftest is]]
             [clojure.string :as str]
             [molsketch-cljs.agent :as agent]
+            [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.drawing :as drawing]
@@ -112,6 +113,27 @@
     (is (< (second (:to refitted)) (second (:to slim))))
     (is (= (:anchors original) (:anchors refitted) (:anchors slim)))
     (is (near? (get-in original [:arc :angle]) (get-in refitted [:arc :angle])))))
+
+(deftest transforming-two-attachments-uses-the-same-clearance-for-either-anchor-order
+  (let [drawing (assoc m/blank :nodes {1 {:pos [24 80] :elem :O :isotope 18}
+                                      2 {:pos [82 83] :elem :N :isotope 15}})
+        tail (mechanism-arrows/atom-contact drawing [:nodes 1])
+        head (mechanism-arrows/atom-contact drawing [:nodes 2])
+        arc (arrows/set-handle {:kind :arrow :arrow-type :normal :from [24 80] :to [82 83]} :bend [48 68])
+        selection #{[:nodes 1] [:nodes 2]}]
+    (doseq [arrow [arc (arrows/editable-bezier arc true)]]
+      (let [tailed (mechanism-arrows/attach-end drawing arrow :from tail)
+            arrow (mechanism-arrows/attach-end drawing tailed :to head)
+            {:keys [from to]} (:anchors arrow)
+            first-tail (assoc-in drawing [:objects 3] (assoc arrow :anchors (array-map :from from :to to)))
+            first-head (assoc-in drawing [:objects 3] (assoc arrow :anchors (array-map :to to :from from)))
+            scale #(get-in (arrange/scale % selection 0.54 [54 81]) [:objects 3])
+            fitted (scale first-tail)
+            other (scale first-head)]
+        (is (< (v/distance (:from fitted) (:from other)) 0.0001) (str (:from fitted) " vs " (:from other)))
+        (is (< (v/distance (:to fitted) (:to other)) 0.0001) (str (:to fitted) " vs " (:to other)))
+        (is (not= (select-keys arrow [:from :to]) (select-keys fitted [:from :to])))
+        (is (= (:anchors arrow) (:anchors fitted) (:anchors other)))))))
 
 (deftest chemdraw-resaved-mechanism-attachments-resolve-renumbered-arrows
   (let [path "test/fixtures/native/mechanism-attachments-roundtrip"]

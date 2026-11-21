@@ -167,31 +167,45 @@
                        (:anchors arrow))]
     (fit-contact-heads document arrow contacts)))
 
-(defn attach-end [document arrow end contact]
-  (let [point (:point contact)
-        opposite (arrow (if (= end :from) :to :from))
+(defn- move-ends [arrow [from to :as endpoints]]
+  (if (:arc arrow)
+    (m/fit-arrow-ends arrow endpoints)
+    (-> arrow (move-end :from from) (move-end :to to))))
+
+(defn- fit-ends [document arrow contacts]
+  (let [ends [:from :to]
+        [from to :as centres] (mapv #(get-in contacts [% :point] (arrow %)) ends)
         style (drawing/style document arrow)
         width (:line-width style)]
-    (when (and point (> (v/distance opposite point) width))
-      (let [path (arrows/path (arrows/set-handle arrow end point))
-            endpoint (clear-end document contact (inward-tangent path end) style)]
-        (when (clear-span? point opposite endpoint opposite width)
-          (let [attached (assoc-in (arrows/set-handle arrow end endpoint) [:anchors end] (:anchor contact))]
-            (fit-contact-heads document attached {end contact})))))))
+    (when (> (v/distance from to) width)
+      (let [path (arrows/path (move-ends arrow centres))
+            [start end :as clipped] (mapv (fn [end]
+                                           (if-let [contact (contacts end)]
+                                             (clear-end document contact (inward-tangent path end) style)
+                                             (arrow end))) ends)]
+        (when (clear-span? from to start end width)
+          (let [anchors (reduce-kv #(assoc %1 %2 (:anchor %3)) (:anchors arrow) contacts)
+                fitted (m/with-arrow-anchors (move-ends arrow clipped) anchors)]
+            (fit-contact-heads document fitted contacts)))))))
+
+(defn attach-end [document arrow end contact]
+  (when (:point contact)
+    (fit-ends document arrow {end contact})))
 
 (defn refit-transformed-anchors [before after]
   ;; Upright type and stroke widths do not follow the coordinate transform.
   (reduce-kv (fn [document id original]
-               (let [arrow (get-in document [:objects id])]
-                 (if (seq (:anchors arrow))
-                   (let [fitted (reduce-kv (fn [result end anchor]
-                                             (if (and (= anchor (get-in original [:anchors end]))
-                                                      (not= (original end) (arrow end)))
-                                               (or (when-let [contact (attached-contact after (result end) anchor)]
-                                                     (attach-end after result end contact))
-                                                   result)
-                                               result)) arrow (:anchors arrow))]
-                     (cond-> document (not= fitted arrow) (assoc-in [:objects id] fitted)))
+               (let [arrow (get-in document [:objects id])
+                     contacts (into (array-map)
+                                    (keep (fn [end]
+                                            (when-let [anchor (get-in arrow [:anchors end])]
+                                              (when (and (= anchor (get-in original [:anchors end]))
+                                                         (not= (original end) (arrow end)))
+                                                (when-let [contact (attached-contact after (arrow end) anchor)]
+                                                  [end contact])))))
+                                    [:from :to])]
+                 (if-let [fitted (when (seq contacts) (fit-ends after arrow contacts))]
+                   (cond-> document (not= fitted arrow) (assoc-in [:objects id] fitted))
                    document)))
              after (:objects before)))
 
