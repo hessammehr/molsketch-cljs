@@ -7333,6 +7333,7 @@ test("draw a bracketed charged radical annotation from icon drawers", async t =>
     await countBonds(2);
     await brackets.nth(1).waitFor();
     await marked.waitFor();
+    for (const radius of ["rx", "ry"]) near(Number(await marked.locator("ellipse").getAttribute(radius)), 3.105, 0.00005);
     await lonePair.waitFor();
     await radical.waitFor();
     await overall.waitFor();

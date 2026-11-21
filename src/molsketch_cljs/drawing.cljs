@@ -154,7 +154,7 @@
             size (* 0.46 (:font-size s))
             electron-position [(+ right (* 1.6 (:line-width s))) (+ top (* 0.12 (:font-size s)))]]
         (mapv (fn [{:keys [offset span symbol] :as mark}]
-                (let [circled? (#{:circle-plus :circle-minus} symbol)
+                (let [circled? (symbols/circled-charges symbol)
                       diameter (if circled? (* 1.35 size) size)
                       span (or span [diameter diameter])
                       width (if circled? (first span) size)]

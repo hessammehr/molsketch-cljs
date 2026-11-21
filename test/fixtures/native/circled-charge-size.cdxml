@@ -2,8 +2,8 @@
 <!DOCTYPE CDXML SYSTEM "http://www.cambridgesoft.com/xml/cdxml.dtd" >
 <CDXML
  CreationProgram="ChemDraw 18.0.0.231"
- Name="native-circled-charge-size.cdxml"
- BoundingBox="42.80 57.85 147.80 75.98"
+ Name="adjusted-charge-native.cdxml"
+ BoundingBox="42.80 62.11 149.75 75.98"
  WindowPosition="0 0"
  WindowSize="0 0"
  FractionalWidths="yes"
@@ -83,7 +83,7 @@
  WidthPages="1"
 ><fragment
  id="8"
- BoundingBox="42.80 57.85 79.28 75.98"
+ BoundingBox="42.80 62.11 81.22 75.98"
  Z="1"
 ><n
  id="1"
@@ -112,13 +112,16 @@
  BS="N"
 /><graphic
  id="10"
- BoundingBox="74.47 62.66 80.68 68.87"
+ BoundingBox="77.57 65.76 81.94 70.13"
  Z="5"
  GraphicType="Symbol"
  SymbolType="CirclePlus"
-><represent attribute="Charge" object="2"/></graphic></fragment><fragment
+><represent attribute="Charge" object="2"/><objecttag
+ TagType="String"
+ Name="/molsketch/circled-charge/1.0065019992111772/1.0065019992111772"
+/></graphic></fragment><fragment
  id="9"
- BoundingBox="122.80 57.85 147.80 73.89"
+ BoundingBox="122.80 62.11 149.75 73.89"
  Z="6"
 ><n
  id="4"
@@ -147,8 +150,11 @@
  BS="N"
 /><graphic
  id="11"
- BoundingBox="142.99 62.66 149.20 68.87"
+ BoundingBox="146.10 65.76 150.46 70.13"
  Z="10"
  GraphicType="Symbol"
  SymbolType="CircleMinus"
-><represent attribute="Charge" object="5"/></graphic></fragment></page></CDXML>
+><represent attribute="Charge" object="5"/><objecttag
+ TagType="String"
+ Name="/molsketch/circled-charge/1.0065019992111772/1.0065019992111772"
+/></graphic></fragment></page></CDXML>

@@ -4,6 +4,8 @@
 (def charge-signs
   {:plus 1 :circle-plus 1 :minus -1 :circle-minus -1})
 
+(def circled-charges #{:circle-plus :circle-minus})
+
 (defn visible? [node {:keys [symbol]}]
   (case symbol
     :lone-pair true
@@ -52,7 +54,7 @@
 (defn artwork [{:keys [pos span symbol] :as mark} {:keys [line-width color]}]
   (let [[x y] pos
         [rx ry] (v/scale span 0.5)
-        circled? (#{:circle-plus :circle-minus} symbol)
+        circled? (circled-charges symbol)
         width (if circled? (* 0.49 rx) rx)
         height (if circled? (* 0.49 ry) ry)
         dots (case symbol :lone-pair (dot-centres mark) :electron [pos] nil)

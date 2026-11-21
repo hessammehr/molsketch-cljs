@@ -5,6 +5,7 @@
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-source :as source]
             [molsketch-cljs.formats.cdx-text :as text]
+            [molsketch-cljs.model :as m]
             [molsketch-cljs.symbols :as symbols]
             [molsketch-cljs.util :as v]))
 
@@ -22,6 +23,27 @@
 (def overall-charge-tag
   {:tag 0x8011 :id 0 :properties {0x8 overall-charge-bytes 0xd00 [3 0] 0xd04 [1]}
    :children []})
+
+(def ^:private circle-tag-prefix "/molsketch/circled-charge/")
+(def ^:private circle-tag-prefix-bytes (text/utf8 circle-tag-prefix))
+
+(defn circle-tag-name? [name] (str/starts-with? name circle-tag-prefix))
+(defn circle-tag-bytes? [data] (= circle-tag-prefix-bytes (vec (take (count circle-tag-prefix-bytes) data))))
+
+(defn- circle-ratios [object]
+  (some (fn [child]
+          (let [data (get-in child [:properties 0x8])]
+            (when (and (= 0x8011 (:tag child)) (circle-tag-bytes? data))
+              (let [ratio (mapv js/Number (str/split (apply str (map char (drop (count circle-tag-prefix-bytes) data))) #"/"))]
+                (when (and (= 2 (count ratio)) (every? #(and (js/Number.isFinite %) (pos? %)) ratio)) ratio)))))
+        (:children object)))
+
+(defn- circle-tag [ratios]
+  {:tag 0x8011 :id 0 :children []
+   :properties {0x8 (text/utf8 (str circle-tag-prefix (str/join "/" ratios))) 0xd00 [3 0] 0xd04 [1]}})
+
+(def ^:private circle-diameter-ratio (/ 8 9))
+(def ^:private circle-border-ratio 0.8)
 
 (def ^:private electron-character #"[•·]")
 
@@ -60,32 +82,48 @@
 (defn- closest-atom [nodes point]
   (first (sort-by (fn [id] [(v/distance-squared point (nodes id)) id]) (keys nodes))))
 
+(defn- symbol-position [object symbol a b line-width]
+  (let [axis (v/displacement a b)
+        midpoint (v/scale (v/translate a b) 0.5)]
+    (if (symbols/circled-charges symbol)
+      (let [extent (v/len axis)]
+        (if-let [ratios (when (pos? extent) (circle-ratios object))]
+          [a (v/scale ratios extent)]
+          (if (or (zero? extent) (some zero? axis))
+            ;; The first point is the centre. A zero-length handle uses
+            ;; ChemDraw's default size.
+            (let [diameter (+ (* circle-border-ratio line-width)
+                              (if (zero? extent) 6.7 (/ (js/Math.round (* 10 circle-diameter-ratio extent)) 10)))]
+              [a [diameter diameter]])
+            ;; Historical Molsketch exports stored an ordinary rectangle.
+            [midpoint (mapv abs axis)])))
+      [midpoint (if (= :lone-pair symbol) axis (mapv abs axis))])))
+
 (defn attachments [tree]
   (let [nodes (into {} (keep (fn [{:keys [id tag] :as object}]
                               (when (= tag 0x8004) (when-let [pos (node-position object)] [id pos]))))
                     (source/objects tree))]
-    (letfn [(visit [{:keys [id tag children] :as object} fragment out]
+    (letfn [(visit [{:keys [id tag children] :as object} fragment line-width out]
               (let [fragment (if (= tag 0x8003)
                                (select-keys nodes (map :id (filter #(= 0x8004 (:tag %)) children))) fragment)
+                    line-width (if-let [encoded (get-in object [:properties 0x807])] (cdx/read-coordinate encoded) line-width)
                     symbol (graphic-type object)
                     box (get-in object [:properties 0x204])
                     [a b] (when (and symbol (= 16 (count box)))
                             (mapv #(cdx/read-point (vec %)) (partition 8 box)))
-                    pos (when a (v/scale (v/translate a b) 0.5))
-                    displacement (when a (v/displacement a b))
+                    [pos span] (when a (symbol-position object symbol a b line-width))
                     pair? (= :lone-pair symbol)
-                    span (mapv abs displacement)
-                    target (when (and pos (if pair? (> (v/len displacement) 1e-8) (every? pos? span)))
+                    target (when (and pos (if pair? (> (v/len span) 1e-8) (every? pos? span)))
                              (case symbol
                                :lone-pair (or (representation object 0x422) (closest-atom fragment pos))
                                :electron (representation object 0x422)
                                (representation object 0x421)))
                     mark (when-let [anchor (nodes target)]
                            (assoc {:symbol symbol :offset (v/displacement anchor pos)}
-                                  (if pair? :separation :span) (if pair? displacement span)))]
-                (reduce (fn [out child] (visit child fragment out))
+                                  (if pair? :separation :span) span))]
+                (reduce (fn [out child] (visit child fragment line-width out))
                         (cond-> out mark (assoc id {:atom target :mark mark :object object})) children)))]
-      (visit tree nil {}))))
+      (visit tree nil (:line-width m/reference-style) {}))))
 
 (defn groups [attachments read-style]
   (reduce (fn [out {:keys [atom mark object]}]
@@ -95,12 +133,19 @@
               (update out atom (fnil conj []) (cond-> mark (seq style) (assoc :style style)))))
           {} (map val (sort-by key attachments))))
 
-(defn- graphic [document colour-id id atom {:keys [symbol pair-id] :as mark}]
+(defn- graphic [document colour-id id atom {:keys [symbol pair-id pos span] :as mark}]
   (let [style (drawing/style document mark)
         property (if (#{:lone-pair :electron} symbol) 0x422 0x421)
-        ;; Native lone-pair graphics store the two dot centres in this field.
-        points (if (= :lone-pair symbol) (symbols/dot-centres mark) (symbols/bounds mark))]
-    (cond-> {:tag 0x8007 :id id :children []
+        extent (when (symbols/circled-charges symbol)
+                 (max 0.1 (/ (- (apply min span) (* circle-border-ratio (:line-width style))) circle-diameter-ratio)))
+        ;; The native circle diameter is derived from the length of this
+        ;; handle. Keep its ratio to the authored spans through native edits.
+        points (cond
+                 extent (let [diagonal (/ extent (js/Math.sqrt 2))]
+                          [pos (v/translate pos [diagonal diagonal])])
+                 (= :lone-pair symbol) (symbols/dot-centres mark)
+                 :else (symbols/bounds mark))]
+    (cond-> {:tag 0x8007 :id id :children (if extent [(circle-tag (v/scale span (/ 1 extent)))] [])
              :properties {0xa00 [7 0] 0xa07 (cdx/bytes (codes symbol) 2)
                           0x204 (into [] (mapcat cdx/point) points)
                           0x807 (cdx/coordinate (:line-width style))

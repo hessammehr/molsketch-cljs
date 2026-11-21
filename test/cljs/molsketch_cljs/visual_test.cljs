@@ -26,7 +26,9 @@
                      (m/connect 1 2) (m/connect 3 4))
         from-cdx (-> document chemdraw/write-binary cdx/read chemdraw/read)
         from-cdxml (-> document cdxml/write cdxml/read)
-        native (cdxml/read (fs/readFileSync "test/fixtures/native/circled-charge-size.cdxml" "utf8"))
+        prefix "test/fixtures/native/circled-charge-size"
+        native-xml (cdxml/read (fs/readFileSync (str prefix ".cdxml") "utf8"))
+        native-binary (-> (fs/readFileSync (str prefix ".cdx")) cdx/read chemdraw/read)
         diameter (* 0.46 10 1.35)
         near? (fn [actual expected] (< (abs (- actual expected)) 0.001))]
     (doseq [drawing [document from-cdx from-cdxml]
@@ -37,15 +39,27 @@
       (is (= symbol (:symbol mark)))
       (is (every? #(near? % diameter) (:span mark)))
       (is (near? (- mark-left label-right) 2.3)))
-    (doseq [[id symbol charge] [[2 :circle-plus 1] [5 :circle-minus -1]]
+    (doseq [native [native-xml native-binary]
+            [id symbol charge [x y]] [[2 :circle-plus 1 [77.57492 65.76392]]
+                                     [5 :circle-minus -1 [146.09787 65.76392]]]
             :let [mark (first (drawing/atom-symbols native id))]]
       (is (= charge (get-in native [:nodes id :charge])))
       (is (= symbol (:symbol mark)))
-      (is (every? #(near? % diameter) (:span mark))))
+      (is (every? #(< (abs (- % diameter)) 0.015) (:span mark)))
+      (is (< (v/distance [x y] (:pos mark)) 0.01)))
     (let [legacy (update-in document [:nodes 2 :chemical-symbols 0] assoc :span [4.6 4.6] :offset [8 -4])
           fixed (first (drawing/atom-symbols legacy 2))]
       (is (= [4.6 4.6] (:span fixed)))
       (is (= [64.4 68] (:pos fixed))))))
+
+(deftest read-native-circled-charge-point-and-axis-handles
+  (doseq [[handle diameter] [["70 62" 7.42566] ["76.17 62" 6.22566]]]
+    (let [source (str "<CDXML><page id='3'><fragment id='4'><n id='1' Element='8' Charge='1' p='60 70'/>"
+                      "<graphic id='2' GraphicType='Symbol' SymbolType='CirclePlus' BoundingBox='70 62 " handle
+                      "'><represent object='1' attribute='Charge'/></graphic></fragment></page></CDXML>")
+          mark (first (drawing/atom-symbols (cdxml/read source) 1))]
+      (is (= [70 62] (:pos mark)))
+      (is (every? #(< (abs (- diameter %)) 0.001) (:span mark))))))
 
 (deftest native-saves-keep-chemical-symbols-and-plain-brackets-editable
   (let [input (cdxml/read (fs/readFileSync "test/fixtures/transfer/chemical-toolbar.cdxml" "utf8"))
@@ -59,6 +73,8 @@
                                  (:objects document))]]
       (is (= 1 (get-in document [:nodes oxygen :charge])))
       (is (= #{:circle-plus :lone-pair} (set (map :symbol (drawing/atom-symbols document oxygen)))))
+      (is (every? #(< (abs (- 4.6 %)) 0.011)
+                  (:span (some #(when (= :circle-plus (:symbol %)) %) (drawing/atom-symbols document oxygen)))))
       (is (= [:electron] (mapv :symbol (drawing/atom-symbols document radical))))
       (is (= 1 (count (filter :overall-charge? (vals (:objects document))))))
       (is (= 2 (count brackets)))
@@ -112,14 +128,23 @@
                                               "ReactionStepArrows=\"7\" ReactionStepAtomMap=\"1 4\""))]
       (is (= [[1 4]] (get-in mapped [:schemes 15 0 :atom-map]))))))
 
-(defn native-svg-dots [source]
+(defn native-svg-circles [source]
   (for [path (array-seq (js/Array.from (.getElementsByTagName (xml/parse source) "path")))
         :let [arc (re-find #"^M ([-.0-9]+),([-.0-9]+) A ([.0-9]+),[.0-9]+ 0 1 0" (.getAttribute path "d"))]
         :when arc
         :let [[x y radius] (map js/Number (rest arc))
               [scale _ _ _ tx ty] (map js/Number (re-seq #"[-.0-9]+" (.getAttribute path "transform")))]]
     {:pos [(+ tx (* scale (+ x radius))) (+ ty (* scale y))]
+     :source-pos [(* scale (+ x radius)) (* scale y)]
      :radius (* scale radius)}))
+
+(deftest editable-circled-charges-match-chemdraw-centres-and-diameters
+  (let [actual (native-svg-circles (fs/readFileSync "test/fixtures/native/circled-charge-size.svg" "utf8"))
+        centres [[77.57492 65.76392] [146.09787 65.76392]]]
+    (is (= 2 (count actual)))
+    (doseq [[centre circle] (map vector centres actual)]
+      (is (< (v/distance centre (:source-pos circle)) 0.02))
+      (is (< (abs (- 6.21 (* 2 (:radius circle)))) 0.02)))))
 
 (deftest native-lone-pair-artwork-matches-both-formats
   (let [input (cdxml/read (fs/readFileSync "test/fixtures/transfer/lone-pair-directions.cdxml" "utf8"))
@@ -128,7 +153,7 @@
         cdxml (cdxml/read (fs/readFileSync (str native ".cdxml") "utf8"))
         pairs (fixture-lone-pairs input)
         dots (mapcat symbols/dot-centres pairs)
-        actual (native-svg-dots (fs/readFileSync (str native ".svg") "utf8"))
+        actual (native-svg-circles (fs/readFileSync (str native ".svg") "utf8"))
         shift (v/displacement (first dots) (:pos (first actual)))]
     (is (= 3 (count pairs)))
     (is (= 6 (count dots) (count actual)))
