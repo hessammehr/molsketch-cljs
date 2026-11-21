@@ -25,6 +25,10 @@
     (drawing/bounds document)))
 (def center v/box-center)
 
+(defn- join-overlapping-units [parts items]
+  (let [{overlapping true separate false} (group-by #(boolean (some items %)) parts)]
+    (conj (vec separate) (into items cat overlapping))))
+
 (defn units [document selection]
   (when (seq selection)
     (let [selected (m/selected-document document selection)
@@ -34,10 +38,7 @@
           alternative (for [{:keys [title]} (:alternative-definitions selected)
                             :when (get-in selected title)]
                         (m/expand-selection selected #{title}))
-          grouped (reduce (fn [units definition]
-                            (let [{joined true separate false} (group-by #(boolean (some definition %)) units)]
-                              (conj separate (into definition cat joined))))
-                          ordinary alternative)
+          grouped (reduce join-overlapping-units ordinary alternative)
           members (into #{} cat grouped)
           molecules (for [ids (m/components selected)
                           :let [atoms (into #{} (comp (map #(vector :nodes %)) (remove members)) ids)]
@@ -862,13 +863,20 @@
         adjusted (reduce #(update-in %1 [:nodes %2] abbreviations/reflect-hidden) transformed atoms)]
     (drawing/reflow-imported-labels document (reflect-bonds adjusted atoms) atoms)))
 
+(defn- include-linked-conditions [document parts & [stationary]]
+  (if-not (seq (:schemes document)) parts
+    (reduce (fn [units part]
+              (join-overlapping-units units (reaction-geometry/with-conditions document part stationary)))
+            [] parts)))
+
 (defn alignment [document selection mode reference]
-  (let [parts (vec (units document selection))
-        anchor (when (seq reference)
+  (let [anchor (when (seq reference)
                  (let [items (geometric-items document reference)]
                    (first (filter #(some items %) (units document (m/all-items document))))))
+        parts (include-linked-conditions document (vec (units document selection)) anchor)
+        moving (into #{} cat parts)
         _ (if reference
-            (when (or (empty? parts) (empty? anchor) (some (geometric-items document selection) anchor))
+            (when (or (empty? parts) (empty? anchor) (some (geometric-items document moving) anchor))
               (throw (ex-info "Choose a stationary fragment or object outside the moving selection" {})))
             (when (< (count parts) 2) (throw (ex-info "Select at least two fragments or drawing objects to align" {}))))
         boxes (mapv #(bounds document %) parts)
@@ -884,9 +892,9 @@
                        document (map vector parts boxes))]
     (when (some #(not= (get-in document %) (get-in result %)) anchor)
       (throw (ex-info "Choose artwork that stays fixed while the selection moves" {})))
-    (let [result (reaction-geometry/follow-participants document result (into selection anchor))]
+    (let [result (reaction-geometry/follow-participants document result (into moving anchor))]
       (cond-> {:document result}
-        anchor (assoc :reference-box frame :guide (alignment-guide axis target (bounds result selection) frame))))))
+        anchor (assoc :reference-box frame :guide (alignment-guide axis target (bounds result moving) frame))))))
 
 (defn align [document selection mode & [reference]]
   (:document (alignment document selection mode reference)))
@@ -900,11 +908,8 @@
         molecules (map (fn [atoms] (into (m/molecular-items document atoms)
                                         (m/attached-bracket-items document atoms))) (m/components document))
         ;; A group and a connected molecule can overlap in an imported drawing.
-        joined (reduce (fn [parts piece]
-                         (let [{shared true apart false} (group-by #(boolean (some piece %)) parts)]
-                           (conj (vec apart) (into piece cat shared))))
-                       [] (concat artwork molecules))]
-    (filterv #(some items %) joined)))
+        joined (reduce join-overlapping-units [] (concat artwork molecules))]
+    (include-linked-conditions document (filterv #(some items %) joined))))
 
 (defn distribution [document selection axis gap]
   (when-not (or (nil? gap) (and (js/Number.isFinite gap) (not (neg? gap))))

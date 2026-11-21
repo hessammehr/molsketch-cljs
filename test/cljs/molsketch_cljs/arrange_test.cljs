@@ -812,6 +812,39 @@
     (is (thrown-with-msg? js/Error #"coordinate range"
           (arrange/distribute document selection :x js/Number.MAX_VALUE)))))
 
+(deftest arrangement-keeps-each-arrows-exclusive-conditions-with-it
+  (let [arrow {:kind :arrow :arrow-type :normal :from [50 80] :to [110 80]}
+        left {:id 21 :arrows [5] :reactants [[1]] :products [[2]]
+              :above [{:object 7} {:object 9}]}
+        right {:id 22 :arrows [6] :reactants [[2]] :products [[3]]
+               :above [{:object 9}] :below [{:object 8}]}
+        base (assoc m/blank :nodes {1 {:pos [30 80]} 2 {:pos [130 80]} 3 {:pos [230 80]}}
+                            :objects {5 arrow 6 (assoc arrow :from [150 80] :to [210 80])
+                                      7 {:kind :text :text "Hydrogen" :pos [70 59]}
+                                      8 {:kind :text :text "Heat" :pos [175 101]}
+                                      9 {:kind :text :text "Shared" :pos [130 40]}}
+                            :schemes {20 [left right]})
+        first-step #{[:objects 5] [:objects 7]}
+        second-step #{[:objects 6] [:objects 8]}
+        {:keys [selection guides] spaced :document}
+        (arrange/distribution base #{[:objects 5] [:objects 6] [:objects 7]} :y 18)
+        delta (v/displacement (get-in base [:objects 6 :from]) (get-in spaced [:objects 6 :from]))
+        aligned (arrange/align spaced #{[:objects 6]} :top #{[:objects 5]})
+        with-fixed-caption (arrange/align base #{[:objects 6]} :middle #{[:objects 8]})]
+    (is (= (into first-step second-step) selection))
+    (is (= 1 (count guides)))
+    (is (close? 18 (apply v/distance (first guides))))
+    (is (close? 18 (- (nth (arrange/bounds spaced second-step) 1)
+                     (nth (arrange/bounds spaced first-step) 3))))
+    (is (= (get-in spaced [:objects 8 :pos]) (v/translate (get-in base [:objects 8 :pos]) delta)))
+    (is (= (get-in base [:objects 8]) (get-in aligned [:objects 8]) (get-in with-fixed-caption [:objects 8])))
+    (is (= (get-in base [:objects 6]) (get-in aligned [:objects 6])))
+    (is (not= (get-in base [:objects 6]) (get-in with-fixed-caption [:objects 6])))
+    (doseq [drawing [spaced aligned with-fixed-caption]]
+      (is (= (:nodes base) (:nodes drawing)))
+      (is (= (:schemes base) (:schemes drawing)))
+      (is (= (select-keys (:objects base) [5 7 9]) (select-keys (:objects drawing) [5 7 9]))))))
+
 (deftest chem-draw-resave-retains-exact-spacing-between-three-fragments
   (let [browser (cdxml/read (fs/readFileSync "test/fixtures/transfer/spaced-molecules.cdxml" "utf8"))
         native (-> (fs/readFileSync "test/fixtures/native/spaced-molecules.cdx") cdx/read chemdraw/read)

@@ -5625,6 +5625,129 @@ test("align a caption to stationary artwork with a canvas preview", async t => {
   near(await captionX(), alignedX, 0.001);
 });
 
+test("space and align linked arrows with their own conditions", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const middle = (index, screen = true) => shafts.nth(index).evaluate((path, screen) => {
+    const point = path.getPointAtLength(path.getTotalLength() / 2);
+    const p = screen ? point.matrixTransform(path.getScreenCTM()) : point;
+    return [p.x, p.y];
+  }, screen);
+  const captionY = label => canvas.getByText(label, { exact: true }).evaluate(text => text.y.baseVal.getItem(0).value);
+  const positions = async () => Promise.all([middle(0, false), middle(1, false), captionY("Pd/C"), captionY("Heat")]);
+  const choose = async action => {
+    await tools.getByText("Edit", { exact: true }).click();
+    await tools.getByLabel("Arrange selection", { exact: true }).selectOption(action);
+  };
+  for (const [name, x] of [["Benzene", 200], ["Ring", 560], ["5-ring", 920]]) {
+    await tool(name);
+    await click(x, 305);
+  }
+  await countBonds(17);
+  await tool("Arrow");
+  for (const x of [200, 560]) await drag([x, 305], [x + 360, 305]);
+  await tool("Text");
+  const placement = page.getByRole("dialog", { name: "Add reaction condition" });
+  const entry = placement.getByRole("textbox", { name: "Reaction condition", exact: true });
+  for (const [index, text, side] of [[0, "Pd/C", "above"], [1, "Heat", "below"]]) {
+    await page.mouse.click(...await middle(index));
+    await entry.fill(text);
+    await textSettings(placement);
+    await placement.getByLabel("Condition position").selectOption(side);
+    await entry.press("Enter");
+    await placement.waitFor({ state: "detached" });
+    await canvas.getByText(text, { exact: true }).waitFor();
+  }
+  await tool("Select");
+  const before = await positions();
+  const molecules = await lineGeometry(canvas);
+  const file = tools.getByText("File", { exact: true });
+  async function save(format, prefix = "arranged-reaction-captions") {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"), tool("Save " + format.toUpperCase())]);
+    const name = prefix + "." + format;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    return { name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) };
+  }
+  const spacing = page.getByRole("dialog", { name: "Space vertically", exact: true });
+  const gap = spacing.getByLabel("Gap (pt)");
+  const beginSpacing = async () => {
+    await page.mouse.click(...await middle(0));
+    await page.keyboard.down("Shift");
+    await page.mouse.click(...await middle(1));
+    await page.keyboard.up("Shift");
+    await choose("space-y");
+    await gap.fill("18");
+    await page.waitForFunction(() => {
+      const guides = [...document.querySelectorAll('[data-spacing-guide="y"] [data-gap-line]')];
+      return guides.length === 1 && Math.abs(guides[0].y2.baseVal.value - guides[0].y1.baseVal.value - 18) < 0.001;
+    });
+  };
+  await beginSpacing();
+  const [left, right, leftText, rightText] = await positions();
+  assert.deepEqual(left, before[0]);
+  near(leftText, before[2], 0.001);
+  assert.ok(right[1] > before[1][1] + 18);
+  near(right[1] - before[1][1], rightText - before[3], 0.01);
+  assert.deepEqual(await lineGeometry(canvas), molecules);
+  await screenshot(page, "spaced-reaction-arrows-preview.png");
+  await gap.press("Escape");
+  await spacing.waitFor({ state: "detached" });
+  assert.deepEqual(await positions(), before);
+  await click(1100, 525);
+  await beginSpacing();
+  await spacing.getByRole("button", { name: "Apply", exact: true }).click();
+  await spacing.waitFor({ state: "detached" });
+  const spaced = await positions();
+  await canvas.press("ControlOrMeta+z");
+  await page.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await positions(), before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await page.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await positions(), spaced);
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await save("svg", "spaced-reaction-captions");
+
+  const controls = page.getByRole("group", { name: "Align to artwork" });
+  const align = async () => {
+    await page.mouse.click(...await middle(1));
+    await choose("align-to");
+    await controls.getByLabel("Align by").selectOption("top");
+    await page.mouse.move(...await middle(0));
+    await canvas.locator("[data-alignment-guide]").waitFor({ state: "attached" });
+  };
+  await align();
+  const aligned = await positions();
+  near(aligned[1][1], before[0][1], 0.01);
+  near(aligned[3], before[3], 0.02);
+  await canvas.press("Escape");
+  await controls.waitFor({ state: "detached" });
+  assert.deepEqual(await positions(), spaced);
+  await align();
+  await page.mouse.click(...await middle(0));
+  await controls.waitFor({ state: "detached" });
+  assert.deepEqual(await positions(), aligned);
+  assert.deepEqual(await lineGeometry(canvas), molecules);
+  await click(1100, 525);
+  await screenshot(page, "arranged-reaction-captions.png");
+
+  const native = resolve(import.meta.dirname, "../fixtures/native/arranged-reaction-captions.cdx");
+  const copies = [await save("cdxml"), await save("cdx"), await save("svg"), native];
+  for (const copy of copies) {
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(copy);
+    await countBonds(17);
+    const saved = await positions();
+    near(saved[1][1] - saved[0][1], 0, 0.02);
+    near(saved[3] - saved[2], aligned[3] - aligned[2], 0.02);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1");
+  }
+});
+
 test("orient a chiral reactant by a bond while its product stays fixed", async t => {
   const { page, canvas, tools, tool, drag, countBonds, point } = await drawing(t);
   const file = tools.getByText("File", { exact: true });
