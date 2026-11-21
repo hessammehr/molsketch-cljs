@@ -2724,14 +2724,29 @@
                [(assoc style :text "")] runs)]
     (change-caption-runs state (captions/change-text runs value typing-face edit) formula? edit)))
 
+(defn- apply-caption-runs [state runs before after]
+  (-> state
+      (update :text-edit dissoc :typing-face)
+      (change-caption-runs runs (get-in state [:text-edit :formula?]) {:before before :after after})
+      (assoc-in [:text-edit :restore-range] {:range after})))
+
 (defn replace-caption-range [state [anchor focus :as range] replacement]
-  (let [{:keys [runs formula?]} (:text-edit state)
-        caret (+ (min anchor focus) (count (captions/text replacement)))
-        edit {:before range :after [caret caret]}]
-    (-> state
-        (update :text-edit dissoc :typing-face)
-        (change-caption-runs (captions/replace-range runs range replacement) formula? edit)
-        (assoc-in [:text-edit :restore-range] {:range (:after edit)}))))
+  (let [runs (get-in state [:text-edit :runs])
+        caret (+ (min anchor focus) (count (captions/text replacement)))]
+    (apply-caption-runs state (captions/replace-range runs range replacement) range [caret caret])))
+
+(defn drag-caption-range [state [anchor focus :as range] target copy?]
+  (let [runs (get-in state [:text-edit :runs])
+        start (min anchor focus)
+        end (max anchor focus)
+        length (- end start)]
+    (if (or (zero? length) (and (not copy?) (<= start target end)))
+      state
+      (let [selected (captions/selected-runs runs range)
+            remaining (if copy? runs (captions/replace-range runs range []))
+            destination (if (and (not copy?) (> target end)) (- target length) target)
+            result (captions/replace-range remaining [destination destination] selected)]
+        (apply-caption-runs state result range [destination (+ destination length)])))))
 
 (defn reset-caption-typing [state]
   (update state :text-edit dissoc :typing-face))

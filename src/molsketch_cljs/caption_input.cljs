@@ -16,6 +16,15 @@
     (.setEnd range node index)
     (count (without-empty-line (.toString range)))))
 
+(defn- offset-at [input x y]
+  (let [^js document (.-ownerDocument input)
+        position (when (.-caretPositionFromPoint document) (.caretPositionFromPoint document x y))
+        range (when (and (nil? position) (.-caretRangeFromPoint document)) (.caretRangeFromPoint document x y))
+        [node index] (if position [(.-offsetNode position) (.-offset position)]
+                         (when range [(.-startContainer range) (.-startOffset range)]))]
+    (when (and node (.contains input node))
+      (offset input node index))))
+
 (defn selection [input]
   (when input
     (let [selection (.getSelection (.-ownerDocument input))
@@ -73,6 +82,7 @@
         zoom (.-zoom props)
         on-change (.-onChange props)
         on-replace (.-onReplace props)
+        on-move-text (.-onMoveText props)
         on-selection (.-onSelection props)
         on-navigate (.-onNavigate props)
         restore-range (.-restoreRange props)
@@ -81,6 +91,7 @@
         pending (react/useRef nil)
         painted (react/useRef nil)
         composing (react/useRef false)
+        dragged (react/useRef nil)
         ref! (react/useCallback #(reset! element %) #js [element])
         read-input! (fn [input]
                       (let [previous (.-current before)
@@ -139,6 +150,23 @@
           :onCompositionStart #(set! (.-current composing) true)
           :onCompositionEnd #(do (set! (.-current composing) false) (read-input! (.-currentTarget %)))
           :onInput #(when-not (.-current composing) (read-input! (.-currentTarget %)))
+          :onDragStart (fn [event]
+                         (let [input (.-currentTarget event)
+                               data (.-dataTransfer event)]
+                           (when-let [range (selection input)]
+                             (when-let [selected (seq (captions/selected-runs runs range))]
+                               (set! (.-current dragged) {:range range :runs runs})
+                               (set! (.-effectAllowed data) "copyMove")
+                               (clipboard/write! (.-ownerDocument input) data style selected)))))
+          :onDrop (fn [event]
+                    (when-let [{:keys [range] start-runs :runs} (.-current dragged)]
+                      ;; Move the styled runs in one edit instead of accepting separate native edits.
+                      (.preventDefault event)
+                      (set! (.-current dragged) nil)
+                      (when (= start-runs runs)
+                        (when-let [target (offset-at (.-currentTarget event) (.-clientX event) (.-clientY event))]
+                          (on-move-text range target (= "copy" (.. event -dataTransfer -dropEffect)))))))
+          :onDragEnd #(set! (.-current dragged) nil)
           :onCopy #(copy! % false)
           :onCut #(copy! % true)
           :onPaste (fn [event]

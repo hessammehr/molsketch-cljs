@@ -3791,6 +3791,133 @@ test("copy, cut and paste styled caption text with editable chemical scripts", a
   }
 });
 
+test("drag a formatted formula within a caption as one edit", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(220, 350);
+  await tool("Benzene");
+  await click(810, 350);
+  await countBonds(12);
+  await tool("Arrow");
+  await drag([220, 350], [810, 350]);
+  await tool("Text");
+  await click(515, 350);
+  const field = page.getByRole("textbox", { name: /^(Caption|Reaction condition)$/ });
+  const subscript = field.locator('[data-text-face="32"]').filter({ hasText: /^2$/ });
+  const italic = field.locator('[data-text-face="2"]').filter({ hasText: /^H$/ });
+  const original = "MeOH H2O 20 min";
+  const moved = "H2O MeOH 20 min";
+  await field.fill(original);
+  await subscript.waitFor();
+  await field.press("Home");
+  for (let i = 0; i < 5; i++) await field.press("ArrowRight");
+  await field.press("Shift+ArrowRight");
+  await field.press("ControlOrMeta+i");
+  await italic.waitFor();
+  await field.press("Enter");
+  await field.waitFor({ state: "detached" });
+  const originalCaption = canvas.getByText(original, { exact: true });
+  await originalCaption.click();
+  await italic.waitFor();
+
+  const waitForText = text => page.waitForFunction(text => document.querySelector(".caption-input")?.innerText === text, text);
+  const dragText = async (start, end, destination, { cancel = false, copy = false } = {}) => {
+    const [from, to] = await field.evaluate((input, [start, end, destination]) => {
+      const point = target => {
+        let node;
+        const walker = document.createTreeWalker(input, NodeFilter.SHOW_TEXT);
+        while ((node = walker.nextNode())) {
+          if (target <= node.length) return [node, target];
+          target -= node.length;
+        }
+        throw new Error("No caption text at selection offset");
+      };
+      const caret = n => {
+        const range = document.createRange();
+        range.setStart(...point(n));
+        range.collapse(true);
+        return range.getBoundingClientRect();
+      };
+      document.getSelection().setBaseAndExtent(...point(start), ...point(end));
+      const first = caret(start), next = caret(start + 1), target = caret(destination);
+      window.captionDragStarted = false;
+      input.addEventListener("dragstart", () => window.captionDragStarted = true, { once: true });
+      return [[(first.left + next.left) / 2, first.top + first.height / 2],
+        [target.left - (destination === 0 ? 1 : 0), target.top + target.height / 2]];
+    }, [start, end, destination]);
+    const copyKey = process.platform === "darwin" ? "Alt" : "Control";
+    if (copy === "before") await page.keyboard.down(copyKey);
+    await page.mouse.move(...from);
+    await page.mouse.down();
+    // A held press inside selected text starts a drag on macOS.
+    await new Promise(resolve => setTimeout(resolve, 200));
+    await page.mouse.move(...to, { steps: 8 });
+    await page.waitForFunction(() => window.captionDragStarted);
+    if (copy === "during") await page.keyboard.down(copyKey);
+    await page.mouse.move(...to);
+    if (cancel) await page.keyboard.press("Escape");
+    await page.mouse.up();
+    if (copy) await page.keyboard.up(copyKey);
+  };
+
+  await dragText(5, 9, 0, { cancel: true });
+  await waitForText(original);
+  await dragText(5, 9, 7);
+  await waitForText(original);
+  await dragText(5, 9, 0);
+  await waitForText(moved);
+  await italic.waitFor();
+  await subscript.waitFor();
+  await field.press("ControlOrMeta+z");
+  await waitForText(original);
+  await field.press("ControlOrMeta+Shift+z");
+  await waitForText(moved);
+  await dragText(0, 4, 9);
+  await waitForText(original);
+  await field.press("ControlOrMeta+z");
+  await waitForText(moved);
+  for (const copy of ["before", "during"]) {
+    await dragText(0, 4, 9, { copy });
+    await waitForText("H2O MeOH H2O 20 min");
+    assert.equal(await italic.count(), 2);
+    assert.equal(await subscript.count(), 2);
+    await field.press("ControlOrMeta+z");
+    await waitForText(moved);
+  }
+  await field.press("Enter");
+  await field.waitFor({ state: "detached" });
+  const caption = canvas.getByText(moved, { exact: true });
+  await caption.waitFor();
+  await tool("Select");
+  await click(925, 495);
+  await canvas.locator("[data-transform-frame]").waitFor({ state: "detached" });
+  await screenshot(page, "dragged-caption-formula.png");
+  await canvas.press("ControlOrMeta+z");
+  await originalCaption.waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await caption.waitFor();
+
+  const save = format => saveChainFixture(page, tools, "dragged-caption-formula", format);
+  const file = tools.getByText("File", { exact: true });
+  for (const source of [await save("cdxml"), await save("cdx"), await save("svg")]) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await page.getByRole("status").getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await caption.waitFor();
+    await countBonds(12);
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const [step] = xml.getElementsByTagName("step");
+    const id = step.getAttribute("ReactionStepObjectsAboveArrow");
+    const text = [...xml.getElementsByTagName("t")].find(caption => caption.getAttribute("id") === id);
+    assert.equal(text?.textContent, moved);
+    const runs = [...text.getElementsByTagName("s")];
+    assert.equal(runs[0].textContent, "H");
+    assert.equal(Number(runs[0].getAttribute("face")) & 2, 2);
+    assert.equal(runs[1].textContent, "2");
+    assert.equal(Number(runs[1].getAttribute("face")) & 96, 32);
+  }
+});
+
 test("interpret a formatted counterion as editable chemistry", async t => {
   const { page, canvas, tools, tool, click } = await drawing(t);
   await tool("Text");

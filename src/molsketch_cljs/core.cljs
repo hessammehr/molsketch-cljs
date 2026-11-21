@@ -1380,6 +1380,7 @@
                             :submitOnEnter #(caption-enter-applies? (:text-edit @app-state))
                             :onChange #(swap! app-state editor/change-caption-text %1 %2)
                             :onReplace #(swap! app-state editor/replace-caption-range %1 %2)
+                            :onMoveText #(swap! app-state editor/drag-caption-range %1 %2 %3)
                             :onNavigate (fn [_] (swap! app-state editor/reset-caption-typing))
                             :onSelection #(swap! app-state editor/change-caption-range %)})
      [:div.inline-text-tools.caption-tools {:style controls}
