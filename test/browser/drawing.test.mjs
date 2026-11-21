@@ -19978,3 +19978,120 @@ test("arrange a two-step route around neighbouring artwork", async t => {
     checkScheme((await save("cdxml","crowded-route-reopened")).buffer);
   }
 });
+
+test("arrange a route without crowding a mechanism arrow at its labelled attachment", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const centres = [[160, 230], [530, 410], [845, 323]];
+  const oxygen = [602, 410];
+  await tool("Ring");
+  for (const centre of centres) await click(...centre);
+  await tool("Double bond");
+  await drag([566, 410], oxygen);
+  await countBonds(19);
+  await tool("Select");
+  await page.mouse.move(...await point(oxygen));
+  await canvas.press("t");
+  const formula = page.getByRole("textbox", { name: "Atom or label" });
+  await formula.fill("¹⁸O");
+  await formula.press("Enter");
+  const label = canvas.locator("text").filter({ hasText: /^18O$/ });
+  await label.waitFor();
+  await tool("Arrow");
+  await drag(centres[0], centres[1]);
+  await drag(centres[1], centres[2]);
+  await arrowStyle(tools, "Curved arrow");
+  await page.getByRole("slider", { name: "New arrow bend" }).fill("5");
+  await page.mouse.move(...await point([611, 300]));
+  await page.mouse.down();
+  await page.mouse.move(...await point(oxygen), { steps: 5 });
+  await canvas.locator("[data-curve-contact]").waitFor();
+  await page.mouse.up();
+  await tool("Select");
+
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const head = canvas.locator('path[stroke-width][fill]:not([fill="none"])').last();
+  await shafts.nth(2).waitFor();
+  const snapshot = async () => ({
+    bonds: await lineGeometry(canvas),
+    paths: await shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d"))),
+    head: await head.getAttribute("d"),
+  });
+  const tip = () => head.evaluate(path => {
+    const p = path.getPointAtLength(0).matrixTransform(path.getScreenCTM());
+    return p.x;
+  });
+  const mechanismTail = () => shafts.nth(2).evaluate(path => {
+    const p = path.getPointAtLength(0);
+    return [p.x, p.y];
+  });
+  async function checkClearance() {
+    const box = await label.boundingBox();
+    const gap = await tip() - (box.x + box.width);
+    assert.ok(gap >= -1 && gap < 10, `arrowhead gap at the isotope label: ${gap}px`);
+  }
+  async function checkGeometry(expected) {
+    await page.waitForFunction(value =>
+      Array.from(document.querySelectorAll('svg.canvas path[stroke-width][fill]:not([fill="none"])'))
+        .at(-1)?.getAttribute("d") === value, expected.head);
+    assert.deepEqual(await snapshot(), expected);
+  }
+  const midpoint = () => shafts.first().evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  async function arrangeRoute() {
+    await page.mouse.click(...await midpoint());
+    await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+    await scheme.getByRole("button", { name: "Arrange reaction", exact: true }).click();
+    await scheme.getByRole("button", { name: "Arrange reaction", exact: true, pressed: true }).waitFor();
+  }
+
+  const original = await snapshot();
+  const freeEnd = await mechanismTail();
+  const save = (format, name = "arranged-mechanism") => saveChainFixture(page, tools, name, format);
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await save("cdxml", "unarranged-mechanism");
+  await arrangeRoute();
+  await screenshot(page, "route-mechanism-clearance-preview.png");
+  const arranged = await snapshot();
+  assert.notDeepEqual(arranged.bonds, original.bonds);
+  assert.notEqual(arranged.head, original.head);
+  await checkClearance();
+  (await mechanismTail()).forEach((coordinate, index) => near(coordinate, freeEnd[index]));
+  await scheme.getByRole("button", { name: "Cancel", exact: true }).click();
+  await scheme.waitFor({ state: "detached" });
+  await checkGeometry(original);
+  await arrangeRoute();
+  await scheme.getByRole("button", { name: "Apply scheme", exact: true }).click();
+  await scheme.waitFor({ state: "detached" });
+  await checkGeometry(arranged);
+  await canvas.press("ControlOrMeta+z");
+  await checkGeometry(original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await checkGeometry(arranged);
+
+  function checkRouteAndAttachment(buffer) {
+    const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+    const [first, second, ...others] = Array.from(xml.getElementsByTagName("step"));
+    assert.equal(others.length, 0);
+    assert.equal(first.getAttribute("ReactionStepProducts"), second.getAttribute("ReactionStepReactants"));
+    const mechanisms = Array.from(xml.getElementsByTagName("arrow")).filter(arrow => Number(arrow.getAttribute("AngularSize")) !== 0);
+    assert.equal(mechanisms.length, 1);
+    const label = Array.from(xml.getElementsByTagName("n")).find(atom => atom.getAttribute("Isotope") === "18");
+    assert.ok(Array.from(label.getElementsByTagName("objecttag")).some(tag =>
+      tag.getAttribute("Name") === `/molsketch/arrow-anchor/to/${mechanisms[0].getAttribute("id")}`));
+  }
+  checkRouteAndAttachment((await save("cdxml")).buffer);
+  const file = tools.getByText("File", { exact: true });
+  for (const format of ["cdx", "cdxml", "svg"]) {
+    const saved = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(19);
+    await checkClearance();
+    checkRouteAndAttachment((await save("cdxml", `reopened-mechanism-${format}`)).buffer);
+    assert.equal((await save("smiles")).buffer.toString().trim(),
+      "C1CCCCC1>>[18O]=C1CCCCC1\n[18O]=C1CCCCC1>>C1CCCCC1");
+  }
+});

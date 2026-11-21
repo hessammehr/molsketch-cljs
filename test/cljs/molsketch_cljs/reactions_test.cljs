@@ -912,6 +912,29 @@
     (is (= expected (update document :objects dissoc 25)))
     (is (= frame (get-in document [:objects 25])))))
 
+(deftest relocating-arranged-participants-fits-a-mechanism-curve-from-both-final-positions
+  (let [steps (get-in layout-document [:schemes 16])
+        intermediate [:nodes 4 :pos]
+        product [:nodes 6 :pos]
+        nominal (layout/arrange-reaction layout-document steps)
+        ;; The intermediate passes through the product's old position during
+        ;; layout. The final pair is far apart and the original bend can fit.
+        start (v/translate (get-in layout-document intermediate) [0 -5])
+        end (v/translate (get-in nominal intermediate) [0 -5])
+        middle (v/translate (v/box-center (v/points-box [start end])) [0 -18])
+        anchors {:from {:item [:nodes 4]} :to {:item [:nodes 6]}}
+        arrow {:kind :arrow :from start :to end :arc (arrows/arc-through start middle end) :anchors anchors}
+        original (-> layout-document
+                     (assoc-in product (get-in nominal intermediate))
+                     (assoc-in [:objects 25] arrow))
+        document (layout/arrange-reaction original steps)
+        placed (get-in document [:objects 25])]
+    (is (some? (:arc arrow)))
+    (is (= anchors (:anchors placed)))
+    (is (some? (:arc placed)))
+    (is (< 20 (v/distance (:from placed) (:to placed))))
+    (is (= (:schemes original) (:schemes document)))))
+
 (deftest a-preview-is-recomputed-or-removed-after-a-role-change
   (let [document (assoc-in layout-document [:objects 25] (m/plus-mark layout-document [159 48]))
         draft (edit/start document #{[:objects 10]})

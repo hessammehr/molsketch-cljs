@@ -172,21 +172,24 @@
     (m/fit-arrow-ends arrow endpoints)
     (-> arrow (move-end :from from) (move-end :to to))))
 
-(defn- clearance-shortfall [document endpoint contact style]
-  (let [offset (v/displacement (:point contact) endpoint)
-        minimum (clear-end document contact offset style)]
-    (v/inner-product (v/normalize offset 1) (v/displacement endpoint minimum))))
+(defn- clearance-shortfall [document endpoint contact tangent style]
+  (let [minimum (clear-end document contact tangent style)]
+    (v/inner-product (v/normalize tangent 1) (v/displacement endpoint minimum))))
 
 (defn- preserves-clearance? [{before :document original :arrow} document arrow contacts style]
   (let [path (arrows/path arrow)
+        previous-path (arrows/path original)
         previous-style (drawing/style before original)]
     (every? (fn [[end {:keys [point] :as contact}]]
               (let [endpoint (arrow end)
                     offset (v/displacement point endpoint)
+                    tangent (inward-tangent path end)
                     old (attached-contact before (original end) (:anchor contact))]
-                (and old (pos? (v/inner-product offset (inward-tangent path end)))
-                     (<= (clearance-shortfall document endpoint contact style)
-                         (+ (max 0 (clearance-shortfall before (original end) old previous-style)) 1e-8)))))
+                (and old (pos? (v/inner-product offset tangent))
+                     (<= (clearance-shortfall document endpoint contact tangent style)
+                         (+ (max 0 (clearance-shortfall before (original end) old
+                                                        (inward-tangent previous-path end) previous-style))
+                            1e-8)))))
             contacts)))
 
 (defn- fit-ends [document arrow contacts & [previous]]

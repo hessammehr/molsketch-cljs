@@ -5,6 +5,7 @@
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.mechanism-arrows :as mechanism-arrows]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.shapes :as shapes]
@@ -562,12 +563,23 @@
                             (and from to (> (v/distance from to) 1e-8)))) (:arrows step))
         (throw (ex-info "Give each arrow a tail and head before arranging the reaction" {}))))
     (let [unit (:bond-length (drawing/style document {}))
-          arranged (if (sequence? steps) (place-sequence document steps unit) (arrange-route document steps unit))
+          route-arrows (into #{} (mapcat :arrows) steps)
+          attachments (into {} (filter (fn [[id {:keys [anchors]}]]
+                                         (and (seq anchors) (not (route-arrows id))))) (:objects document))
+          ;; Participants move one at a time during layout. Fit attached
+          ;; curves from their original shape and both final positions.
+          base (update document :objects #(apply dissoc % (keys attachments)))
+          with-attachments (fn [placed]
+                             (m/reposition-anchored-arrows document (update placed :objects merge attachments)))
+          arranged (if (sequence? steps) (place-sequence base steps unit) (arrange-route base steps unit))
           items (into #{} (mapcat reactions/step-items) steps)
           items (into items (m/attached-bracket-items arranged (m/selection-nodes arranged items)))
-          [moving stationary] (placement-ink arranged items)
-          offset (nearby-clear-offset moving stationary unit)]
-      {:document (retain-arrow-endpoints document (move-items arranged items offset) steps)
+          positioned (with-attachments arranged)
+          [moving stationary] (placement-ink positioned items)
+          offset (nearby-clear-offset moving stationary unit)
+          placed (if (= [0 0] offset) positioned (with-attachments (move-items arranged items offset)))
+          fitted (mechanism-arrows/refit-transformed-anchors document placed {:require-clearance? true :translation? true})]
+      {:document (retain-arrow-endpoints document fitted steps)
        :offset offset})))
 
 (defn arrange-reaction [document steps]
