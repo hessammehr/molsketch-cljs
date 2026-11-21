@@ -8,11 +8,18 @@
 (def codes {:absolute 2 :or 3 :and 4})
 (def xml-names {0 "Unspecified" 1 "None" 2 "Absolute" 3 "Or" 4 "And"})
 (def marker-name (text/utf8 "enhancedstereo"))
+(def descriptor-name (text/utf8 "stereo"))
+(def atom-descriptors {0 "U" 1 "N" 2 "R" 3 "S" 4 "r" 5 "s" 6 "u"})
+(def bond-descriptors {0 "U" 1 "N" 2 "E" 3 "Z"})
 (def ^:private legacy-marker-name (into [0 0] marker-name))
 
 (defn marker? [object]
   (and (= 0x8011 (:tag object))
        (#{marker-name legacy-marker-name} (get-in object [:properties 0x8]))))
+
+(defn descriptor? [object]
+  (and (= 0x8011 (:tag object))
+       (= descriptor-name (get-in object [:properties 0x8]))))
 
 (defn- type-code [atom]
   (cdx/integer (get-in atom [:properties 0x446] [0]) false))

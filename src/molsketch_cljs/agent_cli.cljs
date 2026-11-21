@@ -3,6 +3,7 @@
             ["path" :as path]
             [clojure.string :as str]
             [molsketch-cljs.agent :as agent]
+            [molsketch-cljs.cip :as cip]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reaction-smiles :as reaction-smiles]
@@ -76,6 +77,10 @@
     (agent/require! (= (count resolved) (count (set resolved))) "Output paths must be distinct")
     (agent/require! (not-any? protected resolved) "An output must not overwrite its input or command plan")
     (-> (if input (read-input input link-steps?) (js/Promise.resolve m/blank))
+        (.then (fn [document]
+                 (if (seq (cip/marked-items document))
+                   (.then (chemistry/ready!) (constantly document))
+                   document)))
         (.then (fn [document]
                  (if plan (agent/apply-plan document #{} (agent/parse (fs/readFileSync (if (= plan "-") 0 plan) "utf8")))
                    {:document document :selection #{} :ids {}})))

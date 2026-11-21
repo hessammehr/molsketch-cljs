@@ -127,7 +127,7 @@
                :on-click #(choose! session #{target} edit! true)}
       "Edit arrow…"]]))
 
-(defn- atom-bond-actions [{:keys [app-state] :as session} target multiple? order-actions options previews edit! clean! flip! stereo!]
+(defn- atom-bond-actions [{:keys [app-state] :as session} target multiple? order-actions options previews edit! clean! flip! stereo! cip!]
   (let [state @app-state
         document (editor/document state)
         atom? (= :nodes (first target))
@@ -192,6 +192,13 @@
        [:button {:type "button" :role "menuitem" :title "Shift+S"
                  :on-click #(choose! session stereo-items (fn [] (swap! app-state editor/begin-stereo-edit)) true)}
         "Stereo groups…"])
+     (let [cip-target (or (when center [:nodes center])
+                          (when (or (:cip-label entity) (= 2 (:order entity))) target))]
+       (when cip-target
+         (let [shown? (boolean (get-in document (conj cip-target :cip-label)))]
+           [:button {:type "button" :role "menuitem"
+                     :on-click #(choose (fn [] (cip! #{cip-target} (not shown?))) false)}
+            (if shown? "Hide stereochemistry" "Show stereochemistry")])))
      (when condense?
        [:button {:type "button" :role "menuitem" :title "Shift+E"
                  :on-click #(choose! session selection (fn [] (swap! app-state editor/begin-condensation)) true)}
@@ -325,7 +332,7 @@
       "Toggle transition-state double dagger"]]))
 
 (defn panel [{:keys [app-state] :as session} {:keys [target targets style ring crossings] :as menu}
-             options previews edit! clean! flip! stereo! aromatic!]
+             options previews edit! clean! flip! stereo! aromatic! cip!]
   (let [document (editor/document @app-state)
         kind (if ring :ring (item-kind document target))
         repeat? (seq (:bracket-members (get-in document target)))
@@ -338,7 +345,7 @@
      (when multiple? [target-choices app-state document menu])
      (case kind
        (:atom :bond) [atom-bond-actions session target multiple? (when (= :bond kind) (crossing-actions session document target crossings))
-                      options previews edit! clean! flip! stereo!]
+                      options previews edit! clean! flip! stereo! cip!]
        :arrow [arrow-actions session target (not multiple?) edit!]
        :ring [:button {:type "button" :role "menuitem" :title "M" :auto-focus true
                        :on-click #(do (close! session) (aromatic! ring))}

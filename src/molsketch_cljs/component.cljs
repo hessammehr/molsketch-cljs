@@ -1,6 +1,7 @@
 (ns molsketch-cljs.component
   (:require ["react" :as react]
             [reagent.core :as r]
+            [molsketch-cljs.cip :as cip]
             [molsketch-cljs.core :as core]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
@@ -8,6 +9,7 @@
             [molsketch-cljs.formats.native :as native]
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.rdkit :as rdkit]
             [molsketch-cljs.template-panel :as template-panel]))
 
 (defn stored-document [storage-key]
@@ -88,6 +90,21 @@
                                 (core/message! session "Autosave unavailable. Save drawing to keep a copy."))))
                        (when on-change (on-change source)))))))))
 
+(defn watch-stereochemistry! [{:keys [app-state] :as session}]
+  (let [requested? (volatile! false)
+        load! (fn [document]
+                (when (and (not @requested?) (nil? (rdkit/loaded)) (seq (cip/marked-items document)))
+                  (vreset! requested? true)
+                  (-> (rdkit/ready!)
+                      (.then #(swap! app-state assoc :stereo-toolkit-ready? true))
+                      (.catch #(core/message! session (.-message %))))))]
+    (load! (get-in @app-state [:history :present]))
+    (add-watch app-state :stereo-toolkit
+               (fn [_ _ before after]
+                 (when-not (identical? (:history before) (:history after))
+                   (load! (get-in after [:history :present])))))
+    #(remove-watch app-state :stereo-toolkit)))
+
 (defn listen-for-window-blur! [{:keys [app-state standalone?] :as session}]
   (let [blur (fn [_]
                (if standalone?
@@ -150,5 +167,6 @@
        #(remove-watch (:app-state session) :document-change))
      #js [session on-change])
     (react/useEffect #(watch-imports! session) #js [session])
+    (react/useEffect #(watch-stereochemistry! session) #js [session])
     (react/useEffect #(listen-for-edit-dismissal! session) #js [session])
     (r/as-element [core/editor-view session (.-ariaLabel props)])))

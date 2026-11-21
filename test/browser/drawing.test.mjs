@@ -436,6 +436,104 @@ test("preview and flip one alkene while preserving a neighbouring stereocentre",
   assert.equal(returned.getElementById(String(bond.id)).hasAttribute("BS"), false);
 });
 
+test("show R/S and E/Z at the canvas and update the labels while editing", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t);
+  const fileMenu = tools.getByText("File", { exact: true });
+  const editMenu = tools.getByText("Edit", { exact: true });
+  const labels = canvas.locator("[data-cip-label]");
+  const atomLabel = labels.and(canvas.locator('[data-cip-label^="nodes-"]'));
+  const bondLabel = labels.and(canvas.locator('[data-cip-label^="bonds-"]'));
+  const label = (item, text) => item.filter({ hasText: text }).waitFor();
+  const moveToBond = async () => {
+    const from = await lineEnd(canvas, 0, 1), to = await lineEnd(canvas, 0, 2);
+    await page.mouse.click(...from.map((value, i) => (value + to[i]) / 2), { button: "right" });
+  };
+  const open = async (name, buffer) => {
+    await fileMenu.click();
+    await tools.locator('input[type="file"]').setInputFiles({ name, mimeType: "application/octet-stream", buffer });
+    await countBonds(5);
+  };
+  const save = async format => {
+    await fileMenu.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [file] = await Promise.all([page.waitForEvent("download"),
+      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await file.saveAs(resolve(folder, `stereo-descriptors.${format}`));
+    return readFile(await file.path());
+  };
+  await open("terminal-stereo.cdxml", await readFile(new URL("../fixtures/transfer/terminal-stereo.cdxml", import.meta.url)));
+  await moveToBond();
+  await page.getByRole("menuitem", { name: "Show stereochemistry", exact: true }).click();
+  await label(bondLabel, "(E)");
+  assert.equal(await atomLabel.count(), 0);
+  await canvas.press("ControlOrMeta+z");
+  await labels.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+a");
+  await editMenu.click();
+  await tools.getByRole("button", { name: "Show stereochemistry", exact: true }).click();
+  await atomLabel.waitFor();
+  await label(bondLabel, "(E)");
+  const configuration = await atomLabel.textContent();
+  const opposite = configuration === "(R)" ? "(S)" : "(R)";
+  assert.ok(["(R)", "(S)"].includes(configuration));
+  await moveToBond();
+  await page.getByRole("menuitem", { name: "Flip alkene geometry…", exact: true }).click();
+  await label(bondLabel, "(Z)");
+  await label(atomLabel, configuration);
+  await canvas.press("Escape");
+  await label(bondLabel, "(E)");
+  await moveToBond();
+  await page.getByRole("menuitem", { name: "Flip alkene geometry…", exact: true }).click();
+  await label(bondLabel, "(Z)");
+  await canvas.press("Enter");
+  await page.getByRole("group", { name: "Flip alkene geometry" }).waitFor({ state: "detached" });
+  const annotation = await atomLabel.boundingBox();
+  await page.mouse.click(annotation.x + annotation.width / 2, annotation.y + annotation.height / 2, { button: "right" });
+  await page.getByRole("menuitem", { name: "Invert stereocentre", exact: true }).click();
+  await label(atomLabel, opposite);
+  await label(bondLabel, "(Z)");
+  await canvas.press("ControlOrMeta+z");
+  await label(atomLabel, configuration);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await label(atomLabel, opposite);
+  await screenshot(page, "stereo-descriptors.png");
+  const files = [];
+  for (const format of ["cdx", "cdxml", "svg"]) files.push([`stereo-descriptors.${format}`, await save(format)]);
+  for (const format of ["cdx", "cdxml"]) files.push([`native-stereo-descriptors.${format}`,
+    await readFile(new URL(`../fixtures/native/stereo-descriptors.${format}`, import.meta.url))]);
+  for (const [name, buffer] of files) {
+    await fileMenu.click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await open(name, buffer);
+    await label(atomLabel, opposite);
+    await label(bondLabel, "(Z)");
+  }
+  assert.equal((await save("smiles")).toString().trim(), "O[C@@H](Cl)/C=C\\F");
+  await canvas.press("ControlOrMeta+a");
+  await editMenu.click();
+  await tools.getByRole("button", { name: "Hide stereochemistry", exact: true }).click();
+  await labels.first().waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await label(atomLabel, opposite);
+  await label(bondLabel, "(Z)");
+  await canvas.press("ControlOrMeta+Shift+k");
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  assert.deepEqual(snapshot.stereochemistry.map(x => x.value), ["Z", "S"]);
+  await commands.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: snapshot.revision, commands: [{
+      op: "stereochemistry", items: [snapshot.stereochemistry[0].item], show: false,
+    }],
+  }));
+  await commands.getByRole("button", { name: "Preview commands" }).click();
+  await commands.getByRole("button", { name: "Apply commands" }).click();
+  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  await bondLabel.waitFor({ state: "detached" });
+  await label(atomLabel, opposite);
+});
+
 test("edit stereochemical groups directly from wedges and their visible labels", async t => {
   const { page, canvas, tools, tool, point, drag, click, countBonds } = await drawing(t);
   const chooseAt = async (coordinate, name) => {
@@ -7359,6 +7457,16 @@ test("recreate the reference ecdysteroid from a blank drawing and reopen both Ch
     return files;
   }
   const exported = await savePair("standalone-ecdysteroid");
+  const descriptors = canvas.locator("[data-cip-label]");
+  await canvas.press("ControlOrMeta+a");
+  await tools.getByText("Edit", { exact: true }).click();
+  await tools.getByRole("button", { name: "Show stereochemistry", exact: true }).click();
+  await descriptors.nth(9).waitFor();
+  assert.deepEqual((await descriptors.allTextContents()).sort(), [
+    "(R)", "(R)", "(R)", "(R)", "(R)", "(R)", "(R)", "(S)", "(S)", "(S)",
+  ]);
+  await canvas.press("ControlOrMeta+z");
+  await descriptors.first().waitFor({ state: "detached" });
 
   const [centerX, centerY] = await point(atom(23));
   const inverted = page.getByRole("status").getByText("Stereocentre inverted", { exact: true });

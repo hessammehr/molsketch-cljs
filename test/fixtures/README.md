@@ -60,6 +60,8 @@ The terminal stereo sample preserves both the alkene configuration and the wedge
 
 The flipped alkene sample reflects the branch with the stereocentre across the double-bond axis. The hash preserves the stereocentre. ChemDraw opens the browser's CDX and re-saves the double bond as **Z** and the neighbouring centre as **R**. Its CDXML and SVG are independent round-trip controls.
 
+The stereochemical descriptor sample follows a canvas alkene flip and a stereocentre inversion. Both ChemDraw 18 re-saves retain **(S)** and **(Z)** and the same stereochemical SMILES. Their text positions can differ from Molsketch's placement. The separate native control checks both configurations of lactic acid and both alkene geometries, including the original italic type and label positions.
+
 The authored stereo-group sample uses two relative centres and a separate mixture centre. The native binary re-save establishes the actual enhanced-stereo bytes and marker tag names. Both native saves retain all three markers and the original CXSMILES. The older browser CDX is retained to check migration of the shifted codes and prefixed marker names.
 
 The oxonium and pyridinium sample comes from a standalone drawing. A five-membered ring shares the oxygen of a written alcohol, and a methyl sprout alkylates a pyridine nitrogen. The visual baseline captures both superscript charges and their surrounding bonds. The ChemDraw binary re-save verifies the charges, hydrogen counts and canonical identities.

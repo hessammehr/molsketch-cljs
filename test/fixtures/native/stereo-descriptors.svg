@@ -1,0 +1,23 @@
+<?xml version="1.0" standalone="no" ?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg width="56px" height="47px" viewBox="0 0 56 47" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" >
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 1.35644 18.1254)" style="font:italic normal normal 150px 'Helvetica'" >
+(S)</text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 48.3801 27.3872)" style="font:normal normal normal 200px 'Helvetica'" >
+F</text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 13.6196 36.5155)" style="font:normal normal normal 200px 'Helvetica'" >
+Cl</text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 20.5039 9.6476)" style="font:normal normal normal 200px 'Helvetica'" >
+OH</text>
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -80 -65)" d="M 2412.86,1885.01 L 2412.86,1903.15 L 2065.04,1903.15 L 2065.04,1885.01 L 2412.86,1885.01 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -80 -65)" d="M 2367.97,1936.85 L 2367.97,1954.99 L 2080,1954.99 L 2080,1936.85 L 2367.97,1936.85 Z " />
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 26.01 42.7634)" style="font:italic normal normal 150px 'Helvetica'" >
+(Z)</text>
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -80 -65)" d="M 1945.09,1704.46 L 1926.94,1636.76 L 2087.86,1915.46 L 2072.14,1924.54 L 1945.09,1704.46 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -80 -65)" d="M 2520.47,1821.48 L 2529.55,1837.19 L 2372.5,1927.86 L 2363.43,1912.14 L 2520.47,1821.48 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -80 -65)" d="M 1945.09,1852.87 L 1926.94,1852.87 L 1926.94,1636.76 L 1945.09,1704.46 L 1945.09,1852.87 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -80 -65)" d="M 1998.25,1502.83 L 2050.21,1532.83 L 2038.75,1547.16 L 1991.56,1519.92 L 1998.25,1502.83 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -80 -65)" d="M 1983.55,1540.39 L 2025.02,1564.33 L 2013.56,1578.67 L 1976.87,1557.48 L 1983.55,1540.39 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -80 -65)" d="M 1968.86,1577.96 L 1999.84,1595.84 L 1988.38,1610.17 L 1962.17,1595.05 L 1968.86,1577.96 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -80 -65)" d="M 1954.17,1615.52 L 1974.65,1627.35 L 1963.19,1641.68 L 1947.48,1632.61 L 1954.17,1615.52 Z " />
+</svg>

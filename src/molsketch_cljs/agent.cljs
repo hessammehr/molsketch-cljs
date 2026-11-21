@@ -12,6 +12,7 @@
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.captions :as captions]
+            [molsketch-cljs.cip :as cip]
             [molsketch-cljs.construction :as construction]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
@@ -50,30 +51,35 @@
         (recur (inc i) (js/Math.imul (bit-xor hash (.charCodeAt text i)) 16777619))))))
 
 (defn inspect [document selection]
-  {:version 1 :revision (revision document selection) :selection (vec (sort selection))
-   :style (:style document) :bounds (drawing/bounds document)
-   :nodes (mapv (fn [[id node]] (cond-> (assoc (select-keys node (concat atoms/chemical-keys
-                                                                      [:pos :label :generic-nickname :style :label-visibility
-                                                                       :label-alignment :hide-hydrogens? :stereo-group :tetrahedral-order
-                                                                       :stereo-label-hidden? :attachment-point :chemical-symbols]))
-                                              :id id)
-                                      (:abbreviation node) (assoc :expandable? true))) (sort-by key (:nodes document)))
-   :bonds (mapv (fn [[id bond]] (assoc (select-keys bond [:order :display :display2 :double-side :z-order :style])
-                                     :id id :ends (m/ends bond))) (sort-by key (:bonds document)))
-   :crossings (drawing/bond-crossings document)
-   :objects (mapv (fn [[id object]] (assoc (dissoc object :cdx-path) :id id)) (sort-by key (:objects document)))
-   :groups (mapv (fn [[id members]] {:id id :members (vec (sort members))}) (sort-by key (:groups document)))
-   :r-groups (mapv (fn [{:keys [title queries items query-bonds] :as definition}]
-                     (cond-> {:title title :name (get-in document (conj title :text))
-                              :queries (vec (sort queries)) :members (vec (sort items))
-                              :frames (m/alternative-frames document definition)}
-                       (seq query-bonds) (assoc :query-bonds (into (sorted-map) query-bonds))))
-                   (:alternative-definitions document))
-   :schemes (mapv (fn [[id steps]] {:id id :steps steps}) (sort-by key (:schemes document)))
-   :aromatic (mapv (fn [{:keys [boundary fused?]}] {:boundary boundary :fused? fused?})
-                   (mapcat :systems (m/current-aromatic document)))
-   :ring-fills (mapv #(select-keys % [:face :colour]) (ring-fills/layers document))
-   :warnings (mapv :message (:warnings document))})
+  (let [descriptors (seq (cip/descriptors document))
+        snapshot
+        {:version 1 :revision (revision document selection) :selection (vec (sort selection))
+         :style (:style document) :bounds (drawing/bounds document)
+         :nodes (mapv (fn [[id node]] (cond-> (assoc (select-keys node (concat atoms/chemical-keys
+                                                                            [:pos :label :generic-nickname :style :label-visibility
+                                                                             :label-alignment :hide-hydrogens? :stereo-group :tetrahedral-order
+                                                                             :stereo-label-hidden? :attachment-point :chemical-symbols]))
+                                                    :id id)
+                                            (:abbreviation node) (assoc :expandable? true))) (sort-by key (:nodes document)))
+         :bonds (mapv (fn [[id bond]] (assoc (select-keys bond [:order :display :display2 :double-side :z-order :style])
+                                           :id id :ends (m/ends bond))) (sort-by key (:bonds document)))
+         :crossings (drawing/bond-crossings document)
+         :objects (mapv (fn [[id object]] (assoc (dissoc object :cdx-path) :id id)) (sort-by key (:objects document)))
+         :groups (mapv (fn [[id members]] {:id id :members (vec (sort members))}) (sort-by key (:groups document)))
+         :r-groups (mapv (fn [{:keys [title queries items query-bonds] :as definition}]
+                           (cond-> {:title title :name (get-in document (conj title :text))
+                                    :queries (vec (sort queries)) :members (vec (sort items))
+                                    :frames (m/alternative-frames document definition)}
+                             (seq query-bonds) (assoc :query-bonds (into (sorted-map) query-bonds))))
+                         (:alternative-definitions document))
+         :schemes (mapv (fn [[id steps]] {:id id :steps steps}) (sort-by key (:schemes document)))
+         :aromatic (mapv (fn [{:keys [boundary fused?]}] {:boundary boundary :fused? fused?})
+                         (mapcat :systems (m/current-aromatic document)))
+         :ring-fills (mapv #(select-keys % [:face :colour]) (ring-fills/layers document))
+         :warnings (mapv :message (:warnings document))}]
+    (cond-> snapshot
+      descriptors (assoc :stereochemistry (mapv (fn [[item value]] {:item item :value value})
+                                               (sort-by key descriptors))))))
 
 (defn require! [condition message]
   (when-not condition (throw (ex-info message {}))))
@@ -275,6 +281,7 @@
    "invert-stereocentre" [:id]
    "mark-stereo-unknown" [:id]
    "stereo-group" [:items :group :show-label]
+   "stereochemistry" [:items :show]
    "condense" [:id :items :label :atom] "expand" [:items] "replace-group" [:id :label]
    "define-r-group" [:id :query :query-bonds :ports :name]
    "caption" [:id :pos :text :runs :style :text-anchor :formula] "set-caption" [:id :text :runs :style :text-anchor :formula]
@@ -431,6 +438,10 @@
                          (require! (boolean? (:show-label changes)) "show-label must be true or false"))
                        (-> (chemistry/edit-stereo document ids changes)
                            (.then #(assoc context :document %))))
+      "stereochemistry" (let [show (:show command)]
+                          (require! (boolean? show) "show must be true or false")
+                          (-> (cip/set-visibility document (targets context command) show)
+                              (.then #(assoc context :document %))))
       "condense" (let [label (:label command)
                        _ (require! (string? label) "Condense needs a label")
                        root (when-let [atom (:atom command)] (reference context :nodes atom))

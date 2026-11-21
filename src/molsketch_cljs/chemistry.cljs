@@ -7,9 +7,11 @@
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.bridges :as bridges]
+            [molsketch-cljs.cip :as cip]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.hydrogens :as hydrogens]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.rdkit :as rdkit]
             [molsketch-cljs.reaction-geometry :as reaction-geometry]
             [molsketch-cljs.stereobonds :as stereobonds]
             [molsketch-cljs.util :as v]
@@ -17,37 +19,8 @@
             [molsketch-cljs.formats.mol-sgroups :as sgroups]
             [molsketch-cljs.formats.mol-repeats :as mol-repeats]))
 
-(goog-define BROWSER_ONLY false)
-
-(defonce toolkit-promise (atom nil))
-(defonce browser-toolkit (atom nil))
-
-(defn configure-browser! [load-toolkit]
-  (reset! browser-toolkit load-toolkit))
-
-(defn ready!
-  "Load the same RDKit build in the browser or Node. The browser needs no service."
-  []
-  (or @toolkit-promise
-      (let [promise
-            (try
-              (if (or BROWSER_ONLY (exists? js/window))
-                (cond
-                  @browser-toolkit (@browser-toolkit)
-                  (exists? js/initRDKitModule)
-                  (js/initRDKitModule #js {:locateFile (fn [filename]
-                                                       (str (js/URL. (str "vendor/" filename) (.-baseURI js/document))))})
-                  :else (js/Promise.reject (js/Error. "The chemistry toolkit has not loaded. Refresh the page and try again.")))
-                ((js/require "@rdkit/rdkit")))
-              (catch :default error (js/Promise.reject error)))]
-        (reset! toolkit-promise (.catch promise (fn [error] (reset! toolkit-promise nil) (throw error)))))))
-
-(defn with-molecule [input f]
-  (.then (ready!)
-         (fn [^js rdkit]
-           (let [^js molecule (.get_mol rdkit input (js/JSON.stringify #js {:removeHs false}))]
-             (when-not molecule (throw (ex-info "The chemical structure could not be parsed" {})))
-             (try (f molecule) (finally (.delete molecule)))))))
+(def ready! rdkit/ready!)
+(def with-molecule rdkit/with-molecule)
 
 (defn normalize-display [document length]
   (if-let [actual (m/median-bond-length document)]
@@ -233,6 +206,8 @@
 
 (defn smiles-warnings [document]
   (cond-> (vec (m/native-aromatic-warnings document))
+    (seq (cip/marked-items document))
+    (conj "SMILES stores stereochemical configurations without their drawing labels.")
     (some #(#{1 3} (:radical %)) (abbreviations/chemical-nodes document))
     (conj "SMILES retains radical electron counts but does not distinguish singlet and triplet spin states.")))
 
@@ -743,6 +718,8 @@
   (let [ids (abbreviations/expandable-ids document (m/all-items document))
         joined (when (= :sdf format) (filter #(> (count %) 1) (map second (sdf-record-parts document))))]
     (cond-> (vec (m/native-aromatic-warnings document))
+      (seq (cip/marked-items document))
+      (conj "MOL/SDF retain stereochemistry without its displayed descriptors. CDX, CDXML and editable SVG retain the labels.")
       (some #(#{:hollow :hollow-end} (:display %)) (abbreviations/chemical-bonds document))
       (conj "MOL/SDF retain hollow wedge stereochemistry using a solid wedge. CDX, CDXML, and editable SVG retain its hollow appearance.")
       (some #(not (mol-label-supported? document %)) ids)

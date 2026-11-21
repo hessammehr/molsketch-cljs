@@ -4,6 +4,7 @@
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.brackets :as brackets]
+            [molsketch-cljs.cip :as cip]
             [molsketch-cljs.symbols :as symbols]
             [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.curves :as curves]
@@ -341,16 +342,6 @@
       [:g {:data-alternative-frame (second title)}
        (for [[a b :as edge] edges] (with-meta (line a b pen) {:key edge}))])))
 
-(defn ring-path [document a b]
-  (let [neighbours #(disj (m/neighbours document %)
-                          (cond (= % a) b (= % b) a :else -1))]
-    (loop [queue [[a]] seen #{a}]
-      (when-let [path (first queue)]
-        (let [id (peek path)]
-          (if (= id b) path
-              (let [next (remove seen (neighbours id))]
-                (recur (into (subvec queue 1) (map #(conj path %) next)) (into seen next)))))))))
-
 (defn- alternating-ring-path [document a b]
   (loop [queue [[a]] seen #{[a 1]}]
     (when-let [path (first queue)]
@@ -414,7 +405,7 @@
 (defn automatic-double-placement [document bond]
   (or (when (= 2 (:order bond)) (when-let [side (aldehyde-side document (m/ends bond))] {:side side}))
       (let [[a b] (m/ends bond)]
-        (if-let [ring (ring-path document a b)]
+        (if-let [ring (m/ring-path document a b)]
           (let [;; A shared double can belong to an alternating ring beside a shorter, saturated path.
                 ring (or (when (and (= 2 (:order bond)) (> (count (m/neighbours document a)) 2)
                                     (> (count (m/neighbours document b)) 2) (single-bond-path? document ring))
@@ -891,6 +882,16 @@
     (reduce-kv #(assoc-in %1 [:bonds %2 :z-order] %3) document levels)
     (throw (ex-info "This swap would reverse another crossing" {:over over :under under}))))
 
+(defn- atom-label-boxes [document]
+  (keep (fn [id] (let [{:keys [runs box]} (label-layout document id)] (when (seq runs) box)))
+        (keys (:nodes document))))
+
+(defn- bond-ink [document]
+  (vec (for [id (keys (:bonds document))
+             primitive (bond-primitives (bond document id))
+             [_ points] (crossings/ink primitive false) :when (seq points)]
+         {:points points :extent (stereo-labels/ink-box points)})))
+
 (defn- place-stereo-labels [document]
   (let [nodes (:nodes document)
         visible (sort (keep (fn [[id node]]
@@ -898,12 +899,7 @@
                                          (m/stereo-group-label (:stereo-group node))) id))
                             nodes))]
     (when (seq visible)
-      (let [boxes (vec (keep (fn [id] (let [{:keys [runs box]} (label-layout document id)] (when (seq runs) box)))
-                             (keys nodes)))
-            polygons (vec (for [id (keys (:bonds document))
-                                primitive (bond-primitives (bond document id))
-                                [_ points] (crossings/ink primitive false) :when (seq points)]
-                            {:points points :extent (stereo-labels/ink-box points)}))]
+      (let [boxes (vec (atom-label-boxes document)) polygons (bond-ink document)]
         (second
          (reduce (fn [[boxes labels] id]
                    (let [node (nodes id)
@@ -924,6 +920,29 @@
       (.set stereo-label-cache document labels)
       labels)))
 
+(defonce ^:private cip-layout-cache (js/WeakMap.))
+
+(defn cip-label-layouts [document]
+  (when-let [values (not-empty (cip/descriptors document))]
+    (let [[cached layouts] (.get cip-layout-cache document)]
+      (if (= values cached) layouts
+        (let [polygons (bond-ink document)
+              boxes (into (vec (atom-label-boxes document)) (map :box) (vals (stereo-label-layouts document)))
+              labels (second
+                      (reduce (fn [[boxes labels] [[kind id :as item] value]]
+                                (let [entity (get-in document item)
+                                      cached (:cip-label entity)
+                                      style (update (style document entity) :font-size * 0.75)
+                                      neighbours (if (= :nodes kind) (m/neighbours document id) (m/ends entity))
+                                      points (map #(get-in document [:nodes % :pos]) neighbours)
+                                      run (assoc (merge {:face 2} (:run cached)) :text (str "(" value ")"))
+                                      label (stereo-labels/place (cip/origin document item) points
+                                                                 (assoc cached :style style :run run) boxes polygons)]
+                                  [(conj boxes (:box label)) (assoc labels item (assoc label :value value))]))
+                              [boxes (sorted-map)] (sort-by key values)))]
+          (.set cip-layout-cache document [values labels])
+          labels)))))
+
 (defn structure [document & [base]]
   (let [annotations (stereo-label-layouts document)
         {:keys [aromatic atoms bonds]} (bond-layout document base)
@@ -941,6 +960,9 @@
                 (for [[id {:keys [style runs pos]}] annotations]
                   [[:nodes id] (with-meta (assoc-in (typography/text style {} runs pos) [1 :data-stereo-label] id)
                                  {:key (str "stereo" id)})])
+                (for [[[kind id :as item] {:keys [style runs pos]}] (cip-label-layouts document)]
+                  [item (with-meta (assoc-in (typography/text style {} runs pos) [1 :data-cip-label] (str (name kind) "-" id))
+                          {:key (str "cip" (name kind) id)})])
                 (for [id (sort (keys (:objects document))) :let [shape (object document id)] :when shape]
                   [[:objects id] (with-meta shape {:key (str "o" id)})]))]
     [:g {:shape-rendering "geometricPrecision"}
@@ -961,6 +983,8 @@
   ([document] (bounds document (keys (:nodes document)) (keys (:objects document))))
   ([document atom-ids object-ids]
    (let [annotations (when (seq atom-ids) (stereo-label-layouts document))
+         descriptors (when (seq atom-ids) (cip-label-layouts document))
+         included-atoms (when (seq descriptors) (set atom-ids))
          query-ranks (when (seq atom-ids)
                        (let [ids (set atom-ids)]
                          (for [{:keys [query-bonds]} (:alternative-definitions document)
@@ -983,6 +1007,10 @@
                     (mapcat :box query-ranks)
                     (mapcat #(mapcat symbols/bounds (atom-symbols document %)) atom-ids)
                     (mapcat #(:box (annotations %)) (when annotations atom-ids))
+                    (mapcat (fn [[[kind id] {:keys [box]}]]
+                              (when (if (= :nodes kind) (included-atoms id)
+                                      (every? included-atoms (get-in document [:bonds id :nodes])))
+                                box)) descriptors)
                     (mapcat (fn [id]
                               (let [object (get-in document [:objects id])
                                     s (style document object)]

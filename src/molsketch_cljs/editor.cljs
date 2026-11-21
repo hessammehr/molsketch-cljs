@@ -10,6 +10,7 @@
             [molsketch-cljs.bridges :as bridges]
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.captions :as captions]
+            [molsketch-cljs.cip :as cip]
             [molsketch-cljs.construction :as construction]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.drawing :as drawing]
@@ -101,6 +102,7 @@
         document (->> (annotations/retain-lone-pairs previous document) m/retain-arrow-anchors
                       (mechanism-arrows/reflow-edited-ink previous))
         {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants previous document)
+        document (cip/discard-cold-values previous document)
         items (m/all-items document)]
     (-> state (update :history h/commit document)
         (assoc :reaction-spacing-message (or (reaction-spacing-message reflow)
@@ -561,7 +563,10 @@
         picking? (#{:select :lasso} (:tool state))
         radius (pointer-radius view)]
     (or (when picking?
-          (when-let [id (stereo-label-at doc point)] [:nodes id]))
+          (or (when-let [id (stereo-label-at doc point)] [:nodes id])
+              (some (fn [[item {:keys [box]}]]
+                      (when (selection/inside-box? (apply into box) point) item))
+                    (drawing/cip-label-layouts doc))))
         (when (curved-arrow-tool? state) (curve-target doc point (:zoom view)))
         (hit doc point radius)
         (when picking? (selection/alternative-at doc point (/ radius 2))))))
@@ -1375,7 +1380,7 @@
     (when-let [target (selection/bond-at stationary (v/translate midpoint delta) (/ 7 zoom))]
       (if (= [:bonds target] [(:kind previous) (:target previous)])
         previous
-        (when (apply drawing/ring-path stationary (m/ends (get-in stationary [:bonds target])))
+        (when (apply m/ring-path stationary (m/ends (get-in stationary [:bonds target])))
           (try
             (let [joined (templates/fuse-moving-ring base ring target)]
               (merge joined (reaction-geometry/reflow-edited-participants base (:document joined))))

@@ -43,6 +43,7 @@ New documents follow the supplied reference's style (14.3984pt bonds and 10pt He
 | `invert-stereocentre` | Atom `id` or alias. Inverts one tetrahedral configuration marked with a wedge or hashed wedge. Verifies the remaining stereochemistry and keeps the atom positions and group memberships. |
 | `mark-stereo-unknown` | Atom `id` or alias. Replaces this centre’s wedges with one wavy bond and removes the centre from its stereo group. Verifies the other stereochemical assignments. |
 | `stereo-group` | optional `items`, `group` and/or `show-label` (boolean). Select the atoms at the stereocentre ends of wedge or hashed-wedge bonds. |
+| `stereochemistry` | Optional `items` and required boolean `show`. Displays or hides assigned R/S and E/Z descriptors on the targeted atoms and bonds. |
 | `condense` | `label` up to 40 characters, optional `items`, optional `atom` anchor (id or alias), optional `id` alias for the remaining atom |
 | `expand` | optional `items`; expands selected condensed groups and restores the endpoints of their attachment bonds |
 | `replace-group` | terminal abbreviation atom `id` or alias, and `label` for a supported group or element. Rebuilds the chemistry and preserves its existing attachment bond. |
@@ -182,6 +183,8 @@ Use `aromatic` with `mode` set to `"circle"` to show delocalised rings within th
 Use `{"op":"stereo-group","items":[["nodes",3]],"group":"&17","show-label":false}` to assign atom 3 to mixture group 17 and hide its marker. Choose `"abs"` for absolute, `"or1"` for a numbered relative group, or `"none"` to clear membership. Omit `group` to change only visibility. Assign several stereocentres the same group in one command by selecting all their IDs. Read `stereo-group` and `stereo-label-hidden?` in the snapshot to verify the result. Group membership transfers through V3000 and CXSMILES, which omit annotation visibility.
 
 Imported stereocentres without a drawn wedge can report `tetrahedral-order`. It lists the four ordered bond IDs, with `0` for an implicit hydrogen. SMILES, MOL and SDF use the stored configuration. `invert-stereocentre` and `mark-stereo-unknown` also accept those atoms and make the change visible.
+
+Use `{"op":"stereochemistry","items":[["nodes",3],["bonds",11]],"show":true}` to annotate the selected centre and double bond. The snapshot's `stereochemistry` array reports their displayed descriptors. CDX, CDXML and editable SVG retain the labels.
 
 Use `--chemdraw-stereobonds` to draw those configurations as stereobonds in CDX and CDXML outputs. In the live editor, choose **Add stereobonds for ChemDraw** in File. Inspection and SVG exports continue to use the original artwork.
 

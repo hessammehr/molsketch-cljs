@@ -9,6 +9,7 @@
             [molsketch-cljs.bridges :as bridges]
             [molsketch-cljs.caption-input :as caption-input]
             [molsketch-cljs.captions :as captions]
+            [molsketch-cljs.cip :as cip]
             [molsketch-cljs.agent-panel :as agent-panel]
             [molsketch-cljs.groups :as groups]
             [molsketch-cljs.item-menu :as item-menu]
@@ -499,6 +500,20 @@
         (.then #(edit (editor/document start) id))
         (.then #(finish! % nil))
         (.catch #(finish! nil (.-message %))))))
+
+(defn set-cip-visibility! [{:keys [app-state] :as session} items show?]
+  (let [{:keys [history selection] :as start} @app-state
+        document (editor/document start)]
+    (-> (cip/set-visibility document items show?)
+        (.then (fn [updated]
+                 (swap! app-state
+                        (fn [state]
+                          (if (and (identical? history (:history state)) (= selection (:selection state))
+                                   (not (editor/editing? state)))
+                            (assoc (editor/commit state updated) :message
+                                   (if show? "Stereochemistry shown" "Stereochemistry hidden"))
+                            state)))))
+        (.catch #(message! session (.-message %))))))
 
 (defn placement-key [{:keys [app-state] :as session} event key lower command finish!]
   (cond
@@ -1762,6 +1777,10 @@
         (for [[key text] arrangement-options] ^{:key key} [:option {:value key} text])]]
       (when atoms?
         [:<>
+         (let [items (:selection state)
+               marked (some #(get-in document (conj % :cip-label)) items)]
+           [menu-action session (if marked "Hide stereochemistry" "Show stereochemistry")
+            #(set-cip-visibility! session items (not marked))])
          [menu-action session "Repeat unit…" #(swap! app-state editor/begin-repeat) {:dialog? true :title "Shift-P"}]
          [menu-action session "Condense fragment…" #(swap! app-state editor/begin-condensation) {:dialog? true :title "Shift-E"}]
          (when (seq (editor/stereo-selection state))
@@ -2611,7 +2630,8 @@
       (when-let [menu (:item-menu state)]
         [item-menu/panel session menu brush-options brush-previews
          #(edit-item! session) #(clean! session true) #(begin-alkene-flip! session %)
-         #(change-stereocentre! session %1 %2) #(depict-aromatic! session :toggle %)])
+         #(change-stereocentre! session %1 %2) #(depict-aromatic! session :toggle %)
+         #(set-cip-visibility! session %1 %2)])
       (when (and (empty? (:nodes document)) (empty? (:objects document)) (not (editor/import-placement? state)))
         [:div.empty-hint "Choose Bond or Ring to start drawing. You can also paste SMILES or drop a file."])]
      (when (:template-panel state) [template-panel/panel session])

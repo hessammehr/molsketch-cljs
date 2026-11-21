@@ -103,7 +103,7 @@
                                 (fn [props name value]
                                   (if-let [entry (get schema/by-name name)]
                                     (try (if-let [encoded (if (and (= "objecttag" (:name node)) (= "Name" name)
-                                                                  (or (= "enhancedstereo" value)
+                                                                  (or (#{"enhancedstereo" "stereo"} value)
                                                                       (chemdraw/native-repeat-tag-names value)
                                                                       (= symbols/overall-charge-name value)
                                                                       (symbols/circle-tag-name? value)
@@ -218,7 +218,7 @@
                             (assoc attrs name (cond
                                                 (= 0xa2a tag) (chemdraw/repeat-label object (chemdraw/font-table tree))
                                                 (and (= 0x8 tag) (= 0x8011 (:tag object))
-                                                     (or (stereo/marker? object)
+                                                     (or (stereo/marker? object) (stereo/descriptor? object)
                                                          (= data chemdraw/bracket-tag-name) (= data chemdraw/repeat-pattern-tag-name)
                                                          (= data symbols/overall-charge-bytes)
                                                          (symbols/circle-tag-bytes? data)

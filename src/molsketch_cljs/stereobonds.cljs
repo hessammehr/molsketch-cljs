@@ -1,7 +1,6 @@
 (ns molsketch-cljs.stereobonds
   "Project an ordered tetrahedron onto an export bond without changing the canvas."
   (:require [molsketch-cljs.crossings :as crossings]
-            [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.util :as v]))
 
@@ -32,7 +31,7 @@
 (defn- chemdraw-mark-rank [document {:keys [bond area]}]
   (let [{:keys [display] :as entity} (get-in document [:bonds bond])
         [from to] (m/ends entity)]
-    [(if (= :bold display) 1 0) (if (drawing/ring-path document from to) 1 0) (- area) bond]))
+    [(if (= :bold display) 1 0) (if (m/ring-path document from to) 1 0) (- area) bond]))
 
 (defn- assign-marks [choices]
   ;; Adjacent centres can compete for a bond. Reassign an earlier candidate

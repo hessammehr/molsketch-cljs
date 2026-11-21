@@ -142,6 +142,15 @@
 (defn neighbours [document id]
   (into #{} (comp (mapcat :nodes) (remove #{id})) (incident-bonds document id)))
 
+(defn ring-path [document a b]
+  (let [adjacent #(disj (neighbours document %) (cond (= % a) b (= % b) a :else -1))]
+    (loop [queue [[a]] seen #{a}]
+      (when-let [path (first queue)]
+        (let [id (peek path)]
+          (if (= id b) path
+            (let [next (remove seen (adjacent id))]
+              (recur (into (subvec queue 1) (map #(conj path %) next)) (into seen next)))))))))
+
 (defn component [document start]
   (loop [todo [start] visited #{}]
     (if-let [id (peek todo)]

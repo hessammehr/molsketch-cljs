@@ -3,6 +3,7 @@
             [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.atoms :as atoms]
+            [molsketch-cljs.cip :as cip]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-alternatives :as alternatives]
             [molsketch-cljs.formats.cdx-anchors :as anchors]
@@ -228,6 +229,24 @@
                                                     :run (cond-> (select-keys run [:font :size :face :color])
                                                            (not (pos? (:size run 0))) (dissoc :size))})
       hidden? (assoc :stereo-label-hidden? true))))
+
+(def ^:private descriptor-properties
+  {:nodes [0x43b 0x437 stereo/atom-descriptors cip/atom-values]
+   :bonds [0x60d 0x60a stereo/bond-descriptors cip/bond-values]})
+
+(defn- read-cip-label [object tree kind position fonts colors]
+  (let [[show code names values] (descriptor-properties kind)
+        tag (first (filter stereo/descriptor? (:children object)))
+        value (names (number-prop object code 0))
+        show? (pos? (number-prop object show (number-prop tree show (if tag 1 0))))]
+    (when (and show? (or (values value) (prop object show)))
+      (let [text (first (filter #(= 0x8006 (:tag %)) (:children tag)))
+            baseline (some-> (prop text 0x200) cdx/read-point)
+            run (select-keys (first (text-runs text fonts colors)) [:font :size :face :color])]
+        {:cip-label (cond-> {}
+                      (values value) (assoc :value value)
+                      (and position baseline) (assoc :offset (v/displacement position baseline))
+                      (seq run) (assoc :run (cond-> run (not (pos? (:size run 0))) (dissoc :size))))}))))
 
 (defn id-list [object property]
   (mapv #(cdx/integer (vec %) false) (partition 4 (prop object property))))
@@ -508,6 +527,9 @@
         symbol-attachments (decorations/attachments tree)
         atom-marks (decorations/groups symbol-attachments #(object-style % colors))
         objects (source/objects tree)
+        positions (into {} (keep (fn [object]
+                                  (when (and (= 0x8004 (:tag object)) (prop object 0x200))
+                                    [(:id object) (cdx/read-point (prop object 0x200))]))) objects)
         bonds (filter #(= 0x8005 (:tag %)) objects)
         incident (reduce (fn [index bond]
                            (reduce #(update %1 %2 (fnil conj []) bond) index (bond-end-ids bond)))
@@ -548,6 +570,7 @@
                                          (get-in @result [:style :font-size])))]
                     (swap! result assoc-in [:nodes id]
                            (merge common {:pos p} (atom-chemistry object)
+                                  (read-cip-label object tree :nodes p fonts colors)
                                   (when-let [order (orders id)] {:tetrahedral-order order})
                                   (when-let [group (stereo-groups (:id object))]
                                     (assoc (stereo-label-data object tree p fonts colors) :stereo-group group))
@@ -565,8 +588,13 @@
                                   (when line-height {:style (assoc (:style common) :line-height line-height)})
                                   (when label-box {:label-box label-box}))))
                   0x8005
-                  (swap! result assoc-in [:bonds id]
-                         (reduce-kv m/set-bond-port (merge common (read-bond-data object)) (get attached id {})))
+                  (let [[a b] (map positions (bond-end-ids object))
+                        middle (when (and a b) (v/scale (v/translate a b) 0.5))]
+                    (swap! result assoc-in [:bonds id]
+                           (reduce-kv m/set-bond-port
+                                      (merge common (read-bond-data object)
+                                             (read-cip-label object tree :bonds middle fonts colors))
+                                      (get attached id {}))))
                   0x8006
                   (when-not (bracket-captions id)
                     (let [runs (text-runs object fonts colors)]
@@ -748,6 +776,29 @@
                       (patch-child object stereo/marker? #(patch-tag-text % stereo/marker-name properties)))))
                 (update object :children #(mapv visit %))))]
       (visit tree))))
+
+(defn- write-cip-labels [tree document baseline layouts resources]
+  (if (or (seq (cip/marked-items document)) (seq (cip/marked-items baseline)))
+    (letfn [(visit [object]
+              (let [kind (case (:tag object) 0x8004 :nodes 0x8005 :bonds nil)
+                    item [kind (:id object)]
+                    show? (some? (get-in document (conj item :cip-label)))]
+                (if (and kind (or show? (get-in baseline (conj item :cip-label))))
+                  (let [[show code names] (descriptor-properties kind)
+                        {:keys [pos box runs style value]} (get layouts item)
+                        descriptor (first (keep (fn [[code label]] (when (= label value) code)) names))
+                        object (cond-> (assoc-in object [:properties show] [(if show? 1 0)])
+                                 descriptor (assoc-in [:properties code] [descriptor])
+                                 (nil? descriptor) (update :properties dissoc code))]
+                    (if-not descriptor
+                      (update object :children #(filterv (complement stereo/descriptor?) %))
+                      (patch-child object stereo/descriptor?
+                        #(patch-tag-text % stereo/descriptor-name
+                           {0x200 (cdx/point pos) 0x204 (vec (mapcat cdx/point box))
+                            0x707 [0 0] 0x700 (styled-string document resources {:style style} runs)}))))
+                  (update object :children #(mapv visit %)))))]
+      (visit tree))
+    tree))
 
 (defn node-properties [resources node]
   (let [{:keys [elements exclude?]} (:element-list node)]
@@ -1598,7 +1649,8 @@
         {:keys [tree baseline partial? aromatic-graphics ring-fill-graphics]} (:cdx-source document)
         previous-symbols (set (keys (decorations/attachments tree)))
         annotations (drawing/stereo-label-layouts document)
-        resources (export-resources document (or tree (empty-tree document)) annotations)
+        descriptors (drawing/cip-label-layouts document)
+        resources (export-resources document (or tree (empty-tree document)) (merge annotations descriptors))
         tree (:tree resources)
         baseline (or baseline m/blank)
         tree (patch-geometry-style tree (:style baseline) (:style document))
@@ -1645,6 +1697,7 @@
         (circular/write-circles document #(color-id resources %) aromatic-graphics (when single-source? baseline))
         (stereo/write-memberships document)
         (write-stereo-labels document annotations resources)
+        (write-cip-labels document baseline descriptors resources)
         (patch-repeat-units document baseline resources)
         (write-repeat-units document resources)
         (bracket-format/write-lips document)

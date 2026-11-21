@@ -353,7 +353,7 @@
     (let [[a b :as from] (m/ends (get-in fragment [:bonds edge]))
           origin (get-in fragment [:nodes a :pos])
           axis (v/displacement origin (get-in fragment [:nodes b :pos]))
-          ring (when (= order target-order) (drawing/ring-path fragment a b))]
+          ring (when (= order target-order) (m/ring-path fragment a b))]
       (when (and ring (> (v/len axis) 1e-8))
         {:edge edge :ends from :origin origin :axis axis}))))
 

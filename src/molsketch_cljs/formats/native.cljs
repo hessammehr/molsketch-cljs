@@ -1,5 +1,6 @@
 (ns molsketch-cljs.formats.native
   (:require [cljs.reader :as reader]
+            [molsketch-cljs.cip :as cip]
             [molsketch-cljs.groups :as groups]
             [molsketch-cljs.model :as model]
             [molsketch-cljs.ring-fills :as ring-fills]
@@ -22,4 +23,4 @@
                           chemdraw/restore-legacy-brackets chemdraw/restore-legacy-alternatives
                           model/retain-arrow-anchors))))
 
-(defn write [document] (pr-str (chemdraw/compact-source document)))
+(defn write [document] (pr-str (chemdraw/compact-source (cip/cache-values document))))

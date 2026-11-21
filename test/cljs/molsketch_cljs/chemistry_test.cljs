@@ -4,6 +4,8 @@
             [clojure.string :as str]
             [molsketch-cljs.bridges :as bridges]
             [molsketch-cljs.chemistry :as chemistry]
+            [molsketch-cljs.cip :as cip]
+            [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
@@ -16,6 +18,38 @@
             ["fs" :as fs]))
 
 (defn approx? [a b] (< (abs (- a b)) 0.002))
+
+(deftest native-stereochemical-descriptors-overlay-assigned-chemistry
+  (async done
+    (let [read-xml #(cdxml/read (fs/readFileSync % "utf8"))
+          authored (read-xml "test/fixtures/transfer/stereo-descriptors.cdxml")
+          native-xml (read-xml "test/fixtures/native/stereo-descriptors.cdxml")
+          native-cdx (-> (fs/readFileSync "test/fixtures/native/stereo-descriptors.cdx") cdx/read chemdraw/read)
+          controls (read-xml "test/fixtures/native/stereo-descriptor-controls.cdxml")
+          values {[:nodes 4] "S" [:bonds 3] "Z"}
+          expected {[:nodes 2] "S" [:nodes 8] "R" [:bonds 32] "E" [:bonds 35] "Z"}]
+      (-> (chemistry/ready!)
+          (.then
+           (fn [_]
+             (is (= expected (cip/descriptors controls)))
+             (doseq [[item value] expected
+                     :let [{:keys [pos runs]} (get (drawing/cip-label-layouts controls) item)
+                           offset (:offset (get-in controls (conj item :cip-label)))]]
+               (is (= [(str "(" value ")")] (mapv :text runs)))
+               (is (= [7.5 2] ((juxt :size :face) (first runs))))
+               (is (< (v/distance pos (v/translate (cip/origin controls item) offset)) 0.007)))
+             (doseq [document [authored native-xml native-cdx
+                               (-> authored native/write native/read)
+                               (-> authored svg/write svg/read)]]
+               (is (= values (cip/descriptors document)))
+               (doseq [[id node] (:nodes document)]
+                 (is (< (v/distance (:pos node) (get-in authored [:nodes id :pos])) 0.003))))
+             (js/Promise.all (into-array (map chemistry/write-smiles [authored native-xml native-cdx])))))
+          (.then (fn [smiles]
+                   (is (= ["O[C@@H](Cl)/C=C\\F" "O[C@@H](Cl)/C=C\\F" "O[C@@H](Cl)/C=C\\F"]
+                          (vec (array-seq smiles))))
+                   (done)))
+          (.catch (fn [error] (is false (.-message error)) (done)))))))
 
 (deftest standalone-eraser-result-keeps-connectivity-in-native-resave
   (async done
