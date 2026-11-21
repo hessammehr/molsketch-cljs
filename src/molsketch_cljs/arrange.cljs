@@ -342,7 +342,9 @@
         members (set ring)
         branches (into {} (map #(vector % (m/component cut %))) ring)
         pinned (into #{} (keep (fn [[root branch]] (when (< 1 (count (filter members branch))) root))) branches)
-        shared (some #(when (= pinned (set %)) %) (aromatic/paired ring))]
+        seams (filterv #(and (every? pinned %) (= 2 (count (ring-fills/edge-faces document %))))
+                       (aromatic/paired ring))
+        length #(m/median-bond-length (assoc document :bonds bonds))]
     (cond
       (empty? pinned)
       (let [spiro (spiro-junctions cut ring)
@@ -350,17 +352,21 @@
         {:branches (apply dissoc branches anchors)
          :shared-atom (when (= 1 (count anchors)) (first anchors))
          :shared-atoms (when (= 2 (count anchors)) anchors)
-         :length (m/median-bond-length (assoc document :bonds bonds))})
-      ;; A ring that joins the rest along just one edge can keep that entire side fixed.
-      (and shared (= 2 (count (ring-fills/edge-faces document shared))))
-      {:branches (apply dissoc branches shared) :shared-edge shared
-       :length (apply v/distance (ring-fills/points document shared))})))
+         :length (length)})
+      ;; Each shared boundary stays in place. A bridge that also touches
+      ;; unshared vertices does not describe a set of fused edges.
+      (= pinned (into #{} cat seams))
+      (if (= 1 (count seams))
+        (let [[edge] seams]
+          {:branches (apply dissoc branches edge) :shared-edge edge
+           :length (apply v/distance (ring-fills/points document edge))})
+        {:branches (apply dissoc branches pinned) :shared-edges seams :length (length)}))))
 
-(defn- resize-ring-bond? [bond seam]
+(defn- resize-ring-bond? [bond seams]
   (case (:order bond 1)
     1 (or (m/plain-single-bond? bond) (m/wedged-atom bond))
     2 (or (#{:solid :bold} (:display bond :solid)) (m/crossed-double? bond))
-    1.5 (= seam (:nodes bond))
+    1.5 (contains? seams (:nodes bond))
     false))
 
 (defn- saturated-carbon? [document id]
@@ -385,8 +391,8 @@
                    (not (repeat-bonds? document (set (keys bonds))))
                    (convex-ring? points))
           (when-let [layout (ring-attachments document ring bonds)]
-            (let [seam (set (:shared-edge layout))]
-              (when (every? #(resize-ring-bond? % seam) (vals bonds))
+            (let [seams (into #{} (map set) (or (:shared-edges layout) (when-let [edge (:shared-edge layout)] [edge])))]
+              (when (every? #(resize-ring-bond? % seams) (vals bonds))
                 (assoc layout :ring ring)))))))))
 
 (defn insertion-site [document id]
@@ -502,37 +508,60 @@
                  [id (v/translate to (v/rotate-degrees (v/displacement from (positions id)) turn))]))
           (remove #{pin} resized))))
 
-(defn- ring-paths [ring [a b]]
-  (let [[prefix tail] (split-with #(not= b %) (ring-starting-at ring a))]
-    [(conj (vec prefix) b) (conj (vec tail) a)]))
+(defn- ring-paths [ring pins start]
+  (let [ordered (conj (ring-starting-at ring start) start)
+        cuts (keep-indexed (fn [index id] (when (pins id) index)) ordered)]
+    (mapv (fn [[from to]] (subvec ordered from (inc to))) (partition 2 1 cuts))))
+
+(defn- arc-chord [segments half-turn]
+  (if (< (abs half-turn) 1e-8) segments
+    (/ (js/Math.sin (* segments half-turn)) (js/Math.sin half-turn))))
 
 (defn- arc-turn [segments ratio]
-  ;; The chord of a chain with equal edge lengths and turns decreases
-  ;; monotonically from the sum of its edges to zero at one full revolution.
+  ;; For equal edges, increasing the total turn toward a full revolution
+  ;; shortens the chord from the sum of the edges to zero.
   (loop [low 0 high (/ js/Math.PI segments) iteration 0]
-    (let [half (* 0.5 (+ low high))
-          chord (/ (js/Math.sin (* segments half)) (js/Math.sin half))]
+    (let [half (* 0.5 (+ low high))]
       (cond
         (= 36 iteration) (* 2 (v/radian-to-degree half))
-        (> chord ratio) (recur half high (inc iteration))
+        (> (arc-chord segments half) ratio) (recur half high (inc iteration))
         :else (recur low half (inc iteration))))))
 
-(defn- fit-edited-arc [ring original resized pins length]
-  (let [path (some (fn [[before after]] (when (not= before after) after))
-                   (map vector (ring-paths ring pins) (ring-paths resized pins)))
+(defn- arc-positions [ring original resized path turn length]
+  (let [segments (dec (count path))
         from (original (first path))
         to (original (peek path))
+        turn (if (= :left (ring-side ring original)) turn (- turn))
+        edge (v/rotate-degrees (v/normalize (v/displacement from to) length) (* -0.5 (dec segments) turn))
+        points (reductions v/translate from (take (dec segments) (iterate #(v/rotate-degrees % turn) edge)))
+        pinned (into (select-keys original resized) (map vector (butlast (rest path)) (rest points)))]
+    (when (convex-ring? (mapv pinned resized)) pinned)))
+
+(defn- departure-angle [positions path]
+  (let [origin (positions (first path))
+        axis (v/displacement origin (positions (peek path)))
+        edge (v/displacement origin (positions (second path)))]
+    (abs (v/signed-angle (- (v/angle edge) (v/angle axis))))))
+
+(defn- fit-edited-arc [ring original resized pins length & [fit-length?]]
+  (let [pins (set pins)
+        start (some pins ring)
+        [before path] (some (fn [[before after :as pair]] (when (not= before after) pair))
+                            (map vector (ring-paths ring pins start) (ring-paths resized pins start)))
         segments (dec (count path))
-        distance (v/distance from to)
-        positions (select-keys original resized)]
+        distance (v/distance (original (first path)) (original (peek path)))]
     (if (= 1 segments)
-      (when (convex-ring? (mapv positions resized)) positions)
-      (when (< (+ distance 1e-6) (* length segments))
-        (let [turn (* (if (= :left (ring-side ring original)) 1 -1) (arc-turn segments (/ distance length)))
-              edge (v/rotate-degrees (v/normalize (v/displacement from to) length) (* -0.5 (dec segments) turn))
-              points (reductions v/translate from (take (dec segments) (iterate #(v/rotate-degrees % turn) edge)))
-              pinned (into positions (map vector (butlast (rest path)) (rest points)))]
-          (when (convex-ring? (mapv pinned resized)) pinned))))))
+      (arc-positions ring original resized path 0 distance)
+      (or (when (< (+ distance 1e-6) (* length segments))
+            (arc-positions ring original resized path (arc-turn segments (/ distance length)) length))
+          (when fit-length?
+            ;; Keep the fallback inside the old departure angles rather than
+            ;; moving a neighbouring fused ring to fit the old bond length.
+            (let [departure (min (departure-angle original before) (departure-angle original (vec (rseq before))))
+                  turns (max (dec segments) (- (count before) 2))
+                  turn (min (/ (* 2 departure) turns) (/ 360 (inc segments)))
+                  length (/ distance (arc-chord segments (v/degree-to-radian (/ turn 2))))]
+              (arc-positions ring original resized path turn length)))))))
 
 (defn- fit-spiro-chord [original resized positions [a b]]
   ;; A short path may be too stretched to bow at the old bond length.
@@ -548,12 +577,16 @@
                  [id (v/translate to (v/rotate-degrees (v/scale (v/displacement from (positions id)) scale) turn))]))
           (remove #{a b} resized))))
 
-(defn- pin-spiro-junctions [document ring original resized positions {:keys [shared-atom shared-atoms length]}]
+(defn- pin-ring-junctions [document ring original resized positions {:keys [shared-edge shared-edges shared-atom shared-atoms length]}]
   (let [positions (cond
+                    shared-edges (or (fit-edited-arc ring original resized (into #{} cat shared-edges) length true)
+                                     (throw (ex-info "This ring cannot fit between its fixed shared edges" {:ring-size (count resized)})))
                     shared-atom (pin-spiro-ring ring original resized positions shared-atom)
                     shared-atoms (or (fit-edited-arc ring original resized shared-atoms length)
                                      (fit-spiro-chord original resized positions shared-atoms))
                     :else positions)]
+    (doseq [edge (or shared-edges (when shared-edge [shared-edge]))]
+      (check-fused-rotation document ring original resized positions edge))
     (check-spiro-rotation document ring original resized positions (or shared-atoms (when shared-atom [shared-atom])))
     positions))
 
@@ -637,7 +670,7 @@
         offset (if fixed (v/displacement (polygon (if (= a fixed) 0 2)) (original fixed)) [0 0])]
     (zipmap expanded (mapv #(v/translate % offset) polygon))))
 
-(defn- expand-ring [document id element {:keys [ring branches length shared-edge shared-atom shared-atoms] :as site} fixed]
+(defn- expand-ring [document id element {:keys [ring branches length shared-edge shared-edges shared-atom shared-atoms] :as site} fixed]
   (let [[a b] ring
         original (ring-positions document ring)
         to (original b)
@@ -645,21 +678,22 @@
         expanded (into [a atom] (rest ring))
         positions (if shared-edge (fused-ring-positions ring original expanded shared-edge)
                       (expanded-ring-positions ring original expanded length (when-not (or shared-atom shared-atoms) fixed)))
-        positions (pin-spiro-junctions document ring original expanded positions site)
-        _ (check-fused-rotation document ring original expanded positions shared-edge)
+        positions (pin-ring-junctions document ring original expanded positions site)
         moved (carry-ring-branches rewired ring original expanded positions branches)
         moved (m/transform-selection moved #{[:nodes atom]} #(v/translate % (v/displacement to (positions atom))) false)
         moved (finish-ring-resize document moved ring expanded branches)
         filled (transfer-ring-fill document moved ring expanded)]
     {:document filled :atom atom :fixed fixed :ring-size (count expanded) :shared-edge shared-edge
-     :shared-atom shared-atom :shared-atoms shared-atoms
+     :shared-edges shared-edges :shared-atom shared-atom :shared-atoms shared-atoms
      :conflicts (layout-conflicts document filled (into #{atom} cat (vals branches)) length (crossing-pairs document))}))
 
 (defn insert-atom-into-bond [document id {:keys [element fixed bend] :or {element :C}}]
-  (let [{:keys [sides ring shared-edge shared-atom shared-atoms] :as site} (insertion-site document id)
+  (let [{:keys [sides ring shared-edge shared-edges shared-atom shared-atoms] :as site} (insertion-site document id)
         side (if fixed (some #(when (= fixed (:fixed %)) %) sides) (first sides))]
     (when (and shared-edge fixed)
       (throw (ex-info "Both atoms on the shared edge stay fixed" {:bond id :fixed fixed})))
+    (when (and shared-edges fixed)
+      (throw (ex-info "All atoms on the shared edges stay fixed" {:bond id :fixed fixed :shared-edges shared-edges})))
     (when (and shared-atom fixed (not= shared-atom fixed))
       (throw (ex-info "The shared atom stays fixed" {:bond id :fixed fixed :shared-atom shared-atom})))
     (when (and shared-atoms fixed (not (some #{fixed} shared-atoms)))
@@ -755,28 +789,29 @@
         polygon (construction/polygon-from-edge start (v/translate start axis) (count contracted) (ring-side ring original))]
     (zipmap contracted polygon)))
 
-(defn- contract-ring [document id {:keys [ring contracted branches length bonds shared-edge shared-atom shared-atoms] :as site} fixed]
+(defn- contract-ring [document id {:keys [ring contracted branches length bonds shared-edge shared-edges shared-atom shared-atoms] :as site} fixed]
   (let [[a b] contracted
         original (ring-positions document ring)
         positions (if shared-edge (fused-ring-positions ring original contracted shared-edge)
                       (contracted-ring-positions ring original contracted length (when-not (or shared-atom shared-atoms) fixed)))
-        positions (pin-spiro-junctions document ring original contracted positions site)
-        _ (check-fused-rotation document ring original contracted positions shared-edge)
+        positions (pin-ring-junctions document ring original contracted positions site)
         kept (if (= b fixed) b a)
         rewired (reconnect-linker document id kept (if (= kept a) b a) bonds)
         moved (carry-ring-branches rewired ring original contracted positions branches)
         moved (finish-ring-resize document moved ring contracted branches)
         filled (transfer-ring-fill document moved ring contracted)]
     {:document filled :bond (bonds kept) :fixed fixed :ring-size (count contracted) :shared-edge shared-edge
-     :shared-atom shared-atom :shared-atoms shared-atoms
+     :shared-edges shared-edges :shared-atom shared-atom :shared-atoms shared-atoms
      :conflicts (layout-conflicts (update document :nodes dissoc id) filled (into #{} cat (vals branches))
                                  length (crossing-pairs document))}))
 
 (defn remove-linker [document id fixed]
-  (let [{:keys [bonds sides contracted shared-edge shared-atom shared-atoms] :as site} (linker-site document id)
+  (let [{:keys [bonds sides contracted shared-edge shared-edges shared-atom shared-atoms] :as site} (linker-site document id)
         side (if fixed (some #(when (= fixed (:fixed %)) %) sides) (first sides))]
     (when (and shared-edge fixed)
       (throw (ex-info "Both atoms on the shared edge stay fixed" {:atom id :fixed fixed})))
+    (when (and shared-edges fixed)
+      (throw (ex-info "All atoms on the shared edges stay fixed" {:atom id :fixed fixed :shared-edges shared-edges})))
     (when (and shared-atom fixed (not= shared-atom fixed))
       (throw (ex-info "The shared atom stays fixed" {:atom id :fixed fixed :shared-atom shared-atom})))
     (when (and shared-atoms fixed (not (some #{fixed} shared-atoms)))

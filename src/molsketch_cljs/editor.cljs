@@ -178,9 +178,10 @@
   (let [{:keys [base insertion]} (:structure-preview state)
         {:keys [bond element] :as options} (merge insertion changes)]
     (try
-      (let [{:keys [document fixed bend atom conflicts ring-size shared-edge shared-atom shared-atoms]} (arrange/insert-atom-into-bond base bond options)
+      (let [{:keys [document fixed bend atom conflicts ring-size shared-edge shared-edges shared-atom shared-atoms]} (arrange/insert-atom-into-bond base bond options)
             summary (cond
                       (pos? conflicts) "Preview overlaps nearby artwork"
+                      shared-edges (str ring-size "-membered ring · Shared edges stay fixed")
                       shared-edge (str ring-size "-membered ring · Shared edge stays fixed")
                       shared-atoms (str ring-size "-membered ring · Both shared atoms stay fixed")
                       shared-atom (str ring-size "-membered ring · Shared atom stays fixed")
@@ -214,9 +215,10 @@
 (defn- preview-linker-removal [state fixed]
   (let [{:keys [base removal]} (:structure-preview state)]
     (try
-      (let [{:keys [document bond fixed conflicts ring-size shared-edge shared-atom shared-atoms]} (arrange/remove-linker base (:atom removal) fixed)
+      (let [{:keys [document bond fixed conflicts ring-size shared-edge shared-edges shared-atom shared-atoms]} (arrange/remove-linker base (:atom removal) fixed)
             summary (cond
                       (pos? conflicts) "Preview overlaps nearby artwork"
+                      shared-edges (str ring-size "-membered ring · Shared edges stay fixed")
                       shared-edge (str ring-size "-membered ring · Shared edge stays fixed")
                       shared-atoms (str ring-size "-membered ring · Both shared atoms stay fixed")
                       shared-atom (str ring-size "-membered ring · Shared atom stays fixed")

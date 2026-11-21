@@ -285,11 +285,32 @@
     (doseq [id (keys (:nodes original))]
       (is (close? 0 (v/distance (point original id) (point restored id)))))
     (is (nil? (arrange/insertion-site original (first bonds))))
-    (is (nil? (arrange/insertion-site original (second bonds))) "the middle ring has two fusions")
+    (is (= 2 (count (:shared-edges (arrange/insertion-site original (second bonds))))) "the exposed edge still belongs to only one face")
     (is (thrown-with-msg? js/Error #"change stereochemistry"
                           (arrange/insert-atom-into-bond crowded outside-edge {})))
     (is (nil? (get-in blocked [:structure-preview :preview])))
     (is (re-find #"change stereochemistry" (get-in blocked [:structure-preview :pending-label])))))
+
+(deftest shortening-a-ring-between-fused-edges-fits-the-edited-path-to-its-fixed-chord
+  (let [{:keys [document atoms bonds]} (construction/ring m/blank {:at [100 100] :size 8})
+        above (construction/ring document {:bond (first bonds) :size 5})
+        below (construction/ring (:document above) {:bond (nth bonds 4) :size 5})
+        original (:document below)
+        [_ a removed remaining b] atoms
+        {contracted :document edges :shared-edges size :ring-size} (arrange/remove-linker original removed nil)
+        at #(get-in %1 [:nodes %2 :pos])
+        fixed (into (set (:atoms above)) (:atoms below))
+        old-length (get-in original [:style :bond-length])
+        lengths [(v/distance (at contracted a) (at contracted remaining))
+                 (v/distance (at contracted remaining) (at contracted b))]]
+    (is (= 7 size))
+    (is (= 2 (count edges)))
+    (is (= 3 (count (ring-fills/faces contracted))))
+    (is (= (select-keys (:nodes original) fixed) (select-keys (:nodes contracted) fixed)))
+    (is (every? #(< old-length % (* 1.4 old-length)) lengths))
+    (is (close? (first lengths) (second lengths)))
+    (doseq [atom (disj (set atoms) remaining removed)]
+      (is (= (at original atom) (at contracted atom))))))
 
 (deftest bracket-pair-handles-follow-the-rotated-spines
   (let [[drawing _ group] (brackets/add-pair ethanol :curly [20 10] [60 34] {:line-width 1.1})
