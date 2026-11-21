@@ -106,7 +106,27 @@
 (defn coordinates [text]
   (mapv vec (partition 2 (map js/parseFloat (str/split text #"[ ,]+")))))
 
-(defn ink [[tag {:keys [x1 y1 x2 y2 stroke stroke-width stroke-dasharray fill points]} :as primitive] dash?]
+(defn- polygon-stroke [vertices width linejoin]
+  (let [half (/ width 2)
+        edges (mapv vector vertices (concat (rest vertices) [(first vertices)]))
+        normals (mapv #(apply normal %) edges)
+        caps (mapv #(stroke-outline % width) edges)]
+    ;; Keep the hole in a stroked polygon. The separate miter joins extend
+    ;; past the butt-capped edges without cutting a seam at the first vertex.
+    (into caps
+          (keep (fn [[at previous next]]
+                  (let [turn (cross previous next)]
+                    (when (> (abs turn) 1e-8)
+                      (let [side (* half (- (js/Math.sign turn)))
+                            a (v/scale previous side) b (v/scale next side)
+                            denominator (+ 1 (v/inner-product previous next))
+                            outer (cond-> [a]
+                                    (and (not= "bevel" linejoin) (> denominator 0.125))
+                                    (conj (v/scale (v/translate a b) (/ 1 denominator))))]
+                        (into [at] (map #(v/translate at %)) (conj outer b)))))))
+          (map vector vertices (cons (peek normals) normals) normals))))
+
+(defn ink [[tag {:keys [x1 y1 x2 y2 stroke stroke-width stroke-dasharray stroke-linejoin fill points]} :as primitive] dash?]
   (case tag
     :line (let [from [x1 y1] to [x2 y2]
                 outlines (if (and dash? stroke-dasharray)
@@ -114,8 +134,10 @@
                            [(stroke-outline [from to] stroke-width)])]
             (map #(vector stroke %) outlines))
     :polygon (let [vertices (coordinates points)]
-               (cond-> [[fill vertices]]
-                 stroke (conj [stroke (stroke-outline (conj vertices (first vertices)) stroke-width)])))
+               (cond-> []
+                 (and fill (not= "none" fill)) (conj [fill vertices])
+                 (and stroke (not= "none" stroke))
+                 (into (map #(vector stroke %) (polygon-stroke vertices stroke-width stroke-linejoin)))))
     :polyline [[stroke (stroke-outline (coordinates points) stroke-width)]]
     :path (when-let [curve (::curve (meta primitive))]
             [[stroke (stroke-outline (curves/samples curve) stroke-width)]])

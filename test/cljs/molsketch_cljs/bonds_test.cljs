@@ -24,11 +24,12 @@
 (defn path-numbers [text]
   (mapv js/parseFloat (re-seq #"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?" text)))
 
-(defn native-polygons [filename]
+(defn native-polygons [filename & [include?]]
   (let [svg (xml/parse (fs/readFileSync filename "utf8"))]
     (keep (fn [path]
             (let [commands (.getAttribute path "d")]
-              (when (re-matches #"M[MLZ\s.,0-9+eE-]+" commands)
+              (when (and (or (nil? include?) (include? path))
+                         (re-matches #"M[MLZ\s.,0-9+eE-]+" commands))
                 ;; Discard the crop translation, retaining document units.
                 (let [[a b c d] (path-numbers (.getAttribute path "transform"))
                       points (mapv (fn [[x y]] [(+ (* a x) (* c y)) (+ (* b x) (* d y))])
@@ -227,6 +228,43 @@
         (is (= expected (count matches) (count (distinct (map :path matches)))))
         (is (every? #(< (:error %) tolerance) matches) (str "Bond " id " " matches))))))
 
+(deftest hollow-wedge-contours-match-the-native-perimeters
+  (let [read-control #(cdxml/read (fs/readFileSync (str "test/fixtures/" % "/hollow-wedge-controls.cdxml") "utf8"))
+        native (vec (native-polygons "test/fixtures/native/hollow-wedge-controls.svg"
+                                     #(= "#e34437" (.getAttribute % "stroke"))))
+        ids (range 30 211 20)
+        distances (fn [points contour]
+                    (let [edges (partition 2 1 (conj contour (first contour)))]
+                      (for [p points]
+                        (apply min (map (fn [[a b]] (if (= a b) (v/distance a p) (v/distance-line-section a b p))) edges)))))]
+    (is (= 10 (count native)))
+    (doseq [document [(read-control "transfer") (read-control "native")]
+            [id expected] (map vector ids native)]
+      (let [[actual :as polygons] (rendered-polygons document id)
+            [[tag {:keys [fill stroke-width]}]] (drawing/bond-primitives (drawing/bond document id))
+            error (apply max (concat (distances actual expected) (distances expected actual)))
+            tolerance (if (#{110 130 150} id) 0.055 0.005)]
+        (is (= (if (= 50 id) :hollow-end :hollow) (get-in document [:bonds id :display])))
+        (is (= 1 (count polygons)))
+        (is (= [:polygon "none"] [tag fill]))
+        (when (= id 210) (is (< (abs (- 1.2 stroke-width)) 1e-5)))
+        (is (< error tolerance) (str "Bond " id " perimeter error " error " pt"))))))
+
+(deftest hollow-wedge-stroke-leaves-its-interior-and-crossing-clear
+  (let [base (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [14.3984375 0]}
+                                       3 {:pos [8 -7.2]} 4 {:pos [8 7.2]}})
+                 (m/connect 1 2 {:display :hollow}))
+        document (m/connect base 3 4)
+        [wedge straight] (sort (keys (:bonds document)))
+        pick #(selection/bond-at %1 %2 0.05)
+        gap [8.6 1.1]]
+    (is (nil? (pick document [11.8 0])))
+    (is (= wedge (pick document [11.8 1.3])))
+    (is (= wedge (pick document [14.7 1.73])))
+    (is (= wedge (pick base gap)))
+    (is (nil? (pick document gap)))
+    (is (= straight (pick document [8 0])))))
+
 (deftest private-reference-stereobonds
   (when-let [source (.-MOLSKETCH_REFERENCE_CDXML js/process.env)]
     (when-let [target (.-MOLSKETCH_REFERENCE_SVG js/process.env)]
@@ -274,8 +312,8 @@
         (is (= [:hollow :hollow-end :wavy] (mapv #(get-in result [:bonds % :display]) [9 109 13])))
         (is (= [2 102] (mapv #(m/wedged-atom (get-in result [:bonds %])) [9 109])))
         (doseq [[id centre] [[9 2] [109 102]]]
-          (is (= (get-in result [:nodes centre :pos]) (ffirst (rendered-polygons result id))))
-          (is (= "none" (get-in (drawing/bond result id) [2 1 :fill])))))
+          (is (some #{(get-in result [:nodes centre :pos])} (first (rendered-polygons result id))))
+          (is (= "none" (get-in (first (drawing/bond-primitives (drawing/bond result id))) [1 :fill])))))
       (is (neg? (* (- ay cy) (- by dy))) "The two strokes exchange sides along the bond")
       (is (neg? (* (- ax cx) (- bx dx))))
       (doseq [[bond endpoints] [[12 (map first strokes)] [14 (map second strokes)]]]

@@ -6992,6 +6992,87 @@ test("draw a Boc-protected chiral bromopyrrolidine with a labelled nitrogen", as
   await canvas.locator("text").filter({ hasText: "15N" }).waitFor();
 });
 
+test("draw and reverse a hollow wedge, then reopen the chiral structure", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const wedge = canvas.locator('[data-bond] polygon[fill="none"]');
+  const file = tools.getByText("File", { exact: true });
+  const chooseHollow = async () => {
+    await tools.getByLabel("Bond options", { exact: true }).click();
+    await tool("Hollow wedge");
+  };
+  const save = async (format, name) => {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder && name) await download.saveAs(resolve(folder, name));
+    return readFile(await download.path());
+  };
+  const display = async () => {
+    const xml = new DOMParser().parseFromString((await save("cdxml")).toString(), "application/xml");
+    return [...xml.getElementsByTagName("b")].find(b => b.getAttribute("Display")?.startsWith("HollowWedge"))
+      ?.getAttribute("Display");
+  };
+
+  await tool("5-ring");
+  await click(360, 240);
+  await countBonds(5);
+  await tool("Nitrogen (N)");
+  await click(329.4, 240);
+  await chooseHollow();
+  await page.mouse.move(...await point([384.8, 222]));
+  await canvas.locator('[data-bond-hover-preview] polygon[fill="none"]').waitFor();
+  await drag([384.8, 222], [416, 204]);
+  await countBonds(6);
+  await wedge.waitFor();
+  await tools.getByLabel("More elements", { exact: true }).click();
+  await tool("Bromine (Br)");
+  await click(416, 204);
+  await canvas.getByText("Br", { exact: true }).waitFor();
+
+  assert.equal(await display(), "HollowWedgeBegin");
+  await chooseHollow();
+  const hit = await wedge.evaluate(polygon => {
+    const box = polygon.getBBox();
+    const screen = new DOMPoint(box.x + box.width / 2, box.y + box.height / 2).matrixTransform(polygon.getScreenCTM());
+    return [screen.x, screen.y];
+  });
+  await page.mouse.move(...hit);
+  await page.getByRole("status").getByText("Click to reverse the wedge direction").waitFor();
+  await page.mouse.click(...hit);
+  assert.equal(await display(), "HollowWedgeEnd");
+  await canvas.press("ControlOrMeta+z");
+  assert.equal(await display(), "HollowWedgeBegin");
+  await canvas.press("ControlOrMeta+Shift+z");
+  assert.equal(await display(), "HollowWedgeEnd");
+  await canvas.press("ControlOrMeta+z");
+  await tool("Select");
+  await click(650, 350);
+  const identity = "Br[C@H]1CCNC1";
+  assert.equal((await save("smiles")).toString().trim(), identity);
+  await screenshot(page, "hollow-wedge-pyrrolidine.png");
+
+  const buffers = [];
+  for (const format of ["cdxml", "cdx", "svg"]) {
+    const name = `hollow-wedge-pyrrolidine.${format}`;
+    buffers.push({ name, mimeType: "application/octet-stream", buffer: await save(format, name) });
+  }
+  buffers.push({ name: "native-hollow-wedge-pyrrolidine.cdxml", mimeType: "application/xml",
+    buffer: await readFile(new URL("../fixtures/native/hollow-wedge-pyrrolidine.cdxml", import.meta.url)) });
+  for (const input of buffers) {
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await countBonds(6);
+    await wedge.waitFor();
+    await canvas.getByText("Br", { exact: true }).waitFor();
+    assert.equal(await display(), "HollowWedgeBegin");
+    assert.equal((await save("smiles")).toString().trim(), identity);
+  }
+});
+
 test("recreate the reference ecdysteroid from a blank drawing and reopen both ChemDraw formats", async t => {
   const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
   const coordinates = [

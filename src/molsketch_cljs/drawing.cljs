@@ -553,7 +553,7 @@
         inner (min outer (/ (:line-width s) 2))]
     (when (> length 1e-8)
       (case display
-        (:wedge :wedge-end)
+        (:wedge :wedge-end :hollow :hollow-end)
         (let [slope (/ (- outer inner) length)
               limit (* 0.45 length)
               tip-joins (axial-joins document narrow wide)
@@ -589,14 +589,14 @@
         pa (get-in document [:nodes a :pos])
         s (style document b) color (:color s) width (:line-width s)
         order (bond-draw-order b) display (:display b :solid)
-        stereo? (#{:wedge :wedge-end :hash :hash-end} display)
+        stereo? (#{:wedge :wedge-end :hash :hash-end :hollow :hollow-end} display)
+        hollow? (#{:hollow :hollow-end} display)
         [p q :as axis] (or (visible-bond-axis document a z (bond-clearance-width b s) (get-in b [:style :margin])) [pa pa])
         direction (v/normalize (v/displacement p q) 1)
         [dx dy] direction normal [(- dy) dx]
         shift #(v/translate %1 (v/scale normal %2))
         attrs {:stroke color :stroke-width width :fill "none" :stroke-linecap "butt" :stroke-linejoin "miter"}
-        [narrow wide p q] (if (m/reversed-wedge? b) [z a q p] [a z p q])
-        wedge-width (* 1.5 (:bold-width s))]
+        [narrow wide p q] (if (m/reversed-wedge? b) [z a q p] [a z p q])]
     (with-meta
       [:g {:data-bond id}
        (when (not= p q)
@@ -617,11 +617,9 @@
 
          stereo?
          (map-indexed (fn [i outline]
-                        (with-meta [:polygon {:points (points outline) :fill color}] {:key i}))
+                        (let [ink (if hollow? attrs {:fill color})]
+                          (with-meta [:polygon (assoc ink :points (points outline))] {:key i})))
                       (stereo-outline document display narrow wide p q s))
-         (#{:hollow :hollow-end} display)
-         [:polygon (merge attrs {:points (points [p (shift q (/ wedge-width 2)) (shift q (- (/ wedge-width 2)))])
-                                :stroke-linejoin "bevel"})]
          (m/crossed-double? b)
          (let [offset (/ (bond-separation document b) 2)
                start-joins (axial-joins document a z)

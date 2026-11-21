@@ -1756,6 +1756,7 @@
    ["Hashed wedge" {:order 1 :display :hash} "H"]
    ["Reverse wedge" {:order 1 :display :wedge-end} "Shift+W"]
    ["Reverse hashed wedge" {:order 1 :display :hash-end} "Shift+H"]
+   ["Hollow wedge" {:order 1 :display :hollow} nil]
    ["Coordinate bond" {:order 1 :display :dative} nil]])
 
 (def brush-previews
