@@ -62,6 +62,7 @@ New documents follow the supplied reference's style (14.3984pt bonds and 10pt He
 | `rotate` | `angle`, optional `items`, `center` (default selected bounds center) |
 | `rotate-branch` | Attachment `bond` ID or alias, `angle`, and optional `fixed` atom ID or alias. Rotates one side of a non-ring single bond around its stationary end. |
 | `resize-bond` | `bond` ID or alias and `length` in points. Moves the smaller branch along the bond axis. Pass a `fixed` atom ID or alias to choose its stationary end. For a ring bond, omit `fixed` to scale the molecule about the bond midpoint. Multiple strokes keep their spacing in points. |
+| `hydrogens` | `mode:explicit\|collapse` and optional `items`. Use selected atoms or both ends of selected bonds. With an empty selection, operates on the drawing. Collapse retains isotopic, mapped and arrow-attached hydrogens. |
 | `flip-alkene` | Double `bond` ID or alias and optional `fixed` atom ID or alias. Flips assigned E/Z geometry on a non-ring carbon double bond with substituents on both ends. |
 | `scale` | positive `factor`, optional `items`, `center` |
 | `transform` | optional `at:[x,y]`, `angle`, positive `factor`, and `items`. Uses the selection centre as the pivot for scaling and rotation, then places the resulting artwork centre at `at`. Omit `at` to keep the original centre. |

@@ -2403,6 +2403,145 @@ test("resize a stereochemical reaction bond without distorting either branch", a
   }, {id: await ring.getAttribute("data-bond"), length: beforeRing});
 });
 
+test("make a stereocentre's hydrogen explicit and collapse it without changing configuration", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  const deuterium = canvas.getByText("D", { exact: true });
+  const status = page.getByRole("status");
+  const preview = mode => page.getByRole("region", { name: mode + " explicit hydrogens preview" });
+  async function start(mode, ready = true) {
+    await tools.getByText("Tools", { exact: true }).click();
+    await tools.getByRole("button", { name: mode + " explicit hydrogens…", exact: true }).click();
+    const box = preview(mode);
+    if (ready) await box.getByRole("button", { name: "After", exact: true, pressed: true }).waitFor();
+    else await box.waitFor();
+    return box;
+  }
+  async function save(format, stage) {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"),
+      tools.getByRole("button", { name: "Save " + format.toUpperCase(), exact: true }).click()]);
+    const name = stage + "." + format;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder && format !== "smiles") await download.saveAs(resolve(folder, name));
+    return { name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) };
+  }
+  const smiles = async () => (await save("smiles", "hydrogen-identity")).buffer.toString().trim();
+  async function reopen(payload, bonds) {
+    await file.click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(payload);
+    await countBonds(bonds);
+  }
+  const atoms = payload => new Map(Array.from(new DOMParser()
+    .parseFromString(payload.buffer.toString(), "application/xml").getElementsByTagName("n"), node => [
+    node.getAttribute("id"), [node.getAttribute("Element"), node.getAttribute("Isotope"), node.getAttribute("p")],
+  ]));
+
+  await tool("Bond");
+  await drag([310, 250], [346, 250]);
+  await drag([346, 250], [364, 219]);
+  await tool("Select");
+  await page.mouse.move(...await point([364, 219]));
+  await canvas.press("o");
+  await canvas.getByText("O", { exact: true }).waitFor();
+  await tool("Wedge bond");
+  await drag([346, 250], [364, 281]);
+  await tool("Select");
+  await page.mouse.move(...await point([364, 281]));
+  await canvas.press("f");
+  await canvas.getByText("F", { exact: true }).waitFor();
+  await tool("Bond");
+  await drag([495, 250], [531, 250]);
+  await tool("Select");
+  await page.mouse.move(...await point([531, 250]));
+  await canvas.press("d");
+  await deuterium.waitFor();
+  await countBonds(4);
+  await click(346, 250);
+
+  let releaseToolkit;
+  const toolkit = new Promise(resolve => { releaseToolkit = resolve; });
+  t.after(releaseToolkit);
+  await page.route("**/RDKit_minimal.wasm", async route => {
+    await toolkit;
+    await route.continue();
+  });
+  const add = await start("Add", false);
+  const apply = add.getByRole("button", { name: "Apply hydrogens", exact: true });
+  const waitingBounds = await apply.boundingBox();
+  assert.equal(await apply.isDisabled(), true);
+  assert.equal(await add.getByRole("button", { name: "Before", exact: true }).isDisabled(), true);
+  releaseToolkit();
+  await countBonds(5);
+  const readyBounds = await apply.boundingBox();
+  near(readyBounds.x, waitingBounds.x);
+  near(readyBounds.y, waitingBounds.y);
+  await status.getByText("Added 1 hydrogen", { exact: true }).waitFor();
+  await add.getByRole("button", { name: "Before", exact: true }).click();
+  await countBonds(4);
+  await add.getByRole("button", { name: "After", exact: true }).click();
+  await countBonds(5);
+  await screenshot(page, "explicit-hydrogen-preview.png");
+  await add.getByRole("button", { name: "Cancel", exact: true }).click();
+  await countBonds(4);
+  const identity = await smiles();
+  assert.match(identity, /C\[C@@?H\]\(O\)F/);
+  const baseline = atoms(await save("cdxml", "before-explicit-hydrogen"));
+  await start("Add");
+  await canvas.press("Enter");
+  await add.waitFor({ state: "detached" });
+  await countBonds(5);
+  await canvas.press("Control+z");
+  await countBonds(4);
+  await canvas.press("Control+Shift+z");
+  await countBonds(5);
+
+  const xml = await save("cdxml", "explicit-hydrogen");
+  const binary = await save("cdx", "explicit-hydrogen");
+  const explicit = atoms(xml);
+  for (const [id, atom] of baseline) assert.deepEqual(explicit.get(id), atom);
+  assert.equal(explicit.size, baseline.size + 1);
+  for (const payload of [xml, binary]) {
+    await reopen(payload, 5);
+    await deuterium.waitFor();
+    const collapse = await start("Collapse");
+    await countBonds(4);
+    await status.getByText("Collapsed 1 hydrogen", { exact: true }).waitFor();
+    await collapse.getByRole("button", { name: "Apply hydrogens", exact: true }).click();
+    await collapse.waitFor({ state: "detached" });
+    assert.equal(await smiles(), identity);
+    await deuterium.waitFor();
+    await canvas.press("Control+z");
+    await countBonds(5);
+    await canvas.press("Control+Shift+z");
+    await countBonds(4);
+    assert.equal(await smiles(), identity);
+  }
+  await save("cdxml", "collapsed-hydrogen");
+
+  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByRole("button", { name: "Commands…", exact: true }).click();
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = () => commands.getByLabel("Drawing snapshot").inputValue().then(JSON.parse);
+  const compact = await snapshot();
+  const fluorine = compact.nodes.find(node => node.elem === "F").id;
+  const chiral = compact.bonds.find(bond => bond.ends.includes(fluorine)).ends.find(atom => atom !== fluorine);
+  await commands.getByLabel("Command plan").fill(JSON.stringify({ version: 1, base: compact.revision,
+    commands: [{ op: "hydrogens", mode: "explicit", items: [["nodes", chiral]] }] }));
+  await commands.getByRole("button", { name: "Preview commands" }).click();
+  await commands.getByRole("button", { name: "Apply commands" }).click();
+  await countBonds(5);
+  assert.deepEqual((await snapshot()).selection, compact.selection);
+  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  await canvas.press("Control+z");
+  await countBonds(4);
+  assert.equal(await smiles(), identity);
+});
+
 test("an empty selection sets the colour for new strokes", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const preset = "#E54438", selectionColour = "#21773F", custom = "#873D91", customSelection = "#19486F";

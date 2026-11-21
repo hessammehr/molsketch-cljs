@@ -8,6 +8,8 @@ The carbonyl addition fixture comes from the standalone pointer walkthrough. Che
 
 The exact bond length fixture comes from a blank-canvas walkthrough. Extending the alkene to 27 pt moves its fluorinated branch and refits the linked arrow. The checks compare the hand and command edits, keep the E/Z and tetrahedral configuration through both ChemDraw 18 re-saves, and measure the double-stroke gap in the native SVG.
 
+The explicit-hydrogen fixture comes from a blank-canvas chiral alcohol with nearby deuterated methane. Both ChemDraw 18 re-saves retain the bonded hydrogen and absolute configuration. The test collapses the hydrogen after each native save and checks that the deuterium and original configuration survive.
+
 The aryl ether fixture comes from a blank-canvas walkthrough of three independently drawn benzene rings. The two oxygen links follow the ether pattern in the vancomycin reference. The browser verifies both preview sides, cancellation, Undo and Redo, and editable reopens. The native SVG comes from ChemDraw 18. Both native saves retain the molecular graph and the relative atom positions.
 
 The edited crossing fixture comes from a standalone walkthrough with two overlaid bonds and a caption. The context menu previews each target in full. The walkthrough edits the lower bond order and the caption separately, checks one-step Undo and Redo, then reopens CDX, CDXML and editable SVG. The ChemDraw 18 re-saves retain the two separate molecules and the changed caption.

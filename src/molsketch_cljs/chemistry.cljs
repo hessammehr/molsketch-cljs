@@ -7,6 +7,7 @@
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.bridges :as bridges]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.hydrogens :as hydrogens]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reaction-geometry :as reaction-geometry]
             [molsketch-cljs.stereobonds :as stereobonds]
@@ -236,6 +237,44 @@
 
 (defn write-smiles [document]
   (write-graph-smiles (require-chemical-graph document)))
+
+(defn- hydrogen-graph [document ids]
+  (let [components (filter #(some ids %) (m/components document))
+        selection (into #{} (mapcat #(m/molecular-items document %)) components)]
+    (require-chemical-graph (m/selected-document document selection))))
+
+(defn- hydrogen-identity [graph ^js molecule]
+  (.remove_hs_in_place molecule "{\"removeMapped\":false,\"removeWithWedgedBond\":true,\"removeDefiningBondStereo\":true}")
+  ((graph-smiles-writer graph) molecule))
+
+(defn change-hydrogens [document selection mode]
+  (let [selected (hydrogens/atom-ids document selection)
+        collapse? (= :collapse mode)
+        removable (when collapse? (hydrogens/removable document selected))
+        ids (if collapse? (set (keys removable)) selected)]
+    (if (empty? ids) (js/Promise.resolve {:document document :count 0})
+      (let [graph (hydrogen-graph document ids)]
+        (with-chemical-graph graph
+          (fn [molecule]
+            (let [atoms (zipmap (sort (keys (:nodes graph))) (molecule-atoms molecule))
+                  counts (update-vals (select-keys atoms ids) #(:impHs % 0))
+                  stereo (update-vals (select-keys atoms ids) :stereo)
+                  expected (hydrogen-identity graph molecule)
+                  {updated :document changes :changes} (if collapse? (hydrogens/collapse-atoms document counts removable)
+                                                         (hydrogens/add-atoms document counts))
+                  total (reduce + (map #(count (or (:added %) (:removed %))) (vals changes)))
+                  verify (fn [repair?]
+                           (let [candidate (-> (hydrogens/restore-stereo document updated stereo changes repair?)
+                                               hydrogens/complete)
+                                 graph (hydrogen-graph candidate ids)]
+                             (-> (with-chemical-graph graph #(hydrogen-identity graph %))
+                                 (.then #(when (= expected %) candidate)))))]
+              (if (zero? total) {:document document :count 0}
+                (-> (verify false)
+                    (.then #(or % (verify true)))
+                    (.then (fn [result]
+                             (when-not result (throw (ex-info "Changing the hydrogens would alter the chemistry or stereochemistry" {})))
+                             {:document result :count total})))))))))))
 
 (defn- alkene-signature [document selection ends]
   (let [graph (require-chemical-graph (m/selected-document document selection))

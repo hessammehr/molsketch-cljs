@@ -267,6 +267,7 @@
    "extend-reaction" [:id :items :at :arrow :atoms :bonds :side :allow-overlap]
    "repeat-unit" [:items :shape :label :connectivity]
    "aromatic" [:mode :items] "template" [:name :at :atom :bond :anchor :edge :side :angle :atoms :bonds :attachment :share-atom]
+   "hydrogens" [:mode :items]
    "duplicate" [:items :offset] "reflect" [:items :axis] "align" [:items :mode :to] "distribute" [:items :axis :gap]
    "orient-bond" [:bond :mode :to]
    "style" [:items :scope :properties] "delete" [:items] "insert" [:text :filename :offset :atoms :bonds :match-style :link-steps] "clean" [:items]})
@@ -701,6 +702,12 @@
       "clean" (let [selection (if (contains? command :items) (targets context command) (:selection context))]
                 (-> (chemistry/clean-up document selection)
                     (.then #(assoc context :document %))))
+      "hydrogens" (let [mode (choice (:mode command) #{:explicit :collapse} "hydrogen mode")
+                        selection (if (contains? command :items) (targets context command) (:selection context))]
+                    (-> (chemistry/change-hydrogens document selection mode)
+                        (.then (fn [{:keys [document]}]
+                                 (-> context (assoc :document document)
+                                     (update :selection set/intersection (m/all-items document)))))))
       (throw (ex-info (str "Unknown operation: " op) {})))))
 
 (defn apply-plan [document selection plan]

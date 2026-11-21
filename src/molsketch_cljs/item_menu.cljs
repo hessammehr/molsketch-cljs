@@ -47,7 +47,7 @@
   (when (and canvas (not (#{:bridge :template} (:tool @state)))
              (not-any? @state [:gesture :alignment :branch-edit :reaction-edit :reaction-extension :atom-edit :bond-edit :arrow-edit
                                :style-edit :text-edit :stereo-edit :repeat-edit :transform-edit :condense-edit
-                               :template-panel :structure-input :import-request :cleanup-edit :alternative-edit]))
+                               :template-panel :structure-input :import-request :structure-preview :alternative-edit]))
     (let [document (editor/document @state)
           targets (filterv #(get-in document %) targets)
           target (first targets)]

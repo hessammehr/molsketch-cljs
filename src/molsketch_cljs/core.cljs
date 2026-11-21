@@ -183,39 +183,63 @@
   (receive-import! session (transfer/read-text value nil (:style (current session)) {:link-steps? link-steps?})
                    position preview? "Could not insert structure: "))
 
-(defn finish-cleanup! [{:keys [app-state svg-element]} apply?]
-  (swap! app-state editor/finish-cleanup apply?)
+(defn finish-structure-preview! [{:keys [app-state svg-element]} apply?]
+  (swap! app-state editor/finish-structure-preview apply?)
   (some-> @svg-element .focus))
 
-(defn clean! [{:keys [app-state] :as session} & [preview?]]
+(defn run-structure-edit! [{:keys [app-state] :as session} preview?
+                           {:keys [pending-label failure-label] :as labels} operation]
   (let [base (current session)
         selection (:selection @app-state)
         request (when preview? (js-obj))
-        request-current? (fn [state] (identical? request (get-in state [:cleanup-edit :request])))]
+        request-current? #(identical? request (get-in % [:structure-preview :request]))]
     (if request
-      (swap! app-state assoc :cleanup-edit {:base base :selection selection :request request} :message nil)
-      (message! session "Cleaning up structure…"))
+      (swap! app-state assoc :structure-preview (assoc labels :base base :selection selection :request request) :message nil)
+      (message! session pending-label))
     (-> (js/Promise.resolve nil)
-        (.then #(chemistry/cleanup-result base selection))
-        (.then (fn [{:keys [document cleaned skipped]}]
-                 (let [skipped-note (when (seq skipped)
-                                      (str " · Skipped " (count skipped) ": " (:error (first skipped))))
-                       summary (str (cond (pos? cleaned) (str "Cleaned " cleaned (if (= cleaned 1) " molecule" " molecules"))
-                                          (seq skipped) "No geometry changed"
-                                          :else "Molecular geometry is already clean") skipped-note)]
-                   (swap! app-state
-                          (fn [state]
-                            (cond
-                              (not (request-current? state)) state
-                              (not= [base selection] [(get-in state [:history :present]) (:selection state)])
-                              (assoc (dissoc state :cleanup-edit) :message "The drawing or selection changed during cleanup. Run cleanup again.")
-                              (and request (pos? cleaned)) (editor/preview-cleanup state document summary)
-                              (pos? cleaned) (assoc (editor/commit state document) :message summary)
-                              :else (assoc (dissoc state :cleanup-edit) :message summary)))))))
+        (.then #(operation base selection))
+        (.then (fn [{:keys [document changed? summary]}]
+                 (swap! app-state
+                        (fn [state]
+                          (cond
+                            (not (request-current? state)) state
+                            (not= [base selection] [(get-in state [:history :present]) (:selection state)])
+                            (assoc (dissoc state :structure-preview) :message "The drawing or selection changed. Start the edit again.")
+                            (and request changed?) (editor/preview-structure state document summary)
+                            changed? (assoc (editor/commit state document) :message summary)
+                            :else (assoc (dissoc state :structure-preview) :message summary))))))
         (.catch (fn [error]
                   (swap! app-state #(cond-> % (request-current? %)
-                                      (-> (dissoc :cleanup-edit)
-                                          (assoc :message (str "Could not clean up structure: " (.-message error)))))))))))
+                                      (-> (dissoc :structure-preview)
+                                          (assoc :message (str failure-label ". " (.-message error)))))))))))
+
+(defn clean! [session & [preview?]]
+  (run-structure-edit! session preview?
+    {:title "Geometry cleanup" :apply-label "Apply cleanup" :pending-label "Checking molecular geometry…"
+     :failure-label "Could not clean up structure"}
+    (fn [base selection]
+      (-> (chemistry/cleanup-result base selection)
+          (.then (fn [{:keys [document cleaned skipped]}]
+                   (let [skipped-note (when (seq skipped)
+                                        (str " · Skipped " (count skipped) ": " (:error (first skipped))))]
+                     {:document document :changed? (pos? cleaned)
+                      :summary (str (cond (pos? cleaned) (str "Cleaned " cleaned (if (= cleaned 1) " molecule" " molecules"))
+                                          (seq skipped) "No geometry changed"
+                                          :else "Molecular geometry is already clean") skipped-note)})))))))
+
+(defn change-hydrogens! [session mode]
+  (let [explicit? (= :explicit mode)
+        title (if explicit? "Add explicit hydrogens" "Collapse explicit hydrogens")]
+    (run-structure-edit! session true
+      {:title title :apply-label "Apply hydrogens" :pending-label "Checking hydrogen counts…"
+       :failure-label "Could not change hydrogens"}
+      (fn [base selection]
+        (-> (chemistry/change-hydrogens base selection mode)
+            (.then (fn [{:keys [document count]}]
+                     {:document document :changed? (pos? count)
+                      :summary (if (pos? count)
+                                 (str (if explicit? "Added " "Collapsed ") count (if (= 1 count) " hydrogen" " hydrogens"))
+                                 (if explicit? "No attached hydrogens to make explicit" "No ordinary hydrogens to collapse"))})))))))
 
 (defn depict-aromatic! [{:keys [app-state] :as session} mode]
   (let [base (current session) selection (:selection @app-state)]
@@ -508,7 +532,7 @@
           handled?
           (cond
             (:gesture state) (gesture-key! session event (get-in state [:gesture :mode]) ring-key bond-properties)
-            (:cleanup-edit state) (placement-key session event key lower command finish-cleanup!)
+            (:structure-preview state) (placement-key session event key lower command finish-structure-preview!)
             (:reaction-edit state) (reaction-key session event state key lower command)
             (:reaction-extension state) (placement-key session event key lower command finish-extension!)
             (:alignment state)
@@ -654,7 +678,7 @@
 
 (defn leave-editor! [app-state]
   (swap! app-state (fn [state]
-                     (cond-> (dissoc state :item-menu :cleanup-edit :branch-edit)
+                     (cond-> (dissoc state :item-menu :structure-preview :branch-edit)
                        (:nudge state) editor/finish-nudge
                        (:gesture state) editor/cancel
                        (:space state) (dissoc :space :space-panned?)))))
@@ -1835,6 +1859,8 @@
         [menu-action session "Zoom in" #(zoom-at! session nil 1.25) {:title "⌘/Ctrl-+"}]
         [menu-action session "Zoom out" #(zoom-at! session nil (/ 1 1.25)) {:title "⌘/Ctrl--"}]]
        [menu-action session "Clean geometry…" #(clean! session true) {:title "L"}]
+       [menu-action session "Add explicit hydrogens…" #(change-hydrogens! session :explicit) {}]
+       [menu-action session "Collapse explicit hydrogens…" #(change-hydrogens! session :collapse) {}]
        [menu-action session "Drawing style…" #(swap! app-state editor/begin-style-edit) {:title "Shift-M" :dialog? true}]
        [menu-choice "Aromatic bonds" "" [["" "Choose…"] ["circle" "Delocalised rings"] ["bonds" "Bond lines"]]
         #(when (seq %) (depict-aromatic! session (keyword %)))]
@@ -2202,8 +2228,8 @@
           point (point session event)
           modifiers (modifiers session event)]
       (.focus canvas)
-      (if (and (:cleanup-edit @app-state) (not (:pan modifiers)))
-        (finish-cleanup! session false)
+      (if (and (:structure-preview @app-state) (not (:pan modifiers)))
+        (finish-structure-preview! session false)
         (do (.setPointerCapture canvas (.-pointerId event))
             (swap! app-state editor/pointer-down point modifiers))))))
 
@@ -2215,7 +2241,7 @@
 (defn canvas-double-click! [{:keys [app-state] :as session} event]
   (let [state @app-state]
     (when (and (#{:select :lasso} (:tool state))
-               (not-any? state [:reaction-edit :reaction-extension :alignment :cleanup-edit :branch-edit :alternative-edit]))
+               (not-any? state [:reaction-edit :reaction-extension :alignment :structure-preview :branch-edit :alternative-edit]))
       (let [point (point session event)
             document (editor/document state)]
         (when-let [[kind id :as item] (editor/target state point)]
@@ -2231,18 +2257,16 @@
               (do (swap! app-state assoc :selection #{item} :hover item)
                   (edit-item! session)))))))))
 
-(defn cleanup-controls [{:keys [app-state] :as session} {:keys [preview before?]}]
-  [:section.reaction-panel.reaction-row {:aria-label "Geometry cleanup preview"}
-   [:strong "Geometry cleanup"]
+(defn structure-preview-controls [{:keys [app-state] :as session} {:keys [preview before? title apply-label]}]
+  [:section.reaction-panel.reaction-row {:aria-label (str title " preview")}
+   [:strong title]
    [:div.reaction-actions
-    (when preview
-      [:<>
-       [:button {:type "button" :aria-pressed (boolean before?)
-                 :on-click #(swap! app-state assoc-in [:cleanup-edit :before?] true)} "Before"]
-       [:button {:type "button" :aria-pressed (not before?)
-                 :on-click #(swap! app-state assoc-in [:cleanup-edit :before?] false)} "After"]])
-    [:button {:type "button" :on-click #(finish-cleanup! session false) :title "Escape"} "Cancel"]
-    [:button {:type "button" :on-click #(finish-cleanup! session true) :title "Enter" :disabled (nil? preview)} "Apply cleanup"]]])
+    [:button {:type "button" :aria-pressed (boolean before?) :disabled (nil? preview)
+              :on-click #(swap! app-state assoc-in [:structure-preview :before?] true)} "Before"]
+    [:button {:type "button" :aria-pressed (and (some? preview) (not before?)) :disabled (nil? preview)
+              :on-click #(swap! app-state assoc-in [:structure-preview :before?] false)} "After"]
+    [:button {:type "button" :on-click #(finish-structure-preview! session false) :title "Escape"} "Cancel"]
+    [:button {:type "button" :on-click #(finish-structure-preview! session true) :title "Enter" :disabled (nil? preview)} apply-label]]])
 
 (defn editor-view [{:keys [app-state svg-element attach-canvas id-prefix] :as session} label]
   (let [state @app-state
@@ -2271,7 +2295,7 @@
      (cond
        (:alternative-edit state) [alternative-controls session (:alternative-edit state)]
        spacing [spacing-controls session spacing]
-       (:cleanup-edit state) [cleanup-controls session (:cleanup-edit state)]
+       (:structure-preview state) [structure-preview-controls session (:structure-preview state)]
        (:reaction-edit state)
        [reaction-panel/panel (:reaction-edit state)
         (fn [f & args] (apply swap! app-state update :reaction-edit reaction-edit/change f args))
@@ -2364,7 +2388,7 @@
                    [overlay (or (:document branch-copy) ring-document document)
                     (cond-> state (:target preview) (assoc :hover (:target preview))
                             (:attachment branch-copy) (assoc :selection (:selection branch-copy))
-                            (:cleanup-edit state) (assoc :hover nil))]
+                            (:structure-preview state) (assoc :hover nil))]
                    (when-let [pivot (get-in state [:gesture :branch-preview])]
                      [branch-overlay document pivot zoom])])])]
       (when (:atom-edit state) [atom-editor session])
@@ -2408,7 +2432,7 @@
           [:button {:type "submit" :disabled (str/blank? value)} "Insert"]]]])
      (when-not (:reaction-edit state)
        [:footer
-        (when-not (or inspector? (:reaction-extension state) (:cleanup-edit state) (:alternative-edit state))
+        (when-not (or inspector? (:reaction-extension state) (:structure-preview state) (:alternative-edit state))
           (cond alignment [alignment-controls session alignment]
                 branch [branch-controls session branch]
                 :else [active-tool-controls session state]))
@@ -2431,9 +2455,9 @@
              (when-let [placement (:reaction-extension state)] (editor/extension-status placement))
              (editor/join-status state) (editor/transform-status state)
              (get-in state [:gesture :drag-hint])
-             (:reaction-spacing-message (or (:gesture state) (:atom-edit state) (:bond-edit state) (:cleanup-edit state) state))
-             (when-let [cleanup (:cleanup-edit state)]
-               (if (:preview cleanup) (:summary cleanup) "Checking molecular geometry…"))
+             (:reaction-spacing-message (or (:gesture state) (:atom-edit state) (:bond-edit state) (:structure-preview state) state))
+             (when-let [{:keys [preview summary pending-label]} (:structure-preview state)]
+               (if preview summary pending-label))
              (when (get-in state [:gesture :connect-to]) "Release to connect to this atom")
              (when (= :template (:tool state)) (template-status state))
              (when (= :bridge (:tool state)) (:error (editor/bridge-preview state)))
