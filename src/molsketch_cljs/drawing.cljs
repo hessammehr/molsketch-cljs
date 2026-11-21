@@ -254,6 +254,15 @@
        (clipped-label document id origin toward width margin)
        origin))))
 
+(defn- clear-shifted-label [document id origin toward endpoint width margin]
+  ;; Parallel strokes normally share a trim plane. A shifted strip can still
+  ;; reach a script that the central axis clears.
+  (if (and (seq (atom-runs document id))
+           (let [ink (clipped-label document id origin toward width 0)]
+             (> (v/inner-product (v/displacement origin toward) (v/displacement endpoint ink)) 1e-8)))
+    (clipped-label document id origin toward width margin)
+    endpoint))
+
 (defonce ^:private visible-axis-cache (js/WeakMap.))
 
 (defn- clipped-axis [document a b width margin]
@@ -643,11 +652,13 @@
 (defn bond [document id]
   (let [b (get-in document [:bonds id]) [a z] (m/ends b)
         pa (get-in document [:nodes a :pos])
+        pz (get-in document [:nodes z :pos])
+        margin (get-in b [:style :margin])
         s (style document b) color (:color s) width (:line-width s)
         order (bond-draw-order b) display (:display b :solid)
         stereo? (#{:wedge :wedge-end :hash :hash-end :hollow :hollow-end} display)
         hollow? (#{:hollow :hollow-end} display)
-        [p q :as axis] (or (visible-bond-axis document a z (bond-clearance-width b s) (get-in b [:style :margin])) [pa pa])
+        [p q :as axis] (or (visible-bond-axis document a z (bond-clearance-width b s) margin) [pa pa])
         direction (v/normalize (v/displacement p q) 1)
         [dx dy] direction normal [(- dy) dx]
         shift #(v/translate %1 (v/scale normal %2))
@@ -702,9 +713,10 @@
                              (= order 2) (if (zero? side) [(/ spacing -2) (/ spacing 2)] [0 (* side spacing)])
                              (= order 1.5) [0 (* (if (zero? side) 1 side) spacing)]
                              :else [0])]
-           (map-indexed
+           (keep-indexed
             (fn [i offset]
               (let [stroke (stroke-display b i)
+                    stroke-width (if (= stroke :bold) (:bold-width s) width)
                     [start-inset end-inset] (cond
                                               (and centred? (= stroke :solid))
                                               [(or (centred-double-inset start-joins direction offset length) 0)
@@ -713,11 +725,15 @@
                                               (offset-bond-insets document b offset length)
                                               :else [0 0])
                     from (shift (v/translate p (v/scale direction start-inset)) offset)
-                    to (shift (v/translate q (v/scale direction (- end-inset))) offset)]
-                (with-meta (line from to (cond-> attrs
-                               (= stroke :bold) (assoc :stroke-width (:bold-width s))
+                    to (shift (v/translate q (v/scale direction (- end-inset))) offset)
+                    [from to] (if (zero? offset) [from to]
+                                (let [start (shift pa offset) end (shift pz offset)]
+                                  [(clear-shifted-label document a start end from stroke-width margin)
+                                   (clear-shifted-label document z end start to stroke-width margin)]))]
+                (when (pos? (v/inner-product direction (v/displacement from to)))
+                  (with-meta (line from to (cond-> (assoc attrs :stroke-width stroke-width)
                                (or (= stroke :dash) (and (= order 1.5) (pos? i)))
-                               (assoc :stroke-dasharray (str width " " (* width 2))))) {:key i}))) offsets))))]
+                               (assoc :stroke-dasharray (str width " " (* width 2))))) {:key i})))) offsets))))]
       {::axis axis})))
 
 (defn bond-primitives [[_ _ children]]

@@ -203,6 +203,26 @@
     (is (= 0 (get-in (axis turned 1) [1 0])))
     (is (= ordinary (axis document 1)))))
 
+(deftest parallel-strokes-clear-scripts-and-keep-the-chosen-gap
+  (doseq [[angle spacing] [[150 6.2] [165 4.2] [165 6.2] [225 6.2] [255 6.2]]]
+    (let [theta (* angle (/ js/Math.PI 180))
+          direction [(js/Math.cos theta) (js/Math.sin theta)]
+          normal [(- (second direction)) (first direction)]
+          document (-> (assoc m/blank :nodes {1 {:pos [0 0] :elem :C :isotope 13 :hydrogen-count 2}
+                                             2 {:pos (v/scale direction 25)}})
+                       (m/connect 1 2 {:order 2 :style {:bond-spacing-abs spacing}}))
+          strokes (mapv second (drawing/bond-primitives (drawing/bond document 3)))
+          offsets (mapv #(v/inner-product [(:x1 %) (:y1 %)] normal) strokes)
+          {:keys [style pos runs anchor]} (drawing/label-layout document 1)]
+      (is (= 2 (count strokes)))
+      (is (< (abs (- spacing (abs (apply - offsets)))) 1e-6))
+      (doseq [[{:keys [x1 y1 x2 y2 stroke-width]} distance] (map vector strokes offsets)]
+        (let [start (v/inner-product [x1 y1] direction)
+              ink (typography/label-clearance style {:text-anchor anchor} runs pos
+                                              (v/scale normal distance) theta 0 stroke-width)]
+          (is (>= (+ start 1e-6) ink) (str "The stroke overlaps the isotope at " angle "° and " spacing " pt"))
+          (is (> (v/inner-product [x2 y2] direction) start)))))))
+
 (defn- native-bond-polygons [svg]
   (for [{:keys [name attrs]} (:children (xml/element-tree (.-documentElement svg))) :when (= "path" name)]
     (mapv (fn [[x y]] [(* 0.05 (js/parseFloat x)) (* 0.05 (js/parseFloat y))])

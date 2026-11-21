@@ -4375,6 +4375,64 @@ test("compact toolbar draws and reopens a filled fused ring reaction", async t =
   assert.equal((await save("smiles")).toString().trim(), expected);
 });
 
+test("a widened double bond clears its isotope label", async t => {
+  const { page, canvas, tools, tool, drag, click, point, countBonds } = await drawing(t);
+  await tool("Double bond");
+  await page.keyboard.down("Alt");
+  await drag([540, 260], [486, 291]);
+  await page.keyboard.up("Alt");
+  await countBonds(1);
+  await tool("Text");
+  await click(540, 260);
+  const entry = page.getByRole("textbox", { name: "Atom or label" });
+  await entry.fill("¹³CH₂");
+  await entry.press("Enter");
+  const label = canvas.getByText("13CH2", { exact: true });
+  await label.waitFor();
+  await tool("Select");
+  const initial = await lineGeometry(canvas);
+  assert.equal(initial.length, 2);
+  await page.mouse.move(...await point([510, 277]));
+  await canvas.press("Enter");
+  const edit = page.getByRole("dialog", { name: "Edit bond" });
+  await edit.getByText("Dimensions", { exact: true }).click();
+  await edit.getByLabel("Stroke spacing (pt or %)", { exact: true }).fill("6.2 pt");
+  await edit.getByRole("button", { name: "Apply", exact: true }).click();
+  await edit.waitFor({ state: "detached" });
+  const check = async expected => {
+    const strokes = await lineGeometry(canvas);
+    assert.equal(strokes.length, 2);
+    const [a, b] = strokes.map(bondLength);
+    assert.ok(Math.abs(a - b) > 1, "Only the stroke heading into the label should shorten");
+    if (expected) strokes.flat().forEach((value, i) => near(value, expected.flat()[i], 0.0001));
+    return strokes;
+  };
+  const spaced = await check();
+  const status = page.getByRole("status");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), initial);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  await check(spaced);
+  await click(820, 469);
+  const save = format => saveChainFixture(page, tools, "isotope-wide-double", format);
+  const file = tools.getByText("File", { exact: true });
+  assert.equal((await save("smiles")).buffer.toString().trim(), "C=[13CH2]");
+  await screenshot(page, "isotope-wide-double.png");
+  for (const source of [await save("cdxml"), await save("cdx"), await save("svg")]) {
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await countBonds(1);
+    await label.waitFor();
+    await check(spaced);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "C=[13CH2]");
+  }
+});
+
 test("stretching double and triple bonds keeps the stroke spacing fixed", async t => {
   const { page, canvas, tool, drag, point, countBonds } = await drawing(t);
   for (const [key, y, count] of [["2", 220, 2], ["3", 390, 3]]) {

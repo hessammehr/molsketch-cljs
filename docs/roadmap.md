@@ -284,6 +284,7 @@ The standalone Chromium route walkthrough measured main toolbar heights of 43, 4
 - [x] Honour declared CDX font-table character sets and verify styled Unicode export in native ChemDraw.
 - [x] Calibrate automatic OH/NH2/Cl placement against 36 native angle examples; origins within 0.015pt and bond endpoints within 0.267pt.
 - [x] Use both label clearances on compact bonds, with a visual case for short alcohol and carbonyl bonds and a two-label N–O link. Test fully covered strokes, including stereobonds, and preserve the native endpoint comparisons.
+- [x] Shorten a parallel stroke if widening a bond would put it through an atom label. The inspector walkthrough draws a carbon-13 alkene from blank, widens its double bond, and verifies Undo, Redo and editable SVG, CDX and CDXML reopen. Isolated raster comparisons at 288 combinations of label, angle and stroke separation found five overlaps before the change and zero after. The private full-reference SVG export is byte-identical.
 - [x] Clip single straight strokes using the painted width and label margin. The two shallow C–Cl endpoints agree with the native control within 0.025pt. All 36 control endpoints agree within 0.12pt.
 - [ ] Grow independent native expected renders and tighten geometry comparisons for every resolved discrepancy; snapshots alone do not prove aesthetic correctness.
 - [x] CDXML Open/Save, paste/drop, exact untouched-source retention, typed property conversion, and preservation/loss diagnostics.
