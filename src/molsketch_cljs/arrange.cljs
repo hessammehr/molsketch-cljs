@@ -312,8 +312,12 @@
 
 (defn scale [document selection factor origin]
   (if (= 1 factor) document
-    (let [origin (or origin (center (bounds document selection)))]
-      (transform-artwork document selection #(v/transform-with-origin (fn [p] (v/scale p factor)) % origin)))))
+    (let [origin (or origin (center (bounds document selection)))
+          resize #(v/transform-with-origin (fn [p] (v/scale p factor)) % origin)]
+      (if-let [[id caption] (single-caption document selection)]
+        (let [size (:font-size (drawing/style document caption))]
+          (assoc-in document [:objects id] (captions/scale-type (update caption :pos resize) size factor)))
+        (transform-artwork document selection resize)))))
 
 (defn placement-center [document selection]
   (let [selection (m/expand-selection document selection)
@@ -346,7 +350,7 @@
         grips (mapv (fn [i p]
                       (cond-> {:id i :operation (if pair :stretch :scale) :point p
                                :opposite (anchors (mod (+ i 2) 4))}
-                        pair (assoc :anchor (anchors i))))
+                        (or pair to-world) (assoc :anchor (anchors i))))
                     (range 4) corners)]
     (cond-> {:corners corners :top (point top) :center (point pivot) :zoom zoom
              :handles (conj grips {:id :rotation :operation :rotate :point (point [x (- (second top) (/ 16 zoom))])})}
@@ -365,7 +369,6 @@
 (defn- caption-frame [document {:keys [pos rotation] :or {rotation 0} :as caption} zoom]
   (when-let [[a b] (typography/bounds (drawing/style document caption) caption (captions/runs caption) pos)]
     (-> (box-frame (into a b) zoom nil (partial typography/caption-point pos rotation))
-        (update :handles #(vector (peek %)))
         (assoc :caption? true))))
 
 (defn selection-frame [document selection zoom]
@@ -395,8 +398,9 @@
         [factor factor])
       (mapv (fn [axis limit] (max limit (/ (v/inner-product axis to) (v/inner-product axis from)))) axes minimum))))
 
-(defn frame-transform [{:keys [center zoom pair]} {:keys [operation point opposite anchor]} start end {:keys [alt shift]}]
-  (let [to (v/translate point (v/displacement start end))]
+(defn frame-transform [{:keys [center zoom pair caption?]} {:keys [operation point opposite anchor]} start end {:keys [alt shift]}]
+  (let [delta (v/displacement start end)
+        to (v/translate point delta)]
     (case operation
       :rotate (let [axis (v/displacement center to)]
                 (when (> (* zoom (v/len axis)) 2)
@@ -404,8 +408,8 @@
                         step (if shift 45 15)]
                     {:pivot center :operation :rotate :value (if alt angle (* step (js/Math.round (/ angle step))))})))
       :scale (let [pivot (if alt center opposite)
-                   axis (v/displacement pivot point)
-                   raw (/ (v/inner-product axis (v/displacement pivot to)) (v/len-squared axis))
+                   axis (v/displacement pivot (if caption? anchor point))
+                   raw (+ 1 (/ (v/inner-product axis delta) (v/len-squared axis)))
                    factor (if shift (/ (js/Math.round (* 10 raw)) 10) raw)
                    minimum (/ 4 (* zoom (v/len axis)))]
                {:pivot pivot :operation :scale :value (max minimum factor)})

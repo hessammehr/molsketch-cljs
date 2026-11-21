@@ -819,9 +819,10 @@
             ^{:key id} [:rect.transform-grip.scale-grip {:x (- x s) :y (- y s) :width (* 2 s) :height (* 2 s)
                                                         :class (if (even? id) "scale-nwse" "scale-nesw")
                                                         :fill "white" :data-transform-handle id}
-                         [:title (if (= operation :stretch)
-                                   "Resize brackets · Alt from centre · Shift keeps proportions"
-                                   "Drag to resize · Alt from centre · Shift for 10% steps")]]))])]))
+                         [:title (cond
+                                   (= operation :stretch) "Resize brackets · Alt from centre · Shift keeps proportions"
+                                   caption? "Resize text · Alt from centre · Shift for 10% steps"
+                                   :else "Drag to resize · Alt from centre · Shift for 10% steps")]]))])]))
 
 (defn alignment-overlay [{:keys [reference-box reference-bond] {[a b] :ends} :guide} zoom]
   (let [pad (/ 3 zoom)]

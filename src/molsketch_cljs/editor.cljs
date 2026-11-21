@@ -939,7 +939,8 @@
     (cond
       (= :transform mode)
       (cond
-        (:pair frame) (arrange/selection-frame (document state) selection (:zoom frame))
+        (or (:pair frame) (and (:caption? frame) (= :scale (:operation transformation))))
+        (arrange/selection-frame (document state) selection (:zoom frame))
         transformation (arrange/moved-frame frame transformation (document state) selection)
         :else frame)
       (and (#{:select :lasso} (:tool state)) (not (#{:box :lasso} mode)))
@@ -2484,9 +2485,7 @@
                   (and inherit-size? (contains? (:style caption) :font-size)) (update :style dissoc :font-size)
                   (and inherit-size? (some :size runs))
                   (captions/with-runs (captions/compact (map #(dissoc % :size) runs)))
-                  resized? (assoc-in [:style :font-size] (* (:font-size (drawing/style base caption)) (/ size initial-size)))
-                  (and resized? (some :size runs))
-                  (captions/with-runs (mapv #(cond-> % (:size %) (update :size * (/ size initial-size))) runs)))
+                  resized? (captions/scale-type (:font-size (drawing/style base caption)) (/ size initial-size)))
         {:keys [step side original-side entry]} condition
         object (cond
                  blank? (if existing? caption (position-caption base nil caption condition))

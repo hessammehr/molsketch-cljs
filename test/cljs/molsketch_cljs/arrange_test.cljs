@@ -309,7 +309,7 @@
         turn #(v/transform-with-origin (fn [point] (v/rotate-degrees point 40)) % pivot)
         grouped (arrange/rotate document (m/all-items document) 40 pivot)
         placed (arrange/transform document selection {:at [40 100] :angle 30})]
-    (is (= [:rotate] (mapv :operation handles)))
+    (is (= [:scale :scale :scale :scale :rotate] (mapv :operation handles)))
     (is (< (v/distance pivot (:center frame)) 1e-9))
     (is (every? #(< % 1e-9) (map v/distance (:corners frame) (map turn corners))))
     (is (= -10 (rotation rotated)))
@@ -318,6 +318,51 @@
     (is (< (v/distance [40 100] (arrange/placement-center placed selection)) 1e-9))
     (is (= (:runs caption) (get-in rotated (conj item :runs)) (get-in placed (conj item :runs))))
     (is (= (:nodes document) (:nodes rotated)))))
+
+(deftest a-caption-scales-its-mixed-type-around-the-chosen-ink-corner
+  (let [id 50
+        caption {:kind :text :pos [60 40] :rotation 35 :text "H2O\nYield"
+                 :style {:font-size 12 :line-height 1.4}
+                 :text-anchor "middle"
+                 :runs [{:text "H"} {:text "2" :face 32 :size 9} {:text "O\n"} {:text "Yield" :face 1 :size 10}]}
+        document (assoc-in ethanol [:objects id] caption)
+        selection #{[:objects id]}
+        {:keys [center handles] :as frame} (arrange/selection-frame document selection 2.5)
+        {:keys [point anchor opposite] :as grip} (handles 2)
+        motion (v/scale (v/displacement opposite anchor) 0.5)
+        transformation (fn [modifiers] (arrange/frame-transform frame grip point (v/translate point motion) modifiers))
+        resized (arrange/scale document selection 1.5 opposite)
+        object (get-in resized [:objects id])
+        scaled-type (dissoc object :pos)
+        rescaled-figure (arrange/scale document (m/all-items document) 1.5 nil)
+        corners (drawing/caption-corners document caption)
+        moved (drawing/caption-corners resized object)
+        expected (map #(v/transform-with-origin (fn [p] (v/scale p 1.5)) % opposite) corners)]
+    (is (= {:pivot opposite :operation :scale :value 1.5} (transformation {})))
+    (is (= center (:pivot (transformation {:alt true}))))
+    (is (close? 2 (:value (transformation {:alt true}))))
+    (is (every? #(< % 1e-8) (map v/distance moved expected)))
+    (is (= 18 (get-in object [:style :font-size])))
+    (is (= [nil 13.5 nil 15] (mapv :size (:runs object))))
+    (is (= [nil 32 nil 1] (mapv :face (:runs object))))
+    (is (= 35 (:rotation object)))
+    (is (= scaled-type (dissoc (get-in (arrange/transform document selection {:factor 1.5}) [:objects id]) :pos)))
+    (is (= (dissoc caption :pos) (dissoc (get-in rescaled-figure [:objects id]) :pos)))
+    (is (= (:nodes document) (:nodes resized)))))
+
+(deftest native-caption-resizing-retains-its-style-and-stationary-chemistry
+  (let [initial (cdxml/read (fs/readFileSync "test/fixtures/transfer/resized-caption.cdxml" "utf8"))
+        native (-> (fs/readFileSync "test/fixtures/native/resized-caption.cdx") cdx/read chemdraw/read)
+        id (ffirst (:objects initial))
+        scaled (arrange/scale initial #{[:objects id]} 1.5 nil)
+        caption #(first (vals (:objects %)))
+        runs #(mapv (juxt :text :face :size) (:runs (caption %)))
+        coordinates #(sort (map :pos (vals (:nodes %))))]
+    (is (= [15 15 15] (mapv :size (:runs (caption initial)))))
+    (is (= [["Yield in H" 0 22.5] ["2" 32 22.5] ["O" 0 22.5]] (runs scaled) (runs native)))
+    (is (= 30 (:rotation (caption initial)) (:rotation (caption scaled)) (:rotation (caption native))))
+    (is (= (coordinates initial) (coordinates native)))
+    (is (= 6 (count (:bonds initial)) (count (:bonds native))))))
 
 (deftest direct-caption-rotation-agrees-with-the-native-save
   (let [input (cdxml/read (fs/readFileSync "test/fixtures/transfer/rotated-yield.cdxml" "utf8"))

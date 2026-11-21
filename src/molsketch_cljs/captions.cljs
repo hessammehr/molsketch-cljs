@@ -1,5 +1,5 @@
 (ns molsketch-cljs.captions
-  "Edit styled ranges using DOM text offsets."
+  "Edit styled captions and their runs."
   (:require [clojure.string :as str]))
 
 (defn chemical-charge-glyph [run]
@@ -12,6 +12,11 @@
 
 (defn text [runs]
   (apply str (map :text runs)))
+
+(defn scale-type [caption point-size factor]
+  (cond-> (assoc-in caption [:style :font-size] (* point-size factor))
+    (some :size (:runs caption))
+    (update :runs #(mapv (fn [run] (cond-> run (:size run) (update :size * factor))) %))))
 
 (defn compact [runs]
   (reduce (fn [result run]

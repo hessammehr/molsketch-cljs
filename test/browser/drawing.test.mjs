@@ -2261,6 +2261,96 @@ test("rotate newly drawn caption text directly on the canvas", async t => {
   }
 });
 
+test("resize angled caption type from a canvas corner", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  await tool("Benzene");
+  await click(270, 250);
+  await countBonds(6);
+  const bonds = await lineGeometry(canvas);
+  await tool("Text");
+  await click(380, 290);
+  const field = page.getByRole("textbox", { name: "Caption", exact: true });
+  await field.fill("Yield in H2O");
+  await field.press("Enter");
+  await field.waitFor({ state: "detached" });
+  const caption = canvas.locator("text").filter({ hasText: "Yield in H2O" });
+  await tool("Select");
+  await caption.click();
+  await canvas.press("]");
+  await canvas.press("]");
+  const frame = canvas.locator("[data-transform-frame] polygon");
+  const grip = canvas.locator('[data-transform-handle="2"]');
+  await grip.waitFor();
+  await page.waitForFunction(() => [...document.querySelectorAll("svg.canvas text[transform]")].some(el =>
+    el.textContent === "Yield in H2O" && el.getAttribute("transform").startsWith("rotate(30 ")));
+  const corners = () => frame.evaluate(el => Array.from(el.points, p => {
+    const measured = new DOMPoint(p.x, p.y).matrixTransform(el.getScreenCTM());
+    return [measured.x, measured.y];
+  }));
+  const [opposite, , corner] = await corners();
+  const angle = Math.PI / 6;
+  const axis = [
+    corner[0] - opposite[0] - 16 * (Math.cos(angle) - Math.sin(angle)),
+    corner[1] - opposite[1] - 16 * (Math.sin(angle) + Math.cos(angle)),
+  ];
+  const target = corner.map((value, i) => value + 0.47 * axis[i]);
+  const waitSize = size => page.waitForFunction(size => {
+    const text = [...document.querySelectorAll("svg.canvas text")].find(el => el.textContent === "Yield in H2O");
+    return text && Math.abs(Number(text.querySelector("tspan")?.getAttribute("font-size")) - size) < 0.05;
+  }, size);
+  const startDrag = async () => {
+    await page.mouse.move(...corner);
+    await page.mouse.down();
+    await page.mouse.move(...target, { steps: 6 });
+  };
+  await startDrag();
+  await waitSize(14.7);
+  await page.keyboard.down("Shift");
+  await waitSize(15);
+  near(Math.hypot(...(await corners())[0].map((value, i) => value - opposite[i])), 0, 0.05);
+  await page.keyboard.down("Alt");
+  await waitSize(19);
+  const [a, , b] = await corners();
+  for (let i = 0; i < 2; i++) near(a[i] + b[i], opposite[i] + corner[i], 0.05);
+  await page.keyboard.up("Alt");
+  await waitSize(15);
+  await screenshot(page, "resizing-angled-caption.png");
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await waitSize(10);
+  await startDrag();
+  await waitSize(15);
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  await waitSize(15);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  await canvas.press("ControlOrMeta+z");
+  await waitSize(10);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitSize(15);
+
+  const file = tools.getByText("File", { exact: true });
+  for (const format of ["cdxml", "cdx", "svg"]) {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
+    const name = `resized-caption.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles({
+      name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()),
+    });
+    await countBonds(6);
+    await waitSize(15);
+    assert.match(await caption.getAttribute("transform"), /^rotate\(30 /);
+    near(Number(await caption.locator("tspan").filter({ hasText: /^2$/ }).getAttribute("font-size")), 11.25);
+  }
+});
+
 test("edit a rotated ChemDraw caption in place and reopen the exported drawing", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t);
   const source = await readFile(new URL("../fixtures/native/expanded-condensed-radical-marks.cdxml", import.meta.url));
