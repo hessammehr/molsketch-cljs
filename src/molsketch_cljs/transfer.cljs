@@ -8,6 +8,7 @@
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.native :as native]
             [molsketch-cljs.formats.molfile :as molfile]
+            [molsketch-cljs.formats.rxn :as rxn]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reaction-smiles :as reaction-smiles]
             [molsketch-cljs.chemistry :as chemistry]))
@@ -57,6 +58,7 @@
   (let [source text text (str/trimr text) name (str/lower-case (or filename ""))]
     (try
       (cond
+        (or (str/ends-with? name ".rxn") (re-find #"^\uFEFF?\$RXN\b" text)) (js/Promise.resolve (rxn/read source style))
         (str/starts-with? (str/triml text) "{") (js/Promise.resolve (native/read text))
         (svg/data-url? (str/triml text)) (js/Promise.resolve (svg/read-data-url (str/triml text)))
         (re-find #"<CDXML\b" text) (restore-native-aromatic (cdxml/read source))

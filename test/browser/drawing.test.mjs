@@ -7902,6 +7902,120 @@ test("shape a Bézier equilibrium pair from blank and reopen both native exports
   }
 });
 
+test("export one mapped step of a drawn route as RXN and reopen it for editing", async t => {
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  const status = page.getByRole("status");
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const firstShaftPoint = () => shafts.first().evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  async function save(format, selection = false) {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const prefix = selection ? "Save selection as " : "Save ";
+    const [download] = await Promise.all([page.waitForEvent("download"),
+      tools.getByRole("button", { name: prefix + format.toUpperCase(), exact: true }).click()]);
+    const name = "mapped-rxn-step." + format;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder && format !== "smiles") await download.saveAs(resolve(folder, name));
+    return { name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) };
+  }
+
+  await tool("Ring");
+  await click(220, 345);
+  await click(620, 345);
+  await tool("5-ring");
+  await click(1020, 345);
+  await countBonds(17);
+  await tool("Bond");
+  for (const [x, oxygen] of [[256, 292], [584, 548]]) {
+    await click(x, 345);
+    await page.mouse.move(...await point([oxygen, 345]));
+    await canvas.press("o");
+  }
+  await countBonds(19);
+  await tool("Double bond");
+  await click(273, 345);
+  await click(593, 329.4);
+  await tool("Select");
+  await click(412, 180);
+  await canvas.press("n");
+  await canvas.getByText("N", { exact: true }).waitFor();
+
+  await tool("Arrow");
+  await drag([220, 345], [620, 345]);
+  await drag([620, 345], [1020, 345]);
+  await shafts.nth(1).waitFor({ state: "attached" });
+  await tool("Select");
+  await page.mouse.click(...await firstShaftPoint());
+  await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+  await scheme.getByLabel("Pick reaction role").selectOption("above");
+  await click(412, 180);
+  await scheme.getByLabel("Pick reaction role").selectOption("atom-map");
+  await click(292, 345);
+  await click(548, 345);
+  await scheme.getByRole("button", { name: "Apply scheme", exact: true }).click();
+  await scheme.waitFor({ state: "detached" });
+
+  await page.mouse.move(...await firstShaftPoint());
+  await canvas.press("t");
+  const condition = page.getByRole("dialog", { name: "Add reaction condition", exact: true });
+  await condition.getByRole("textbox", { name: "Reaction condition" }).fill("Ambient");
+  await condition.getByRole("button", { name: "Place", exact: true }).click();
+  await condition.waitFor({ state: "detached" });
+
+  await file.click();
+  await tools.getByLabel("Export format").selectOption("rxn");
+  await tools.getByRole("button", { name: "Save RXN", exact: true }).click();
+  await status.getByText(/RXN holds one step/).waitFor();
+  await tool("Select");
+  await page.mouse.click(...await firstShaftPoint());
+  const identity = (await save("smiles", true)).buffer.toString().trim();
+  assert.equal(identity, "C1CCC(=[O:1])CC1>N>C1=C([OH:1])CCCC1");
+  const reaction = await save("rxn", true);
+  assert.match(reaction.buffer.toString(), /^\$RXN\n/);
+  assert.equal(reaction.buffer.toString().split("\n")[4], "  1  1  1");
+  await status.getByText(/condition text/).waitFor();
+  await screenshot(page, "mapped-rxn-route.png");
+
+  await file.click();
+  await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+  await countBonds(0);
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles(reaction);
+  await countBonds(14);
+  assert.equal(await shafts.count(), 1);
+  assert.equal(await canvas.getByText("Ambient", { exact: true }).count(), 0);
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  await page.mouse.click(...await firstShaftPoint());
+  await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+  await scheme.getByLabel("Pick reaction role").selectOption("atom-map");
+  await canvas.locator('[data-atom-map="existing"]').first().waitFor();
+  await scheme.getByRole("button", { name: "Cancel", exact: true }).click();
+  await scheme.waitFor({ state: "detached" });
+  await screenshot(page, "mapped-rxn-reopened.png");
+
+  await file.click();
+  await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+  await countBonds(0);
+  const [clientX, clientY] = await point([520, 400]);
+  await canvas.evaluate((element, { name, bytes, clientX, clientY }) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File([new Uint8Array(bytes)], name));
+    element.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true,
+      dataTransfer, clientX, clientY, shiftKey: true }));
+  }, { name: reaction.name, bytes: [...reaction.buffer], clientX, clientY });
+  await status.getByText(/Click or press Enter to place/).waitFor();
+  await canvas.press("Enter");
+  await countBonds(14);
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(0);
+});
+
 test("save a mapped reaction with both shafts of its Bézier equilibrium arrow", async t => {
   const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
   const file = tools.getByText("File", { exact: true });
@@ -8613,7 +8727,7 @@ test("preview geometry cleanup from a bond and keep its mechanism arrow attached
   const open = async () => {
     await page.mouse.click(...await point([552, 295]), { button: "right" });
     await page.getByRole("menuitem", { name: "Clean up molecule…", exact: true }).click();
-    await panel.getByRole("button", { name: "After", exact: true }).waitFor();
+    await panel.getByRole("button", { name: "After", exact: true, pressed: true }).waitFor();
   };
   async function save(name) {
     await tools.getByText("File", { exact: true }).click();

@@ -28,6 +28,7 @@
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.native :as native]
+            [molsketch-cljs.formats.rxn :as rxn]
             [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.printing :as printing]
             [molsketch-cljs.transfer :as transfer]
@@ -37,7 +38,7 @@
 (defn message! [{:keys [app-state]} text] (swap! app-state assoc :message text))
 (defn current [{:keys [app-state]}] (editor/document @app-state))
 (defn exported [{:keys [app-state] :as session}] (m/copy-document (current session) (:selection @app-state)))
-(defn exported-smiles [{:keys [app-state] :as session}]
+(defn exported-reaction [{:keys [app-state] :as session}]
   (reaction-smiles/selection-document (current session) (:selection @app-state)))
 
 (defn new-drawing! [{:keys [app-state] :as session}]
@@ -132,7 +133,7 @@
           (catch :default error (failed! error)))))))
 
 (defn copy-smiles! [session]
-  (-> (js/Promise.resolve (exported-smiles session))
+  (-> (js/Promise.resolve (exported-reaction session))
       (.then transfer/copy-smiles) (.then #(message! session %))
       (.catch #(message! session (str "Could not copy SMILES: " (.-message %))))))
 
@@ -289,6 +290,10 @@
                  warnings)))
     :smiles (-> (reaction-smiles/write document)
                 (.then #(transfer/download (str % "\n") "chemical/x-daylight-smiles" "structure.smi")))
+    :rxn (-> (rxn/write document)
+             (.then (fn [{:keys [text warnings]}]
+                      (transfer/download text "chemical/x-mdl-rxnfile" "reaction.rxn")
+                      warnings)))
     :native (transfer/download (native/write document) "application/edn" "drawing.molsketch")))
 
 (defn- export-message [document format format-warnings]
@@ -297,7 +302,8 @@
                         :cdx (chemdraw/export-warnings document)
                         :cdxml (cdxml/export-warnings document)
                         (:mol :sdf) (concat (chemdraw/radical-warnings document) format-warnings)
-                        :smiles (reaction-smiles/warnings document) nil))]
+                        :smiles (reaction-smiles/warnings document)
+                        :rxn (concat (chemdraw/radical-warnings document) format-warnings) nil))]
     (cond
       warnings (str/join " " warnings)
       (and (#{:mol :sdf} format) (some #(not= :bracket (:kind %)) (vals (:objects document))))
@@ -307,7 +313,7 @@
 (defn save! [session format & [selection? chemdraw-stereobonds?]]
   (let [document (cond
                    (not selection?) (current session)
-                   (= format :smiles) (exported-smiles session)
+                   (#{:smiles :rxn} format) (exported-reaction session)
                    :else (exported session))]
     (-> (js/Promise.resolve document)
         (.then (fn [document]
@@ -1577,7 +1583,7 @@
       [menu-action session "New drawing" #(new-drawing! session)]
       [:button {:type "button" :on-click #(some-> (.closest (.-currentTarget %) "details")
                                                    (.querySelector "input[type=file]") .click)} "Open…"]
-      [:input {:type "file" :hidden true :accept ".cdx,.cdxml,.molsketch,.edn,.svg,.mol,.sdf,.smi,.smiles"
+      [:input {:type "file" :hidden true :accept ".cdx,.cdxml,.molsketch,.edn,.svg,.mol,.sdf,.rxn,.smi,.smiles"
                :on-change #(let [input (.-target %)]
                              (when-let [file (aget (.-files input) 0)]
                                (close-menu! (.closest input "details"))
@@ -1589,7 +1595,7 @@
       [:div.toolbox-rule]
       [menu-choice "Export format" (name export-format)
        [["svg" "SVG"] ["emf" "EMF"] ["pdf" "PDF"] ["cdx" "CDX"] ["cdxml" "CDXML"]
-        ["mol" "MOL"] ["sdf" "SDF"] ["smiles" "SMILES"]]
+        ["mol" "MOL"] ["sdf" "SDF"] ["rxn" "RXN"] ["smiles" "SMILES"]]
        #(swap! app-state assoc :export-format (keyword %))]
       (when (and (#{:cdx :cdxml} export-format) (some :tetrahedral-order (vals (:nodes (current session)))))
         [:label.toolbox-check {:title "Draw stored stereochemistry as wedges or hashes in this export copy"}
@@ -2427,7 +2433,7 @@
                                                   (swap! app-state dissoc :structure-input)
                                                   (some-> @svg-element .focus))}
          [:label {:for (str id-prefix "-chemical-input")} "Insert a structure"]
-         [:textarea {:id (str id-prefix "-chemical-input") :auto-focus true :value value :placeholder "Paste molecule or reaction SMILES, a MOL/SDF record, or molsketch SVG"
+         [:textarea {:id (str id-prefix "-chemical-input") :auto-focus true :value value :placeholder "Paste SMILES, MOL/SDF, RXN, or molsketch SVG"
                      :on-change #(swap! app-state assoc-in [:structure-input :value] (.-value (.-target %)))}]
          (when (reaction-smiles/multiple-reaction-records? value)
            [:label.link-reaction-steps {:title "Reuse intermediates with matching structure, stereochemistry and atom maps"}

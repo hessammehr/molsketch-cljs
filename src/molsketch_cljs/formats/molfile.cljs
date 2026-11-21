@@ -321,16 +321,18 @@
                  (= (select-keys bond [:nodes :ends :order :display :mol-stereo])
                     (select-keys (get-in baseline [:bonds id]) [:nodes :ends :order :display :mol-stereo]))) (:bonds document))))
 
+(defn v3000-required? [document]
+  (or (seq (m/stereo-groups document)) (> (count (:nodes document)) 999) (> (count (:bonds document)) 999)
+      (some m/dative-bond? (vals (:bonds document)))
+      (some #(> (:atom-map % 0) 999) (vals (:nodes document)))
+      (some #(> (count (get-in % [:element-list :elements])) 16) (vals (:nodes document)))
+      (some #(or (seq (:head-bonds %)) (seq (:bond-pairs %))) (:mol-sgroups document))))
+
 (defn write [document]
   (if (and (not (contains? document :mol-sgroups))
            (source-matches? document (get-in document [:mol-source :baseline])))
     (get-in document [:mol-source :text])
-    ((if (or (seq (m/stereo-groups document)) (> (count (:nodes document)) 999) (> (count (:bonds document)) 999)
-             (some m/dative-bond? (vals (:bonds document)))
-             (some #(> (:atom-map % 0) 999) (vals (:nodes document)))
-             (some #(> (count (get-in % [:element-list :elements])) 16) (vals (:nodes document)))
-             (some #(or (seq (:head-bonds %)) (seq (:bond-pairs %))) (:mol-sgroups document)))
-       write-v3000 write-v2000) document)))
+    ((if (v3000-required? document) write-v3000 write-v2000) document)))
 
 (defn sdf-properties [text]
   (let [finish (fn [result name lines] (if name (assoc result name (str/join "\n" lines)) result))]

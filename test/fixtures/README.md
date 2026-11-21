@@ -38,6 +38,8 @@ The drawing-colours sheet exercises the eight palette colours at reference-scale
 
 The branched repeat-unit sheet checks native-scale square and round marks crossing three and four bonds. The tests reopen each bracket’s crossing-bond list from CDX and CDXML, preserve it through copies, and check that removing a crossing invalidates the group.
 
+The RXN control comes from a two-step route drawn in the standalone browser. The downloaded step carries cyclohexanone, ammonia, the enol, and the shared oxygen map. The ChemDraw CDXML and SVG record its independent readback and placement at the native scale. Two further RXN files come directly from ChemDraw V2000 and V3000 saves of the exact-bond-length control. Both retain the E alkene, tetrahedral configuration, and elongated bond. [CTfile Formats](https://www.wincept.eu/toxlab/pdf/ctfile.pdf)
+
 The CTfile repeat sheet starts from independently assembled V2000 and V3000 records. It checks the imported bracket silhouettes, a head-to-head repeat, and a ladder repeat with explicit pairs and non-sequential source bond IDs. RDKit independently reads the resulting SDF groups. [BIOVIA CTfile Formats](https://www.wincept.eu/toxlab/pdf/ctfile.pdf)
 
 The pastel ring-fill sheet records all six approved swatches on benzene, a coloured 18-membered crown ether, and individually filled faces of quinoline. It captures layering under bond strokes, atom labels, and delocalisation circles. Focused tests cover face selection in spiro systems, history, motion, topology changes, and EMF paths. The synthetic closed-curve CDXML control checks a straight-sided fill with implicit closing and identifies its owner when two pages share atom coordinates.

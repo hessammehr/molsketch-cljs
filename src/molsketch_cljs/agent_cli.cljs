@@ -8,6 +8,7 @@
             [molsketch-cljs.reaction-smiles :as reaction-smiles]
             [molsketch-cljs.transfer :as transfer]
             [molsketch-cljs.formats.native :as native]
+            [molsketch-cljs.formats.rxn :as rxn]
             [molsketch-cljs.formats.ket :as ket]
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.formats.emf :as emf]
@@ -15,7 +16,7 @@
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.chemistry :as chemistry]))
 
-(def usage "molsketch agent — --input FILE | --new, [--link-steps], [--plan JSON_FILE | -], [--inspect JSON_FILE], [--chemdraw-stereobonds], [--write FILE]…\nOutputs: .molsketch .svg .emf .cdx .cdxml .mol .sdf .smi. Without --inspect, prints the drawing snapshot.")
+(def usage "molsketch agent — --input FILE | --new, [--link-steps], [--plan JSON_FILE | -], [--inspect JSON_FILE], [--chemdraw-stereobonds], [--write FILE]…\nOutputs: .molsketch .svg .emf .cdx .cdxml .mol .sdf .rxn .smi. Without --inspect, prints the drawing snapshot.")
 
 (defn options [args]
   (loop [args args result {:write []}]
@@ -51,7 +52,7 @@
   (let [extension (str/lower-case (path/extname filename))]
     (cond-> (vec (case extension ".cdx" (chemdraw/export-warnings document) ".cdxml" (cdxml/export-warnings document)
                       (".svg" ".emf") (drawing/artwork-warnings document)
-                      (".mol" ".sdf") (chemdraw/radical-warnings document)
+                      (".mol" ".sdf" ".rxn") (chemdraw/radical-warnings document)
                       (".smi" ".smiles") (reaction-smiles/warnings document) []))
       (and (#{".mol" ".sdf"} extension) (some #(not= :bracket (:kind %)) (vals (:objects document))))
       (conj "This chemical format omits captions and arrows; retain the drawing or SVG as well."))))
@@ -59,8 +60,9 @@
 (defn encode-file [document filename]
   (let [extension (str/lower-case (path/extname filename))
         warnings (export-warnings document filename)]
-    (if (#{".mol" ".sdf"} extension)
-      (-> (chemistry/export-ctfile document (if (= ".mol" extension) :mol :sdf))
+    (if (#{".mol" ".sdf" ".rxn"} extension)
+      (-> (if (= ".rxn" extension) (rxn/write document)
+              (chemistry/export-ctfile document (if (= ".mol" extension) :mol :sdf)))
           (.then (fn [{:keys [text] :as result}]
                    {:path filename :content text :warnings (into warnings (:warnings result))})))
       (-> (js/Promise.resolve (encode document filename))

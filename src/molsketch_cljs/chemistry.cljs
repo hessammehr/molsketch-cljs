@@ -58,21 +58,23 @@
     (cond-> (select-keys document [:nodes :bonds :name :mol-chiral :mol-scale])
       (seq brackets) (assoc :brackets brackets))))
 
-(defn display-mol [document]
-  (let [document (normalize-display document (:bond-length m/default-style))
-        groups (get-in document [:mol-source :groups])]
-    (if (and (seq groups) (not-any? #(= :unsupported-mol (:kind %)) (:warnings document)))
-      (try
-        (let [displayed (reduce (fn [doc {:keys [type label atoms] :as group}]
-                                  (if (= "SRU" type)
-                                    (mol-repeats/display doc group)
-                                    (first (abbreviations/condense doc (into #{} (map #(vector :nodes %)) atoms) label nil))))
-                                document groups)]
-          (assoc-in displayed [:mol-source :display-baseline] (mol-display-geometry displayed)))
-        (catch ExceptionInfo error
-          (update document :warnings conj {:kind :unsupported-mol
-                                           :message (str "Could not display MOL groups. " (.-message error))})))
-      document)))
+(defn display-mol
+  ([document] (display-mol document (:bond-length m/default-style)))
+  ([document length]
+   (let [document (normalize-display document length)
+         groups (get-in document [:mol-source :groups])]
+     (if (and (seq groups) (not-any? #(= :unsupported-mol (:kind %)) (:warnings document)))
+       (try
+         (let [displayed (reduce (fn [doc {:keys [type label atoms] :as group}]
+                                   (if (= "SRU" type)
+                                     (mol-repeats/display doc group)
+                                     (first (abbreviations/condense doc (into #{} (map #(vector :nodes %)) atoms) label nil))))
+                                 document groups)]
+           (assoc-in displayed [:mol-source :display-baseline] (mol-display-geometry displayed)))
+         (catch ExceptionInfo error
+           (update document :warnings conj {:kind :unsupported-mol
+                                            :message (str "Could not display MOL groups. " (.-message error))})))
+       document))))
 
 (defn read-mol [text]
   (display-mol (molfile/read text)))
@@ -798,6 +800,15 @@
                (constantly graph)))
     (js/Promise.resolve graph)))
 
+(defn prepare-ctfile-graphs [graphs]
+  (-> (js/Promise.all (into-array (map preserve-absolute-ctfile-stereo graphs)))
+      (.then (fn [prepared]
+               (-> (js/Promise.all
+                    (into-array (for [graph (array-seq prepared)
+                                      :when (some :tetrahedral-order (vals (:nodes graph)))]
+                                  (with-chemical-graph graph (constantly true)))))
+                   (.then #(vec prepared)))))))
+
 (defn export-ctfile [document format]
   (let [graph (mol-graph document)
         graphs (if (= format :sdf) (sdf-documents graph) [graph])]
@@ -808,14 +819,8 @@
                        warnings (mol-warnings document format promoted?)]
                    (if (and (= format :mol) (not promoted?) (original-mol? document))
                      {:text (get-in document [:mol-source :text]) :warnings warnings}
-                     (-> (js/Promise.all (into-array (map preserve-absolute-ctfile-stereo result)))
+                     (-> (prepare-ctfile-graphs result)
                          (.then (fn [prepared]
-                                  (-> (js/Promise.all
-                                       (into-array (for [graph (array-seq prepared)
-                                                         :when (some :tetrahedral-order (vals (:nodes graph)))]
-                                                     (with-chemical-graph graph (constantly true)))))
-                                      (.then (constantly prepared)))))
-                         (.then (fn [prepared]
-                                  {:text (if (= format :sdf) (molfile/write-sdf (array-seq prepared))
-                                             (molfile/write (aget prepared 0)))
+                                  {:text (if (= format :sdf) (molfile/write-sdf prepared)
+                                             (molfile/write (first prepared)))
                                    :warnings warnings}))))))))))

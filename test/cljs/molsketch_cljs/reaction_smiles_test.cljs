@@ -57,7 +57,7 @@
                        removed (assoc-in document [:schemes id 0 :atom-map] [])
                        incomplete (update-in document [:schemes id 0 :atom-map] pop)]
                    (is (= 4 (count (:atom-map step))))
-                   (is (thrown-with-msg? js/Error #"cannot share SMILES map classes"
+                   (is (thrown-with-msg? js/Error #"cannot share map numbers"
                                          (smiles/write-step incomplete (first (smiles/steps incomplete)))))
                    (-> (smiles/write removed) (.then transfer/read-text)
                        (.then (fn [result]

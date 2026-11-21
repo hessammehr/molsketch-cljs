@@ -12,8 +12,10 @@
 
 (defn atom-items [document atoms]
   (let [ids (set atoms)]
-    (when-not (and (seq ids) (every? (:nodes document) ids) (= ids (m/component document (first atoms))))
-      (throw (ex-info "Arrange complete connected molecules in each reaction role" {})))
+    ;; A connection table can group disconnected ions in one participant.
+    (when-not (and (seq ids) (every? (:nodes document) ids)
+                   (every? #(every? ids (m/neighbours document %)) ids))
+      (throw (ex-info "Arrange complete molecules in each reaction role" {})))
     (into (set (map #(vector :nodes %) ids)) (m/attached-bracket-items document ids))))
 
 (defn object-items [id] #{[:objects id]})

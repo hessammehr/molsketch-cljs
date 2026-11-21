@@ -28,10 +28,10 @@
     (= 2 (count (take 2 (keep sections (remove str/blank? (str/split-lines text))))))
     (catch :default _ false)))
 
-(defn place-component [document fragment x y]
+(defn place-component [document fragment x y & [groups]]
   (if-not fragment
     [document []]
-    (let [components (m/components fragment)
+    (let [components (or groups (m/components fragment))
           gap (* 0.6 (get-in document [:style :bond-length]))
           row (layout/row fragment (map #(layout/atom-items fragment %) components) gap)
           placed (layout/place-row fragment row x y)
@@ -54,14 +54,14 @@
         right (numbered-atoms document (mapcat identity products))]
     (into [] (for [[number atoms] (sort-by key (dissoc left nil)) a atoms b (right number)] [a b]))))
 
-(defn reaction-drawing [[left agents right] style]
+(defn reaction-drawing [[left agents right] style & [[left-groups agent-groups right-groups]]]
   (let [style (m/inherit-style m/default-style style)
         unit (:bond-length style)
         canvas (m/with-import-style-mode (assoc m/blank :style style) :generated)
-        [canvas reactants] (place-component canvas left 0 0)
+        [canvas reactants] (place-component canvas left 0 0 left-groups)
         x (if left (+ unit (nth (drawing/bounds canvas) 2)) 0)
-        [canvas reagents] (place-component canvas agents (+ x unit) (* -2 unit))
-        [canvas products] (place-component canvas right (+ x (* 4 unit)) 0)
+        [canvas reagents] (place-component canvas agents (+ x unit) (* -2 unit) agent-groups)
+        [canvas products] (place-component canvas right (+ x (* 4 unit)) 0 right-groups)
         arrow (m/next-id canvas)
         canvas (assoc-in canvas [:objects arrow] {:kind :arrow :from [x 0] :to [(+ x (* 3 unit)) 0]})
         [canvas left-pluses] (add-pluses canvas reactants)
@@ -94,12 +94,12 @@
         one-sided (for [side sides [number ids] (numbered-atoms document (remove mapped side)) :when number] (set ids))]
     (doseq [ids classes]
       (when-not (every? pairs (for [a (set/intersection ids left) b (set/intersection ids right)] [a b]))
-        (throw (ex-info "These atom pairs cannot share SMILES map classes. Use CDXML or edit the conflicting pairs." {}))))
+        (throw (ex-info "These atom pairs cannot share map numbers. Use CDXML or edit the conflicting pairs." {}))))
     (sort-by #(apply min %) (concat classes one-sided))))
 
 (defn step-numbers [document sides pairs]
   (when-not (every? (partial reactions/valid-pair? sides) pairs)
-    (throw (ex-info "Map each reactant atom to a product atom before exporting SMILES" {})))
+    (throw (ex-info "Map each reactant atom to a product atom before exporting" {})))
   (let [preferred (fn [ids] (let [numbers (set (map #(get-in document [:nodes % :atom-map]) ids))]
                               (when (= 1 (count numbers)) (first numbers))))
         classes (mapv #(vector % (preferred %)) (map-classes document sides pairs))
@@ -126,9 +126,10 @@
       (-> (js/Promise.resolve part)
           (.then chemistry/export-smiles)
           (.then (fn [text]
-                   (when (str/includes? text " |")
-                     (throw (ex-info "Use CDXML to keep enhanced stereochemistry in a reaction" {})))
-                   text))))))
+                   (let [[plain extension] (str/split text #" \|" 2)]
+                     (when (and extension (not (re-matches #"a:[0-9]+(?:,[0-9]+)*\|" extension)))
+                       (throw (ex-info "Use CDXML or RXN to keep relative or mixture stereochemistry in a reaction" {})))
+                     plain)))))))
 
 (defn- component-signatures [document]
   (let [entries (for [[scheme [step]] (sort-by key (:schemes document))
