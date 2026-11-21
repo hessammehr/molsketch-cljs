@@ -73,6 +73,14 @@
 (defn- closest-atom [nodes point]
   (first (sort-by (fn [id] [(v/distance-squared point (nodes id)) id]) (keys nodes))))
 
+(defn- hidden-electron-target [children]
+  ;; A ChemDraw save can omit Represent on the sole electron in a collapsed
+  ;; fragment and restore it on expansion.
+  (let [[atom & other-atoms] (filter #(and (= 0x8004 (:tag %)) (= 2 (property % 0x422))) children)
+        [electron & other-electrons] (filter #(= :electron (graphic-type %)) children)]
+    (when (and atom electron (empty? other-atoms) (empty? other-electrons))
+      (:id atom))))
+
 (defn- symbol-position [object symbol a b line-width]
   (let [axis (v/displacement a b)
         midpoint (v/scale (v/translate a b) 0.5)]
@@ -94,9 +102,12 @@
   (let [nodes (into {} (keep (fn [{:keys [id tag] :as object}]
                               (when (= tag 0x8004) (when-let [pos (node-position object)] [id pos]))))
                     (source/objects tree))]
-    (letfn [(visit [{:keys [id tag children] :as object} fragment line-width out]
+    (letfn [(visit [{:keys [id tag children] :as object} parent-tag fragment hidden-electron line-width out]
               (let [fragment (if (= tag 0x8003)
                                (select-keys nodes (map :id (filter #(= 0x8004 (:tag %)) children))) fragment)
+                    hidden-electron (if (= tag 0x8003)
+                                      (when (= parent-tag 0x8004) (hidden-electron-target children))
+                                      hidden-electron)
                     line-width (if-let [encoded (get-in object [:properties 0x807])] (cdx/read-coordinate encoded) line-width)
                     symbol (graphic-type object)
                     box (get-in object [:properties 0x204])
@@ -107,14 +118,14 @@
                     target (when (and pos (if pair? (> (v/len span) 1e-8) (every? pos? span)))
                              (case symbol
                                :lone-pair (or (representation object 0x422) (closest-atom fragment pos))
-                               :electron (representation object 0x422)
+                               :electron (or (representation object 0x422) hidden-electron)
                                (representation object 0x421)))
                     mark (when-let [anchor (nodes target)]
                            (assoc {:symbol symbol :offset (v/displacement anchor pos)}
                                   (if pair? :separation :span) span))]
-                (reduce (fn [out child] (visit child fragment line-width out))
+                (reduce (fn [out child] (visit child tag fragment hidden-electron line-width out))
                         (cond-> out mark (assoc id {:atom target :mark mark :object object})) children)))]
-      (visit tree nil (:line-width m/reference-style) {}))))
+      (visit tree nil nil nil (:line-width m/reference-style) {}))))
 
 (defn groups [attachments read-style]
   (reduce (fn [out {:keys [atom mark object]}]
@@ -124,7 +135,7 @@
               (update out atom (fnil conj []) (cond-> mark (seq style) (assoc :style style)))))
           {} (map val (sort-by key attachments))))
 
-(defn- graphic [document colour-id id atom {:keys [symbol pair-id pos span] :as mark}]
+(defn graphic [document colour-id id atom {:keys [symbol pair-id pos span] :as mark}]
   (let [style (drawing/style document mark)
         property (if (#{:lone-pair :electron} symbol) 0x422 0x421)
         extent (when (symbols/circled-charges symbol)

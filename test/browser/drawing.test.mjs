@@ -7809,6 +7809,77 @@ test("draw, condense and reopen a chiral linker and a terminal abbreviation", as
   }
 });
 
+test("condense a positioned radical and recover the same dot in editable formats", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  await tool("Chain");
+  await drag([320, 340], [382, 340]);
+  await countBonds(2);
+  const sites = [await lineEnd(canvas, 0, 1), await lineEnd(canvas, 0, 2), await lineEnd(canvas, 1, 2)];
+  await tool("Select");
+  await page.mouse.move(...sites[2]);
+  await canvas.press(".");
+  const dot = canvas.locator('[data-chemical-symbol="electron"] circle').first();
+  await dot.waitFor();
+  const box = await dot.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(sites[2][0] + 22, sites[2][1] - 18, { steps: 5 });
+  await page.mouse.up();
+  const centre = () => dot.evaluate(node => [node.cx.baseVal.value, node.cy.baseVal.value]);
+  const authored = await centre();
+  await click(850, 460);
+  const edge = (sites[0][0] + sites[1][0]) / 2;
+  await page.mouse.move(edge, Math.min(...sites.map(p => p[1])) - 55);
+  await page.mouse.down();
+  await page.mouse.move(sites[2][0] + 39, Math.max(...sites.map(p => p[1])) + 40, {steps: 6});
+  await page.mouse.up();
+  await tools.getByText("Edit", { exact: true }).click();
+  await tool("Condense fragment…");
+  const form = page.getByRole("dialog", { name: "Condense fragment" });
+  await form.getByRole("textbox", { name: "Abbreviation", exact: true }).fill("Tail");
+  await form.getByRole("button", { name: "Condense", exact: true }).click();
+  const tail = canvas.getByText("Tail", { exact: true });
+  await tail.waitFor();
+  await countBonds(1);
+  await dot.waitFor({ state: "detached" });
+
+  const file = tools.getByText("File", { exact: true });
+  async function save(format) {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"), tool("Save " + format.toUpperCase())]);
+    const name = "positioned-condensed-doublet." + format;
+    if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await download.saveAs(resolve(process.env.MOLSKETCH_BROWSER_ARTIFACTS, name));
+    return { name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) };
+  }
+  await click(850, 460);
+  assert.equal((await save("smiles")).buffer.toString().trim(), "[CH2]CC");
+  const saves = [await save("svg"), await save("cdxml"), await save("cdx")];
+  const xml = new DOMParser().parseFromString(saves[1].buffer.toString(), "application/xml");
+  const graphics = Array.from(xml.getElementsByTagName("graphic"));
+  const electron = graphics.find(graphic => graphic.getAttribute("SymbolType") === "Electron");
+  assert.ok(electron);
+  assert.equal(electron.parentNode.parentNode.getAttribute("NodeType"), "Fragment");
+  for (const input of saves) {
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await tail.waitFor();
+    await dot.waitFor({ state: "detached" });
+    await tail.click({button: "right"});
+    await page.getByRole("menuitem", { name: "Expand abbreviation", exact: true }).click();
+    await countBonds(2);
+    await dot.waitFor();
+    (await centre()).forEach((value, axis) => near(value, authored[axis], 0.02));
+    await click(850, 460);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "[CH2]CC");
+    await canvas.press("ControlOrMeta+z");
+    await tail.waitFor();
+  }
+});
+
 test("type, replace and expand terminal functional groups from a blank canvas", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   const file = tools.getByText("File", { exact: true });

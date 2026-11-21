@@ -307,7 +307,8 @@ The standalone Chromium route walkthrough measured main toolbar heights of 43, 4
 - [x] Test unchanged native radical controls, six node/text variants, a 24-node native-header probe, and the actual binary CDX product export; isolate doublet preservation to document settings/resources.
 - [x] Resolve CDXML doublet reinterpretation by declaring font/colour tables before the page; retain native saved evidence, verify the production browser export against that successful control, and add focused regressions.
 - [x] Write an explicit native electron for an ordinary doublet, including drawings saved with the earlier inline glyph. ChemDraw 18 re-saved the old keyboard export as ethane. Re-exporting the same saved drawing and repeating the native save preserved the ethyl radical.
-- [ ] Verify doublets in custom or condensed labels and resolve native triplet normalization. Binary property sorting and a MacRoman text transcode had failed to preserve the original inline-only doublets.
+- [x] Retain a positioned electron when condensing and expanding a fragment through SVG, CDX and CDXML. A standalone walkthrough draws a chain, positions the electron, condenses the end and expands it again after each save. ChemDraw expands and re-saves the browser CDX with the same carbon doublet, two hydrogens and dot offset within 0.001 pt. A rotated native CDXML control retains both its one- and two-attachment doublets through expansion. The codec reads its signed fixed-point rotation fields and recovers an unambiguous electron association when ChemDraw omits the reference while collapsed. [CDX radical property](https://iupac.github.io/IUPAC-FAIRSpec/cdx_sdk/properties/Atom_Radical.htm) · [CDX rotation angle](https://iupac.github.io/IUPAC-FAIRSpec/cdx_sdk/properties/RotationAngle.htm)
+- [ ] Verify binary CDX transfer of doublets in arbitrary display-only labels and resolve native triplet normalization.
 
 ## Destination workflows
 

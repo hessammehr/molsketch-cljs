@@ -288,12 +288,18 @@
       {:atom attached :pos (some-> (prop port 0x200) cdx/read-point) :connector (:id connector)
        :display (port-display (read-bond-data connector) attached)})))
 
-(defn read-abbreviation [object length colors external stereo-groups]
+(defn read-abbreviation [object length colors external stereo-groups symbol-attachments]
   (when (#{4 5} (number-prop object 0x400 0))
     (let [[fragment & extra] (filter #(= 0x8003 (:tag %)) (:children object))
           children (:children fragment)
           atoms (filter #(= 0x8004 (:tag %)) children)
           bonds (filter #(= 0x8005 (:tag %)) children)
+          atom-ids (set (map :id atoms))
+          marks (into {} (keep (fn [child]
+                                 (let [{:keys [atom] :as attachment} (symbol-attachments (:id child))]
+                                   (when (and (= 0x8007 (:tag child)) (atom-ids atom)) [(:id child) attachment]))))
+                      children)
+          atom-marks (decorations/groups marks #(object-style % colors))
           ports (into {} (keep #(when (= 12 (number-prop % 0x400 0)) [(:id %) %])) atoms)
           port-ids (if (= 1 (count ports)) (vec (keys ports)) (id-list fragment 0x505))
           order (id-list object 0x431)
@@ -301,9 +307,11 @@
           ordered (mapv #(native-port (ports %) bonds) port-ids)
           connectors (set (map :connector ordered))
           nodes (into {} (for [atom atoms :when (not (ports (:id atom)))
-                               :let [style (object-style atom colors) group (stereo-groups (:id atom))]]
+                               :let [style (object-style atom colors) group (stereo-groups (:id atom))
+                                     marks (atom-marks (:id atom))]]
                            [(:id atom) (cond-> (assoc (atom-chemistry atom) :pos (some-> (prop atom 0x200) cdx/read-point))
                                          group (assoc :stereo-group group)
+                                         (seq marks) (assoc :chemical-symbols marks)
                                          style (assoc :style style))]))
           attachment (:atom (first ordered))
           root (get-in nodes [attachment :pos])
@@ -329,7 +337,8 @@
                            (and pos (nodes atom) (> (v/distance pos (get-in nodes [atom :pos])) 1e-8))) ordered)
                  (not-any? #(pos? (number-prop fragment % 0)) [0x500 0x502])
                  (or (zero? (number-prop fragment 0x501 0)) (seq explicit-centers))
-                 (= (count children) (+ (count atoms) (count bonds)))
+                 (= (count children) (+ (count atoms) (count bonds) (count marks)))
+                 (not-any? #(ports (:atom %)) (vals marks))
                  (every? (fn [atom]
                            (and (or (#{0 1 12} (number-prop atom 0x400 0)) (native-r-group? atom))
                                 (get elements (number-prop atom 0x402 6))
@@ -337,6 +346,10 @@
                                 (or (< (number-prop atom 0x437 0) 2) (explicit-centers (:id atom)))
                                 (or (<= (number-prop atom 0x446 0) 1)
                                     (stereo-groups (:id atom)))
+                                ;; Without the written label ChemDraw can count the
+                                ;; flag and the explicit electron independently.
+                                (or (not-any? #(= :electron (:symbol %)) (atom-marks (:id atom)))
+                                    (seq (:children atom)))
                                 (every? #(= 0x8006 (:tag %)) (:children atom)))) atoms)
                  (every? #(and (bond-orders (number-prop % 0x600 1)) (displays (number-prop % 0x601 0))
                                (< (number-prop % 0x60a 0) 2) (not-any? (fn [tag] (prop % tag)) [0x606 0x607])) bonds)
@@ -346,7 +359,7 @@
               direction (if multi? [1 0] (v/displacement (:pos (first ordered)) root))]
           {:port-ids port-ids :bond-order (when multi? order)
            :fragment (cond-> {:attachment attachment :direction direction :bonds internal
-                             :nodes (update-vals nodes #(update % :pos local))}
+                             :nodes (update-vals nodes #(m/transform-node % local))}
                        multi? (assoc :ports (mapv #(-> % (select-keys [:atom :pos]) (update :pos local)) ordered)))})))))
 
 (defn bracketed-items [tree]
@@ -540,7 +553,7 @@
         groups (into {} (keep (fn [node]
                                 (when (= 0x8004 (:tag node))
                                   (when-let [group (read-abbreviation node (:bond-length style) colors
-                                                                     (get incident (:id node)) stereo-groups)]
+                                                                     (get incident (:id node)) stereo-groups symbol-attachments)]
                                     [(:id node) group])))) objects)
         attached (reduce-kv (fn [index node {:keys [bond-order]}]
                               (reduce (fn [index [port bond]] (assoc-in index [bond node] port))
@@ -706,10 +719,11 @@
 (defn export-resources [document tree annotations]
   (let [baseline (get-in document [:cdx-source :baseline])
         hidden (keep :abbreviation (vals (:nodes document)))
+        marked (filter #(seq (symbols/marks %)) (mapcat #(vals (:nodes %)) hidden))
         all-entities (concat (vals annotations) (vals (:nodes document)) (vals (:bonds document)) (vals (:objects document))
-                             (mapcat :chemical-symbols (vals (:nodes document)))
+                             (mapcat :chemical-symbols (concat (vals (:nodes document)) marked))
                              (mapcat #(concat (vals (:nodes %)) (vals (:bonds %))) hidden))
-        entities (concat (vals annotations)
+        entities (concat (vals annotations) marked
                          (for [[id node] (:nodes document)
                                :let [before (get-in baseline [:nodes id])]
                                :when (or (nil? before) (regenerate-label? before node))] node)
@@ -896,11 +910,19 @@
         fragment-id (fresh-id)
         ports (mapv #(assoc % :id (fresh-id)) (ordered-native-ports document id placement abbreviation))
         ids (into {} (map (fn [inner-id] [inner-id (fresh-id)]) (sort (keys nodes))))
-        placed (assoc document :nodes (update-vals nodes #(update % :pos point)) :bonds bonds)
-        atoms (for [[key node] (sort-by key (:nodes placed))]
-                (if (abbreviations/r-group? node)
+        placed-atoms (update-vals nodes #(m/transform-node % point))
+        ;; Port bonds count towards implicit hydrogens on the hidden atom.
+        placed (reduce (fn [doc {:keys [id atom pos]}]
+                         (-> doc (assoc-in [:nodes id] {:pos pos})
+                             (assoc-in [:bonds id] {:nodes #{id atom} :order 1})))
+                       (assoc document :nodes placed-atoms :bonds bonds) ports)
+        atoms (for [[key node] (sort-by key placed-atoms)]
+                (if (or (abbreviations/r-group? node) (seq (symbols/marks node)))
                   (assoc (node-tree placed resources key node) :id (ids key))
                   {:tag 0x8004 :id (ids key) :children [] :properties (node-properties resources node)}))
+        marks (for [key (sort (keys placed-atoms))
+                    mark (drawing/atom-symbols placed key)]
+                (decorations/graphic placed #(color-id resources %) (fresh-id) (ids key) mark))
         stubs (for [{:keys [id pos]} ports]
                 {:tag 0x8004 :id id :properties {0x200 (cdx/point pos) 0x400 (cdx/bytes 12 2)} :children []})
         bonds (for [[_ bond] (sort-by key bonds)]
@@ -908,7 +930,7 @@
         connectors (for [{:keys [id atom display]} ports]
                      (bond-tree resources (fresh-id) {:ends [id (ids atom)] :display display}))
         child {:tag 0x8003 :id fragment-id :properties (when (> (count ports) 1) {0x505 (vec (mapcat #(cdx/bytes (:id %) 4) ports))})
-               :children (vec (concat atoms stubs bonds connectors))}
+               :children (vec (concat atoms stubs bonds connectors marks))}
         child (stereo/write-fragment child (into {} (map (fn [[key group]] [(ids key) group]))
                                                 (for [[key node] nodes :when (:stereo-group node)] [key (:stereo-group node)])))]
     (-> object
@@ -1209,9 +1231,9 @@
 
 (defn cdx-radical-warnings [document]
   (cond-> (vec (radical-warnings document))
-    (some #(and (= 2 (:radical %)) (not (symbols/electron? %)))
+    (some #(and (= 2 (:radical %)) (not (symbols/electron? %)) (not (atoms/simple-label? %)))
           (abbreviations/chemical-nodes (decorations/project-doublets document)))
-    (conj "A doublet in a custom label or condensed group may be reinterpreted on binary CDX import. Use CDXML or MOL to transfer the doublet chemistry.")))
+    (conj "A doublet in a custom label may be reinterpreted on binary CDX import. Use CDXML or MOL to transfer the doublet chemistry.")))
 
 (def mac-roman-characters (delay (set (text/decode (vec (range 256)) 10000))))
 
@@ -1650,7 +1672,9 @@
                    (get-in document [:cdx-source :tree]) (update-in [:cdx-source :tree] stereo/normalize-tree))
         document (imported-sources document)
         {:keys [tree baseline partial? aromatic-graphics ring-fill-graphics]} (:cdx-source document)
-        previous-symbols (set (keys (decorations/attachments tree)))
+        previous-symbols (into #{} (keep (fn [[id {:keys [atom]}]]
+                                           (when (get-in baseline [:nodes atom]) id)))
+                               (decorations/attachments tree))
         annotations (drawing/stereo-label-layouts document)
         descriptors (drawing/cip-label-layouts document)
         resources (export-resources document (or tree (empty-tree document)) (merge annotations descriptors))

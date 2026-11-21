@@ -31,7 +31,7 @@
    [0xa "Z" :i16] [0xf "IgnoreWarnings" :implied] [0x10 "Warning" :string] [0x11 "Visible" :bool]
    [0x12 "SupersededBy" :u32] [0x13 "SupersededBy" :u32]
    [0x200 "p" :point] [0x201 "xyz" :point3] [0x202 "extent" :point] [0x204 "BoundingBox" :rectangle]
-   [0x205 "RotationAngle" :angle] [0x207 "Head3D" :point3] [0x208 "Tail3D" :point3]
+   [0x205 "RotationAngle" :i32] [0x207 "Head3D" :point3] [0x208 "Tail3D" :point3]
    [0x20d "Center3D" :point3] [0x20e "MajorAxisEnd3D" :point3] [0x20f "MinorAxisEnd3D" :point3]
    [0x301 "color" :u16] [0x302 "bgcolor" :u16]
    [0x400 "NodeType" :enum {0 "Unspecified" 1 "Element" 2 "ElementList" 3 "ElementListNickname" 4 "Nickname"

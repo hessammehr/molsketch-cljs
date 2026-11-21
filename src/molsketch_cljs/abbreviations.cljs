@@ -233,7 +233,7 @@
         start (m/next-id document)
         ids (assoc (zipmap (sort (remove #{attachment} (keys nodes))) (range start (+ start (dec (count nodes))))) attachment id)
         nodes (into {} (map (fn [[key node]]
-                              [(ids key) (cond-> (update node :pos point)
+                              [(ids key) (cond-> (m/transform-node node point)
                                            style (update :style #(merge style %))
                                            (= key attachment) (assoc :replace-source-atom? true)
                                            (and (= key attachment) cdx-path) (assoc :cdx-path cdx-path))]) nodes))

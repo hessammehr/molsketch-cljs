@@ -1,6 +1,7 @@
 (ns molsketch-cljs.cdxml-test
-  (:require [cljs.test :refer-macros [deftest is]]
+  (:require [cljs.test :refer-macros [async deftest is]]
             [clojure.string :as str]
+            [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.cdxml-schema :as schema]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
@@ -328,6 +329,47 @@
       (is (= [:electron] (mapv :symbol (drawing/atom-symbols document (radical document)))))
       (is (= 2 (count (:nodes document))))
       (is (= 1 (count (:bonds document)))))))
+
+(deftest native-condensed-electrons-survive-a-rotation-and-expansion
+  (async done
+    (let [load-native #(cdxml/read (fs/readFileSync (str "test/fixtures/native/" % ".cdxml") "utf8"))
+          collapsed (load-native "condensed-radical-marks")
+          native-expanded (load-native "expanded-condensed-radical-marks")
+          binary (-> collapsed chemdraw/write-binary cdx/read chemdraw/read)
+          expanded (abbreviations/expand-all collapsed)
+          reopened (abbreviations/expand-all binary)
+          rotation (fn [document id]
+                     (let [path (get-in document [:objects id :cdx-path])]
+                       (cdx/integer (get-in (chemdraw/write document) (conj path :properties 0x205)) true)))
+          sites (fn [document]
+                  (sort-by :elem (filter :radical (vals (:nodes document)))))]
+      (is (= 2 (count (abbreviations/expandable-ids collapsed (m/all-items collapsed)))))
+      (is (= [983040 983040] (mapv (partial rotation collapsed) [5 15])
+             (mapv (partial rotation binary) [5 15])))
+      (doseq [document [expanded reopened native-expanded]]
+        (let [radicals (sites document)]
+          (is (= 8 (count (:nodes document))))
+          (is (= 6 (count (:bonds document))))
+          (is (= [[:C 2 2] [:N 2 0]] (mapv (juxt :elem :radical :hydrogen-count) radicals)))
+          (is (= [[:electron] [:electron]] (mapv #(mapv :symbol (:chemical-symbols %)) radicals)))))
+      (doseq [[a b] (map vector (sites expanded) (sites reopened))]
+        (is (< (v/distance (get-in a [:chemical-symbols 0 :offset])
+                           (get-in b [:chemical-symbols 0 :offset])) 0.01)))
+      (-> (js/Promise.all (into-array (map chemistry/write-smiles [expanded reopened native-expanded])))
+          (.then (fn [results]
+                   (is (= ["CC[N]CO.[CH2]CC" "CC[N]CO.[CH2]CC" "CC[N]CO.[CH2]CC"] (vec (array-seq results))))
+                   (done)))
+          (.catch (fn [error] (is false (ex-message error)) (done)))))))
+
+(deftest a-browser-authored-condensed-electron-keeps-its-position-in-chemdraw
+  (let [document (-> (fs/readFileSync "test/fixtures/native/expanded-positioned-doublet.cdx")
+                     cdx/read chemdraw/read)
+        [site] (filter :radical (vals (:nodes document)))
+        [mark] (:chemical-symbols site)]
+    (is (= [3 2] (mapv #(count (document %)) [:nodes :bonds])))
+    (is (= [:C 2 2] ((juxt :elem :radical :hydrogen-count) site)))
+    (is (= :electron (:symbol mark)))
+    (is (< (v/distance [8.8 -7.2] (:offset mark)) 0.001))))
 
 (deftest native-constructed-rings-retain-chemistry-and-coordinates
   (let [input (cdxml/read (fs/readFileSync "test/fixtures/transfer/constructed-rings-input.cdxml" "utf8"))
