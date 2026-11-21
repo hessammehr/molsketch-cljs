@@ -1511,7 +1511,7 @@
 
 (defn arrow-choice [{:keys [app-state]} field label value options]
   [:label [:span label]
-   [:select {:value (name value) :auto-focus (= field :head)
+   [:select {:aria-label label :value (name value) :auto-focus (= field :head)
              :on-change #(swap! app-state editor/preview-arrow field (keyword (.-value (.-target %))))}
     (for [[choice label] options] ^{:key choice} [:option {:value (name choice)} label])]])
 

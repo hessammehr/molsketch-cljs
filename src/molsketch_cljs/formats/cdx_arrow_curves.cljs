@@ -1,4 +1,4 @@
-(ns molsketch-cljs.formats.cdx-equilibrium
+(ns molsketch-cljs.formats.cdx-arrow-curves
   (:require [cljs.reader :as reader]
             [clojure.string :as str]
             [molsketch-cljs.arrows :as arrows]
@@ -7,16 +7,22 @@
             [molsketch-cljs.model :as m]
             [molsketch-cljs.util :as v]))
 
-(def tag-prefix "/molsketch/equilibrium/1/")
-(def ^:private prefix-bytes (text/utf8 tag-prefix))
+(def ^:private equilibrium-prefix "/molsketch/equilibrium/1/")
+(def ^:private bezier-prefix "/molsketch/bezier/1/")
+(def ^:private artwork-prefixes (mapv text/utf8 [equilibrium-prefix bezier-prefix]))
 (def ^:private carrier-name "/molsketch/equilibrium-carrier/1/")
 (def ^:private carrier-bytes (text/utf8 carrier-name))
 (def ^:private forward-name "/molsketch/equilibrium-forward/1/")
 (def ^:private forward-bytes (text/utf8 forward-name))
 
-(defn tag-name? [name] (or (#{carrier-name forward-name} name) (str/starts-with? name tag-prefix)))
-(defn- pair-bytes? [bytes] (= prefix-bytes (vec (take (count prefix-bytes) bytes))))
-(defn tag-bytes? [bytes] (or (#{carrier-bytes forward-bytes} bytes) (pair-bytes? bytes)))
+(defn tag-name? [name]
+  (or (#{carrier-name forward-name} name)
+      (some #(str/starts-with? name %) [equilibrium-prefix bezier-prefix])))
+
+(defn- artwork-prefix [bytes]
+  (some #(when (= % (vec (take (count %) bytes))) %) artwork-prefixes))
+
+(defn tag-bytes? [bytes] (or (#{carrier-bytes forward-bytes} bytes) (artwork-prefix bytes)))
 
 (defn- object-tag [data]
   {:tag 0x8011 :id 0 :children []
@@ -31,7 +37,11 @@
 
 (defn- marker [group]
   (when (= 0x8002 (:tag group))
-    (some #(when (and (= 0x8011 (:tag %)) (pair-bytes? (get-in % [:properties 0x8]))) %) (:children group))))
+    (some (fn [child]
+            (when (= 0x8011 (:tag child))
+              (let [bytes (get-in child [:properties 0x8])]
+                (when-let [prefix (artwork-prefix bytes)] (drop (count prefix) bytes)))))
+          (:children group))))
 
 (defn group? [object] (some? (marker object)))
 
@@ -46,12 +56,24 @@
   (and (= :equilibrium (:arrow-type arrow))
        (or (:arc arrow) (:control arrow) (seq (:beziers arrow)))))
 
+(defn- bezier? [arrow]
+  (and (= :arrow (:kind arrow)) (or (:control arrow) (seq (:beziers arrow)))))
+
+(defn custom-bezier? [arrow]
+  (when (and (bezier? arrow) (not (curve-pair? arrow)))
+    (let [heads [(arrows/head-shape arrow) (arrows/tail-shape arrow)]]
+      (or (= :wavy (:line-type arrow)) (= :cross (:no-go arrow))
+          (and (some #(not= :none %) heads)
+               (or (nil? (:outer-controls arrow))
+                   (not= :solid (:head-type arrow :solid))
+                   (some #{:half-right} heads)))))))
+
 (defn reaction-owner [group objects]
   (when (group? group)
     (let [id (:id group)]
-      (if (curve-pair? (objects id)) id
-        ;; A native edit can split the pair into individual curves. Retain
-        ;; the association on its forward shaft if the marked shaft survived.
+      (if (= :arrow (:kind (objects id))) id
+        ;; A native edit can split the group into individual curves. Retain
+        ;; the association on the marked shaft if it survived.
         (let [[shaft & others] (filter #(and (= 0x8008 (:tag %)) (tagged? % forward-bytes))
                                        (:children group))]
           (when (and (empty? others) (= :arrow (:kind (objects (:id shaft))))) (:id shaft)))))))
@@ -110,7 +132,8 @@
         style (-> style
                   (select-keys [:color :line-width :bold-width :hash-spacing :head-length :head-center :head-width])
                   (update :color str/lower-case))
-        tag (object-tag (text/utf8 (str tag-prefix (pr-str (assoc origin :style style)))))]
+        prefix (if (curve-pair? arrow) equilibrium-prefix bezier-prefix)
+        tag (object-tag (text/utf8 (str prefix (pr-str (assoc origin :style style)))))]
     (if (empty? parts) source
       (cond-> {:tag 0x8002 :id (:id source)
                :properties (select-keys (:properties source) [0xa])
@@ -130,10 +153,9 @@
        (< (abs (- (:width actual) (* scale (:width expected)))) 0.016)))
 
 (defn restore [group colors inherited-width]
-  (when-let [tag (marker group)]
+  (when-let [payload (marker group)]
     (try
-      (let [bytes (get-in tag [:properties 0x8])
-            arrow (reader/read-string (apply str (map char (drop (count prefix-bytes) bytes))))
+      (let [arrow (reader/read-string (apply str (map char payload)))
             expected (ink (:style arrow) arrow)
             shapes (remove #(or (= 0x8011 (:tag %)) (carrier? %)) (:children group))
             actual (mapv unpacked-path shapes)
@@ -148,7 +170,8 @@
             move #(v/translate (first saved-points) (transform (v/displacement origin %)))]
         ;; Collapse the group only if every visible curve still agrees with a
         ;; single transform. Independent native edits keep their own geometry.
-        (when (and (= :arrow (:kind arrow)) (curve-pair? arrow) (> (v/len axis) 1e-8) (> (v/len measured) 1e-8)
+        (when (and (= :arrow (:kind arrow)) (or (curve-pair? arrow) (bezier? arrow))
+                   (> (v/len axis) 1e-8) (> (v/len measured) 1e-8)
                    (= (count expected) (count actual)) (every? #(= 0x8008 (:tag %)) shapes)
                    (every? true? (map #(matching-paint? %1 (curve-paint %2 colors inherited-width) scale)
                                       expected shapes))
@@ -157,9 +180,10 @@
                                         (every? #(< % 0.025)
                                                 (map (fn [p q] (v/distance (move p) q))
                                                      (mapcat identity (:path part)) (mapcat identity path)))))))
-          (-> (m/transform-object arrow move)
-              (assoc :shaft-spacing (* scale (arrows/shaft-spacing arrow (:style arrow))))
-              (update :style (fn [style]
-                               (reduce (fn [result key] (cond-> result (some? (get style key)) (update key * scale)))
-                                       style [:line-width :bold-width :hash-spacing :head-length :head-center :head-width]))))))
+          (cond-> (m/transform-object arrow move)
+            (curve-pair? arrow) (assoc :shaft-spacing (* scale (arrows/shaft-spacing arrow (:style arrow))))
+            (:no-go-size arrow) (update :no-go-size * scale)
+            true (update :style (fn [style]
+                                  (reduce (fn [result key] (cond-> result (some? (get style key)) (update key * scale)))
+                                          style [:line-width :bold-width :hash-spacing :head-length :head-center :head-width]))))))
       (catch :default _ nil))))

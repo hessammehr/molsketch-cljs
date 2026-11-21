@@ -7,7 +7,7 @@
             [molsketch-cljs.formats.cdx-alternatives :as alternatives]
             [molsketch-cljs.formats.cdx-anchors :as anchors]
             [molsketch-cljs.formats.cdx-arc :as arc]
-            [molsketch-cljs.formats.cdx-equilibrium :as equilibrium]
+            [molsketch-cljs.formats.cdx-arrow-curves :as arrow-curves]
             [molsketch-cljs.formats.cdx-aromatic :as circular]
             [molsketch-cljs.formats.cdx-bond-display :as bond-display]
             [molsketch-cljs.formats.cdx-brackets :as bracket-format]
@@ -530,7 +530,7 @@
     (letfn [(visit [object path]
               (let [id (if (pos? (:id object)) (:id object) (fresh-id))
                     p (some-> (prop object 0x200) cdx/read-point)
-                    pair (equilibrium/restore object colors (:line-width style))
+                    restored-curve (arrow-curves/restore object colors (:line-width style))
                     common (cond-> {:cdx-path path :style (object-style object colors)}
                              (prop object 0xa) (assoc :z-order (signed-prop object 0xa 0)))]
                 (case (:tag object)
@@ -597,7 +597,7 @@
                                (cond-> (merge common (m/plus-mark @result center))
                                  (and span (every? pos? span)) (assoc :span span))))))
                   (0x8021 0x8027)
-                  (when-not (or (equilibrium/carrier? object) (chords/hidden? object))
+                  (when-not (or (arrow-curves/carrier? object) (chords/hidden? object))
                     (let [arrow (arc/restore object (read-arrow object (:style @result)))]
                       (when (and (:from arrow) (:to arrow))
                         (swap! result assoc-in [:objects id]
@@ -609,13 +609,13 @@
                              (if-let [shape (shapes/read-closed-curve (:properties object) arrow)]
                                (merge common shape)
                                (merge common arrow {:style (merge (:style common) (:style arrow))})))))
-                  (if pair
-                    (swap! result assoc-in [:objects id] (merge common pair))
+                  (if restored-curve
+                    (swap! result assoc-in [:objects id] (merge common restored-curve))
                     (do
-                      (when (equilibrium/group? object)
+                      (when (arrow-curves/group? object)
                         (swap! result update :warnings (fnil conj [])
-                               {:kind :edited-equilibrium-curves
-                                :message "A modified equilibrium arrow is retained as individual curves."}))
+                               {:kind :edited-arrow-curves
+                                :message "A modified arrow is retained as individual curves."}))
                       ;; Old graphics shadowed by a modern arrow are deliberately not drawn twice.
                       (doseq [[i child] (map-indexed vector (:children object))
                               :when (not (and (= (:tag child) 0x8007) (prop child 0x13)))]
@@ -1061,7 +1061,7 @@
         properties (cond-> properties
                      (and (= (:tag generated) 0x8008) (pos? other-flags))
                      (assoc 0xa08 (cdx/bytes (bit-or other-flags (curve-flags object)) 2)))]
-    (if (equilibrium/group? original)
+    (if (arrow-curves/group? original)
       (cond-> generated
         (some? (:xml-index original)) (assoc :xml-index (:xml-index original))
         (prop original 0xa) (assoc-in [:properties 0xa] (prop original 0xa)))
@@ -1069,16 +1069,18 @@
           (update :children #(into (filterv (complement arc/tagged?) %) (:children generated)))
           (update :properties #(merge (apply dissoc % managed) properties))))))
 
-(defn- transferable-equilibrium-pairs [document]
+(defn- transferable-arrow-curves [document]
   (let [{:keys [baseline tree]} (:cdx-source document)]
     (into {} (filter (fn [[id arrow]]
-                      (and (equilibrium/curve-pair? arrow)
-                           (or (nil? (:arc arrow))
-                               (and (not= 1 (:equilibrium-ratio arrow 1))
-                                    (let [before (get-in baseline [:objects id])]
-                                      (or (equilibrium/group? (get-in tree (:cdx-path arrow)))
-                                          (not= before arrow)
-                                          (not= (drawing/style baseline before) (drawing/style document arrow)))))))))
+                      (let [pair? (arrow-curves/curve-pair? arrow)
+                            before (get-in baseline [:objects id])
+                            edited? #(or (arrow-curves/group? (get-in tree (:cdx-path arrow)))
+                                         (not= before arrow)
+                                         (not= (drawing/style baseline before) (drawing/style document arrow)))]
+                        (or (and pair? (nil? (:arc arrow)))
+                            (and (or (arrow-curves/custom-bezier? arrow)
+                                     (and pair? (not= 1 (:equilibrium-ratio arrow 1))))
+                                 (edited?))))))
           (:objects document))))
 
 (defn- linked-arrows [document]
@@ -1086,25 +1088,22 @@
 
 (defn arrow-warnings [document]
   (let [objects (vals (:objects document))
-        transfers (transferable-equilibrium-pairs document)
-        pairs (set (vals transfers))]
+        transfers (transferable-arrow-curves document)
+        curved (set (vals transfers))
+        pairs (into #{} (keep (fn [[id arrow]] (when (arrow-curves/curve-pair? arrow) id))) transfers)]
     (cond-> []
-      (some (fn [object]
-              (let [shapes [(arrows/head-shape object) (arrows/tail-shape object)]]
-                (and (= :arrow (:kind object)) (not (pairs object)) (or (:control object) (:beziers object))
-                     (some #(not= :none %) shapes)
-                     (or (nil? (:outer-controls object))
-                         (not= :solid (:head-type object :solid))
-                         (some #{:half-right} shapes))))) objects)
+      (some #(and (arrow-curves/custom-bezier? %) (not (curved %))) objects)
       (conj "ChemDraw uses a different endpoint or head profile for some Bézier arrows. Use SVG for exact artwork.")
+      (some arrow-curves/custom-bezier? curved)
+      (conj "Bézier arrows with custom artwork open in ChemDraw as editable curve groups. Molsketch restores their arrow controls.")
       (seq pairs)
-      (conj (if (some (linked-arrows document) (keys transfers))
+      (conj (if (some (linked-arrows document) pairs)
               "Curved equilibrium arrows open in ChemDraw as editable curve groups. Linked groups retain a native reaction arrow."
               "Curved equilibrium arrows open in ChemDraw as editable curve groups."))
-      (some #(and (= :equilibrium (:arrow-type %)) (:arc %) (not (pairs %))
+      (some #(and (= :equilibrium (:arrow-type %)) (:arc %) (not (curved %))
                   (not= 1 (:equilibrium-ratio % 1))) objects)
       (conj "ChemDraw may reposition the shorter shaft of a curved equilibrium arrow. Use SVG to preserve the visible alignment.")
-      (some #(and (not (pairs %)) (some-> % :arc :angle abs pos?) (nil? (arc/native-arc %))) objects)
+      (some #(and (not (curved %)) (some-> % :arc :angle abs pos?) (nil? (arc/native-arc %))) objects)
       (conj "Some arrows use a fitted curve within ChemDraw's coordinate range. Molsketch restores the original curve on reopen."))))
 
 (defn radical-warnings [document]
@@ -1669,38 +1668,38 @@
                  (write-edited document))]
     (reactions/without-inferred-mechanism-steps output ignored-mechanism-steps)))
 
-(defn- project-equilibrium-pairs [tree document]
-  (let [pairs (transferable-equilibrium-pairs document)
+(defn- project-arrow-curves [tree document]
+  (let [curves (transferable-arrow-curves document)
         objects (:objects document)]
-    (if (and (empty? pairs) (not-any? equilibrium/group? (source/objects tree))) tree
+    (if (and (empty? curves) (not-any? arrow-curves/group? (source/objects tree))) tree
       (let [last-id (volatile! (source/maximum-id tree))
             fresh-id #(vswap! last-id inc)
             resources {:colors (color-table tree)}
             linked (linked-arrows document)
             superseded (into {} (keep (fn [{:keys [id tag] :as object}]
-                                        (when (and (= tag 0x8007) (pairs (number-prop object 0x13 0)))
+                                        (when (and (= tag 0x8007) (curves (number-prop object 0x13 0)))
                                           [id (number-prop object 0x13 0)]))) (source/objects tree))]
-        (letfn [(pair-group [group]
-                  (let [owner (equilibrium/reaction-owner group objects)]
+        (letfn [(curve-group [group]
+                  (let [owner (arrow-curves/reaction-owner group objects)]
                     (cond
-                      (not (linked owner)) (update group :children #(filterv (complement equilibrium/carrier?) %))
-                      (seq (equilibrium/carrier-ids group)) group
-                      :else (equilibrium/attach-carrier
+                      (not (linked owner)) (update group :children #(filterv (complement arrow-curves/carrier?) %))
+                      (seq (arrow-curves/carrier-ids group)) group
+                      :else (arrow-curves/attach-carrier
                              group (object-tree document resources (fresh-id)
                                                 (select-keys (objects owner) [:kind :from :to]))))))
                 (visit [object]
                   (when-not (superseded (:id object))
-                    (let [arrow (pairs (:id object))]
+                    (let [arrow (curves (:id object))]
                       (cond
-                        (equilibrium/group? object) (pair-group object)
+                        (arrow-curves/group? object) (curve-group object)
                         (and arrow (#{0x8008 0x8021 0x8027} (:tag object)))
-                        (pair-group (equilibrium/project object arrow (drawing/style document arrow)
+                        (curve-group (arrow-curves/project object arrow (drawing/style document arrow)
                                                          #(color-id resources (str/lower-case %)) fresh-id))
                         :else (cond-> object (seq (:children object)) (update :children #(into [] (keep visit) %)))))))]
           (let [projected (visit tree)
                 aliases (into {} (keep (fn [group]
-                                         (when-let [owner (equilibrium/reaction-owner group objects)]
-                                           (when-let [id (first (equilibrium/carrier-ids group))]
+                                         (when-let [owner (arrow-curves/reaction-owner group objects)]
+                                           (when-let [id (first (arrow-curves/carrier-ids group))]
                                              [owner id]))))
                               (source/objects projected))
                 aliases (reduce-kv (fn [redirect legacy modern] (assoc redirect legacy (get aliases modern modern)))
@@ -1732,7 +1731,7 @@
         tree (-> (write document)
                  (circular/write-order-review document)
                  bond-display/project
-                 (project-equilibrium-pairs document)
+                 (project-arrow-curves document)
                  (project-reaction-chords document))
         ids (near-chemistry-ovals document)]
     (if (empty? ids) tree

@@ -8855,6 +8855,97 @@ test("draw and edit a curved equilibrium arrow with two editable shafts", async 
   }
 });
 
+test("reopen hollow, open, and right-barbed Bézier arrows with their controls", async t => {
+  const { page, canvas, tools, tool, click, drag } = await drawing(t);
+  const inspector = page.getByRole("dialog", { name: "Edit arrow", exact: true });
+  const handles = canvas.locator('[data-arrow-handle^="[:beziers"]');
+  const outline = canvas.locator('path[stroke-dasharray]');
+  const file = tools.getByText("File", { exact: true });
+  const properties = [
+    ["full", "solid", "solid"],
+    ["full", "hollow", "dash"],
+    ["half-right", "solid", "bold"],
+    ["full", "open", "wavy"],
+  ];
+  async function editHandle(index, delta) {
+    const [x, y] = await handles.nth(index).evaluate(el => {
+      const p = new DOMPoint(el.cx.baseVal.value, el.cy.baseVal.value).matrixTransform(el.getScreenCTM());
+      return [p.x, p.y];
+    });
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + delta[0], y + delta[1], { steps: 5 });
+    await page.mouse.up();
+  }
+  for (const [i, [head, fill, shaft]] of properties.entries()) {
+    const x = i % 2 ? 670 : 175, y = i < 2 ? 215 : 475;
+    await arrowStyle(tools, "Bézier arrow");
+    await drag([x, y], [x + 223, y - 42]);
+    await canvas.press("Enter");
+    await inspector.getByLabel("Head", { exact: true }).selectOption(head);
+    await inspector.getByLabel("Arrowhead fill", { exact: true }).selectOption(fill);
+    await inspector.getByLabel("Shaft", { exact: true }).selectOption(shaft);
+    await inspector.getByRole("button", { name: "Apply", exact: true }).click();
+    await inspector.waitFor({ state: "detached" });
+    await editHandle(1, [-13, -55]);
+  }
+  await tool("Select");
+  await click(990, 590);
+  await screenshot(page, "single-bezier-styles.png");
+  const snapshot = async () => {
+    await canvas.press("Control+Shift+k");
+    const panel = page.getByRole("dialog", { name: "Drawing commands" });
+    const data = JSON.parse(await panel.getByLabel("Drawing snapshot").inputValue());
+    await panel.getByRole("button", { name: "Close drawing commands", exact: true }).click();
+    await panel.waitFor({ state: "detached" });
+    return data.objects;
+  };
+  const checkStyles = arrows => {
+    assert.deepEqual(arrows.map(o => o.kind), ["arrow", "arrow", "arrow", "arrow"]);
+    assert.deepEqual(arrows.map(o => [o.head ?? "full", o["head-type"] ?? "solid", o["line-type"] ?? "solid"]),
+      properties);
+    assert.ok(arrows.every(o => o.beziers.length === 1 && o["outer-controls"]));
+  };
+  const authored = await snapshot();
+  checkStyles(authored);
+  const files = [];
+  for (const format of ["cdxml", "cdx"]) {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
+    const name = `single-bezier-styles.${format}`;
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    files.push({ name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) });
+    files.push({ name: `native-${name}`, mimeType: "application/octet-stream",
+      buffer: await readFile(new URL(`../fixtures/native/${name}`, import.meta.url)) });
+  }
+  for (const input of files) {
+    await file.click();
+    await tool("New drawing");
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await outline.first().waitFor();
+    const reopened = await snapshot();
+    checkStyles(reopened);
+    reopened.forEach((arrow, i) => arrow.beziers[0].forEach((point, j) =>
+      point.forEach((value, k) => near(value, authored[i].beziers[0][j][k], 0.016))));
+    await canvas.press("f");
+    const shaft = outline.first();
+    await page.mouse.click(...await shaft.evaluate(el => {
+      const p = el.getPointAtLength(el.getTotalLength() / 2).matrixTransform(el.getScreenCTM());
+      return [p.x, p.y];
+    }));
+    await handles.nth(1).waitFor();
+    const previous = await shaft.getAttribute("d");
+    await editHandle(1, [17, -19]);
+    assert.notEqual(await shaft.getAttribute("d"), previous);
+    await canvas.press("ControlOrMeta+z");
+    await page.waitForFunction(path =>
+      document.querySelector('svg.canvas path[stroke-dasharray]')?.getAttribute("d") === path, previous);
+  }
+});
+
 test("shape a Bézier equilibrium pair from blank and reopen both native exports", async t => {
   const { page, canvas, tools, tool, click, drag } = await drawing(t);
   const shafts = canvas.locator('path[fill="none"][stroke-width]');

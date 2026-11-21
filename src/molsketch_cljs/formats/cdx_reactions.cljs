@@ -3,7 +3,7 @@
             [clojure.string :as str]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-anchors :as anchors]
-            [molsketch-cljs.formats.cdx-equilibrium :as equilibrium]
+            [molsketch-cljs.formats.cdx-arrow-curves :as arrow-curves]
             [molsketch-cljs.formats.cdx-source :as source]
             [molsketch-cljs.formats.cdx-text :as text]
             [molsketch-cljs.model :as m]
@@ -143,7 +143,7 @@
               (update object :children (fn [children]
                                          (cond-> (into [] (comp (remove reaction-tag?) (map visit)) children)
                                            (or (#{0x8004 0x8006 0x8007 0x8008 0x8021 0x8027} tag)
-                                               (equilibrium/group? object))
+                                               (arrow-curves/group? object))
                                            (into (map tag-tree) (distinct (tags id)))))))]
       (visit tree))))
 
@@ -152,9 +152,9 @@
                       object (source/objects page) :when (not= 0x8011 (:tag object))]
                   [object (:id page)])
         carrier-links (into {} (for [[group _] entries
-                                    :let [id (equilibrium/reaction-owner group (:objects document))]
+                                    :let [id (arrow-curves/reaction-owner group (:objects document))]
                                     :when id
-                                    carrier (equilibrium/carrier-ids group)]
+                                    carrier (arrow-curves/carrier-ids group)]
                                 [carrier id]))]
     {:pages (into {} (map (fn [[object page]] [(:id object) page])) entries)
      :molecules (into {} (keep (fn [[{:keys [tag id] :as object} _]]

@@ -8,7 +8,7 @@
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-arc :as arc]
-            [molsketch-cljs.formats.cdx-equilibrium :as equilibrium]
+            [molsketch-cljs.formats.cdx-arrow-curves :as arrow-curves]
             [molsketch-cljs.formats.cdx-reactions :as native-reactions]
             [molsketch-cljs.formats.cdx-source :as source]
             [molsketch-cljs.formats.cdxml :as cdxml]
@@ -436,9 +436,10 @@
         (is (near-point? from (position start)))
         (is (near-point? to (position (+ start sweep))))))))
 
-(deftest bezier-native-profile-differences-are-explicit
+(deftest non-native-bezier-profiles-transfer-as-editable-curves
   (let [object {:kind :arrow :from [0 0] :control [30 40] :to [60 0]}]
-    (is (seq (chemdraw/export-warnings (assoc m/blank :objects {1 object}))))
+    (is (some #(str/includes? % "editable curve groups")
+              (chemdraw/export-warnings (assoc m/blank :objects {1 object}))))
     (is (empty? (chemdraw/export-warnings (assoc m/blank :objects {1 (assoc object :head :none)}))))))
 
 (deftest draw-and-edit-a-bezier-with-native-heads
@@ -677,6 +678,79 @@
                   (map (fn [a b] (path-difference (mapv #(mapv (fn [p] (v/translate p shift)) %) a) b))
                        (paths before) (paths saved)))))))
 
+(deftest single-bezier-heads-and-shafts-match-native-resaves
+  (let [before (cdxml/read (fs/readFileSync "test/fixtures/transfer/single-bezier-styles.cdxml" "utf8"))
+        name "test/fixtures/native/single-bezier-styles"
+        xml (cdxml/read (fs/readFileSync (str name ".cdxml") "utf8"))
+        binary (-> (fs/readFileSync (str name ".cdx")) cdx/read chemdraw/read)
+        targets (native-cubic-paths (str name ".svg"))
+        solid-head ((native-line-outlines (str name ".svg")) 10)
+        native-shaft {1 9, 2 0, 3 4, 4 7}
+        native-head {2 3, 3 5, 4 8}
+        appearance (juxt arrows/head-shape :head-type :line-type)
+        expected [[:full :solid :solid] [:full :hollow :dash] [:half-right nil :bold] [:full :open :wavy]]]
+    (doseq [document [before xml binary]]
+      (is (= #{1 2 3 4} (set (keys (:objects document)))))
+      (is (empty? (:groups document)))
+      (doseq [[id arrow] (:objects document)
+              :let [{:keys [shafts heads]} (arrows/layout arrow (drawing/style document arrow))
+                    shaft (:path (first shafts))
+                    target-shaft (targets (native-shaft id))
+                    head (:contour (first heads))]]
+        (is (= :arrow (:kind arrow)))
+        (is (= (expected (dec id)) (appearance arrow)))
+        (is (= 1 (count (:beziers arrow))))
+        (is (every? #(< % 0.016) (map v/distance (first (:beziers arrow))
+                                     (get-in before [:objects id :beziers 0]))))
+        (is (= (count shaft) (count target-shaft)))
+        (is (every? #(< % 0.016) (map v/distance (mapcat identity shaft) (mapcat identity target-shaft))))
+        (if-let [target (native-head id)]
+          (is (< (path-difference head (targets target)) 0.016))
+          (is (every? #(< % 0.03) (map v/distance (map first head) solid-head))))))))
+
+(deftest projected-single-bezier-preserves-attachments-and-reacts-to-native-edits
+  (let [document (update-in attached-arrow-drawing [:objects 5]
+                            #(-> (arrows/editable-bezier % true) (assoc :head-type :hollow :no-go :cross)))
+        tree (chemdraw/write-for-transfer document)
+        group (first (filter arrow-curves/group? (source/objects tree)))
+        shaft (first (:children group))
+        changed (letfn [(shift [node]
+                         (if (= (:id shaft) (:id node))
+                           (source/translate-tree node [2 6])
+                           (update node :children #(mapv shift %))))]
+                  (chemdraw/read (shift tree)))]
+    (is (= 5 (count (filter #(= 0x8008 (:tag %)) (:children group)))))
+    (is (= 5 (count (:objects changed))))
+    (is (some #(= :edited-arrow-curves (:kind %)) (:warnings changed)))
+    (is (some :filled? (vals (:objects changed))))
+    (doseq [reopened [(-> document cdxml/write-for-transfer cdxml/read)
+                      (-> document chemdraw/write-binary cdx/read chemdraw/read)]
+            :let [arrow (get-in reopened [:objects 5])]]
+      (is (= :hollow (:head-type arrow)))
+      (is (= :cross (:no-go arrow)))
+      (is (= [:nodes 1] (get-in arrow [:anchors :from :item])))
+      (is (= [:bonds 4] (get-in arrow [:anchors :to :item])))
+      (is (every? #(contains? (:outer-controls arrow) %) [:from :to])))))
+
+(deftest a-linked-single-bezier-uses-a-native-step-arrow
+  (let [arrow (assoc (editor/arrow-draft :normal [72 80] [170 80])
+                     :control [96 65] :control2 [145 63] :head-type :open)
+        step {:id 6 :reactants [[1]] :products [[2]] :arrows [3]
+              :above [{:object 4}] :atom-map [[1 2]] :manual-map [[1 2]]}
+        document (assoc m/blank :nodes {1 {:pos [52 80] :elem :O} 2 {:pos [191 80] :elem :O}}
+                        :objects {3 arrow 4 {:kind :text :pos [104 52] :text "EtOH"}}
+                        :schemes {5 [step]})
+        tree (chemdraw/write-for-transfer document)
+        group (first (filter arrow-curves/group? (source/objects tree)))
+        native-step (first (filter #(= 0x800e (:tag %)) (source/objects tree)))]
+    (is (= 1 (count (arrow-curves/carrier-ids group))))
+    (is (= (arrow-curves/carrier-ids group) (native-reactions/native-ids native-step :arrows)))
+    (doseq [reopened [(-> document cdxml/write-for-transfer cdxml/read)
+                      (-> document chemdraw/write-binary cdx/read chemdraw/read)]]
+      (is (= #{3 4} (set (keys (:objects reopened)))))
+      (is (= :open (get-in reopened [:objects 3 :head-type])))
+      (is (= (dissoc step :id) (select-keys (get-in reopened [:schemes 5 0]) (remove #{:id} (keys step))))))))
+
 (deftest grouped-bezier-parts-retain-independent-native-edits
   (let [arrow (assoc (editor/arrow-draft :equilibrium [85 75] [195 75])
                      :control [115 20] :control2 [165 105] :equilibrium-ratio 1.4
@@ -705,7 +779,7 @@
     (is (near-point? [155 90] (get-in reopened [:objects 1 :from])))
     (is (= 6 (count (:objects amended))))
     (is (not-any? #(= :equilibrium (:arrow-type %)) (vals (:objects amended))))
-    (is (some #(= :edited-equilibrium-curves (:kind %)) (:warnings amended)))))
+    (is (some #(= :edited-arrow-curves (:kind %)) (:warnings amended)))))
 
 (deftest native-re-saves-retain-the-bezier-pair-and-its-reaction
   (let [input (cdxml/read (fs/readFileSync "test/fixtures/transfer/linked-bezier-equilibrium.cdxml" "utf8"))
@@ -740,7 +814,7 @@
                                   4 {:kind :text :pos [115 50] :text "EtOH"}}
                         :schemes {5 [{:id 6 :reactants [[1]] :products [[2]] :arrows [3] :above [{:object 4}]
                                       :atom-map [[1 2]] :manual-map [[1 2]]}]})
-        groups #(filter equilibrium/group? (source/objects %))
+        groups #(filter arrow-curves/group? (source/objects %))
         step #(first (filter (fn [object] (= 0x800e (:tag object))) (source/objects %)))
         tree (chemdraw/write-for-transfer document)
         g (first (groups tree))
@@ -756,12 +830,12 @@
         relinked-tree (chemdraw/write-for-transfer (assoc plain :schemes (:schemes linked)))
         restyled (assoc-in linked [:objects 3 :shaft-spacing] 4.5)
         restyled-tree (chemdraw/write-for-transfer restyled)]
-    (is (= 1 (count (equilibrium/carrier-ids g))))
-    (is (= (equilibrium/carrier-ids g) (native-reactions/native-ids (step tree) :arrows)))
+    (is (= 1 (count (arrow-curves/carrier-ids g))))
+    (is (= (arrow-curves/carrier-ids g) (native-reactions/native-ids (step tree) :arrows)))
     (is (= 4 (count (filter #(= 0x8008 (:tag %)) (:children g)))))
-    (is (empty? (mapcat equilibrium/carrier-ids (groups plain-tree))))
+    (is (empty? (mapcat arrow-curves/carrier-ids (groups plain-tree))))
     (is (empty? (:schemes plain)))
-    (is (some #(= :edited-equilibrium-curves (:kind %)) (:warnings altered)))
+    (is (some #(= :edited-arrow-curves (:kind %)) (:warnings altered)))
     (is (not (contains? (:objects altered) 3)))
     (doseq [reopened [altered (-> altered chemdraw/write-binary cdx/read chemdraw/read)]]
       (is (= [forward-id] (get-in reopened [:schemes 5 0 :arrows])))
@@ -786,7 +860,7 @@
         document (assoc m/blank :nodes {1 {:pos [54 90] :elem :O} 2 {:pos [223 90] :elem :O}}
                                :objects {3 arrow 4 {:kind :text :pos [115 50] :text "EtOH"}}
                                :schemes {5 [step]})
-        groups #(filter equilibrium/group? (source/objects %))
+        groups #(filter arrow-curves/group? (source/objects %))
         legacy (cdxml/read (fs/readFileSync "test/fixtures/native/drawn-curved-equilibrium.cdxml" "utf8"))
         [old-id _] (first (:objects legacy))
         edited (assoc-in legacy [:objects old-id :equilibrium-ratio] 0.75)
@@ -798,7 +872,7 @@
     (is (empty? (groups (chemdraw/write-for-transfer (assoc-in document [:objects 3 :equilibrium-ratio] 1)))))
     (let [group (first (groups (chemdraw/write-for-transfer document)))]
       (is (= 4 (count (filter #(= 0x8008 (:tag %)) (:children group)))))
-      (is (= 1 (count (equilibrium/carrier-ids group)))))
+      (is (= 1 (count (arrow-curves/carrier-ids group)))))
     (doseq [reopened [(-> document cdxml/write-for-transfer cdxml/read)
                       (-> document chemdraw/write-binary cdx/read chemdraw/read)]
             :let [pair (get-in reopened [:objects 3])
@@ -815,7 +889,7 @@
         xml (cdxml/read (fs/readFileSync (str prefix ".cdxml") "utf8"))
         binary (-> (fs/readFileSync (str prefix ".cdx")) cdx/read chemdraw/read)
         native (native-cubic-paths (str prefix ".svg"))
-        pairs #(filter (comp equilibrium/curve-pair? val) (sort-by key (:objects %)))
+        pairs #(filter (comp arrow-curves/curve-pair? val) (sort-by key (:objects %)))
         ink (fn [document] (mapcat (fn [[_ arrow]] (arrows/painted-paths arrow (drawing/style document arrow)))
                                     (pairs document)))
         step #(select-keys (first (mapcat val (:schemes %))) [:arrows :reactants :products :above :manual-map])]

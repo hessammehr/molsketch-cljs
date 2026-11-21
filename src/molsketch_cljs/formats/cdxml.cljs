@@ -4,7 +4,7 @@
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-anchors :as anchors]
             [molsketch-cljs.formats.cdx-arc :as arc]
-            [molsketch-cljs.formats.cdx-equilibrium :as equilibrium]
+            [molsketch-cljs.formats.cdx-arrow-curves :as arrow-curves]
             [molsketch-cljs.formats.cdx-aromatic :as aromatic]
             [molsketch-cljs.formats.cdx-bond-display :as bond-display]
             [molsketch-cljs.formats.cdx-brackets :as bracket-format]
@@ -109,7 +109,7 @@
                                                                       (symbols/circle-tag-name? value)
                                                                       (anchors/tag-name? value)
                                                                       (arc/tag-name? value)
-                                                                      (equilibrium/tag-name? value)
+                                                                      (arrow-curves/tag-name? value)
                                                                       (aromatic/tag-name? value)
                                                                       (bond-display/tag-name? value)
                                                                       (bracket-format/tag-name? value)
@@ -224,7 +224,7 @@
                                                          (symbols/circle-tag-bytes? data)
                                                          (anchors/tag-bytes? data)
                                                          (arc/tag-bytes? data)
-                                                         (equilibrium/tag-bytes? data)
+                                                         (arrow-curves/tag-bytes? data)
                                                          (aromatic/tag-bytes? data)
                                                          (bond-display/tag-bytes? data)
                                                          (bracket-format/tag-bytes? data)
