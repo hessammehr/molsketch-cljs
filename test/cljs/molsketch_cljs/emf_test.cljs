@@ -13,6 +13,7 @@
             [molsketch-cljs.model :as m]
             [molsketch-cljs.raster-artwork :as raster]
             [molsketch-cljs.svg-artwork :as svg-artwork]
+            [molsketch-cljs.util :as v]
             [molsketch-cljs.model-test :refer [ethanol]]
             ["fs" :as fs]))
 
@@ -146,7 +147,7 @@
 
 (deftest an-unsupported-svg-paint-does-not-discard-supported-strokes
   (let [document (svg/read (str "<svg width='50' height='40' xmlns='http://www.w3.org/2000/svg'>"
-                                "<defs><linearGradient id='shade'><stop stop-color='red'/></linearGradient></defs>"
+                                "<defs><radialGradient id='shade'><stop stop-color='red'/></radialGradient></defs>"
                                 "<path d='M5 5 H45 V35 H5 Z' fill='url(#shade)' stroke='#21773F'/>"
                                 "</svg>"))
         {:keys [bytes warnings]} (emf/export document)
@@ -154,6 +155,33 @@
     (is (some #(str/includes? % "SVG gradients or patterns") warnings))
     (is (some #{(emf/record-types :stroke-path)} types))
     (is (not-any? #{(emf/record-types :fill-path)} types))))
+
+(deftest vector-shades-follow-the-gradient-axis-and-respect-a-hole
+  (let [warnings (atom [])
+        warn! #(swap! warnings conj %)
+        source [:svg {:width 100 :height 60 :viewBox "0 0 100 60" :overflow "visible"}
+                [:defs
+                 [:linearGradient {:id "base"}
+                  [:stop {:offset 0 :stop-color "#ff0000"}]
+                  [:stop {:offset 1 :stop-color "#0000ff"}]]
+                 [:linearGradient {:id "reverse" :href "#base" :gradientTransform "translate(1 0) scale(-1 1)"}]]
+                [:path {:d "M0 0H100V60H0Z M40 20H60V40H40Z" :fill "url(#reverse)" :fill-rule "evenodd"}]]
+        shapes (emf-clip/prepare (emf-svg/scene source warn! (constantly {})) warn! (constantly {}))
+        colour-at (fn [point]
+                    (some (fn [{:keys [segments style]}]
+                            (let [contours (remove #(= :close (ffirst %)) (partition-by (comp #{:close} first) segments))
+                                  edges (mapcat (fn [contour]
+                                                  (let [points (map second contour)]
+                                                    (map vector points (concat (rest points) [(first points)])))) contours)]
+                              (when (v/inside-polygon? edges point)
+                                (let [hex (:fill style)]
+                                  (mapv #(js/parseInt (subs hex % (+ % 2)) 16) [1 3 5])))))
+                          (rseq shapes)))]
+    (is (empty? @warnings))
+    (is (< 45 (count shapes) 75))
+    (is (nil? (colour-at [50 30])) "The hole remains transparent")
+    (is (every? #(< (abs %) 4) (map - [64 0 191] (colour-at [25 30]))))
+    (is (every? #(< (abs %) 4) (map - [191 0 64] (colour-at [75 30]))))))
 
 (deftest headless-raster-export-keeps-pixels-and-vector-chemistry
   (async done

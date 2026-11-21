@@ -21,7 +21,7 @@
     "word-spacing" "textLength" "refX" "refY" "markerWidth" "markerHeight"})
 
 (def ^:private presentation-attributes
-  (into #{"fill" "stroke" "color" "stop-color" "stroke-linecap" "stroke-linejoin" "fill-rule" "clip-rule"
+  (into #{"fill" "stroke" "color" "stop-color" "color-interpolation" "stroke-linecap" "stroke-linejoin" "fill-rule" "clip-rule"
           "clip-path" "mask" "marker-start" "marker-mid" "marker-end" "display" "visibility" "vector-effect"
           "shape-rendering" "text-rendering" "paint-order" "font-family" "font-weight" "font-style" "font-stretch" "font-kerning"
           "text-anchor" "text-decoration" "dominant-baseline" "alignment-baseline" "baseline-shift"

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="228" height="134" viewBox="0 0 228 134">
+  <defs>
+    <linearGradient id="shades">
+      <stop offset="0%" stop-color="#a4d3dd"/>
+      <stop offset="48%" stop-color="#4e7f9a"/>
+      <stop offset="100%" stop-color="#44426a"/>
+    </linearGradient>
+    <linearGradient id="tilted-shades" href="#shades" gradientTransform="rotate(28 .5 .5)"/>
+    <linearGradient id="fixed-shades" gradientUnits="userSpaceOnUse" x1="145" y1="50" x2="197" y2="50">
+      <stop offset="8%" stop-color="#f4d38c"/>
+      <stop offset="60%" stop-color="#d69260"/>
+      <stop offset="60%" stop-color="#a65c52"/>
+      <stop offset="100%" stop-color="#7a435a"/>
+    </linearGradient>
+    <clipPath id="trim">
+      <rect x="18" y="19" width="103" height="92" rx="16"/>
+    </clipPath>
+  </defs>
+  <g transform="rotate(-6 66 64)" clip-path="url(#trim)">
+    <path fill="url(#tilted-shades)" fill-rule="evenodd"
+          d="M13 31 Q35 4 73 17 Q117 15 124 58 Q130 108 82 115 Q33 120 13 85 Z
+             M44 54 C44 39 79 34 89 54 C98 78 71 91 52 81 Q42 73 44 54 Z"/>
+  </g>
+  <rect x="133" y="33" width="81" height="58" rx="11"
+        fill="url(#fixed-shades)" stroke="#35475f" stroke-width="1.5"/>
+  <circle cx="142" cy="107" r="5" fill="#407d88"/>
+</svg>

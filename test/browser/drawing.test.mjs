@@ -663,7 +663,7 @@ test("send a backdrop behind a filled fused ring and reopen its layer", async t 
   }
 });
 
-async function checkVectorClipExport(t, { fixture, filename, sourceSelector, clipCount, fillColours }) {
+async function checkVectorClipExport(t, { fixture, filename, sourceSelector, clipCount, fillColours, minimumColours = 0 }) {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const source = await readFile(new URL(`../fixtures/transfer/${fixture}`, import.meta.url), "utf8");
   await tool("Benzene");
@@ -696,6 +696,7 @@ async function checkVectorClipExport(t, { fixture, filename, sourceSelector, cli
   assert.equal(emf.filter(record => record.kind === 67).length, clipCount);
   const colours = emf.filter(record => record.kind === 39).map(record => record.bytes.readUInt32LE(16));
   assert.ok(fillColours.every(colour => colours.includes(colour)), "Cropped fills remain vector brushes");
+  assert.ok(new Set(colours).size >= minimumColours);
   assert.equal(emf.filter(record => [81, 114].includes(record.kind)).length, 0);
   const buffer = await save("svg");
   await file.click();
@@ -715,6 +716,11 @@ test("export object-relative clipping as vectors beside editable chemistry", t =
 test("export reused and nested clipping outlines as vectors beside editable chemistry", t => checkVectorClipExport(t, {
   fixture: "reused-clip.svg", filename: "Benzene with a reused vector clip",
   sourceSelector: "clipPath[clip-path] use[clip-path]", clipCount: 2, fillColours: [0x887d40],
+}));
+
+test("export clipped linear gradients as vector fills beside editable chemistry", t => checkVectorClipExport(t, {
+  fixture: "linear-gradient-artwork.svg", filename: "Benzene with gradient artwork",
+  sourceSelector: "linearGradient[href]", clipCount: 2, fillColours: [0x887d40], minimumColours: 35,
 }));
 
 test("preserve a sliced image crop when saving and copying an editable SVG", async t => {

@@ -141,6 +141,67 @@
     {:kind :path :matrix svg/identity-matrix :style {:fill fill :fill-rule "nonzero"}
      :segments (polygon-segments polygons)}))
 
+(defn- rgb-hex [channels]
+  (str "#" (apply str (map #(.padStart (.toString (js/Math.round %) 16) 2 "0") channels))))
+
+(defn- gradient-shades [stops minimum maximum]
+  (let [[first-stop first-colour] (first stops)
+        [last-stop last-colour] (peek stops)
+        extended (->> (conj stops [(max last-stop maximum) last-colour])
+                      (into [[(min first-stop minimum) first-colour]]))]
+    (for [[[left a] [right b]] (partition 2 1 extended)
+          :let [start (max minimum left) end (min maximum right)]
+          :when (< start end)
+          :let [fraction (/ (- end start) (- right left))
+                delta (mapv - b a)
+                bands (max 1 (js/Math.ceil (/ (* fraction (apply max (map abs delta))) 4)))]
+          index (range bands)
+          :let [edge (* (- end start) (/ index bands))
+                mid (* (- end start) (/ (+ index 0.5) bands))
+                weight (/ (- (+ start mid) left) (- right left))]]
+      [(+ start edge) (rgb-hex (map + a (map #(* weight %) delta)))])))
+
+(defn- shaded-region [polygons {:keys [matrix axis stops]}]
+  (when (and (seq polygons) (seq stops))
+    (let [[from to] axis
+          direction (v/displacement from to)
+          length (v/len direction)
+          inverse (svg/inverse matrix)]
+      (cond
+        (nil? inverse) (throw (ex-info "singular SVG gradient transforms" {}))
+        (or (= 1 (count stops)) (zero? length)) [(polygon-ink polygons (rgb-hex (second (peek stops))))]
+        :else
+        (let [tangent (v/scale direction (/ 1 length))
+              normal [(- (second tangent)) (first tangent)]
+              coordinates (fn [p]
+                            (let [delta (v/displacement from (svg/project inverse p))]
+                              [(/ (v/inner-product delta tangent) length) (v/inner-product delta normal)]))
+              [left top right bottom] (v/points-box (map coordinates (v/box-corners (:bounds (region polygons)))))
+              epsilon (* 1e-6 (max 1 (- right left) (- bottom top)))
+              place (fn [along across]
+                      (svg/project matrix
+                                   (v/translate from (v/translate (v/scale direction along) (v/scale normal across)))))
+              shades (gradient-shades stops (- left epsilon) (+ right epsilon))]
+          ;; Paint each shade over the previous one to keep antialiased strip
+          ;; boundaries opaque in readers that render the paths separately.
+          (into [(polygon-ink polygons (second (first shades)))]
+                (keep (fn [[edge colour]]
+                        (let [upper (- top epsilon)
+                              lower (+ bottom epsilon)
+                              end (+ right epsilon)
+                              strip (integer-path [(place edge upper) (place end upper)
+                                                   (place end lower) (place edge lower)])]
+                          (polygon-ink (intersection polygons #js [strip] nil) colour))))
+                (rest shades)))))))
+
+(defn- gradient-ink [{:keys [style matrix] :as item} clip warn!]
+  (try
+    (let [shape (region-paths (assoc item :rule (:fill-rule style)))
+          polygons (if clip (intersection shape (:paths clip) nil) shape)
+          gradient (update (:fill-gradient style) :matrix #(svg/multiply matrix %))]
+      (shaded-region polygons gradient))
+    (catch cljs.core.ExceptionInfo error (warn! (ex-message error)))))
+
 (defn- clipped-path [{:keys [style matrix segments]} {:keys [paths]} warn!]
   (let [{:keys [fill fill-rule stroke stroke-dasharray]} style
         project #(svg/project matrix %)
@@ -169,10 +230,14 @@
               (let [contours (if (and (= 1 (count paths)) (= :path (:kind (first paths)))) paths
                                [{:matrix svg/identity-matrix :segments (polygon-segments local)}])]
                 [(assoc item :paths contours :items (clip-items items (region effective) warn! measure-text))])))
-    :path (when-let [bounds (path-ink-bounds item)]
-            (cond
-              (or (nil? clip) (covers? clip bounds)) [item]
-              (v/boxes-intersect? (:bounds clip) bounds) (clipped-path item clip warn!)))
+    :path (if (:fill-gradient style)
+            (concat (gradient-ink item clip warn!)
+                    (when (:stroke style)
+                      (clip-item (update item :style dissoc :fill-gradient) clip warn! measure-text)))
+            (when-let [bounds (path-ink-bounds item)]
+              (cond
+                (or (nil? clip) (covers? clip bounds)) [item]
+                (v/boxes-intersect? (:bounds clip) bounds) (clipped-path item clip warn!))))
     :image [(assoc item :clip clip)]
     :text (let [ink (:box (measure-text style text))]
             (when ink

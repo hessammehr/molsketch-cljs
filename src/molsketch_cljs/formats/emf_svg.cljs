@@ -19,6 +19,11 @@
          (+ (* a r) (* c s)) (+ (* b r) (* d s))]
         (project outer [t u])))
 
+(defn inverse [[a b c d e f]]
+  (let [det (- (* a d) (* b c))]
+    (when (and (not (zero? det)) (js/Number.isFinite det))
+      (mapv #(/ % det) [d (- b) (- c) a (- (* c f) (* d e)) (- (* b e) (* a f))]))))
+
 (defn translation [x y] [1 0 0 1 x y])
 
 (defn- transform [source]
@@ -156,7 +161,70 @@
           (do (when (< (* opacity (.alpha paint)) 1) (warn! "partial SVG opacity"))
               (subs (.toHex paint) 0 7)))))))
 
-(defn- path-style [{:keys [style viewport warn!] :as context} attrs]
+(def ^:private gradient-attributes
+  [:gradientUnits :gradientTransform :spreadMethod :x1 :y1 :x2 :y2])
+
+(defn- gradient-style [style attrs]
+  (merge style (into {} (remove (comp #{"inherit"} val))
+                         (select-keys attrs [:color :color-interpolation :stop-color :stop-opacity]))))
+
+(defn- gradient-definition [ids id visiting]
+  (when (visiting id) (throw (ex-info "circular SVG gradient references" {})))
+  (when-let [{:keys [node style]} (ids id)]
+    (let [[tag attrs children] (node-parts node)]
+      (when (#{:linearGradient :radialGradient} tag)
+        (let [parent (some-> (or (:href attrs) (:xlink-href attrs)) (subs 1))
+              template (when parent (gradient-definition ids parent (conj visiting id)))
+              own-stops (filterv (comp #{:stop} first) children)]
+          {:tag tag
+           :interpolation (:color-interpolation style "sRGB")
+           :attrs (merge (:attrs template) (select-keys attrs gradient-attributes))
+           :stops (if (seq own-stops) (mapv #(vector % style) own-stops) (:stops template))})))))
+
+(defn- gradient-stops [stops]
+  (reduce (fn [result [[_ attrs] style]]
+            (let [style (gradient-style style attrs)
+                  source (get style :stop-color "#000000")
+                  source (if (= "currentcolor" (str/lower-case source)) (:color style "#000000") source)
+                  paint (colour/colord source)
+                  offset (min 1 (max (or (some-> result peek first) 0) (length-in (:offset attrs) 1)))
+                  rgb (when (.isValid paint) (.toRgb paint))]
+              (when-not (and rgb (>= (alpha (:stop-opacity style)) 1) (= (.alpha paint) 1))
+                (throw (ex-info "transparent SVG gradient stops or unsupported stop colours" {})))
+              (conj result [offset [(aget rgb "r") (aget rgb "g") (aget rgb "b")]])))
+          [] stops))
+
+(defn- linear-fill [{:keys [ids viewport style]} id segments]
+  (let [{:keys [tag attrs stops interpolation]} (gradient-definition ids id #{})]
+    (when-not (and (= tag :linearGradient) (= "pad" (:spreadMethod attrs "pad"))
+                   (#{"sRGB" "auto"} interpolation))
+      (throw (ex-info "SVG gradients or patterns outside opaque linear fills" {})))
+    (when (< (alpha (:fill-opacity style)) 1)
+      (throw (ex-info "transparent SVG gradient fills" {})))
+    (let [object-space? (not= "userSpaceOnUse" (:gradientUnits attrs))
+          [w h] (if object-space? [1 1] viewport)
+          axis [[(length-in (:x1 attrs "0%") w) (length-in (:y1 attrs "0%") h)]
+                [(length-in (:x2 attrs "100%") w) (length-in (:y2 attrs "0%") h)]]
+          gradient-transform (transform (:gradientTransform attrs))
+          context (if object-space?
+                    (let [[l t r b] (path-bounds identity-matrix segments)]
+                      (when (and l (< l r) (< t b))
+                        (multiply [(- r l) 0 0 (- b t) l t] gradient-transform)))
+                    gradient-transform)]
+      (when context
+        (if (inverse context)
+          {:axis axis :matrix context :stops (gradient-stops stops)}
+          (throw (ex-info "singular SVG gradient transforms" {})))))))
+
+(defn- fill-paint [{:keys [style warn!] :as context} segments]
+  (let [[_ id] (some->> (:fill style) (re-matches #"url\(#([^)]+)\)"))]
+    (if (and id (pos? (alpha (:fill-opacity style))))
+      (try
+        (when-let [gradient (linear-fill context id segments)] {:fill-gradient gradient})
+        (catch cljs.core.ExceptionInfo error (warn! (ex-message error))))
+      {:fill (paint-colour context :fill)})))
+
+(defn- path-style [{:keys [style viewport warn!] :as context} attrs segments]
   (let [scale (/ (v/len viewport) (js/Math.sqrt 2))
         width (length-in (:stroke-width style) scale)
         stroke (when (pos? width) (paint-colour context :stroke))
@@ -166,11 +234,11 @@
     (when (and stroke (or (= "non-scaling-stroke" (:vector-effect attrs))
                          (and (seq dash) (not (zero? (length-in (:stroke-dashoffset style) scale))))))
       (warn! "SVG stroke effects"))
-    {:fill (paint-colour context :fill) :stroke stroke :stroke-width width
-     :stroke-linecap (:stroke-linecap style) :stroke-linejoin (:stroke-linejoin style)
-     :stroke-miterlimit (length-in (:stroke-miterlimit style "4") 1)
-     :stroke-dasharray (when (some pos? dash) (if (odd? (count dash)) (into dash dash) dash))
-     :fill-rule (:fill-rule style)}))
+    (assoc (fill-paint context segments) :stroke stroke :stroke-width width
+           :stroke-linecap (:stroke-linecap style) :stroke-linejoin (:stroke-linejoin style)
+           :stroke-miterlimit (length-in (:stroke-miterlimit style "4") 1)
+           :stroke-dasharray (when (some pos? dash) (if (odd? (count dash)) (into dash dash) dash))
+           :fill-rule (:fill-rule style))))
 
 (defn- text-position [[x y] {:keys [viewport]} attrs]
   (let [[w h] viewport]
@@ -327,8 +395,8 @@
     (and (not measure?) (#{"hidden" "collapse"} (get-in context [:style :visibility]))) nil
     (= :image tag) (image-item context attrs)
     :else (when-let [segments (seq (geometry tag attrs viewport))]
-            (let [style (when-not (or measure? clip-shape?) (path-style context attrs))]
-              (when (or measure? clip-shape? (:fill style) (:stroke style))
+            (let [style (when-not (or measure? clip-shape?) (path-style context attrs segments))]
+              (when (or measure? clip-shape? (:fill style) (:fill-gradient style) (:stroke style))
                 (when (and style
                            (some #(let [value (attrs %)] (and value (not= value "none")))
                                  [:marker-start :marker-mid :marker-end]))
@@ -358,8 +426,8 @@
 (defn- references [style node]
   (when (vector? node)
     (let [[tag attrs children] (node-parts node)
-          style (inherit style (select-keys attrs [:clip-rule :visibility]))]
-      (concat (when-let [id (:id attrs)] [[id {:node node :style (when (= :clipPath tag) style)}]])
+          style (gradient-style (inherit style (select-keys attrs [:clip-rule :visibility])) attrs)]
+      (concat (when-let [id (:id attrs)] [[id {:node node :style style}]])
               (mapcat #(references style %) children)))))
 
 (defn scene [node warn! measure-text]
