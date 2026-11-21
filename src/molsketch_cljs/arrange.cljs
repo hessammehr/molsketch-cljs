@@ -124,7 +124,7 @@
   (let [items (transform-items document selection)]
     (try
       (let [moved (m/transform-selection document items #(v/translate % offset))
-            fitted (mechanism-arrows/refit-transformed-anchors document moved {:require-clearance? true :translation? true})]
+            fitted (mechanism-arrows/refit-translated-anchors document moved)]
         (reaction-geometry/reflow-participants document fitted items))
       (catch :default error
         (if (= :mechanism-clearance (:feature (ex-data error)))
@@ -1027,6 +1027,14 @@
               (join-overlapping-units units (reaction-geometry/with-conditions document part stationary)))
             [] parts)))
 
+(defn- translate-parts [document placements]
+  (let [placements (remove #(every? zero? (second %)) placements)
+        moving (into #{} (mapcat first) placements)
+        {base :document :keys [restore]} (mechanism-arrows/defer-anchored-arrows document moving)
+        placed (reduce (fn [doc [part offset]] (m/transform-selection doc part #(v/translate % offset)))
+                       base placements)]
+    (mechanism-arrows/refit-translated-anchors document (restore placed))))
+
 (defn alignment [document selection mode reference]
   (let [anchor (when (seq reference)
                  (let [items (geometric-items document reference)]
@@ -1042,12 +1050,9 @@
         frame (if anchor (bounds document anchor)
                   (mapv (fn [i] (apply (if (< i 2) min max) (map #(nth % i) boxes))) (range 4)))
         target (anchor-coordinate frame mode)
-        result (reduce (fn [doc [part box]]
-                         (let [delta (- target (anchor-coordinate box mode))
-                               offset (if (zero? axis) [delta 0] [0 delta])]
-                           (if (zero? delta) doc
-                             (m/transform-selection doc part #(v/translate % offset)))))
-                       document (map vector parts boxes))]
+        placements (map (fn [part box]
+                          [part (assoc [0 0] axis (- target (anchor-coordinate box mode)))]) parts boxes)
+        result (translate-parts document placements)]
     (when (some #(not= (get-in document %) (get-in result %)) anchor)
       (throw (ex-info "Choose artwork that stays fixed while the selection moves" {})))
     (let [result (reaction-geometry/follow-participants document result (into moving anchor))]
@@ -1089,13 +1094,10 @@
         gap (or gap (if (neg? room) (* 0.5 (get-in document [:style :bond-length])) room))
         _ (when-not (js/Number.isFinite (+ start total-size (* gap intervals)))
             (throw (ex-info "The gap exceeds the drawing’s coordinate range" {})))
-        {moved :document} (reduce (fn [{:keys [document cursor]} [part box]]
-                                    (let [delta (- cursor (nth box index))
-                                          offset (assoc [0 0] index delta)]
-                                      {:document (if (zero? delta) document
-                                                     (m/transform-selection document part #(v/translate % offset)))
-                                       :cursor (+ cursor (size box) gap)}))
-                                  {:document document :cursor start} parts)
+        starts (reductions (fn [cursor box] (+ cursor (size box) gap)) start boxes)
+        placements (map (fn [[part box] cursor]
+                          [part (assoc [0 0] index (- cursor (nth box index)))]) parts starts)
+        moved (translate-parts document placements)
         selected (into #{} (mapcat first) parts)
         result (reaction-geometry/reflow-participants document moved selected)
         boxes (mapv #(bounds (:document result) (first %)) parts)

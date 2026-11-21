@@ -871,6 +871,33 @@
     (is (= (get-in document [:objects 1 :pos]) (get-in distributed [:objects 1 :pos])))
     (is (close? (get-in document [:objects 3 :pos 0]) (get-in distributed [:objects 3 :pos 0])))))
 
+(deftest spacing-fits-a-mechanism-curve-after-both-molecules-move
+  (let [base (assoc m/blank
+                    :nodes {1 {:pos [0 40]} 2 {:pos [14 40]}
+                            3 {:pos [40 40]} 4 {:pos [54 40]}
+                            5 {:pos [114 40]} 6 {:pos [128 40]}}
+                    :bonds {7 {:nodes #{1 2}} 8 {:nodes #{3 4}} 9 {:nodes #{5 6}}})
+        items (m/all-items base)
+        gap 100
+        nominal (arrange/distribute base items :x gap)
+        start (v/translate (get-in base [:nodes 3 :pos]) [0 -4])
+        end (v/translate (get-in nominal [:nodes 3 :pos]) [0 -4])
+        middle (v/translate (v/box-center (v/points-box [start end])) [0 -20])
+        anchors {:from {:item [:nodes 3]} :to {:item [:nodes 5]}}
+        arrow {:kind :arrow :from start :to end :arc (arrows/arc-through start middle end) :anchors anchors}
+        document (-> (m/transform-selection base #{[:nodes 5] [:nodes 6]}
+                                           #(v/translate % (v/displacement (get-in base [:nodes 5 :pos])
+                                                                           (get-in nominal [:nodes 3 :pos]))))
+                     (assoc-in [:objects 10] arrow))
+        {spaced :document :keys [guides]} (arrange/distribution document items :x gap)
+        placed (get-in spaced [:objects 10])]
+    (is (some? (:arc arrow)))
+    (is (= (:nodes nominal) (:nodes spaced)))
+    (is (= anchors (:anchors placed)))
+    (is (some? (:arc placed)))
+    (is (close? (get-in arrow [:arc :angle]) (get-in placed [:arc :angle])))
+    (is (every? #(close? gap (apply v/distance %)) guides))))
+
 (deftest exact-spacing-keeps-connected-molecules-and-imported-groups-rigid
   (let [document (assoc m/blank
                         :nodes {1 {:pos [10 0]} 2 {:pos [26 0]}}

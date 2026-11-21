@@ -563,14 +563,8 @@
                             (and from to (> (v/distance from to) 1e-8)))) (:arrows step))
         (throw (ex-info "Give each arrow a tail and head before arranging the reaction" {}))))
     (let [unit (:bond-length (drawing/style document {}))
-          route-arrows (into #{} (mapcat :arrows) steps)
-          attachments (into {} (filter (fn [[id {:keys [anchors]}]]
-                                         (and (seq anchors) (not (route-arrows id))))) (:objects document))
-          ;; Participants move one at a time during layout. Fit attached
-          ;; curves from their original shape and both final positions.
-          base (update document :objects #(apply dissoc % (keys attachments)))
-          with-attachments (fn [placed]
-                             (m/reposition-anchored-arrows document (update placed :objects merge attachments)))
+          route-arrows (into #{} (comp (mapcat :arrows) (map #(vector :objects %))) steps)
+          {base :document with-attachments :restore} (mechanism-arrows/defer-anchored-arrows document route-arrows)
           arranged (if (sequence? steps) (place-sequence base steps unit) (arrange-route base steps unit))
           items (into #{} (mapcat reactions/step-items) steps)
           items (into items (m/attached-bracket-items arranged (m/selection-nodes arranged items)))
@@ -578,7 +572,7 @@
           [moving stationary] (placement-ink positioned items)
           offset (nearby-clear-offset moving stationary unit)
           placed (if (= [0 0] offset) positioned (with-attachments (move-items arranged items offset)))
-          fitted (mechanism-arrows/refit-transformed-anchors document placed {:require-clearance? true :translation? true})]
+          fitted (mechanism-arrows/refit-translated-anchors document placed)]
       {:document (retain-arrow-endpoints document fitted steps)
        :offset offset})))
 

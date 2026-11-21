@@ -7120,6 +7120,120 @@ test("align a caption to stationary artwork with a canvas preview", async t => {
   near(await captionX(), alignedX, 0.001);
 });
 
+test("align a molecule from the canvas and keep its mechanism arrow clear", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const oxygen = [602, 410], carbon = [566, 410];
+  await tool("Ring");
+  await click(370, 270);
+  await click(850, 370);
+  await tool("Double bond");
+  await drag(carbon, oxygen);
+  await tool("Bond");
+  await drag(carbon, [548, 379]);
+  await drag(carbon, [548, 441]);
+  await countBonds(15);
+  await tool("Select");
+  await page.mouse.move(...await point(oxygen));
+  await canvas.press("t");
+  const input = page.getByRole("textbox", { name: "Atom or label" });
+  await input.fill("¹⁸O");
+  await input.press("Enter");
+  const isotope = canvas.locator("text").filter({ hasText: /^18O$/ });
+  await isotope.waitFor();
+
+  await arrowStyle(tools, "Curved arrow");
+  await page.getByRole("slider", { name: "New arrow bend" }).fill("5");
+  await page.mouse.move(...await point([606, 370]));
+  await page.mouse.down();
+  await page.mouse.move(...await point(oxygen), { steps: 5 });
+  await canvas.locator("[data-curve-contact]").waitFor();
+  await page.mouse.up();
+  await tool("Select");
+  const shaft = canvas.locator('path[fill="none"][stroke-width]');
+  const head = canvas.locator('path[stroke-width][fill]:not([fill="none"])');
+  await head.waitFor();
+  const geometry = async () => ({
+    lines: await lineGeometry(canvas),
+    shaft: await shaft.getAttribute("d"),
+    head: await head.getAttribute("d"),
+  });
+  const tail = () => shaft.evaluate(path => {
+    const p = path.getPointAtLength(0);
+    return [p.x, p.y];
+  });
+  const arrowGap = async () => {
+    const box = await isotope.boundingBox();
+    const tip = await head.evaluate(path => path.getPointAtLength(0).matrixTransform(path.getScreenCTM()).x);
+    return tip - (box.x + box.width);
+  };
+  const file = tools.getByText("File", { exact: true });
+  const save = (format, name = "aligned-mechanism") => saveChainFixture(page, tools, name, format);
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await save("cdxml", "unaligned-mechanism");
+
+  const original = await geometry();
+  const originalTail = await tail();
+  const leftRing = await lineEnd(canvas, 0, 1);
+  const rightRing = await lineEnd(canvas, 6, 1);
+  const controls = page.getByRole("group", { name: "Align to artwork" });
+  const guide = canvas.locator("[data-alignment-guide]");
+  async function begin() {
+    await page.mouse.dblclick(...await point(carbon));
+    await tools.getByText("Edit", { exact: true }).click();
+    await tools.getByLabel("Arrange selection", { exact: true }).selectOption("align-to");
+    await controls.waitFor();
+    await page.mouse.move(...leftRing);
+    await guide.waitFor({ state: "attached" });
+    const gap = await arrowGap();
+    assert.ok(gap > -1 && gap < 12, `arrowhead gap at the isotope label: ${gap}px`);
+    (await tail()).forEach((coordinate, i) => near(coordinate, originalTail[i]));
+    assert.deepEqual((await lineGeometry(canvas)).slice(0, 12), original.lines.slice(0, 12));
+  }
+  await begin();
+  const aligned = await geometry();
+  assert.notDeepEqual(aligned.lines, original.lines);
+  await screenshot(page, "align-mechanism-preview.png");
+
+  await controls.getByLabel("Align by").selectOption("middle");
+  await page.mouse.move(...rightRing);
+  await page.getByRole("status").getByText("Leave more space between the attached mechanism arrow ends",
+    { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), original);
+  await controls.getByLabel("Align by").selectOption("center");
+  await page.mouse.move(...leftRing);
+  await guide.waitFor({ state: "attached" });
+  assert.deepEqual(await geometry(), aligned);
+  await canvas.press("Escape");
+  await controls.waitFor({ state: "detached" });
+  assert.deepEqual(await geometry(), original);
+
+  await begin();
+  await page.mouse.click(...leftRing);
+  await controls.waitFor({ state: "detached" });
+  assert.deepEqual(await geometry(), aligned);
+  await canvas.press("Control+z");
+  await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), original);
+  await canvas.press("Control+Shift+z");
+  await page.getByRole("status").getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), aligned);
+
+  for (const format of ["cdx", "cdxml", "svg"]) {
+    const saved = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(15);
+    assert.ok(await arrowGap() > -1);
+    const exported = (await save("cdxml", `aligned-mechanism-${format}-reopened`)).buffer;
+    const xml = new DOMParser().parseFromString(exported.toString(), "application/xml");
+    const atom = [...xml.getElementsByTagName("n")].find(node => node.getAttribute("Isotope") === "18");
+    const arrow = xml.getElementsByTagName("arrow").item(0);
+    assert.ok([...atom.getElementsByTagName("objecttag")].some(tag =>
+      tag.getAttribute("Name") === `/molsketch/arrow-anchor/to/${arrow.getAttribute("id")}`));
+    assert.equal((await save("smiles")).buffer.toString().trim(), "C1CCCCC1.C1CCCCC1.CC(C)=[18O]");
+  }
+});
+
 test("space and align linked arrows with their own conditions", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const shafts = canvas.locator('path[fill="none"][stroke-width]');

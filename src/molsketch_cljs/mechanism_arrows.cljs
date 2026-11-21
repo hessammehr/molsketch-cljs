@@ -220,6 +220,15 @@
                                     (:line-width (drawing/style document arrow)))))
       (fit-ends document arrow {end contact}))))
 
+(defn defer-anchored-arrows [document moving]
+  ;; A layout moves its parts separately. Fit the arrows that follow those
+  ;; parts from the original paths once all attachment positions are known.
+  (let [arrows (into {} (filter (fn [[id {:keys [anchors]}]]
+                                   (and (seq anchors) (not (contains? moving [:objects id]))))) (:objects document))]
+    {:document (update document :objects #(apply dissoc % (keys arrows)))
+     :restore (fn [placed]
+                (m/reposition-anchored-arrows document (update placed :objects merge arrows)))}))
+
 (defn- moved-anchors [original arrow]
   (keep (fn [end]
           (when-let [anchor (get-in arrow [:anchors end])]
@@ -276,6 +285,9 @@
 
                    :else document)))
              after (:objects before)))
+
+(defn refit-translated-anchors [before after]
+  (refit-transformed-anchors before after {:require-clearance? true :translation? true}))
 
 (defn- reclip-end [before after arrow end anchor]
   (let [endpoint (arrow end)
