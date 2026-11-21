@@ -8,6 +8,14 @@
   (loop [item item]
     (if-let [parent (parents item)] (recur parent) item)))
 
+(defn parent-chain [parents item]
+  (take-while some? (iterate parents (parents item))))
+
+(defn common-parent [parents items]
+  (let [[path & other-paths] (map #(parent-chain parents %) items)
+        higher (map set other-paths)]
+    (some (fn [group] (when (every? #(contains? % group) higher) group)) path)))
+
 (defn roots [groups items]
   (let [parent (parent-index groups)]
     (set (map #(root parent %) items))))

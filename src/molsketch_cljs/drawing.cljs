@@ -749,16 +749,30 @@
                             assoc :data-math-formula id :color (:color s) :role "img" :aria-label (:tex obj))
       nil)))
 
-(defn grouped-shapes [groups shapes]
+(defn- shape-layer [shape] (or (::layer (meta shape)) 0))
+(defn- background-shape? [shape] (neg? (shape-layer shape)))
+
+(defn- with-ring-fills [shapes fills]
+  (if (seq fills)
+    (let [[back artwork] (split-with background-shape? shapes)]
+      (concat back fills artwork))
+    shapes))
+
+(defn grouped-shapes [groups shapes fills]
   (let [positions (reduce (fn [positions [order [item shape]]]
                             (update positions item (fnil conj []) [order shape])) {} (map-indexed vector shapes))]
     (letfn [(shapes-for [items]
               (sort-by first (mapcat (fn [[kind id :as item]]
                                       (if (= kind :groups)
                                         (when-let [children (seq (shapes-for (groups id)))]
-                                          [[(ffirst children) (with-meta [:g {:data-group-id id} (map second children)]
-                                                                  {:key (str "g" id)
-                                                                   ::layer (::layer (meta (second (first children))))})]])
+                                          (let [rear? (comp background-shape? second)
+                                                chemistry? (and (rear? (first children))
+                                                                (some #(#{:nodes :bonds} (first %)) (groups/leaves groups item)))
+                                                [order anchor] (or (when chemistry? (first (drop-while rear? children)))
+                                                                   (first children))
+                                                content (with-ring-fills (map second children) (fills item))]
+                                            [[order (with-meta [:g {:data-group-id id} content]
+                                                      {:key (str "g" id) ::layer (shape-layer anchor)})]]))
                                         (positions item))) items)))]
       (map second (shapes-for (groups/roots groups (keys positions)))))))
 
@@ -958,7 +972,7 @@
 (defn- z-order [document [_ id :as item]]
   [(get-in document (conj item :z-order) id) id])
 
-(defn- painted-shapes [document base prefix layers]
+(defn- painted-shapes [document base prefix layers fills]
   (let [annotations (stereo-label-layouts document)
         {:keys [aromatic atoms bonds]} (bond-layout document base)
         shapes (concat
@@ -981,8 +995,8 @@
                 (for [id (sort (keys (:objects document))) :let [shape (object document id prefix)] :when shape]
                   [[:objects id] (with-meta shape {:key (str "o" id) ::object-id id ::layer (get layers id 0)})]))
         shapes (if (uses-z-order? document) (sort-by #(z-order document (first %)) shapes) shapes)
-        shapes (if (seq layers) (sort-by #(or (::layer (meta (second %))) 0) shapes) shapes)]
-    (if-let [groups (not-empty (:groups document))] (grouped-shapes groups shapes) (map second shapes))))
+        shapes (if (seq layers) (sort-by (comp shape-layer second) shapes) shapes)]
+    (if-let [groups (not-empty (:groups document))] (grouped-shapes groups shapes fills) (map second shapes))))
 
 (defn object-paint-order [document]
   (let [layers (m/artwork-layers document)]
@@ -993,21 +1007,34 @@
                   [id]
                   (when (get-in shape [1 :data-group-id])
                     (mapcat object-ids (nth shape 2)))))]
-        (mapcat object-ids (painted-shapes document nil nil layers)))
+        (mapcat object-ids (painted-shapes document nil nil layers {})))
       (let [ids (keys (:objects document))
             ids (if (uses-z-order? document) (sort-by #(z-order document [:objects %]) ids) (sort ids))]
         (if (seq layers) (sort-by #(get layers % 0) ids) ids)))))
 
+(defn- ring-fill-shapes [document layers]
+  (let [parents (groups/parent-index (:groups document))
+        with-backdrops (into #{} (mapcat (fn [[id layer]]
+                                           (when (neg? layer) (groups/parent-chain parents [:objects id])))) layers)
+        owner (fn [face]
+                (when (seq with-backdrops)
+                  (when-let [group (groups/common-parent parents (map #(vector :nodes %) face))]
+                    (when (some with-backdrops (cons group (groups/parent-chain parents group))) group))))]
+    (reduce (fn [by-group {:keys [face colour] polygon :points}]
+              (update by-group (owner face) (fnil conj [])
+                      (with-meta [:polygon {:points (points polygon) :fill colour :data-ring-fill true}]
+                        {:key (str "fill" face)})))
+            {} (ring-fills/layers document))))
+
 (defn structure [document & [base prefix]]
   (let [layers (m/artwork-layers document)
-        shapes (painted-shapes document base prefix layers)
-        fills (for [{:keys [face colour] polygon :points} (ring-fills/layers document)]
-                ^{:key (str "fill" face)} [:polygon {:points (points polygon) :fill colour :data-ring-fill true}])
-        behind? #(neg? (or (::layer (meta %)) 0))
+        fills (ring-fill-shapes document layers)
+        shapes (painted-shapes document base prefix layers fills)
+        loose-fills (seq (fills nil))
         background? (some neg? (vals layers))]
     [:g {:shape-rendering "geometricPrecision"}
-     (if background? (concat (take-while behind? shapes) fills) fills)
-     (if background? (drop-while behind? shapes) shapes)
+     (if background? (concat (take-while background-shape? shapes) loose-fills) loose-fills)
+     (if background? (drop-while background-shape? shapes) shapes)
      (for [{:keys [query-bonds]} (:alternative-definitions document)
            [id order] (sort-by key query-bonds)]
        ^{:key id} [:g (query-rank-marks document id order)])

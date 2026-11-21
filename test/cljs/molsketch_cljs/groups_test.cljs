@@ -4,14 +4,18 @@
             [clojure.string :as str]
             ["fs" :as fs]
             [molsketch-cljs.arrange :as arrange]
+            [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.cdx-source :as source]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.native :as native]
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.groups :as groups]
-            [molsketch-cljs.model :as m]))
+            [molsketch-cljs.model :as m]
+            [molsketch-cljs.ring-fills :as ring-fills]
+            [molsketch-cljs.shapes :as shapes]))
 
 (def reaction
   (assoc m/blank :nodes {1 {:pos [20 40] :elem :C} 2 {:pos [34 40] :elem :O}
@@ -78,6 +82,37 @@
     (is (= group-items (m/expand-selection document #{[:objects 5]})))
     (is (empty? (:groups deleted)))
     (is (= #{3} (set (keys (:nodes deleted)))))))
+
+(deftest a-painted-ring-keeps-its-backdrop-through-nested-grouping-and-native-release
+  (let [face [1 2 3 4]
+        ring (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [20 0]} 3 {:pos [20 20]} 4 {:pos [0 20]}})
+        panel (assoc (shapes/from-corners :rectangle [-8 -8] [28 28]) :filled? true :layer -1)
+        imported (-> ring (m/connect 1 2) (m/connect 2 3) (m/connect 3 4) (m/connect 4 1)
+                     (ring-fills/set-fill face "#E1ECF3")
+                     (assoc-in [:objects 9] panel) cdxml/write cdxml/read)
+        fill-id (get-in imported [:cdx-source :ring-fill-graphics face])
+        [inner _ inner-id] (m/group-items imported #{[:nodes 1]})
+        [outer selection outer-id] (m/group-items inner #{[:groups inner-id] [:objects 9]})
+        moved (arrange/translate outer selection [48 32])
+        readback (-> moved chemdraw/write-binary cdx/read chemdraw/read)
+        [inner-only] (m/ungroup-items readback #{[:groups outer-id]})
+        [ungrouped] (m/ungroup-items inner-only #{[:groups inner-id]})
+        fill-owner (fn [tree]
+                     (first (filter #(some (fn [child] (= fill-id (:id child))) (:children %)) (source/objects tree))))]
+    (is (pos? fill-id))
+    (is (= {9 -1} (m/artwork-layers outer) (m/artwork-layers moved) (m/artwork-layers readback)))
+    (is (= (:groups outer) (:groups readback)))
+    (is (= [48 32] (get-in readback [:nodes 1 :pos])))
+    (let [figure (first (nth (drawing/structure readback) 3))
+          [back chemical] (nth figure 2)
+          [fill & ink] (nth chemical 2)]
+      (is (= outer-id (get-in figure [1 :data-group-id])))
+      (is (= 9 (get-in back [1 :data-shape])))
+      (is (= inner-id (get-in chemical [1 :data-group-id])))
+      (is (get-in fill [1 :data-ring-fill]))
+      (is (some #(get-in % [1 :data-bond]) ink)))
+    (is (= inner-id (:id (fill-owner (chemdraw/write moved)))))
+    (is (= 0x8001 (:tag (fill-owner (chemdraw/write ungrouped)))))))
 
 (deftest a-malformed-portable-group-forest-is-rejected
   (doseq [groups [{8 #{[:groups 9]} 9 #{[:groups 8]}}

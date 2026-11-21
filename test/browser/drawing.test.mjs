@@ -496,6 +496,38 @@ test("send a backdrop behind a filled fused ring and reopen its layer", async t 
   await bondEditor.waitFor({ state: "detached" });
   assert.deepEqual(await lineGeometry(canvas), chemistry);
   await click(900, 480);
+
+  await canvas.press("ControlOrMeta+a");
+  await canvas.press("ControlOrMeta+g");
+  const group = canvas.locator('g[data-group-id]').filter({ has: page.locator("[data-svg-artwork]") });
+  await group.waitFor();
+  await checkLayer(true);
+  await group.locator("[data-ring-fill]").waitFor();
+  const panelBefore = await panel.getAttribute("transform");
+  const panelOrigin = () => panel.evaluate(node => {
+    const { e, f } = node.transform.baseVal.getItem(0).matrix;
+    return [e, f];
+  });
+  const origin = await panelOrigin();
+  const move = [88, 68];
+  await drag([499, 361], [499 + move[0], 361 + move[1]]);
+  await page.waitForFunction(before =>
+    document.querySelector("svg.canvas [data-svg-artwork]")?.getAttribute("transform") !== before, panelBefore);
+  await checkLayer(true);
+  const translated = await lineGeometry(canvas);
+  const zoomedOffset = [translated[0][0] - chemistry[0][0], translated[0][1] - chemistry[0][1]];
+  const panelOffset = (await panelOrigin()).map((value, axis) => value - origin[axis]);
+  assert.ok(zoomedOffset[0] > 10 && zoomedOffset[1] > 10);
+  for (const axis of [0, 1]) near(panelOffset[axis], zoomedOffset[axis], 0.01);
+  for (let i = 0; i < chemistry.length; i++) {
+    translated[i].forEach((value, axis) => near(value - chemistry[i][axis], zoomedOffset[axis % 2], 0.01));
+  }
+  await canvas.press("ControlOrMeta+z");
+  await page.waitForFunction(before =>
+    document.querySelector("svg.canvas [data-svg-artwork]")?.getAttribute("transform") === before, panelBefore);
+  await checkLayer(true);
+  await group.locator("[data-ring-fill]").waitFor();
+  await click(900, 480);
   await screenshot(page, "filled-fused-ring-with-backdrop.png");
 
   const file = tools.getByText("File", { exact: true });
@@ -516,6 +548,8 @@ test("send a backdrop behind a filled fused ring and reopen its layer", async t 
     await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
     await countBonds(10);
     await checkLayer(true, selector);
+    await canvas.locator('g[data-group-id]').filter({ has: page.locator(selector) })
+      .locator("[data-ring-fill]").waitFor();
   }
 });
 

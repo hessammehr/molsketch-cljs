@@ -6,6 +6,7 @@
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-artwork-layers :as artwork-layers]
             [molsketch-cljs.formats.cdx-source :as source]
+            [molsketch-cljs.groups :as groups]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.util :as v]))
@@ -154,18 +155,26 @@
         layers (m/artwork-layers document)]
     (if (and (empty? fills) (empty? graphics) (empty? layers)) tree
       (let [pages (atom-pages tree)
+            parents (groups/parent-index (:groups document))
+            owner (fn [face]
+                    (or (second (groups/common-parent parents (map #(vector :nodes %) face)))
+                        (pages (first face))))
             old-ids (set (vals graphics))
-            sources (into {} (keep #(when (old-ids (:id %)) [(:id %) %])) (source/objects tree))
+            sources (into {} (for [{parent :id children :children} (source/objects tree)
+                                    {id :id :as curve} children :when (old-ids id)]
+                                [id {:curve curve :parent parent}]))
             id (volatile! (source/maximum-id tree))
             kept (into #{} (keep (fn [{:keys [face] :as fill}]
                                   (let [id (get graphics face)]
-                                    (when (and (sources id) (unchanged? baseline fill)) id)))) fills)
-            replacements (reduce (fn [by-page {:keys [face points colour]}]
+                                    (when (and (sources id) (= (owner face) (get-in sources [id :parent]))
+                                               (unchanged? baseline fill)) id)))) fills)
+            replacements (reduce (fn [by-owner {:keys [face points colour]}]
                                    (let [old-id (get graphics face)]
-                                     (if-let [page (when-not (kept old-id) (pages (first face)))]
-                                       (update by-page page (fnil conj [])
-                                               (fill-curve (or old-id (vswap! id inc)) points (color-id colour) (sources old-id)))
-                                       by-page))) {} fills)
+                                     (if-let [parent (when-not (kept old-id) (owner face))]
+                                       (update by-owner parent (fnil conj [])
+                                               (fill-curve (or old-id (vswap! id inc)) points (color-id colour)
+                                                           (get-in sources [old-id :curve])))
+                                       by-owner))) {} fills)
             active (into kept (map :id) (mapcat val replacements))
             filled-pages (into #{} (keep #(pages (first (:face %)))) fills)]
         (letfn [(visit [object]

@@ -365,19 +365,19 @@
       items)))
 
 (defn artwork-layers [document]
-  (let [layers (into {} (keep (fn [[id object]]
-                               (when (and (layerable-artwork? object) (js/Number.isSafeInteger (:layer object)))
-                                 [id (:layer object)]))) (:objects document))]
-    (if (and (seq layers) (seq (:groups document)))
-      (let [parents (groups/parent-index (:groups document))]
-        (into {} (filter (fn [[id]]
-                           (let [item [:objects id]]
-                             (or (nil? (parents item)) (artwork-layer-items document #{item}))))) layers))
-      layers)))
+  (into {} (keep (fn [[id object]]
+                   (when (and (layerable-artwork? object) (js/Number.isSafeInteger (:layer object)))
+                     [id (:layer object)]))) (:objects document)))
 
 (defn background-artwork? [document id]
-  (some (fn [item] (neg? (get-in document (conj item :layer) 0)))
-        (artwork-layer-items document #{[:objects id]})))
+  (let [item [:objects id]
+        groups (:groups document)
+        rear? (fn [item] (neg? (get-in document (conj item :layer) 0)))]
+    (or (rear? item)
+        (some (fn [group]
+                (let [members (groups/leaves groups group)]
+                  (and (every? #(= :objects (first %)) members) (some rear? members))))
+              (groups/parent-chain (groups/parent-index groups) item)))))
 
 (defn stereocentre-bonds [document id]
   (let [node (get-in document [:nodes id])]
