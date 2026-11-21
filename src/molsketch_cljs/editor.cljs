@@ -36,17 +36,22 @@
   {:history (h/create document) :selection #{} :tool :select :hover nil
    :view {:x -20 :y -20 :zoom 2.5} :size [900 600]})
 
-(defn fitted-view [[left top right bottom] [width height]]
+(defn- centered-view [[x y] zoom [width height]]
+  {:zoom zoom :x (- x (/ width (* 2 zoom))) :y (- y (/ height (* 2 zoom)))})
+
+(defn fitted-view [[left top right bottom] [width height :as size]]
   (let [zoom (min 5 (/ (max 1 (- width 80)) (max 40 (- right left)))
                    (/ (max 1 (- height 80)) (max 40 (- bottom top))))]
-    {:zoom zoom :x (- (/ (+ left right) 2) (/ width (* 2 zoom)))
-     :y (- (/ (+ top bottom) 2) (/ height (* 2 zoom)))}))
+    (centered-view [(/ (+ left right) 2) (/ (+ top bottom) 2)] zoom size)))
 
 (defn view-point [{:keys [x y zoom]} offset]
   (v/translate [x y] (v/scale offset (/ 1 zoom))))
 
 (defn view-center [{:keys [view size]}]
   (view-point view (v/scale size 0.5)))
+
+(defn- view-bookmark [state]
+  {:center (view-center state) :zoom (get-in state [:view :zoom])})
 
 (defn zoomed-view [{:keys [x y zoom]} [px py] factor]
   (let [next-zoom (max 0.2 (min 20 (* zoom factor)))
@@ -100,15 +105,22 @@
   (->> (annotations/retain-lone-pairs before after) m/retain-arrow-anchors
        (mechanism-arrows/reflow-edited-ink before)))
 
-(defn- record-document [state document spacing-message]
-  (let [items (m/all-items document)]
-    (-> state (update :history h/commit document)
+(defn- drawing-start [views history]
+  ;; Each key is the first history depth of a drawing opened or created in this session.
+  (or (when views (ffirst (rsubseq views <= (count (:past history))))) 0))
+
+(defn- record-document [{:keys [history drawing-views] :as state} document spacing-message]
+  (let [items (m/all-items document)
+        updated (h/commit history document)]
+    (-> state (assoc :history updated)
         (assoc :reaction-spacing-message spacing-message)
         (dissoc :gesture :symbol-hover :painted-ring-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
                 :transform-edit :alignment :branch-edit :reaction-edit :reaction-extension :bridge :structure-preview
                 :stereocentre-edit :alternative-edit :math-edit)
         (update :selection #(m/expand-selection document (set/intersection % items)))
-        (update :hover #(when (items %) %)))))
+        (update :hover #(when (items %) %))
+        (cond-> (and drawing-views (seq (:future history)) (not (identical? history updated)))
+          (assoc :drawing-views (into (sorted-map) (subseq drawing-views <= (count (:past history)))))))))
 
 (defn commit [state document]
   (let [previous (get-in state [:history :present])
@@ -126,11 +138,19 @@
 
 (defn replace-document [state document]
   ;; Object IDs identify edits within a drawing. A file may reuse the same IDs.
-  (-> (assoc state :selection #{} :hover nil)
-      (record-document document nil)
-      (dissoc :cursor :last-insert :template :template-point :template-preview :template-modifiers
-              :pending-imports :pending-open :touch)
-      (cond-> (= :template (:tool state)) (assoc :tool :select))))
+  (let [history (:history state)
+        next (-> (assoc state :selection #{} :hover nil)
+                 (record-document document nil)
+                 (dissoc :cursor :last-insert :template :template-point :template-preview :template-modifiers
+                         :pending-imports :pending-open :touch)
+                 (cond-> (= :template (:tool state)) (assoc :tool :select)))
+        updated (:history next)]
+    (cond-> next
+      (not (identical? history updated))
+      (update :drawing-views (fn [views]
+                               (assoc (or views (sorted-map))
+                                      (drawing-start views history) (view-bookmark state)
+                                      (count (:past updated)) nil))))))
 
 (defn cancel [state]
   (cond-> (dissoc state :gesture :symbol-hover :painted-ring-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
@@ -2506,12 +2526,22 @@
                                                        "Selection arranged"))))
       (catch :default error (assoc state :message (.-message error))))))
 
+(defn- restore-drawing-view [{:keys [drawing-views history size] :as state} previous]
+  (let [from (drawing-start drawing-views (:history previous))
+        to (drawing-start drawing-views history)
+        {:keys [center zoom]} (get drawing-views to)]
+    (if (and (not= from to) center)
+      (-> state (assoc-in [:drawing-views from] (view-bookmark previous))
+          (change-view (centered-view center zoom size) size))
+      state)))
+
 (defn history-step [state step message]
   (let [history (:history state)
-        updated (step history)]
-    (cond-> (-> (if (import-placement? state) (disarm-template state) (cancel state))
-                (dissoc :reaction-edit :bridge :reaction-spacing-message :ring-preview-paused?)
-                (assoc :history updated :selection #{} :hover nil))
+        updated (step history)
+        next (-> (if (import-placement? state) (disarm-template state) (cancel state))
+                 (dissoc :reaction-edit :bridge :reaction-spacing-message :ring-preview-paused?)
+                 (assoc :history updated :selection #{} :hover nil))]
+    (cond-> (restore-drawing-view next state)
       (= :ring-fill (:tool state)) (assoc :ring-preview-paused? true)
       (not (identical? history updated)) (assoc :message message))))
 

@@ -50,22 +50,34 @@
 (defn exported-reaction [{:keys [app-state] :as session}]
   (reaction-smiles/selection-document (current session) (:selection @app-state)))
 
-(defn new-drawing! [{:keys [app-state] :as session}]
-  (swap! app-state #(-> % (editor/replace-document m/blank)
-                       (assoc :tool :select :view {:x -20 :y -20 :zoom 2.5})))
-  (message! session "New drawing"))
-
 (defn update-viewport [state svg view size]
   (let [client (get-in state [:pointer-modifiers :client])
         offset (when (and svg client) (events/svg-local-point svg client))]
     (editor/change-view (assoc state :pointer-offset offset) view size)))
 
+(defn- canvas-size [svg fallback]
+  (or (when-let [parent (some-> svg .-parentElement)]
+        (let [size [(.-clientWidth parent) (.-clientHeight parent)]]
+          (when (every? pos? size) size)))
+      fallback))
+
+(defn- measure-viewport [state svg]
+  (let [size (canvas-size svg (:size state))]
+    (if (= size (:size state)) state (update-viewport state svg (:view state) size))))
+
+(defn new-drawing! [{:keys [app-state svg-element]}]
+  (swap! app-state #(-> (measure-viewport % @svg-element)
+                       (editor/replace-document m/blank)
+                       (assoc :tool :select :view {:x -20 :y -20 :zoom 2.5} :message "New drawing"))))
+
+(defn- history! [{:keys [app-state svg-element]} step]
+  (swap! app-state #(step (measure-viewport % @svg-element))))
+
 (defn fit! [{:keys [app-state svg-element] :as session} & [selection?]]
   (let [state @app-state
         document (editor/document state)
         selection (when selection? (m/expand-selection document (:selection state)))
-        parent (some-> @svg-element .-parentElement)
-        size (if parent [(.-clientWidth parent) (.-clientHeight parent)] (:size state))]
+        size (canvas-size @svg-element (:size state))]
     (if (and selection? (empty? selection))
       (message! session "Select artwork to fit")
       (swap! app-state update-viewport @svg-element (editor/fitted-view (arrange/bounds document selection) size) size))))
@@ -116,7 +128,7 @@
         (if failure
           (reset! app-state (assoc state :message failure))
           (do (reset! app-state
-                      (assoc (editor/replace-document state document)
+                      (assoc (editor/replace-document (measure-viewport state @svg-element) document)
                              :message (str "Opened " filename (when-let [warning (first (:warnings document))]
                                                                (str " · " (:message warning))))))
               (fit! session)))))))
@@ -544,7 +556,7 @@
 (defn placement-key [{:keys [app-state] :as session} event key lower command finish!]
   (cond
     (= key "Escape") (do (finish! session false) true)
-    (and command (= "z" lower)) (do (swap! app-state (if (.-shiftKey event) editor/redo editor/undo)) true)
+    (and command (= "z" lower)) (do (history! session (if (.-shiftKey event) editor/redo editor/undo)) true)
     command false
     (= key "Enter") (do (finish! session true) true)
     (= key " ") (do (swap! app-state assoc :space true) true)
@@ -558,7 +570,7 @@
         role (reaction-panel/shortcuts key)]
     (cond
       (= key "Escape") (do (finish-reaction! session false) true)
-      (and command (= "z" lower)) (do (swap! app-state (if (.-shiftKey event) editor/redo editor/undo)) true)
+      (and command (= "z" lower)) (do (history! session (if (.-shiftKey event) editor/redo editor/undo)) true)
       command false
       (and (= key "Enter") (not button?)) (do (finish-reaction! session true) true)
       (and (= key " ") (not button?)) (do (swap! app-state assoc :space true) true)
@@ -708,8 +720,8 @@
             (= key " ") (do (when-not (.-repeat event)
                                 (swap! app-state assoc :space (if (.-shiftKey event) :route true))) true)
             (and command (= lower "z"))
-            (do (when-not (.-repeat event) (swap! app-state (if (.-shiftKey event) editor/redo editor/undo))) true)
-            (and command (= lower "y")) (do (when-not (.-repeat event) (swap! app-state editor/redo)) true)
+            (do (when-not (.-repeat event) (history! session (if (.-shiftKey event) editor/redo editor/undo))) true)
+            (and command (= lower "y")) (do (when-not (.-repeat event) (history! session editor/redo)) true)
             (and command (= lower "a")) (do (swap! app-state assoc :selection (m/all-items (current session))) true)
             (and command (.-altKey event) (not (.-shiftKey event))
                  (or (= lower "c") (= "KeyC" (.-code event))))
@@ -1870,8 +1882,8 @@
         expandable? (seq (abbreviations/expandable-ids document (:selection state)))]
     [toolbox-menu "Edit" "edit-menu"
      [:div.toolbox-popover
-      [menu-action session "Undo" #(swap! app-state editor/undo) {:disabled (not (editor/undo-available? state)) :title "⌘/Ctrl-Z"}]
-      [menu-action session "Redo" #(swap! app-state editor/redo) {:disabled (empty? (get-in state [:history :future])) :title "⌘/Ctrl-Shift-Z"}]
+      [menu-action session "Undo" #(history! session editor/undo) {:disabled (not (editor/undo-available? state)) :title "⌘/Ctrl-Z"}]
+      [menu-action session "Redo" #(history! session editor/redo) {:disabled (empty? (get-in state [:history :future])) :title "⌘/Ctrl-Shift-Z"}]
       [menu-action session (if selected? "Edit item…" "Place atom…") #(edit-item! session) {:dialog? true :title "Enter"}]
       [menu-action session "Select all" #(swap! app-state assoc :selection (m/all-items document)) {:title "⌘/Ctrl-A"}]
       [menu-action session "Cut selection" #(cut! session) {:disabled (not (editor/cut-ready? state)) :title "⌘/Ctrl-X"}]

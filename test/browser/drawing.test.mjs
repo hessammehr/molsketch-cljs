@@ -4861,6 +4861,112 @@ test("a delayed Open cannot replace newer artwork or a newer file", async t => {
   assert.equal(await status.textContent(), "New drawing");
 });
 
+test("undo and redo an Open or New drawing with the view of each drawing", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  const status = page.getByRole("status");
+  const camera = () => canvas.evaluate(element => {
+    const box = element.getBoundingClientRect();
+    const transform = element.querySelector("[data-canvas-layer]").getScreenCTM();
+    const center = new DOMPoint(box.x + box.width / 2, box.y + box.height / 2)
+      .matrixTransform(transform.inverse());
+    return [center.x, center.y, transform.a];
+  });
+  const expectCamera = async expected => {
+    const actual = await camera();
+    actual.forEach((value, i) => near(value, expected[i], 0.001));
+  };
+  const navigate = async (deltaX, deltaY) => {
+    const layer = canvas.locator("[data-canvas-layer]");
+    const previous = await layer.getAttribute("transform");
+    await page.mouse.move(...await point([540, 340]));
+    await page.mouse.wheel(deltaX, deltaY);
+    await page.waitForFunction(previous => document.querySelector("[data-canvas-layer]")
+      .getAttribute("transform") !== previous, previous);
+  };
+  const open = async input => {
+    await file.click();
+    await tools.locator('input[type="file"]').setInputFiles(input);
+    await status.getByText(`Opened ${input.name}`, { exact: false }).waitFor();
+  };
+  const step = async (redo = false) => {
+    await canvas.press(redo ? "ControlOrMeta+Shift+z" : "ControlOrMeta+z");
+    await status.getByText(redo ? "Redone" : "Undone", { exact: true }).waitFor();
+  };
+
+  await tool("Benzene");
+  await click(320, 340);
+  await tool("Ring");
+  await click(710, 340);
+  await countBonds(12);
+  await tool("Arrow");
+  await drag([385, 340], [645, 340]);
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  await tool("Select");
+  const original = await lineGeometry(canvas);
+  await navigate(0, -220);
+  await navigate(30, 0);
+  const routeView = await camera();
+
+  const remote = chainCDXML(3).replace(/ p="([^"]+)"/g, (_, points) => {
+    const [x, y] = points.split(/\s+/).map(Number);
+    return ` p="${x + 2500} ${y + 1600}"`;
+  });
+  await open({ name: "distant-chain.cdxml", mimeType: "application/xml", buffer: Buffer.from(remote) });
+  await countBonds(2);
+  await navigate(0, 260);
+  const chainView = await camera();
+
+  await step();
+  await countBonds(12);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await expectCamera(routeView);
+  await step(true);
+  await countBonds(2);
+  await expectCamera(chainView);
+
+  await file.click();
+  await tool("New drawing");
+  await countBonds(0);
+  const blankView = await camera();
+  await tools.getByText("Edit", { exact: true }).click();
+  await tool("Undo");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  await countBonds(2);
+  await expectCamera(chainView);
+  await step(true);
+  await countBonds(0);
+  await expectCamera(blankView);
+  await step();
+  await countBonds(2);
+
+  await tool("Bond");
+  await drag([270, 490], [310, 490]);
+  await countBonds(3);
+  await navigate(80, 0);
+  const editedView = await camera();
+  await step();
+  await countBonds(2);
+  await expectCamera(editedView);
+  await step(true);
+  await countBonds(3);
+  await expectCamera(editedView);
+  await step();
+  await countBonds(2);
+
+  await page.setViewportSize({ width: 970, height: 720 });
+  await page.waitForFunction(() => document.querySelector("svg.canvas").getBoundingClientRect().width === 970);
+  await step();
+  await countBonds(12);
+  await expectCamera(routeView);
+  await screenshot(page, "restored-drawing-view.png");
+
+  const saved = await saveChainFixture(page, tools, "restored-drawing-view", "svg");
+  await open(saved);
+  await countBonds(12);
+  assert.deepEqual(await lineGeometry(canvas), original);
+});
+
 test("open different versions of a route without refitting the saved arrow", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");
