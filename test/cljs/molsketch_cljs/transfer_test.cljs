@@ -45,6 +45,28 @@
     (is (empty? (:warnings (emf/export document))))
     (is (some #(str/includes? % "dashed frames") (cdxml/export-warnings document)))))
 
+(deftest svg-styles-remain-local-and-use-the-cascade
+  (let [source (str "<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'>"
+                    "<style>@import url(https://example.invalid/remote.css);"
+                    "@media all { .mark { stroke:#f00 !important } }"
+                    "g > .mark { fill:#355cab !important; stroke:#21773f }"
+                    "[class=mark] { opacity:0 }"
+                    ".mark { stroke:url(https://example.invalid/external.svg); }"
+                    "</style>"
+                    "<g><rect class='mark' width='12' height='12' fill='#fff'"
+                    " style='fill:#e54438;fill:#a86b00 !important;fill:#000'/>"
+                    "<rect class='mark' x='20' width='12' height='12' fill='#fff'/></g></svg>")
+        document (svg/read source)
+        stored (get-in document [:objects 1 :artwork :source])
+        xml (xml/parse stored)
+        rects (.getElementsByTagName xml "rect")
+        fill (fn [index] (.getAttribute (.item rects index) "fill"))]
+    (is (= ["#a86b00" "#355cab"] (mapv fill [0 1])))
+    (is (= "#21773f" (.getAttribute (.item rects 0) "stroke")))
+    (is (every? #(not (str/includes? stored %)) ["example.invalid" "<style" "class=" "opacity="]))
+    (is (= :svg-import (get-in document [:warnings 0 :kind])))
+    (is (= document (svg/read (svg/write document)) (native/read (native/write document))))))
+
 (deftest raster-artwork-retains-its-bytes-and-native-formats-show-a-placeholder
   (doseq [[file mime] [["transparent-artwork.png" "image/png"]
                        ["placed-artwork.jpg" "image/jpeg"]

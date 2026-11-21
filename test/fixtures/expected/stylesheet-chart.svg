@@ -1,0 +1,24 @@
+<svg height="120pt" viewBox="-6 -6 198 120" width="198pt" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><g shape-rendering="geometricPrecision"><g data-svg-artwork="1" transform="matrix(0.75 0 0 0.75 0 0)"><svg height="144" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 248 144" width="248" x="0" y="0">
+  <defs stroke-linecap="round" stroke-linejoin="round">
+    <linearGradient id="svg-artwork--1-0" stroke-linecap="round" stroke-linejoin="round">
+      <stop offset="0" stop-color="#abc6d6" stroke-linecap="round" stroke-linejoin="round"></stop>
+      <stop offset="1" stop-color="#355cab" stroke-linecap="round" stroke-linejoin="round"></stop>
+    </linearGradient>
+  </defs>
+
+
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <rect fill="#e1ecf3" height="100" id="svg-artwork--1-1" rx="6" stroke="#355cab" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.3" width="216" x="23" y="11"></rect>
+    <g stroke-linecap="round" stroke-linejoin="round">
+      <path d="M23 37 H239 M23 62 H239 M23 87 H239" fill="none" stroke="#9baabc" stroke-dasharray="2 3" stroke-linecap="round" stroke-linejoin="round" stroke-width=".7"></path>
+    </g>
+    <path d="M34 91 L67 73 L99 82 L142 39 L181 54 L226 24" fill="none" id="svg-artwork--1-2" stroke="#21773f" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2"></path>
+    <circle cx="142" cy="39" fill="#e54438" r="4" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="1"></circle>
+    <circle cx="226" cy="24" fill="#e54438" r="4" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="1"></circle>
+    <rect fill="url(#svg-artwork--1-0)" height="8" rx="3" stroke-linecap="round" stroke-linejoin="round" width="55" x="171" y="94"></rect>
+    <text fill="#181919" font-family="Helvetica, Arial, sans-serif" font-size="11px" stroke-linecap="round" stroke-linejoin="round" x="9" y="41">3</text>
+    <text fill="#181919" font-family="Helvetica, Arial, sans-serif" font-size="11px" stroke-linecap="round" stroke-linejoin="round" x="9" y="66">2</text>
+    <text fill="#181919" font-family="Helvetica, Arial, sans-serif" font-size="11px" stroke-linecap="round" stroke-linejoin="round" x="9" y="91">1</text>
+    <text fill="#181919" font-family="Helvetica, Arial, sans-serif" font-size="10px" stroke-linecap="round" stroke-linejoin="round" text-anchor="middle" x="131" y="131">Time (s)</text>
+  </g>
+</svg></g></g></svg>

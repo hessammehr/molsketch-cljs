@@ -3,7 +3,8 @@
   (:require [clojure.string :as str]
             [molsketch-cljs.formats.xml :as xml]
             [molsketch-cljs.embedded-artwork :as artwork]
-            [molsketch-cljs.raster-artwork :as raster-artwork]))
+            [molsketch-cljs.raster-artwork :as raster-artwork]
+            [molsketch-cljs.svg-styles :as styles]))
 
 (def svg-uri "http://www.w3.org/2000/svg")
 
@@ -60,29 +61,40 @@
     (numeric-attributes key) (re-matches #"[A-Za-z0-9.,%+\s-]+" value)
     (named-attributes key) (re-matches #"[A-Za-z0-9.,%+\s-]+" value)))
 
-(defn- style-attributes [source]
-  (into {} (keep (fn [declaration]
-                   (let [[key value] (map str/trim (str/split declaration #":" 2))]
-                     (when (and value (presentation-attributes key))
-                       [key (str/trim (str/replace value #"\s*!important$" ""))]))))
-        (str/split (or source "") #";")))
+(defn- allowed-css? [key value]
+  (and (presentation-attributes key) (safe-value? key value)))
+
+(defn- stylesheet-rules [root omitted!]
+  (into [] (mapcat (fn [{:keys [name attrs children]}]
+                     (when (= "style" name)
+                       (if (and (contains? #{nil "text/css"} (attrs "type"))
+                                (contains? #{nil "" "all"} (attrs "media")))
+                         (styles/stylesheet (apply str (map #(if (string? %) % (:cdata %)) children))
+                                             allowed-css? omitted!)
+                         (omitted!)))))
+        (filter map? (tree-seq #(and (map? %) (elements (:name %))) :children root))))
 
 (defn- embedded-image-url [source]
   (try
     (some-> (raster-artwork/from-data-url (str/trim source)) :artwork raster-artwork/data-url)
     (catch :default _ nil)))
 
-(defn- static-tree [{:keys [name attrs children] :as node} omitted]
+(defn- static-tree [{:keys [name attrs children] :as node} rules ancestors omitted!]
   (cond
     (string? node) node
     (:cdata node) (:cdata node)
+    (= "style" name) nil
     (elements name)
-    (let [attrs (merge attrs (style-attributes (get attrs "style")))
+    (let [subject (when (seq rules) (styles/subject node))
+          inline (when-let [source (get attrs "style")] (styles/declarations source allowed-css? omitted!))
+          attrs (if (or subject (seq inline))
+                  (merge attrs (styles/attributes rules subject ancestors inline))
+                  attrs)
           image? (= name "image")
           image-url (when image? (some-> (or (attrs "href") (attrs "xlink:href")) embedded-image-url))
           attrs (if image? (dissoc attrs "href" "xlink:href") attrs)]
       (if (and image? (nil? image-url))
-        (do (vreset! omitted true) nil)
+        (omitted!)
         {:name name
          :attrs (into (if image-url {"xlink:href" image-url} {})
                       (keep (fn [[key raw]]
@@ -91,10 +103,10 @@
                                   (safe-value? key value) [key value]
                                   (or (reference-attributes key) (#{"href" "xlink:href" "filter"} key)
                                       (str/starts-with? key "on"))
-                                  (do (vreset! omitted true) nil))))) attrs)
-         :children (into [] (keep #(static-tree % omitted)) children)}))
+                                  (omitted!))))) attrs)
+         :children (into [] (keep #(static-tree % rules (cons subject ancestors) omitted!)) children)}))
     (or (:processing-instruction node) (and name (not (#{"metadata" "title" "desc" "namedview" "sodipodi:namedview"} name))))
-    (do (vreset! omitted true) nil)))
+    (omitted!)))
 
 (def ^:private number-source "[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 (def ^:private number-pattern (re-pattern number-source))
@@ -125,10 +137,13 @@
   (or (.get parsed-cache artwork)
       (let [xml-document (xml/parse source)
             root (.-documentElement xml-document)
-            omitted (volatile! false)]
+            omitted (volatile! false)
+            omitted! #(do (vreset! omitted true) nil)]
         (when-not (and (= "svg" (.-nodeName root)) (or (nil? (.-namespaceURI root)) (= svg-uri (.-namespaceURI root))))
           (throw (ex-info "This file does not contain an SVG drawing." {})))
-        (let [tree (static-tree (xml/element-tree root) omitted)]
+        (let [source-tree (xml/element-tree root)
+              rules (stylesheet-rules source-tree omitted!)
+              tree (static-tree source-tree rules nil omitted!)]
           (when-not (some #(and (map? %) (drawing-elements (:name %))) (tree-seq map? :children tree))
             (throw (ex-info "This SVG has no supported vector artwork." {})))
           (let [result {:tree tree :size (viewport (:attrs tree)) :omitted? @omitted}]

@@ -723,6 +723,70 @@ test("export clipped linear gradients as vector fills beside editable chemistry"
   sourceSelector: "linearGradient[href]", clipCount: 2, fillColours: [0x887d40], minimumColours: 35,
 }));
 
+test("retain a dropped SVG stylesheet’s appearance in editable SVG and EMF", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const name = "stylesheet-chart";
+  const original = await readFile(new URL(`../fixtures/transfer/${name}.svg`, import.meta.url), "utf8");
+  await tool("Benzene");
+  await click(285, 315);
+  await countBonds(6);
+  await tool("Select");
+  const [clientX, clientY] = await point([630, 315]);
+  const dataTransfer = await page.evaluateHandle(({ name, original }) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([original], `${name}.svg`, { type: "image/svg+xml" }));
+    return transfer;
+  }, { name, original });
+  await canvas.dispatchEvent("drop", { dataTransfer, clientX, clientY });
+  const artwork = canvas.locator("[data-svg-artwork] svg");
+  await artwork.waitFor();
+  assert.equal(await artwork.locator("style, [class]").count(), 0);
+  assert.equal(await artwork.locator("path[stroke='#21773f']").count(), 1);
+  const portable = await artwork.evaluate(element => new XMLSerializer().serializeToString(element));
+  const changed = await page.evaluate(async ([source, portable]) => {
+    async function pixels(svg) {
+      const image = new Image();
+      image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+      await image.decode();
+      const surface = document.createElement("canvas");
+      surface.width = 496;
+      surface.height = 288;
+      const ctx = surface.getContext("2d");
+      ctx.drawImage(image, 0, 0, surface.width, surface.height);
+      return ctx.getImageData(0, 0, surface.width, surface.height).data;
+    }
+    const [before, after] = await Promise.all([pixels(source), pixels(portable)]);
+    return before.reduce((count, value, index) => count + Number(value !== after[index]), 0);
+  }, [original, portable]);
+  assert.equal(changed, 0);
+  await click(970, 580);
+
+  const file = tools.getByText("File", { exact: true });
+  async function save(format) {
+    await file.click();
+    await tools.getByLabel("Export format").selectOption(format);
+    const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
+    await page.getByRole("status").getByText("Drawing exported", { exact: true }).waitFor();
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, `${name}.${format}`));
+    return readFile(await download.path());
+  }
+  const emf = emfRecords(await save("emf"));
+  const brushes = emf.filter(record => record.kind === 39).map(record => record.bytes.readUInt32LE(16));
+  assert.ok(brushes.includes(0xf3ece1) && brushes.includes(0x3844e5));
+  assert.ok(new Set(brushes).size > 20, "The gradient remains vector artwork");
+  assert.equal(emf.filter(record => [81, 114].includes(record.kind)).length, 0);
+  const buffer = await save("svg");
+  await file.click();
+  await tool("New drawing");
+  await countBonds(0);
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles({ name: "styled-chart.svg", mimeType: "image/svg+xml", buffer });
+  await countBonds(6);
+  await artwork.locator("path[stroke='#21773f']").waitFor({ state: "attached" });
+  assert.equal(await artwork.locator("linearGradient stop[stop-color]").count(), 2);
+});
+
 test("preserve a sliced image crop when saving and copying an editable SVG", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const source = await readFile(new URL("../fixtures/transfer/clipped-raster-artwork.svg", import.meta.url), "utf8");
