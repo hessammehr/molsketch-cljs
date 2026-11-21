@@ -252,4 +252,6 @@ The aromatic native alternatives are independent ChemDraw 18 CDXML and SVG saves
 
 The reviewed naphthalene fixture is ChemDraw 18’s CDXML re-save of the recovered browser CDX. ChemDraw retains all 11 editable bonds. Molsketch restores both circles from the depiction settings on reopening.
 
+The cleaned bridged alcohol starts as a pointer-drawn ring with an oxygen bridge and a wedged hydroxyl. The expected render records geometry cleanup after a deliberate distortion. ChemDraw 18 re-saved the CDXML and supplied the independent SVG. Separate generated cages cover rim substitution, substituted bridge atoms and geminal groups.
+
 Add each newly fixed rendering bug to this corpus. Extend the independent targets across more structures, fonts, scales and destination applications as those workflows are verified. The private full-reference checks remain optional local tests.

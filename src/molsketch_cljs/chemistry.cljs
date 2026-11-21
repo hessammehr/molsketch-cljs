@@ -126,12 +126,13 @@
                      (update :bonds update-vals #(if (m/crossed-double? %) (assoc % :display :solid) %))
                      (normalize-display length))
         data (js->clj (js/JSON.parse (.get_json molecule)) :keywordize-keys true)
-        rings (some :atomRings (get-in data [:molecules 0 :extensions]))]
+        rings (mapv #(mapv inc %) (some :atomRings (get-in data [:molecules 0 :extensions])))
+        ring-atoms (into #{} cat rings)]
     ;; RDKit indexes the connection table from zero. MOL files start at one.
     (reduce (fn [doc ids]
               (reduce-kv (fn [result id point] (assoc-in result [:nodes id :pos] point))
-                         doc (bridges/regular-layout doc ids length)))
-            (orient-generated-rings document (map #(mapv inc %) rings))
+                         doc (bridges/regular-layout doc ids (set/intersection ids ring-atoms) length)))
+            (orient-generated-rings document rings)
             (m/components document))))
 
 (defn read-smiles [text & [style]]

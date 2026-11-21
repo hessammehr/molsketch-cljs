@@ -5363,6 +5363,31 @@ test("build, adjust, export and reopen a bridged alcohol with the pointer", asyn
   await oxygens.nth(1).waitFor();
   await tool("Select");
   await click(600, 250);
+  const alcohol = await lineGeometry(canvas);
+  await page.keyboard.down("Alt");
+  await drag([347, 219], [338, 212]);
+  await page.keyboard.up("Alt");
+  const distorted = await lineGeometry(canvas);
+  assert.notDeepEqual(distorted, alcohol);
+  await tools.getByText("Tools", { exact: true }).click();
+  await tool("Clean geometry…");
+  const cleanup = page.getByRole("region", { name: "Geometry cleanup preview" });
+  const apply = cleanup.getByRole("button", { name: "Apply cleanup", exact: true });
+  await apply.and(cleanup.locator("button:enabled")).waitFor();
+  const balanced = await lineGeometry(canvas);
+  assert.notDeepEqual(balanced, distorted);
+  const before = cleanup.getByRole("button", { name: "Before", exact: true });
+  await before.click();
+  await before.and(cleanup.locator('button[aria-pressed="true"]')).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), distorted);
+  await cleanup.getByRole("button", { name: "After", exact: true }).click();
+  await apply.click();
+  await canvas.press("ControlOrMeta+z");
+  await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), distorted);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await page.getByRole("status").getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), balanced);
   await screenshot(page, "bridged-alcohol.png");
 
   await tools.getByText("File", { exact: true }).click();
@@ -5372,6 +5397,8 @@ test("build, adjust, export and reopen a bridged alcohol with the pointer", asyn
     tools.getByRole("button", { name: "Save CDXML" }).click(),
   ]);
   const file = await readFile(await download.path());
+  const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+  if (folder) await download.saveAs(resolve(folder, "bridged-alcohol-cleaned.cdxml"));
   const xml = new DOMParser().parseFromString(file.toString(), "application/xml");
   const fragments = xml.getElementsByTagName("fragment");
   assert.equal(fragments.length, 1);
@@ -5387,14 +5414,26 @@ test("build, adjust, export and reopen a bridged alcohol with the pointer", asyn
   const wedges = bonds.filter(bond => /^Wedge/.test(bond.getAttribute("Display")));
   assert.equal(wedges.length, 1);
   assert.ok(oxygenIds.some(id => wedges[0].getAttribute("E") === id && degree(id) === 1));
+  const position = new Map(atoms.map(atom => [atom.getAttribute("id"), atom.getAttribute("p").split(" ").map(Number)]));
+  const ends = bond => ["B", "E"].map(key => bond.getAttribute(key));
+  const bridgeAtom = oxygenIds.find(id => degree(id) === 2);
+  const [left, right] = bonds.map(ends).filter(ids => ids.includes(bridgeAtom))
+    .map(ids => position.get(ids.find(id => id !== bridgeAtom)));
+  near(left[1], right[1], 0.001);
+  const rim = bonds.map(ends).filter(ids => ids.every(id => !oxygenIds.includes(id)));
+  assert.equal(rim.length, 6);
+  for (const [a, b] of rim) near(Math.hypot(...position.get(a).map((value, i) => value - position.get(b)[i])), 14.3984375, 0.001);
 
-  await tools.getByText("File", { exact: true }).click();
-  await tools.getByRole("button", { name: "New drawing", exact: true }).click();
-  await countBonds(0);
-  await tools.getByText("File", { exact: true }).click();
-  await tools.locator("input[type=file]").setInputFiles({ name: "bridged-alcohol.cdxml", mimeType: "application/xml", buffer: file });
-  await countBonds(9);
-  await oxygens.nth(1).waitFor();
+  const native = await readFile(new URL("../fixtures/native/cleaned-bridged-alcohol.cdxml", import.meta.url));
+  for (const [name, buffer] of [["bridged-alcohol.cdxml", file], ["native-cleaned-bridged-alcohol.cdxml", native]]) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/xml", buffer });
+    await countBonds(9);
+    await oxygens.nth(1).waitFor();
+  }
 });
 
 test("bridge two explicit NH labels and retain both nitrogen bridgeheads", async t => {

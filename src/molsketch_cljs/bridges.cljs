@@ -1,6 +1,7 @@
 (ns molsketch-cljs.bridges
   "Fit an equal-bond path between two existing atoms without redrawing the host."
-  (:require [molsketch-cljs.atoms :as atoms]
+  (:require [clojure.set :as set]
+            [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.construction :as construction]
             [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.drawing :as drawing]
@@ -119,7 +120,8 @@
                 :cost (+ geometry-cost (js/Math.round (* 1e7 (+ (* 0.2 departures) (* 0.6 bends)))))}))))
 
 (defn simple-bridge-paths [document ids]
-  (let [neighbours (into {} (map #(vector % (m/neighbours document %))) ids)
+  (let [ids (set ids)
+        neighbours (into {} (map #(vector % (set/intersection ids (m/neighbours document %)))) ids)
         [start end :as heads] (sort (filter #(= 3 (count (neighbours %))) ids))]
     (when (and (= 2 (count heads)) (every? #{2 3} (map count (vals neighbours))))
       (let [paths (for [next (sort (neighbours start))]
@@ -129,42 +131,190 @@
                           (= tip end) path
                           (= tip start) nil
                           :else (recur (conj path (first (disj (neighbours tip) (peek (pop path))))))))))
-            paths (sort-by count paths)]
+            paths (vec (sort-by count paths))]
         (when (#{[3 4 4] [4 4 4] [3 4 5]} (mapv count paths)) paths)))))
 
+(defn- core-layout [document [inner lower upper] length labelled?]
+  ;; Trace the shorter outer arc first so the other arc leaves room for the bridge.
+  (let [middle (subvec inner 1 (dec (count inner)))
+        outline (into lower (reverse (subvec upper 1 (dec (count upper)))))
+        element #(get-in document [:nodes % :elem] :C)]
+    (when (or labelled? (every? #(and (= :C (element %)) (empty? (drawing/atom-runs document %))) outline))
+      (let [ring (construction/ring-points [0 0] (count outline) length 0)
+            end-index (dec (count lower))
+            angle (- (v/angle (ring end-index)))
+            ring (mapv #(v/rotate-degrees % angle) ring)
+            [from to] [(ring 0) (ring end-index)]
+            obstacles {:points (keep-indexed #(when-not (#{0 end-index} %1) %2) ring)
+                       :bonds (segments (conj ring from))}
+            candidates (fitted-paths from to (mapv element middle)
+                                     (assoc (drawing/style document {}) :bond-length length) obstacles [:left])
+            interior (fn [path] (subvec (:points path) 1 (inc (count middle))))]
+        (when-let [bridge (first (filter #(every? (partial v/inside-polygon? (:bonds obstacles)) (interior %)) candidates))]
+          [(into outline middle) (into ring (interior bridge))])))))
+
+(defn- centred-layout [positions original order]
+  (let [from (reduce v/translate (map positions order))
+        to (reduce v/translate (map original (sort order)))
+        delta (v/scale (v/displacement from to) (/ 1 (count order)))]
+    (update-vals positions #(v/translate % delta))))
+
+(defn- side-branches [document ids core]
+  (let [outside (set/difference ids core)
+        graph {:nodes (select-keys (:nodes document) outside)
+               :bonds (into {} (filter (fn [[_ bond]] (every? outside (:nodes bond)))) (:bonds document))}
+        branches (for [atoms (m/components graph)
+                       :let [attachments (vec (for [join atoms anchor (filter core (m/neighbours document join))]
+                                                 [anchor join]))]]
+                   [attachments atoms])]
+    (when (every? #(= 1 (count (first %))) branches)
+      (reduce (fn [groups [[[anchor join]] atoms]] (update groups anchor (fnil conj []) {:join join :atoms atoms}))
+              (sorted-map) branches))))
+
+(defn- geometry-edges [pairs positions]
+  (into [] (keep (fn [[a b :as pair]] (when (every? positions pair) (mapv positions [a b])))) pairs))
+
+(defn- clears-drawing? [new-positions fixed moving-edges fixed-edges gap]
+  (and (not-any? (fn [edge] (some #(crossings/crossing-point [edge %]) fixed-edges)) moving-edges)
+       (every? (fn [p] (every? #(>= (point-gap % p) gap) fixed-edges)) (vals new-positions))
+       (every? (fn [p] (every? #(>= (point-gap % p) gap) moving-edges)) (vals fixed))))
+
+(defn- attachment-angle [anchor neighbours original layout]
+  (let [unit (fn [points id] (v/normalize (v/displacement (points anchor) (points id)) 1))]
+    (v/angle
+     (reduce v/translate [0 0]
+             (for [id neighbours
+                   :let [[x y :as from] (unit original id) [u w :as to] (unit layout id)]]
+               [(v/inner-product from to) (- (* x w) (* y u))])))))
+
+(defn- ray [points anchor neighbour]
+  (v/displacement (points anchor) (points neighbour)))
+
+(defn- exterior-rotations [anchor neighbours original layout branches]
+  (let [outward (fn [points]
+                  (v/angle (v/invert (reduce v/translate (map #(v/normalize (ray points anchor %) 1) neighbours)))))
+        start (outward original)
+        axis (outward layout)
+        [first-edge second-edge] (map #(v/angle (ray layout anchor %)) neighbours)
+        gap (- 360 (abs (v/signed-angle (- second-edge first-edge))))]
+    (map-indexed (fn [i {:keys [join] :as branch}]
+                   (let [target (+ axis (* gap (- (/ (inc i) (inc (count branches))) 0.5)))]
+                     [branch (v/signed-angle (- target (v/angle (ray original anchor join))))]))
+                 (sort-by (juxt #(v/signed-angle (- (v/angle (ray original anchor (:join %))) start)) :join) branches))))
+
+(defn- neighbour-order [positions atom neighbours]
+  (let [ordered (sort-by (fn [id] [(v/angle (v/displacement (positions atom) (positions id))) id]) neighbours)
+        first-id (apply min ordered)]
+    (vec (take (count ordered) (drop-while #(not= first-id %) (cycle ordered))))))
+
+(defn- double-bond-sides [positions from to neighbours]
+  (let [[dx dy] (v/displacement (positions from) (positions to))]
+    (mapv (fn [id]
+            (let [[x y] (v/displacement (positions from) (positions id))]
+              (js/Math.sign (- (* dx y) (* dy x))))) neighbours)))
+
+(defn- fit-side-branch [placed {:keys [atoms join]} {:keys [anchor rotation original pairs outline exterior? length]}]
+  (let [root (placed anchor)
+        direction (v/rotate-degrees (ray original anchor join) rotation)
+        join-position (v/translate root (v/normalize direction length))
+        move (fn [point]
+               (v/translate join-position (v/rotate-degrees (v/displacement (original join) point) rotation)))
+        moved (update-vals (select-keys original atoms) move)
+        edges (geometry-edges pairs (assoc moved anchor root))]
+    (when (and (or (not exterior?) (not-any? #(v/inside-polygon? outline %) (vals moved)))
+               (clears-drawing? moved (dissoc placed anchor) edges (geometry-edges pairs placed) (* 0.24 length)))
+      (into placed moved))))
+
+(defn- place-side-branches [document ids core core-points original branches perimeter length]
+  (let [bonds (vec (filter #(every? ids (:nodes %)) (vals (:bonds document))))
+        pairs (mapv m/ends bonds)
+        rim-edges (mapcat #(partition 2 1 %) perimeter)
+        outline (mapv #(mapv core-points %) rim-edges)
+        rim (reduce (fn [adjacent [a b]]
+                      (-> adjacent (update a (fnil conj #{}) b) (update b (fnil conj #{}) a))) {} rim-edges)
+        protected (into #{} (filter (fn [id] (or (seq (m/stereocentre-bonds document id))
+                                                (get-in document [:nodes id :mol-parity])
+                                                (m/tetrahedral-order document id)))) core)
+        perimeter-doubles (for [bond bonds :when (= 2 (:order bond))
+                                :let [at (first (filter core (m/ends bond)))]
+                                :when at]
+                            [at (first (disj (:nodes bond) at))])
+        stereo-ok? (fn [positions atom]
+                     (let [neighbours (m/neighbours document atom)]
+                       (or (not (every? positions neighbours))
+                           (= (neighbour-order original atom neighbours)
+                              (neighbour-order positions atom neighbours)))))
+        place (fn [layout [anchor branches]]
+                (let [neighbours (set/intersection core (m/neighbours document anchor))
+                      angles (if-let [outer (rim anchor)]
+                               (exterior-rotations anchor outer original layout branches)
+                               (let [angle (attachment-angle anchor neighbours original layout)]
+                                 (map #(vector % angle) branches)))
+                      settings {:anchor anchor :original original :pairs pairs :outline outline
+                                :exterior? (contains? rim anchor) :length length}
+                      place-with-offset (fn [offset]
+                                          (reduce (fn [placed [branch angle]]
+                                                    (or (fit-side-branch placed branch (assoc settings :rotation (+ angle offset)))
+                                                        (reduced nil)))
+                                                  layout angles))
+                      rotations (cons 0 (mapcat (fn [a] [(- a) a]) (range 15 181 15)))]
+                  (or (some (fn [offset]
+                              (when-let [candidate (place-with-offset offset)]
+                                (when (or (not (protected anchor)) (stereo-ok? candidate anchor)) candidate)))
+                            rotations)
+                      (reduced nil))))]
+    (when-let [positions (reduce place core-points branches)]
+      (when (and (every? #(stereo-ok? positions %) protected)
+                 (every? (fn [[from to]]
+                           (let [near (sort (disj (m/neighbours document from) to))]
+                             (= (double-bond-sides original from to near)
+                                (double-bond-sides positions from to near))))
+                         perimeter-doubles))
+        positions))))
+
+(defn- valid-label-clearances? [document positions]
+  (let [projected (reduce-kv #(assoc-in %1 [:nodes %2 :pos] %3) document positions)
+        bonds (filter #(every? positions (:nodes %)) (vals (:bonds projected)))
+        style (drawing/style projected {})]
+    (every? (fn [atom]
+              (let [{:keys [runs box]} (drawing/label-layout projected atom)]
+                (or (empty? runs)
+                    (every? #(or ((:nodes %) atom)
+                                 (> (box-gap box (mapv positions (m/ends %))) (* 0.5 (:line-width style))))
+                            bonds))))
+            (keys positions))))
+
 (defn regular-layout
-  "Depict a simple saturated bridged skeleton with a regular outer ring and a symmetric bridge."
-  [document ids length]
-  (when (and (<= 7 (count ids) 8)
-             (not-any? #(get-in document [:nodes % :mol-parity]) ids)
-             (every? #(or (not (every? ids (:nodes %)))
-                          (and (m/plain-single-bond? %) (zero? (:mol-stereo % 0))))
-                     (vals (:bonds document))))
-    (when-let [[inner lower upper] (simple-bridge-paths document ids)]
-      ;; Ring points run counterclockwise in mathematical coordinates. Trace
-      ;; the lower side first so the longer arc leaves room above the bridge.
-      (let [middle (subvec inner 1 (dec (count inner)))
-            outline (into lower (reverse (subvec upper 1 (dec (count upper)))))
-            element #(get-in document [:nodes % :elem] :C)]
-        ;; Labelled perimeter atoms need the toolkit's full-molecule layout.
-        (when (every? #(and (= :C (element %)) (empty? (drawing/atom-runs document %))) outline)
-          (let [ring (construction/ring-points [0 0] (count outline) length 0)
-                end-index (dec (count lower))
-                angle (- (v/angle (ring end-index)))
-                ring (mapv #(v/rotate-degrees % angle) ring)
-                [from to] [(ring 0) (ring end-index)]
-                obstacles {:points (keep-indexed #(when-not (#{0 end-index} %1) %2) ring)
-                           :bonds (segments (conj ring from))}
-                candidates (fitted-paths from to (mapv element middle)
-                                         (assoc (drawing/style document {}) :bond-length length) obstacles [:left])
-                interior (fn [path] (subvec (:points path) 1 (inc (count middle))))]
-            (when-let [bridge (first (filter #(every? (partial v/inside-polygon? (:bonds obstacles)) (interior %))
-                                             candidates))]
-              (let [points (into ring (interior bridge))
-                    delta (v/scale (v/displacement (reduce v/translate points)
-                                                    (reduce v/translate (map #(get-in document [:nodes % :pos]) (sort ids))))
-                                   (/ 1 (count ids)))]
-                (zipmap (into outline middle) (map #(v/translate % delta) points))))))))))
+  "Depict a saturated bridged cage and fit its pendant branches without altering their internal geometry."
+  [document ids core length]
+  (let [original (into {} (map #(vector % (get-in document [:nodes % :pos]))) ids)
+        bare? (= core ids)
+        inside (filter #(every? core (:nodes %)) (vals (:bonds document)))]
+    (when (and (<= 7 (count core) 8)
+               (if bare?
+                 (and (not-any? #(get-in document [:nodes % :mol-parity]) ids)
+                      (every? #(and (m/plain-single-bond? %) (zero? (:mol-stereo % 0))) inside))
+                 (every? #(and (= 1 (:order % 1)) (not (m/dative-bond? %))) inside)))
+      (when-let [paths (simple-bridge-paths document core)]
+        (if bare?
+          (when-let [[order points] (core-layout document paths length false)]
+            (centred-layout (zipmap order points) original order))
+          (when-let [branches (side-branches document ids core)]
+            (let [attachment-count (fn [i] (transduce (map (comp count branches)) + (rest (pop (paths i)))))
+                  ranked (sort-by (juxt attachment-count identity) (range (count paths)))
+                  layouts (for [i ranked
+                                :let [inside (paths i)
+                                      perimeter (into (subvec paths 0 i) (subvec paths (inc i)))]
+                                :let [[order points] (core-layout document (into [inside] perimeter) length true)]
+                                :when order
+                                :let [positions (zipmap order points)]
+                                candidate [positions (update-vals positions (fn [[x y]] [x (- y)]))]]
+                            [candidate perimeter])]
+              (when-let [positions
+                         (some (fn [[layout perimeter]]
+                                 (when-let [positions (place-side-branches document ids core layout original branches perimeter length)]
+                                   (when (valid-label-clearances? document positions) positions))) layouts)]
+                (centred-layout positions original (sort ids))))))))))
 
 (defn endpoint? [document id]
   (when-let [node (get-in document [:nodes id])]

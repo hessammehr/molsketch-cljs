@@ -1,5 +1,6 @@
 (ns molsketch-cljs.chemistry-test
   (:require [cljs.test :refer-macros [deftest is async]]
+            [clojure.set :as set]
             [clojure.string :as str]
             [molsketch-cljs.bridges :as bridges]
             [molsketch-cljs.chemistry :as chemistry]
@@ -121,6 +122,66 @@
           (.then (fn [actual]
                    (-> (js/Promise.all (into-array (map chemistry/canonical-smiles smiles)))
                        (.then (fn [expected] (is (= (vec expected) (vec actual))) (done))))))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest decorated-cages-keep-regular-outlines-and-clear-substituents
+  (async done
+    (let [length (:bond-length m/default-style)
+          controls [["OC1CC2CCC1O2" 6] ["CCOC1CC2CCC1O2" 6] ["CN1C2CCC1CCC2" 6]
+                    ["C1CC2CCC1C2(C)C" 5] ["O[C@H]1C[C@H]2CC[C@H]1O2" 6]]
+          check (fn [[smiles rim-size]]
+                  (-> (chemistry/with-molecule smiles
+                        (fn [^js molecule]
+                          (.set_new_coords molecule true)
+                          (let [raw (chemistry/normalize-display (molfile/read (.get_molblock molecule)) length)
+                                data (js->clj (js/JSON.parse (.get_json molecule)) :keywordize-keys true)
+                                rings (some :atomRings (get-in data [:molecules 0 :extensions]))]
+                            {:raw raw :core (into #{} (comp cat (map inc)) rings) :identity (.get_smiles molecule)})))
+                      (.then (fn [{:keys [raw core identity]}]
+                               (-> (chemistry/read-smiles smiles)
+                                   (.then (fn [document]
+                                            (let [point (fn [id] (get-in document [:nodes id :pos]))
+                                                  paths (bridges/simple-bridge-paths document core)
+                                                  [head tip] ((juxt first peek) (first paths))
+                                                  sides (fn [path] (bridges/segments (mapv point path)))
+                                                  outside (set/difference (set (keys (:nodes document))) core)
+                                                  rim (first (for [i (range 3)
+                                                                   :let [inner (subvec (paths i) 1 (dec (count (paths i))))
+                                                                         around (mapcat sides (concat (subvec paths 0 i)
+                                                                                                      (subvec paths (inc i))))]
+                                                                   :when (every? #(v/inside-polygon? around (point %)) inner)]
+                                                               around))]
+                                              (is (approx? (second (point head)) (second (point tip))) smiles)
+                                              (is (= rim-size (count rim)) smiles)
+                                              (is (every? #(approx? length (apply v/distance %)) rim) smiles)
+                                              (is (not-any? #(v/inside-polygon? rim (point %)) outside) smiles)
+                                              (doseq [bond (vals (:bonds document)) :when (some outside (:nodes bond))]
+                                                (let [ends (m/ends bond)
+                                                      expected (if (every? outside ends)
+                                                                 (apply v/distance (map #(get-in raw [:nodes % :pos]) ends))
+                                                                 length)]
+                                                  (is (approx? (apply v/distance (map point ends))
+                                                               expected) smiles)))
+                                              (-> (chemistry/write-smiles document)
+                                                  (.then #(is (= identity %) smiles)))))))))))]
+      (-> (js/Promise.all (into-array (map check controls)))
+          (.then (fn [_] (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest native-cleaned-bridge-keeps-geometry-and-stereochemistry
+  (async done
+    (let [load-bridge (fn [directory]
+                        (cdxml/read (fs/readFileSync (str "test/fixtures/" directory "/cleaned-bridged-alcohol.cdxml") "utf8")))
+          before (load-bridge "transfer")
+          saved (load-bridge "native")
+          graph #(into {} (map (fn [[id bond]] [id (select-keys bond [:nodes :ends :order :display])])) (:bonds %))]
+      (is (= 8 (count (:nodes saved))))
+      (is (= 9 (count (:bonds saved))))
+      (is (= (graph before) (graph saved)))
+      (is (every? (fn [[id {:keys [pos]}]] (< (v/distance pos (get-in saved [:nodes id :pos])) 0.006))
+                  (:nodes before)))
+      (-> (js/Promise.all #js [(chemistry/write-smiles before) (chemistry/write-smiles saved)])
+          (.then (fn [[source result]] (is (= source result "O[C@@H]1CC2CCC1O2")) (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
 (deftest connection-table-roundtrips
