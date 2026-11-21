@@ -946,7 +946,7 @@
                           :height (+ (- b t) (* 2 padding)) :rx padding
                           :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))}]))))
 
-(defn overlay [document state]
+(defn overlay [document state fill-target]
   (let [bridge? (= :bridge (:tool state))
         erase? (= :erase (:tool state))
         menu (:item-menu state)
@@ -1022,12 +1022,9 @@
    (when-let [link (get-in state [:gesture :plus-drop])]
      [:g {:opacity 0.65 :data-plus-drop (name (:role link))}
       (separator-highlights document link zoom)])
-   (when (and (= :ring-fill (:tool state)) (nil? (:gesture state)))
-     (when-let [point (editor/pointer-position state)]
-       (when-let [points (:points (ring-fills/shape-at document point))]
-         [:polygon {:points (drawing/points points) :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))
-                    :fill (or (editor/ring-fill-colour state) "none") :fill-opacity 0.45
-                    :data-ring-fill-target true}])))
+   (when-let [points (:points fill-target)]
+     [:polygon {:points (drawing/points points) :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))
+                :stroke-opacity 0.65 :fill "none" :data-ring-fill-target true}])
    (for [[kind id :as item] roots :when (= :groups kind)
          :let [members (set (groups/leaves (:groups document) item))
                [l t r b] (arrange/bounds document members) padding 3]]
@@ -2652,6 +2649,12 @@
                      :plus-preview (editor/plus-preview state) :bond-hover-preview (editor/bond-hover-preview state))
         document (editor/document state)
         ring-document (get-in state [:ring-preview :document])
+        fill-target (when (and (= :ring-fill (:tool state)) (not-any? state [:gesture :ring-preview-paused?]))
+                      (some->> (editor/pointer-position state) (ring-fills/shape-at document)))
+        fill-document (when-let [face (:face fill-target)]
+                        (let [colour (editor/ring-fill-colour state)]
+                          (when (not= colour (get-in document [:ring-fills face]))
+                            (ring-fills/set-fill document face colour))))
         alignment (:alignment state)
         aligned (:preview alignment)
         branch (:branch-edit state)
@@ -2740,10 +2743,10 @@
               :data-branch-copy-preview (when (and (:attachment branch-placement) (not relocating?)) true)
               :data-branch-move-preview (when (and (:attachment branch-placement) relocating?) true)
               :transform (str "scale(" zoom ") translate(" (- x) " " (- y) ")")}
-          [drawing/structure (or (:document aligned) (:document preview) ring-document document)
+          [drawing/structure (or (:document aligned) (:document preview) ring-document fill-document document)
            (or (:base alignment) (:base branch) (:base spacing) (get-in state [:gesture :base])
                (when (get-in state [:template :branch]) (:base preview))
-               (when ring-document document))
+               (when (or ring-document fill-document) document))
            (str id-prefix "-canvas")]
           (when (and (= :template (:tool state)) (:template-point state) (nil? (:gesture state)) (nil? preview)
                      (not (get-in state [:template :branch])))
@@ -2777,7 +2780,8 @@
                                    (let [{:keys [before? insertion removal]} (:structure-preview state)]
                                      (when-not before?
                                        (cond insertion [:nodes (:atom insertion)]
-                                             removal [:bonds (:bond removal)])))))]
+                                             removal [:bonds (:bond removal)])))))
+                    fill-target]
                    (when-let [pivot (get-in state [:gesture :branch-preview])]
                      [branch-overlay document pivot zoom])])])]
       (when (:atom-edit state) [atom-editor session])

@@ -5423,6 +5423,77 @@ test("colour a whole molecule, one bond, and a ring interior from the two palett
   }
 });
 
+test("preview a ring’s replacement fill and clearing beneath its bonds", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const benzene = [400, 350];
+  const pentagon = [420, 304];
+  const hover = async at => page.mouse.move(...await point(at));
+  const fill = colour => canvas.locator(`[data-ring-fill][fill="${colour}" i]`);
+  const target = canvas.locator("[data-ring-fill-target]");
+  const blue = "#E1ECF3", green = "#E7EEE1", straw = "#F5EDD6";
+  await tool("Benzene");
+  await click(...benzene);
+  await tool("5-ring");
+  await drag([410, 319], [410, 286]);
+  await countBonds(10);
+  const bonds = await lineGeometry(canvas);
+  await fillColour(tools, blue);
+  await click(...benzene);
+  await fillColour(tools, straw);
+  await click(...pentagon);
+  await fill(blue).waitFor();
+  await fill(straw).waitFor();
+  const neighbour = await fill(straw).getAttribute("points");
+
+  await fillColour(tools, green);
+  await hover(benzene);
+  await target.waitFor();
+  await fill(green).waitFor();
+  assert.equal(await target.getAttribute("fill"), "none");
+  assert.equal(await fill(blue).count(), 0);
+  assert.ok(await fill(green).evaluate(polygon =>
+    polygon.compareDocumentPosition(polygon.closest("svg").querySelector("[data-bond]")) & Node.DOCUMENT_POSITION_FOLLOWING));
+  assert.equal(await fill(straw).getAttribute("points"), neighbour);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  await screenshot(page, "ring-fill-replacement-preview.png");
+  await hover([620, 400]);
+  await target.waitFor({ state: "detached" });
+  await fill(blue).waitFor();
+  await click(...benzene);
+  await fill(green).waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await fill(blue).waitFor();
+  await target.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await fill(green).waitFor();
+
+  await fillColour(tools, "Clear fill");
+  await hover(pentagon);
+  await target.waitFor();
+  await fill(straw).waitFor({ state: "detached" });
+  await fill(green).waitFor();
+  await screenshot(page, "ring-fill-clear-preview.png");
+  await hover([620, 400]);
+  await fill(straw).waitFor();
+  await click(...pentagon);
+  await fill(straw).waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await fill(straw).waitFor();
+  await tool("Select");
+
+  const file = tools.getByText("File", { exact: true });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await saveChainFixture(page, tools, "fused-fill-preview", format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(10);
+    await fill(green).waitFor();
+    await fill(straw).waitFor();
+    assert.equal((await saveChainFixture(page, tools, "fused-fill-preview", "smiles")).buffer.toString().trim(), "c1ccc2c(c1)CCC2");
+  }
+});
+
 test("a fast ring-fill stroke catches the corners of two rings in one edit", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   await tool("Benzene");

@@ -1230,7 +1230,7 @@
   (get state :ring-fill-colour (second (first ring-fills/palette))))
 
 (defn arm-ring-fill [state colour]
-  (assoc (cancel state) :tool :ring-fill :ring-fill-colour colour :hover nil
+  (assoc (dissoc (cancel state) :ring-preview-paused?) :tool :ring-fill :ring-fill-colour colour :hover nil
          :message (if colour "Click or drag through ring interiors to colour them · Esc to finish"
                       "Click or drag through ring interiors to clear their fills · Esc to finish")))
 
@@ -2434,6 +2434,7 @@
     (cond-> (-> (if (import-placement? state) (disarm-template state) (cancel state))
                 (dissoc :reaction-edit :bridge :reaction-spacing-message :ring-preview-paused?)
                 (assoc :history updated :selection #{} :hover nil))
+      (= :ring-fill (:tool state)) (assoc :ring-preview-paused? true)
       (not (identical? history updated)) (assoc :message message))))
 
 (defn- pending-import-undo? [state]
