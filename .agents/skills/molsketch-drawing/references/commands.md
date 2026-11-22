@@ -100,6 +100,7 @@ Pass `--properties` to the headless CLI to add `molecular-properties` to the sna
 | `delete` | optional `items`; deleting atoms also removes incident bonds |
 | `clean` | optional `items`. Cleans complete molecules touched by the selection, or all molecules when nothing is selected. Keeps their centres, labels and atom IDs. A plan fails atomically if any target's chemistry cannot be verified. |
 | `clean-branch` | Attachment `bond` ID or alias and optional `fixed` atom ID or alias. Regularises the opposite branch while retaining both attachment positions and the stationary scaffold. Omit `fixed` to clean the smaller eligible side. |
+| `set-sdf-data` | `atom` ID or alias, `title` string, and the full `fields` list as pairs of field name and text value. |
 | `fill-ring` | `at` point inside a bounded ring, plus `color` as a six-digit hex colour or `null` to clear the fill |
 | `aromatic` | `mode` set to `"circle"` or `"bonds"`, optional `items`; changes how the selected connected molecules are drawn |
 | `restore-aromatic-orders` | Optional `items`. Restores alternating bonds for flagged ChemDraw imports with intact centred ring circles. Omit `items` to include all flagged rings. Use when the intended aromatic chemistry is known. |
@@ -107,6 +108,8 @@ Pass `--properties` to the headless CLI to add `molecular-properties` to the sna
 `insert` accepts molecule and reaction SMILES, MOL/SDF, RXN, CDXML, native EDN, and molsketch SVG through the same importer as paste/drop. Its offset translates the imported coordinates. For reaction records, inspection returns the new scheme and atom pairs. The CLI writes one record per step with `--write route.smi`. For a drawing with one linked step, use `--write step.rxn` to transfer its molecular geometry, reagents and maps. For a step in a longer route, select its arrow in the live editor and use **Save selection as RXN**. Use CDXML for reaction artwork and cross-step links. Binary CDX can be loaded with CLI `--input` or browser Open/drop.
 
 Alias arrays are ordered by source ID. MOL and SDF SUP groups appear as expandable labels. Supported SRU groups retain bracket geometry and crossing bonds, including explicit bond correspondence in V3000. Supply one entry per visible inserted atom or bond, using null for entries without an alias.
+
+Read `sdf-records` in the snapshot for source atom IDs, titles, and fields. To edit a salt, use any atom in its record, including a disconnected counterion. Supply all fields to keep and omit any fields to remove. Field values can contain newlines between nonempty lines. Use SDF, an editable drawing, or editable SVG to retain the data.
 
 Use `node target/agent.js --input route.smi --link-steps --write route.cdxml` or `insert` with `link-steps:true` for a multiline route. Compare atom IDs on both sides of a shared intermediate in the snapshot. The importer matches isomeric structures with their atom-map assignments and keeps ambiguous records separate. Resolve conflicts explicitly in the scheme editor.
 

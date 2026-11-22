@@ -13707,6 +13707,118 @@ test("switch aromatic depiction directly on one connected system", async t => {
   }
 });
 
+test("edit SDF data from a retained counterion and author a new record", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  const data = page.getByRole("dialog", { name: "SDF data", exact: true });
+  const title = data.getByRole("textbox", { name: "Record title", exact: true });
+  const field = (index, kind) => data.getByRole("textbox", { name: `Field ${index} ${kind}`, exact: true });
+  const save = async format => {
+    if (format !== "molsketch") return saveChainFixture(page, tools, "edited-sdf-records", format);
+    await file.click();
+    const [download] = await Promise.all([page.waitForEvent("download"), tool("Save editable drawing")]);
+    const name = "edited-sdf-records.molsketch";
+    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+    if (folder) await download.saveAs(resolve(folder, name));
+    return { name, mimeType: "application/edn", buffer: await readFile(await download.path()) };
+  };
+  async function open(source) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+  }
+  async function edit(target) {
+    await target.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "SDF data…", exact: true }).click();
+    await data.waitFor();
+  }
+  const chloride = canvas.locator("text").filter({ hasText: /^Cl/ });
+  await open(resolve(import.meta.dirname, "../fixtures/transfer/sdf-salt-records.sdf"));
+  await countBonds(12);
+  const before = (await save("smiles")).buffer.toString().trim();
+  assert.match(before, /@/);
+  const geometry = await lineGeometry(canvas);
+  const originalTitle = "1-Phenylethylammonium chloride";
+  await edit(chloride);
+  await data.getByText("2 connected components in this record", { exact: true }).waitFor();
+  assert.equal(await title.inputValue(), originalTitle);
+  assert.equal(await field(1, "name").inputValue(), "sample");
+  assert.equal(await field(1, "value").inputValue(), "amine-salt");
+  await title.fill("Discarded revision");
+  await field(1, "value").press("Escape");
+  await data.waitFor({ state: "detached" });
+
+  await edit(chloride);
+  assert.equal(await title.inputValue(), originalTitle);
+  await title.fill("Amine reference · batch 03");
+  await field(1, "value").fill("amine-salt\n\nlot 03");
+  await data.getByRole("button", { name: "Apply", exact: true }).click();
+  await data.getByRole("alert").getByText("Remove blank lines", { exact: false }).waitFor();
+  await field(1, "value").fill("amine-salt\nlot 03 · ¹H NMR");
+  await data.getByRole("button", { name: "Add field", exact: true }).click();
+  await field(2, "name").fill("sample");
+  await data.getByRole("button", { name: "Apply", exact: true }).click();
+  await data.getByRole("alert").getByText("Field names must be unique", { exact: false }).waitFor();
+  await field(2, "name").fill("LOT_ID");
+  await field(2, "value").fill("03");
+  await data.getByRole("alert").waitFor({ state: "detached" });
+  assert.equal(await field(2, "name").inputValue(), "LOT_ID");
+  await screenshot(page, "sdf-record-data.png");
+  await data.getByRole("button", { name: "Apply", exact: true }).click();
+  await data.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+  assert.equal((await save("smiles")).buffer.toString().trim(), before);
+
+  async function verifyRecords(expectedTitle, expectedSample, expectedLot) {
+    const sdf = (await save("sdf")).buffer.toString();
+    const records = sdf.trimEnd().split(/\$\$\$\$\n?/).slice(0, -1);
+    assert.equal(records.length, 2);
+    assert.equal(records[0].split("\n")[0], expectedTitle);
+    assert.ok(records[0].includes(`>  <sample>\n${expectedSample}\n\n`));
+    assert.equal(records[0].includes(">  <LOT_ID>\n03\n\n"), expectedLot);
+    assert.match(records[0], /\bCl\b/);
+    assert.match(records[1], /^Sodium acetate\n/);
+    assert.ok(records[1].includes(">  <sample>\nacetate-salt\n\n"));
+  }
+  const editedTitle = "Amine reference · batch 03";
+  const editedSample = "amine-salt\nlot 03 · ¹H NMR";
+  await verifyRecords(editedTitle, editedSample, true);
+  await canvas.press("ControlOrMeta+z");
+  await verifyRecords(originalTitle, "amine-salt", false);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await verifyRecords(editedTitle, editedSample, true);
+  for (const format of ["svg", "molsketch"]) {
+    const saved = await save(format);
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await open(saved);
+    await countBonds(12);
+    await verifyRecords(editedTitle, editedSample, true);
+  }
+  await file.click();
+  await tool("New drawing");
+  await countBonds(0);
+  await tool("Benzene");
+  await click(260, 250);
+  await countBonds(6);
+  await tool("Select");
+  const bond = canvas.locator("[data-bond] line").first();
+  const midpoint = await bond.evaluate(line => {
+    const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+    return { x: p.x, y: p.y };
+  });
+  await page.mouse.click(midpoint.x, midpoint.y, { button: "right" });
+  await page.getByRole("menuitem", { name: "SDF data…", exact: true }).click();
+  await title.fill("Benzene control");
+  await data.getByRole("button", { name: "Add field", exact: true }).click();
+  await field(1, "name").fill("SERIES");
+  await field(1, "value").fill("controls");
+  await title.press("Enter");
+  await data.waitFor({ state: "detached" });
+  assert.match((await save("sdf")).buffer.toString(), /^Benzene control\n[\s\S]*>  <SERIES>\ncontrols\n\n\$\$\$\$/);
+});
+
 async function saveChainFixture(page, tools, name, format) {
   await tools.getByText("File", { exact: true }).click();
   await tools.getByLabel("Export format").selectOption(format);

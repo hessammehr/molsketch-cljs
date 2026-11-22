@@ -13,6 +13,7 @@
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.formats.native :as native]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.sdf-data :as sdf-data]
             [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.svg-artwork :as svg-artwork]
             [molsketch-cljs.util :as v]
@@ -166,7 +167,8 @@
       (is (= (mapv :name records) (mapv :name output)))
       (is (= (mapv :properties records) (mapv :properties output)))
       (is (empty? (:warnings moved)))
-      (is (empty? (cdxml/export-warnings moved)))
+      (is (= ["ChemDraw export omits SDF record titles and fields. Save SDF or editable SVG to retain them."]
+             (cdxml/export-warnings moved)))
       (is (thrown-with-msg? cljs.core/ExceptionInfo #"Use V3000" (molfile/write-v2000 main)))
       (-> (js/Promise.all
            #js [(chemistry/canonical-smiles enhanced-smiles)
@@ -332,6 +334,30 @@
     (is (= 2 (count (:records combined))))
     (is (= ["" "second"] (mapv :name output)))
     (is (= ["first α\nsecond line" "12.5"] [(get-in output [0 :properties "label"]) (get-in output [1 :properties "score"])]))))
+
+(deftest sdf-data-follows-the-record-and-keeps-its-stereo-scope
+  (let [input (fs/readFileSync "test/fixtures/transfer/sdf-salt-records.sdf" "utf8")
+        original (chemistry/combine-records (molfile/sdf-records input))
+        amine (first (keep (fn [[id node]] (when (= :N (:elem node)) id)) (:nodes original)))
+        chloride (first (keep (fn [[id node]] (when (= :Cl (:elem node)) id)) (:nodes original)))
+        updated (sdf-data/set-record original chloride "Amine reference" [["lot" "α\r\nline 2"]])
+        legacy (assoc-in original [:records 0 :properties "legacy field"] " ")
+        renamed (sdf-data/set-record legacy chloride "Amine reference" [["sample" "amine-salt"] ["legacy field" " "]])
+        [salt acetate] (molfile/sdf-records (chemistry/write-sdf updated))]
+    (is (identical? original (sdf-data/set-record original amine "1-Phenylethylammonium chloride" [["sample" "amine-salt"]])))
+    (is (= (sdf-data/record-source updated amine) (sdf-data/record-source updated chloride)))
+    (is (= ["Amine reference" {"lot" "α\nline 2"} 1 2]
+           [(:name salt) (:properties salt) (:mol-chiral salt) (count (m/components salt))]))
+    (is (= ["Sodium acetate" {"sample" "acetate-salt"} 0]
+           ((juxt :name :properties :mol-chiral) acetate)))
+    (is (= (select-keys original [:nodes :bonds]) (select-keys updated [:nodes :bonds])))
+    (is (= (get-in legacy [:records 0 :properties]) (get-in renamed [:records 0 :properties])))
+    (is (not (chemistry/legacy-record? ethanol (:record (sdf-data/record-source
+                                                       (sdf-data/set-record ethanol 1 "New structure" []) 1)))))
+    (is (thrown-with-msg? cljs.core.ExceptionInfo #"SDF delimiters"
+                          (sdf-data/set-record original chloride "Amine reference" [["lot" "A\n$$$$\nB"]])))
+    (is (thrown-with-msg? cljs.core.ExceptionInfo #"unique"
+                          (sdf-data/set-record original chloride "Amine reference" [["lot" "A"] ["lot" "B"]])))))
 
 (deftest sdf-keeps-a-salt-and-its-data-in-one-record
   (let [salt (assoc m/blank :name "Sodium chloride" :properties {"sample" "salt α"}

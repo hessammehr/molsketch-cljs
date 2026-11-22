@@ -15,6 +15,7 @@
             [molsketch-cljs.rdkit :as rdkit]
             [molsketch-cljs.reaction-geometry :as reaction-geometry]
             [molsketch-cljs.reactions :as reactions]
+            [molsketch-cljs.sdf-data :as sdf-data]
             [molsketch-cljs.stereobonds :as stereobonds]
             [molsketch-cljs.util :as v]
             [molsketch-cljs.formats.molfile :as molfile]
@@ -923,6 +924,8 @@
   (let [ids (abbreviations/expandable-ids document (m/all-items document))
         joined (when (= :sdf format) (filter #(> (count %) 1) (map second (sdf-record-parts document))))]
     (cond-> (vec (m/native-aromatic-warnings document))
+      (and (= :mol format) (sdf-data/data-present? document))
+      (conj "MOL omits SDF data fields and per-record titles. Save SDF or editable SVG to retain them.")
       (some :atom-number (abbreviations/chemical-nodes document))
       (conj "MOL/SDF omit drawing atom numbers. CDX, CDXML and editable SVG retain them.")
       (seq (cip/marked-items document))

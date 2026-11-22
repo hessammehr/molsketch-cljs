@@ -26,6 +26,7 @@
             [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.repeat-units :as repeat-units]
             [molsketch-cljs.ring-fills :as ring-fills]
+            [molsketch-cljs.sdf-data :as sdf-data]
             [molsketch-cljs.selection :as selection]
             [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.templates :as templates]
@@ -122,7 +123,7 @@
         (assoc :reaction-spacing-message spacing-message)
         (dissoc :gesture :symbol-hover :painted-ring-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
                 :transform-edit :alignment :branch-edit :reaction-edit :reaction-extension :bridge :structure-preview
-                :stereocentre-edit :alternative-edit :math-edit :molecular-properties :structure-search)
+                :stereocentre-edit :alternative-edit :math-edit :molecular-properties :sdf-edit :structure-search)
         (update :selection #(m/expand-selection document (set/intersection % items)))
         (update :hover #(when (items %) %))
         (cond-> (and drawing-views (seq (:future history)) (not (identical? history updated)))
@@ -161,7 +162,7 @@
 (defn cancel [state]
   (cond-> (dissoc state :gesture :symbol-hover :painted-ring-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
                   :transform-edit :alignment :branch-edit :template-preview :reaction-extension :bridge :structure-preview
-                  :stereocentre-edit :alternative-edit :number-edit :math-edit :molecular-properties :structure-search)
+                  :stereocentre-edit :alternative-edit :number-edit :math-edit :molecular-properties :sdf-edit :structure-search)
     (:alternative-edit state) (assoc :message "R-group cancelled")
     (:stereocentre-edit state) (assoc :message "Stereocentre edit cancelled")
     (:nudge state) (assoc :message "Move cancelled")
@@ -178,12 +179,37 @@
   (and (seq (:selection state)) (#{:select :lasso} (:tool state))
        (not-any? state [:gesture :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :reaction-edit :reaction-extension :template-panel
                         :condense-edit :text-edit :math-edit :repeat-edit :transform-edit :alignment :branch-edit
-                        :structure-input :structure-preview :alternative-edit :number-edit :structure-search])))
+                        :structure-input :structure-preview :alternative-edit :number-edit :sdf-edit :structure-search])))
 
 (defn editing? [state]
   (some state [:gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit
                :text-edit :math-edit :repeat-edit :transform-edit :alignment :branch-edit :reaction-extension :reaction-edit
-               :template-panel :template-preview :bridge :condense-edit :structure-input :structure-preview :alternative-edit :number-edit :structure-search]))
+               :template-panel :template-preview :bridge :condense-edit :structure-input :structure-preview :alternative-edit :number-edit
+               :sdf-edit :structure-search]))
+
+(defn begin-sdf-edit [state [kind id]]
+  (let [base (document state)
+        atom (case kind :nodes id :bonds (first (m/ends (get-in base [:bonds id]))) nil)]
+    (if-let [{:keys [record]} (sdf-data/record-source base atom)]
+      (assoc (cancel state) :sdf-edit {:base base :atom atom :title (or (:name record) "")
+                                      :fields (mapv vec (sort-by key (:properties record)))
+                                      :components (count (filter #(some % (:nodes record)) (m/components base)))}
+             :hover nil :message nil)
+      state)))
+
+(defn finish-sdf-edit [state apply?]
+  (let [{:keys [base atom title fields] :as draft} (:sdf-edit state)
+        state (dissoc state :sdf-edit)]
+    (cond
+      (or (not apply?) (nil? base)) state
+      (not (identical? base (get-in state [:history :present])))
+      (assoc state :message "The drawing changed. Open its SDF data again.")
+      :else (try
+              (let [updated (sdf-data/set-record base atom title fields)]
+                (if (identical? base updated) state
+                  (assoc (commit state updated) :message "SDF data updated")))
+              (catch cljs.core.ExceptionInfo error
+                (assoc state :sdf-edit (assoc draft :error (ex-message error))))))))
 
 (defn preview-structure [state document summary]
   (let [{:keys [base]} (:structure-preview state)

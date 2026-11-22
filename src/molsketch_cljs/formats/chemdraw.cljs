@@ -33,6 +33,7 @@
             [molsketch-cljs.symbols :as symbols]
             [molsketch-cljs.typography :as typography]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.sdf-data :as sdf-data]
             [molsketch-cljs.util :as v]))
 
 (def elements atoms/elements)
@@ -1409,6 +1410,8 @@
 
 (defn mol-annotation-warnings [document]
   (cond-> []
+    (sdf-data/data-present? document)
+    (conj "ChemDraw export omits SDF record titles and fields. Save SDF or editable SVG to retain them.")
     (some #(= :unsupported-mol (:kind %)) (:warnings document))
     (conj "Some MOL annotations cannot be transferred into ChemDraw. The original file or editable drawing retains them.")
     (some :mol-alias (abbreviations/chemical-nodes document))

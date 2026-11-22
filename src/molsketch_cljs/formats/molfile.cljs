@@ -3,6 +3,7 @@
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.formats.mol-sgroups :as sgroups]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.sdf-data :as sdf-data]
             [molsketch-cljs.stereobonds :as stereobonds]))
 
 (defn fail [message data] (throw (ex-info message data)))
@@ -424,7 +425,7 @@
   (let [finish (fn [result name lines] (if name (assoc result name (str/join "\n" lines)) result))]
     (loop [lines (str/split text #"\n" -1) name nil value [] result {}]
       (if-let [line (first lines)]
-        (if-let [[_ next-name] (re-matches #">[^<]*<([^>]+)>.*" line)]
+        (if-let [next-name (sdf-data/field-name line)]
           (recur (rest lines) next-name [] (finish result name value))
           (if (empty? line)
             (recur (rest lines) nil [] (finish result name value))

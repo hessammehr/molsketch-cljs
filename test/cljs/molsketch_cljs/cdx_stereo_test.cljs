@@ -193,8 +193,9 @@
           binary (binary-reopen document)
           xml (cdxml/read (cdxml/write document))]
       (is (= (m/stereo-groups document) (m/stereo-groups binary) (m/stereo-groups xml)))
-      (is (empty? (chemdraw/export-warnings document)))
-      (is (empty? (cdxml/export-warnings document)))
+      (let [data-warning ["ChemDraw export omits SDF record titles and fields. Save SDF or editable SVG to retain them."]]
+        (is (= data-warning (chemdraw/export-warnings document)))
+        (is (= data-warning (cdxml/export-warnings document))))
       (-> (js/Promise.all #js [(chemistry/write-smiles document)
                               (chemistry/write-smiles binary)
                               (chemistry/write-smiles xml)])

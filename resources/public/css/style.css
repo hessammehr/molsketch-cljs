@@ -225,6 +225,10 @@
 :where(.molsketch-editor) .molecular-properties dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; margin: 0 0 14px; }
 :where(.molsketch-editor) .molecular-properties dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 :where(.molsketch-editor) .molecular-scope { margin: 0 0 8px; color: #526865; font-size: 12px; }
+:where(.molsketch-editor) .sdf-editor { left: auto; right: 12px; max-height: calc(100% - 32px); overflow-y: auto; user-select: text; }
+:where(.molsketch-editor) .sdf-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px; margin-top: 10px; }
+:where(.molsketch-editor) .sdf-field textarea { grid-column: 1 / -1; padding: 7px; border: 1px solid #d5ded9; border-radius: 4px; background: white; color: inherit; font: inherit; resize: vertical; }
+:where(.molsketch-editor) .sdf-add-field { margin: 10px 0; }
 :where(.molsketch-editor) .stereo-editor { position: relative; top: auto; left: auto; }
 :where(.molsketch-editor) .stereo-editor .atom-actions { margin-top: 14px; }
 :where(.molsketch-editor) .bond-editor, :where(.molsketch-editor) .arrow-editor, :where(.molsketch-editor) .drawing-style-editor, :where(.molsketch-editor) .repeat-unit-editor, :where(.molsketch-editor) .transform-editor { max-height: calc(100% - 32px); overflow-y: auto; }

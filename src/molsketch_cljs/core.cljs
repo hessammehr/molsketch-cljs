@@ -25,6 +25,7 @@
             [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.raster-artwork :as raster-artwork]
             [molsketch-cljs.search-panel :as search-panel]
+            [molsketch-cljs.sdf-editor :as sdf-editor]
             [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.shortcuts :as shortcuts]
             [molsketch-cljs.symbols :as symbols]
@@ -745,7 +746,8 @@
                 (and (#{"Enter" " "} (.-key event)) (#{"BUTTON" "SUMMARY"} (.-tagName (.-target event))))
                 (:template-panel @app-state) (:condense-edit @app-state) (:structure-search @app-state)
                 (:atom-edit @app-state) (:bond-edit @app-state) (:style-edit @app-state) (:arrow-edit @app-state) (:stereo-edit @app-state)
-                (:text-edit @app-state) (:math-edit @app-state) (:repeat-edit @app-state) (:transform-edit @app-state))
+                (:text-edit @app-state) (:math-edit @app-state) (:repeat-edit @app-state) (:transform-edit @app-state)
+                (:sdf-edit @app-state))
     (let [key (.-key event) lower (str/lower-case key) command (or (.-metaKey event) (.-ctrlKey event))
           ring-key (or (when (#{"4" "5" "6" "7" "8"} key) key)
                        (when (or (.-altKey event) (.-shiftKey event))
@@ -2835,7 +2837,8 @@
 (defn canvas-pointer-down! [{:keys [app-state] :as session} event]
   (when (#{0 1} (.-button event))
     (.preventDefault event)
-  (when (:molecular-properties @app-state) (swap! app-state dissoc :molecular-properties))
+    (when (some @app-state [:molecular-properties :sdf-edit])
+      (swap! app-state dissoc :molecular-properties :sdf-edit))
     (let [canvas (.-currentTarget event)
           id (.-pointerId event)
           modifiers (modifiers session event)
@@ -2875,7 +2878,8 @@
 
 (defn canvas-context-menu! [{:keys [app-state] :as session} event]
   (.preventDefault event)
-  (when (:molecular-properties @app-state) (swap! app-state dissoc :molecular-properties))
+  (when (some @app-state [:molecular-properties :sdf-edit])
+    (swap! app-state dissoc :molecular-properties :sdf-edit))
   (when-not (= :navigate (get-in @app-state [:touch :mode]))
     (let [at (point session event)
           targets (editor/targets-at @app-state at)]
@@ -3126,6 +3130,7 @@
       (when (:agent-edit state) [agent-panel/panel app-state #(some-> @svg-element .focus)])
       (when-let [edit (:text-edit state)] [caption-editor session edit])
       (when-let [edit (:math-edit state)] [math-editor/panel session edit])
+      (when-let [edit (:sdf-edit state)] [sdf-editor/panel session edit])
       (when-let [panel (:molecular-properties state)]
         (when (and (identical? (:base panel) document) (not (editor/editing? state)))
           [molecular-properties-panel session panel]))

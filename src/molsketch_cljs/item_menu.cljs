@@ -57,7 +57,7 @@
   (when (and canvas (not (#{:bridge :template} (:tool @state)))
              (not-any? @state [:gesture :alignment :branch-edit :reaction-edit :reaction-extension :atom-edit :bond-edit :arrow-edit
                                :style-edit :text-edit :math-edit :stereo-edit :repeat-edit :transform-edit :condense-edit
-                               :template-panel :structure-input :import-request :structure-preview :alternative-edit]))
+                               :template-panel :structure-input :import-request :structure-preview :alternative-edit :sdf-edit]))
     (let [document (editor/document @state)
           targets (filterv #(get-in document %) targets)
           target (first targets)
@@ -239,6 +239,9 @@
      [:button {:type "button" :role "menuitem"
                :on-click #(choose! session nil (fn [] (properties! #{target})) true)}
       "Molecular properties…"]
+     [:button {:type "button" :role "menuitem"
+               :on-click #(choose (fn [] (swap! app-state editor/begin-sdf-edit target)) true)}
+      "SDF data…"]
      (when (reaction-geometry/linked-reagent document target)
        [:button {:type "button" :role "menuitem"
                  :on-click #(choose (fn [] (swap! app-state editor/unlink-condition target)) false)}

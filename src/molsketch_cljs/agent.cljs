@@ -24,6 +24,7 @@
             [molsketch-cljs.reaction-extension :as reaction-extension]
             [molsketch-cljs.reaction-geometry :as reaction-geometry]
             [molsketch-cljs.structure-search :as structure-search]
+            [molsketch-cljs.sdf-data :as sdf-data]
             [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.reaction-layout :as reaction-layout]
             [molsketch-cljs.repeat-units :as repeat-units]
@@ -54,6 +55,7 @@
 
 (defn inspect [document selection]
   (let [descriptors (seq (cip/descriptors document))
+        records (filter #(map? (:properties %)) (m/drawing-records document))
         snapshot
         {:version 1 :revision (revision document selection) :selection (vec (sort selection))
          :style (:style document) :bounds (drawing/bounds document)
@@ -86,6 +88,9 @@
          :ring-fills (mapv #(select-keys % [:face :colour]) (ring-fills/layers document))
          :warnings (mapv :message (:warnings document))}]
     (cond-> snapshot
+      (seq records) (assoc :sdf-records (mapv (fn [{:keys [nodes name properties]}]
+                                              {:atoms (vec (sort nodes)) :title (or name "")
+                                               :fields (mapv vec (sort-by key properties))}) records))
       descriptors (assoc :stereochemistry (mapv (fn [[item value]] {:item item :value value})
                                                (sort-by key descriptors))))))
 
@@ -341,7 +346,7 @@
    "layer-artwork" [:items :direction]
    "orient-bond" [:bond :mode :to]
    "style" [:items :scope :properties] "delete" [:items] "insert" [:text :filename :offset :atoms :bonds :match-style :link-steps]
-   "clean" [:items] "clean-branch" [:bond :fixed]})
+   "clean" [:items] "clean-branch" [:bond :fixed] "set-sdf-data" [:atom :title :fields]})
 
 (defn execute [context {:keys [op id properties] :as command}]
   (let [document (:document context)]
@@ -349,6 +354,8 @@
     (known-keys! command (conj (get command-keys op) :op))
     (case op
       "select" (assoc context :selection (items context (:items command)))
+      "set-sdf-data" (let [atom (reference context :nodes (:atom command))]
+                       (assoc context :document (sdf-data/set-record document atom (:title command) (:fields command))))
       "select-reaction" (let [arrow (reference context :objects (:arrow command))
                               scope (choice (:scope command "step") #{:step :route} "reaction selection scope")
                               selection (reactions/linked-items document arrow scope)]
