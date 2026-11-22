@@ -12727,8 +12727,8 @@ test("choose a pictured arrow style and bend through straight with a live snap o
   await arrow.press("ArrowDown");
   const choices = drawer.getByRole("button");
   await choices.first().waitFor();
-  assert.equal(await choices.count(), 9);
-  assert.equal(await drawer.locator("button svg").count(), 9);
+  assert.equal(await choices.count(), 10);
+  assert.equal(await drawer.locator("button svg").count(), await choices.count());
   assert.equal((await drawer.innerText()).trim(), "");
   assert.equal(await tools.getByRole("button", { name: "Curved arrow", exact: true }).count(), 1);
   assert.equal(await choices.first().getAttribute("title"), "Straight arrow (A)");
@@ -12883,6 +12883,105 @@ test("choose a pictured arrow style and bend through straight with a live snap o
   await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/xml", buffer });
   await path.waitFor({ state: "attached" });
   near(await path.evaluate(p => p.getTotalLength()), length, 0.14);
+});
+
+test("draw, reverse and bend retrosynthesis arrows and reopen the native files", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  await tool("Benzene");
+  await click(165, 265);
+  await tool("Ring");
+  await click(735, 265);
+  await countBonds(12);
+  await arrowStyle(tools, "Retrosynthesis arrow");
+  await drag([245, 265], [640, 265]);
+  await drag([280, 480], [670, 480]);
+  const strokeSelector = 'g[shape-rendering] path[fill="none"][stroke-width]';
+  const strokes = canvas.locator(strokeSelector);
+  await strokes.nth(5).waitFor({ state: "attached" });
+  assert.equal(await strokes.count(), 6);
+  const geometry = () => strokes.evaluateAll(paths => paths.map(path => ({
+    width: Number(path.getAttribute("stroke-width")),
+    points: [0, 0.5, 1].map(fraction => {
+      const p = path.getPointAtLength(fraction * path.getTotalLength());
+      return [p.x, p.y];
+    }),
+  })));
+  const pick = async index => {
+    const at = await strokes.nth(index).evaluate(path => {
+      const p = path.getPointAtLength(path.getTotalLength() * 0.28).matrixTransform(path.getScreenCTM());
+      return [p.x, p.y];
+    });
+    await page.mouse.click(...at);
+  };
+  const initial = await geometry();
+  const gap = (paths, index = 0) => Math.abs(paths[index].points[0][1] - paths[index + 1].points[0][1]);
+  const moleculeDrawing = await lineGeometry(canvas);
+
+  await tool("Select");
+  await pick(0);
+  await canvas.press("Enter");
+  const edit = page.getByRole("dialog", { name: "Edit arrow" });
+  await edit.getByLabel("Shaft gap (pt)", { exact: true }).fill("6");
+  await edit.getByLabel("Line width (pt)", { exact: true }).fill("1");
+  await edit.getByText("Arrowhead dimensions", { exact: true }).click();
+  await edit.getByLabel("Head length (pt)", { exact: true }).fill("7.5");
+  await edit.getByRole("button", { name: "Apply", exact: true }).click();
+  await edit.waitFor({ state: "detached" });
+  const styled = await geometry();
+  near(gap(styled), 6, 1e-5);
+  near(styled[2].width, Math.SQRT1_2);
+  near(Math.abs(styled[2].points[0][0] - styled[2].points[1][0]), 7.5, 1e-4);
+  const head = await strokes.nth(2).getAttribute("d");
+  await page.getByRole("button", { name: "Reverse arrow", exact: true }).click();
+  await page.waitForFunction(([selector, before]) =>
+    document.querySelectorAll("svg.canvas " + selector)[2]?.getAttribute("d") !== before, [strokeSelector, head]);
+  const reversed = await geometry();
+  near(reversed[2].points[1][0], styled[0].points[0][0], 1e-4);
+  assert.ok(reversed[2].points[1][0] < reversed[2].points[0][0]);
+  await canvas.press("ControlOrMeta+z");
+  await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), styled);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await page.getByRole("status").getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), reversed);
+
+  await pick(3);
+  const bend = canvas.locator('[data-arrow-handle=":bend"]');
+  const box = await bend.boundingBox();
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y - 68, { steps: 8 });
+  await page.mouse.up();
+  const bent = await geometry();
+  assert.deepEqual(bent.slice(0, 3), reversed.slice(0, 3));
+  assert.ok(bent[3].points[1][1] < initial[3].points[1][1] - 15);
+  assert.deepEqual(await lineGeometry(canvas), moleculeDrawing);
+  await click(1000, 540);
+  await screenshot(page, "retrosynthesis-arrows.png");
+
+  const save = format => saveChainFixture(page, tools, "retrosynthesis-arrows", format);
+  const files = [];
+  for (const format of ["cdx", "cdxml", "svg"]) files.push(await save(format));
+  const chemistry = (await save("smiles")).buffer.toString().trim();
+  assert.equal(chemistry, "C1CCCCC1.c1ccccc1");
+  for (const input of files) {
+    await tools.getByText("File", { exact: true }).click();
+    await tool("New drawing");
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await countBonds(12);
+    await strokes.nth(5).waitFor({ state: "attached" });
+    const actual = await geometry();
+    assert.equal(actual.length, 6);
+    const origin = actual[0].points[0].map((x, i) => x - bent[0].points[0][i]);
+    actual.forEach((entry, i) => {
+      near(entry.width, bent[i].width, 0.015);
+      entry.points.forEach((point, p) => point.forEach((x, axis) => near(x - origin[axis], bent[i].points[p][axis], 0.04)));
+    });
+    assert.equal((await save("smiles")).buffer.toString().trim(), chemistry);
+  }
 });
 
 test("choose either fishhook barb and flip it without bending the arrow", async t => {

@@ -546,7 +546,7 @@
       (if (= ratio (:equilibrium-ratio arrow 1))
         state
         (commit state (reaction-geometry/update-arrow
-                       base id (arrows/equilibrium-settings arrow (drawing/style base arrow)
+                       base id (arrows/shaft-settings arrow (drawing/style base arrow)
                                                             {:equilibrium-ratio ratio}) true))))
     state))
 
@@ -619,15 +619,18 @@
           object (get-in base [:objects id])
           style (drawing/style base object)
           equilibrium? (= :equilibrium (:arrow-type object))
-          dimensions (if (and (:outer-controls object) (not equilibrium?))
-                       [:line-width] (conj arrows/head-dimensions :line-width))
+          retro? (= :retrosynthetic (:arrow-type object))
+          dimensions (cond retro? [:line-width :head-length]
+                           (and (:outer-controls object) (not equilibrium?)) [:line-width]
+                           :else (conj arrows/head-dimensions :line-width))
           fields (merge {:head (arrows/head-shape object) :tail (arrows/tail-shape object)
                          :head-type (:head-type object :solid) :line-type (:line-type object :solid)
                          :no-go (:no-go object :none)}
                         (update-vals (select-keys (arrows/head-style style) dimensions) str)
                         (when equilibrium? {:path-kind (arrow-path-kind object)
-                                            :equilibrium-ratio (str (:equilibrium-ratio object 1))
-                                            :shaft-spacing (str (arrows/shaft-spacing object style))}))]
+                                            :equilibrium-ratio (str (:equilibrium-ratio object 1))})
+                        (when (or retro? equilibrium?)
+                          {:shaft-spacing (str (arrows/shaft-spacing object style))}))]
       (assoc state :arrow-edit
              {:id id :base base :fields fields :initial fields}))
     state))
@@ -1917,6 +1920,7 @@
   (merge {:kind :arrow :from from :to to :arrow-type type}
          (case type
            :equilibrium {:head :half-left :tail :half-left}
+           :retrosynthetic {:head :full :tail :none :head-type :open}
            :fishhook {:head :half-left}
            :wavy {:head :none :line-type :wavy}
            :no-go {:head :full :no-go :cross} {})))

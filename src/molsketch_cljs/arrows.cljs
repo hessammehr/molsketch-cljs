@@ -342,13 +342,16 @@
       (fit-half-heads layout style [[(head-shape object) false] [(tail-shape object) true]]))))
 
 (defn shaft-spacing [object style]
-  (:shaft-spacing object (* 3 (:line-width style))))
+  (:shaft-spacing object (if (= :retrosynthetic (:arrow-type object))
+                           (:head-length (head-style style))
+                           (* 3 (:line-width style)))))
 
-(defn equilibrium-settings [object style {:keys [equilibrium-ratio shaft-spacing] :as settings}]
-  (when-not (= :equilibrium (:arrow-type object))
-    (throw (ex-info "Select an equilibrium arrow to edit its shafts" {})))
+(defn shaft-settings [object style {:keys [equilibrium-ratio shaft-spacing] :as settings}]
+  (when-not (#{:equilibrium :retrosynthetic} (:arrow-type object))
+    (throw (ex-info "Select an arrow with parallel shafts" {})))
   (when (and (contains? settings :equilibrium-ratio)
-             (not (and (number? equilibrium-ratio) (<= 0.01 equilibrium-ratio 655.35))))
+             (not (and (= :equilibrium (:arrow-type object))
+                       (number? equilibrium-ratio) (<= 0.01 equilibrium-ratio 655.35))))
     (throw (ex-info "Enter a forward to reverse shaft ratio from 0.01 to 655.35" {})))
   (when (and (contains? settings :shaft-spacing)
              (not (and (number? shaft-spacing) (<= 0.01 (/ shaft-spacing (:line-width style)) 655.35))))
@@ -367,15 +370,19 @@
   (doseq [[key choices] appearance-options :when (contains? settings key)]
     (when-not (choices (get settings key)) (throw (ex-info (str "Unknown arrow " (name key)) {}))))
   (let [resize? (contains? settings :line-width)
+        retro? (= :retrosynthetic (:arrow-type object))
         ;; Keep the visible head and shaft gap independent of stroke width.
         dimensions (merge (when (and resize? (not (:outer-controls object)))
                             (select-keys (head-style style) head-dimensions))
                           (select-keys settings (conj head-dimensions :line-width)))
-        equilibrium (merge (when (and resize? (= :equilibrium (:arrow-type object)))
-                             {:shaft-spacing (shaft-spacing object style)})
-                           (select-keys settings equilibrium-fields))
+        shafts (merge (when (or (and resize? (#{:equilibrium :retrosynthetic} (:arrow-type object)))
+                                 (and retro? (contains? settings :head-length)))
+                        {:shaft-spacing (shaft-spacing object style)})
+                      (select-keys settings equilibrium-fields))
         style (merge style dimensions)
         width (:line-width style)]
+    (when (and retro? (some #(contains? settings %) [:head :tail :head-type :head-center :head-width]))
+      (throw (ex-info "Adjust the head length or shaft gap of a retrosynthesis arrow" {})))
     (when (and resize? (not (and (number? width) (<= (/ 1 65536) width 32767))))
       (throw (ex-info "Enter a positive line width within the arrow's supported range" {})))
     (when (and (:outer-controls object) (some #(contains? settings %) head-dimensions))
@@ -386,12 +393,12 @@
                 :let [value (get head key)]]
           (when-not (and (number? value) (<= 0.01 (/ value width) limit))
             (throw (ex-info "Enter positive arrowhead dimensions within the line-width range" {}))))
-        (when (> (:head-center head) (:head-length head))
+        (when (and (not retro?) (> (:head-center head) (:head-length head)))
           (throw (ex-info "Head inset cannot exceed the head length" {})))))
     (cond-> (merge object (select-keys settings (keys appearance-options)))
       (= :none (:no-go settings)) (dissoc :no-go)
       (seq dimensions) (update :style merge dimensions)
-      (seq equilibrium) (equilibrium-settings style equilibrium))))
+      (seq shafts) (shaft-settings style shafts))))
 
 (defn equilibrium-arm [object path shape]
   (-> object (dissoc :arc :control :control2)
@@ -472,6 +479,23 @@
                 (straight-equilibrium object style spacing ratio))]
     {:shafts (into (:shafts a) (:shafts b)) :heads (into (:heads a) (:heads b))}))
 
+(defn- retrosynthetic-layout [{:keys [to line-type] :as object} style]
+  (let [spine (path object)
+        lengths (curves/cumulative-lengths spine)
+        length (peek lengths)
+        reach (min (:head-length style) (* (/ 2 3) length))
+        half-gap (min reach (/ (shaft-spacing object style) 2))]
+    (if (<= half-gap 1e-8)
+      {:shafts []}
+      (let [body (curves/trim-path spine 0 (curves/length-parameter lengths (- length half-gap)))
+            sides (mapv #(curves/offset-path body %) [(- half-gap) half-gap])
+            ;; Each arm meets its shaft at the cut end, including on a bend.
+            wing (fn [shaft] (v/translate to (v/scale (v/displacement to (peek (peek shaft))) (/ reach half-gap))))
+            [a b] (mapv wing sides)
+            width ((if (= :bold line-type) :bold-width :line-width) style)]
+        {:shafts (conj (mapv #(hash-map :path % :line-type line-type) sides)
+                       {:path [(curves/line a to) (curves/line to b)] :stroke-width (/ width (js/Math.sqrt 2))})}))))
+
 (defn wave-intervals [length amplitude fit-tail?]
   (let [ideal (/ length amplitude)
         aligned (* 2 (js/Math.round (/ ideal 2)))
@@ -506,8 +530,10 @@
 
 (defn- compute-layout [object style]
   (let [style (head-style style)
-        geometry (if (= :equilibrium (:arrow-type object))
-                   (equilibrium-layout object style) (single-layout object style))
+        geometry (case (:arrow-type object)
+                   :equilibrium (equilibrium-layout object style)
+                   :retrosynthetic (retrosynthetic-layout object style)
+                   (single-layout object style))
         fit-tail? (or (seq (:heads geometry)) (:arc object) (:control object) (seq (:beziers object)))]
     (update geometry :shafts #(mapv (fn [shaft]
                                     (cond-> shaft (= :wavy (:line-type shaft))
@@ -585,9 +611,10 @@
     [:g
      (when outline
        [:path {:d (str (curves/data outline) " Z") :fill (:color style) :stroke "none"}])
-     (for [[i {:keys [path line-type]}] (when-not outline (map-indexed vector shafts))]
+     (for [[i {:keys [path line-type stroke-width]}] (when-not outline (map-indexed vector shafts))]
        ^{:key (str "s" i)} [:path (cond-> (assoc attrs :d (curves/data path))
                                   (= line-type :bold) (assoc :stroke-width (:bold-width style))
+                                  stroke-width (assoc :stroke-width stroke-width)
                                   (= line-type :dash) (assoc :stroke-dasharray (str (:hash-spacing style) " " (:hash-spacing style))))])
      (for [[i {:keys [contour type joined?]}] (when-not outline (map-indexed vector heads))
            :let [outline? (#{:hollow :open} type)]]

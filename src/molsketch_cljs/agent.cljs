@@ -546,7 +546,7 @@
                                    {:kind :arrow :from (point (:from command)) :to (point (:to command))}
                                    [:control :control2])
                     _ (require! (> (v/distance (:from object) (:to object)) 1e-6) "Arrow endpoints must be distinct")
-                    type (choice (:arrow-type command "normal") #{:normal :both :equilibrium :fishhook :wavy :no-go} "arrow type")
+                    type (choice (:arrow-type command "normal") #{:normal :both :equilibrium :retrosynthetic :fishhook :wavy :no-go} "arrow type")
                     profile (when (contains? command :head-profile)
                               (choice (:head-profile command) #{:chemdraw} "arrowhead profile"))
                     _ (when profile
@@ -559,6 +559,7 @@
                             arc))
                     object (merge object {:arrow-type type}
                                   (case type :equilibrium {:head :half-left :tail :half-left}
+                                    :retrosynthetic {:head :full :tail :none :head-type :open}
                                     :fishhook {:head :half-left} :wavy {:head :none :line-type :wavy}
                                     :no-go {:head :full :no-go :cross} {}))
                     object (cond-> object
@@ -567,7 +568,7 @@
                              (:style command) (assoc :style (style (:style command))))
                     settings (select-keys command [:equilibrium-ratio :shaft-spacing])
                     object (if (seq settings)
-                             (arrows/equilibrium-settings object (drawing/style document object) settings) object)]
+                             (arrows/shaft-settings object (drawing/style document object) settings) object)]
                 (-> context (assoc-in [:document :objects object-id] object) (bind-id id :objects object-id)))
       "set-arrow" (let [_ (known-keys! properties arrows/appearance-fields)
                         id (reference context :objects id)
@@ -581,10 +582,11 @@
       "set-equilibrium" (let [id (reference context :objects id)
                               object (get-in document [:objects id])
                               settings (select-keys command [:equilibrium-ratio :shaft-spacing])]
+                          (require! (= :equilibrium (:arrow-type object)) "Select an equilibrium arrow to edit its shafts")
                           (require! (seq settings) "Supply an equilibrium ratio or shaft gap")
                           (assoc context :document
                                  (reaction-geometry/update-arrow
-                                  document id (arrows/equilibrium-settings object (drawing/style document object) settings) true)))
+                                  document id (arrows/shaft-settings object (drawing/style document object) settings) true)))
       "set-arrow-handle" (let [id (reference context :objects id)
                                object (get-in document [:objects id])
                                handle (:handle command)

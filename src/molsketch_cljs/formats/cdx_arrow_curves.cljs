@@ -59,8 +59,11 @@
 (defn- bezier? [arrow]
   (and (= :arrow (:kind arrow)) (or (:control arrow) (seq (:beziers arrow)))))
 
+(defn curved-retrosynthetic? [arrow]
+  (and (= :retrosynthetic (:arrow-type arrow)) (or (:arc arrow) (bezier? arrow))))
+
 (defn custom-bezier? [arrow]
-  (when (and (bezier? arrow) (not (curve-pair? arrow)))
+  (when (and (bezier? arrow) (not (curve-pair? arrow)) (not (curved-retrosynthetic? arrow)))
     (let [heads [(arrows/head-shape arrow) (arrows/tail-shape arrow)]]
       (or (= :wavy (:line-type arrow)) (= :cross (:no-go arrow))
           (and (some #(not= :none %) heads)
@@ -92,8 +95,8 @@
     (into []
           (filter (comp seq :path))
           (concat
-           (for [{:keys [path line-type]} shafts]
-             {:path path :color color :width (if (= :bold line-type) bold-width line-width)
+           (for [{:keys [path line-type stroke-width]} shafts]
+             {:path path :color color :width (or stroke-width (if (= :bold line-type) bold-width line-width))
               :flags (if (= :dash line-type) 2 0)})
            (mapcat (fn [{:keys [contour type]}]
                      (case type
@@ -170,7 +173,7 @@
             move #(v/translate (first saved-points) (transform (v/displacement origin %)))]
         ;; Collapse the group only if every visible curve still agrees with a
         ;; single transform. Independent native edits keep their own geometry.
-        (when (and (= :arrow (:kind arrow)) (or (curve-pair? arrow) (bezier? arrow))
+        (when (and (= :arrow (:kind arrow)) (or (curve-pair? arrow) (bezier? arrow) (curved-retrosynthetic? arrow))
                    (> (v/len axis) 1e-8) (> (v/len measured) 1e-8)
                    (= (count expected) (count actual)) (every? #(= 0x8008 (:tag %)) shapes)
                    (every? true? (map #(matching-paint? %1 (curve-paint %2 colors inherited-width) scale)
@@ -181,7 +184,8 @@
                                                 (map (fn [p q] (v/distance (move p) q))
                                                      (mapcat identity (:path part)) (mapcat identity path)))))))
           (cond-> (m/transform-object arrow move)
-            (curve-pair? arrow) (assoc :shaft-spacing (* scale (arrows/shaft-spacing arrow (:style arrow))))
+            (or (curve-pair? arrow) (curved-retrosynthetic? arrow))
+            (assoc :shaft-spacing (* scale (arrows/shaft-spacing arrow (:style arrow))))
             (:no-go-size arrow) (update :no-go-size * scale)
             true (update :style (fn [style]
                                   (reduce (fn [result key] (cond-> result (some? (get style key)) (update key * scale)))

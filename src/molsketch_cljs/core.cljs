@@ -1674,7 +1674,7 @@
             :on-change #(swap! app-state editor/preview-arrow field (.-value (.-target %)))}]])
 
 (defn arrow-editor [{:keys [app-state] :as session} {:keys [id base fields error]}]
-  (let [{:keys [from to]} (get-in base [:objects id])
+  (let [{:keys [from to arrow-type]} (get-in base [:objects id])
         {:keys [x zoom]} (:view @app-state)
         left? (< (/ (+ (first from) (first to)) 2) (+ x (/ (first (:size @app-state)) (* 2 zoom))))]
     [:form.atom-editor.arrow-editor {:role "dialog" :aria-label "Edit arrow"
@@ -1685,9 +1685,11 @@
                                                         (.preventDefault %) (finish-arrow! session false)))}
      [:div.atom-editor-heading [:strong "Edit arrow"] [:span "Enter to apply · Esc to cancel"]]
      [:div.atom-properties
-      [arrow-choice session :head "Head" (:head fields) arrowheads]
-      [arrow-choice session :tail "Tail" (:tail fields) arrowheads]
-      [arrow-choice session :head-type "Arrowhead fill" (:head-type fields) [[:solid "Solid"] [:hollow "Hollow"] [:open "Open"]]]
+      (when-not (= :retrosynthetic arrow-type)
+        [:<>
+         [arrow-choice session :head "Head" (:head fields) arrowheads]
+         [arrow-choice session :tail "Tail" (:tail fields) arrowheads]
+         [arrow-choice session :head-type "Arrowhead fill" (:head-type fields) [[:solid "Solid"] [:hollow "Hollow"] [:open "Open"]]]])
       [arrow-choice session :line-type "Shaft" (:line-type fields) [[:solid "Solid"] [:dash "Dashed"] [:bold "Bold"] [:wavy "Wavy"]]]
       [arrow-dimension session :line-width (if (= :bold (:line-type fields)) "Head scale (pt)" "Line width (pt)") (:line-width fields)]
       [arrow-choice session :no-go "No-reaction mark" (:no-go fields) [[:none "None"] [:cross "Cross"]]]
@@ -1701,8 +1703,8 @@
         [:summary "Arrowhead dimensions"]
         [:div.atom-properties
          [arrow-dimension session :head-length "Head length (pt)" (:head-length fields)]
-         [arrow-dimension session :head-center "Head inset (pt)" (:head-center fields)]
-         [arrow-dimension session :head-width "Head half-width (pt)" (:head-width fields)]]])
+         (when (:head-center fields) [arrow-dimension session :head-center "Head inset (pt)" (:head-center fields)])
+         (when (:head-width fields) [arrow-dimension session :head-width "Head half-width (pt)" (:head-width fields)])]])
      (when error [:p.atom-error {:role "alert"} error])
      [:div.atom-actions
       [:button {:type "button" :on-click #(finish-arrow! session false)} "Cancel"]
@@ -2029,6 +2031,7 @@
   [["Straight arrow" :normal nil nil "A"]
    ["Equilibrium arrows" :equilibrium nil nil "Shift+A"]
    ["Resonance arrow" :both]
+   ["Retrosynthesis arrow" :retrosynthetic]
    ["Wavy line" :wavy nil nil "Alt+A"]
    ["No reaction" :no-go]
    ["Curved arrow" :normal :circular nil "Q"]

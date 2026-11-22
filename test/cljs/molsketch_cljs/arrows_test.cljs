@@ -736,6 +736,55 @@
                       (partition 2 (map js/Number (re-seq #"-?\d+(?:\.\d+)?" data)))))))
           (array-seq paths))))
 
+(deftest retrosynthesis-arrow-contours-match-chemdraw
+  (let [fixture "test/fixtures/native/retrosynthesis-arrow-contours"
+        document (cdxml/read (fs/readFileSync (str fixture ".cdxml") "utf8"))
+        arrows (sort-by #(get-in % [:from 1]) (vals (:objects document)))
+        paths (.getElementsByTagName (xml/parse (fs/readFileSync (str fixture ".svg") "utf8")) "path")
+        outlines (native-line-outlines (str fixture ".svg"))
+        widths (map #(* 0.05 (js/Number (.getAttribute % "stroke-width"))) (array-seq paths))]
+    (is (= 6 (count arrows)))
+    (is (= 36 (count outlines) (count widths)))
+    (doseq [[arrow [upper _ first-wing second-wing _ lower] native-widths]
+            (map vector arrows (partition 6 outlines) (partition 6 widths))
+            :let [style (drawing/style document arrow)
+                  {[a b head] :shafts} (arrows/layout arrow style)
+                  ends (fn [{:keys [path]}] [(ffirst path) (peek (peek path))])
+                  points (concat (ends a) (ends b) (ends head) [(peek (first (:path head)))])
+                  expected (concat upper (reverse lower) [(first first-wing) (peek second-wing) (peek first-wing)])]]
+      (is (= :retrosynthetic (:arrow-type arrow)))
+      (is (< (apply max (map v/distance points expected)) 0.01))
+      (is (near? (:line-width style) (first native-widths)))
+      (is (< (abs (- (:stroke-width head) (nth native-widths 2))) 0.026)))))
+
+(deftest legacy-retrosynthesis-graphics-remain-editable
+  (let [input (str "<CDXML><page id=\"1\"><graphic id=\"2\" BoundingBox=\"125 60 25 60\" "
+                   "GraphicType=\"Line\" ArrowType=\"RetroSynthetic\" LineWidth=\"1\" HeadSize=\"800\"/>"
+                   "</page></CDXML>")
+        document (cdxml/read input)
+        original (get-in document [:objects 2])
+        edited (cdxml/write (update-in document [:objects 2] arrows/reverse-direction))
+        restored (get-in (cdxml/read edited) [:objects 2])]
+    (is (= input (cdxml/write document)))
+    (is (= :retrosynthetic (:arrow-type original) (:arrow-type restored)))
+    (is (= [25 60] (:from original) (:to restored)))
+    (is (= [125 60] (:to original) (:from restored)))
+    (is (str/includes? edited "<arrow"))))
+
+(deftest chemdraw-resave-restores-the-retrosynthesis-bend
+  (let [read-fixture #(cdxml/read (fs/readFileSync (str "test/fixtures/" % ".cdxml") "utf8"))
+        original (read-fixture "transfer/retrosynthesis-arrows")
+        saved (read-fixture "native/retrosynthesis-arrows-resaved")
+        arrows-by-height #(sort-by (fn [arrow] (get-in arrow [:from 1])) (vals (:objects %)))]
+    (is (= 2 (count (:objects original)) (count (:objects saved))))
+    (doseq [[before after] (map vector (arrows-by-height original) (arrows-by-height saved))]
+      (is (= :retrosynthetic (:arrow-type before) (:arrow-type after)))
+      (is (< (path-difference (arrows/path before) (arrows/path after)) 0.02))
+      (is (= (get-in before [:arc :angle]) (get-in after [:arc :angle])))
+      (when (:arc before)
+        (doseq [key [:center :major :minor]]
+          (is (< (v/distance (get-in before [:arc key]) (get-in after [:arc key])) 0.02)))))))
+
 (deftest long-shallow-arrows-survive-native-resaves
   (let [ordinary (cdxml/read (fs/readFileSync "test/fixtures/native/long-shallow-arrow.cdxml" "utf8"))
         paired (-> (fs/readFileSync "test/fixtures/native/long-shallow-equilibrium.cdx") cdx/read chemdraw/read)

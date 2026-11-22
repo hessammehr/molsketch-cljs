@@ -87,11 +87,13 @@
                                   (cond (pos? (bit-and curve-type half)) 3
                                         (pos? (bit-and curve-type full)) 2 :else 0)) :none))
         head (shape 0xa35 8 32) tail (shape 0xa36 16 64)
-        spacing (* width (/ (number-prop object 0xa33 0) 100))]
+        head-type (get head-types (number-prop object 0xa2f 1) :solid)
+        spacing (* width (/ (number-prop object 0xa33 0) 100))
+        retro? (and (pos? spacing) (= head-type :open) (= head :full) (= tail :none))]
     (cond-> {:kind :arrow :from (point3-prop object 0x208) :to (point3-prop object 0x207)
-             :head head :tail tail :head-type (get head-types (number-prop object 0xa2f 1) :solid)
+             :head head :tail tail :head-type head-type
              :line-type (get {1 :dash 2 :bold 4 :wavy} (number-prop object 0xa01 0) :solid)
-             :arrow-type (cond (pos? spacing) :equilibrium
+             :arrow-type (cond retro? :retrosynthetic (pos? spacing) :equilibrium
                                (not= tail :none) :both :else :normal)
              :style {:line-width width
                      :head-length (* width (/ (abs (signed-prop object 0xa20 563)) 100))
@@ -100,8 +102,20 @@
       (prop object 0xa21) (assoc :arc {:center (point3-prop object 0x20d)
                                       :major (point3-prop object 0x20e) :minor (point3-prop object 0x20f)
                                       :angle (/ (signed-prop object 0xa21 0) 10)})
-      (pos? spacing) (assoc :shaft-spacing spacing :equilibrium-ratio (/ (number-prop object 0xa34 100) 100))
+      (pos? spacing) (assoc :shaft-spacing spacing)
+      (and (pos? spacing) (not retro?)) (assoc :equilibrium-ratio (/ (number-prop object 0xa34 100) 100))
       (= 2 (number-prop object 0xa3b 0)) (assoc :no-go :cross))))
+
+(defn- legacy-retrosynthetic-arrow [object document-style]
+  (let [box (prop object 0x204)]
+    (when (= 16 (count box))
+      (let [[to from] (mapv #(cdx/read-point (vec %)) (partition 8 box))
+            width (coord-prop object 0x807 (:line-width document-style))
+            size (abs (signed-prop object 0xa20 800))
+            length (* width (/ (if (pos? size) size 800) 100))]
+        {:kind :arrow :arrow-type :retrosynthetic :from from :to to :head :full :tail :none :head-type :open
+         :line-type (get {1 :dash 2 :bold 4 :wavy} (number-prop object 0xa01 0) :solid)
+         :shaft-spacing length :style {:line-width width :head-length length}}))))
 
 (defn curve-points [object]
   (when-let [data (prop object 0xa23)]
@@ -622,6 +636,11 @@
                                (decorations/overall-charge? object) (assoc :overall-charge? true)))))
                   0x8007
                   (cond
+                    (and (= 1 (number-prop object 0xa00 0)) (= 32 (number-prop object 0xa02 0))
+                         (pos? (number-prop object 0x11 1)))
+                    (when-let [arrow (legacy-retrosynthetic-arrow object (:style @result))]
+                      (swap! result assoc-in [:objects id]
+                             (merge common arrow {:style (merge (:style common) (:style arrow))})))
                     (source/shape-type object)
                     (when (pos? (number-prop object 0x11 1))
                       (if-let [shape (shapes/read-shape (source/shape-type object) (:properties object))]
@@ -1006,11 +1025,14 @@
 
 (defn arrow-properties [document resources object arc]
   (let [style (arrows/head-style (drawing/style document object)) width (:line-width style)
+        retro? (= :retrosynthetic (:arrow-type object))
+        style (cond-> style retro? (assoc :head-center (:head-length style) :head-width (/ (:head-length style) 4)))
+        head-type (if retro? :open (:head-type object :solid))
         size (fn [key] (cdx/bytes (js/Math.round (* 100 (/ (get style key) width))) 2))]
     (cond-> {0x208 (point3 (:from object)) 0x207 (point3 (:to object))
-             0xa2f (cdx/bytes (get {:solid 1 :hollow 2 :open 3} (:head-type object :solid)) 2)
-             0xa35 (cdx/bytes (get head-codes (arrows/head-shape object)) 2)
-             0xa36 (cdx/bytes (get head-codes (arrows/tail-shape object)) 2)
+             0xa2f (cdx/bytes (get {:solid 1 :hollow 2 :open 3} head-type) 2)
+             0xa35 (cdx/bytes (get head-codes (if retro? :full (arrows/head-shape object))) 2)
+             0xa36 (cdx/bytes (get head-codes (if retro? :none (arrows/tail-shape object))) 2)
              0xa20 (size :head-length) 0xa30 (size :head-center) 0xa31 (size :head-width)
              0xa01 (cdx/bytes (get {:solid 0 :dash 1 :bold 2 :wavy 4} (:line-type object :solid)) 2)
              0x807 (cdx/coordinate width)}
@@ -1019,9 +1041,10 @@
                  0x20d (point3 (:center arc))
                  0x20e (point3 (:major arc))
                  0x20f (point3 (:minor arc)))
+      (or retro? (= :equilibrium (:arrow-type object)))
+      (assoc 0xa33 (cdx/bytes (js/Math.round (* 100 (/ (arrows/shaft-spacing object style) width))) 2))
       (= :equilibrium (:arrow-type object))
-      (assoc 0xa33 (cdx/bytes (js/Math.round (* 100 (/ (:shaft-spacing object (* 3 width)) width))) 2)
-             0xa34 (cdx/bytes (js/Math.round (* 100 (:equilibrium-ratio object 1))) 2))
+      (assoc 0xa34 (cdx/bytes (js/Math.round (* 100 (:equilibrium-ratio object 1))) 2))
       (= :cross (:no-go object)) (assoc 0xa3b [2]))))
 
 (defn curve-flags [object]
@@ -1133,7 +1156,8 @@
 
 (defn patch-arrow [document resources id original object]
   (let [generated (object-tree document resources id object)
-        managed [0xa08 0xa21 0x20d 0x20e 0x20f 0xa23 0xa33 0xa34 0xa3b]
+        managed (cond-> [0xa08 0xa21 0x20d 0x20e 0x20f 0xa23 0xa33 0xa34 0xa3b]
+                  (= 0x8007 (:tag original)) (into [0xa00 0xa02 0x204]))
         properties (:properties generated)
         ;; Keep source flags for closure, fill, shading and double curves.
         other-flags (bit-and (number-prop original 0xa08 0) (bit-not 126))
@@ -1157,7 +1181,7 @@
                                          (not= before arrow)
                                          (not= (drawing/style baseline before) (drawing/style document arrow)))]
                         (or (and pair? (or (:reflected-shafts? arrow) (nil? (:arc arrow))))
-                            (and (or (arrow-curves/custom-bezier? arrow)
+                            (and (or (arrow-curves/custom-bezier? arrow) (arrow-curves/curved-retrosynthetic? arrow)
                                      (and pair? (not= 1 (:equilibrium-ratio arrow 1))))
                                  (edited?))))))
           (:objects document))))
@@ -1175,6 +1199,8 @@
       (conj "ChemDraw uses a different endpoint or head profile for some Bézier arrows. Use SVG for exact artwork.")
       (some arrow-curves/custom-bezier? curved)
       (conj "Bézier arrows with custom artwork open in ChemDraw as editable curve groups. Molsketch restores their arrow controls.")
+      (some arrow-curves/curved-retrosynthetic? curved)
+      (conj "Curved retrosynthesis arrows open in ChemDraw as editable curve groups. Molsketch restores their arrow controls.")
       (seq pairs)
       (conj (if (some (linked-arrows document) pairs)
               "Curved and reflected equilibrium arrows open in ChemDraw as editable curve groups. Linked groups retain a native reaction arrow."
