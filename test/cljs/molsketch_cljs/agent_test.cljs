@@ -320,6 +320,29 @@
           (agent/execute (assoc-in context [:document :schemes 100]
                                    [{:id 101 :arrows [arrow] :reactants [fixed-atoms] :products [moving-atoms]}]) operation)))))
 
+(deftest aromatic-heterocycle-templates-keep-identity-and-reference-geometry
+  (async done
+    (let [length 21
+          style (assoc m/reference-style :bond-length length)
+          expected [[:pyrrole "[nH]1cccc1"] [:furan "o1cccc1"] [:thiophene "s1cccc1"]
+                    [:imidazole "[nH]1cncc1"] [:pyrazole "[nH]1nccc1"]
+                    [:oxazole "o1cncc1"] [:thiazole "s1cncc1"]
+                    [:pyridine "n1ccccc1"] [:pyrimidine "n1cnccc1"]
+                    [:pyridazine "n1ncccc1"] [:pyrazine "n1ccncc1"]]
+          cases (for [[id smiles] expected
+                      :let [{:keys [fragment anchor]} (templates/find-template id style)
+                            position #(get-in fragment [:nodes % :pos])]]
+                  (do
+                    (is (= :C (get-in fragment [:nodes anchor :elem])))
+                    (is (every? (fn [bond]
+                                  (< (abs (- length (apply v/distance (map position (m/ends bond))))) 1e-6))
+                                (vals (:bonds fragment))))
+                    (-> (js/Promise.all #js [(chemistry/validate-molecule fragment) (chemistry/canonical-smiles smiles)])
+                        (.then (fn [[actual expected]] (is (= expected (:smiles actual)) (name id)))))))]
+      (-> (js/Promise.all (into-array cases))
+          (.catch #(is false (str %)))
+          (.finally done)))))
+
 (deftest alternating-six-ring-fusion-keeps-either-kekule-seam
   (async done
     (let [{fixed :document fixed-atoms :atoms fixed-edges :bonds}

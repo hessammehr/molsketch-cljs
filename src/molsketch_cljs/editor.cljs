@@ -614,6 +614,11 @@
             [document selection] (place document fragment position (or direction angle))]
         {:document document :selection selection :position position}))))
 
+(defn- place-armed-template [state base position target direction modifiers]
+  (let [template (:template state)]
+    (cond-> (template-placement base template position target direction modifiers)
+      (:drawn-ring? template) (update :document #(colour-new-items state base %)))))
+
 (defn commit-template [state {:keys [document selection attachment fusion shared-atom position condition-drop]} {:keys [shift]}]
   (let [{:keys [name import-source branch relocate]} (:template state)
         repeat? (and shift (repeatable-template? (:template state)))
@@ -1100,18 +1105,20 @@
         template (:template state)
         target (template-point-target drawing template (target state point) point modifiers)
         preview (:template-preview state)
+        colour (when (:drawn-ring? template) (:drawing-colour state))
         same-clearance? (= (:align modifiers) (get-in state [:template-modifiers :align]))
         state (assoc state :template-point point :template-modifiers modifiers :cursor point :hover nil)]
     (cond
       (nil? target) (dissoc state :template-preview)
-      (and same-clearance? (= (template-target-key target) (template-target-key (:target preview)))
+      (and same-clearance? (= colour (:drawing-colour preview))
+           (= (template-target-key target) (template-target-key (:target preview)))
            (identical? drawing (:base preview)) (identical? template (:template preview)))
       (cond-> state (= :reagent (first target))
         (assoc-in [:template-preview :condition-drop :contact] (get-in target [1 :contact])))
       :else
-      (let [result (try (template-placement drawing template point target nil modifiers)
+      (let [result (try (place-armed-template state drawing point target nil modifiers)
                         (catch :default error (construction-error error)))]
-        (assoc state :template-preview (assoc result :target target :base drawing :template template))))))
+        (assoc state :template-preview (assoc result :target target :base drawing :template template :drawing-colour colour))))))
 
 (defn place-template [state position & [modifiers]]
   (if (:gesture state) state
@@ -1121,7 +1128,7 @@
             drawing (document state)
             target (when point (template-point-target drawing template (target state point) point modifiers))]
         (try
-          (commit-template state (template-placement drawing template (or point position) target nil modifiers) modifiers)
+          (commit-template state (place-armed-template state drawing (or point position) target nil modifiers) modifiers)
           (catch :default error (assoc state :message (:error (construction-error error))))))))
 
 (defn import-placement-hint [{:keys [snap? snap-after-drop? reagent-drop?]}]
@@ -1290,7 +1297,9 @@
   (let [foreground (str/upper-case (:color (drawing/style (document state) {})))
         state (if (= colour foreground) (dissoc state :drawing-colour) (assoc state :drawing-colour colour))]
     (cond-> (assoc state :message "Colour set for new artwork")
-      (= :bridge (:tool state)) (refresh-bridge (get-in state [:bridge :modifiers])))))
+      (= :bridge (:tool state)) (refresh-bridge (get-in state [:bridge :modifiers]))
+      (and (= :template (:tool state)) (get-in state [:template :drawn-ring?]) (:template-point state))
+      (hover-template (:template-point state) (:template-modifiers state)))))
 
 (defn bridge-option [state key value]
   (refresh-bridge (assoc state key value) (or (:pointer-modifiers state) (get-in state [:bridge :modifiers]))))
@@ -2614,7 +2623,7 @@
                       :else (let [origin (if (= kind :nodes) (get-in base [:nodes id :pos]) start)
                                   angle (v/angle (v/displacement origin point))]
                               (if (:alt modifiers) angle (* 15 (js/Math.round (/ angle 15)))))))]
-    (template-placement base template start snap direction modifiers)))
+    (place-armed-template state base start snap direction modifiers)))
 
 (defn preview-transform [state gesture point modifiers]
   (let [{:keys [base selection frame grip start]} gesture]

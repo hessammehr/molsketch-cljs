@@ -18,6 +18,8 @@ The branch pivot fixture places a separate H₂O label beside a drawn ethylcyclo
 
 The pyrrole fusion fixtures come from two filled rings drawn separately in the browser and fused along single carbon edges. They record the four-double-bond isoindole and its two-circle depiction. The circular export retains the same measured circle centres, radii and fill colours after an Inkscape SVG re-export.
 
+The aromatic heterocycle sheet renders all eleven named ring templates through the shared command. The Ring drawer fixture captures benzothiophene and a separate pyrimidine drawn in the active green, with editable SVG, CDX and CDXML reopens. Inkscape preserves its 23 vector lines and three labelled text runs on SVG re-export.
+
 The exact bond length fixture comes from a blank-canvas walkthrough. Extending the alkene to 27 pt moves its fluorinated branch and refits the linked arrow. The checks compare the hand and command edits, keep the E/Z and tetrahedral configuration through both ChemDraw 18 re-saves, and measure the double-stroke gap in the native SVG.
 
 The explicit-hydrogen fixture comes from a blank-canvas chiral alcohol with nearby deuterated methane. Both ChemDraw 18 re-saves retain the bonded hydrogen and absolute configuration. The test collapses the hydrogen after each native save and checks that the deuterium and original configuration survive.

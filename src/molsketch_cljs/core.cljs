@@ -2319,6 +2319,19 @@
              :min construction/min-ring-size :max construction/max-ring-size :default-value size}]]
    [:button {:type "submit"} "Use size"]])
 
+(defn- ring-template-options [{:keys [app-state] :as session}]
+  [:<>
+   [:div.toolbox-rule]
+   [:h3 "Heterocycles"]
+   [:div.ring-template-grid
+    (for [{:keys [id name] :as definition} templates/common-heterocycles
+          :let [{:keys [fragment]} (templates/catalog-entry definition m/reference-style)]]
+      ^{:key id}
+      [menu-action session [:<> [template-panel/thumbnail fragment {:class "ring-template-preview"}] [:span name]]
+       #(template-panel/select-template! session
+          (assoc (templates/catalog-entry definition (:style (editor/document @app-state))) :drawn-ring? true))
+       {:aria-label name :title name}])]])
+
 (defn drawing-tool [session state tool label shortcut]
   (let [{:keys [app-state]} session
         title (str label " options")]
@@ -2353,7 +2366,8 @@
                                                                (let [alternating? (not (:ring-picker-alternating? state))]
                                                                  (-> state (assoc :ring-picker-alternating? alternating?)
                                                                      (editor/arm-ring (:ring-size state 6) alternating?)))))}
-          "Alternating double bonds"]])
+          "Alternating double bonds"]
+         [ring-template-options session]])
       {:aria-label title :title title}]]))
 
 (def arrow-presets
@@ -3278,7 +3292,8 @@
                                       :editing-caption (:editing-caption caption-input)}]
           (when (and (= :template (:tool state)) (:template-point state) (nil? (:gesture state)) (nil? preview)
                      (editor/template-free-placement? state))
-            (let [{:keys [fragment angle import-source]} (:template state)
+            (let [{:keys [fragment angle import-source drawn-ring?]} (:template state)
+                  fragment (cond-> fragment drawn-ring? (assoc-in [:style :color] (editor/drawing-colour state)))
                   positioned (if import-source templates/positioned-import templates/positioned)]
               [:g {:opacity 0.45 :pointer-events "none" :data-template-free-preview true}
                (drawing/structure (positioned fragment (:template-point state) angle) nil (str id-prefix "-placement"))]))

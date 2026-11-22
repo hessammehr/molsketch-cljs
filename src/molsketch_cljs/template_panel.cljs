@@ -46,7 +46,7 @@
 (defn thumbnail [fragment & [attrs targets]]
   (let [{:keys [left top width height]} (drawing/export-frame fragment)]
     [:svg (merge {:viewBox (str left " " top " " width " " height) :aria-hidden true} attrs)
-     [drawing/structure fragment] targets]))
+     [drawing/structure fragment nil nil {:thumbnail? true}] targets]))
 
 (defn join-sites [{:keys [fragment anchor edge]} choose!]
   (let [ids (sort (keys (:nodes fragment)))

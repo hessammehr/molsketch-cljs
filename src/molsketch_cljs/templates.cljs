@@ -114,6 +114,26 @@
   {:id id :name name :points (construction/ring-points [0 -1] 6 1 90)
    :elements {0 top 3 :N} :anchor 4 :bonds (ring-edges (range 6))})
 
+(defn- aromatic-heterocycle [id name elements]
+  (let [size (count elements)
+        five? (= size 5)
+        ;; The first atom donates a lone pair in the five-membered rings.
+        double? (if five? odd? even?)]
+    {:id id :name name :point-units :bond-length
+     :points (construction/ring-points [0 0] size 1 (if five? -90 30))
+     :elements (zipmap (range size) elements)
+     :anchor (inc (first (keep-indexed #(when (= :C %2) %1) elements)))
+     :bonds (mapv (fn [i [a b]] [a b nil (if (double? i) 2 1)])
+                   (range size) (ring-edges (range size)))}))
+
+(def common-heterocycles
+  [(aromatic-heterocycle :pyrrole "Pyrrole" [:N :C :C :C :C])
+   (aromatic-heterocycle :furan "Furan" [:O :C :C :C :C])
+   (aromatic-heterocycle :thiophene "Thiophene" [:S :C :C :C :C])
+   (aromatic-heterocycle :imidazole "Imidazole" [:N :C :N :C :C])
+   (aromatic-heterocycle :pyridine "Pyridine" [:N :C :C :C :C :C])
+   (aromatic-heterocycle :pyrimidine "Pyrimidine" [:N :C :N :C :C :C])])
+
 (def catalog
   (into
   [{:id :cyclohexane-chair :name "Cyclohexane chair" :points chair-points :bonds chair-bonds}
@@ -136,7 +156,13 @@
    (saturated-heterocycle :morpholine "Morpholine" :O)
    (saturated-heterocycle :piperazine "Piperazine" :N)
    chair-templates/deoxystreptamine]
-  chair-templates/amino-pyranoses))
+  (concat common-heterocycles
+          [(aromatic-heterocycle :pyrazole "Pyrazole" [:N :N :C :C :C])
+           (aromatic-heterocycle :oxazole "Oxazole" [:O :C :N :C :C])
+           (aromatic-heterocycle :thiazole "Thiazole" [:S :C :N :C :C])
+           (aromatic-heterocycle :pyridazine "Pyridazine" [:N :N :C :C :C :C])
+           (aromatic-heterocycle :pyrazine "Pyrazine" [:N :C :C :N :C :C])]
+          chair-templates/amino-pyranoses)))
 
 (defn build [{:keys [points bonds elements label-alignments mol-chiral point-units]} style]
   (let [[fragment ids] (reduce (fn [[document ids] [index point]]

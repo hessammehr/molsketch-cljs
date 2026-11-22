@@ -14801,6 +14801,91 @@ test("resize a ring and change a bond brush during a drag without committing a s
   }
 });
 
+test("draw and fuse aromatic heterocycles from the ring drawer", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t, {
+    viewport: { width: 320, height: 760 },
+  });
+  const status = page.getByRole("status");
+  const drawer = tools.locator(".ring-picker");
+  const button = name => drawer.getByRole("button", { name, exact: true });
+  const choose = async name => {
+    await tools.getByRole("button", { name: "Ring", exact: true }).press("ArrowDown");
+    await button(name).press("Enter");
+    await drawer.waitFor({ state: "hidden" });
+  };
+
+  await tool("Benzene");
+  await click(142, 245);
+  await countBonds(6);
+  const original = await lineGeometry(canvas);
+  const target = await canvas.locator("[data-bond]").evaluateAll(bonds => {
+    const line = [...bonds].find(bond => bond.querySelectorAll("line").length === 1).querySelector("line");
+    const {x, y} = new DOMPoint(
+      (line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2,
+    ).matrixTransform(line.getScreenCTM());
+    return [x, y];
+  });
+  await tools.getByLabel("Ring options", { exact: true }).click();
+  for (const name of ["Pyrrole", "Furan", "Thiophene", "Imidazole", "Pyridine", "Pyrimidine"]) {
+    const box = await button(name).boundingBox();
+    assert.ok(box?.width >= 38 && box.height >= 44 && box.x >= 0 && box.x + box.width <= 320, name);
+  }
+  assert.equal(await drawer.locator("[data-bond]").count(), 0);
+  await screenshot(page, "heterocycle-ring-drawer.png");
+  await button("Thiophene").click();
+  await page.mouse.move(...target);
+  await status.getByText(/to fuse/).waitFor();
+  await countBonds(10);
+  await canvas.press("Escape");
+  await countBonds(6);
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  await choose("Thiophene");
+  await page.mouse.move(...target);
+  await countBonds(10);
+  await canvas.press("Enter");
+  await status.getByText("Fused Thiophene", { exact: true }).waitFor();
+  assert.deepEqual((await lineGeometry(canvas)).slice(0, original.length), original);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(6);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(10);
+  await canvas.press("Escape");
+  const palette = await openColours(tools, "Drawing colour");
+  await palette.getByRole("button", { name: "#21773F", exact: true }).click();
+
+  await choose("Pyrimidine");
+  await page.mouse.move(...await point([228, 400]));
+  const ghost = canvas.locator("[data-template-free-preview] [data-bond] line").first();
+  await ghost.waitFor();
+  assert.equal(await ghost.getAttribute("stroke"), "#21773F");
+  await click(228, 400);
+  await countBonds(16);
+  const colours = () => canvas.locator("[data-bond]").evaluateAll(bonds =>
+    bonds.map(bond => bond.querySelector("line").getAttribute("stroke").toUpperCase()));
+  assert.deepEqual(await colours(), [...Array(10).fill("#000000"), ...Array(6).fill("#21773F")]);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(10);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(16);
+  await canvas.press("Escape");
+  await screenshot(page, "heterocycle-ring-assembly.png");
+
+  const save = format => saveChainFixture(page, tools, "heterocycle-ring-assembly", format);
+  const identity = "c1ccc2sccc2c1.c1cncnc1";
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(16);
+    assert.deepEqual(await colours(), [...Array(10).fill("#000000"), ...Array(6).fill("#21773F")]);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("draw and edit a custom macrocycle from the ring drawer", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t, {
     viewport: { width: 360, height: 710 },
