@@ -16,6 +16,34 @@
             [molsketch-cljs.util :as v]
             ["fs" :as fs]))
 
+(deftest bond-order-queries-use-chemdraw-masks-and-keep-their-meaning-when-edited
+  (let [expected [:single-or-double :single-or-aromatic :double-or-aromatic :any nil]
+        orders #(mapv (comp :query-order val) (sort-by key (:bonds %)))
+        binary (-> (fs/readFileSync "test/fixtures/native/bond-order-queries.cdx") cdx/read chemdraw/read)
+        xml (cdxml/read (fs/readFileSync "test/fixtures/native/bond-order-queries.cdxml" "utf8"))
+        first-bond (first (sort (keys (:bonds xml))))
+        edited (construction/change-bond xml first-bond {:query-order :double-or-aromatic :topology :chain})
+        generated (cdxml/write edited)
+        reopened (cdxml/read generated)
+        triple (construction/change-bond reopened first-bond {:order 3})
+        assert-mol (fn [write]
+                     (let [source (write (chemistry/mol-graph xml))
+                           parsed (molfile/read source)
+                           first-query (first (sort (keys (:bonds parsed))))
+                           changed (construction/change-bond parsed first-query {:query-order :any})]
+                       (is (= expected (orders parsed)))
+                       (is (= source (molfile/write parsed)))
+                       (is (= :any (first (orders (molfile/read (molfile/write changed))))))))]
+    (is (= expected (orders binary) (orders xml)))
+    (is (not-any? #(= :bond-order (:feature %)) (:warnings binary)))
+    (is (str/includes? generated "Order=\"2 1.5\""))
+    (is (= :double-or-aromatic (get-in reopened [:bonds first-bond :query-order])))
+    (is (= :chain (get-in reopened [:bonds first-bond :topology])))
+    (is (= 3 (get-in triple [:bonds first-bond :order])))
+    (is (nil? (get-in triple [:bonds first-bond :query-order])))
+    (is (thrown-with-msg? js/Error #"export bond order queries" (chemistry/write-smiles edited)))
+    (doseq [write [molfile/write-v2000 molfile/write-v3000]] (assert-mol write))))
+
 (deftest bond-topology-retains-native-query-values-and-is-independent-of-order
   (let [base (cdxml/read (str "<CDXML><page id='1'><fragment id='2'>"
                              "<n id='3' p='40 40'/><n id='4' p='54.4 40'/>"

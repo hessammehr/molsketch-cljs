@@ -53,8 +53,9 @@
    [0x446 "EnhancedStereoType" :enum8 stereo/xml-names] [0x447 "EnhancedStereoGroupNum" :u16]
    [0x44b "ExternalConnectionNum" :u8]
    [0x500 "Racemic" :bool] [0x501 "Absolute" :bool] [0x502 "Relative" :bool] [0x505 "ConnectionOrder" :ids]
-   [0x600 "Order" :enum {1 "1" 2 "2" 4 "3" 8 "4" 16 "5" 32 "6" 64 "0.5" 128 "1.5" 256 "2.5" 512 "3.5"
-                             1024 "4.5" 2048 "5.5" 4096 "dative" 8192 "ionic" 16384 "hydrogen" 32768 "threecenter"}]
+   [0x600 "Order" :bond-order (sorted-map 1 "1" 2 "2" 4 "3" 8 "4" 16 "5" 32 "6" 64 "0.5" 128 "1.5"
+                                          256 "2.5" 512 "3.5" 1024 "4.5" 2048 "5.5" 4096 "dative"
+                                          8192 "ionic" 16384 "hydrogen" 32768 "threecenter" 65535 "any")]
    [0x601 "Display" :enum bond-displays] [0x602 "Display2" :enum bond-displays]
    [0x603 "DoublePosition" :enum {0 "Center" 1 "Right" 2 "Left" 256 "Center" 257 "Right" 258 "Left"}]
    [0x604 "B" :u32] [0x605 "E" :u32]
@@ -140,15 +141,19 @@
                                 (when (re-matches #"-?\d+(?:\.0+)?" value) (number value))
                                 (throw (ex-info "Unsupported CDXML property value" {:kind :unsupported-cdxml-value :property name :value value})))]
                       (cdx/bytes (integer n size (neg? n)) size))
-      :flags (let [flags (set/map-invert values)
-                   n (if (re-matches #"\d+" value) (number value)
-                       (reduce (fn [mask flag]
-                                 (if-let [n (flags flag)]
-                                   (bit-or mask n)
-                                   (throw (ex-info "Unsupported CDXML property value"
-                                                   {:kind :unsupported-cdxml-value :property name :value value}))))
-                               0 (remove str/blank? (str/split value #"\s+"))))]
-               (cdx/bytes (integer n 2 false) 2))
+      (:flags :bond-order)
+      (let [flags (set/map-invert values)
+            n (or (when (= kind :bond-order)
+                    (or (flags value)
+                        (when (re-matches #"-?\d+(?:\.0+)?" value) (number value))))
+                  (when (re-matches #"\d+" value) (number value))
+                  (reduce (fn [mask flag]
+                            (if-let [n (flags flag)]
+                              (bit-or mask n)
+                              (throw (ex-info "Unsupported CDXML property value"
+                                              {:kind :unsupported-cdxml-value :property name :value value}))))
+                          0 (remove str/blank? (str/split value #"\s+"))))]
+        (cdx/bytes (integer n 2 (and (= kind :bond-order) (neg? n))) 2))
       (:u8 :u16 :u32 :i8 :i16 :i32) (cdx/bytes (integer value size (#{:i8 :i16 :i32} kind)) size)
       :head-size (let [n (number value)]
                    ;; Older Molsketch CDX conversions printed the signed bits as unsigned.
@@ -193,6 +198,12 @@
 (defn decode [[_ _ kind values] data charset]
   (case kind
     (:enum :enum8) (or (get values (cdx/integer data false)) (get values (cdx/integer data true)) (str (cdx/integer data false)))
+    :bond-order (let [n (cdx/integer data false)]
+                  (or (values n)
+                      (when (pos? n)
+                        (str/join " " (keep (fn [[mask flag]] (when (pos? (bit-and n mask)) flag))
+                                            (dissoc values 65535))))
+                      (str n)))
     :flags (let [n (cdx/integer data false)]
              (cond
                (zero? n) (values 0)

@@ -1159,11 +1159,14 @@
           (.set cip-layout-cache document [values labels])
           labels)))))
 
-(defonce ^:private bond-topology-layout-cache (js/WeakMap.))
+(defonce ^:private bond-query-layout-cache (js/WeakMap.))
 
-(defn- place-bond-topology-labels [document]
-  (let [labels {:ring "Rng" :chain "Chn" :ring-or-chain "R/C"}
-        queries (sort-by key (filter (comp labels :topology val) (:bonds document)))]
+(def ^:private query-order-labels {:single-or-double "S/D" :single-or-aromatic "S/A"
+                                  :double-or-aromatic "D/A" :any "Any"})
+(def ^:private topology-labels {:ring "Rng" :chain "Chn" :ring-or-chain "R/C"})
+
+(defn- place-bond-query-labels [document]
+  (let [queries (sort-by key (filter (comp (some-fn :query-order :topology) val) (:bonds document)))]
     (when (seq queries)
       (let [polygons (bond-ink document)
             occupied (concat (atom-label-boxes document)
@@ -1175,16 +1178,18 @@
                          [a b] (or (apply visible-bond-axis document (m/ends bond)) ends)
                          origin (v/scale (v/translate a b) 0.5)
                          s (update (style document bond) :font-size * 0.75)
-                         label (stereo-labels/place origin ends {:style s :run {:text (labels (:topology bond))}}
+                         query-text (str/join " " (keep identity [(query-order-labels (:query-order bond))
+                                                                   (topology-labels (:topology bond))]))
+                         label (stereo-labels/place origin ends {:style s :run {:text query-text}}
                                                     boxes polygons)]
                      [(conj boxes (:box label)) (assoc layouts id label)]))
                  [(vec occupied) (sorted-map)] queries))))))
 
-(defn bond-topology-layouts [document]
-  (if (.has bond-topology-layout-cache document)
-    (.get bond-topology-layout-cache document)
-    (let [labels (place-bond-topology-labels document)]
-      (.set bond-topology-layout-cache document labels)
+(defn bond-query-layouts [document]
+  (if (.has bond-query-layout-cache document)
+    (.get bond-query-layout-cache document)
+    (let [labels (place-bond-query-labels document)]
+      (.set bond-query-layout-cache document labels)
       labels)))
 
 (defonce ^:private atom-number-layout-cache (js/WeakMap.))
@@ -1198,7 +1203,7 @@
             occupied (concat (atom-label-boxes document)
                              (map :box (vals (stereo-label-layouts document)))
                              (map :box (vals (cip-label-layouts document)))
-                             (map :box (vals (bond-topology-layouts document)))
+                             (map :box (vals (bond-query-layouts document)))
                              (mapcat #(map symbols/bounds (atom-symbols document %)) (keys nodes)))]
         (second
          (reduce (fn [[boxes layouts] [id node]]
@@ -1242,9 +1247,12 @@
                 (for [[[kind id :as item] {:keys [style runs pos]}] (cip-label-layouts document)]
                   [item (with-meta (assoc-in (typography/text style {} runs pos) [1 :data-cip-label] (str (name kind) "-" id))
                           {:key (str "cip" (name kind) id)})])
-                (for [[id {:keys [style runs pos]}] (bond-topology-layouts document)]
-                  [[:bonds id] (with-meta (assoc-in (typography/text style {} runs pos) [1 :data-bond-topology] id)
-                                 {:key (str "topology" id)})])
+                (for [[id {:keys [style runs pos]}] (bond-query-layouts document)
+                      :let [bond (get-in document [:bonds id])
+                            data (cond-> {} (:query-order bond) (assoc :data-bond-query-order id)
+                                            (:topology bond) (assoc :data-bond-topology id))]]
+                  [[:bonds id] (with-meta (update (typography/text style {} runs pos) 1 merge data)
+                                 {:key (str "bond-query" id)})])
                 (for [[id {:keys [style runs pos]}] (atom-number-layouts document)]
                   [[:nodes id] (with-meta (assoc-in (typography/text style {} runs pos) [1 :data-atom-number] id)
                                  {:key (str "number" id)})])
@@ -1351,8 +1359,8 @@
    (let [annotations (when (seq atom-ids) (stereo-label-layouts document))
          numbers (when (seq atom-ids) (atom-number-layouts document))
          descriptors (when (seq atom-ids) (cip-label-layouts document))
-         topologies (when (seq atom-ids) (bond-topology-layouts document))
-         included-atoms (when (or (seq descriptors) (seq topologies)) (set atom-ids))
+         bond-queries (when (seq atom-ids) (bond-query-layouts document))
+         included-atoms (when (or (seq descriptors) (seq bond-queries)) (set atom-ids))
          query-ranks (when (seq atom-ids)
                        (let [ids (set atom-ids)]
                          (for [{:keys [query-bonds]} (:alternative-definitions document)
@@ -1382,7 +1390,7 @@
                                 box)) descriptors)
                     (mapcat (fn [[id {:keys [box]}]]
                               (when (every? included-atoms (get-in document [:bonds id :nodes])) box))
-                            topologies)
+                            bond-queries)
                     (mapcat (fn [id]
                               (let [object (get-in document [:objects id])
                                     s (style document object)]

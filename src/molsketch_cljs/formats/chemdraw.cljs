@@ -238,6 +238,8 @@
             (zero? (number-prop object 0x43c (number-prop tree 0x43c 0))) (assoc :atom-number-hidden? true)))))))
 
 (def bond-orders {1 1 2 2 4 3 128 1.5 4096 1})
+(def ^:private query-orders {0x0003 :single-or-double 0x0081 :single-or-aromatic 0x0082 :double-or-aromatic 0xffff :any})
+(def ^:private query-order-codes (set/map-invert query-orders))
 (def ^:private topology-by-code {1 :ring 2 :chain 3 :ring-or-chain})
 (def ^:private topology-codes (set/map-invert topology-by-code))
 
@@ -255,13 +257,16 @@
   (let [object (bond-display/restore object)
         [a b :as ends] (bond-end-ids object)
         order (number-prop object 0x600 1)
+        query-order (query-orders order)
+        display (if (= order 4096) :dative (get displays (number-prop object 0x601 0) :solid))
         topology (topology-by-code (number-prop object 0x606 0))]
     (cond-> {:nodes #{a b} :ends ends :order (get bond-orders order 1)
-             :display (if (= order 4096) :dative (get displays (number-prop object 0x601 0) :solid))}
+             :display (if (and query-order (not (m/query-bond-displays display))) :solid display)}
+      query-order (assoc :query-order query-order)
       (prop object 0xa) (assoc :z-order (signed-prop object 0xa 0))
       topology (assoc :topology topology)
-      (prop object 0x602) (assoc :display2 (if (= 1 (number-prop object 0x602 0)) :dash :solid))
-      (prop object 0x603)
+      (and (not query-order) (prop object 0x602)) (assoc :display2 (if (= 1 (number-prop object 0x602 0)) :dash :solid))
+      (and (not query-order) (prop object 0x603))
       (assoc :double-side (get {0 0 1 -1 2 1} (bit-and 255 (number-prop object 0x603 0)) 0)))))
 
 (defn read-stereo [tree incident orders]
@@ -572,7 +577,7 @@
                           (and (< 1 (number-prop object 0x446 0)) (not (stereo-groups (:id object))))
                           (conj [:enhanced-stereo "enhanced stereochemistry without a supported tetrahedral bond configuration"]))
                  0x8005 (cond-> []
-                          (not (bond-orders (number-prop object 0x600 1)))
+                          (not ((some-fn bond-orders query-orders) (number-prop object 0x600 1)))
                           (conj [:bond-order "an unsupported bond order"])
                           (not (#{0 1 2 3} (number-prop object 0x606 0)))
                           (conj [:bond-topology "an unsupported bond topology"]))
@@ -968,7 +973,8 @@
 (defn bond-tree [resources id bond]
   (let [dative? (m/dative-bond? bond)
         [a b] (if dative? (m/dative-ends bond) (m/ends bond))
-        order (if dative? 4096 (get {1 1 2 2 3 4 1.5 128} (:order bond 1) 1))
+        order (or (query-order-codes (:query-order bond))
+                  (if dative? 4096 (get {1 1 2 2 3 4 1.5 128} (:order bond 1) 1)))
         topology (topology-codes (:topology bond))]
     {:tag 0x8005 :id id :children []
      :properties (cond-> (merge (geometry-style-properties (:style bond))
@@ -1075,7 +1081,7 @@
 
 (defn patch-bond [resources id original before after]
   (let [properties (:properties (bond-tree resources id after))
-        managed {:ends [0x604 0x605] :nodes [0x604 0x605] :order [0x600] :display [0x601]
+        managed {:ends [0x604 0x605] :nodes [0x604 0x605] :order [0x600] :query-order [0x600] :display [0x601]
                  :display2 [0x602] :double-side [0x603] :topology [0x606] :z-order [0xa]}
         changed (mapcat (fn [[key tags]] (when (not= (get before key) (get after key)) tags)) managed)
         changed (cond-> (set changed)

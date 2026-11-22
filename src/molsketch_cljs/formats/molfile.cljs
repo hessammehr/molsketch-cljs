@@ -15,13 +15,17 @@
 
 (def ^:private topology-by-code {1 :ring 2 :chain})
 (def ^:private topology-code {:ring 1 :chain 2})
+(def ^:private query-orders {5 :single-or-double 6 :single-or-aromatic 7 :double-or-aromatic 8 :any})
+(def ^:private query-order-codes {:single-or-double 5 :single-or-aromatic 6 :double-or-aromatic 7 :any 8})
 
 (defn bond [a b order stereo]
-  {:nodes #{a b} :ends [a b] :order (case order 4 1.5 9 1 order)
-   :display (cond (= order 9) :dative
-                  (and (= order 2) (= stereo 3)) :wavy
-                  :else (get {1 :wedge 6 :hash 4 :wavy} stereo :solid))
-   :mol-stereo stereo})
+  (let [query-order (query-orders order)]
+    (cond-> {:nodes #{a b} :ends [a b] :order (case order 4 1.5 9 1 order)
+             :display (cond (= order 9) :dative
+                            (and (= order 2) (= stereo 3)) :wavy
+                            :else (get {1 :wedge 6 :hash 4 :wavy} stereo :solid))
+             :mol-stereo stereo}
+      query-order (assoc :order 1 :display :solid :mol-stereo 0 :query-order query-order))))
 
 (defn- read-bond [document id bond code]
   (let [topology (topology-by-code code)]
@@ -223,10 +227,15 @@
     (assoc document :mol-source (cond-> {:text text :baseline document} (seq groups) (assoc :groups groups)))))
 
 (defn bond-fields [mapping b]
-  (if (m/dative-bond? b)
+  (cond
+    (:query-order b)
+    (let [[a z] (m/ends b)]
+      [(mapping a) (mapping z) (query-order-codes (:query-order b)) 0])
+
+    (m/dative-bond? b)
     (let [[donor acceptor] (m/dative-ends b)]
       [(mapping donor) (mapping acceptor) 9 0])
-    (let [[a z] (m/ends b)
+    :else (let [[a z] (m/ends b)
           [a z] (if (m/reversed-wedge? b) [z a] [a z])]
       [(mapping a) (mapping z) (if (= 1.5 (:order b)) 4 (:order b 1))
        (if (m/crossed-double? b) 3
@@ -337,7 +346,7 @@
                                 (map - (map #(/ % (scale-factor document)) (:pos node))
                                        (map #(/ % (scale-factor baseline)) (:pos before))))))) (:nodes document))
        (every? (fn [[id bond]]
-                 (let [properties [:nodes :ends :order :display :mol-stereo :topology]]
+                 (let [properties [:nodes :ends :order :query-order :display :mol-stereo :topology]]
                    (= (select-keys bond properties)
                       (select-keys (get-in baseline [:bonds id]) properties)))) (:bonds document))))
 

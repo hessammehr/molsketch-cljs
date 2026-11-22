@@ -833,7 +833,7 @@
                           (drawing/cip-label-layouts doc))
                     (some (fn [[id {:keys [box]}]]
                             (when (selection/inside-box? (apply into box) point) [:bonds id]))
-                          (drawing/bond-topology-layouts doc))
+                          (drawing/bond-query-layouts doc))
                     (some (fn [[id {:keys [box]}]]
                             (when (selection/inside-box? (apply into box) point) [:nodes id]))
                           (drawing/atom-number-layouts doc))))]
@@ -2005,7 +2005,7 @@
 
 (defn- paint-bond [document id properties]
   (let [old (merge {:order 1 :display :solid} (get-in document [:bonds id]))]
-    (if (= properties (select-keys old (keys properties))) document
+    (if (and (not (:query-order old)) (= properties (select-keys old (keys properties)))) document
       (construction/change-bond document id properties))))
 
 (defn bond-preview [gesture point modifiers]
@@ -3628,18 +3628,23 @@
         {:keys [length sides]} (arrange/bond-resize-options base id)
         fields (cond-> (merge {:order 1 :display :solid :display2 nil :double-side nil
                                :dimensions (dimension-fields bond-dimensions (:style bond))}
-                              (select-keys bond [:order :display :display2 :double-side :topology]))
+                              (select-keys bond [:order :query-order :display :display2 :double-side :topology]))
                  length (assoc :length (str (js/Number (.toPrecision length 8))))
                  (seq sides) (assoc :fixed (:fixed (first sides))))]
     (assoc state :bond-edit {:id id :base base :initial fields :fields fields})))
 
 (defn preview-bond [state field value]
   (let [{:keys [id base initial fields]} (:bond-edit state)
-        fields (cond-> (assoc fields field value)
-                 (and (= field :order) (not= value 1) (not ((multiple-bond-displays value) (:display fields))))
-                 (assoc :display :solid))
+        fields (if (= field :order)
+                 (if (m/bond-order-queries value)
+                   (cond-> (assoc fields :order 1 :query-order value :display2 nil :double-side nil)
+                     (not (m/query-bond-displays (:display fields))) (assoc :display :solid))
+                   (cond-> (assoc fields :order value :query-order nil)
+                     (and (not= value 1) (not ((multiple-bond-displays value) (:display fields))))
+                     (assoc :display :solid)))
+                 (assoc fields field value))
         properties (into {} (remove (fn [[key value]] (= value (initial key))))
-                         (select-keys fields [:order :display :display2 :double-side :topology]))
+                         (select-keys fields [:order :query-order :display :display2 :double-side :topology]))
         edit {:id id :base base :initial initial :fields fields}]
     (try
       (let [resized (if (= (:length fields) (:length initial)) base

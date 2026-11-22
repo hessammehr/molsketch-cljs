@@ -224,7 +224,7 @@
                               (pos? increase) (add-valence document doc atom increase (not (m/dative-bond? after)))
                               (neg? increase) (restore-hydrogens document doc atom increase)
                               :else doc))) changed endpoints)]
-    (if (and (= old-order 1) (> order 1))
+    (if (and (= old-order 1) (> (:order after 1) 1))
       (clear-planar-carbon-stereo document changed endpoints) changed)))
 
 (defn join-identity [node]

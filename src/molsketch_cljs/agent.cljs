@@ -64,7 +64,7 @@
                                                                              :stereo-label-hidden? :attachment-point :chemical-symbols]))
                                                     :id id)
                                             (:abbreviation node) (assoc :expandable? true))) (sort-by key (:nodes document)))
-         :bonds (mapv (fn [[id bond]] (assoc (select-keys bond [:order :display :display2 :double-side :topology :z-order :style])
+         :bonds (mapv (fn [[id bond]] (assoc (select-keys bond [:order :query-order :display :display2 :double-side :topology :z-order :style])
                                            :id id :ends (m/ends bond))) (sort-by key (:bonds document)))
          :crossings (drawing/bond-crossings document)
          :objects (mapv (fn [[id object]]
@@ -183,7 +183,7 @@
     props))
 
 (defn bond-properties [value]
-  (known-keys! value [:order :display :display2 :double-side :topology :z-order :style])
+  (known-keys! value [:order :query-order :display :display2 :double-side :topology :z-order :style])
   (when (contains? value :order) (require! (#{1 1.5 2 3} (:order value)) "Bond order must be 1, 1.5, 2, or 3"))
   (when (contains? value :double-side)
     (require! (contains? #{nil -1 0 1} (:double-side value)) "double-side must be -1, 0, 1, or null"))
@@ -194,6 +194,7 @@
                                                           :dative :dative-end} "bond display"))
     (some? (:display2 value)) (update :display2 #(choice % #{:solid :dash} "secondary bond display"))
     (some? (:topology value)) (update :topology #(choice % m/bond-topologies "bond query topology"))
+    (some? (:query-order value)) (update :query-order #(choice % m/bond-order-queries "bond query order"))
     (:style value) (update :style style)))
 
 (defn reference [context kind id]

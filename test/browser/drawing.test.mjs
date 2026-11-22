@@ -26182,3 +26182,96 @@ test("number a drawn ring in click order and keep its annotation editable", asyn
     assert.deepEqual(await numbered(), ["12a", "13", "14", "15", "16", "17"]);
   }
 });
+
+test("edit alternative bond orders and find their matching structures", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  await tool("Bond");
+  for (const x of [220, 360, 480, 600]) await drag([x, 290], [x + 36, 290]);
+  await tool("Select");
+  await page.mouse.move(...await point([498, 290]));
+  await canvas.press("2");
+  await page.mouse.move(...await point([618, 290]));
+  await canvas.press("3");
+  await tool("Benzene");
+  await click(785, 290);
+  await countBonds(10);
+  await tool("Select");
+  await click(238, 290);
+  const inspector = page.getByRole("dialog", { name: "Edit bond" });
+  const order = inspector.getByRole("combobox", { name: "Order", exact: true });
+  const topology = inspector.getByRole("combobox", { name: "Query topology" });
+  const search = page.getByRole("search", { name: "Find structure" });
+  const marker = canvas.locator("[data-bond-query-order]");
+  const edit = async () => {
+    await page.mouse.move(...await point([238, 290]));
+    await canvas.press("Enter");
+  };
+  const find = async count => {
+    await canvas.press("ControlOrMeta+f");
+    await search.getByText(`1 of ${count} matches`, { exact: true }).waitFor();
+    await page.keyboard.press("Escape");
+    await search.waitFor({ state: "detached" });
+  };
+
+  const alternatives = [
+    ["Single or double", "S/D", 2],
+    ["Single or aromatic", "S/A", 7],
+    ["Double or aromatic", "D/A", 7],
+    ["Any bond order", "Any", 9],
+  ];
+  for (const [choice, label, matches] of alternatives) {
+    await edit();
+    await order.selectOption({ label: choice });
+    await marker.filter({ hasText: label }).waitFor();
+    await inspector.getByRole("button", { name: "Apply", exact: true }).click();
+    await find(matches);
+  }
+  await edit();
+  await topology.selectOption({ label: "Ring" });
+  await inspector.getByRole("button", { name: "Apply", exact: true }).click();
+  await find(6);
+  await canvas.press("ControlOrMeta+z");
+  await marker.filter({ hasText: /^Any$/ }).waitFor();
+
+  await page.mouse.move(...await point([238, 290]));
+  await canvas.press("1");
+  await marker.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await marker.filter({ hasText: /^Any$/ }).waitFor();
+
+  await tool("Bond");
+  await click(238, 290);
+  await marker.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await marker.filter({ hasText: /^Any$/ }).waitFor();
+  await tool("Select");
+
+  for (let index = 0; index < 3; index++) {
+    const centre = await canvas.locator("[data-bond]").nth(index + 1).locator("line").first().evaluate(line => {
+      const point = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+        (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+      return [point.x, point.y];
+    });
+    await inspector.waitFor({ state: "detached" });
+    await page.mouse.click(...centre);
+    await canvas.press("Enter");
+    await order.selectOption({ label: alternatives[index][0] });
+    await inspector.getByRole("button", { name: "Apply", exact: true }).click();
+    await inspector.waitFor({ state: "detached" });
+  }
+  await marker.filter({ hasText: /^D\/A$/ }).waitFor();
+  const files = [];
+  for (const format of ["svg", "cdx", "cdxml", "mol", "sdf"]) {
+    await canvas.press("ControlOrMeta+a");
+    files.push(await saveChainFixture(page, tools, "bond-order-query", format));
+  }
+  files.push(resolve(import.meta.dirname, "../fixtures/native/bond-order-query-resaved.cdx"));
+  for (const file of files) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    const name = typeof file === "string" ? file.split(sep).at(-1) : file.name;
+    await page.getByRole("status").getByText("Opened " + name, { exact: false }).waitFor();
+    await countBonds(10);
+    for (const [, label] of alternatives) await marker.filter({ hasText: new RegExp(`^${label}$`) }).waitFor();
+  }
+});

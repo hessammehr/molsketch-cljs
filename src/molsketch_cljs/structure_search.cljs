@@ -25,13 +25,14 @@
 (defn- formal-charges [molecule]
   (mapv #(:chg % 0) (chemistry/molecule-atoms molecule)))
 
-(defn- topology-query? [graph]
-  (boolean (some :topology (vals (:bonds graph)))))
+(defn- query-graph? [graph]
+  (boolean (or (some (some-fn :query-order :topology) (vals (:bonds graph)))
+               (some :element-list (vals (:nodes graph))))))
 
 (defn- match-component [toolkit document component query query-charges]
   (try
     (let [{:keys [graph owners visible-bonds]} (expanded-component document component)]
-      (when-not (topology-query? graph)
+      (when-not (query-graph? graph)
         (let [graph (chemistry/check-expanded-graph graph :search)
               atom-ids (vec (sort (keys (:nodes graph))))
               bond-ids (vec (sort (keys (:bonds graph))))
@@ -74,9 +75,9 @@
                            (when-not (seq atoms)
                              (throw (ex-info "Select a molecular fragment or enter SMILES" {})))
                            (:graph (expanded-component document atoms)))
-                   topology? (topology-query? graph)
+                   drawn-query? (query-graph? graph)
                    input (if graph
-                           (molfile/write (chemistry/check-expanded-graph graph (if topology? :ctfile :chemical)))
+                           (molfile/write (chemistry/check-expanded-graph graph (if drawn-query? :ctfile :chemical)))
                            text)]
                (rdkit/use-molecule toolkit input
                  (fn [^js query]
@@ -88,5 +89,5 @@
                        {:matches (ordered-matches document (mapcat :matches parts))
                         :skipped (reduce + (keep :skipped parts))
                         :limited? (boolean (some :limited? parts))
-                        :smiles (when-not topology? smiles)
-                        :drawn-query? topology?})))))))))
+                        :smiles (when-not drawn-query? smiles)
+                        :drawn-query? drawn-query?})))))))))

@@ -6,6 +6,25 @@
             [molsketch-cljs.model :as m]
             [molsketch-cljs.structure-search :as search]))
 
+(deftest drawn-atom-lists-can-search-for-concrete-molecules
+  (async done
+    (-> (chemistry/read-smiles "CF.CCl.CBr")
+        (.then (fn [document]
+                 (let [[document carbon] (m/add-atom document [30 60] {:elem :C})
+                       [document list] (m/add-atom document [44.4 60] {:elem :* :element-list {:elements [:F :Cl]}})
+                       document (m/connect document carbon list)]
+                   (-> (search/find-matches document #{[:nodes carbon] [:nodes list]} "")
+                       (.then (fn [{:keys [matches drawn-query? skipped smiles]}]
+                                (is drawn-query?)
+                                (is (nil? smiles))
+                                (is (zero? skipped))
+                                (is (= #{:F :Cl}
+                                       (into #{} (for [{:keys [items]} matches [kind id] items :when (= :nodes kind)
+                                                       :let [element (get-in document [:nodes id :elem])] :when (not= :C element)]
+                                                   element))))))))))
+        (.catch (fn [error] (is false (str error))))
+        (.finally done))))
+
 (deftest search-finds-visible-occurrences-with-chemical-constraints
   (async done
     (-> (chemistry/read-smiles "c1ccccc1-c1ccccc1.C[13C](=O)O.CC(=O)O.[NH4+].N.C[C@H](O)Cl.C[C@@H](O)Cl.CC(=O)OF")

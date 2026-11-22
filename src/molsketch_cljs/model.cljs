@@ -72,7 +72,7 @@
     (if (some some? ports) (assoc bond :abbreviation-ports ports) (dissoc bond :abbreviation-ports))))
 
 (defn plain-single-bond? [bond]
-  (and (= 1 (:order bond 1)) (#{:solid :bold} (:display bond :solid))))
+  (and (nil? (:query-order bond)) (= 1 (:order bond 1)) (#{:solid :bold} (:display bond :solid))))
 
 (defn dative-bond? [bond]
   (contains? #{:dative :dative-end} (:display bond)))
@@ -953,14 +953,24 @@
     (nil? (:ports group))))
 
 (def bond-topologies #{:ring :chain :ring-or-chain})
+(def bond-order-queries #{:single-or-double :single-or-aromatic :double-or-aromatic :any})
+(def query-bond-displays #{:solid :bold :dash})
+
+(defn- query-bond-appearance [bond]
+  (if (:query-order bond)
+    (-> bond (assoc :order 1)
+        (update :display #(if (query-bond-displays %) % :solid))
+        (dissoc :display2 :double-side :mol-stereo))
+    (dissoc bond :query-order)))
 
 (defn connect [document a b & [properties]]
   (if (or (= a b) (some (fn [[_ bond]] (= #{a b} (set (:nodes bond)))) (:bonds document)))
     document
     (let [ports [(nearest-free-port document a b) (nearest-free-port document b a)]
-          bond (merge (cond-> {:nodes #{a b} :ends [a b] :order 1}
-                        (some some? ports) (assoc :abbreviation-ports ports))
-                      (if (nil? (:topology properties)) (dissoc properties :topology) properties))]
+          bond (query-bond-appearance
+                (merge (cond-> {:nodes #{a b} :ends [a b] :order 1}
+                         (some some? ports) (assoc :abbreviation-ports ports))
+                       (if (nil? (:topology properties)) (dissoc properties :topology) properties)))]
       (check-dative-order bond)
       (when (or (and (nil? (first ports)) (get-in document [:nodes a :abbreviation :ports]))
                 (and (nil? (second ports)) (get-in document [:nodes b :abbreviation :ports]))
@@ -973,8 +983,11 @@
 
 (defn edit-bond [document id properties]
   (let [before (get-in document [:bonds id])
-        bond (merge before properties)
-        stereo-keys [:order :display]
+        bond (query-bond-appearance
+              (cond-> (merge before properties)
+                (and (contains? properties :order) (not (contains? properties :query-order)))
+                (dissoc :query-order)))
+        stereo-keys [:order :display :query-order]
         bond (cond-> bond
                (not= (select-keys before stereo-keys) (select-keys bond stereo-keys)) (dissoc :mol-stereo)
                (and (contains? properties :double-side) (nil? (:double-side properties))) (dissoc :double-side)
