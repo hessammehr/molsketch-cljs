@@ -19,6 +19,7 @@
             [molsketch-cljs.formats.xml :as xml]
             [molsketch-cljs.mechanism-arrows :as mechanism-arrows]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.util :as v]
             ["fs" :as fs]))
 
@@ -770,6 +771,58 @@
     (is (= [25 60] (:from original) (:to restored)))
     (is (= [125 60] (:to original) (:from restored)))
     (is (str/includes? edited "<arrow"))))
+
+(deftest legacy-graphic-lines-import-with-editable-ends-and-stroke-styles
+  (let [input (str "<CDXML><page id=\"1\">"
+                   "<graphic id=\"2\" GraphicType=\"Line\" BoundingBox=\"90 42 20 22\" LineWidth=\"1.125\"/>"
+                   "<graphic id=\"3\" GraphicType=\"Line\" BoundingBox=\"90 60 20 60\" LineType=\"Dashed\" ArrowType=\"NoHead\" HashSpacing=\"3.5\"/>"
+                   "<graphic id=\"4\" GraphicType=\"Line\" BoundingBox=\"90 80 20 80\" LineType=\"Bold\" BoldWidth=\"2.5\"/>"
+                   "<graphic id=\"5\" GraphicType=\"Line\" BoundingBox=\"90 100 20 100\" LineType=\"Wavy\"/>"
+                   "<graphic id=\"6\" GraphicType=\"Line\" BoundingBox=\"90 120 20 120\" Visible=\"no\"/>"
+                   "<graphic id=\"7\" GraphicType=\"Line\" BoundingBox=\"90 140 20 140\" SupersededBy=\"8\"/>"
+                   "<arrow id=\"8\" Head3D=\"90 140 0\" Tail3D=\"20 140 0\" ArrowheadHead=\"None\" ArrowheadTail=\"None\"/>"
+                   "</page></CDXML>")
+        document (cdxml/read input)
+        line (get-in document [:objects 2])
+        bent (arrows/set-handle line :bend [58 13])
+        edited (-> document
+                   (assoc-in [:objects 2] bent)
+                   (m/delete-selection #{[:objects 5]}))
+        selected (m/copy-document document #{[:objects 3]})]
+    (is (= #{2 3 4 5 8} (set (keys (:objects document)))))
+    (is (= [:solid :dash :bold :wavy :solid]
+           (mapv #(get-in document [:objects % :line-type]) [2 3 4 5 8])))
+    (is (= {:from [20 22] :to [90 42]} (select-keys line [:from :to])))
+    (is (= input (cdxml/write document)))
+    (is (= :normal (:arrow-type (arrows/edit-appearance line (drawing/style document line) {:head :full}))))
+    (doseq [roundtrip [(comp cdxml/read cdxml/write)
+                       (comp chemdraw/read cdx/read chemdraw/write-binary)]]
+      (let [readback (roundtrip edited)
+            reopened (get-in readback [:objects 2])
+            picked (roundtrip selected)]
+        (is (= #{2 3 4 8} (set (keys (:objects readback)))))
+        (is (= :none (:arrow-type reopened)))
+        (is (empty? (:heads (arrows/layout reopened (drawing/style readback reopened)))))
+        (is (= 1.125 (get-in reopened [:style :line-width])))
+        (is (< (v/distance (:point (peek (arrows/handles bent)))
+                           (:point (peek (arrows/handles reopened)))) 0.01))
+        (is (= #{3} (set (keys (:objects picked)))))
+        (is (= 3.5 (get-in picked [:objects 3 :style :hash-spacing])))
+        (is (= 2.5 (get-in readback [:objects 4 :style :bold-width])))))))
+
+(deftest an-explicit-reaction-step-keeps-following-after-removing-the-arrowhead
+  (let [fixture (fs/readFileSync "test/fixtures/transfer/graphic-lines.cdxml" "utf8")
+        original (cdxml/read fixture)
+        before (first (mapcat val (:schemes original)))
+        [arrow] (:arrows before)
+        drawing (assoc-in original [:objects arrow :head] :none)
+        reopened (-> drawing cdxml/write cdxml/read)
+        after (first (mapcat val (:schemes reopened)))]
+    (is (true? (:follow-participants? before)))
+    (is (= :none (get-in reopened [:objects arrow :arrow-type])))
+    (is (true? (:follow-participants? after)))
+    (is (= arrow (reactions/single-participant-arrow reopened after)))
+    (is (nil? (reactions/step-error reopened after)))))
 
 (deftest chemdraw-resave-restores-the-retrosynthesis-bend
   (let [read-fixture #(cdxml/read (fs/readFileSync (str "test/fixtures/" % ".cdxml") "utf8"))

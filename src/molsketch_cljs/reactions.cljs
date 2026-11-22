@@ -34,6 +34,11 @@
                :when (some #{arrow} (:arrows step))]
            {:scheme scheme :steps steps :active index})))
 
+(defn step-arrow? [document id]
+  (let [{:keys [kind arrow-type]} (get-in document [:objects id])]
+    (and (= :arrow kind)
+         (or (not= :none arrow-type) (linked-step document id)))))
+
 (defn step-items [step]
   (into (set (map #(vector :nodes %) (m/step-atoms step)))
         (map #(vector :objects %)) (m/step-objects step)))
@@ -53,11 +58,14 @@
 (defn above-side [[x y]]
   (if (or (neg? x) (and (zero? x) (pos? y))) 1 -1))
 
-(defn single-participant-arrow [document {:keys [reactants products arrows]}]
+(defn single-participant-arrow [document {:keys [reactants products arrows] :as step}]
   (let [[id] arrows
         arrow (get-in document [:objects id])]
     (when (and (= 1 (count arrows)) (seq reactants) (seq products)
-               (= :arrow (:kind arrow)) (participant-arrow-types (:arrow-type arrow :normal))
+               (= :arrow (:kind arrow))
+               (or (participant-arrow-types (:arrow-type arrow :normal))
+                   ;; A source scheme may explicitly use a shaft without arrowheads.
+                   (and (= :none (:arrow-type arrow)) (:id step)))
                (not (:anchors arrow)))
       id)))
 
@@ -86,7 +94,7 @@
 (defn step-error [document step]
   (let [[left right :as atoms] (atom-roles step)]
     (cond
-      (not (and (seq (:arrows step)) (every? #(= :arrow (get-in document [:objects % :kind])) (:arrows step))))
+      (not (and (seq (:arrows step)) (every? #(step-arrow? document %) (:arrows step))))
       "Choose a reaction arrow"
       (not (or (seq left) (seq right))) "Choose a reactant or product"
       (seq (set/intersection left right)) "A molecule can only be on one side of a step"
@@ -160,7 +168,7 @@
   (let [selection (m/expand-selection document selection)
         ids (m/selection-nodes document selection)
         object-ids (sort (keep (fn [[kind id]] (when (= :objects kind) id)) selection))
-        arrows (filterv #(= :arrow (get-in document [:objects % :kind])) object-ids)
+        arrows (filterv #(step-arrow? document %) object-ids)
         {:keys [from to arrow-type] :as arrow} (get-in document [:objects (first arrows)])]
     (when-not (and (= 1 (count arrows)) (participant-arrow-types (or arrow-type :normal))
                    (> (v/distance from to) 1e-8))

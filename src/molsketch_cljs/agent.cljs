@@ -547,7 +547,7 @@
                                    {:kind :arrow :from (point (:from command)) :to (point (:to command))}
                                    [:control :control2])
                     _ (require! (> (v/distance (:from object) (:to object)) 1e-6) "Arrow endpoints must be distinct")
-                    type (choice (:arrow-type command "normal") #{:normal :both :equilibrium :retrosynthetic :fishhook :wavy :no-go} "arrow type")
+                    type (choice (:arrow-type command "normal") #{:normal :both :equilibrium :retrosynthetic :fishhook :none :wavy :no-go} "arrow type")
                     profile (when (contains? command :head-profile)
                               (choice (:head-profile command) #{:chemdraw} "arrowhead profile"))
                     _ (when profile
@@ -558,11 +558,7 @@
                             (require! (and arc (every? js/Number.isFinite (flatten (vals arc))))
                                       "A circular bend needs three non-collinear points")
                             arc))
-                    object (merge object {:arrow-type type}
-                                  (case type :equilibrium {:head :half-left :tail :half-left}
-                                    :retrosynthetic {:head :full :tail :none :head-type :open}
-                                    :fishhook {:head :half-left} :wavy {:head :none :line-type :wavy}
-                                    :no-go {:head :full :no-go :cross} {}))
+                    object (merge (editor/arrow-draft type (:from object) (:to object)) object)
                     object (cond-> object
                              arc (assoc :arc arc)
                              profile (arrows/editable-bezier true)

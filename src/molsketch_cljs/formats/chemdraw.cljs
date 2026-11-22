@@ -1,5 +1,6 @@
 (ns molsketch-cljs.formats.chemdraw
-  (:require [clojure.string :as str]
+  (:require [clojure.set :as set]
+            [clojure.string :as str]
             [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.atoms :as atoms]
@@ -80,6 +81,9 @@
 (def head-codes {:none 1 :full 2 :half-left 3 :half-right 4})
 (def head-types {1 :solid 2 :hollow 3 :open})
 
+(def line-types {0 :solid 1 :dash 2 :bold 4 :wavy})
+(def line-codes (set/map-invert line-types))
+
 (defn read-arrow [object document-style]
   (let [width (coord-prop object 0x807 (:line-width document-style))
         curve-type (number-prop object 0xa08 0)
@@ -90,12 +94,18 @@
         head (shape 0xa35 8 32) tail (shape 0xa36 16 64)
         head-type (get head-types (number-prop object 0xa2f 1) :solid)
         spacing (* width (/ (number-prop object 0xa33 0) 100))
+        line-type (get line-types (number-prop object 0xa01 0) :solid)
+        no-go? (= 2 (number-prop object 0xa3b 0))
         retro? (and (pos? spacing) (= head-type :open) (= head :full) (= tail :none))]
     (cond-> {:kind :arrow :from (point3-prop object 0x208) :to (point3-prop object 0x207)
              :head head :tail tail :head-type head-type
-             :line-type (get {1 :dash 2 :bold 4 :wavy} (number-prop object 0xa01 0) :solid)
-             :arrow-type (cond retro? :retrosynthetic (pos? spacing) :equilibrium
-                               (not= tail :none) :both :else :normal)
+             :line-type line-type
+             :arrow-type (cond retro? :retrosynthetic
+                               (pos? spacing) :equilibrium
+                               (not= tail :none) :both
+                               (or no-go? (not= head :none)) :normal
+                               (= line-type :wavy) :wavy
+                               :else :none)
              :style {:line-width width
                      :head-length (* width (/ (abs (signed-prop object 0xa20 563)) 100))
                      :head-center (* width (/ (number-prop object 0xa30 493) 100))
@@ -105,18 +115,30 @@
                                       :angle (/ (signed-prop object 0xa21 0) 10)})
       (pos? spacing) (assoc :shaft-spacing spacing)
       (and (pos? spacing) (not retro?)) (assoc :equilibrium-ratio (/ (number-prop object 0xa34 100) 100))
-      (= 2 (number-prop object 0xa3b 0)) (assoc :no-go :cross))))
+      no-go? (assoc :no-go :cross))))
 
-(defn- legacy-retrosynthetic-arrow [object document-style]
+(defn- graphic-endpoints [object]
   (let [box (prop object 0x204)]
     (when (= 16 (count box))
-      (let [[to from] (mapv #(cdx/read-point (vec %)) (partition 8 box))
-            width (coord-prop object 0x807 (:line-width document-style))
-            size (abs (signed-prop object 0xa20 800))
-            length (* width (/ (if (pos? size) size 800) 100))]
-        {:kind :arrow :arrow-type :retrosynthetic :from from :to to :head :full :tail :none :head-type :open
-         :line-type (get {1 :dash 2 :bold 4 :wavy} (number-prop object 0xa01 0) :solid)
-         :shaft-spacing length :style {:line-width width :head-length length}}))))
+      ;; For an old line graphic the box stores the head and tail in that order.
+      (let [[to from] (mapv #(cdx/read-point (vec %)) (partition 8 box))]
+        {:from from :to to}))))
+
+(defn- legacy-retrosynthetic-arrow [object document-style]
+  (when-let [ends (graphic-endpoints object)]
+    (let [width (coord-prop object 0x807 (:line-width document-style))
+          size (abs (signed-prop object 0xa20 800))
+          length (* width (/ (if (pos? size) size 800) 100))]
+      (merge ends {:kind :arrow :arrow-type :retrosynthetic :head :full :tail :none :head-type :open
+                   :line-type (get line-types (number-prop object 0xa01 0) :solid)
+                   :shaft-spacing length :style {:line-width width :head-length length}}))))
+
+(defn- legacy-line [object]
+  (let [{:keys [from to] :as ends} (graphic-endpoints object)
+        line-type (get line-types (number-prop object 0xa01 0))]
+    (when (and line-type from to (not= from to))
+      (merge ends {:kind :arrow :arrow-type (if (= line-type :wavy) :wavy :none)
+                   :head :none :tail :none :line-type line-type}))))
 
 (defn curve-points [object]
   (when-let [data (prop object 0xa23)]
@@ -642,6 +664,13 @@
                     (when-let [arrow (legacy-retrosynthetic-arrow object (:style @result))]
                       (swap! result assoc-in [:objects id]
                              (merge common arrow {:style (merge (:style common) (:style arrow))})))
+                    (source/line-graphic? object)
+                    (when (pos? (number-prop object 0x11 1))
+                      (if-let [line (legacy-line object)]
+                        (swap! result assoc-in [:objects id] (merge common line))
+                        (swap! result update :warnings (fnil conj [])
+                               {:kind :unsupported-graphic
+                                :message "An unsupported line graphic is retained in the ChemDraw source."})))
                     (source/shape-type object)
                     (when (pos? (number-prop object 0x11 1))
                       (if-let [shape (shapes/read-shape (source/shape-type object) (:properties object))]
@@ -1036,8 +1065,10 @@
              0xa35 (cdx/bytes (get head-codes (if retro? :full (arrows/head-shape object))) 2)
              0xa36 (cdx/bytes (get head-codes (if retro? :none (arrows/tail-shape object))) 2)
              0xa20 (size :head-length) 0xa30 (size :head-center) 0xa31 (size :head-width)
-             0xa01 (cdx/bytes (get {:solid 0 :dash 1 :bold 2 :wavy 4} (:line-type object :solid)) 2)
+             0xa01 (cdx/bytes (get line-codes (:line-type object :solid)) 2)
              0x807 (cdx/coordinate width)}
+      (get-in object [:style :bold-width]) (assoc 0x806 (cdx/coordinate (:bold-width style)))
+      (get-in object [:style :hash-spacing]) (assoc 0x809 (cdx/coordinate (:hash-spacing style)))
       (get-in object [:style :color]) (assoc 0x301 (cdx/bytes (color-id resources (get-in object [:style :color])) 2))
       arc (assoc 0xa21 (cdx/bytes (* 10 (:angle arc)) 2)
                  0x20d (point3 (:center arc))
@@ -1158,7 +1189,7 @@
 
 (defn patch-arrow [document resources id original object]
   (let [generated (object-tree document resources id object)
-        managed (cond-> [0xa08 0xa21 0x20d 0x20e 0x20f 0xa23 0xa33 0xa34 0xa3b]
+        managed (cond-> [0x806 0x809 0xa08 0xa21 0x20d 0x20e 0x20f 0xa23 0xa33 0xa34 0xa3b]
                   (= 0x8007 (:tag original)) (into [0xa00 0xa02 0x204]))
         properties (:properties generated)
         ;; Keep source flags for closure, fill, shading and double curves.

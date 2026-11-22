@@ -50,6 +50,12 @@
        (= 7 (cdx/integer (get properties 0xa00 [0]) false))
        (= 8 (cdx/integer (get properties 0xa07 [0]) false))))
 
+(defn line-graphic? [{:keys [tag properties] :as object}]
+  (and (= tag 0x8007) (not (superseded-graphic? object))
+       (not (seq (get properties 0xe)))
+       (= 1 (cdx/integer (get properties 0xa00 [0]) false))
+       (zero? (cdx/integer (get properties 0xa02 [0]) false))))
+
 (defn bracket-graphic? [object]
   (and (= 0x8007 (:tag object))
        (= 6 (cdx/integer (get-in object [:properties 0xa00] [0]) false))))
@@ -63,7 +69,8 @@
     0x8004 :nodes
     0x8005 :bonds
     (0x8006 0x8008 0x8021 0x8027) :objects
-    0x8007 (when (or (plus-symbol? object) (bracket-graphic? object) (shape-type object)) :objects)
+    0x8007 (when (or (plus-symbol? object) (line-graphic? object)
+                   (bracket-graphic? object) (shape-type object)) :objects)
     nil))
 
 (defn bracket-members [group]

@@ -13009,6 +13009,105 @@ test("recreate the reference ecdysteroid from a blank drawing and reopen both Ch
   await assertIdentity(epimer);
 });
 
+test("draw and edit free lines alongside a linked reaction", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const save = format => saveChainFixture(page, tools, "graphic-lines", format);
+  const identity = async () => (await save("smiles")).buffer.toString().trim();
+  const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  const heads = canvas.locator('[data-canvas-layer] path[fill="#000000"]');
+  await tool("Benzene");
+  await click(190, 350);
+  await tool("Ring");
+  await click(572, 350);
+  await countBonds(12);
+
+  await arrowStyle(tools, "Line");
+  await drag([255, 350], [508, 350]);
+  const first = shafts.first();
+  const flat = await first.getAttribute("d");
+  assert.equal(await heads.count(), 0);
+  assert.equal(await identity(), "C1CCCCC1.c1ccccc1");
+
+  await tool("Select");
+  await click(290, 350);
+  assert.equal(await page.getByRole("button", { name: "Reaction steps…", exact: true }).count(), 0);
+  await drag([290, 350], [290, 263]);
+  const moved = await first.getAttribute("d");
+  const screenDelta = await first.evaluate((path, [x, y]) => {
+    const transform = path.getScreenCTM();
+    const original = new DOMPoint(x, y).matrixTransform(transform);
+    const movedStart = path.getPointAtLength(0).matrixTransform(transform);
+    return [movedStart.x - original.x, movedStart.y - original.y];
+  }, pathPoints(flat)[0]);
+  near(screenDelta[0], 0, 0.01);
+  near(screenDelta[1], -87, 0.01);
+  const bend = canvas.locator('[data-arrow-handle=":bend"]');
+  const grip = await bend.evaluate(circle => {
+    const p = new DOMPoint(circle.cx.baseVal.value, circle.cy.baseVal.value).matrixTransform(circle.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.move(...grip);
+  await page.mouse.down();
+  await page.mouse.move(grip[0], grip[1] - 58, { steps: 5 });
+  await page.mouse.up();
+  const curved = await first.getAttribute("d");
+  assert.notEqual(curved, moved);
+  await canvas.press("ControlOrMeta+z");
+  await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
+  assert.equal(await first.getAttribute("d"), moved);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await page.getByRole("status").getByText("Redone", { exact: true }).waitFor();
+  assert.equal(await first.getAttribute("d"), curved);
+
+  await tool("Arrow");
+  await drag([255, 425], [508, 425]);
+  await tool("Select");
+  await click(290, 425);
+  await canvas.press("Enter");
+  const inspector = page.getByRole("dialog", { name: "Edit arrow" });
+  await inspector.getByLabel("Shaft", { exact: true }).selectOption({ label: "Dashed" });
+  await inspector.getByLabel("Line width (pt)", { exact: true }).fill("1.25");
+  await inspector.getByRole("button", { name: "Apply", exact: true }).click();
+  await inspector.waitFor({ state: "detached" });
+  near(Number(await shafts.nth(1).getAttribute("stroke-width")), 1.25);
+
+  await arrowStyle(tools, "Straight arrow");
+  await drag([255, 350], [508, 350]);
+  await page.getByRole("status").getByText("Reaction step linked", { exact: true }).waitFor();
+  await tool("Select");
+  await click(790, 548);
+  assert.equal(await heads.count(), 1);
+  assert.equal(await identity(), "c1ccccc1>>C1CCCCC1");
+  await screenshot(page, "graphic-lines.png");
+  const geometry = () => shafts.evaluateAll(paths => paths.map(path => [
+    path.getTotalLength(), Number(path.getAttribute("stroke-width")), path.getAttribute("stroke-dasharray"),
+  ]));
+  const expected = await geometry();
+  assert.equal(expected.length, 3);
+  assert.ok(expected[0][0] > expected[1][0] + 8);
+  assert.ok(expected[1][2]);
+  const files = [];
+  for (const format of ["cdx", "cdxml", "svg"]) files.push(await save(format));
+  files.push(resolve(import.meta.dirname, "../fixtures/native/graphic-lines-resaved.cdx"));
+  for (const input of files) {
+    await tools.getByText("File", { exact: true }).click();
+    await tool("New drawing");
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await countBonds(12);
+    assert.equal(await heads.count(), 1);
+    const actual = await geometry();
+    assert.equal(actual.length, expected.length);
+    actual.forEach(([length, width, dash], i) => {
+      near(length, expected[i][0], 0.2);
+      near(width, expected[i][1], 0.01);
+      assert.equal(dash, expected[i][2]);
+    });
+    assert.equal(await identity(), "c1ccccc1>>C1CCCCC1");
+  }
+});
+
 test("choose a pictured arrow style and bend through straight with a live snap override", async t => {
   const { page, canvas, tools, tool, click, point, drag } = await drawing(t);
   const arrow = tools.getByRole("button", { name: "Arrow", exact: true });
@@ -13016,7 +13115,7 @@ test("choose a pictured arrow style and bend through straight with a live snap o
   await arrow.press("ArrowDown");
   const choices = drawer.getByRole("button");
   await choices.first().waitFor();
-  assert.equal(await choices.count(), 10);
+  assert.equal(await choices.count(), 11);
   assert.equal(await drawer.locator("button svg").count(), await choices.count());
   assert.equal((await drawer.innerText()).trim(), "");
   assert.equal(await tools.getByRole("button", { name: "Curved arrow", exact: true }).count(), 1);

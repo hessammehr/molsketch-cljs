@@ -56,7 +56,7 @@ Pass `--properties` to the headless CLI to add `molecular-properties` to the sna
 | `math-formula` | Formula centre `pos:[x,y]`, LaTeX `tex`, optional `id` alias, `point-size` (defaults to the drawing's label size), and `style`. |
 | `set-math-formula` | Existing formula `id` or alias. Optional `tex`, `point-size` and `style`. Preserves the centre, rotation and frame scale. |
 | `plus` | `pos`, optional `id` alias and `style`. Assign the alias to `pluses` in a reaction step |
-| `arrow` | `from`, `to`, optional `bend` or `control` and optional `control2`, `id` alias, `style`, `arrow-type`, optional `equilibrium-ratio`, `shaft-spacing`, and `head-profile` |
+| `arrow` | `from`, `to`, optional `bend` or `control` and optional `control2`, `id` alias, `style`, `arrow-type`, optional `equilibrium-ratio`, `shaft-spacing`, and `head-profile`. Set `arrow-type` to `none` for a free line, or `wavy` for a wavy line. |
 | `shape` | `shape` of `"rectangle"` or `"oval"`, opposite bounding-box corners `from` and `to`, optional `id` alias and `style`. Use the alias as an `objects` item for transforms. |
 | `brackets` | Opposite corners `from` and `to`, optional `shape` of `"square"`, `"round"`, or `"curly"`, optional `id` alias and `style`. Address the pair as a `groups` item. |
 | `set-arrow` | `id` numeric/alias and `properties` for in-place appearance edits |

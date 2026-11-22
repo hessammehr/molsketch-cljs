@@ -395,10 +395,14 @@
             (throw (ex-info "Enter positive arrowhead dimensions within the line-width range" {}))))
         (when (and (not retro?) (> (:head-center head) (:head-length head)))
           (throw (ex-info "Head inset cannot exceed the head length" {})))))
-    (cond-> (merge object (select-keys settings (keys appearance-options)))
-      (= :none (:no-go settings)) (dissoc :no-go)
-      (seq dimensions) (update :style merge dimensions)
-      (seq shafts) (shaft-settings style shafts))))
+    (let [object (merge object (select-keys settings (keys appearance-options)))]
+      (cond-> object
+        (= :none (:no-go settings)) (dissoc :no-go)
+        (and (= :none (:arrow-type object))
+             (or (not= :none (head-shape object)) (not= :none (tail-shape object)) (= :cross (:no-go object))))
+        (assoc :arrow-type :normal)
+        (seq dimensions) (update :style merge dimensions)
+        (seq shafts) (shaft-settings style shafts)))))
 
 (defn equilibrium-arm [object path shape]
   (-> object (dissoc :arc :control :control2)

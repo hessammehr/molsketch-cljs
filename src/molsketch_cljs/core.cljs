@@ -2095,6 +2095,7 @@
    ["Equilibrium arrows" :equilibrium nil nil "Shift+A"]
    ["Resonance arrow" :both]
    ["Retrosynthesis arrow" :retrosynthetic]
+   ["Line" :none]
    ["Wavy line" :wavy nil nil "Alt+A"]
    ["No reaction" :no-go]
    ["Curved arrow" :normal :circular nil "Q"]
@@ -2674,6 +2675,7 @@
                (editor/curved-arrow-tool? state) "Drag from tail to head · Point at an atom or bond to snap"
                (reactions/participant-arrow-types (:arrow-style state :normal))
                "Drag from molecule to molecule or in their gap · Alt draws freely"
+               (#{:none :wavy} (:arrow-style state)) "Drag to draw a line"
                :else "Drag an arrow from tail to head"))
     :plus (if-let [{:keys [role molecule]} (get-in state [:plus-preview :link])]
             (str (cond

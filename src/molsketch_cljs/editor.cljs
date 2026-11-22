@@ -327,7 +327,7 @@
 
 (defn reaction-selection [document selection hover]
   (let [[kind id] hover]
-    (if (and (= :objects kind) (= :arrow (get-in document [:objects id :kind]))
+    (if (and (= :objects kind) (reactions/step-arrow? document id)
              (not (some #{id} (reaction-edit/selected-arrows document selection))))
       #{hover}
       selection)))

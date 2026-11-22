@@ -15,7 +15,7 @@
   (into {} (for [[index step] (map-indexed vector steps) arrow (:arrows step)] [arrow index])))
 
 (defn selected-arrows [document selection]
-  (sort (keep (fn [[kind id]] (when (and (= :objects kind) (= :arrow (get-in document [:objects id :kind]))) id))
+  (sort (keep (fn [[kind id]] (when (and (= :objects kind) (reactions/step-arrow? document id)) id))
               (m/expand-selection document selection))))
 
 (defn step-arrows [document selection]
@@ -218,7 +218,7 @@
 (defn pick [{:keys [base role active steps] :as draft} [kind id]]
   (let [object (when (= kind :objects) (get-in base [:objects id]))
         atom (case kind :nodes id :bonds (first (m/ends (get-in base [:bonds id]))) nil)
-        arrow? (= :arrow (:kind object))
+        arrow? (and object (reactions/step-arrow? base id))
         draft (dissoc draft :error :suggestion :attachment-warning)]
     (case role
       :new-step
