@@ -13,22 +13,8 @@
 (defn inside-box? [[left top right bottom] [x y]]
   (and (<= left x right) (<= top y bottom)))
 
-(defn- polygon-edges [polygon]
-  (mapv vector polygon (concat (rest polygon) [(first polygon)])))
-
 (defn- outline [vertices]
-  {:box (v/points-box vertices) :edges (polygon-edges vertices)})
-
-(defonce ^:private svg-coverage-cache (js/WeakMap.))
-
-(defn- coverage-outline [object]
-  (if (.has svg-coverage-cache object)
-    (.get svg-coverage-cache object)
-    (let [coverage (when-some [contours (svg-artwork/painted-polygons object)]
-                     (cond-> {:edges (into [] (mapcat polygon-edges) contours)}
-                       (seq contours) (assoc :box (v/points-box (mapcat identity contours)))))]
-      (.set svg-coverage-cache object coverage)
-      coverage)))
+  {:box (v/points-box vertices) :edges (v/polygon-edges vertices)})
 
 (def ^:private boundary-slop 1e-8)
 
@@ -48,7 +34,7 @@
 
 (defn inside-polygon? [polygon point]
   (when (>= (count polygon) 3)
-    (inside-edges? (bound-segments (polygon-edges polygon) boundary-slop) point)))
+    (inside-edges? (bound-segments (v/polygon-edges polygon) boundary-slop) point)))
 
 (defonce ^:private bond-hit-cache (js/WeakMap.))
 (defonce ^:private overlapping-bonds-cache (js/WeakMap.))
@@ -124,7 +110,7 @@
                                     middle (some-> (mapv first edges)
                                                    (crossings/clip-half-plane #(- (position %) trim))
                                                    (crossings/clip-half-plane #(- length trim (position %))))]
-                                (when middle {:id id :box (v/points-box middle) :edges (polygon-edges middle)}))))))
+                                (when middle (assoc (outline middle) :id id)))))))
                   (bond-outlines document true))]
         (.set bond-brush-cache document outlines)
         outlines)))
@@ -291,7 +277,7 @@
   (let [distance (object-distance document point limit entry)]
     (if (and (#{:svg-artwork :math-formula} kind)
              (or (< distance limit) (svg-artwork/overflow-visible? object)))
-      (if-let [coverage (coverage-outline object)]
+      (if-let [coverage (svg-artwork/painted-outline object)]
         (when (:box coverage) (outline-distance coverage point limit))
         distance)
       distance)))
@@ -345,7 +331,7 @@
       :bracket (let [stroke {:stroke (:color style) :stroke-width (:line-width style)}]
                  (concat (map (comp outline v/box-corners) label-boxes)
                          (mapcat #(path-sweep-outlines % false stroke nil) paths)))
-      (:svg-artwork :math-formula) (if-let [painted (coverage-outline object)]
+      (:svg-artwork :math-formula) (if-let [painted (svg-artwork/painted-outline object)]
                                     (when (:box painted) [painted])
                                     [(frame)])
       (:text :plus :raster-artwork) [(frame)]
@@ -427,7 +413,7 @@
 
 (defn lasso [document polygon]
   (if (< (count polygon) 3) #{}
-    (let [prepared (bound-segments (polygon-edges polygon) boundary-slop)
+    (let [prepared (bound-segments (v/polygon-edges polygon) boundary-slop)
           bounds (v/points-box polygon)
           inside? (lasso-hit-test prepared bounds)
           layout (object-picking document)]

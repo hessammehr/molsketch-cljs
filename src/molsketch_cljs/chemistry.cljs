@@ -8,7 +8,6 @@
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.bridges :as bridges]
             [molsketch-cljs.cip :as cip]
-            [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.hydrogens :as hydrogens]
             [molsketch-cljs.mechanism-arrows :as mechanism-arrows]
@@ -701,21 +700,6 @@
         axis (mapv #(get-in document [:nodes % :pos]) (m/ends bond))]
     {:axis axis :box (v/segment-box axis radius) :radius radius}))
 
-(defn- strokes-too-close? [{[a b :as axis] :axis radius :radius}
-                           {[c d :as other] :axis other-radius :radius}]
-  (or (crossings/crossing-point [axis other])
-      (< (min (v/distance-line-section a b c) (v/distance-line-section a b d)
-              (v/distance-line-section c d a) (v/distance-line-section c d b))
-         (+ radius other-radius))))
-
-(defn- ink-contact? [{:keys [axis box] :as a} {other-axis :axis other-box :box :as b}]
-  (and box other-box (v/boxes-intersect? box other-box)
-       (cond
-         (and axis other-axis) (strokes-too-close? a b)
-         axis (v/stroke-intersects-box? axis (:radius a) other-box)
-         other-axis (v/stroke-intersects-box? other-axis (:radius b) box)
-         :else true)))
-
 (defn- chemical-ink [document atoms bonds]
   (into {}
         (concat
@@ -744,7 +728,7 @@
         obstacles (into (mapv vector (vals stationary))
                         (keep (fn [id]
                                 (when-not (or (following id) (m/background-artwork? document id))
-                                  (not-empty (mapv #(hash-map :box %) (drawing/object-ink-boxes document id))))))
+                                  (not-empty (drawing/object-ink-regions document id)))))
                         (keys (:objects document)))
         before (chemical-ink original atoms bonds)]
     (fn [candidate]
@@ -752,8 +736,8 @@
                 ;; Existing contacts remain valid. Treat an arrow or graphic
                 ;; as one obstacle even when its ink is represented in strips.
                 (not-any? (fn [regions]
-                            (and (some #(ink-contact? ink %) regions)
-                                 (not-any? #(ink-contact? (before item) %) regions))) obstacles))
+                            (and (some #(drawing/ink-contact? ink %) regions)
+                                 (not-any? #(drawing/ink-contact? (before item) %) regions))) obstacles))
               (chemical-ink candidate atoms bonds)))))
 
 (defn- clear-cleanup-placement [document original cleaned]

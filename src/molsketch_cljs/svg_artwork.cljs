@@ -6,7 +6,8 @@
             [molsketch-cljs.formats.xml :as xml]
             [molsketch-cljs.embedded-artwork :as artwork]
             [molsketch-cljs.raster-artwork :as raster-artwork]
-            [molsketch-cljs.svg-styles :as styles]))
+            [molsketch-cljs.svg-styles :as styles]
+            [molsketch-cljs.util :as v]))
 
 (def svg-uri "http://www.w3.org/2000/svg")
 
@@ -197,12 +198,25 @@
      (-> (svg-node tree ids prefix)
          (update 1 #(assoc % :x 0 :y 0 :width w :height h)))]))
 
-(defn painted-polygons
-  "Return the SVG's painted contours, or nil when its coverage cannot be measured."
-  [object]
+(defn- painted-polygons [object]
   (try
     (let [unsupported? (volatile! false)
           warn! (fn [message] (when-not (= "partial SVG opacity" message) (vreset! unsupported? true)))
           items (svg-geometry/scene (render object "ink-") warn! svg-geometry/measure-text)]
       (when-not @unsupported? (clipping/painted-polygons items)))
     (catch :default _ nil)))
+
+(defonce ^:private painted-outlines (js/WeakMap.))
+
+(defn painted-outline
+  "Return the occupied SVG region, including boundaries around transparent holes."
+  [object]
+  (if (.has painted-outlines object)
+    (.get painted-outlines object)
+    (let [outline (when-some [contours (painted-polygons object)]
+                    (let [edges (into [] (mapcat v/polygon-edges) contours)]
+                      (cond-> {:edges edges}
+                        (seq contours) (assoc :box (v/points-box (mapcat identity contours))
+                                              :boundary (mapv #(vector % (v/segment-box % 0)) edges)))))]
+      (.set painted-outlines object outline)
+      outline)))

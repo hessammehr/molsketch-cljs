@@ -1366,6 +1366,40 @@
       (path-ink-boxes (shapes/path object s) (/ (shapes/stroke-width object s) 2))
       (#{:shape :text :plus :bracket} kind) [(bounds document [] [id])])))
 
+(defn object-ink-regions [document id]
+  (let [{:keys [kind] :as object} (get-in document [:objects id])]
+    (if-some [outline (when (#{:svg-artwork :math-formula} kind) (svg-artwork/painted-outline object))]
+      (when (:box outline) [outline])
+      (mapv #(hash-map :box %) (object-ink-boxes document id)))))
+
+(defn- axes-contact? [[a b :as axis] [c d :as other] reach]
+  (or (crossings/crossing-point [axis other])
+      (< (min (v/distance-line-section a b c) (v/distance-line-section a b d)
+              (v/distance-line-section c d a) (v/distance-line-section c d b))
+         reach)))
+
+(defn- outline-contact? [{:keys [axis radius box]} {:keys [edges boundary]}]
+  (let [points (or axis [(subvec box 0 2)])]
+    (or (some #(v/inside-polygon? edges %) points)
+        (some (fn [[[a b :as edge] extent]]
+                (and (v/boxes-intersect? box extent)
+                     (if axis
+                       (axes-contact? axis edge (max radius 1e-8))
+                       (v/segment-intersects-box? a b box))))
+              boundary))))
+
+(defn ink-contact?
+  "Test a stroke or label box against another stroke, a box, or a painted outline."
+  [{:keys [axis radius box] :as ink}
+   {other-axis :axis other-radius :radius other-box :box :as obstacle}]
+  (and box other-box (v/boxes-intersect? box other-box)
+       (cond
+         (:edges obstacle) (outline-contact? ink obstacle)
+         (and axis other-axis) (axes-contact? axis other-axis (+ radius other-radius))
+         axis (v/stroke-intersects-box? axis radius other-box)
+         other-axis (v/stroke-intersects-box? other-axis other-radius box)
+         :else true)))
+
 (defonce ^:private foreground-ink-cache (js/WeakMap.))
 
 (defn- foreground-ink [document]
@@ -1373,7 +1407,7 @@
       (let [ink (into {}
                       (for [[id object] (:objects document)
                             :when (and (m/layerable-artwork? object) (not (m/background-artwork? document id)))]
-                        [id (vec (object-ink-boxes document id))]))]
+                        [id (object-ink-regions document id)]))]
         (.set foreground-ink-cache document ink)
         ink)))
 
@@ -1382,14 +1416,10 @@
    (foreground-artwork-across document (map #(vector % radius) axes)))
   ([document strokes]
    (when-let [ink (not-empty (foreground-ink document))]
-     (let [strokes (mapv (fn [[axis radius]] [axis radius (v/segment-box axis radius)]) strokes)]
+     (let [strokes (mapv (fn [[axis radius]] {:axis axis :radius radius :box (v/segment-box axis radius)}) strokes)]
        (into #{}
-             (keep (fn [[id boxes]]
-                     (when (some (fn [[axis radius extent]]
-                                   (some #(and (v/boxes-intersect? extent %)
-                                               (v/stroke-intersects-box? axis radius %))
-                                         boxes))
-                                 strokes)
+             (keep (fn [[id regions]]
+                     (when (some (fn [stroke] (some #(ink-contact? stroke %) regions)) strokes)
                        id)))
              ink)))))
 

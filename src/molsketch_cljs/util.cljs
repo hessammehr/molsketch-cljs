@@ -42,6 +42,9 @@
 
 (defn box-corners [[l t r b]] [[l t] [r t] [r b] [l b]])
 
+(defn polygon-edges [points]
+  (mapv vector points (concat (rest points) [(first points)])))
+
 (defn points-box [points]
   (let [xs (map first points) ys (map second points)]
     [(apply min xs) (apply min ys) (apply max xs) (apply max ys)]))

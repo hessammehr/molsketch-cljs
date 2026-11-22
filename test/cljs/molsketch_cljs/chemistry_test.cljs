@@ -14,6 +14,7 @@
             [molsketch-cljs.formats.native :as native]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.shapes :as shapes]
+            [molsketch-cljs.svg-artwork :as svg-artwork]
             [molsketch-cljs.util :as v]
             [molsketch-cljs.model-test :refer [ethanol]]
             ["fs" :as fs]))
@@ -706,6 +707,11 @@
     (let [base (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [4 0]}}) (m/connect 1 2))
           box (fn [a b] (assoc (shapes/from-corners :rectangle a b) :filled? true))
           panel (box [5.5 -1] [10 1])
+          svg-panel (fn [ink]
+                      (let [source (str "<svg xmlns='http://www.w3.org/2000/svg' width='4.5pt' height='2pt' "
+                                        "viewBox='0 0 4.5 2'>" ink "</svg>")
+                            [graphic] (svg-artwork/from-source source)]
+                        (merge graphic (select-keys panel [:center :major :minor]))))
           note (assoc base :objects {8 {:kind :text :pos [0 0] :text "TLC"}})
           [l top _ bottom] (drawing/bounds note [] [8])
           note (assoc-in note [:objects 8 :pos] [(- 5.5 l) (- (/ (+ top bottom) 2))])
@@ -714,6 +720,8 @@
           middle (/ (+ top bottom) 2)
           label-blocker (box [(+ right 1) (- middle 0.6)] [(+ right 7) (+ middle 0.6)])
           cases [[(assoc base :objects {8 panel}) true]
+                 [(assoc base :objects {8 (svg-panel "<rect width='4.5' height='2'/>")}) true]
+                 [(assoc base :objects {8 (svg-panel "<rect width='4.5' height='0.2'/>")}) false]
                  [note true]
                  [(assoc-in base [:nodes 8] {:pos [10 0] :elem :N}) true]
                  [(assoc labelled :objects {8 label-blocker}) true]

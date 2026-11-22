@@ -94,7 +94,9 @@
         sweep (selection/sweep-visibility drawing [-1 40] [101 40])
         exposed? (fn [from to] (sweep [:nodes 1] (mapv #(/ (inc %) 102) [from to])))
         charge (editor/arm-annotation (editor/create drawing) :circle-plus)
-        pointed (fn [site] (editor/document (editor/pointer-down charge site {})))]
+        pointed (fn [site] (editor/document (editor/pointer-down charge site {})))
+        obstruction (fn [a b radius] (drawing/foreground-artwork-across drawing [[a b]] radius))
+        outline (first (drawing/object-ink-regions drawing 3))]
     (is (= [0 3] (ink [0.5 40]) (ink [17 40]) (ink [82 40])))
     (is (= [1e-8 nil] (ink [34 40]) (ink [94 40])))
     (is (= [0 3] (selection/object-hit drawing [34 40] 1)))
@@ -105,7 +107,15 @@
     (is (false? (exposed? 14 19)))
     (is (exposed? 32 37))
     (is (false? (exposed? 80 86)))
-    (is (exposed? 92 97)))
+    (is (exposed? 92 97))
+    (is (= #{} (obstruction [30 30] [40 46] 0.2)))
+    (is (= #{3} (obstruction [67 40] [92 40] 0.2)))
+    (is (= #{} (obstruction [22.25 30] [22.25 50] 0.2)))
+    (is (= #{3} (obstruction [22.25 30] [22.25 50] 0.3)))
+    (is (= #{} (obstruction [95 60] [95 64] 0.2)))
+    (is (not (drawing/ink-contact? {:box [28 30 44 48]} outline)))
+    (is (drawing/ink-contact? {:box [19 31 26 43]} outline))
+    (is (drawing/ink-contact? {:box [65 24 91 55]} outline)))
   (let [[object] (svg-artwork/from-source
                   (str "<svg xmlns='http://www.w3.org/2000/svg' width='100pt' height='80pt' "
                        "viewBox='0 0 100 80' overflow='visible'>"

@@ -12003,6 +12003,87 @@ test("fuse rings away from a foreground panel or draw over it as a backdrop", as
   }
 });
 
+test("fuse a ring and a template through the clear interior of an SVG frame", async t => {
+  const { page, canvas, tools, tool, drag, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  await tool("Bond");
+  await drag([400, 240], [436, 240]);
+  await countBonds(1);
+  const original = await lineGeometry(canvas);
+  const [clientX, clientY] = await point([418, 35]);
+  const transfer = await page.evaluateHandle(() => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="205pt" height="140pt" viewBox="0 0 205 140">' +
+      '<rect x="1" y="1" width="203" height="138" fill="none" stroke="#61745E" stroke-width="1"/></svg>';
+    const data = new DataTransfer();
+    data.items.add(new File([svg], "hollow-frame.svg", { type: "image/svg+xml" }));
+    return data;
+  });
+  await canvas.dispatchEvent("drop", { dataTransfer: transfer, clientX, clientY });
+  await transfer.dispose();
+  const frame = canvas.locator("[data-svg-artwork]");
+  await frame.waitFor();
+  const position = await frame.getAttribute("transform");
+  const seam = await point([418, 240]);
+  const startRing = async () => {
+    await tool("Ring");
+    await page.mouse.move(...seam);
+    await page.mouse.down();
+    await page.mouse.move(...await point([418, 216]), { steps: 4 });
+  };
+  const blocker = canvas.locator("[data-ring-artwork]");
+  await startRing();
+  await blocker.waitFor();
+  await status.getByText(/Ring would overlap foreground artwork/).waitFor();
+  await page.mouse.up();
+  await countBonds(1);
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  await tool("Select");
+  await drag([580, 205], [580, 415]);
+  const moved = await frame.getAttribute("transform");
+  assert.notEqual(moved, position);
+  await startRing();
+  await countBonds(6);
+  await blocker.waitFor({ state: "detached" });
+  await page.mouse.up();
+  const ring = await lineGeometry(canvas);
+  assert.deepEqual(ring[0], original[0]);
+
+  await canvas.press("Shift+t");
+  await page.getByRole("dialog", { name: "Drawing templates" }).getByRole("button", { name: "Decalin", exact: true }).click();
+  await page.getByRole("button", { name: "Choose join site…", exact: true }).click();
+  const join = page.getByRole("dialog", { name: "Template join site" });
+  await join.getByRole("button", { name: "Ring bond 5–6", exact: true }).press("Enter");
+  await join.waitFor({ state: "detached" });
+  await page.mouse.move(...seam);
+  await countBonds(16);
+  await blocker.waitFor({ state: "detached" });
+  await screenshot(page, "template-fusion-through-svg-frame.png");
+  await page.mouse.click(...seam);
+  await status.getByText("Fused Decalin", { exact: true }).waitFor();
+  const fused = await lineGeometry(canvas);
+  assert.deepEqual(fused.slice(0, 6), ring);
+  assert.equal(await frame.getAttribute("transform"), moved);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(6);
+  assert.deepEqual(await lineGeometry(canvas), ring);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(16);
+  assert.deepEqual(await lineGeometry(canvas), fused);
+  await tool("Select");
+  await screenshot(page, "fused-rings-through-svg-frame.png");
+
+  const save = format => saveChainFixture(page, tools, "rings-through-svg-frame", format);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(16);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "C1CCC2CC3CCCCC3CC2C1");
+  }
+});
+
 test("preview and sprout a bond into the clear terminal direction", async t => {
   const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
   await tool("Bond");
