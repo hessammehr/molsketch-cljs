@@ -15160,6 +15160,100 @@ test("type and expand condensed chains on either side of hand-drawn rings", asyn
   }
 });
 
+test("type and expand an asymmetric counted linker between two existing bonds", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const middle = [486, 360];
+  const ends = [[337, 328], [640, 328]];
+  await tool("Bond");
+  await page.keyboard.down("Alt");
+  await drag(ends[0], middle);
+  await drag(middle, ends[1]);
+  await drag(ends[1], [674, 310]);
+  await page.keyboard.up("Alt");
+  await countBonds(3);
+  const original = await lineGeometry(canvas);
+  const file = tools.getByText("File", { exact: true });
+  const label = canvas.locator("text").filter({ hasText: /^O\[CH2\]2NH$/ });
+  const input = page.getByRole("textbox", { name: "Atom or label", exact: true });
+  const status = page.getByRole("status");
+  const save = (format, name = "typed-counted-linker") => saveChainFixture(page, tools, name, format);
+  const identity = async () => (await save("smiles")).buffer.toString().trim();
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await save("cdxml", "typed-linker-unedited");
+
+  await tool("Text");
+  await click(...middle);
+  await input.fill("O[CH₂]₂NH");
+  await label.waitFor();
+  await input.press("Escape");
+  await input.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await page.mouse.move(...await point(middle));
+  await canvas.press("t");
+  await input.fill("O[CH₂]₂NH");
+  await label.waitFor();
+  await input.press("Enter");
+  await input.waitFor({ state: "detached" });
+  await tool("Select");
+  await click(918, 520);
+
+  const expected = "CCNCCOC";
+  assert.equal(await identity(), expected);
+  const checkLabel = async () => {
+    assert.deepEqual(await label.locator("tspan").evaluateAll(runs => runs
+      .filter(run => Number(run.getAttribute("font-size")) < 10 && /^\d$/.test(run.textContent))
+      .map(run => run.textContent)), ["2", "2"]);
+    const geometry = await lineGeometry(canvas);
+    assert.deepEqual(geometry.slice(2), original.slice(2));
+    assert.ok(geometry.slice(0, 2).every(line => bondLength(line) > 5));
+  };
+  await checkLabel();
+  await screenshot(page, "typed-counted-linker.png");
+  const exports = [];
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    exports.push(await save(format));
+    if (format !== "svg") await status.getByText(/stack their text/).waitFor();
+  }
+  for (const saved of exports) {
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator('input[type="file"]').setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(3);
+    await checkLabel();
+    assert.equal(await identity(), expected);
+    await label.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Expand abbreviation", exact: true }).click();
+    await countBonds(6);
+    await click(915, 520);
+    assert.equal(await identity(), expected);
+    if (saved.name.endsWith(".cdxml")) await save("cdxml", "typed-counted-linker-expanded");
+    await canvas.press("ControlOrMeta+z");
+    await countBonds(3);
+    await checkLabel();
+  }
+
+  const mirrored = canvas.locator("text").filter({ hasText: /^HN\[CH2\]2O$/ });
+  await canvas.press("ControlOrMeta+a");
+  await canvas.press("x");
+  await mirrored.waitFor();
+  await click(918, 520);
+  assert.equal(await identity(), expected);
+  const reflected = [];
+  for (const format of ["svg", "cdx", "cdxml"]) reflected.push(await save(format, "typed-counted-linker-reflected"));
+  for (const saved of reflected) {
+    await file.click();
+    await tools.locator('input[type="file"]').setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await mirrored.waitFor();
+    assert.equal(await identity(), expected);
+    await canvas.press("ControlOrMeta+a");
+    await canvas.press("x");
+    await label.waitFor();
+  }
+});
+
 test("draw a Boc-protected chiral bromopyrrolidine with a labelled nitrogen", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   await page.setViewportSize({ width: 1204, height: 850 });

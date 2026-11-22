@@ -205,23 +205,54 @@
       (when (and known (not (:isolated? known))) known))))
 
 (def ^:private chain-piece
-  #"^(CH2|NH|O|S)|^(?:\(((?:CH2|NH|O|S)+)\)|\[((?:CH2|NH|O|S)+)\])([1-9][0-9]?)")
+  #"^(CH2|H2C|NH|HN|O|S)|^(?:\(((?:CH2|H2C|NH|HN|O|S)+)\)|\[((?:CH2|H2C|NH|HN|O|S)+)\])([1-9][0-9]?)")
 
-(defn- read-chain [label]
+(defn- read-chain [label & [linker?]]
   (when (and (string? label) (<= (count label) 80))
-    (loop [remaining label, elements [], mirrored ()]
-      (if-let [tail (when (seq elements) (terminal-fragment remaining))]
-        {:elements elements :tail tail :mirrored (apply str (mirror-end remaining) mirrored)}
-        (when-let [[token unit round square repeat-count] (re-find chain-piece remaining)]
-          (let [parts (if unit [unit] (re-seq #"CH2|NH|O|S" (or round square)))
-                copies (if unit 1 (js/Number repeat-count))
-                length (+ (count elements) (* copies (count parts)))
-                backwards (if unit (get reverse-unit unit unit)
-                             (str (if round "(" "[") (apply str (reverse parts)) (if round ")" "]") repeat-count))]
-            (when (<= length 64)
-              (recur (subs remaining (count token))
-                     (into elements (comp cat (map chain-atoms)) (repeat copies parts))
-                     (conj mirrored backwards)))))))))
+    (let [atoms (if linker? (assoc chain-atoms "H2C" :C "HN" :N) chain-atoms)
+          reverse-unit (if linker? (assoc reverse-unit "H2C" "CH2" "HN" "NH") reverse-unit)]
+      (loop [remaining label, elements [], mirrored ()]
+        (let [tail (when (and (not linker?) (seq elements)) (terminal-fragment remaining))]
+          (cond
+            tail {:elements elements :tail tail :mirrored (apply str (mirror-end remaining) mirrored)}
+            (empty? remaining) (when linker? {:elements elements :mirrored (apply str mirrored)})
+            :else (when-let [[token unit round square repeat-count] (re-find chain-piece remaining)]
+                    (let [parts (if unit [unit] (re-seq #"CH2|H2C|NH|HN|O|S" (or round square)))
+                          copies (if unit 1 (js/Number repeat-count))
+                          length (+ (count elements) (* copies (count parts)))
+                          backwards (if unit (get reverse-unit unit unit)
+                                       (str (if round "(" "[") (apply str (reverse parts)) (if round ")" "]") repeat-count))]
+                      (when (and (<= length 64) (every? atoms parts))
+                        (recur (subs remaining (count token))
+                               (into elements (comp cat (map atoms)) (repeat copies parts))
+                               (conj mirrored backwards)))))))))))
+
+(defn linker-formula [label]
+  (when (and (string? label) (re-find #"[\])][1-9]" label))
+    (let [{:keys [elements] :as chain} (read-chain label true)]
+      (when (<= 2 (count elements)) chain))))
+
+(defn- linker-path [{:keys [nodes bonds] :as graph} a b]
+  (when (and (= (dec (count nodes)) (count bonds))
+             (every? m/plain-single-bond? (vals bonds)))
+    (loop [current a previous nil elements []]
+      (when-let [{:keys [elem charge isotope radical]} (get nodes current)]
+        (when (and (zero? (or charge 0)) (zero? (or radical 0)) (nil? isotope)
+                   (< (count elements) (count nodes)))
+          (let [elements (conj elements (or elem :C))
+                next (disj (m/neighbours graph current) previous)]
+            (if (= current b)
+              (when (= (count nodes) (count elements)) elements)
+              (when (= 1 (count next))
+                (recur (first next) current elements)))))))))
+
+(defn oriented-linker-label [{:keys [label abbreviation abbreviation-axis] :as node}]
+  (when (and abbreviation-axis (= 2 (count (:ports abbreviation))))
+    (when-let [{:keys [elements mirrored]} (linker-formula label)]
+      (when (not= elements (reverse elements))
+        (let [[a b] (sort-by #(m/abbreviation-port-point node (:pos %)) (:ports abbreviation))]
+          (when (= (reverse elements) (linker-path abbreviation (:atom a) (:atom b)))
+            mirrored))))))
 
 (defn known-label? [label]
   (or (contains? standard label) (some? (read-chain label))))

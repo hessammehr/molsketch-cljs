@@ -117,6 +117,50 @@
     (doseq [i (range (count nodes)), j (range i)]
       (is (> (v/distance (:pos (nodes i)) (:pos (nodes j))) 0.6) label))))
 
+(deftest counted-linkers-bind-two-ordered-plain-bonds
+  (let [base (-> (assoc m/blank :nodes {1 {:pos [25 70]} 2 {:pos [68 78]} 3 {:pos [112 70]}})
+                 (m/connect 2 3)
+                 (m/connect 1 2))
+        properties (atoms/parse-label "O(CH₂)₂NH")
+        edit (fn [document] (editor/edit-atom-label document 2 (atoms/update-node (get-in document [:nodes 2]) properties) properties))
+        result (edit base)
+        {:keys [nodes bonds ports]} (get-in result [:nodes 2 :abbreviation])
+        expanded (abbreviations/expand result 2)
+        reflected (arrange/reflect result (m/all-items result) :x)
+        text #(str/join (map :text (drawing/atom-runs % 2)))]
+    (is (= [:O :C :C :N] (mapv (comp :elem val) (sort-by key nodes))))
+    (is (= 3 (count bonds)))
+    (is (= [1 4] (mapv :atom ports)))
+    (is (= [1 0] (mapv #(m/bond-port (get-in result [:bonds %]) 2) [4 5])))
+    (is (= #{1} (set (filter #{1 3} (m/neighbours expanded 2)))))
+    (is (= (select-keys (:nodes base) [1 3]) (select-keys (:nodes expanded) [1 3])))
+    (is (= "O(CH2)2NH" (text result)))
+    (is (= "HN(CH2)2O" (text reflected)))
+    (is (= "HN(CH2)2O" (text (cdxml/read (cdxml/write reflected)))))
+    (is (thrown-with-msg? js/Error #"two plain single attachment bonds"
+          (edit (assoc-in base [:bonds 4 :order] 2))))
+    (is (thrown-with-msg? js/Error #"Keep atoms with maps"
+          (edit (assoc-in base [:nodes 2 :stereo-group] [:absolute]))))))
+
+(deftest native-counted-linker-preserves-chemistry-when-chemdraw-reflows-its-text
+  (async done
+    (let [open #(cdxml/read (fs/readFileSync % "utf8"))
+          authored (open "test/fixtures/transfer/typed-counted-linker.cdxml")
+          resaved (open "test/fixtures/native/typed-counted-linker.cdxml")
+          label (get-in resaved [:nodes 2])
+          hidden (:nodes (:abbreviation label))
+          ports (get-in label [:abbreviation :ports])]
+      (is (= "O[CH2]2NH" (:label label)))
+      (is (= :below (:label-alignment label)))
+      (is (= [:O :N] (mapv #(get-in hidden [(:atom %) :elem]) ports)))
+      (is (every? #(< (v/distance (get-in authored [:nodes % :pos]) (get-in resaved [:nodes % :pos])) 0.006)
+                  (keys (:nodes authored))))
+      (is (some #(str/includes? % "stack their text") (cdxml/export-warnings authored)))
+      (-> (js/Promise.all #js [(chemistry/write-smiles authored) (chemistry/write-smiles resaved)])
+          (.then #(is (= ["CCNCCOC" "CCNCCOC"] (vec (array-seq %)))))
+          (.catch #(is false (str %)))
+          (.finally done)))))
+
 (deftest condensed-chains-specify-their-bond-path-and-repeat-direction
   (doseq [[input forward backwards elements]
           [["O(CH₂)₃OH" "O(CH2)3OH" "HO(CH2)3O" [:O :C :C :C :O]]

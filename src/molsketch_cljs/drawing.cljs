@@ -39,22 +39,30 @@
   (mapv (fn [part] {:text part :face (if (re-matches #"[0-9]+" part) 32 0)})
         (re-seq #"[0-9]+|[^0-9]+" text)))
 
+(defn- formula-in-style [runs text]
+  (if (= 1 (count runs))
+    [(assoc (first runs) :text text)]
+    (let [[style & more] (map #(-> (dissoc % :text :start :formula?) (update :face (fnil bit-and 0) 31)) runs)]
+      (when (and style (every? #{style} more))
+        (mapv #(merge style (update % :face bit-or (:face style 0))) (formula-runs text))))))
+
 (defn- compute-atom-runs [document id]
   (let [{:keys [elem label mol-alias label-runs label-face label-visibility hide-hydrogens? charge isotope radical element-list]
          :or {elem :C charge 0 label-face 0} :as node} (get-in document [:nodes id])
         hydrogen-isotope (when (= elem :H) (get {2 "D" 3 "T"} isotope))
+        facing (abbreviations/oriented-linker-label node)
         marks (into #{} (map :symbol) (symbols/marks node))]
     (cond
       (m/attachment-point? node) []
       mol-alias [{:text mol-alias :face label-face}]
-      (seq label-runs) label-runs
+      (seq label-runs) (or (when facing (formula-in-style label-runs facing)) label-runs)
       (and (nil? label) (not= label-visibility :show) (= elem :C) (zero? charge) (nil? isotope) (not (pos? (or radical 0)))
            (seq (m/neighbours document id))) []
       :else (let [h (m/hydrogens document id)]
               (mapv #(update % :face (fn [face] (bit-or label-face (or face 0))))
                     (concat (when (and isotope (not hydrogen-isotope)) [{:text (str isotope) :face 64}])
                             (cond element-list [{:text (atoms/element-list-text element-list)}]
-                                  label (formula-runs label)
+                                  label (formula-runs (or facing label))
                                   :else [{:text (or hydrogen-isotope (name elem))}])
                             (when (and (not label) (not element-list) (not hide-hydrogens?) (pos? h))
                               (cond-> [{:text "H"}] (> h 1) (conj {:text (str h) :face 32})))
@@ -194,11 +202,7 @@
 
 (defn- outward-formula [node runs]
   (when-let [text (abbreviations/outward-label (:label node) (:abbreviation node))]
-    (if (= 1 (count runs))
-      [(assoc (first runs) :text text)]
-      (let [[style & more] (map #(-> (dissoc % :text :start :formula?) (update :face (fnil bit-and 0) 31)) runs)]
-        (when (and style (every? #{style} more))
-          (mapv #(merge style (update % :face bit-or (:face style 0))) (formula-runs text)))))))
+    (formula-in-style runs text)))
 
 (defn- layout-label [document id canonical-runs]
   (let [node (get-in document [:nodes id])

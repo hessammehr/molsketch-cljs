@@ -1,5 +1,6 @@
 (ns molsketch-cljs.construction
   (:require [clojure.set :as set]
+            [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.drawing :as drawing]
@@ -611,3 +612,49 @@
             (add-chain-path document atom nil points)))]
     (assoc result :selection (into (set/difference (m/all-items (:document result)) (m/all-items document))
                                    (map #(vector :nodes %) atoms)))))
+
+(defn- linker-frame [document node ends elements flip?]
+  (let [[from to] (mapv #(get-in document [:nodes % :pos]) ends)
+        axis (v/displacement from to)
+        length (get-in document [:style :bond-length])
+        step (v/normalize axis length)
+        origin (:pos node)
+        local #(v/scale (v/rotate-degrees (v/displacement origin %) (- (v/angle axis))) (/ 1 length))
+        points (fit-chain (chain-points from (inc (count elements)) 1 0 flip?) to)
+        positions (map local (butlast (rest points)))
+        ids (range 1 (inc (count elements)))
+        graph (abbreviations/fragment (map #(into [%1] %2) elements positions) (partition 2 1 ids))]
+    (assoc node :abbreviation-axis (v/translate origin step)
+           :abbreviation (assoc graph :ports [{:atom 1 :pos (local from)}
+                                             {:atom (count elements) :pos (local to)}])
+           :replace-source-atom? true)))
+
+(defn typed-linker
+  "Put a counted chain behind a label and bind its ends to the existing plain bonds."
+  [document id node {:keys [label elements]}]
+  (let [external (abbreviations/external-bonds document id)
+        old (get-in document [:nodes id])]
+    (when-not (and (= 2 (count external)) (every? (comp m/plain-single-bond? val) external))
+      (throw (ex-info "A counted linker needs two plain single attachment bonds" {:atom id})))
+    (when (or (abbreviations/linked-hidden-atoms document #{id})
+              (some old [:tetrahedral-order :stereo-group :mol-parity :chemical-symbols]))
+      (throw (ex-info "Keep atoms with maps, stereochemistry or electron marks explicit" {:atom id})))
+    (let [peer #(first (remove #{id} (m/ends (val %))))
+          external (sort-by #(get-in document [:nodes (peer %) :pos]) external)
+          [a b :as ends] (mapv peer external)
+          before (m/delete-selection document #{[:nodes id]})
+          with-ports (reduce (fn [doc [index [bond _]]]
+                               (update-in doc [:bonds bond] m/set-bond-port id index))
+                             document (map-indexed vector external))
+          [from to] (mapv #(get-in document [:nodes % :pos]) ends)
+          [[dx dy] [ax ay]] [(v/displacement from to) (v/displacement from (:pos node))]
+          flip? (pos? (- (* dx ay) (* dy ax)))
+          fit (fn [flip?]
+                (let [shell (linker-frame document (assoc node :label label) ends elements flip?)
+                      folded (m/edit-atom with-ports id shell)
+                      [expanded members] (abbreviations/expand-with-members folded id)
+                      obstacles (chain-obstacles before {:document expanded :atoms (conj (into [a] (sort members)) b)})]
+                  (when-not (some (comp seq obstacles) [:crossing-bonds :colliding-atoms :overlapping-artwork])
+                    (m/retain-aromatic folded))))]
+      (or (fit flip?) (fit (not flip?))
+          (throw (ex-info "The expanded linker would overlap nearby artwork" {:atom id}))))))

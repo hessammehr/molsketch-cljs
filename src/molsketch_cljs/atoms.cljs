@@ -46,6 +46,12 @@
 (def ^:private plain-numbers
   (merge plain-subscripts (zipmap superscript-digits "0123456789") {"⁺" "+" "⁻" "-" "−" "-"}))
 
+(defn linker-formula [text]
+  (when text
+    (let [label (str/escape text plain-subscripts)]
+      (when-let [formula (abbreviations/linker-formula label)]
+        (assoc formula :label label)))))
+
 (def ^:private atom-formula
   (let [mass-or-charge (str "[0-9" superscript-digits "]")
         hydrogen-count (str "[0-9" subscript-digits "]")]

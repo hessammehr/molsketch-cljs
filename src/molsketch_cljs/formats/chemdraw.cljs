@@ -946,7 +946,7 @@
     (cond
       (:mol-alias node) (drawing/atom-runs document id)
       (seq (:label-runs node))
-      (->> (:label-runs node)
+      (->> (drawing/atom-runs document id)
            (map #(if (:formula? %) (update % :face (fn [face] (bit-or (bit-and face 31) 96))) %))
            (partition-by #(dissoc % :text :start))
            (mapv #(assoc (first %) :text (apply str (map :text %)))))
@@ -1353,7 +1353,7 @@
              (and (seq (get-in node [:abbreviation :ports])) (> (count (:label node)) 1)
                   (< 1 (count (m/neighbours document id)))
                   (= "middle" (:anchor (drawing/label-layout document id))))) (:nodes document))
-     (conj "ChemDraw 18 can shift centred abbreviations with multiple attachments. SVG preserves their placement.")
+     (conj "ChemDraw 18 can shift centred abbreviations with multiple attachments or stack their text. Editable SVG retains their layout.")
      (bond-display/projected? tree)
      (conj "Dashed double bonds use solid strokes in ChemDraw to preserve their bond orders. Molsketch restores the dashes on reopen. SVG retains the exact artwork.")
      (:nonchemical-ovals? tree)

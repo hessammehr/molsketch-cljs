@@ -2066,14 +2066,27 @@
     (-> document (space-around-atom id) (drawing/space-terminal-label id))
     document))
 
+(defn- check-abbreviation-clearance [document id]
+  (when (get-in document [:nodes id :abbreviation :ports])
+    (doseq [[bond-id bond] (abbreviations/external-bonds document id)]
+      (let [[from to] (::drawing/axis (meta (drawing/bond document bond-id)))]
+        (when (< (v/distance from to) (* 2 (:line-width (drawing/style document bond))))
+          (throw (ex-info "Shorten the label or make room for its attachment bonds" {:bond bond-id}))))))
+  document)
+
 (defn edit-atom-label [document id node properties]
   (let [before (get-in document [:nodes id])
-        updated (m/edit-atom document id node)]
-    (when (and (:abbreviation node)
+        linker (when (and (contains? properties :label) (not (:abbreviation before))
+                          (not (:abbreviation node)) (<= 2 (count (m/incident-bonds document id))))
+                 (atoms/linker-formula (:label node)))
+        updated (if linker (construction/typed-linker document id node linker) (m/edit-atom document id node))]
+    (when (and (:abbreviation node) (not linker)
                (not= (select-keys before (conj atoms/chemical-keys :abbreviation))
                      (select-keys node (conj atoms/chemical-keys :abbreviation))))
       (abbreviations/placement updated id))
-    (reflow-atom-label updated id properties)))
+    (if linker
+      (check-abbreviation-clearance updated id)
+      (reflow-atom-label updated id properties))))
 
 (defn replace-group [document id properties]
   (when-not (abbreviations/replaceable? document id)
@@ -3444,14 +3457,7 @@
     (when (some #(not (or (:abbreviation %) (abbreviations/r-group? %) (atoms/simple-label? %))) nodes)
       (throw (ex-info "Assign chemical identities to display-only labels before condensing" {})))
     (let [[result id] (abbreviations/condense document selection label root)]
-      (when (get-in result [:nodes id :abbreviation :ports])
-        (when-let [bond (some (fn [[bid bond]]
-                                (let [[from to] (::drawing/axis (meta (drawing/bond result bid)))]
-                                  (when (< (v/distance from to) (* 2 (:line-width (drawing/style result bond))))
-                                    bid)))
-                              (abbreviations/external-bonds result id))]
-          (throw (ex-info "Shorten the label or make room for its attachment bonds" {:bond bond}))))
-      [(drawing/space-abbreviation result id) id])))
+      [(drawing/space-abbreviation (check-abbreviation-clearance result id) id) id])))
 
 (defn preview-condensation [state label]
   (let [{:keys [base selection]} (:condense-edit state)
