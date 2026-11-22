@@ -176,7 +176,7 @@ In draw.io Desktop, use **Copy vector artwork**, then paste into the diagram. If
 
 In WordCraft, choose **EMF** in the export menu, then **Save EMF** and **Insert → Pictures**. EMF stores vector strokes, fills and text alongside embedded images. Keep the molsketch drawing or CDXML for chemical editing.
 
-EMF exports opaque SVG linear and radial gradients as vector colour bands. It supports padded sRGB fills with the radial focal circle inside the outer circle. SVG keeps the gradient definitions with the embedded artwork.
+EMF exports opaque SVG linear and radial gradients as vector colour bands in fills and strokes, including clipped dashes. It supports padded sRGB gradients with the radial focal circle inside the outer circle. SVG keeps the gradient definitions with the embedded artwork.
 
 Delocalised ring artwork is retained in molsketch, SVG and EMF. CDX and CDXML carry editable circles for regular pyrrole rings at the reference scale and supported circles imported from ChemDraw. Other aromatic rings appear as editable bond lines in ChemDraw. Molsketch restores their circles on reopen. SMILES retains the molecular identity.
 
@@ -188,7 +188,7 @@ Use **File → Import…** to preview placing files into the current drawing. PN
 
 Choose **Math formula** from the **Text** chevron or press **Alt-T**, click the canvas, and enter LaTeX. The formula previews as you type. Press **Enter** to apply, or double-click a formula to edit it. Editable drawings and Molsketch SVGs retain the LaTeX source. SVG and PDF keep the typeset glyph outlines.
 
-Molsketch SVGs reopen with editable chemistry. Plain SVGs open as movable, resizable artwork. Import resolves supported presentation styles from embedded stylesheets, including element, class and ID selectors with descendant and child relationships. Conditional rules and external stylesheets are omitted and reported. SVG and PDF retain embedded images, vector paths and text. SVG downloads and clipboard artwork encode WebP as PNG for compatibility. The editable drawing keeps the original image. EMF carries vector artwork, clipping, text, formula outlines and embedded bitmaps into WordCraft. It approximates opaque linear gradient fills with vector colours and uses a still frame for animated images. Use SVG for continuous gradients and transparency. EMF reports unsupported paint such as radial gradients and gradient strokes. CDX and CDXML show dashed frames in place of embedded artwork and report the substitution.
+Molsketch SVGs reopen with editable chemistry. Plain SVGs open as movable, resizable artwork. Import resolves supported presentation styles from embedded stylesheets, including element, class and ID selectors with descendant and child relationships. Conditional rules and external stylesheets are omitted and reported. SVG and PDF retain embedded images, vector paths and text. SVG downloads and clipboard artwork encode WebP as PNG for compatibility. The editable drawing keeps the original image. EMF carries vector artwork, clipping, text, formula outlines and embedded bitmaps into WordCraft. It uses a still frame for animated images. Use SVG for continuous gradients and transparency. CDX and CDXML show dashed frames in place of embedded artwork and report the substitution.
 
 Press **Esc** to cancel a pending **Open**. If you resume editing while a file loads, your edit takes precedence.
 

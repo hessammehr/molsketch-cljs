@@ -1,0 +1,27 @@
+<svg height="108pt" viewBox="-6 -6 164 108" width="164pt" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><g shape-rendering="geometricPrecision"><g data-svg-artwork="1" transform="matrix(0.7500000000000001 0 0 0.75 0 0)"><svg height="128" viewBox="0 0 152 96" width="202.66666666666666" x="0" y="0">
+  <defs>
+    <linearGradient gradientUnits="userSpaceOnUse" id="svg-artwork--1-0" x1="14" x2="108" y1="0" y2="0">
+      <stop stop-color="#3B7E88"></stop>
+      <stop offset="0.54" stop-color="#784F86"></stop>
+      <stop offset="0.54" stop-color="#C74937"></stop>
+      <stop offset="1" stop-color="#AC781D"></stop>
+    </linearGradient>
+    <radialGradient cx="46%" cy="56%" fr="7%" fx="30%" fy="34%" gradientTransform="translate(.5,.5) rotate(18) translate(-.5,-.5)" id="svg-artwork--1-1" r="57%">
+      <stop stop-color="#B5CFA6"></stop>
+      <stop offset="0.5" stop-color="#3B7E88"></stop>
+      <stop offset="1" stop-color="#334A60"></stop>
+    </radialGradient>
+    <clipPath id="svg-artwork--1-2">
+      <path clip-rule="evenodd" d="M11 16H115V73H11Z M61 32H75V49H61Z"></path>
+    </clipPath>
+  </defs>
+  <rect fill="#F5F6F2" height="94" rx="4" stroke="#D5DDD5" width="150" x="1" y="1"></rect>
+  <g clip-path="url(#svg-artwork--1-2)" fill="none">
+    <path d="M0 42H126" stroke="#A4AEAD" stroke-dasharray="3 3" stroke-dashoffset="-1.5" stroke-width="1"></path>
+    <path d="M-5 63C22 63 26 10 49 36 S76 81 104 35L124 27" pathLength="100" stroke="url(#svg-artwork--1-0)" stroke-dasharray="11 3 5" stroke-dashoffset="4" stroke-linecap="round" stroke-linejoin="round" stroke-width="5.2"></path>
+  </g>
+  <g transform="translate(77 45) scale(.82 1.05)">
+    <path d="M10 16L19 2L48 8L61 23L48 37L20 32Z" fill="#E6EEE7" stroke="url(#svg-artwork--1-1)" stroke-dasharray="16 8" stroke-dashoffset="7" stroke-linecap="round" stroke-linejoin="round" stroke-width="6"></path>
+  </g>
+  <path d="M16 82H70" fill="none" stroke="#3B7E88" stroke-dasharray="0 7" stroke-dashoffset="2" stroke-linecap="round" stroke-width="2.6"></path>
+</svg></g></g></svg>

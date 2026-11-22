@@ -5,6 +5,7 @@
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.formats.emf :as emf]
             [molsketch-cljs.formats.emf-clip :as emf-clip]
+            [molsketch-cljs.formats.emf-stroke :as emf-stroke]
             [molsketch-cljs.formats.emf-svg :as emf-svg]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdxml :as cdxml]
@@ -166,6 +167,67 @@
               (let [hex (:fill style)]
                 (mapv #(js/parseInt (subs hex % (+ % 2)) 16) [1 3 5])))))
         (rseq shapes)))
+
+(deftest fitted-svg-dashes-respect-phase-and-closed-seams
+  (let [line {:points [[0 0] [40 0]]}
+        style {:stroke-dasharray [8 4] :stroke-dashoffset 3}
+        pieces #(mapv :points (emf-stroke/dashed-contours [%1] %2))]
+    (is (= [[[0 0] [5 0]] [[9 0] [17 0]] [[21 0] [29 0]] [[33 0] [40 0]]]
+           (pieces line style)))
+    (is (= [[[10 0] [26 0]]]
+           (pieces line (assoc style :stroke-dasharray [8 12] :stroke-dashoffset -5 :stroke-path-length 20))))
+    (is (= [[[3 0]] [[10 0]] [[17 0]] [[24 0]] [[31 0]] [[38 0]]]
+           (pieces line {:stroke-dasharray [0 7] :stroke-dashoffset 4})))
+    (is (= [[[0 0] [8 0]] [[20 0] [28 0]]]
+           (pieces line {:stroke-dasharray [8 12] :stroke-dashoffset 0})))
+    (is (= [[[0 0]] [[10 0]] [[20 0]] [[30 0]]]
+           (pieces line {:stroke-dasharray [0 10] :stroke-dashoffset 0})))
+    (is (= [[[0 0]]] (pieces {:points [[0 0] [0 0]]} style)))
+    (let [box {:points [[0 0] [10 0] [10 10] [0 10]] :closed? true}]
+      (is (= [[[10 6] [10 10] [4 10]] [[0 6] [0 0] [8 0]]]
+             (pieces box {:stroke-dasharray [10 8] :stroke-dashoffset 2}))))))
+
+(deftest clipped-gradient-dashes-are-painted-vector-outlines
+  (let [warnings (atom [])
+        warn! (fn [error] (swap! warnings conj error) nil)
+        source [:svg {:width 100 :height 60 :viewBox "0 0 100 60" :overflow "visible"}
+                [:defs
+                 [:clipPath {:id "window"} [:rect {:x 15 :y 8 :width 66 :height 45}]]
+                 [:linearGradient {:id "ink" :gradientUnits "userSpaceOnUse" :x1 0 :x2 100}
+                  [:stop {:offset 0 :stop-color "#ff0000"}]
+                  [:stop {:offset 1 :stop-color "#0000ff"}]]]
+                [:path {:d "M0 25H100" :fill "none" :stroke "url(#ink)" :stroke-width 6
+                        :clip-path "url(#window)" :stroke-dasharray "12 8" :stroke-dashoffset 5}]
+                [:path {:d "M23 39L63 39" :fill "none" :stroke "#296659" :stroke-width 4
+                        :stroke-linecap "round" :stroke-dasharray "0 10" :stroke-dashoffset 3}]]
+        shapes (emf-clip/prepare (emf-svg/scene source warn! (constantly {})) warn! (constantly {}))
+        [clipped dots] shapes
+        gradient-at (partial shade-at (:items clipped))]
+    (is (empty? @warnings))
+    (is (= :clip (:kind clipped)))
+    (is (nil? (gradient-at [14 25])))
+    (is (nil? (gradient-at [29 25])))
+    (is (nil? (gradient-at [50 21])))
+    (is (nil? (gradient-at [81.5 25])))
+    (is (every? #(< (abs %) 4) (map - [204 0 51] (gradient-at [20 25]))))
+    (is (every? #(< (abs %) 4) (map - [102 0 153] (gradient-at [60 25]))))
+    (is (= [41 102 89] (shade-at [dots] [30 39])))
+    (is (nil? (shade-at [dots] [33 39])))))
+
+(deftest square-dash-caps-follow-the-path-and-stroke-can-paint-under-fill
+  (let [source [:svg {:width 100 :height 60 :viewBox "0 0 100 60" :overflow "visible"}
+                [:defs
+                 [:linearGradient {:id "ink"} [:stop {:stop-color "#236E77"}]]]
+                [:path {:d "M10 10L30 30" :fill "none" :stroke "#296659" :stroke-width 6
+                        :stroke-linecap "square" :stroke-dasharray "0 40"}]
+                [:path {:d "M45 15H75V45H45Z" :fill "#E6EEE7" :stroke "url(#ink)"
+                        :stroke-width 6 :paint-order "stroke fill"}]]
+        warn! (fn [warning] (throw (js/Error. warning)))
+        [dot stroke fill] (emf-clip/prepare (emf-svg/scene source warn! (constantly {})) warn! (constantly {}))]
+    (is (= [41 102 89] (shade-at [dot] [14 10])))
+    (is (nil? (shade-at [dot] [13 13])))
+    (is (= [35 110 119] (shade-at [stroke fill] [44 30])))
+    (is (= [230 238 231] (shade-at [stroke fill] [46 30])))))
 
 (deftest vector-shades-follow-the-gradient-axis-and-respect-a-hole
   (let [warnings (atom [])

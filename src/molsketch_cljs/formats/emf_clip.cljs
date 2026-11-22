@@ -2,6 +2,7 @@
   "Apply SVG clips to vector ink for readers that ignore EMF clip records."
   (:require ["clipper-lib" :as clipper]
             [molsketch-cljs.curves :as curves]
+            [molsketch-cljs.formats.emf-stroke :as stroke]
             [molsketch-cljs.formats.emf-svg :as svg]
             [molsketch-cljs.util :as v]))
 
@@ -105,7 +106,7 @@
 
 (defn- path-ink-bounds [{:keys [matrix segments style]}]
   (when-let [box (svg/path-bounds matrix segments)]
-    (let [radius (if (:stroke style)
+    (let [radius (if (or (:stroke style) (:stroke-gradient style))
                  (* (scale-bound matrix) (:stroke-width style) 0.5
                     (case (:stroke-linejoin style)
                       "round" (if (= "square" (:stroke-linecap style)) (js/Math.sqrt 2) 1)
@@ -114,21 +115,43 @@
                  0)]
       (mapv + box [(- radius) (- radius) radius radius]))))
 
+(defn- square-cap [center direction radius]
+  (let [[dx dy] direction
+        along (v/scale direction radius)
+        across (v/scale [(- dy) dx] radius)]
+    (integer-path (for [[a b] [[-1 -1] [1 -1] [1 1] [-1 1]]]
+                    (v/translate center (v/translate (v/scale along a) (v/scale across b)))))))
+
 (defn- outline [contours style error]
-  (let [offset (clipper/ClipperOffset. (:stroke-miterlimit style) (* precision error))
+  (let [{:keys [stroke-linecap stroke-linejoin stroke-width stroke-miterlimit]} style
+        offset (clipper/ClipperOffset. stroke-miterlimit (* precision error))
         result #js []
-        join (case (:stroke-linejoin style)
+        radius (/ stroke-width 2)
+        join (case stroke-linejoin
                "round" (.. clipper -JoinType -jtRound)
                "bevel" (.. clipper -JoinType -jtSquare)
                (.. clipper -JoinType -jtMiter))
-        cap (case (:stroke-linecap style)
+        cap (case stroke-linecap
               "round" (.. clipper -EndType -etOpenRound)
               "square" (.. clipper -EndType -etOpenSquare)
-              (.. clipper -EndType -etOpenButt))]
-    (doseq [{:keys [points closed?]} contours]
-      (.AddPath offset (integer-path points) join (if closed? (.. clipper -EndType -etClosedLine) cap)))
-    (.Execute offset result (* 0.5 precision (:stroke-width style)))
-    result))
+              (.. clipper -EndType -etOpenButt))
+        squares (reduce (fn [squares {:keys [points closed? direction]}]
+                          (let [points (vec (dedupe points))]
+                            (cond
+                              (> (count points) 1)
+                              (do (.AddPath offset (integer-path points) join (if closed? (.. clipper -EndType -etClosedLine) cap))
+                                  squares)
+                              closed? squares
+                              (= "round" stroke-linecap)
+                              (do (.AddPath offset (integer-path points) (.. clipper -JoinType -jtRound) cap) squares)
+                              (= "square" stroke-linecap)
+                              (conj squares (square-cap (first points) (or direction [1 0]) radius))
+                              :else squares)))
+                        [] contours)]
+    (.Execute offset result (* precision radius))
+    (if (seq squares)
+      (combine (.. clipper -ClipType -ctUnion) (into-array (into squares (array-seq result))) nil nil)
+      result)))
 
 (defn- polygon-segments [polygons]
   (into [] (mapcat (fn [polygon]
@@ -219,29 +242,59 @@
           ;; Nest the discs so separate antialiased fills cannot expose the backdrop between bands.
           (into [outer-ink] (keep colour-inside) layers))))))
 
-(defn- gradient-ink [{:keys [style matrix] :as item} clip warn!]
-  (try
-    (let [shape (region-paths (assoc item :rule (:fill-rule style)))
-          polygons (if clip (intersection shape (:paths clip) nil) shape)
-          gradient (update (:fill-gradient style) :matrix #(svg/multiply matrix %))]
-      (if (:circles gradient) (radial-region polygons gradient) (linear-region polygons gradient)))
-    (catch cljs.core.ExceptionInfo error (warn! (ex-message error)))))
+(defn- clipped-region [polygons clip]
+  (if clip (intersection polygons (:paths clip) nil) polygons))
 
-(defn- clipped-path [{:keys [style matrix segments]} {:keys [paths]} warn!]
-  (let [{:keys [fill fill-rule stroke stroke-dasharray]} style
-        project #(svg/project matrix %)
-        error (/ tolerance (scale-bound matrix))
-        subpaths (contours segments error)
-        filled (when fill
-                 (let [polygons (into-array (map #(integer-path (map project (:points %))) subpaths))]
-                   (polygon-ink (intersection polygons paths fill-rule) fill)))
-        stroked (when stroke
-                  (if (seq stroke-dasharray)
-                    (warn! "SVG dashed strokes intersecting a clip")
-                    (let [outlines (outline subpaths style error)
-                          polygons (into-array (map #(integer-path (map (comp project point) (array-seq %))) outlines))]
-                      (polygon-ink (intersection polygons paths nil) stroke))))]
-    (keep identity [filled stroked])))
+(defn- gradient-ink [polygons gradient matrix]
+  (let [gradient (update gradient :matrix #(svg/multiply matrix %))]
+    (if (:circles gradient) (radial-region polygons gradient) (linear-region polygons gradient))))
+
+(defn- stroke-region [{:keys [matrix segments style]}]
+  (let [error (/ tolerance (scale-bound matrix))
+        dashes (stroke/dashed-contours (contours segments error) style)
+        polygons (outline dashes style error)]
+    (into-array (map #(integer-path (map (comp (partial svg/project matrix) point) (array-seq %)))
+                     (array-seq polygons)))))
+
+(defn- fill-items [{:keys [style matrix] :as item} clip warn!]
+  (let [{:keys [fill fill-gradient fill-rule]} style]
+    (cond
+      (or fill-gradient (and fill clip))
+      (try
+        (let [polygons (clipped-region (region-paths (assoc item :rule fill-rule)) clip)]
+          (if fill-gradient (gradient-ink polygons fill-gradient matrix)
+              (when-let [ink (polygon-ink polygons fill)] [ink])))
+        (catch cljs.core.ExceptionInfo error
+          (warn! (ex-message error))
+          nil))
+      fill [(assoc item :style (select-keys style [:fill :fill-rule]))])))
+
+(defn- vector-dashes? [{:keys [stroke-dasharray stroke-dashoffset stroke-path-length]}]
+  (and (seq stroke-dasharray) (or (some? stroke-path-length) (not (zero? stroke-dashoffset))
+                                 (some zero? stroke-dasharray))))
+
+(defn- stroke-items [{:keys [style matrix] :as item} clip vector-dashes? warn!]
+  (let [{:keys [stroke stroke-gradient]} style]
+    (try
+      (cond
+        stroke-gradient (gradient-ink (clipped-region (stroke-region item) clip) stroke-gradient matrix)
+        (and stroke (or clip vector-dashes?))
+        (when-let [ink (polygon-ink (clipped-region (stroke-region item) clip) stroke)] [ink])
+        stroke [(update item :style dissoc :fill :fill-gradient)])
+      (catch cljs.core.ExceptionInfo error
+        (warn! (ex-message error))
+        nil))))
+
+(defn- path-items [{:keys [style] :as item} clip warn!]
+  (when-let [bounds (path-ink-bounds item)]
+    (when (or (nil? clip) (v/boxes-intersect? (:bounds clip) bounds))
+      (let [clip (when (and clip (not (covers? clip bounds))) clip)
+            vector-dashes? (vector-dashes? style)]
+        (if (or clip (:fill-gradient style) (:stroke-gradient style) vector-dashes? (:stroke-first? style))
+          (let [fills (fill-items item clip warn!)
+                strokes (stroke-items item clip vector-dashes? warn!)]
+            (if (:stroke-first? style) (concat strokes fills) (concat fills strokes)))
+          [item])))))
 
 (declare clip-items)
 
@@ -255,14 +308,7 @@
               (let [contours (if (and (= 1 (count paths)) (= :path (:kind (first paths)))) paths
                                [{:matrix svg/identity-matrix :segments (polygon-segments local)}])]
                 [(assoc item :paths contours :items (clip-items items (region effective) warn! measure-text))])))
-    :path (if (:fill-gradient style)
-            (concat (gradient-ink item clip warn!)
-                    (when (:stroke style)
-                      (clip-item (update item :style dissoc :fill-gradient) clip warn! measure-text)))
-            (when-let [bounds (path-ink-bounds item)]
-              (cond
-                (or (nil? clip) (covers? clip bounds)) [item]
-                (v/boxes-intersect? (:bounds clip) bounds) (clipped-path item clip warn!))))
+    :path (path-items item clip warn!)
     :image [(assoc item :clip clip)]
     :text (let [ink (:box (measure-text style text))]
             (when ink

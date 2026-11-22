@@ -17,7 +17,7 @@
 
 (def ^:private numeric-attributes
   #{"x" "y" "x1" "x2" "y1" "y2" "cx" "cy" "r" "rx" "ry" "fx" "fy" "fr" "width" "height"
-    "dx" "dy" "rotate" "viewBox" "stroke-width" "stroke-miterlimit" "stroke-dasharray" "stroke-dashoffset"
+    "dx" "dy" "rotate" "viewBox" "pathLength" "stroke-width" "stroke-miterlimit" "stroke-dasharray" "stroke-dashoffset"
     "opacity" "fill-opacity" "stroke-opacity" "stop-opacity" "offset" "font-size" "letter-spacing"
     "word-spacing" "textLength" "refX" "refY" "markerWidth" "markerHeight"})
 
@@ -27,7 +27,7 @@
           "shape-rendering" "text-rendering" "paint-order" "font-family" "font-weight" "font-style" "font-stretch" "font-variant" "font-kerning"
           "text-anchor" "text-decoration" "dominant-baseline" "alignment-baseline" "baseline-shift"
           "overflow" "transform"}
-        (remove #{"viewBox" "refX" "refY" "markerWidth" "markerHeight"}) numeric-attributes))
+        (remove #{"viewBox" "pathLength" "refX" "refY" "markerWidth" "markerHeight"}) numeric-attributes))
 
 (def ^:private reference-attributes #{"fill" "stroke" "clip-path" "mask" "marker-start" "marker-mid" "marker-end"})
 

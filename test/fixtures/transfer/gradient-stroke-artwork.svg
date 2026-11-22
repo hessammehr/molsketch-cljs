@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="152pt" height="96pt" viewBox="0 0 152 96">
+  <defs>
+    <linearGradient id="trace" gradientUnits="userSpaceOnUse" x1="14" y1="0" x2="108" y2="0">
+      <stop stop-color="#3B7E88"/>
+      <stop offset="0.54" stop-color="#784F86"/>
+      <stop offset="0.54" stop-color="#C74937"/>
+      <stop offset="1" stop-color="#AC781D"/>
+    </linearGradient>
+    <radialGradient id="loop" cx="46%" cy="56%" r="57%" fx="30%" fy="34%" fr="7%"
+                    gradientTransform="translate(.5,.5) rotate(18) translate(-.5,-.5)">
+      <stop stop-color="#B5CFA6"/>
+      <stop offset="0.5" stop-color="#3B7E88"/>
+      <stop offset="1" stop-color="#334A60"/>
+    </radialGradient>
+    <clipPath id="plot">
+      <path d="M11 16H115V73H11Z M61 32H75V49H61Z" clip-rule="evenodd"/>
+    </clipPath>
+  </defs>
+  <rect x="1" y="1" width="150" height="94" rx="4" fill="#F5F6F2" stroke="#D5DDD5"/>
+  <g fill="none" clip-path="url(#plot)">
+    <path d="M0 42H126" stroke="#A4AEAD" stroke-width="1" stroke-dasharray="3 3" stroke-dashoffset="-1.5"/>
+    <path d="M-5 63C22 63 26 10 49 36 S76 81 104 35L124 27"
+          stroke="url(#trace)" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round"
+          pathLength="100" stroke-dasharray="11 3 5" stroke-dashoffset="4"/>
+  </g>
+  <g transform="translate(77 45) scale(.82 1.05)">
+    <path d="M10 16L19 2L48 8L61 23L48 37L20 32Z" fill="#E6EEE7" stroke="url(#loop)"
+          stroke-width="6" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="16 8" stroke-dashoffset="7"/>
+  </g>
+  <path d="M16 82H70" fill="none" stroke="#3B7E88" stroke-width="2.6" stroke-linecap="round"
+        stroke-dasharray="0 7" stroke-dashoffset="2"/>
+</svg>

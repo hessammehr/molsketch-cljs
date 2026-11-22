@@ -836,6 +836,12 @@ test("export focal radial gradients as vector fills beside editable chemistry", 
   sourceSelector: "radialGradient[href]", clipCount: 2, fillColours: [0x887d40, 0xeff3e9], minimumColours: 35,
 }));
 
+test("export clipped and dashed SVG gradient strokes as vectors", t => checkVectorClipExport(t, {
+  fixture: "gradient-stroke-artwork.svg", filename: "Benzene with gradient strokes",
+  sourceSelector: "path[pathLength][stroke-dashoffset]", clipCount: 2, fillColours: [0xadaea4, 0x887e3b],
+  minimumColours: 45,
+}));
+
 test("retain a dropped SVG stylesheet’s appearance in editable SVG and EMF", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const name = "stylesheet-chart";

@@ -139,7 +139,7 @@
 
 (def inherited-style
   [:color :fill :fill-opacity :fill-rule :clip-rule :stroke :stroke-opacity :stroke-width
-   :stroke-dasharray :stroke-dashoffset :stroke-linecap :stroke-linejoin :stroke-miterlimit
+   :stroke-dasharray :stroke-dashoffset :stroke-linecap :stroke-linejoin :stroke-miterlimit :paint-order
    :font-family :font-size :font-weight :font-style :text-anchor :text-decoration :visibility :xml-space])
 
 (defn- inherit [style attrs]
@@ -155,8 +155,8 @@
     (when (and source (not= "none" source) (pos? opacity))
       (let [paint (colour/colord source)]
         (cond
-          (str/starts-with? source "url(") (warn! "SVG gradients or patterns")
-          (not (.isValid paint)) (warn! "unsupported SVG colours")
+          (str/starts-with? source "url(") (do (warn! "SVG gradients or patterns") nil)
+          (not (.isValid paint)) (do (warn! "unsupported SVG colours") nil)
           (pos? (.alpha paint))
           (do (when (< (* opacity (.alpha paint)) 1) (warn! "partial SVG opacity"))
               (subs (.toHex paint) 0 7)))))))
@@ -207,13 +207,13 @@
       (throw (ex-info "SVG radial gradients with focal circles outside the outer circle" {})))
     [[from start] [to end]]))
 
-(defn- gradient-fill [{:keys [ids viewport style]} id segments]
+(defn- gradient-paint [{:keys [ids viewport style]} id segments key]
   (let [{:keys [tag attrs stops interpolation]} (gradient-definition ids id #{})]
     (when-not (and tag (= "pad" (:spreadMethod attrs "pad"))
                    (#{"sRGB" "auto"} interpolation))
-      (throw (ex-info "SVG gradients or patterns outside padded sRGB gradient fills" {})))
-    (when (< (alpha (:fill-opacity style)) 1)
-      (throw (ex-info "transparent SVG gradient fills" {})))
+      (throw (ex-info "SVG gradients or patterns outside padded sRGB gradients" {})))
+    (when (< (alpha (style ({:fill :fill-opacity :stroke :stroke-opacity} key))) 1)
+      (throw (ex-info (str "transparent SVG gradient " (name key) "s") {})))
     (let [object-space? (not= "userSpaceOnUse" (:gradientUnits attrs))
           [w h :as space] (if object-space? [1 1] viewport)
           geometry (if (= tag :radialGradient)
@@ -231,29 +231,39 @@
           (assoc geometry :matrix context :stops (gradient-stops stops))
           (throw (ex-info "singular SVG gradient transforms" {})))))))
 
-(defn- fill-paint [{:keys [style warn!] :as context} segments]
-  (let [[_ id] (some->> (:fill style) (re-matches #"url\(#([^)]+)\)"))]
-    (if (and id (pos? (alpha (:fill-opacity style))))
+(defn- path-paint [{:keys [style warn!] :as context} segments key]
+  (let [[_ id] (some->> (style key) (re-matches #"url\(#([^)]+)\)"))
+        opacity (alpha (style ({:fill :fill-opacity :stroke :stroke-opacity} key)))]
+    (if (and id (pos? opacity))
       (try
-        (when-let [gradient (gradient-fill context id segments)] {:fill-gradient gradient})
-        (catch cljs.core.ExceptionInfo error (warn! (ex-message error))))
-      {:fill (paint-colour context :fill)})))
+        (when-let [gradient (gradient-paint context id segments key)]
+          {(keyword (str (name key) "-gradient")) gradient})
+        (catch cljs.core.ExceptionInfo error
+          (warn! (ex-message error))
+          nil))
+      (when-let [colour (paint-colour context key)] {key colour}))))
 
 (defn- path-style [{:keys [style viewport warn!] :as context} attrs segments]
   (let [scale (/ (v/len viewport) (js/Math.sqrt 2))
         width (length-in (:stroke-width style) scale)
-        stroke (when (pos? width) (paint-colour context :stroke))
+        stroke (when (pos? width) (path-paint context segments :stroke))
         dash (:stroke-dasharray style)
         dash (when (and stroke dash (not= dash "none"))
-               (mapv #(length-in % scale) (str/split dash #"[\s,]+")))]
-    (when (and stroke (or (= "non-scaling-stroke" (:vector-effect attrs))
-                         (and (seq dash) (not (zero? (length-in (:stroke-dashoffset style) scale))))))
-      (warn! "SVG stroke effects"))
-    (assoc (fill-paint context segments) :stroke stroke :stroke-width width
-           :stroke-linecap (:stroke-linecap style) :stroke-linejoin (:stroke-linejoin style)
-           :stroke-miterlimit (length-in (:stroke-miterlimit style "4") 1)
-           :stroke-dasharray (when (some pos? dash) (if (odd? (count dash)) (into dash dash) dash))
-           :fill-rule (:fill-rule style))))
+               (mapv #(length-in % scale) (str/split dash #"[\s,]+")))
+        dash (when (and (some pos? dash) (every? #(<= 0 %) dash))
+               (if (odd? (count dash)) (into dash dash) dash))
+        path-length (when-let [length (:pathLength attrs)] (length-in length 1))]
+    (when (and stroke (= "non-scaling-stroke" (:vector-effect attrs)))
+      (warn! "SVG non-scaling strokes"))
+    (when (and dash (= 0 path-length))
+      (warn! "SVG dashes with a zero pathLength"))
+    (merge (path-paint context segments :fill) stroke
+           {:stroke-width width :stroke-linecap (:stroke-linecap style) :stroke-linejoin (:stroke-linejoin style)
+            :stroke-miterlimit (length-in (:stroke-miterlimit style "4") 1)
+            :stroke-dasharray dash :stroke-dashoffset (length-in (:stroke-dashoffset style) scale)
+            :stroke-path-length path-length :fill-rule (:fill-rule style)
+            :stroke-first? (= "stroke" (first (filter #{"stroke" "fill"}
+                                                       (str/split (:paint-order style "normal") #"\s+"))))})))
 
 (defn- text-position [[x y] {:keys [viewport]} attrs]
   (let [[w h] viewport]
@@ -411,7 +421,7 @@
     (= :image tag) (image-item context attrs)
     :else (when-let [segments (seq (geometry tag attrs viewport))]
             (let [style (when-not (or measure? clip-shape?) (path-style context attrs segments))]
-              (when (or measure? clip-shape? (:fill style) (:fill-gradient style) (:stroke style))
+              (when (or measure? clip-shape? (:fill style) (:fill-gradient style) (:stroke style) (:stroke-gradient style))
                 (when (and style
                            (some #(let [value (attrs %)] (and value (not= value "none")))
                                  [:marker-start :marker-mid :marker-end]))
