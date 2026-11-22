@@ -10,6 +10,7 @@
             [molsketch-cljs.groups :as groups]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.selection :as selection]
+            [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.templates :as templates]
             [molsketch-cljs.touch :as touch]
             [molsketch-cljs.util :as v]
@@ -58,6 +59,27 @@
         dashed (m/connect base 1 2 {:display :dash})]
     (is (= [:bonds 3] (e/hit wedge [24 4] 1)))
     (is (= [:bonds 3] (e/hit dashed [7 0] 1)))))
+
+(deftest visual-depth-applies-to-visible-chemistry-and-artwork-together
+  (let [panel (assoc (shapes/from-corners :rectangle [-15 -16] [55 16]) :filled? true)
+        base (-> (assoc m/blank :nodes {1 {:elem :O :pos [0 0] :z-order 50}
+                                        2 {:pos [40 0] :z-order 50}})
+                 (m/connect 1 2 {:z-order 50})
+                 (assoc :objects {9 panel}))
+        behind (assoc-in base [:objects 9 :layer] -1)
+        native-behind (assoc-in base [:objects 9 :z-order] 2)
+        native-front (assoc-in base [:objects 9 :z-order] 60)
+        mixed (assoc base :groups {10 #{[:bonds 3] [:groups 11]} 11 #{[:objects 9]}})
+        hit (fn [document point] (e/hit document point 2))]
+    (doseq [front [base native-front]]
+      (is (= [:objects 9] (hit front [0 0]) (hit front [20 0]) (hit front [40 0]))))
+    (doseq [rear [behind native-behind]]
+      (is (= [:nodes 1] (hit rear [0 0])))
+      (is (= [:bonds 3] (hit rear [20 0])))
+      (is (= [:nodes 2] (hit rear [40 0]))))
+    ;; The nested panel paints in front of its own bond but behind the separate oxygen label.
+    (is (= [:nodes 1] (hit mixed [0 0])))
+    (is (= [:objects 9] (hit mixed [20 0]) (hit mixed [40 0])))))
 
 (deftest a-bond-sweep-uses-the-brush-direction-while-a-click-can-reverse
   (let [base (-> (assoc m/blank :nodes {1 {:pos [0 -10]} 2 {:pos [0 10]}

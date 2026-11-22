@@ -750,12 +750,18 @@
         (second (first (sort (atom-label-hits document point)))))))
 
 (defn hit [document point radius]
-  (or (when-let [id (atom-at document point radius :pick)] [:nodes id])
-      (let [[distance object] (selection/object-hit document point radius)
-            bond-radius (if (and object (m/background-artwork? document object)) radius distance)]
-        (or (when (pos? bond-radius)
-              (when-let [bond (selection/bond-at document point bond-radius)] [:bonds bond]))
-            (when object [:objects object])))))
+  (let [atom (atom-at document point radius :pick)
+        [distance object] (selection/object-hit document point (if atom 1e-8 radius))
+        [bond-distance bond] (when-not atom (selection/bond-hit document point radius))
+        chemistry (cond atom [:nodes atom] bond [:bonds bond])]
+    (if (and object (or (nil? chemistry)
+                        (and (if atom (zero? distance) (<= distance bond-distance))
+                             (drawing/object-above? document object chemistry))))
+      [:objects object] chemistry)))
+
+(defn- covering-object [document point item]
+  (let [[distance id] (selection/object-hit document point 1e-8)]
+    (when (and id (zero? distance) (drawing/object-above? document id item)) [:objects id])))
 
 (defn pointer-radius [view] (/ 10 (:zoom view)))
 
@@ -776,12 +782,13 @@
 (defn target [state point]
   (let [doc (document state) view (:view state)
         picking? (#{:select :lasso} (:tool state))
-        radius (pointer-radius view)]
-    (or (when picking?
-          (or (when-let [id (stereo-label-at doc point)] [:nodes id])
-              (some (fn [[item {:keys [box]}]]
-                      (when (selection/inside-box? (apply into box) point) item))
-                    (drawing/cip-label-layouts doc))))
+        radius (pointer-radius view)
+        label (when picking?
+                (or (when-let [id (stereo-label-at doc point)] [:nodes id])
+                    (some (fn [[item {:keys [box]}]]
+                            (when (selection/inside-box? (apply into box) point) item))
+                          (drawing/cip-label-layouts doc))))]
+    (or (when label (or (covering-object doc point label) label))
         (when (curved-arrow-tool? state) (curve-target doc point (:zoom view)))
         (hit doc point radius)
         (when picking? (selection/alternative-at doc point (/ radius 2))))))
@@ -795,7 +802,9 @@
         bracket (when id [:objects id])]
     ;; The bracket's ink takes priority for editing at a crossing. Dragging
     ;; still uses target so a repeat bracket stays on its crossing bonds.
-    (or (when (and bracket (zero? distance)) bracket) (target state point) bracket)))
+    (or (when (and bracket (zero? distance))
+          (or (covering-object (document state) point bracket) bracket))
+        (target state point) bracket)))
 
 (defn painted-ring-at [{:keys [view] :as state} point [kind id :as item]]
   (when (and point (not= :nodes kind))
@@ -1258,13 +1267,17 @@
 (defn- selected-overlap [state document pressed point modifiers]
   (let [items (:selection state)]
     (when (and (= :objects (first pressed)) (#{:select :lasso} (:tool state))
-               (not (or (:shift modifiers) (:pan modifiers) (contains? items pressed)))
-               (some #(= :objects (first %)) items))
-      (some (fn [[distance id]]
-              (let [item [:objects id]]
-                (when (and (zero? distance) (contains? items item)) item)))
-            (selection/object-hits document point (pointer-radius (:view state))
-                                   #(not (:bracket-members %)))))))
+               (seq items) (not (or (:shift modifiers) (:pan modifiers) (contains? items pressed))))
+      (let [radius (pointer-radius (:view state))]
+        (or (when (some #(= :objects (first %)) items)
+              (some (fn [[distance id]]
+                      (let [item [:objects id]]
+                        (when (and (zero? distance) (contains? items item)) item)))
+                    (selection/object-hits document point radius #(not (:bracket-members %)))))
+            (when-let [id (atom-at document point radius :pick)]
+              (when (items [:nodes id]) [:nodes id]))
+            (when-let [id (selection/bond-at document point (/ radius 5))]
+              (when (in-selection? document items [:bonds id]) [:bonds id])))))))
 
 (defn begin-gesture [state point modifiers]
   (let [state (cond-> state (not (:pan modifiers)) (dissoc :symbol-selection))
@@ -1391,8 +1404,14 @@
 
 (def ^:private eraser-reach 4) ;; Screen pixels for both picking and sweep sampling.
 
+(defn- visible-symbol-at [document point zoom]
+  (when-let [mark (annotations/at document point zoom)]
+    (let [cover (covering-object document point [:nodes (:atom mark)])]
+      ;; An attached mechanism arrow and its electron mark can share a point.
+      (when-not (m/layerable-artwork? (get-in document cover)) mark))))
+
 (defn- erase-target [document point {:keys [zoom]}]
-  (or (annotations/at document point zoom)
+  (or (visible-symbol-at document point zoom)
       (hit document point (/ eraser-reach zoom))))
 
 (defn- erase-at [state points]
@@ -1472,7 +1491,7 @@
   (when (and (#{:select :lasso :annotation} (:tool state))
              (not (handle-at state point))
              (not (transform-handle (selection-frame state) point)))
-    (annotations/at (document state) point (get-in state [:view :zoom]))))
+    (visible-symbol-at (document state) point (get-in state [:view :zoom]))))
 
 (defn selected-symbol [state]
   (when (and (#{:select :lasso} (:tool state)) (empty? (:selection state)))

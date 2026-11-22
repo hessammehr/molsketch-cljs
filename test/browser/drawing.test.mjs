@@ -683,6 +683,37 @@ test("send a backdrop behind a filled fused ring and reopen its layer", async t 
   await page.mouse.move(...await point([400, 350]));
   assert.equal(await paintedHover.count(), 0);
 
+  const junction = await canvas.locator("[data-bond] line").first().evaluate(line => {
+    const p = line.getPointAtLength(0).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const initialPanel = await panel.getAttribute("transform");
+  await page.mouse.click(...junction, { button: "right" });
+  const frontMenu = page.getByRole("menu", { name: "Drawing object options" });
+  await frontMenu.getByRole("menuitemradio", { name: "C atom", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Select this atom", exact: true }).click();
+  const dragJunction = async () => {
+    await page.mouse.move(...junction);
+    await page.mouse.down();
+    await page.mouse.move(junction[0] + 82, junction[1] + 44, { steps: 4 });
+    await page.mouse.up();
+  };
+  await dragJunction();
+  assert.notDeepEqual(await lineGeometry(canvas), chemistry);
+  assert.equal(await panel.getAttribute("transform"), initialPanel);
+  await canvas.press("ControlOrMeta+z");
+  await page.waitForFunction(before =>
+    document.querySelector("svg.canvas [data-bond] line")?.x1.baseVal.value === before, chemistry[0][0]);
+  assert.deepEqual(await lineGeometry(canvas), chemistry);
+  await click(900, 480);
+  await dragJunction();
+  await page.waitForFunction(before =>
+    document.querySelector("svg.canvas [data-svg-artwork]")?.getAttribute("transform") !== before, initialPanel);
+  assert.deepEqual(await lineGeometry(canvas), chemistry);
+  await canvas.press("ControlOrMeta+z");
+  await page.waitForFunction(before =>
+    document.querySelector("svg.canvas [data-svg-artwork]")?.getAttribute("transform") === before, initialPanel);
+
   const moveLayer = async label => {
     await page.mouse.click(...await point([499, 361]), { button: "right" });
     const menu = page.getByRole("menu", { name: "Drawing object options" });
@@ -690,6 +721,11 @@ test("send a backdrop behind a filled fused ring and reopen its layer", async t 
   };
   await moveLayer("Send to back");
   await checkLayer(true);
+  await page.mouse.click(...junction, { button: "right" });
+  const rearMenu = page.getByRole("menu", { name: "Atom options" });
+  await rearMenu.getByRole("menuitemradio", { name: "SVG artwork", exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await rearMenu.waitFor({ state: "detached" });
   await page.mouse.move(...await point([400, 350]));
   await paintedHover.waitFor();
   await canvas.press("ControlOrMeta+z");

@@ -67,14 +67,16 @@
   (when (and (< (- left limit) x (+ right limit)) (< (- top limit) y (+ bottom limit)))
     (distance-to-outline edges point)))
 
+(defn bond-hit [document point radius]
+  (reduce (fn [[nearest _ :as best] {:keys [id] :as outline}]
+            (let [distance (outline-distance outline point nearest)]
+              (cond (= 0 distance) (reduced [distance id])
+                    (and distance (< distance nearest)) [distance id]
+                    :else best)))
+          [radius nil] (bond-outlines document true)))
+
 (defn bond-at [document point radius]
-  (second
-   (reduce (fn [[nearest _ :as best] {:keys [id] :as outline}]
-             (let [distance (outline-distance outline point nearest)]
-               (cond (= 0 distance) (reduced [distance id])
-                     (and distance (< distance nearest)) [distance id]
-                     :else best)))
-           [radius nil] (bond-outlines document true))))
+  (second (bond-hit document point radius)))
 
 (defonce ^:private bond-brush-cache (js/WeakMap.))
 

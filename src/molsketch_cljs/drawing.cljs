@@ -1164,7 +1164,7 @@
 (defn- z-order [document [_ id :as item]]
   [(get-in document (conj item :z-order) id) id])
 
-(defn- painted-shapes [document base prefix layers fills]
+(defn- painted-shapes [document base prefix layers fills & [index-items?]]
   (let [annotations (stereo-label-layouts document)
         {:keys [aromatic atoms bonds]} (bond-layout document base)
         shapes (concat
@@ -1185,24 +1185,54 @@
                   [item (with-meta (assoc-in (typography/text style {} runs pos) [1 :data-cip-label] (str (name kind) "-" id))
                           {:key (str "cip" (name kind) id)})])
                 (for [id (sort (keys (:objects document))) :let [shape (object document id prefix)] :when shape]
-                  [[:objects id] (with-meta shape {:key (str "o" id) ::object-id id ::layer (get layers id 0)})]))
+                  [[:objects id] (with-meta shape {:key (str "o" id) ::layer (get layers id 0)})]))
+        shapes (if index-items?
+                 (map (fn [[item shape]] [item (vary-meta shape assoc ::item item)]) shapes) shapes)
         shapes (if (uses-z-order? document) (sort-by #(z-order document (first %)) shapes) shapes)
         shapes (if (seq layers) (sort-by (comp shape-layer second) shapes) shapes)]
     (if-let [groups (not-empty (:groups document))] (grouped-shapes groups shapes fills) (map second shapes))))
 
+(defonce ^:private paint-order-cache (js/WeakMap.))
+
+(defn- painted-items [document layers]
+  ;; A group takes the depth of its first visible member and paints its children together.
+  (letfn [(items [shape]
+            (if-let [item (::item (meta shape))]
+              [item]
+              (when (get-in shape [1 :data-group-id])
+                (mapcat items (nth shape 2)))))]
+    (vec (mapcat items (painted-shapes document nil nil layers {} true)))))
+
+(defn- paint-order [document]
+  (or (.get paint-order-cache document)
+      (let [layers (m/artwork-layers document)
+            items (when (or (seq (:groups document)) (uses-z-order? document))
+                    (painted-items document layers))
+            depths (when items (zipmap items (range)))
+            junctions (when depths
+                        (reduce-kv (fn [rank id {:keys [nodes]}]
+                                     (if-let [depth (depths [:bonds id])]
+                                       (reduce #(update %1 %2 (fnil max -1) depth) rank nodes) rank))
+                                   {} (:bonds document)))
+            ids (if items
+                  (keep (fn [[kind id]] (when (= kind :objects) id)) items)
+                  (sort-by #(vector (get layers % 0) %) (keys (:objects document))))
+            order {:objects (vec ids) :depths depths :junctions junctions :layers layers}]
+        (.set paint-order-cache document order)
+        order)))
+
 (defn object-paint-order [document]
-  (let [layers (m/artwork-layers document)]
-    (if (seq (:groups document))
-      ;; Groups paint their children together, at the depth of their first visible member.
-      (letfn [(object-ids [shape]
-                (if-let [id (::object-id (meta shape))]
-                  [id]
-                  (when (get-in shape [1 :data-group-id])
-                    (mapcat object-ids (nth shape 2)))))]
-        (mapcat object-ids (painted-shapes document nil nil layers {})))
-      (let [ids (keys (:objects document))
-            ids (if (uses-z-order? document) (sort-by #(z-order document [:objects %]) ids) (sort ids))]
-        (if (seq layers) (sort-by #(get layers % 0) ids) ids)))))
+  (:objects (paint-order document)))
+
+(defn object-above? [document id [kind other :as item]]
+  (let [{:keys [depths junctions layers]} (paint-order document)]
+    (if depths
+      (> (get depths [:objects id] -1)
+         (get depths item (if (= kind :nodes) (get junctions other -1) -1)))
+      (let [layer (get layers id 0)]
+        (if (= kind :objects)
+          (pos? (compare [layer id] [(get layers other 0) other]))
+          (not (neg? layer)))))))
 
 (defn- ring-fill-shapes [document layers]
   (let [parents (groups/parent-index (:groups document))
