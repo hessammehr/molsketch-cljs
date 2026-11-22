@@ -313,7 +313,7 @@
    "extend-reaction" [:id :items :at :arrow :atoms :bonds :side :allow-overlap]
    "repeat-unit" [:items :shape :label :connectivity]
    "aromatic" [:mode :items] "restore-aromatic-orders" [:items]
-   "template" [:name :at :atom :bond :anchor :edge :side :angle :atoms :bonds :attachment :share-atom]
+   "template" [:name :at :atom :bond :anchor :edge :side :angle :atoms :bonds :attachment :share-atom :allow-overlap]
    "hydrogens" [:mode :items]
    "duplicate" [:items :offset] "reflect" [:items :axis] "align" [:items :mode :to] "distribute" [:items :axis :gap]
    "layer-artwork" [:items :direction]
@@ -734,14 +734,17 @@
                                    "Template share-atom must be true or false")
                        share? (:share-atom command (:share-atom? template))
                        _ (require! (or (not share?) (not (:attachment command))) "Sharing an atom does not create an attachment bond")
-                       _ (require! (or bond (not (some #(contains? command %) [:edge :side])))
-                                   "Template edge and side need a target bond")
+                       _ (require! (or bond (not (some #(contains? command %) [:edge :side :allow-overlap])))
+                                   "Template edge, side and overlap override need a target bond")
+                       _ (require! (or (not (contains? command :allow-overlap)) (boolean? (:allow-overlap command)))
+                                   "Template allow-overlap must be true or false")
                        _ (require! (not (and bond (contains? command :angle))) "Use side to orient a fused template")
                        angle (when (contains? command :angle) (finite-number angle "Angle"))
                        fragment (:fragment template)]
                    (cond
                      bond (let [side (when side (choice side #{:left :right} "fusion side"))
-                                result (templates/fuse document fragment (reference context :bonds bond) {:edge edge :side side})]
+                                result (templates/fuse document fragment (reference context :bonds bond)
+                                                       {:edge edge :side side :allow-overlap? (:allow-overlap command)})]
                             (placed context (:document result) (:selection result) command))
                      atom (let [place (if share? templates/share-atom templates/attach)
                                 {:keys [document selection attachment ids]}

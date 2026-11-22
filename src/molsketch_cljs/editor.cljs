@@ -480,6 +480,17 @@
                                               "Artwork inserted"
                                               :else "Structure inserted") fragment)))))
 
+(defn- construction-error [error]
+  (let [message (.-message error)
+        {:keys [ring-collision side feature]} (ex-data error)]
+    (cond-> {:error message}
+      ring-collision (assoc :ring-collision ring-collision
+                            :error (str message
+                                        (if (= :template-fusion feature)
+                                          " · Hold ⌘/Ctrl to allow overlap"
+                                          " · Drag to try another placement · Hold Alt to allow it")))
+      side (assoc :side side))))
+
 (defn template-placement [document {:keys [fragment anchor angle edge side import-source join-kind branch share-atom? relocate]}
                           position [kind id] direction & [{:keys [alt align]}]]
   (let [turn (if (some? direction) 0 angle)]
@@ -493,7 +504,7 @@
                (let [place (if share-atom? templates/share-atom templates/attach)]
                  (place document fragment id {:anchor anchor :angle direction :turn turn
                                               :branch branch :allow-overlap? align})))
-      :bonds (templates/fuse document fragment id {:edge edge :side (or direction side)})
+      :bonds (templates/fuse document fragment id {:edge edge :side (or direction side) :allow-overlap? align})
       (let [place (if import-source templates/place-import templates/place)
             _ (when branch (throw (ex-info (if relocate "Choose an atom for the moved branch" "Choose an atom for the copied branch") {})))
             _ (when (and import-source (not alt) join-kind) (throw (ex-info (template-join-hint join-kind) {})))
@@ -917,7 +928,7 @@
            (identical? template (:template preview))) state
       :else
       (let [result (try (template-placement drawing template point target nil modifiers)
-                        (catch :default error {:error (.-message error)}))]
+                        (catch :default error (construction-error error)))]
         (assoc state :template-preview (assoc result :target target :base drawing :template template))))))
 
 (defn import-placement-hint [snap?]
@@ -1843,12 +1854,6 @@
       :nodes (assoc options (ring-atom-option state base id) id :angle angle)
       (let [radius (construction/ring-radius size (get-in base [:style :bond-length]))]
         (assoc options :at (v/translate start (v/rotate-degrees [(- radius) 0] (or angle 0))) :angle angle)))))
-
-(defn- construction-error [error]
-  (let [message (.-message error)]
-    (if-let [collision (:ring-collision (ex-data error))]
-      {:error (str message " · Drag to try another placement · Hold Alt to allow it") :ring-collision collision}
-      {:error message})))
 
 (defn ring-preview [state]
   (when (and (= :ring (:tool state)) (not-any? state [:gesture :ring-preview-paused?]))

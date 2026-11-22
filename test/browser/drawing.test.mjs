@@ -8973,6 +8973,89 @@ test("choose an imported atom and ring bond to attach and fuse native drawings",
   }
 });
 
+test("block a crowded decalin template and fuse its clear outside edge", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(500, 270);
+  await countBonds(6);
+  const ringLines = await canvas.locator("[data-bond] line").evaluateAll(lines => lines.map(line => {
+    const matrix = line.getScreenCTM();
+    const point = (x, y) => new DOMPoint(line[x].baseVal.value, line[y].baseVal.value).matrixTransform(matrix);
+    const a = point("x1", "y1"), b = point("x2", "y2");
+    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, bottom: Math.max(a.y, b.y), length: Math.hypot(a.x - b.x, a.y - b.y) };
+  }));
+  const center = ringLines.reduce(([x, y], line) => [x + line.x / 6, y + line.y / 6], [0, 0]);
+  const seam = ringLines.find(({ x, y }) => x < center[0] - 5 && y > center[1] + 5);
+  assert.ok(seam, "a diagonal lower-left outside edge is available");
+  const box = await canvas.boundingBox();
+  const obstacleY = Math.max(...ringLines.map(line => line.bottom)) - box.y + 0.65 * seam.length;
+  await tool("Bond");
+  await page.keyboard.down("Alt");
+  await drag([260, obstacleY], [650, obstacleY]);
+  await page.keyboard.up("Alt");
+  await countBonds(7);
+
+  const armDecalin = async () => {
+    await canvas.press("Shift+t");
+    await page.getByRole("dialog", { name: "Drawing templates" }).getByRole("button", { name: "Decalin", exact: true }).click();
+    await page.getByRole("button", { name: "Choose join site…", exact: true }).click();
+    const picker = page.getByRole("dialog", { name: "Template join site" });
+    const joinEdge = picker.getByRole("button", { name: "Ring bond 5–6", exact: true }).locator("line");
+    const edgeClick = await joinEdge.evaluate(line => {
+      const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+        (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+      return [p.x, p.y];
+    });
+    await page.mouse.click(...edgeClick);
+    await picker.waitFor({ state: "detached" });
+  };
+  await armDecalin();
+  await page.mouse.move(seam.x, seam.y);
+  const blocker = canvas.locator("[data-ring-crossing]");
+  const blocked = canvas.locator("[data-template-blocked-edge]");
+  await blocker.waitFor({ state: "attached" });
+  assert.equal(await blocked.count(), 10);
+  await countBonds(7);
+  await screenshot(page, "template-fusion-blocked.png");
+  await page.keyboard.down("Control");
+  await countBonds(17);
+  await blocker.waitFor({ state: "detached" });
+  await page.keyboard.up("Control");
+  await countBonds(7);
+  await blocker.waitFor({ state: "attached" });
+  await page.mouse.click(seam.x, seam.y);
+  await countBonds(7);
+  await canvas.press("Escape");
+
+  await tool("Select");
+  await click(540, obstacleY);
+  await canvas.press("Backspace");
+  await countBonds(6);
+  await armDecalin();
+  await page.mouse.move(seam.x, seam.y);
+  await countBonds(16);
+  await page.mouse.click(seam.x, seam.y);
+  await page.getByRole("status").getByText("Fused Decalin", { exact: true }).waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(6);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(16);
+  await click(940, 560);
+  await screenshot(page, "template-fusion-clear.png");
+
+  const save = format => saveChainFixture(page, tools, "template-fusion-clear", format);
+  const identity = (await save("smiles")).buffer.toString().trim();
+  assert.equal(identity, "C1CCC2CC3CCCCC3CC2C1");
+  for (const format of ["cdxml", "cdx"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(16);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("join two native molecules with one bond and save one editable connection table", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   const file = tools.getByText("File", { exact: true });

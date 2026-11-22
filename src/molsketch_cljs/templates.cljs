@@ -414,14 +414,17 @@
                  (not-any? #(contains? node %) [:mol-parity :tetrahedral-order :stereo-group :atom-map]))
         [elem (or charge 0) (or radical 0) isotope hydrogen-count (:valence node) (:mass-difference node)]))))
 
+(defn- edge-points [document bond]
+  (mapv #(get-in document [:nodes % :pos]) (m/ends bond)))
+
 (defn fusion-edge [fragment target-order edge]
   (when-let [order (fusion-bond-order (get-in fragment [:bonds edge]))]
     (let [[a b :as from] (m/ends (get-in fragment [:bonds edge]))
           origin (get-in fragment [:nodes a :pos])
           axis (v/displacement origin (get-in fragment [:nodes b :pos]))
-          ring (when (= order target-order) (m/ring-path fragment a b))]
-      (when (and ring (> (v/len axis) 1e-8))
-        {:edge edge :ends from :origin origin :axis axis}))))
+          faces (when (= order target-order) (ring-fills/edge-faces fragment from))]
+      (when (and (seq faces) (> (v/len axis) 1e-8))
+        {:edge edge :ends from :origin origin :axis axis :sides (set (keys faces))}))))
 
 (defn fusion-site? [fragment id]
   (let [bond (get-in fragment [:bonds id])
@@ -433,21 +436,53 @@
   (or (some #(attachment-site? fragment %) (keys (:nodes fragment)))
       (some #(fusion-site? fragment %) (keys (:bonds fragment)))))
 
-(defn fusion-pose [document fragment target [a b] {:keys [edge ends origin axis]}]
+(defn- fusion-pose [document fragment target [a b] {:keys [edge ends origin axis sides]}]
   (let [at (get-in document [:nodes a :pos])
         along (v/displacement at (get-in document [:nodes b :pos]))
         rotate (v/xform-from-to axis along)
+        unrotate (v/xform-from-to along axis)
         transform #(v/translate at (rotate (v/displacement origin %)))
-        interior (for [id (m/component fragment (first ends)) :when (not (some #{id} ends))]
-                   (transform (get-in fragment [:nodes id :pos])))
-        center (v/scale (reduce v/translate [0 0] interior) (/ 1 (count interior)))
-        side (construction/side-toward document target center)
+        sides (if (= a (first (m/ends (get-in document [:bonds target])))) sides (into #{} (map bridges/opposite-side) sides))
+        interior (into [] (keep (fn [[id {:keys [pos]}]] (when-not (some #{id} ends) (transform pos)))) (:nodes fragment))
+        side (if (= 1 (count sides)) (first sides)
+                 (or (construction/side-toward document target (v/box-center (v/points-box interior))) :left))
         occupied (map :pos (vals (dissoc (:nodes document) a b)))
         length (v/len-squared along)
         distances (for [p interior q occupied] (/ (v/distance-squared p q) length))]
-    (when (and side (every? #(>= % 0.01) distances))
+    (when (every? #(>= % 0.01) distances)
       {:transform transform :side side :crowding (reduce + (map #(/ 1 (+ 0.01 %)) distances))
+       :sides sides :interior interior :edge edge
+       :to-local #(v/translate origin (unrotate (v/displacement at %)))
        :shared {[:nodes (first ends)] a [:nodes (second ends)] b [:bonds edge] target}})))
+
+(defn- crossed-bonds [document target edges]
+  (let [axes (mapv #(vector % (v/segment-box % 0)) edges)]
+    (into #{}
+          (keep (fn [[id bond]]
+                  (let [axis (edge-points document bond)
+                        bounds (v/segment-box axis 0)]
+                    (when (some (fn [[moving box]]
+                                  (and (v/boxes-intersect? bounds box)
+                                       (crossings/crossing-point [axis moving]))) axes)
+                      id))))
+          (dissoc (:bonds document) target))))
+
+(defn- fusion-obstruction [document fragment target {:keys [edge transform sides interior to-local]}]
+  (let [ends (m/ends (get-in document [:bonds target]))
+        occupied (some (ring-fills/edge-faces document ends) sides)
+        edges (mapv #(mapv transform (edge-points fragment %)) (vals (dissoc (:bonds fragment) edge)))]
+    (when-let [details
+               (cond
+                 occupied {:occupied-face (:points occupied)}
+                 :else (if-let [crossing (not-empty (crossed-bonds document target edges))]
+                         {:crossing-bonds crossing}
+                         (let [enclosed (into #{} (keep (fn [[id {:keys [pos]}]]
+                                                       (when (ring-fills/shape-at fragment (to-local pos)) id)))
+                                              (apply dissoc (:nodes document) ends))]
+                           (if (seq enclosed) {:enclosed-atoms enclosed}
+                               (when-let [found (some #(ring-fills/shape-at document %) interior)]
+                                 {:occupied-face (:points found)})))))]
+      (assoc details :template-edges edges))))
 
 (defn fusion-poses [document fragment target edge]
   (let [host (get-in document [:bonds target])
@@ -469,21 +504,28 @@
 
 (defn fuse
   "Fit a template edge onto the target edge without replacing the target atoms or bond."
-  [document fragment target {:keys [edge side]}]
-  (let [matching (fn [fragment] (cond->> (fusion-poses document fragment target edge)
-                                side (filter #(= side (:side %)))))
+  [document fragment target {:keys [edge side allow-overlap?]}]
+  (let [matching (fn [fragment]
+                   (for [pose (sort-by :crowding (fusion-poses document fragment target edge))
+                         :when (or (nil? side) (= side (:side pose)))]
+                     (cond-> pose
+                       (not allow-overlap?) (assoc :obstruction (fusion-obstruction document fragment target pose)))))
         poses (matching fragment)
-        [fragment poses] (if (or (seq poses) (empty? (:bonds fragment))) [fragment poses]
-                            (let [mirrored (arrange/reflect fragment (m/all-items fragment) :y)]
-                              [mirrored (matching mirrored)]))
-        {:keys [transform shared side]} (first (sort-by :crowding poses))]
+        ready (first (remove :obstruction poses))
+        mirrored (when (and (not ready) (seq (:bonds fragment))) (arrange/reflect fragment (m/all-items fragment) :y))
+        other (when mirrored (matching mirrored))
+        {:keys [transform shared side]} (or ready (first (remove :obstruction other)))]
     (when-not shared
-      (throw (ex-info "Choose a compatible template ring edge with matching atoms and bond order, and room for the new bonds" {:bond target})))
-    (let [[document selection] (m/append-document document (m/transform-selection fragment #{} transform) [0 0] shared)]
+      (if-let [{:keys [obstruction side]} (first (concat poses other))]
+        (throw (ex-info (cond
+                          (:crossing-bonds obstruction) "Template would cross an existing bond"
+                          (:enclosed-atoms obstruction) "Template would enclose existing atoms"
+                          :else "A ring already occupies this side")
+                        {:feature :template-fusion :bond target :side side :ring-collision obstruction}))
+        (throw (ex-info "Choose a compatible template ring edge with matching atoms and bond order, and room for the new bonds" {:bond target}))))
+    (let [fragment (if ready fragment mirrored)
+          [document selection] (m/append-document document (m/transform-selection fragment #{} transform) [0 0] shared)]
       {:document (m/retain-groups document) :selection selection :fusion target :side side})))
-
-(defn- edge-points [document bond]
-  (mapv #(get-in document [:nodes % :pos]) (m/ends bond)))
 
 (defn- ring-side [document bond]
   (let [faces (ring-fills/edge-faces document (m/ends bond))]
@@ -497,21 +539,16 @@
         (let [items (m/molecular-items document atoms)
               fragment (m/selected-document document items)
               [a b :as axis] (edge-points fragment bond)]
-          (when-let [side (ring-side fragment bond)]
-            {:edge edge :items items :fragment fragment :side side :axis axis
+          (when (ring-side fragment bond)
+            {:edge edge :items items :fragment fragment :axis axis
              :midpoint (v/scale (v/translate a b) 0.5)
              :stationary (-> document
                              (update :nodes #(apply dissoc % atoms))
                              (update :bonds #(apply dissoc % (keys (:bonds fragment)))))}))))))
 
-(defn- fusion-crossings? [stationary fragment transform]
-  (let [fixed (map #(edge-points stationary %) (vals (:bonds stationary)))
-        moving (map #(mapv transform (edge-points fragment %)) (vals (:bonds fragment)))]
-    (some (fn [edge] (some #(crossings/crossing-point [edge %]) fixed)) moving)))
-
 (defn fuse-moving-ring
   "Share the two ends and bond of a selected ring with an existing ring edge."
-  [document {:keys [edge items fragment side axis stationary]} target]
+  [document {:keys [edge items fragment axis stationary]} target]
   (let [bond (get-in stationary [:bonds target])
         fixed-axis (edge-points stationary bond)
         inside (when (fusion-site? stationary target) (ring-side stationary bond))]
@@ -519,12 +556,10 @@
       (throw (ex-info "Choose the outside edge of another ring" {:bond target})))
     (when (> (abs (- (apply v/distance fixed-axis) (apply v/distance axis))) 0.01)
       (throw (ex-info "Both ring edges need the same bond length" {:bond target})))
-    (let [[from] (m/ends (get-in fragment [:bonds edge]))
-          [to] (m/ends bond)
-          compatible? (fn [{:keys [shared transform]}]
-                        (let [same-direction? (= to (shared [:nodes from]))]
-                          (and (= same-direction? (not= side inside))
-                               (not (fusion-crossings? stationary fragment transform)))))
+    (let [[to] (m/ends bond)
+          compatible? (fn [pose]
+                        (and (not= inside (:side pose))
+                             (nil? (fusion-obstruction stationary fragment target pose))))
           {:keys [transform shared]} (first (filter compatible? (fusion-poses stationary fragment target edge)))]
       (when-not shared
         (throw (ex-info "These edges cannot be fused with matching atoms, bond order and room for both rings" {:bond target})))

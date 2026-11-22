@@ -1084,15 +1084,19 @@
             [:line (assoc (dissoc attrs :stroke :stroke-width) :data-ring-double-preview true)])
           (when-let [[from to] link]
             (drawing/line from to {:stroke-dasharray dash :data-ring-link-preview true}))])))
-   (when-let [{:keys [points link crossing-bonds enclosed-atoms occupied-face]}
-              (or (get-in state [:gesture :ring-collision]) (get-in state [:ring-preview :ring-collision]))]
+   (when-let [{:keys [points link crossing-bonds enclosed-atoms occupied-face template-edges]}
+              (or (get-in state [:gesture :ring-collision])
+                  (get-in state [:ring-preview :ring-collision])
+                  (get-in state [:template-preview :ring-collision]))]
      (let [colour "#A86B00"
            dash (str (/ 4 zoom) " " (/ 3 zoom))]
        [:g {:data-ring-preview "blocked" :stroke colour}
         (when occupied-face
           [:polygon {:points (drawing/points occupied-face) :fill colour :fill-opacity 0.14
                      :data-ring-occupied-side true}])
-        [:polygon {:points (drawing/points points) :stroke-dasharray dash :fill colour :fill-opacity 0.07}]
+        (when points [:polygon {:points (drawing/points points) :stroke-dasharray dash :fill colour :fill-opacity 0.07}])
+        (for [[i [from to]] (map-indexed vector template-edges)]
+          ^{:key i} (drawing/line from to {:stroke-dasharray dash :data-template-blocked-edge true}))
         (when-let [[from to] link]
           (drawing/line from to {:stroke-dasharray dash}))
         (for [id crossing-bonds]

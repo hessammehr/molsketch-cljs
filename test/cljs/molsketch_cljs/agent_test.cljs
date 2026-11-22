@@ -253,6 +253,60 @@
           (agent/execute (assoc-in context [:document :schemes 100]
                                    [{:id 101 :arrows [arrow] :reactants [fixed-atoms] :products [moving-atoms]}]) operation)))))
 
+(deftest template-fusion-fits-the-whole-template-around-neighbouring-bonds
+  (let [{host :document [seam] :bonds} (construction/ring m/blank {:at [80 90]})
+        [with-start a] (m/add-atom host [24 115])
+        [with-end b] (m/add-atom with-start [110 115])
+        crossing (m/next-id with-end)
+        blocked (m/connect with-end a b)
+        context {:document blocked :selection #{} :ids {}}
+        operation {:op "template" :name "decalin" :bond seam}
+        pinned (assoc operation :edge 15)
+        result (:document (agent/execute context operation))
+        override (:document (agent/execute context (assoc pinned :allow-overlap true)))]
+    (is (= 16 (count (:nodes result) (count (:nodes override)))))
+    (is (= [] (drawing/bond-crossings result)))
+    (doseq [kind [:nodes :bonds]]
+      (is (= (kind blocked) (select-keys (kind result) (keys (kind blocked))))))
+    (try
+      (agent/execute context pinned)
+      (is false "The pinned template crosses the nearby bond")
+      (catch :default error
+        (is (str/includes? (.-message error) "Template would cross an existing bond"))
+        (is (= #{crossing} (get-in (ex-data error) [:ring-collision :crossing-bonds])))
+        (is (= 10 (count (get-in (ex-data error) [:ring-collision :template-edges]))))))
+    (is (seq (drawing/bond-crossings override)))))
+
+(deftest template-fusion-checks-both-faces-of-an-internal-seam
+  (let [[start a] (m/add-atom m/blank [80 80])
+        [ends b] (m/add-atom start [80 94.3984375])
+        seam (m/next-id ends)
+        bare (m/connect ends a b)
+        [occupied oxygen] (m/add-atom bare [70 87.2] {:elem :O})
+        fragment (:fragment (templates/find-template :decalin (:style bare)))
+        options {:edge 21}
+        clear (:document (templates/fuse bare fragment seam options))]
+    (is (= 10 (count (:nodes clear))))
+    (is (= 11 (count (:bonds clear))))
+    (is (= (get-in bare [:bonds seam]) (get-in clear [:bonds seam])))
+    (try
+      (templates/fuse occupied fragment seam options)
+      (is false "An unrelated oxygen is enclosed by one of the template rings")
+      (catch :default error
+        (is (str/includes? (.-message error) "Template would enclose existing atoms"))
+        (is (= #{oxygen} (get-in (ex-data error) [:ring-collision :enclosed-atoms])))))))
+
+(deftest fused-decalin-retains-both-seams-in-the-native-resave
+  (let [original (cdxml/read (fs/readFileSync "test/fixtures/transfer/template-fusion-clear.cdxml" "utf8"))
+        native (chemdraw/read (cdx/read (fs/readFileSync "test/fixtures/native/template-fusion-clear.cdx")))
+        geometry (fn [document]
+                   (let [positions (update-vals (:nodes document) :pos)]
+                     (into #{} (map #(set (map positions (m/ends %)))) (vals (:bonds document)))))]
+    (is (= 14 (count (:nodes original)) (count (:nodes native))))
+    (is (= 16 (count (:bonds original)) (count (:bonds native))))
+    (is (= (geometry original) (geometry native)))
+    (is (empty? (drawing/bond-crossings native)))))
+
 (deftest headless-translation-follows-explicit-reaction-links
   (let [document (assoc m/blank
                        :nodes {1 {:pos [30 80]} 2 {:pos [44 80]} 3 {:pos [135 80]} 4 {:pos [149 80]}}
