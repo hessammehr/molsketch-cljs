@@ -667,7 +667,7 @@
                                 (if (.-shiftKey event) reaction-edit/suggest-all-maps reaction-edit/suggest-maps))) true)
       (= lower "l") (do (swap! app-state update :reaction-edit reaction-edit/change reaction-edit/toggle-layout) true)
       (and (#{"ArrowLeft" "ArrowRight"} key) (canvas-key? session event))
-      (do (swap! app-state update :reaction-edit reaction-edit/choose-step
+      (do (swap! app-state editor/change-reaction reaction-edit/choose-step
                  (+ (:active draft) (if (= key "ArrowLeft") -1 1))) true)
       (and role (reaction-edit/current-step draft))
       (do (swap! app-state update :reaction-edit reaction-edit/choose-role role) true)
@@ -768,6 +768,8 @@
                         ({"l" -1 "r" 1 "c" 0} lower))
           handled?
           (cond
+            (and (= :reaction-map (get-in state [:gesture :mode])) (#{"ArrowLeft" "ArrowRight"} key))
+            (reaction-key session event state key lower command)
             (:gesture state) (gesture-key! session event (get-in state [:gesture :mode]) ring-key bond-properties)
             (:structure-preview state) (structure-preview-key! session event key lower command)
             (:reaction-edit state) (reaction-key session event state key lower command)
@@ -2981,8 +2983,8 @@
        spacing [spacing-controls session spacing]
        (:structure-preview state) [structure-preview-controls session (:structure-preview state)]
        (:reaction-edit state)
-       [reaction-panel/panel (:reaction-edit state)
-        (fn [f & args] (apply swap! app-state update :reaction-edit reaction-edit/change f args))
+       [reaction-panel/panel (:reaction-edit state) (editor/map-gesture state)
+        (fn [f & args] (apply swap! app-state editor/change-reaction f args))
         #(finish-reaction! session %) #(fit! session) #(review-reaction-bonds! session)]
        placement
        [:section.reaction-panel {:aria-label (case operation
@@ -3070,7 +3072,7 @@
             spacing [spacing-overlay spacing zoom]
             alignment (when aligned [alignment-overlay aligned zoom])
             branch (when (:side branch) [branch-overlay document branch zoom])
-            (:reaction-edit state) [reaction-panel/overlay document (:reaction-edit state) zoom]
+            (:reaction-edit state) [reaction-panel/overlay document (:reaction-edit state) zoom (editor/map-gesture state)]
             (:structure-search state)
             (let [{:keys [index hover-index result]} (:structure-search state)
                   items (:items (get (:matches result) (or hover-index index)))]

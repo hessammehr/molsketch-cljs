@@ -19133,6 +19133,149 @@ test("correct the element of a mapped reaction intermediate in both steps", asyn
   assert.deepEqual(mapsIn(await save("cdxml")), [["6", "6", "8", "7"], ["6", "6", "7", "8"]]);
 });
 
+test("preview, cancel and correct atom maps by dragging either way across a reaction", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const centers = [188, 548, 908];
+  const y = 350;
+  await tool("Ring");
+  for (const x of centers.slice(0, 2)) await click(x, y);
+  await tool("5-ring");
+  await click(centers[2], y);
+  await countBonds(17);
+  const bonds = canvas.locator("[data-bond]");
+  const [a, b, c] = await bonds.evaluateAll(groups => [[0, 6], [6, 12], [12, 17]].map(([start, end]) =>
+    groups.slice(start, end).map(bond => {
+      const line = bond.querySelector("line");
+      return [line.x1.baseVal.value, line.y1.baseVal.value];
+    }).sort((p, q) => p[0] - q[0] || p[1] - q[1])));
+  const layer = canvas.locator("[data-canvas-layer]");
+  const screen = xy => layer.evaluate((element, xy) => {
+    const p = new DOMPoint(...xy).matrixTransform(element.getScreenCTM());
+    return [p.x, p.y];
+  }, xy);
+  await tool("Nitrogen (N)");
+  await page.mouse.click(...await screen(b[2]));
+  await canvas.getByText(/^(NH|HN)$/).waitFor();
+  await tool("Arrow");
+  for (const x of centers.slice(0, 2)) await drag([x, y], [x + 360, y]);
+  const shaft = canvas.locator('path[fill="none"][stroke-width]').first();
+  const arrow = await shaft.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.click(...arrow, { button: "right" });
+  await page.getByRole("menuitem", { name: "Map reaction atoms…", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Reaction scheme editor" });
+  const step = panel.getByLabel("Reaction step", { exact: true });
+  const markers = canvas.locator("[data-atom-map]");
+  const preview = canvas.locator("[data-map-preview]");
+  const markerCount = count => page.waitForFunction(count =>
+    document.querySelectorAll("svg.canvas [data-atom-map]").length === count, count);
+  const mapDrag = async (from, to, action) => {
+    await page.mouse.move(...await screen(from));
+    await page.mouse.down();
+    await page.mouse.move(...await screen(to), { steps: 6 });
+    await canvas.locator(`[data-map-target="${action}"]`).waitFor();
+    assert.equal(await preview.getAttribute("data-map-preview"), action);
+  };
+  assert.equal(await panel.getByLabel("Pick reaction role").inputValue(), "atom-map");
+  const fit = async () => {
+    const before = await layer.getAttribute("transform");
+    await panel.getByLabel("Reaction step actions").selectOption("fit");
+    await page.waitForFunction(before =>
+      document.querySelector("svg.canvas [data-canvas-layer]").getAttribute("transform") !== before, before);
+  };
+  await page.setViewportSize({ width: 360, height: 680 });
+  await page.waitForFunction(() => document.querySelector("svg.canvas").clientWidth <= 360);
+  await fit();
+  const narrowTarget = await screen(b[0]);
+  await mapDrag(a.at(-1), b[0], "add");
+  assert.deepEqual(await screen(b[0]), narrowTarget);
+  assert.equal(await markers.count(), 0);
+  await page.mouse.up();
+  await markerCount(2);
+  await page.setViewportSize({ width: 1280, height: 850 });
+  await page.waitForFunction(() => document.querySelector("svg.canvas").clientWidth >= 1200);
+  await fit();
+  await mapDrag(b.at(-1), a[0], "add");
+  await page.mouse.up();
+  await markerCount(4);
+
+  await step.selectOption("1");
+  await mapDrag(b.at(-1), c[0], "add");
+  await page.mouse.up();
+  await markerCount(2);
+  await step.selectOption("0");
+  await markerCount(4);
+  await mapDrag(a.at(-1), b[2], "blocked");
+  await panel.getByRole("status").getByText("Map atoms of the same element", { exact: true }).waitFor();
+  await page.mouse.up();
+  await preview.waitFor({ state: "detached" });
+  assert.equal(await markers.count(), 4);
+
+  await mapDrag(a.at(-1), b.at(-1), "replace");
+  await canvas.press("ArrowRight");
+  await preview.waitFor({ state: "detached" });
+  await page.mouse.up();
+  assert.equal(await step.inputValue(), "1");
+  await markerCount(2);
+  await step.selectOption("0");
+  await markerCount(4);
+
+  await mapDrag(a.at(-1), b.at(-1), "replace");
+  assert.equal(await canvas.locator("[data-map-replaced]").count(), 4);
+  await panel.getByRole("status").getByText("Release to replace 2 atom pairs", { exact: true }).waitFor();
+  await screenshot(page, "drag-atom-map-preview.png");
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await preview.waitFor({ state: "detached" });
+  assert.equal(await markers.count(), 4);
+
+  await mapDrag(a.at(-1), b.at(-1), "replace");
+  await page.mouse.up();
+  await markerCount(2);
+  await mapDrag(b.at(-1), a.at(-1), "remove");
+  assert.equal(await markers.count(), 2);
+  await page.mouse.up();
+  await markerCount(0);
+  await page.mouse.click(...await screen(a.at(-1)));
+  await page.mouse.move(...await screen(b.at(-1)));
+  await canvas.locator('[data-map-target="add"]').waitFor();
+  await page.mouse.click(...await screen(b.at(-1)));
+  await markerCount(2);
+  await panel.getByRole("button", { name: "Apply scheme", exact: true }).click();
+  await panel.waitFor({ state: "detached" });
+  const save = format => saveChainFixture(page, tools, "drag-atom-maps", format);
+  const mappedPositions = async () => {
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const atoms = new Map(Array.from(xml.getElementsByTagName("n"), node =>
+      [node.getAttribute("id"), node.getAttribute("p").split(/\s+/).map(Number)]));
+    const steps = Array.from(xml.getElementsByTagName("step"));
+    assert.equal(steps[0].getAttribute("ReactionStepProducts"), steps[1].getAttribute("ReactionStepReactants"));
+    return steps.map(step => (step.getAttribute("ReactionStepAtomMapManual") ?? "").split(/\s+/).filter(Boolean)
+      .map(id => atoms.get(id).map(coordinate => Math.round(coordinate * 100) / 100)));
+  };
+  const mapped = [[a.at(-1), b.at(-1)], [b.at(-1), c[0]]].map(points =>
+    points.map(xy => xy.map(coordinate => Math.round(coordinate * 100) / 100)));
+  assert.deepEqual(await mappedPositions(), mapped);
+  await canvas.press("ControlOrMeta+z");
+  assert.deepEqual(await mappedPositions(), [[], []]);
+  await canvas.press("ControlOrMeta+Shift+z");
+  assert.deepEqual(await mappedPositions(), mapped);
+
+  const file = tools.getByText("File", { exact: true });
+  for (const format of ["svg", "cdxml", "cdx"]) {
+    const saved = await save(format);
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await countBonds(17);
+    assert.deepEqual(await mappedPositions(), mapped);
+  }
+});
+
 test("remove exactly one imported atom map by picking its ends or using Step actions", async t => {
   const { page, canvas, tools, tool, countBonds } = await drawing(t);
   const parse = buffer => new DOMParser().parseFromString(buffer.toString(), "application/xml");

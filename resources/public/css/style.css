@@ -292,6 +292,9 @@
 :where(.molsketch-editor) .spacing-gap input { font: inherit; width: 6em; border: 1px solid #cdd6d2; border-radius: 4px; padding: 5px; }
 :where(.molsketch-editor) .reaction-actions { margin-left: auto; }
 :where(.molsketch-editor) .reaction-panel p { margin: 5px 0 0; font-size: 13px; color: #52605c; }
+:where(.molsketch-editor) .reaction-prompt { position: relative; }
+:where(.molsketch-editor) .reaction-prompt > [aria-hidden="true"] { visibility: hidden; }
+:where(.molsketch-editor) .reaction-drag-hint { position: absolute; inset: 0; }
 :where(.molsketch-editor) .canvas.reaction-pick { cursor: crosshair; }
 
 :where(.molsketch-editor) .transform-grip { pointer-events: all; }

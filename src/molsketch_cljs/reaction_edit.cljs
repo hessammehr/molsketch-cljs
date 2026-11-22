@@ -32,7 +32,7 @@
       arrows)))
 
 (defn choose-role [draft role]
-  (-> draft (assoc :role role) (dissoc :map-start :error :suggestion :attachment-warning)))
+  (-> draft (assoc :role role) (dissoc :map-start :map-hover :error :suggestion :attachment-warning)))
 
 (defn choose-step [{:keys [role] :as draft} index]
   (if (get-in draft [:steps index])
@@ -61,7 +61,7 @@
                      (zero? n) "No clear assignments. Pick molecules or select a smaller part of the drawing."
                      complete? "Review suggested roles. Enter applies the scheme."
                      :else (str n " of " (count unassigned) " new steps filled. Pick roles for the remaining steps.")))
-            (dissoc :error :map-start))))))
+            (dissoc :error :map-start :map-hover))))))
 
 (defn add-step [{:keys [base steps] :as draft} arrow]
   (if-let [index (get (indexes-by-arrow steps) arrow)]
@@ -245,28 +245,51 @@
 
 (defn remove-map [draft pair]
   (if (some #{pair} (some-> (current-step draft) reactions/mapped-pairs))
-    (-> draft (update-step reactions/remove-pair pair) (dissoc :map-start :error :suggestion))
+    (-> draft (update-step reactions/remove-pair pair) (dissoc :map-start :map-hover :error :suggestion))
     draft))
 
-(defn pick-map [{:keys [map-start base] :as draft} atom]
+(defn atom-side [step atom]
+  (let [[left right] (reactions/atom-roles step)]
+    (cond (left atom) :reactants (right atom) :products)))
+
+(defn preview-map [{:keys [base] :as draft} from to]
   (let [step (current-step draft)
-        [left right] (reactions/atom-roles step)
-        reactant? (contains? left atom)
-        pair (if reactant? [atom map-start] [map-start atom])
-        element #(get-in base [:nodes % :elem] :C)]
+        source (atom-side step from)
+        destination (atom-side step to)]
+    (when (and source to)
+      (let [[a b :as pair] (if (= :reactants source) [from to] [to from])
+            pairs (reactions/mapped-pairs step)
+            element #(get-in base [:nodes % :elem] :C)]
+        (cond
+          (or (nil? destination) (= source destination))
+          {:action :blocked :error "Choose an atom on the other side of the step"}
+          (some #{pair} pairs) {:action :remove :pair pair :replaced [pair]}
+          (not= (element from) (element to)) {:action :blocked :error "Map atoms of the same element"}
+          :else (let [replaced (filterv (fn [[left right]] (or (= left a) (= right b))) pairs)]
+                  {:action (if (seq replaced) :replace :add) :pair pair :replaced replaced}))))))
+
+(defn apply-map [draft {:keys [error pair]}]
+  (cond
+    error (assoc draft :error error)
+    pair (-> draft (update-step reactions/manual-pair pair)
+             (dissoc :map-start :map-hover :error :suggestion :attachment-warning))
+    :else draft))
+
+(defn pick-map [{:keys [map-start] :as draft} atom]
+  (let [step (current-step draft)
+        side (atom-side step atom)
+        draft (dissoc draft :map-hover)]
     (cond
-      (not (or reactant? (right atom))) (assoc draft :error "Choose an atom in a reactant or product")
+      (nil? side) (assoc draft :error "Choose an atom in a reactant or product")
       (= atom map-start) (dissoc draft :map-start)
-      (or (nil? map-start) (= reactant? (contains? left map-start))) (assoc draft :map-start atom)
-      (some #{pair} (reactions/mapped-pairs step)) (remove-map draft pair)
-      (not= (element map-start) (element atom)) (assoc draft :error "Map atoms of the same element")
-      :else (-> draft (update-step reactions/manual-pair pair) (dissoc :map-start)))))
+      (or (nil? map-start) (= side (atom-side step map-start))) (assoc draft :map-start atom)
+      :else (apply-map draft (preview-map draft map-start atom)))))
 
 (defn pick [{:keys [base role active steps] :as draft} [kind id]]
   (let [object (when (= kind :objects) (get-in base [:objects id]))
         atom (case kind :nodes id :bonds (first (m/ends (get-in base [:bonds id]))) nil)
         arrow? (and object (reactions/step-arrow? base id))
-        draft (dissoc draft :error :suggestion :attachment-warning)]
+        draft (dissoc draft :error :suggestion :attachment-warning :map-hover)]
     (case role
       :new-step
       (if arrow? (add-step draft id) (assoc draft :error "Click an arrow to add a step"))

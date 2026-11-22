@@ -2046,7 +2046,9 @@
                                   7 {:kind :text :pos [50 28] :text "Heat"}
                                   8 (m/plus-mark m/blank [185 40])})
         role (fn [state role] (update state :reaction-edit edit/choose-role role))
-        pick #(editor/pointer-down %1 %2 {})
+        pick (fn [state point]
+               (let [pressed (editor/pointer-down state point {})]
+                 (if (:gesture pressed) (editor/pointer-up pressed point {}) pressed)))
         select-arrow (assoc (editor/create document) :selection #{[:objects 5]})
         initial (editor/begin-reaction select-arrow)
         invalid (editor/finish-reaction initial true)
@@ -2075,6 +2077,22 @@
     (is (= document (editor/document (editor/undo saved))))
     (is (= changed (editor/document (editor/redo (editor/undo saved)))))
     (is (= (:schemes changed) (:schemes (cdxml/read (cdxml/write changed)))))))
+
+(deftest a-map-preview-exposes-exactly-the-pairs-it-will-replace
+  (let [document (assoc m/blank :nodes {1 {:elem :C} 2 {:elem :C} 3 {:elem :C} 4 {:elem :C} 5 {:elem :N}})
+        step (reactions/normalize-step {:reactants [[1 2]] :products [[3 4 5]]
+                                        :atom-map [[1 3] [2 4]] :manual-map [[1 3]] :auto-map [[2 4]]})
+        draft {:base document :steps [step] :active 0 :role :atom-map}
+        replacement (edit/preview-map draft 4 1)
+        blocked (edit/preview-map draft 1 5)
+        revised (edit/current-step (edit/apply-map draft replacement))]
+    (is (= {:action :replace :pair [1 4] :replaced [[1 3] [2 4]]} replacement))
+    (is (= replacement (edit/preview-map draft 1 4)))
+    (is (= :blocked (:action blocked)))
+    (is (= step (edit/current-step (edit/apply-map draft blocked))))
+    (is (= [[1 4]] (:atom-map revised) (:manual-map revised)))
+    (is (empty? (:auto-map revised)))
+    (is (= {:action :remove :pair [1 3] :replaced [[1 3]]} (edit/preview-map draft 3 1)))))
 
 (deftest removing-an-imported-pair-preserves-other-pairs-with-the-same-atom
   (let [step {:reactants [[1]] :products [[2] [3]] :arrows [4]

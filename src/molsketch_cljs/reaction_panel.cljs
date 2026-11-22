@@ -13,7 +13,7 @@
    [:below "Below arrow" "#536876" "Click a caption or molecule below the arrow"]
    [:pluses "Plus signs" "#536876" "Click a plus sign"]
    [:arrows "Arrows" "#355CAB" "Click an arrow to add or remove it from this step"]
-   [:atom-map "Atom maps" "#784F86" "Pick one atom per side. Repeat to remove. M suggests maps."]])
+   [:atom-map "Atom maps" "#784F86" "Pick one atom per side or drag between them. M suggests maps."]])
 
 (def shortcuts
   (into {} (map-indexed (fn [i [role]] [(str (inc i)) role]) role-controls)))
@@ -43,9 +43,19 @@
                     :else "No changes among the checked bonds")
                   (when (pos? unchecked) (str " · " unchecked " unchecked"))))))
 
-(defn panel [{:keys [base steps active role error map-start scheme layout? layout-error layout-offset suggestion attachment-warning bond-review] :as draft} change! finish! fit! review!]
+(defn- map-drag-hint [{:keys [action replaced error]}]
+  (case action
+    :add "Release to add an atom pair"
+    :remove "Release to remove this atom pair"
+    :replace (str "Release to replace " (count replaced) " atom " (if (next replaced) "pairs" "pair"))
+    :blocked error
+    "Drag to an atom on the other side of the step"))
+
+(defn panel [{:keys [base steps active role error map-start scheme layout? layout-error layout-offset suggestion attachment-warning bond-review] :as draft}
+             gesture change! finish! fit! review!]
   (let [step (edit/current-step draft)
         pairs (when step (reactions/mapped-pairs step))
+        map-drag? (and (= role :atom-map) (:map-dragged? gesture))
         prompt (cond
                  (or error layout-error) (or error layout-error)
                  bond-review (bond-review-message bond-review)
@@ -124,7 +134,10 @@
        [:button {:on-click #(finish! false)} "Cancel"]
        [:button {:disabled (or (some? layout-error) (and (empty? steps) (nil? scheme)))
                  :on-click #(finish! true)} "Apply scheme"]]]
-     (when prompt [:p {:role "status"} prompt])]))
+     (when prompt
+       [:p.reaction-prompt {:role "status"}
+        [:span {:aria-hidden (when map-drag? true)} prompt]
+        (when map-drag? [:span.reaction-drag-hint (map-drag-hint (:map-preview gesture))])])]))
 
 (defn role-items [step role]
   (case role
@@ -136,11 +149,17 @@
 
 (def ^:private change-colours {:formed "#21773F" :broken "#784F86" :order-changed "#367d80"})
 
-(defn overlay [document {:keys [role map-start bond-review] :as draft} zoom]
+(defn overlay [document {:keys [role map-start map-hover bond-review] :as draft} zoom gesture]
   (let [step (edit/current-step draft)
         pad (/ 5 zoom)
         point #(get-in document [:nodes % :pos])
-        automatic (set (:auto-map step))]
+        automatic (set (:auto-map step))
+        dragging? (:map-dragged? gesture)
+        source (point (or (:map-atom gesture) map-start))
+        preview (if dragging? (:map-preview gesture) map-hover)
+        target (point (if dragging? (:map-target gesture) (:target preview)))
+        replaced (set (:replaced preview))
+        map-colour (if (= :blocked (:action preview)) "#A86B00" "#784F86")]
     [:g {:pointer-events "none" :aria-hidden true :stroke-width (/ 1.4 zoom)}
      (for [[slot _ color] role-controls
            [i items] (map-indexed vector (role-items step slot))
@@ -163,12 +182,20 @@
                :stroke-opacity 0.48 :stroke-linecap "round" :data-reaction-bond-change (name kind)}])
      (when (= :atom-map role)
        [:g {:font-family "sans-serif" :font-size (/ 10 zoom) :text-anchor "middle"}
+        (when (and source (or target dragging?))
+          (drawing/line source (or target (:last gesture))
+                        {:stroke map-colour :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))
+                         :data-map-preview (name (:action preview :aim))}))
         (for [[i pair] (map-indexed vector (reactions/mapped-pairs step))
               atom pair :let [[x y] (point atom) auto? (automatic pair)] :when x]
           ^{:key [i atom]}
           [:g {:transform (str "translate(" (+ x (/ 9 zoom)) " " (- y (/ 9 zoom)) ")")
+               :opacity (when (replaced pair) 0.4) :data-map-replaced (when (replaced pair) true)
                :data-atom-map (if auto? "automatic" "existing")}
            [:circle {:r (/ 7 zoom) :fill (if auto? "#3B7E88" "#784F86")}]
            [:text {:y (/ 3.2 zoom) :fill "white"} (inc i)]])
-        (when-let [[x y] (point map-start)]
-          [:circle {:cx x :cy y :r (/ 7 zoom) :fill "none" :stroke "#784F86"}])])]))
+        (when-let [[x y] source]
+          [:circle {:cx x :cy y :r (/ 7 zoom) :fill "none" :stroke "#784F86"}])
+        (when-let [[x y] target]
+          [:circle {:cx x :cy y :r (/ 7 zoom) :fill "none" :stroke map-colour
+                    :data-map-target (name (:action preview :aim))}])])]))

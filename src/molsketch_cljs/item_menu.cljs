@@ -126,6 +126,10 @@
        [:button {:type "button" :role "menuitem" :title "Shift+Space over the arrow"
                  :on-click #(pick! :route)}
         "Select reaction route"])
+     (when (and (seq (:reactants step)) (seq (:products step)))
+       [:button {:type "button" :role "menuitem" :title "R, then 7 over the arrow"
+                 :on-click #(choose! session #{target} (fn [] (swap! app-state editor/begin-atom-maps id)) false)}
+        "Map reaction atoms…"])
      (when (= id (reactions/single-participant-arrow document step))
        [:<>
         [:button {:type "button" :role "menuitem"
