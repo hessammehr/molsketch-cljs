@@ -2784,6 +2784,101 @@ test("submit the latest structure query before the input has redrawn", async t =
   await page.getByRole("status").getByText("Matching fragment selected", { exact: true }).waitFor();
 });
 
+test("pick the closer carbonyl when structure search highlights overlap", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(300, 235);
+  await click(418, 275);
+  await countBonds(12);
+  await tool("Double bond");
+  for (const [x, y, end] of [[336, 235, 372], [382, 275, 346]]) {
+    await drag([x, y], [end, y]);
+    await page.mouse.move(...await point([end, y]));
+    await canvas.press("o");
+  }
+  await countBonds(14);
+  await canvas.getByText("O", { exact: true }).nth(1).waitFor();
+  const bond = index => canvas.locator("[data-bond]").nth(index);
+  const upper = await bond(12).getAttribute("data-bond");
+  const lower = await bond(13).getAttribute("data-bond");
+  await tool("Select");
+  await click(610, 380);
+  const layer = canvas.locator("[data-canvas-layer]");
+  const beforeZoom = await layer.getAttribute("transform");
+  await page.mouse.move(...await point([360, 255]));
+  await page.mouse.wheel(0, 2150);
+  await page.waitForFunction(before =>
+    document.querySelector("[data-canvas-layer]").getAttribute("transform") !== before, beforeZoom);
+
+  const search = page.getByRole("search", { name: "Find structure" });
+  const open = async () => {
+    await canvas.press("ControlOrMeta+f");
+    const input = search.getByRole("textbox", { name: "Find structure by SMILES" });
+    await input.fill("C=O");
+    await input.press("Enter");
+    await search.getByText("1 of 2 matches", { exact: true }).waitFor();
+  };
+  await open();
+  const overlap = index => bond(index).locator("line").first().evaluate(line => {
+    const matrix = line.getScreenCTM();
+    const matches = line.ownerSVGElement.querySelectorAll("[data-structure-match]");
+    const boxes = Array.from(matches, match => match.getBoundingClientRect());
+    for (let i = 15; i <= 85; i++) {
+      const p = line.getPointAtLength(line.getTotalLength() * i / 100).matrixTransform(matrix);
+      if (boxes.length === 2 && boxes.every(box => p.x > box.left + 0.5 && p.x < box.right - 0.5 &&
+        p.y > box.top + 0.5 && p.y < box.bottom - 0.5)) return [p.x, p.y];
+    }
+    return null;
+  });
+  const onUpper = await overlap(12);
+  const onLower = await overlap(13);
+  assert.ok(onUpper, "The upper carbonyl crosses the overlapping highlight area");
+  assert.ok(onLower, "The lower carbonyl crosses the overlapping highlight area");
+  const hover = canvas.locator("[data-hover-match]");
+  await page.mouse.move(...onLower);
+  await hover.and(canvas.locator('[data-structure-match="1"]')).waitFor();
+  await canvas.locator(`[data-bond-highlight="${lower}"]`).waitFor();
+  await page.mouse.move(...onUpper);
+  await hover.and(canvas.locator('[data-structure-match="0"]')).waitFor();
+  await canvas.locator(`[data-bond-highlight="${upper}"]`).waitFor();
+  await page.mouse.move(...await point([610, 380]));
+  await hover.waitFor({ state: "detached" });
+  await search.getByRole("button", { name: "Next match" }).click();
+  await search.getByText("2 of 2 matches", { exact: true }).waitFor();
+  await page.mouse.move(...onUpper);
+  await hover.and(canvas.locator('[data-structure-match="0"]')).waitFor();
+  await screenshot(page, "overlapping-carbonyls.png");
+  await page.mouse.click(...onUpper);
+  await search.waitFor({ state: "detached" });
+  await canvas.locator(`[data-bond-highlight="${lower}"]`).waitFor({ state: "detached" });
+  const colour = "#3B7E88";
+  await (await openColours(tools, "Selection colour")).getByRole("button", { name: colour, exact: true }).click();
+  const coloured = canvas.locator(`[data-bond] [stroke="${colour}" i]`);
+  await coloured.first().waitFor({ state: "attached" });
+  const carbonylColours = () => canvas.locator("[data-bond]").evaluateAll((groups, colour) => groups
+    .map(group => [...group.querySelectorAll("line")])
+    .filter(lines => lines.length === 2)
+    .sort((a, b) => a[0].y1.baseVal.value - b[0].y1.baseVal.value)
+    .map(lines => lines.every(line => line.getAttribute("stroke").toUpperCase() === colour)), colour);
+  assert.deepEqual(await carbonylColours(), [true, false]);
+  await canvas.press("ControlOrMeta+z");
+  await coloured.first().waitFor({ state: "detached" });
+  assert.deepEqual(await carbonylColours(), [false, false]);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await coloured.first().waitFor({ state: "attached" });
+  assert.deepEqual(await carbonylColours(), [true, false]);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await saveChainFixture(page, tools, "picked-carbonyl", format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(14);
+    assert.deepEqual(await carbonylColours(), [true, false]);
+    assert.equal((await saveChainFixture(page, tools, "picked-carbonyl", "smiles")).buffer.toString().trim(),
+      "O=C1CCCCC1.O=C1CCCCC1");
+  }
+});
+
 test("expand a filled cyclohexanone to a substituted lactone from a ring bond", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   await tool("Ring");

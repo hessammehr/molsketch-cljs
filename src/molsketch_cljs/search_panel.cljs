@@ -1,6 +1,8 @@
 (ns molsketch-cljs.search-panel
   (:require [clojure.string :as str]
+            [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
+            [molsketch-cljs.events :as events]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.selection :as selection]
             [molsketch-cljs.structure-search :as search]
@@ -22,7 +24,8 @@
                         (if (and (identical? token (get-in state [:structure-search :token]))
                                  (identical? base (editor/document state)))
                           (update state :structure-search merge result) state))]
-    (swap! app-state update :structure-search assoc :token token :pending? true :result nil :error nil)
+    (swap! app-state update :structure-search
+           #(-> % (assoc :token token :pending? true :result nil :error nil) (dissoc :hover-index)))
     (-> (search/find-matches base selection text)
         (.then (fn [{:keys [matches smiles] :as result}]
                  (swap! app-state
@@ -49,7 +52,8 @@
                  matches (:matches result)]
              (if (seq matches)
                (let [index (mod (+ index direction) (count matches))]
-                 (reveal (assoc-in state [:structure-search :index] index) (:bounds (matches index))))
+                 (reveal (update state :structure-search #(-> % (assoc :index index) (dissoc :hover-index)))
+                         (:bounds (matches index))))
                state)))))
 
 (defn finish! [{:keys [app-state svg-element]} choice]
@@ -63,7 +67,7 @@
                (cond
                  (not (identical? base (editor/document state))) state
                  (seq items)
-                 (assoc state :selection items :symbol-selection nil :hover nil :tool :select
+                 (assoc (editor/pointer-leave state) :selection items :symbol-selection nil :tool :select
                         :message (if (= :all choice) "Matching fragments selected" "Matching fragment selected"))
                  :else (editor/change-view state view size)))
              state)))
@@ -108,7 +112,7 @@
                :on-change #(swap! app-state update :structure-search
                                  (fn [search]
                                    (-> search (assoc :text (.. % -target -value))
-                                       (dissoc :token :pending? :error :result))))}]
+                                       (dissoc :token :pending? :error :result :hover-index))))}]
       [:button {:type "submit" :disabled (str/blank? text)} "Find"]
       [:div.reaction-actions
        [:button {:type "button" :aria-label "Previous match" :title "Previous match (↑)" :disabled (< n 2)
@@ -122,16 +126,58 @@
                  :on-click #(finish! session nil)} "×"]]]
      (when status [:p {:aria-live "polite"} status])]))
 
-(defn overlay [session {:keys [view structure-search] :as state}]
-  (let [{:keys [index result]} structure-search
-        visible (canvas-bounds state)
+(defn- padded-bounds [[left top right bottom] pad]
+  [(- left pad) (- top pad) (+ right pad) (+ bottom pad)])
+
+(defn- visible-matches [state pad]
+  (let [visible (canvas-bounds state)]
+    (keep-indexed (fn [i {:keys [bounds] :as match}]
+                    (when (v/boxes-intersect? visible bounds)
+                      [i match (padded-bounds bounds pad)]))
+                  (get-in state [:structure-search :result :matches]))))
+
+(defn- match-at [{:keys [view structure-search] :as state} point]
+  (let [{:keys [base index]} structure-search
+        pad (/ 6 (:zoom view))
+        candidates (filter (fn [[_ _ box]] (selection/inside-box? box point)) (visible-matches state pad))]
+    (if (next candidates)
+      (let [distances (into {} (map (fn [[distance id]] [id distance]))
+                            (selection/bond-hits base point (* 2 pad) true))
+            distance (fn [[kind id]]
+                       (case kind
+                         :bonds (get distances id js/Infinity)
+                         :nodes (let [{[a b] :box} (drawing/label-layout base id)]
+                                  (selection/box-distance (into a b) point))
+                         js/Infinity))]
+        (ffirst (sort-by (fn [[i {:keys [items bounds]}]]
+                          [(reduce min js/Infinity (map distance items))
+                           (if (= i index) 0 1) (v/distance-squared point (v/box-center bounds)) i])
+                        candidates)))
+      (ffirst candidates))))
+
+(defn- event-match [state event]
+  (when-let [point (events/svg-point (.-currentTarget event) event)]
+    (match-at state point)))
+
+(defn- set-hover [state index]
+  (if-let [search (:structure-search state)]
+    (if (= index (:hover-index search)) state
+      (assoc state :structure-search (if (some? index) (assoc search :hover-index index)
+                                        (dissoc search :hover-index))))
+    state))
+
+(defn overlay [{:keys [app-state] :as session} {:keys [view structure-search] :as state}]
+  (let [{:keys [index hover-index]} structure-search
         pad (/ 6 (:zoom view))]
-    [:g {:class "structure-search-matches"}
-     (for [[i {[l t r b :as bounds] :bounds}] (map-indexed vector (:matches result))
-           :when (v/boxes-intersect? visible bounds)
-           :let [active? (= i index)]]
+    [:g {:class "structure-search-matches"
+         :on-pointer-move #(swap! app-state (fn [state] (set-hover state (event-match state %))))
+         :on-pointer-leave #(swap! app-state set-hover nil)
+         :on-click #(when-let [i (event-match @app-state %)] (finish! session i))}
+     (for [[i _ [l t r b]] (visible-matches state pad)
+           :let [active? (= i index)
+                 hovered? (= i hover-index)]]
        ^{:key i}
-       [:rect {:x (- l pad) :y (- t pad) :width (+ (- r l) (* 2 pad)) :height (+ (- b t) (* 2 pad))
-               :rx pad :stroke-width (/ (if active? 2 1) (:zoom view))
+       [:rect {:x l :y t :width (- r l) :height (- b t)
+               :rx pad :stroke-width (/ (if (or active? hovered?) 2 1) (:zoom view))
                :data-structure-match i :data-active-match (when active? true)
-               :aria-hidden true :on-click #(finish! session i)}])]))
+               :data-hover-match (when hovered? true) :aria-hidden true}])]))

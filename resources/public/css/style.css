@@ -290,4 +290,5 @@
   fill-opacity: .04;
   cursor: pointer;
 }
-:where(.molsketch-editor) .structure-search-matches rect:is(:hover, [data-active-match]) { fill-opacity: .1; }
+:where(.molsketch-editor) .structure-search-matches rect[data-active-match] { fill-opacity: .1; }
+:where(.molsketch-editor) .structure-search-matches rect[data-hover-match] { fill-opacity: .16; }

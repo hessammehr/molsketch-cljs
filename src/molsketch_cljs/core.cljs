@@ -2958,8 +2958,8 @@
             branch (when (:side branch) [branch-overlay document branch zoom])
             (:reaction-edit state) [reaction-panel/overlay document (:reaction-edit state) zoom]
             (:structure-search state)
-            (let [{:keys [index result]} (:structure-search state)
-                  items (:items (get (:matches result) index))]
+            (let [{:keys [index hover-index result]} (:structure-search state)
+                  items (:items (get (:matches result) (or hover-index index)))]
               [:<> [search-panel/overlay session state]
                [:g {:stroke "#367d80" :stroke-width (/ 1.5 zoom) :fill "none" :pointer-events "none"}
                 (for [item (sort items)]

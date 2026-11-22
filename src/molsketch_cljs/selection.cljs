@@ -114,15 +114,18 @@
                     id)))
           (bond-brush-outlines document))))
 
-(defn bond-hits [document point radius]
-  (->> (bond-outlines document false)
-       (reduce (fn [nearest {:keys [id] :as outline}]
-                 (let [limit (get nearest id radius)
-                       distance (outline-distance outline point limit)]
-                   (if (and distance (< distance limit)) (assoc nearest id distance) nearest)))
-               {})
-       (map (fn [[id distance]] [distance id]))
-       sort))
+(defn bond-hits
+  "Return nearby [distance id] pairs. With crossing-gaps?, respect the gaps in lower bonds."
+  ([document point radius] (bond-hits document point radius false))
+  ([document point radius crossing-gaps?]
+   (->> (bond-outlines document crossing-gaps?)
+        (reduce (fn [nearest {:keys [id] :as outline}]
+                  (let [limit (get nearest id radius)
+                        distance (outline-distance outline point limit)]
+                    (if (and distance (< distance limit)) (assoc nearest id distance) nearest)))
+                {})
+        (map (fn [[id distance]] [distance id]))
+        sort)))
 
 (defn object-box [document id]
   (drawing/bounds document [] [id]))
@@ -210,7 +213,7 @@
         (.set object-picking-cache document paths)
         paths)))
 
-(defn- box-distance [[left top right bottom] [x y]]
+(defn box-distance [[left top right bottom] [x y]]
   (v/len [(max 0 (- left x) (- x right)) (max 0 (- top y) (- y bottom))]))
 
 (defn- arrow-distance [ink point limit]
