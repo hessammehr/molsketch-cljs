@@ -21,6 +21,8 @@ New documents follow the supplied reference's style (14.3984pt bonds and 10pt He
 
 `items` is an array of `["nodes"|"bonds"|"objects"|"groups", numericIdOrAlias]`, or `"all"`. Without it, target operations use the current selection. Selecting a group member selects the whole outer group. Selecting bonds includes their endpoints for transforms and export. `select` with `[]` clears selection. The base revision includes selection as well as the full drawing.
 
+Pass `--properties` to the headless CLI to add `molecular-properties` to the snapshot, with formula, charge, exact and average masses in daltons, and component count. An explicit `select` in a plan measures each complete molecule touched by the selection. With no selection the result combines all molecules in the drawing.
+
 | Operation | Fields |
 | --- | --- |
 | `select` | `items` |

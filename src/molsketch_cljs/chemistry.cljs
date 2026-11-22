@@ -130,8 +130,9 @@
                     (some #(when-let [node (get-in document [:nodes %])]
                              (not (:replace-source-atom? node))) queries))
                   (:alternative-definitions document)))
-    (throw (ex-info (if (= mode :geometry)
-                     "Select a molecule outside the R-group to clean up its geometry"
+    (throw (ex-info (case mode
+                     :geometry "Select a molecule outside the R-group to clean up its geometry"
+                     :properties "Resolve the R-group before calculating molecular properties"
                      "Use CDX or CDXML to retain named R-groups and their attachment points")
                     {:kind :named-r-group})))
   (let [symbols (when (= mode :geometry)
@@ -143,8 +144,9 @@
     (when (some #(= :unsupported-mol (:kind %)) (:warnings document))
       (throw (ex-info "Resolve the unsupported MOL annotations before chemical conversion" {:warnings (:warnings document)})))
     (when (and (seq queries) (not= :ctfile mode))
-      (throw (ex-info (if (= :geometry mode)
-                       "Resolve the atom lists before geometry cleanup"
+      (throw (ex-info (case mode
+                       :geometry "Resolve the atom lists before geometry cleanup"
+                       :properties "Resolve the atom lists before calculating molecular properties"
                        "Use MOL, SDF, CDX or CDXML to export query atom lists")
                       {:kind :element-list :atoms (mapv key queries)})))
     (when (some (comp :hydrogen-count val) queries)
@@ -153,6 +155,7 @@
     (when (seq unexpanded)
       (throw (ex-info (str (cond
                              (= mode :geometry) "Resolve these labels before geometry cleanup: "
+                             (= mode :properties) "Resolve these labels before calculating molecular properties: "
                              (every? #(get-in document [:nodes (first %) :generic-nickname]) unexpanded)
                              "Resolve generic substituents before chemical export: "
                              :else "Expand these labels before chemical export: ")
@@ -418,6 +421,40 @@
 (defn validate-molecule [document]
   (with-molecule (molfile/write (require-chemical-graph document))
     (fn [^js molecule] {:smiles (.get_smiles molecule) :atoms (.get_num_atoms molecule) :bonds (.get_num_bonds molecule)})))
+
+(def ^:private subscript (zipmap "0123456789" "₀₁₂₃₄₅₆₇₈₉"))
+(def ^:private superscript (zipmap "0123456789+-" "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻"))
+
+(defn charge-sign [charge]
+  (str (when (> (abs charge) 1) (abs charge)) (cond (neg? charge) "-" (pos? charge) "+")))
+
+(defn- molecular-formula [composition charge]
+  (let [carbon? (some (fn [[[element] _]] (= :C element)) composition)
+        alphabet (fn [[[element isotope]]]
+                   [(if carbon? (get {:C 0 :H 1} element 2) 0) (name element) isotope])]
+    (str (apply str (for [[[element isotope] n] (sort-by alphabet composition)]
+                      (str (when (pos? isotope) (str/escape (str isotope) superscript))
+                           (name element)
+                           (when (> n 1) (str/escape (str n) subscript)))))
+         (str/escape (charge-sign charge) superscript))))
+
+(defn- measured-molecule [^js molecule component-count]
+  (let [data (js->clj (js/JSON.parse (.get_json molecule)) :keywordize-keys true)
+        defaults (get-in data [:defaults :atom])
+        structure (map #(merge defaults %) (get-in data [:molecules 0 :atoms]))
+        composition (reduce (fn [counts {:keys [z isotope impHs]}]
+                              (let [element (get atoms/elements z)]
+                                (when-not element
+                                  (throw (ex-info "Replace attachment or query atoms with specific elements first" {})))
+                                (cond-> (update counts [element isotope] (fnil inc 0))
+                                  (pos? impHs) (update [:H 0] (fnil + 0) impHs))))
+                            {} structure)
+        charge (reduce + (map :chg structure))
+        {:keys [amw exactmw]} (js->clj (js/JSON.parse (.get_descriptors molecule)) :keywordize-keys true)]
+    (when-not (every? js/Number.isFinite [amw exactmw])
+      (throw (ex-info "Mass could not be calculated for this structure" {})))
+    {:formula (molecular-formula composition charge)
+     :average-mass amw :exact-mass exactmw :charge charge :components component-count}))
 
 (defn- rdkit-representation [^js molecule]
   (let [data (js->clj (js/JSON.parse (.get_json molecule)) :keywordize-keys true)]
@@ -839,6 +876,20 @@
                           (assoc-in result [:nodes id :isotope] mass)
                           (throw (ex-info "Could not interpret a V2000 relative isotope mass" {:atom id}))))
                       graph relative))))))))
+
+(defn molecular-properties
+  "Measure the complete molecules touched by selection, or the full drawing with no selection."
+  [document selection]
+  (let [seeds (m/selection-nodes document selection)
+        components (cond->> (m/components document) (seq selection) (filter #(some seeds %)))
+        ids (into #{} cat components)]
+    (when (empty? ids) (throw (ex-info "Select or draw a molecular structure first" {})))
+    (let [part (m/selected-document document (m/molecular-items document ids))]
+      (when (some :bracket-members (vals (:objects part)))
+        (throw (ex-info "A structural repeat unit does not specify a single molecular formula" {})))
+      (-> (resolve-relative-isotopes (checked-graph part :properties))
+          (.then (fn [graph]
+                   (with-molecule (molfile/write graph) #(measured-molecule % (count components)))))))))
 
 (defn explicit-legacy-groups [graph records assigned]
   (let [existing (m/stereo-group-keys graph)

@@ -13009,6 +13009,77 @@ test("choose either fishhook barb and flip it without bending the arrow", async 
   assert.equal(await head.getAttribute("d"), shape);
 });
 
+test("inspect and copy molecular properties from a drawn bond", async t => {
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.setViewportSize({ width: 720, height: 670 });
+  await tool("Benzene");
+  await click(345, 250);
+  await tool("Bond");
+  await drag([60, 250], [96, 250]);
+  await drag([96, 250], [114, 219]);
+  await countBonds(8);
+  await tool("Text");
+  await click(114, 219);
+  const label = page.getByRole("textbox", { name: "Atom or label" });
+  await label.fill("¹⁸OH");
+  await label.press("Enter");
+  const oxygen = canvas.getByText("18OH", { exact: true });
+  await oxygen.waitFor();
+
+  const menuAction = page.getByRole("menuitem", { name: "Molecular properties…", exact: true });
+  const panel = page.getByRole("region", { name: "Molecular properties" });
+  const formula = value => panel.getByText(value, { exact: true }).waitFor();
+  const close = async () => {
+    await panel.getByRole("button", { name: "Close molecular properties" }).press("Escape");
+    await panel.waitFor({ state: "detached" });
+  };
+  const inspectFromEdit = async () => {
+    await tools.getByText("Edit", { exact: true }).click();
+    await tool("Molecular properties…");
+  };
+
+  await tool("Select");
+  await click(620, 400);
+  await page.mouse.click(...await point([78, 250]), { button: "right" });
+  await menuAction.click();
+  await formula("C₂H₆¹⁸O");
+  await panel.getByText("48.04611 Da", { exact: true }).waitFor();
+  await panel.getByText("48.069 Da", { exact: true }).waitFor();
+  await screenshot(page, "molecular-properties.png");
+  await panel.getByRole("button", { name: "Copy formula" }).click();
+  await page.waitForFunction(() => navigator.clipboard.readText().then(text => text === "C₂H₆¹⁸O"));
+  await panel.getByRole("button", { name: "Copy data" }).click();
+  await page.waitForFunction(() => navigator.clipboard.readText().then(text =>
+    text === "Formula\tC₂H₆¹⁸O\nExact mass\t48.04611 Da\nAverage mass\t48.069 Da\nFormal charge\t0"));
+  await close();
+  await canvas.press("ControlOrMeta+z");
+  await oxygen.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await oxygen.waitFor();
+
+  await click(620, 400);
+  await inspectFromEdit();
+  await formula("C₈H₁₂¹⁸O");
+  await panel.getByText("2 connected components combined").waitFor();
+  await page.setViewportSize({ width: 360, height: 570 });
+  const box = await panel.boundingBox();
+  assert.ok(box.x >= 0 && box.x + box.width <= 360);
+  await close();
+
+  for (const format of ["cdxml", "cdx"]) {
+    const file = await saveChainFixture(page, tools, "molecular-properties-isotope", format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(8);
+    await oxygen.click({ button: "right" });
+    await menuAction.click();
+    await formula("C₂H₆¹⁸O");
+    await close();
+  }
+});
+
 test("new caption sizes follow the drawing's atom labels", async t => {
   const { page, canvas, tools, tool, click, point } = await drawing(t);
   const size = page.getByRole("spinbutton", { name: "Caption size in points" });

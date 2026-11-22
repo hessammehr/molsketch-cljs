@@ -18,7 +18,7 @@
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.chemistry :as chemistry]))
 
-(def usage "molsketch agent — --input FILE | --new, [--link-steps], [--plan JSON_FILE | -], [--inspect JSON_FILE], [--chemdraw-stereobonds], [--write FILE]…\nOutputs: .molsketch .svg .emf .cdx .cdxml .mol .sdf .rxn .smi. Without --inspect, prints the drawing snapshot.")
+(def usage "molsketch agent — --input FILE | --new, [--link-steps], [--plan JSON_FILE | -], [--inspect JSON_FILE], [--properties], [--chemdraw-stereobonds], [--write FILE]…\nOutputs: .molsketch .svg .emf .cdx .cdxml .mol .sdf .rxn .smi. Without --inspect, prints the drawing snapshot. --properties includes the formula, masses in Da and charge.")
 
 (defn options [args]
   (loop [args args result {:write []}]
@@ -26,6 +26,7 @@
       (cond
         (= flag "--new") (recur (rest args) (assoc result :new true))
         (= flag "--link-steps") (recur (rest args) (assoc result :link-steps? true))
+        (= flag "--properties") (recur (rest args) (assoc result :properties? true))
         (= flag "--chemdraw-stereobonds") (recur (rest args) (assoc result :chemdraw-stereobonds? true))
         (= flag "--help") (assoc result :help true)
         (#{"--input" "--plan" "--inspect" "--write"} flag)
@@ -83,7 +84,7 @@
       :else (-> (js/Promise.resolve (encode document filename))
           (.then (fn [content] {:path filename :content content :warnings warnings}))))))
 
-(defn run [{:keys [input new plan inspect write link-steps? chemdraw-stereobonds?]}]
+(defn run [{:keys [input new plan inspect write link-steps? chemdraw-stereobonds? properties?]}]
   (agent/require! (not= (boolean input) (boolean new)) "Choose --input FILE or --new")
   (let [outputs (cond-> write inspect (conj inspect))
         resolved (mapv #(path/resolve %) outputs)
@@ -98,7 +99,12 @@
         (.then (fn [document]
                  (if plan (agent/apply-plan document #{} (agent/parse (fs/readFileSync (if (= plan "-") 0 plan) "utf8")))
                    {:document document :selection #{} :ids {}})))
-        (.then (fn [{:keys [document selection ids]}]
+        (.then (fn [{:keys [document selection] :as result}]
+                 (if properties?
+                   (.then (chemistry/molecular-properties document selection)
+                          #(assoc result :molecular-properties %))
+                   result)))
+        (.then (fn [{:keys [document selection ids molecular-properties]}]
                  ;; Encode every requested format before writing anything. An
                  ;; unsupported chemical conversion leaves no partial outputs.
                  (let [native-copy (delay (chemistry/prepare-chemdraw-stereo document))
@@ -110,8 +116,9 @@
                    (-> (js/Promise.all (into-array (map encode-output write)))
                        (.then (fn [contents]
                                 (let [files (array-seq contents)
-                                      snapshot (assoc (agent/inspect document selection) :ids ids
-                                                      :exports (mapv #(dissoc % :content) files))]
+                                      snapshot (cond-> (assoc (agent/inspect document selection) :ids ids
+                                                              :exports (mapv #(dissoc % :content) files))
+                                                 molecular-properties (assoc :molecular-properties molecular-properties))]
                                   (doseq [{:keys [path content]} files]
                                     (fs/writeFileSync path content))
                                   (if inspect (fs/writeFileSync inspect (str (agent/json snapshot) "\n"))

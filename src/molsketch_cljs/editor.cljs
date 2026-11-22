@@ -119,7 +119,7 @@
         (assoc :reaction-spacing-message spacing-message)
         (dissoc :gesture :symbol-hover :painted-ring-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
                 :transform-edit :alignment :branch-edit :reaction-edit :reaction-extension :bridge :structure-preview
-                :stereocentre-edit :alternative-edit :math-edit)
+                :stereocentre-edit :alternative-edit :math-edit :molecular-properties)
         (update :selection #(m/expand-selection document (set/intersection % items)))
         (update :hover #(when (items %) %))
         (cond-> (and drawing-views (seq (:future history)) (not (identical? history updated)))
@@ -158,7 +158,7 @@
 (defn cancel [state]
   (cond-> (dissoc state :gesture :symbol-hover :painted-ring-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
                   :transform-edit :alignment :branch-edit :template-preview :reaction-extension :bridge :structure-preview
-                  :stereocentre-edit :alternative-edit :math-edit)
+                  :stereocentre-edit :alternative-edit :math-edit :molecular-properties)
     (:alternative-edit state) (assoc :message "R-group cancelled")
     (:stereocentre-edit state) (assoc :message "Stereocentre edit cancelled")
     (:nudge state) (assoc :message "Move cancelled")

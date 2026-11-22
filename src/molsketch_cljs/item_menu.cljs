@@ -128,7 +128,7 @@
                :on-click #(choose! session #{target} edit! true)}
       "Edit arrow…"]]))
 
-(defn- atom-bond-actions [{:keys [app-state] :as session} target multiple? order-actions options previews edit! clean! flip! stereo! cip!]
+(defn- atom-bond-actions [{:keys [app-state] :as session} target multiple? order-actions options previews edit! clean! flip! stereo! cip! properties!]
   (let [state @app-state
         document (editor/document state)
         atom? (= :nodes (first target))
@@ -221,6 +221,9 @@
      [:button {:type "button" :role "menuitem" :class "item-inspector"
                :title "Shift+V" :on-click #(choose (fn [] (swap! app-state editor/select-molecule target false)) false)}
       "Select molecule"]
+     [:button {:type "button" :role "menuitem"
+               :on-click #(choose! session nil (fn [] (properties! #{target})) true)}
+      "Molecular properties…"]
      (when (reaction-geometry/linked-reagent document target)
        [:button {:type "button" :role "menuitem"
                  :on-click #(choose (fn [] (swap! app-state editor/unlink-condition target)) false)}
@@ -348,7 +351,7 @@
       "Toggle transition-state double dagger"]]))
 
 (defn panel [{:keys [app-state] :as session} {:keys [target targets style ring crossings] :as menu}
-             options previews edit! clean! flip! stereo! aromatic! cip!]
+             options previews edit! clean! flip! stereo! aromatic! cip! properties!]
   (let [document (editor/document @app-state)
         kind (if ring :ring (item-kind document target))
         [_ id] target
@@ -364,7 +367,7 @@
      (when multiple? [target-choices app-state document menu])
      (case kind
        (:atom :bond) [atom-bond-actions session target multiple? (when (= :bond kind) (crossing-actions session document target crossings))
-                      options previews edit! clean! flip! stereo! cip!]
+                      options previews edit! clean! flip! stereo! cip! properties!]
        :arrow [arrow-actions session target (not multiple?) edit!]
        :ring [:button {:type "button" :role "menuitem" :title "M" :auto-focus true
                        :on-click #(do (close! session) (aromatic! ring))}

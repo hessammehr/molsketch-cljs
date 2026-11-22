@@ -50,6 +50,58 @@
 (defn exported-reaction [{:keys [app-state] :as session}]
   (reaction-smiles/selection-document (current session) (:selection @app-state)))
 
+(defn- show-molecular-properties! [{:keys [app-state] :as session} selection]
+  (when-not (editor/editing? @app-state)
+    (let [document (current session)
+          token (js/Object.)
+          finish (fn [result]
+                   (swap! app-state
+                          (fn [state]
+                            (if (identical? token (get-in state [:molecular-properties :token]))
+                              (update state :molecular-properties merge result) state))))]
+      (swap! app-state assoc :molecular-properties {:token token :base document})
+      (-> (js/Promise.resolve nil)
+          (.then #(chemistry/molecular-properties document selection))
+          (.then #(finish {:data %}))
+          (.catch #(finish {:error (.-message %)}))))))
+
+(defn- close-molecular-properties! [{:keys [app-state svg-element]}]
+  (swap! app-state dissoc :molecular-properties)
+  (some-> @svg-element .focus))
+
+(defn- molecular-properties-panel [session {:keys [data error]}]
+  (let [{:keys [formula exact-mass average-mass charge components]} data
+        rows (when data [["Formula" formula]
+                         ["Exact mass" (str (.toFixed exact-mass 5) " Da")]
+                         ["Average mass" (str (.toFixed average-mass 3) " Da")]
+                         ["Formal charge" (if (zero? charge) "0" (chemistry/charge-sign charge))]])
+        copy! (fn [text]
+                (-> (js/Promise.resolve nil)
+                    (.then #(.writeText (.-clipboard js/navigator) text))
+                    (.then #(message! session "Copied molecular properties"))
+                    (.catch #(message! session "Clipboard unavailable. Select the values to copy them."))))]
+    [:section.atom-editor.molecular-properties {:role "region" :aria-label "Molecular properties"
+                                                :on-key-down (fn [event]
+                                                               (.stopPropagation event)
+                                                               (when (= "Escape" (.-key event))
+                                                                 (.preventDefault event)
+                                                                 (close-molecular-properties! session)))}
+     [:div.atom-editor-heading
+      [:strong "Molecular properties"]
+      [:button {:type "button" :aria-label "Close molecular properties" :title "Close (Esc)"
+                :auto-focus true :on-click #(close-molecular-properties! session)} "×"]]
+     (cond
+       error [:p.atom-error {:role "alert"} error]
+       data [:<>
+             (when (> components 1) [:p.molecular-scope (str components " connected components combined")])
+             [:dl (for [[label value] rows]
+                    ^{:key label} [:<> [:dt label] [:dd value]])]
+             [:div.atom-actions
+              [:button {:type "button" :on-click #(copy! formula)} "Copy formula"]
+              [:button {:type "button" :on-click #(copy! (str/join "\n" (map (partial str/join "\t") rows)))}
+               "Copy data"]]]
+       :else [:p {:role "status"} "Calculating…"])]))
+
 (defn update-viewport [state svg view size]
   (let [client (get-in state [:pointer-modifiers :client])
         offset (when (and svg client) (events/svg-local-point svg client))]
@@ -711,6 +763,7 @@
             (do (swap! app-state (cond
                                    (:space state) #(-> % editor/cancel (dissoc :space :space-panned?))
                                    (:nudge state) editor/cancel
+                                   (:molecular-properties state) #(dissoc % :molecular-properties)
                                    (:pending-open state)
                                    #(-> % (dissoc :pending-open) (assoc :message "Open cancelled"))
                                    (= :template (:tool state)) editor/disarm-template
@@ -1895,6 +1948,8 @@
       [menu-action session "Select all" #(swap! app-state assoc :selection (m/all-items document)) {:title "⌘/Ctrl-A"}]
       [menu-action session "Cut selection" #(cut! session) {:disabled (not (editor/cut-ready? state)) :title "⌘/Ctrl-X"}]
       [menu-action session "Delete selection" #(swap! app-state editor/delete-items (:selection state)) {:disabled (not selected?) :title "Delete"}]
+      [menu-action session "Molecular properties…" #(show-molecular-properties! session (:selection state))
+       {:dialog? true :disabled (or (editor/editing? state) (if selected? (not atoms?) (empty? (:nodes document))))}]
       [:div.toolbox-rule]
       [:label.toolbox-choice [:span "Arrange selection"]
        [:select {:aria-label "Arrange selection" :value "" :disabled (not selected?)
@@ -2619,6 +2674,7 @@
 (defn canvas-pointer-down! [{:keys [app-state] :as session} event]
   (when (#{0 1} (.-button event))
     (.preventDefault event)
+  (when (:molecular-properties @app-state) (swap! app-state dissoc :molecular-properties))
     (let [canvas (.-currentTarget event)
           id (.-pointerId event)
           modifiers (modifiers session event)
@@ -2658,6 +2714,7 @@
 
 (defn canvas-context-menu! [{:keys [app-state] :as session} event]
   (.preventDefault event)
+  (when (:molecular-properties @app-state) (swap! app-state dissoc :molecular-properties))
   (when-not (= :navigate (get-in @app-state [:touch :mode]))
     (let [at (point session event)
           targets (editor/targets-at @app-state at)]
@@ -2874,11 +2931,14 @@
       (when (:agent-edit state) [agent-panel/panel app-state #(some-> @svg-element .focus)])
       (when-let [edit (:text-edit state)] [caption-editor session edit])
       (when-let [edit (:math-edit state)] [math-editor/panel session edit])
+      (when-let [panel (:molecular-properties state)]
+        (when (and (identical? (:base panel) document) (not (editor/editing? state)))
+          [molecular-properties-panel session panel]))
       (when-let [menu (:item-menu state)]
         [item-menu/panel session menu brush-options brush-previews
          #(edit-item! session) #(clean! session true) #(begin-alkene-flip! session %)
          #(change-stereocentre! session %1 %2) #(depict-aromatic! session :toggle %)
-         #(set-cip-visibility! session %1 %2)])
+         #(set-cip-visibility! session %1 %2) #(show-molecular-properties! session %)])
       (when (and (empty? (:nodes document)) (empty? (:objects document)) (not (editor/import-placement? state)))
         [:div.empty-hint "Choose Bond or Ring to start drawing. You can also paste SMILES or drop a file."])]
      (when (:template-panel state) [template-panel/panel session])

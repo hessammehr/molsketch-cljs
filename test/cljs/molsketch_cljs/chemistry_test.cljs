@@ -19,6 +19,52 @@
 
 (defn approx? [a b] (< (abs (- a b)) 0.002))
 
+(deftest molecular-properties-use-whole-concrete-molecules
+  (async done
+    (let [cases [["CCO.c1ccccc1" :bond "C₂H₆O" 46.041864812 46.069 0 1]
+                 ["c1cc[nH]c1" :all "C₄H₅N" 67.04219916 67.091 0 1]
+                 ["[2H]O[2H]" :all "²H₂O" 20.023118176 20.027203556 0 1]
+                 ["[13CH3]CO" :all "C¹³CH₆O" 47.045219652 47.06135484 0 1]
+                 ["F[B-](F)(F)F" :all "BF₄⁻" 87.00346685991 86.804 -1 1]
+                 ["[Na+].[Cl-]" :all "ClNa" 57.95862196 58.443 0 2]
+                 ["[Ca+2]" :all "Ca²⁺" 39.96149370018 40.078 2 1]]]
+      (-> (js/Promise.all
+           (into-array
+            (for [[smiles scope formula exact average charge components] cases]
+              (-> (chemistry/read-smiles smiles)
+                  (.then (fn [graph]
+                           (let [selection (if (= :bond scope) #{[:bonds (apply min (keys (:bonds graph)))]} #{})]
+                             (chemistry/molecular-properties graph selection))))
+                  (.then (fn [measured]
+                           (is (= formula (:formula measured)) smiles)
+                           (is (< (abs (- exact (:exact-mass measured))) 0.00001) smiles)
+                           (is (< (abs (- average (:average-mass measured))) 0.00001) smiles)
+                           (is (= charge (:charge measured)) smiles)
+                           (is (= components (:components measured)) smiles)))))))
+          (.then (fn [_] (done)))
+          (.catch (fn [error] (is false (.-message error)) (done)))))))
+
+(deftest molecular-properties-require-a-fixed-composition
+  (let [query (assoc-in ethanol [:nodes 1 :element-list] {:elements [:F :Cl] :exclude? false})
+        repeat (assoc-in ethanol [:objects 6] {:kind :bracket :repeat-label "n"
+                                              :bracket-members #{[:nodes 1] [:nodes 2] [:bonds 4]}})]
+    (is (thrown-with-msg? js/Error #"Select or draw a molecular structure" (chemistry/molecular-properties m/blank #{})))
+    (is (thrown-with-msg? js/Error #"Resolve the atom lists" (chemistry/molecular-properties query #{})))
+    (is (thrown-with-msg? js/Error #"A structural repeat unit" (chemistry/molecular-properties repeat #{})))))
+
+(deftest molecular-properties-keep-relative-masses-in-v3000-graphs
+  (async done
+    (let [legacy (-> ethanol
+                     (assoc-in [:nodes 1 :mass-difference] 1)
+                     (assoc-in [:nodes 2 :atom-map] 1001))]
+      (is (molfile/v3000-required? legacy))
+      (-> (chemistry/molecular-properties legacy #{})
+          (.then (fn [{:keys [formula exact-mass]}]
+                   (is (= "C¹³CH₆O" formula))
+                   (is (< (abs (- 47.045219652 exact-mass)) 0.00001))
+                   (done)))
+          (.catch (fn [error] (is false (.-message error)) (done)))))))
+
 (deftest native-stereochemical-descriptors-overlay-assigned-chemistry
   (async done
     (let [read-xml #(cdxml/read (fs/readFileSync % "utf8"))
