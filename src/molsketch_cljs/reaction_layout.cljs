@@ -6,6 +6,7 @@
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.mechanism-arrows :as mechanism-arrows]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.polygon-clip :as polygon]
             [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.util :as v]))
 
@@ -543,6 +544,21 @@
          (every? (fn [[a b]] (and (seq (:products a)) (= (members (:products a)) (members (:reactants b)))))
                  (partition 2 1 steps)))))
 
+(defn- stationary-object-ink [document [id {:keys [kind]}]]
+  (when-not (m/background-artwork? document id)
+    (if (= :svg-artwork kind)
+      (map (fn [{:keys [box contours] :as region}]
+             (if (and (= 1 (count contours))
+                      (= (set (first contours)) (set (v/box-corners box))))
+               (let [[frame & others] (drawing/object-ink-boxes document id)]
+                 ;; Preserve exact document coordinates for a solid rectangular panel.
+                 {:box (if (and frame (not (seq others))
+                                (every? #(<= (abs %) (/ 1 polygon/precision)) (map - frame box)))
+                         frame box)})
+               region))
+           (drawing/object-ink-regions document id))
+      (map #(hash-map :box %) (drawing/object-ink-boxes document id)))))
+
 (defn- placement-ink [document base items]
   (let [atoms (m/selection-nodes document items)
         ownership (fn [[id {:keys [anchors]}]]
@@ -558,14 +574,12 @@
         owners (into {} (for [ids components id ids] [id ids]))
         bonds (reduce-kv (fn [by-molecule id bond]
                            (update by-molecule (owners (first (:nodes bond))) (fnil conj []) id))
-                         {} (:bonds document))]
-    (mapv (fn [key]
-            (into (mapv #(drawing/bounds-with-bond-ink document % [] (bonds %) base) (molecules key))
-                  (mapcat (fn [[id]]
-                            (when (or (= :moving key) (not (m/background-artwork? document id)))
-                              (drawing/object-ink-boxes document id))))
-                  (objects key)))
-          [:moving :stationary])))
+                         {} (:bonds document))
+        molecule-boxes (fn [role]
+                         (mapv #(drawing/bounds-with-bond-ink document % [] (bonds %) base) (molecules role)))]
+    [(into (molecule-boxes :moving) (mapcat #(drawing/object-ink-boxes document (first %))) (:moving objects))
+     (into (mapv #(hash-map :box %) (molecule-boxes :stationary))
+           (mapcat #(stationary-object-ink document %)) (:stationary objects))]))
 
 (defn- collision-offsets [[l t r b] [x y xx yy] gap]
   [(- x r gap) (- y b gap) (+ (- xx l) gap) (+ (- yy t) gap)])
@@ -625,22 +639,37 @@
                   closest)))
             seed columns)))
 
+(defn- box-clear-offset [blockers limit]
+  (let [directions [[0 1] [0 -1] [1 0] [-1 0] [1 1] [-1 1] [1 -1] [-1 -1]]
+        seed (first (sort-by v/len-squared
+                             (keep #(clear-offset-on-ray blockers (v/normalize % 1) limit) directions)))]
+    (refine-clear-offset blockers seed)))
+
 (defn- nearby-clear-offset [moving stationary unit]
   (let [gap (* 0.32 unit)
-        overlaps (fn [box] (some #(overlap? gap box %) stationary))]
+        overlaps (fn [box]
+                   (let [padded {:box (mapv + box [(- gap) (- gap) gap gap])}]
+                     (some (fn [region]
+                             (if (:contours region) (drawing/ink-contact? padded region)
+                               (overlap? gap box (:box region))))
+                           stationary)))]
     (if-not (some overlaps moving) [0 0]
       (let [[l t r b] (v/points-box (mapcat v/box-corners moving))
-            [x y xx yy] (v/points-box (mapcat v/box-corners stationary))
+            [x y xx yy] (v/points-box (mapcat (comp v/box-corners :box) stationary))
             ;; At least one cardinal direction can clear the full stationary envelope.
             limit (+ unit gap (min (- xx l) (- r x) (- yy t) (- b y)))
             ;; A fraction of a point protects the gap on rounded native exports.
             padding (+ gap 0.01)
-            blockers (vec (for [box moving other stationary :when (overlap? (+ padding limit) box other)]
-                            (collision-offsets box other padding)))
-            directions [[0 1] [0 -1] [1 0] [-1 0] [1 1] [-1 1] [1 -1] [-1 -1]]
-            seed (first (sort-by v/len-squared
-                                 (keep #(clear-offset-on-ray blockers (v/normalize % 1) limit) directions)))]
-        (refine-clear-offset blockers seed)))))
+            pairs (for [box moving region stationary :when (overlap? (+ padding limit) box (:box region))]
+                    [box region])
+            {outlined true rectangular false} (group-by (comp boolean :contours second) pairs)
+            blockers (mapv (fn [[box region]] (collision-offsets box (:box region) padding)) rectangular)]
+        (if (seq outlined)
+          (polygon/nearest-clear-offset blockers
+            (map (fn [[[l t r b] {:keys [contours]}]]
+                   [contours [(- (+ r padding)) (- (+ b padding)) (- padding l) (- padding t)]])
+                 outlined))
+          (box-clear-offset blockers limit))))))
 
 (defn- retain-arrow-endpoints [before after steps]
   (reduce (fn [document id]

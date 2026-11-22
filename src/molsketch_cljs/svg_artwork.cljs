@@ -215,7 +215,7 @@
     (.get painted-outlines object)
     (let [outline (when-some [contours (painted-polygons object)]
                     (let [edges (into [] (mapcat v/polygon-edges) contours)]
-                      (cond-> {:edges edges}
+                      (cond-> {:edges edges :contours contours}
                         (seq contours) (assoc :box (v/points-box (mapcat identity contours))
                                               :boundary (mapv #(vector % (v/segment-box % 0)) edges)))))]
       (.set painted-outlines object outline)

@@ -2,39 +2,12 @@
   "Apply SVG clips to vector ink for readers that ignore EMF clip records."
   (:require ["clipper-lib" :as clipper]
             [molsketch-cljs.curves :as curves]
+            [molsketch-cljs.polygon-clip :refer [combine integer-path intersection point precision]]
             [molsketch-cljs.stroke :as stroke]
             [molsketch-cljs.formats.emf-svg :as svg]
             [molsketch-cljs.util :as v]))
 
-;; Clipper uses integer coordinates. Keep the intersection precision well
-;; below the 1/50 pt quantisation of the EMF writer.
-(def ^:private precision 8192)
 (def ^:private tolerance 0.004)
-
-(defn- integer-path [points]
-  (into-array
-   (map (fn [[x y]]
-          (let [x (js/Math.round (* precision x)) y (js/Math.round (* precision y))]
-            (when-not (and (< (abs x) 4e15) (< (abs y) 4e15))
-              (throw (ex-info "SVG clipping coordinates outside the EMF range" {})))
-            #js {:X x :Y y}))
-        points)))
-
-(defn- point [^js coordinate]
-  [(/ (.-X coordinate) precision) (/ (.-Y coordinate) precision)])
-
-(defn- combine [operation subject clip rule]
-  (let [engine (clipper/Clipper.)
-        result #js []]
-    (.AddPaths engine subject (.. clipper -PolyType -ptSubject) true)
-    (when (seq clip) (.AddPaths engine clip (.. clipper -PolyType -ptClip) true))
-    (.Execute engine operation result
-              (if (= "evenodd" rule) (.. clipper -PolyFillType -pftEvenOdd) (.. clipper -PolyFillType -pftNonZero))
-              (.. clipper -PolyFillType -pftNonZero))
-    result))
-
-(defn- intersection [subject clip rule]
-  (combine (.. clipper -ClipType -ctIntersection) subject clip rule))
 
 (defn- scale-bound [[a b c d]]
   ;; Frobenius norm bounds the greatest stretch of any direction.

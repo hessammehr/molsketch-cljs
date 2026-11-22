@@ -16,6 +16,7 @@
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.svg :as svg]
+            [molsketch-cljs.polygon-clip :as polygon]
             [molsketch-cljs.reaction-edit :as edit]
             [molsketch-cljs.reaction-extension :as extension]
             [molsketch-cljs.reaction-geometry :as geometry]
@@ -1155,6 +1156,17 @@
     (is (= left (get-in document [:objects 5])))
     (is (= above (get-in document [:objects 6])))
     (is (< (v/distance (v/translate (get-in nominal [:nodes 1 :pos]) offset) (get-in document [:nodes 1 :pos])) 1e-7))))
+
+(deftest route-offset-outlines-preserve-holes-and-oblique-clearance
+  (let [outer (v/box-corners [-50 -50 50 50])
+        outline (fn [hole] [outer (vec (reverse (v/box-corners hole)))])
+        moving [-2 -1 2 1]
+        window [(outline [3 7 40 40]) moving]
+        triangle [[-40 -30] [40 -30] [40 50]]]
+    (is (= [0 0] (polygon/nearest-clear-offset [] [[(outline [-15 -15 15 15]) moving]])))
+    (is (= [5 8] (polygon/nearest-clear-offset [] [window])))
+    (is (= [7 8] (polygon/nearest-clear-offset [[4 7 7 10]] [window])))
+    (is (< (v/distance [-6.5 6.5] (polygon/nearest-clear-offset [] [[[triangle] moving]])) 1e-4))))
 
 (deftest a-route-can-use-the-empty-corner-of-a-rotated-graphic
   (let [steps (get-in layout-document [:schemes 16])

@@ -1,0 +1,49 @@
+(ns molsketch-cljs.polygon-clip
+  "Integer polygon operations shared by vector export and artwork clearance."
+  (:require ["clipper-lib" :as clipper]
+            [molsketch-cljs.util :as v]))
+
+(def precision 8192)
+
+(defn integer-path [points]
+  (into-array
+   (map (fn [[x y]]
+          (let [x (js/Math.round (* precision x)) y (js/Math.round (* precision y))]
+            (when-not (and (< (abs x) 4e15) (< (abs y) 4e15))
+              (throw (ex-info "SVG clipping coordinates outside the supported range" {})))
+            #js {:X x :Y y}))
+        points)))
+
+(defn point [^js coordinate]
+  [(/ (.-X coordinate) precision) (/ (.-Y coordinate) precision)])
+
+(defn combine [operation subject clip rule]
+  (let [engine (clipper/Clipper.)
+        result #js []]
+    (.AddPaths engine subject (.. clipper -PolyType -ptSubject) true)
+    (when (seq clip) (.AddPaths engine clip (.. clipper -PolyType -ptClip) true))
+    (.Execute engine operation result
+              (if (= "evenodd" rule) (.. clipper -PolyFillType -pftEvenOdd) (.. clipper -PolyFillType -pftNonZero))
+              (.. clipper -PolyFillType -pftNonZero))
+    result))
+
+(defn intersection [subject clip rule]
+  (combine (.. clipper -ClipType -ctIntersection) subject clip rule))
+
+(defn- expanded-contours [[contours box]]
+  ;; Expand the filled region as a whole. The inner contours shrink around
+  ;; transparent holes, including where two sides of a hole meet.
+  (array-seq (clipper/Clipper.MinkowskiSum (integer-path (v/box-corners box))
+                                          (into-array (map integer-path contours)) true)))
+
+(defn nearest-clear-offset
+  "Find the shortest offset outside forbidden rectangles and box-expanded outlines."
+  [rectangles outlines]
+  (let [regions (into (mapv (comp integer-path v/box-corners) rectangles) (mapcat expanded-contours) outlines)
+        polygons (combine (.. clipper -ClipType -ctUnion) (into-array regions) nil nil)
+        edges (into [] (mapcat (comp v/polygon-edges #(mapv point (array-seq %)))) (array-seq polygons))
+        origin [0 0]]
+    (if (v/inside-polygon? edges origin)
+      (transduce (map #(v/closest-point-on-edge origin %)) (completing (partial min-key v/len-squared))
+                 [js/Infinity 0] edges)
+      origin)))

@@ -82,6 +82,15 @@
 (defn displacement [[x1 y1] [x2 y2]]
   [(- x2 x1) (- y2 y1)])
 
+(defn closest-point-on-edge [point [a b]]
+  (let [axis (displacement a b)
+        along (inner-product axis (displacement a point))
+        length (len-squared axis)]
+    (cond
+      (<= along 0) a
+      (>= along length) b
+      :else (mapv + a (scale axis (/ along length))))))
+
 (defn reflection-through [from to]
   (let [axis (normalize (displacement from to) 1)]
     (if (= axis [0 0]) identity

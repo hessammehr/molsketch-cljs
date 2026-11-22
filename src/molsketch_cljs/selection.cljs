@@ -65,18 +65,9 @@
   (when (and (< (- left limit) x (+ right limit)) (< (- top limit) y (+ bottom limit)))
     (distance-to-outline edges point)))
 
-(defn- closest-point-on-edge [point [a b]]
-  (let [axis (v/displacement a b)
-        along (v/inner-product axis (v/displacement a point))
-        length (v/len-squared axis)]
-    (cond
-      (<= along 0) a
-      (>= along length) b
-      :else (curves/interpolate a b (/ along length)))))
-
 (defn- outline-contact [point distance {:keys [edges]}]
   (if (zero? distance) point
-    (apply min-key #(v/distance-squared point %) (map #(closest-point-on-edge point %) edges))))
+    (apply min-key #(v/distance-squared point %) (map #(v/closest-point-on-edge point %) edges))))
 
 (defn bond-hit
   "Find the nearest bond stroke, optionally accepting only certain [bond, ink point] contacts."
