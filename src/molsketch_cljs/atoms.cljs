@@ -80,7 +80,7 @@
   [text formula-parts]
   (let [text (str/trim text)
         text (if (and (str/starts-with? text "[") (str/ends-with? text "]")) (subs text 1 (dec (count text))) text)
-        alias (str/escape text plain-subscripts)
+        alias (abbreviations/canonical-label (str/escape text plain-subscripts))
         display {:elem :C :label (if (abbreviations/standard alias) alias text)}]
     (when (or (str/blank? text) (> (count text) 80) (re-find #"[\r\n]" text))
       (throw (ex-info "Enter one atom or a label of up to 80 characters" {})))

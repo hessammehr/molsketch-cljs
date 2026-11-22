@@ -14520,6 +14520,78 @@ test("type, replace and expand terminal functional groups from a blank canvas", 
   }
 });
 
+test("type protecting groups and a pinacol boronate on rings and expand them after reopening", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  const atom = page.getByRole("textbox", { name: "Atom or label", exact: true });
+  const label = text => canvas.locator("text").filter({ hasText: new RegExp(`^${text}$`) });
+  const save = (format, name = "protecting-group-labels") => saveChainFixture(page, tools, name, format);
+  const bondEnd = (index, end) => canvas.locator("[data-bond]").nth(index).locator("line").first()
+    .evaluate((line, endpoint) => {
+      const { x, y } = new DOMPoint(line[`x${endpoint}`].baseVal.value, line[`y${endpoint}`].baseVal.value)
+        .matrixTransform(line.getScreenCTM());
+      return [x, y];
+    }, end);
+  const sites = [
+    { point: [276, 232], text: "NHBoc", right: true },
+    { point: [821, 232], text: "TBSO", right: false },
+    { point: [276, 493], text: "OTs", right: true },
+    { point: [663, 493], text: "Bpin", right: true },
+  ];
+
+  for (const [index, site] of sites.entries()) {
+    const first = index * 7;
+    await tool("Benzene");
+    await click(...site.point);
+    await countBonds(first + 6);
+    const vertices = (await Promise.all(Array.from({ length: 6 }, (_, edge) =>
+      bondEnd(first + edge, 1)))).sort(([a], [b]) => a - b);
+    await tool("Bond");
+    await page.mouse.click(...(site.right ? vertices.at(-1) : vertices[0]));
+    await countBonds(first + 7);
+    await page.mouse.move(...await bondEnd(first + 6, 2));
+    await canvas.press("t");
+    await atom.fill(site.text);
+    await label(site.text).waitFor();
+    await atom.press("Enter");
+    await atom.waitFor({ state: "detached" });
+  }
+
+  const expected = [
+    "CC(C)(C)OC(=O)Nc1ccccc1", "CC(C)(C)[Si](C)(C)Oc1ccccc1",
+    "Cc1ccc(S(=O)(=O)Oc2ccccc2)cc1", "CC1(C)OB(c2ccccc2)OC1(C)C"
+  ].sort();
+  async function assertIdentity() {
+    const smiles = (await save("smiles")).buffer.toString().trim();
+    assert.deepEqual(smiles.split(".").sort(), expected);
+  }
+  await tool("Select");
+  await canvas.press("Escape");
+  await assertIdentity();
+  await screenshot(page, "protecting-group-labels.png");
+
+  const files = [];
+  for (const format of ["cdx", "cdxml", "svg", "mol", "sdf"]) files.push(await save(format));
+  for (const drawingFile of files) {
+    await file.click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await file.click();
+    await tools.locator('input[type="file"]').setInputFiles(drawingFile);
+    await countBonds(28);
+    for (const { text } of sites) await label(text).waitFor();
+    await assertIdentity();
+    await canvas.press("Control+a");
+    await canvas.press("e");
+    await countBonds(62);
+    await canvas.press("Escape");
+    await assertIdentity();
+    if (drawingFile.name.endsWith(".cdxml")) await save("cdxml", "protecting-groups-expanded");
+    await canvas.press("Control+z");
+    await countBonds(28);
+  }
+});
+
 test("draw a Boc-protected chiral bromopyrrolidine with a labelled nitrogen", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   await page.setViewportSize({ width: 1204, height: 850 });

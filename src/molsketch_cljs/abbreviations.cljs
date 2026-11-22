@@ -16,6 +16,74 @@
 
 (defn r-group? [node] (= "R" (:generic-nickname node)))
 
+(defn- append-fragment
+  "Join two standard fragments along a unit vector from a named parent atom."
+  [parent atom direction child & [angle]]
+  (let [offset (count (:nodes parent))
+        root (get-in parent [:nodes atom :pos])
+        angle (or angle (v/angle direction))
+        place #(v/translate (v/translate root direction) (v/rotate-degrees % angle))
+        nodes (into (:nodes parent)
+                    (map (fn [[id node]] [(+ offset id) (m/transform-node node place)])) (:nodes child))
+        bonds (into [[atom (+ offset (:attachment child)) 1]]
+                    (map (fn [[_ bond]] (conj (mapv #(+ offset %) (m/ends bond)) (:order bond))))
+                    (sort-by key (:bonds child)))
+        start (count (:bonds parent))]
+    (assoc parent :nodes nodes
+           :bonds (into (:bonds parent)
+                        (map-indexed (fn [index [a b order]]
+                                       [(+ start index 1) {:nodes #{a b} :ends [a b] :order order}])) bonds))))
+
+(def ^:private pentagon-radius (/ 1 (* 2 (Math/sin (/ Math/PI 5)))))
+
+(defn- pentagon [elements]
+  (mapv (fn [index element]
+          (let [[x y] (v/rotate-degrees [(- pentagon-radius) 0] (* -72 index))]
+            [element (+ pentagon-radius x) y]))
+        (range 5) elements))
+
+(defn- fluorenyl [benzene-atoms]
+  (let [core (pentagon (repeat 5 :C))
+        outer-ring (fn [start end]
+                     (let [a (subvec (core start) 1)
+                           b (subvec (core end) 1)
+                           fit (v/xform-from-to (subvec (benzene-atoms 1) 1) (v/displacement a b))]
+                       (map (fn [[element x y]] (into [element] (v/translate a (fit [x y]))))
+                            (subvec benzene-atoms 2))))]
+    (fragment (into core (concat (outer-ring 1 2) (outer-ring 3 4)))
+              [[1 2] [2 3 2] [3 4] [4 5 2] [5 1]
+               [3 6] [6 7 2] [7 8] [8 9 2] [9 2]
+               [5 10] [10 11 2] [11 12] [12 13 2] [13 4]])))
+
+(defn- pinacolboron []
+  (let [ring (pentagon [:B :O :C :C :O])
+        methyls (for [[_ x y] (subvec ring 2 4)
+                      angle [-40 40]
+                      :let [out (v/normalize [(- x pentagon-radius) y] 1)]]
+                  (into [:C] (v/translate [x y] (v/rotate-degrees out angle))))]
+    (fragment (into ring methyls)
+              [[1 2] [2 3] [3 4] [4 5] [5 1] [3 6] [3 7] [4 8] [4 9]])))
+
+(def ^:private group-prefixes
+  {"NHBoc" "NH" "NHCbz" "NH" "NHFmoc" "NH" "NHAlloc" "NH"
+   "OAc" "O" "OBz" "O" "OBn" "O" "OMs" "O" "OTs" "O" "OTf" "O"
+   "OTMS" "O" "OTBS" "O" "OTBDMS" "O" "OTIPS" "O"})
+
+(defn- reversed-label [label]
+  (when-let [prefix (group-prefixes label)]
+    (str (subs label (count prefix)) (apply str (reverse prefix)))))
+
+(def ^:private forward-labels
+  (into {} (map (fn [label] [(reversed-label label) label])) (keys group-prefixes)))
+
+(defn canonical-label [label] (get forward-labels label label))
+
+(defn outward-label [label abbreviation]
+  (let [attachment-element (get-in abbreviation [:nodes (:attachment abbreviation) :elem])]
+    (cond
+      (and (= :Si attachment-element) (#{"TMS" "TBS" "TBDMS" "TIPS"} label)) label
+      (and attachment-element (= (first (name attachment-element)) (first label))) (reversed-label label))))
+
 (def standard
   (let [h (/ (Math/sqrt 3) 2)
         phenyl [[:C 0 0] [:C 0.5 h] [:C 1.5 h] [:C 2 0] [:C 1.5 (- h)] [:C 0.5 (- h)]]
@@ -33,14 +101,39 @@
                                              [[1 2] [1 3] [1 4]]))
         acyl-methyl (carbonyl :C)
         methylsulfonyl (sulfonyl :C)
+        phenyl-group (fragment phenyl ring)
+        methyl (fragment [[:C 0 0]] [])
+        right [1 0]
+        down [0.5 h]
+        up [0.5 (- h)]
+        benzyl (append-fragment methyl 1 down phenyl-group 0)
+        benzoyl (append-fragment (fragment [[:C 0 0] [:O 0.5 (- h)]] [[1 2 2]]) 1 down phenyl-group)
+        ester (fragment [[:C 0 0] [:O 0.5 (- h)] [:O 0.5 h]] [[1 2 2] [1 3]])
+        ester-methyl (append-fragment ester 3 right methyl)
+        boc (fragment [[:C 0 0] [:O 0.5 (- h)] [:O 0.5 h] [:C 1.5 h]
+                       [:C 2 0] [:C 2 (* 2 h)] [:C 2.5 h]] [[1 2 2] [1 3] [3 4] [4 5] [4 6] [4 7]])
+        cbz (append-fragment ester-methyl 4 up phenyl-group 0)
+        fmoc (append-fragment ester-methyl 4 down (fluorenyl phenyl))
+        alloc (append-fragment ester-methyl 4 up (fragment [[:C 0 0] [:C 0.5 h]] [[1 2 2]]))
+        tms (fragment (assoc-in tert-butyl [0 0] :Si) [[1 2] [1 3] [1 4]])
+        tbs (append-fragment (fragment [[:Si 0 0] [:C 0.5 h] [:C 0.5 (- h)]] [[1 2] [1 3]])
+                             1 right (fragment tert-butyl [[1 2] [1 3] [1 4]]))
+        tips (let [isopropyl (fragment [[:C 0 0] [:C 0.5 h] [:C 0.5 (- h)]] [[1 2] [1 3]])]
+               (reduce #(append-fragment %1 1 %2 isopropyl) (fragment [[:Si 0 0]] []) [[0 1] right [0 -1]]))
+        sulfonyl-oxygens (fragment [[:S 0 0] [:O 0.5 (- h)] [:O 0.5 h]] [[1 2 2] [1 3 2]])
+        tosyl (append-fragment sulfonyl-oxygens 1 right (append-fragment phenyl-group 4 right methyl))
+        triflyl (append-fragment sulfonyl-oxygens 1 right (trihalomethyl :F))
+        oxygen (fragment [[:O 0 0]] [])
+        nitrogen (fragment [[:N 0 0]] [])
+        linked (fn [atom group] (append-fragment atom 1 down group))
+        o-tbs (linked oxygen tbs)
         positive-n {:elem :N :charge 1}]
-    {"Me" (fragment [[:C 0 0]] [])
+    {"Me" methyl
      "Et" (fragment [[:C 0 0] [:C 0.5 h]] [[1 2]])
      "iPr" (fragment (subvec tert-butyl 0 3) [[1 2] [1 3]])
      "tBu" (fragment tert-butyl [[1 2] [1 3] [1 4]])
-     "Ph" (fragment phenyl ring)
-     "Bn" (fragment (into [[:C 0 0]] (map (fn [[elem x y]] [elem (+ 0.5 x) (+ h y)]) phenyl))
-                    (into [[1 2]] (map (fn [[a b order]] [(inc a) (inc b) order]) ring)))
+     "Ph" phenyl-group
+     "Bn" benzyl
      "OMe" methoxy
      "OCH3" methoxy
      "OR" (update-in methoxy [:nodes 2] merge r-group)
@@ -65,11 +158,21 @@
      "COMe" acyl-methyl
      "COCH3" acyl-methyl
      "CONH2" (carbonyl :N)
-     "Boc" (fragment [[:C 0 0] [:O 0.5 (- h)] [:O 0.5 h] [:C 1.5 h]
-                       [:C 2 0] [:C 2 (* 2 h)] [:C 2.5 h]] [[1 2 2] [1 3] [3 4] [4 5] [4 6] [4 7]])
-     "Cbz" (fragment (into [[:C 0 0] [:O 0.5 (- h)] [:O 0.5 h] [:C 1.5 h]]
-                           (map (fn [[elem x y]] [elem (+ 2 x) y]) phenyl))
-                     (into [[1 2 2] [1 3] [3 4] [4 5]] (map (fn [[a b order]] [(+ 4 a) (+ 4 b) order]) ring)))
+     "Boc" boc
+     "Cbz" cbz
+     "Fmoc" fmoc
+     "Alloc" alloc
+     "NHBoc" (linked nitrogen boc)
+     "NHCbz" (linked nitrogen cbz)
+     "NHFmoc" (linked nitrogen fmoc)
+     "NHAlloc" (linked nitrogen alloc)
+     "Bz" benzoyl
+     "OAc" (linked oxygen acyl-methyl)
+     "OBz" (linked oxygen benzoyl)
+     "OBn" (linked oxygen benzyl)
+     "OMs" (linked oxygen methylsulfonyl)
+     "OTs" (linked oxygen tosyl)
+     "OTf" (linked oxygen triflyl)
      "CO2H" (fragment [[:C 0 0] [:O 0.5 (- h)] [:O 0.5 h]] [[1 2 2] [1 3]])
      "CO2Me" (fragment [[:C 0 0] [:O 0.5 (- h)] [:O 0.5 h] [:C 1.5 h]] [[1 2 2] [1 3] [3 4]])
      "CO2Et" (fragment [[:C 0 0] [:O 0.5 (- h)] [:O 0.5 h] [:C 1.5 h] [:C 2 0]] [[1 2 2] [1 3] [3 4] [4 5]])
@@ -77,7 +180,15 @@
      "SO2CH3" methylsulfonyl
      "SO2NH2" (sulfonyl :N)
      "SO3H" (sulfonyl :O)
-     "TMS" (fragment (assoc-in tert-butyl [0 0] :Si) [[1 2] [1 3] [1 4]])}))
+     "TMS" tms
+     "TBS" tbs
+     "TBDMS" tbs
+     "TIPS" tips
+     "OTMS" (linked oxygen tms)
+     "OTBS" o-tbs
+     "OTBDMS" o-tbs
+     "OTIPS" (linked oxygen tips)
+     "Bpin" (pinacolboron)}))
 
 (defn condense-label [label]
   (let [label (some-> label str/trim)]

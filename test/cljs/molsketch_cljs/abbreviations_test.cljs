@@ -63,7 +63,14 @@
                     ["CF₃" "CC(F)(F)F"] ["CCl3" "CC(Cl)(Cl)Cl"] ["CHO" "CC=O"]
                     ["COMe" "CC(C)=O"] ["COCH3" "CC(C)=O"] ["CONH₂" "CC(N)=O"]
                     ["Cbz" "CC(=O)OCc1ccccc1"] ["CO₂Et" "CC(=O)OCC"] ["SO₂Me" "CS(C)(=O)=O"]
-                    ["SO2CH3" "CS(C)(=O)=O"] ["SO₂NH₂" "CS(N)(=O)=O"] ["SO3H" "CS(=O)(=O)O"]]]
+                    ["SO2CH3" "CS(C)(=O)=O"] ["SO₂NH₂" "CS(N)(=O)=O"] ["SO3H" "CS(=O)(=O)O"]
+                    ["NHBoc" "CNC(=O)OC(C)(C)C"] ["NHCbz" "CNC(=O)OCc1ccccc1"]
+                    ["NHFmoc" "CNC(=O)OCC1c2ccccc2-c2ccccc21"] ["NHAlloc" "CNC(=O)OCC=C"]
+                    ["OTBS" "CO[Si](C)(C)C(C)(C)C"] ["OTBDMS" "CO[Si](C)(C)C(C)(C)C"]
+                    ["OTIPS" "CO[Si](C(C)C)(C(C)C)C(C)C"] ["OTMS" "CO[Si](C)(C)C"]
+                    ["OAc" "COC(C)=O"] ["OBz" "COC(=O)c1ccccc1"] ["OBn" "COCc1ccccc1"]
+                    ["OMs" "COS(C)(=O)=O"] ["OTs" "COS(=O)(=O)c1ccc(C)cc1"]
+                    ["OTf" "COS(=O)(=O)C(F)(F)F"] ["Bpin" "CB1OC(C)(C)C(C)(C)O1"]]]
       (-> (js/Promise.all
            (into-array
             (for [[label smiles] formulas
@@ -86,6 +93,42 @@
                     (.then (fn [results] (is (apply = results) (str label ": " (str/join ", " results))))))))))
           (.then (fn [_] (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest prefixed-abbreviations-face-their-attachment
+  (doseq [[input forward backwards root] [["BocHN" "NHBoc" "BocHN" :N]
+                                         ["OTBS" "OTBS" "TBSO" :O]
+                                         ["TsO" "OTs" "TsO" :O]
+                                         ["TBDMS" "TBDMS" "TBDMS" :Si]]]
+    (let [node (atoms/update-node {:pos [50 50]} (atoms/parse-label input))
+          {:keys [nodes attachment]} (:abbreviation node)
+          drawing (fn [x] (m/connect (assoc m/blank :nodes {1 {:pos [x 50]} 2 node}) 1 2))
+          text #(apply str (map :text (:runs (drawing/label-layout % 2))))]
+      (is (= forward (:label node) (text (drawing 35))))
+      (is (= backwards (text (drawing 65))))
+      (is (= root (get-in nodes [attachment :elem]))))))
+
+(deftest large-abbreviations-have-clear-expanded-geometry
+  (doseq [label ["NHFmoc" "NHAlloc" "OTBS" "OTIPS" "OTs" "OTf" "Bpin"]
+          :let [{:keys [nodes bonds]} (abbreviations/standard label)
+                nodes (vec (map second (sort-by key nodes)))]]
+    (doseq [[_ {:keys [ends]}] bonds]
+      (is (< (abs (- 1 (apply v/distance (map #(-> nodes (nth (dec %)) :pos) ends)))) 1e-8) label))
+    (doseq [i (range (count nodes)), j (range i)]
+      (is (> (v/distance (:pos (nodes i)) (:pos (nodes j))) 0.6) label))))
+
+(deftest native-expansion-keeps-the-authored-protecting-groups-in-place
+  (let [read-fixture #(cdxml/read (fs/readFileSync (str "test/fixtures/" %) "utf8"))
+        authored (abbreviations/expand-all (read-fixture "transfer/protecting-group-labels.cdxml"))
+        native (read-fixture "native/protecting-groups-expanded.cdxml")
+        nodes #(vals (:nodes %))
+        centre #(abbreviations/center (mapv :pos (nodes %)))
+        translation (v/displacement (centre authored) (centre native))
+        by-element (group-by :elem (nodes native))]
+    (is (= 60 (count (nodes authored)) (count (nodes native))))
+    (is (= 62 (count (:bonds authored)) (count (:bonds native))))
+    (is (= (frequencies (map :elem (nodes authored))) (frequencies (map :elem (nodes native)))))
+    (doseq [{:keys [elem pos]} (nodes authored)]
+      (is (some #(< (v/distance (:pos %) (v/translate pos translation)) 0.012) (by-element elem))))))
 
 (deftest replace-a-native-abbreviation-with-the-same-name
   (let [original (-> (collapsed "Et")

@@ -130,6 +130,8 @@ Use `{"op":"flip-alkene","bond":59,"fixed":54}` to reflect the branch opposite a
 
 Use `set-atom` with `properties.label` to write a terminal group such as `CN`, `NC`, `NO2`, `N3`, `CONH2`, `CF3`, `CO2Et`, `SO2Me`, or `Cbz`. Pasted Unicode subscripts are accepted. To change an existing abbreviation's chemistry, use `{"op":"replace-group","id":"end","label":"N3"}`. Use `condense` for a literal rename.
 
+Use `NHBoc`, `NHCbz`, `NHFmoc` and `NHAlloc` for N-linked carbamates. `OTBS`, `OTIPS`, `OAc`, `OBn`, `OMs`, `OTs` and `OTf` attach at oxygen. `Bpin` attaches at boron. All expand to atom and bond graphs.
+
 Use `properties.label: "[F,Cl,Br]"` or `"NOT [F,Cl,Br]"` to set an atom list in a structure query. The snapshot shows the ordered elements and exclusion flag. Save the query as MOL, SDF, CDX, CDXML, or editable SVG. Set concrete elements before requesting SMILES.
 
 Draw the query and its alternatives as separate molecules. Leave a terminal carbon or a generic R on a plain single bond at each attachment. Place the alternatives together so the generated frame encloses just those fragments. For example, `{"op":"define-r-group","query":"phenylEnd","ports":["fluoroEnd","methoxyEnd"],"id":"substituents"}` chooses the next available R number. The snapshot lists the definition under `r-groups` and exposes `attachment-point` on the marked atoms. Use `set-caption` on the title to rename the definition and its linked query. Use editable SVG for Molsketch or CDX/CDXML to exchange the named query. For a two-attachment query, add `"query-bonds":["toAmine","toAryl"]` and supply two ends per alternative in the corresponding order. The snapshot includes the ranked query bonds.

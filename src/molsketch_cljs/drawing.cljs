@@ -1,5 +1,6 @@
 (ns molsketch-cljs.drawing
   (:require [clojure.string :as str]
+            [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.aromatic :as aromatic]
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.atoms :as atoms]
@@ -208,7 +209,10 @@
             (assoc s :line-height (* (/ 7 6) (/ (- (get-in (typography/measure-run s {:text "N"}) [:box 0 1])) (:font-size s)))) s)
         s (or (:style stacked) s)
         right? (= alignment :right)
+        outward (when (and right? (= 1 (count canonical-runs)))
+                  (abbreviations/outward-label (:label node) (:abbreviation node)))
         runs (or (when (:mol-alias node) canonical-runs)
+                 (when outward [(assoc (first canonical-runs) :text outward)])
                  (:runs stacked)
                  (case alignment
                    :above (stack-formula-runs canonical-runs true)
