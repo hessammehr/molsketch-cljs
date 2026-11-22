@@ -167,6 +167,19 @@
                        (:anchors arrow))]
     (fit-contact-heads document arrow contacts)))
 
+(defn crossed-artwork [document arrow]
+  (when (and (get-in arrow [:anchors :from]) (get-in arrow [:anchors :to]))
+    (drawing/foreground-artwork-contact document (lazy-seq (drawing/arrow-paint-regions document arrow)))))
+
+(defn crosses-contact-label? [document arrow contacts]
+  (let [paint (lazy-seq (drawing/arrow-paint-regions document arrow))]
+    (some (fn [{:keys [atom]}]
+            (when atom
+              (let [{[a b] :box :keys [runs]} (drawing/label-layout document atom)]
+                (when (seq runs)
+                  (some #(drawing/ink-contact? % {:box (into a b)}) paint)))))
+          contacts)))
+
 (defn- move-ends [arrow [from to :as endpoints]]
   (if (:arc arrow)
     (m/fit-arrow-ends arrow endpoints)

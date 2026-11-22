@@ -830,6 +830,33 @@
     (is (= clear (get-in (e/document placed) [:objects 3 :to])))
     (is (= [base] (get-in placed [:history :past])))))
 
+(deftest an-attached-curve-tries-the-opposite-bend-before-blocking
+  (let [from [20 50] to [100 50]
+        base (assoc m/blank :nodes {1 {:pos from :elem :O} 2 {:pos to :elem :O}})
+        draw (fn [doc bend]
+               (-> (e/create doc) (e/arm-arrow :normal :circular)
+                   (assoc :curve-bend bend)
+                   (e/pointer-down from {}) (e/pointer-move to {})))
+        arrow (fn [state id] (get-in (e/document state) [:objects id]))
+        preferred (arrow (draw base 28) 3)
+        opposite (arrow (draw base -28) 3)
+        panel (fn [curve]
+                (let [mid (:point (last (arrows/handles curve)))]
+                  (assoc (shapes/from-corners :rectangle (v/translate mid [-2 -2]) (v/translate mid [2 2]))
+                         :filled? true)))
+        foreground (assoc-in base [:objects 3] (panel preferred))
+        background (assoc-in foreground [:objects 3 :layer] -1)
+        blocked-doc (assoc-in foreground [:objects 4] (panel opposite))
+        rerouted (draw foreground 28)
+        blocked (draw blocked-doc 28)]
+    (is (= preferred (arrow (draw background 28) 4)))
+    (is (get-in rerouted [:gesture :curve-rerouted?]))
+    (is (= opposite (arrow rerouted 4)))
+    (is (= {:from {:item [:nodes 1]} :to {:item [:nodes 2]}} (:anchors opposite)))
+    (is (= #{3} (get-in blocked [:gesture :curve-artwork])))
+    (is (nil? (arrow blocked 5)))
+    (is (= blocked-doc (e/document (e/pointer-up blocked to {}))))))
+
 (deftest reversing-an-arrow-keeps-its-curve-and-moving-head
   (let [from [24 20] to [89 45]
         control [73 10]

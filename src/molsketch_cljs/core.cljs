@@ -1205,7 +1205,8 @@
                :data-arrow-separator (when (= :separator kind) item)
                :data-arrow-condition (when (#{:above :below} kind) (name kind))
                :stroke (when error "#A86B00") :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))}]))
-   (for [id (get-in state [:gesture :reaction-link :artwork])
+   (for [id (or (get-in state [:gesture :curve-artwork])
+                (get-in state [:gesture :reaction-link :artwork]))
          :let [shape (item-highlight document [:objects id] zoom false true)] :when shape]
      ^{:key id} [:g {:data-arrow-artwork id} (assoc-in shape [1 :stroke] "#A86B00")])
    (when-let [{:keys [arrow role]} (get-in state [:gesture :condition-drop])]
@@ -2700,9 +2701,10 @@
                    (if (pos? rings)
                      (str rings (if (= rings 1) " ring" " rings") " · Release to apply · Esc cancels")
                      "Drag through ring interiors · Esc cancels")))
-    :arrow (let [{:keys [reaction-source reaction-context reaction-link curve-error]} (:gesture state)]
+    :arrow (let [{:keys [reaction-source reaction-context reaction-link curve-error curve-rerouted?]} (:gesture state)]
              (cond
                curve-error (str curve-error " · ⌘/Ctrl draws freely")
+               curve-rerouted? "Bent away from foreground artwork · Release to place the arrow"
                (seq (get-in state [:gesture :curve-contacts])) "Release to place the arrow · ⌘/Ctrl frees the ends"
                (:curve-start state) (str "Drag from this " (cond (get-in state [:curve-start :pair]) "lone pair"
                                                                 (get-in state [:curve-start :atom]) "atom"

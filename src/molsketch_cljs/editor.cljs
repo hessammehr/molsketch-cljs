@@ -2127,29 +2127,38 @@
     (if shape (shape-curve arrow 20 (= :bezier shape)) arrow)))
 
 (def ^:private crowded-curve "Leave more space between the arrow ends")
+(def ^:private obstructed-curve "Arrow would cross foreground artwork")
+
+(defn- fit-snapped-curve [document arrow {:keys [from to] :as contacts} bend bezier?]
+  (let [source (:point from (:from arrow))
+        target (:point to (:to arrow))]
+    (when (> (v/distance-squared source target) 1e-8)
+      (let [style (drawing/style document arrow)
+            shape #(shape-curve (assoc arrow :from %1 :to %2) bend bezier?)
+            path (arrows/path (shape source target))
+            start (if from (mechanism-arrows/clear-end document from (mechanism-arrows/inward-tangent path :from) style) source)
+            end (if to (mechanism-arrows/clear-end document to (mechanism-arrows/inward-tangent path :to) style) target)]
+        (when (mechanism-arrows/clear-span? source target start end (:line-width style))
+          (let [anchors (into {} (keep (fn [[end contact]] (when contact [end (:anchor contact)]))) contacts)]
+            (mechanism-arrows/fit-contact-heads document (m/with-arrow-anchors (shape start end) anchors) contacts)))))))
 
 (defn- snap-curve [document {:keys [from to] :as arrow} zoom bend bezier?]
   (let [tail (curve-contact document from zoom)
-        head (curve-contact document to zoom)
-        from (:point tail from)
-        to (:point head to)
-        chord (v/displacement from to)]
+        head (curve-contact document to zoom)]
     (when (or tail head)
-      (let [result {:contacts (into [] (keep :point) [tail head]) :error crowded-curve}]
-        (if (< (v/len-squared chord) 1e-8)
-          result
-          (let [anchored (assoc arrow :from from :to to)
-                path (arrows/path (shape-curve anchored bend bezier?))
-                style (drawing/style document arrow)
-                start (if tail (mechanism-arrows/clear-end document tail (mechanism-arrows/inward-tangent path :from) style) from)
-                end (if head (mechanism-arrows/clear-end document head (mechanism-arrows/inward-tangent path :to) style) to)]
-            (if (mechanism-arrows/clear-span? from to start end (:line-width style))
-              {:arrow (mechanism-arrows/fit-contact-heads
-                       document (m/with-arrow-anchors (shape-curve (assoc arrow :from start :to end) bend bezier?)
-                                  (cond-> {} tail (assoc :from (:anchor tail)) head (assoc :to (:anchor head))))
-                       {:from tail :to head})
-               :contacts (:contacts result)}
-              result)))))))
+      (let [contacts (into [] (keep :point) [tail head])
+            fit #(fit-snapped-curve document arrow {:from tail :to head} % bezier?)
+            preferred (fit bend)]
+        (assoc
+         (if-not preferred
+           {:error crowded-curve}
+           (if-let [artwork (not-empty (mechanism-arrows/crossed-artwork document preferred))]
+             (let [opposite (when-not (zero? bend) (fit (- bend)))]
+               (if (and opposite (empty? (mechanism-arrows/crossed-artwork document opposite)))
+                 {:arrow opposite :rerouted? true}
+                 {:error obstructed-curve :artwork artwork}))
+             {:arrow preferred}))
+         :contacts contacts)))))
 
 (defn- bend-attached-arc [document {:keys [from to anchors] :as arrow} rise requested style]
   (let [tail (mechanism-arrows/attached-contact document from (:from anchors))
@@ -2170,8 +2179,18 @@
         start (opposite tail from)
         end (opposite head to)]
     (when (and (or tail head) (mechanism-arrows/clear-span? source target start end (:line-width style)))
-      (let [arrow (assoc arrow :from start :to end)]
-        (arrows/set-handle arrow :bend (arrows/bend-point arrow requested))))))
+      (let [fitted (assoc arrow :from start :to end)
+            bend #(arrows/set-handle fitted :bend (arrows/bend-point fitted %))]
+        (if crossed?
+          (let [aim (arrows/bend-point arrow requested)
+                axis (v/normalize (arrows/normal (v/displacement start end)) 1)
+                rise (v/inner-product (v/displacement (curves/interpolate start end 0.5) aim) axis)
+                pointed (bend rise)]
+            ;; A short arc can need a deeper bend to wrap around its label.
+            (if (mechanism-arrows/crosses-contact-label? document pointed [tail head])
+              (bend requested)
+              pointed))
+          (bend requested))))))
 
 (defn- preview-arrow-drag [state base start end modifiers view]
   (let [id (m/next-id base)
@@ -2196,7 +2215,8 @@
         error (:error snapped)
         preview (if (or error (:error link)) base (assoc-in base [:objects id] (:arrow link arrow)))]
     (update state :gesture assoc :preview preview :curve-contacts (:contacts snapped)
-            :curve-error error :reaction-link link)))
+            :curve-error error :curve-artwork (:artwork snapped) :curve-rerouted? (:rerouted? snapped)
+            :reaction-link link)))
 
 (defn- snap-rise [rise zoom]
   (let [threshold (/ 3 zoom)
@@ -2260,13 +2280,17 @@
         contact (when (and curve-end? (not (or (:shift modifiers) (:align modifiers))))
                   (curve-contact base point (:zoom view)))
         attached (when contact (mechanism-arrows/attach-end base arrow end contact))
-        curve-error (when (and contact (nil? attached)) crowded-curve)
         updated (or attached (if (= end :bend)
                                (bend-arrow base arrow grip point snap (drawing/style base arrow))
                                (arrows/set-handle arrow end (snap-control arrow end point snap))))
         updated (if (and (seq (:anchors updated)) (not (or (#{:from :to} end) (:align modifiers))))
                   (mechanism-arrows/fit-attached-heads base updated)
                   updated)
+        artwork (when-not (:align modifiers)
+                  (when-let [hits (not-empty (mechanism-arrows/crossed-artwork base updated))]
+                    (not-empty (set/difference hits (mechanism-arrows/crossed-artwork base arrow)))))
+        curve-error (cond (and contact (nil? attached)) crowded-curve
+                          artwork obstructed-curve)
         linking? (and reaction-context (:align modifiers) (not (:alt modifiers))
                       (> (* (:zoom view) (v/len delta)) 3))
         new-link (when linking?
@@ -2277,7 +2301,7 @@
                   new-link (assoc-in base [:objects id] (:arrow new-link))
                   :else (or (:document linked) (reaction-geometry/update-arrow base id updated (not (:alt modifiers)))))]
     (update state :gesture assoc :preview preview :curve-contacts (when contact [(:point contact)])
-            :curve-error curve-error :reaction-link linked
+            :curve-error curve-error :curve-artwork artwork :reaction-link linked
             :drag-hint (cond (and (:alt modifiers) carries-conditions?) "Conditions stay in place · Release Alt to carry them"
                              (and (:alt modifiers) reaction-end) "Free endpoint · Release Alt to reconnect"
                              (:error linked) (str (:error linked)
@@ -2295,9 +2319,9 @@
                                          (if shared? " · ⌘/Ctrl reconnects the route" " · Alt places the endpoint freely"))
                              reaction-end (str "Drag onto a molecule to reconnect"
                                                (if shared? " · ⌘/Ctrl reconnects the route" " · Alt places the endpoint freely"))
+                             curve-error (str curve-error (if artwork " · ⌘/Ctrl allows overlap" " · ⌘/Ctrl moves freely"))
                              (and (not (#{:from :to} end)) (:align modifiers)) "Free bend · Release ⌘/Ctrl to restore snap"
                              (and (= end :bend) (nil? (:arc updated))) "Straight · ⌘/Ctrl frees the bend"
-                             curve-error (str curve-error " · ⌘/Ctrl moves freely")
                              attached "Release to attach this arrow end · ⌘/Ctrl moves freely"
                              linking? "Point at a molecule with the other end near its partner to link a step"
                              (and curve-end? (:align modifiers)) "Free endpoint · Release ⌘/Ctrl to snap"

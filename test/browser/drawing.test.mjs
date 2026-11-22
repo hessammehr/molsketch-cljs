@@ -17632,6 +17632,120 @@ test("draw a two-arrow mechanism from atoms and bonds without covering chemical 
   }
 });
 
+test("fit an attached mechanism arrow around foreground artwork", async t => {
+  const { page, canvas, tools, tool, point, drag, click, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const donor = [350, 325], carbon = [535, 325], oxygen = [535, 289];
+  const shaft = canvas.locator('path[fill="none"][stroke-width]:not([data-shape])');
+  const contacts = canvas.locator("[data-curve-contact]");
+  const obstruction = canvas.locator("[data-arrow-artwork]");
+  const midpoint = () => shaft.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const pressAt = async (at, key) => {
+    await page.mouse.move(...await point(at));
+    await canvas.press(key);
+  };
+  const start = async () => {
+    await page.mouse.move(...await point(donor));
+    await page.mouse.down();
+    await page.mouse.move(...await point(carbon), { steps: 5 });
+    await contacts.nth(1).waitFor();
+  };
+
+  await tool("Double bond");
+  await drag(carbon, oxygen);
+  await tool("Bond");
+  await drag(carbon, [504, 343]);
+  await drag(carbon, [566, 343]);
+  await drag([319, 343], donor);
+  await countBonds(4);
+  await tool("Select");
+  await pressAt(oxygen, "o");
+  await pressAt(donor, "o");
+  await pressAt(donor, "-");
+  const chemistry = await lineGeometry(canvas);
+  await arrowStyle(tools, "Curved arrow");
+  await page.getByRole("slider", { name: "New arrow bend" }).fill("-28");
+  await start();
+  await shaft.waitFor();
+  const originalSide = await midpoint();
+  const y = (await point(carbon))[1];
+  assert.ok(Math.abs(originalSide[1] - y) > 20);
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await shaft.waitFor({ state: "detached" });
+
+  await tool("Select");
+  await dropTemplatePanel(page, canvas, originalSide, 11, 7, false);
+  await arrowStyle(tools, "Curved arrow");
+  await start();
+  const clearSide = await midpoint();
+  assert.ok((clearSide[1] - y) * (originalSide[1] - y) < 0, "the arrow should bend away from the graphic");
+  await status.getByText(/Bent away from foreground artwork/).waitFor();
+  await page.mouse.up();
+  await contacts.first().waitFor({ state: "detached" });
+  const clear = await shaft.getAttribute("d");
+  assert.deepEqual(await lineGeometry(canvas), chemistry);
+
+  const grip = canvas.locator('[data-arrow-handle=":bend"]');
+  const handle = await grip.evaluate(circle => {
+    const p = new DOMPoint(circle.cx.baseVal.value, circle.cy.baseVal.value).matrixTransform(circle.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.move(...handle);
+  await page.mouse.down();
+  await page.mouse.move(...originalSide, { steps: 7 });
+  await obstruction.waitFor();
+  await status.getByText(/Arrow would cross foreground artwork/).waitFor();
+  assert.equal(await shaft.getAttribute("d"), clear);
+  await screenshot(page, "mechanism-foreground-blocked.png");
+  await page.keyboard.down("Control");
+  await obstruction.waitFor({ state: "detached" });
+  assert.notEqual(await shaft.getAttribute("d"), clear);
+  near((await midpoint())[1], originalSide[1], 7);
+  await page.keyboard.up("Control");
+  await obstruction.waitFor();
+  await page.mouse.up();
+  await obstruction.waitFor({ state: "detached" });
+  assert.equal(await shaft.getAttribute("d"), clear);
+
+  await canvas.press("ControlOrMeta+z");
+  await shaft.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await shaft.waitFor();
+  assert.equal(await shaft.getAttribute("d"), clear);
+  await tool("Select");
+  await click(810, 445);
+  await screenshot(page, "mechanism-foreground-clear.png");
+  const save = format => saveChainFixture(page, tools, "mechanism-foreground", format);
+  const file = tools.getByText("File", { exact: true });
+  const identity = (await save("smiles")).buffer.toString().trim();
+  assert.equal(identity, "CC(C)=O.C[O-]");
+  const shape = payload => {
+    const xml = new DOMParser().parseFromString(payload.buffer.toString(), "application/xml");
+    const [arrow, ...others] = Array.from(xml.getElementsByTagName("arrow"));
+    assert.ok(arrow && others.length === 0);
+    const tags = Array.from(arrow.getElementsByTagName("objecttag"), tag => tag.getAttribute("Name"));
+    assert.ok(tags.some(tag => tag.startsWith("/molsketch/arrow-anchor/from/")));
+    assert.ok(tags.some(tag => tag.startsWith("/molsketch/arrow-anchor/to/")));
+    return Number(arrow.getAttribute("AngularSize"));
+  };
+  const sweep = shape(await save("cdxml"));
+  assert.ok(Math.abs(sweep) > 30);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(4);
+    await shaft.waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+    near(shape(await save("cdxml")), sweep, 0.11);
+  }
+});
+
 test("move a steep equilibrium arrow by its shaft and bend it by its handle", async t => {
   const { page, canvas, tools, tool, click, drag } = await drawing(t);
   const shafts = canvas.locator('path[fill="none"][stroke-width]');
