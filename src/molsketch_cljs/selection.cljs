@@ -4,6 +4,7 @@
             [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.model :as m]
             [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.util :as v]))
 
@@ -72,6 +73,42 @@
                      (and distance (< distance nearest)) [distance id]
                      :else best)))
            [radius nil] (bond-outlines document true))))
+
+(defonce ^:private bond-brush-cache (js/WeakMap.))
+
+(defn- bond-brush-outlines [document]
+  (or (.get bond-brush-cache document)
+      (let [outlines
+            (into []
+                  (keep (fn [{:keys [id edges]}]
+                          (let [[from to] (map #(get-in document [:nodes % :pos])
+                                               (m/ends (get-in document [:bonds id])))
+                                direction (v/displacement from to)
+                                length (v/len direction)]
+                            (when (> length boundary-slop)
+                              (let [axis (v/scale direction (/ 1 length))
+                                    position #(crossings/projection from axis %)
+                                    trim (/ length 6)
+                                    middle (some-> (mapv first edges)
+                                                   (crossings/clip-half-plane #(- (position %) trim))
+                                                   (crossings/clip-half-plane #(- length trim (position %))))]
+                                (when middle {:id id :box (v/points-box middle) :edges (polygon-edges middle)}))))))
+                  (bond-outlines document true))]
+        (.set bond-brush-cache document outlines)
+        outlines)))
+
+(defn swept-bonds
+  "Find the visible bond strokes touched by a straight pointer segment, leaving the atom junctions clear."
+  [document from to]
+  (let [span [from to]
+        box (v/segment-box span 0)]
+    (into #{}
+          (keep (fn [{:keys [id edges] bounds :box}]
+                  (when (and (v/boxes-intersect? box bounds)
+                             (or (v/inside-polygon? edges from) (v/inside-polygon? edges to)
+                                 (some #(crossings/crossing-point [span %]) edges)))
+                    id)))
+          (bond-brush-outlines document))))
 
 (defn bond-hits [document point radius]
   (->> (bond-outlines document false)

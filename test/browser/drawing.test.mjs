@@ -13092,6 +13092,76 @@ test("choose either fishhook barb and flip it without bending the arrow", async 
   assert.equal(await head.getAttribute("d"), shape);
 });
 
+test("sweep the bond brush through three alcohols to draw ketones", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  await tool("Ring");
+  for (const x of [260, 530, 800]) await click(x, 240);
+  await countBonds(18);
+  const strokes = () => canvas.locator("[data-bond] line").evaluateAll(lines =>
+    lines.map(line => [
+      [line.x1.baseVal.value, line.y1.baseVal.value], [line.x2.baseVal.value, line.y2.baseVal.value],
+    ].map(([x, y]) => new DOMPoint(x, y).matrixTransform(line.getScreenCTM())).map(({ x, y }) => [x, y])));
+  const rings = await strokes();
+  const ringEnds = [0, 6, 12].map(start =>
+    rings.slice(start, start + 6).flat().sort(([x, y], [a, b]) => Math.abs(y - b) < 0.01 ? x - a : b - y)[0]);
+  await tool("Bond");
+  for (const [x, y] of ringEnds) await page.mouse.click(x, y);
+  await countBonds(21);
+  const branches = (await strokes()).slice(-3).map(pair => pair.sort(([, y], [, b]) => y - b));
+  const across = async (fraction, lead) => {
+    const [first, , last] = branches.map(([[x, y], [a, b]]) => [x + fraction * (a - x), y + fraction * (b - y)]);
+    await page.mouse.move(first[0] - lead, first[1]);
+    await page.mouse.down();
+    await page.mouse.move(last[0] + 15, last[1], { steps: 1 });
+  };
+  await tool("Oxygen (O)");
+  await across(1, 15);
+  await page.mouse.up();
+  const hydroxyl = canvas.locator("text").filter({ hasText: /^(OH|HO)$/ });
+  await hydroxyl.nth(2).waitFor();
+  assert.equal(await hydroxyl.count(), 3);
+  await tool("Double bond");
+  const doubles = canvas.locator("[data-bond]:has(line:nth-of-type(2))");
+  const countDoubles = count => page.waitForFunction(n =>
+    document.querySelectorAll("svg.canvas [data-bond]:has(line:nth-of-type(2))").length === n, count);
+  await across(0.48, 0);
+  await countDoubles(3);
+  await canvas.press("Escape");
+  await countDoubles(0);
+  await page.mouse.up();
+
+  await across(0.48, 0);
+  await countDoubles(3);
+  await canvas.press("1");
+  await countDoubles(0);
+  await canvas.press("2");
+  await countDoubles(3);
+  await screenshot(page, "bond-sweep-preview.png");
+  await page.mouse.up();
+  assert.equal(await doubles.count(), 3);
+  await canvas.press("ControlOrMeta+z");
+  await countDoubles(0);
+  assert.equal(await hydroxyl.count(), 3);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countDoubles(3);
+  await countBonds(21);
+  await tool("Select");
+  await click(910, 465);
+  await screenshot(page, "bond-sweep-ketones.png");
+  const save = format => saveChainFixture(page, tools, "bond-sweep-ketones", format);
+  const identity = "O=C1CCCCC1.O=C1CCCCC1.O=C1CCCCC1";
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  for (const format of ["cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countDoubles(3);
+    await countBonds(21);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("sweep an element brush across a zigzag in one undoable edit", async t => {
   const { page, canvas, tool, tools, click, drag, countBonds } = await drawing(t);
   await tool("Benzene");

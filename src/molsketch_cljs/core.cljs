@@ -1041,9 +1041,10 @@
   (let [bridge? (= :bridge (:tool state))
         erase? (= :erase (:tool state))
         painting-element? (= :element (get-in state [:gesture :mode]))
+        painting-bond? (get-in state [:gesture :painted-bonds])
         menu (:item-menu state)
         menu-target (when (next (:targets menu)) (or (:preview menu) (:target menu)))
-        selected (when-not (or bridge? erase? painting-element? menu-target (#{:ring :ring-fill} (:tool state)))
+        selected (when-not (or bridge? erase? painting-element? painting-bond? menu-target (#{:ring :ring-fill} (:tool state)))
                    (or (get-in state [:gesture :selection-preview]) (:selection state)))
         following? (:following? (editor/selected-following-step state))
         frame (editor/selection-frame state)
@@ -1052,7 +1053,7 @@
         roots (when-not frame (groups/roots (:groups document) selected))
         editing? (or (:atom-edit state) (:text-edit state) (:math-edit state))
         curve-start (:curve-start state)
-        hover (when-not (or bridge? editing? curve-start menu-target) (:hover state))]
+        hover (when-not (or bridge? editing? painting-bond? curve-start menu-target) (:hover state))]
    [:g {:pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.5 zoom) :fill "none"}
    (when-not (or (:gesture state) editing?)
      (let [chosen (editor/selected-symbol state)
@@ -2590,15 +2591,18 @@
              "Click an item or drag across several to erase · Esc to finish")
     :bond (let [properties (:bond-properties state)
                 preview-error (get-in state [:bond-hover-preview :error])
+                painted (count (get-in state [:gesture :painted-bonds]))
                 [label] (first (filter #(= properties (second %)) brush-options))
                 active-label (if (m/dative-bond? properties) label (str (or label "Single") " bond"))]
             (cond
+              (pos? painted)
+              (str active-label " · Release to apply to " painted (if (= 1 painted) " bond" " bonds") " · Esc cancels")
               (= :bond (get-in state [:gesture :mode]))
               (str active-label " · Release to place · 1–3 changes order")
               preview-error preview-error
               (editor/brush-reversal (editor/document state) (:hover state) (:display properties))
               (if (m/dative-bond? properties) "Click to reverse the coordinate bond" "Click to reverse the wedge direction")
-              (= :bonds (first (:hover state))) (str "Click to apply " (str/lower-case (or label "single")))
+              (= :bonds (first (:hover state))) "Click a bond, or sweep through its stroke and others"
               (m/dative-bond? properties) "Drag from the donor atom to the acceptor"
               :else (str (or label "Single") " bond · Click an atom or drag")))
     :element (let [{:keys [changed blocked]} (:gesture state)

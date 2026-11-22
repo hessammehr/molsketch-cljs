@@ -9,6 +9,7 @@
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.groups :as groups]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.selection :as selection]
             [molsketch-cljs.templates :as templates]
             [molsketch-cljs.touch :as touch]
             [molsketch-cljs.util :as v]
@@ -41,7 +42,10 @@
     (is (= [:bonds 6] (e/hit crossed [-6 0] 4)))
     (is (= [[:bonds 5] [:bonds 6]] (e/targets-at state [0 0])))
     (is (= [[:nodes 1]] (e/targets-at state [0 -18])))
-    (is (= [:nodes 2] (e/hit crossed [0 18] 4))))
+    (is (= [:nodes 2] (e/hit crossed [0 18] 4)))
+    (is (= #{5} (selection/swept-bonds crossed [-1.25 -0.35] [1.25 0.35])))
+    (is (= #{6} (selection/swept-bonds reversed [-0.35 -1.25] [0.35 1.25])))
+    (is (empty? (selection/swept-bonds crossed [-5 17] [5 17]))))
   (let [base (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [32 0]}
                                    3 {:pos [0 4]} 4 {:pos [32 4]}})
         parallel (-> base
@@ -54,6 +58,28 @@
         dashed (m/connect base 1 2 {:display :dash})]
     (is (= [:bonds 3] (e/hit wedge [24 4] 1)))
     (is (= [:bonds 3] (e/hit dashed [7 0] 1)))))
+
+(deftest a-bond-sweep-uses-the-brush-direction-while-a-click-can-reverse
+  (let [base (-> (assoc m/blank :nodes {1 {:pos [0 -10]} 2 {:pos [0 10]}
+                                       3 {:pos [26 -10]} 4 {:pos [26 10]}})
+                 (m/connect 1 2 {:display :wedge}) (m/connect 3 4))
+        wedge {:order 1 :display :wedge}
+        hash {:order 1 :display :hash}
+        initial (assoc (e/create base) :tool :bond :bond-properties wedge)
+        pressed (e/pointer-down initial [0 0] {})
+        clicked (e/pointer-up pressed [0 0] {})
+        preview (e/pointer-move pressed [31 0] {})
+        changed (e/change-gesture-bond preview hash {})
+        edited (e/pointer-up changed [31 0] {})
+        repeated (-> edited (e/pointer-down [0 0] {}) (e/pointer-up [31 0] {}))
+        displays (fn [state] (mapv #(get-in (e/document state) [:bonds % :display] :solid) [5 6]))]
+    (is (= [:wedge-end :solid] (displays clicked)))
+    (is (= [:wedge :wedge] (displays preview)))
+    (is (= [:hash :hash] (displays changed) (displays edited)))
+    (is (= (:nodes base) (:nodes (e/document edited))))
+    (is (identical? (:history initial) (:history changed)))
+    (is (identical? (:history edited) (:history repeated)))
+    (is (= base (e/document (e/undo edited))))))
 
 (deftest direct-picking-keeps-short-bonds-and-their-endpoints-distinct
   (let [base (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [6 0]} 3 {:pos [6 12]}})

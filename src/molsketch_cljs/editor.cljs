@@ -1297,6 +1297,7 @@
                                                               :alignment (delay (arrange/alignment-geometry drawing items))})))
                                   (= mode :bridge) (assoc :bridge-start (or (get-in state [:bridge :start]) (bridge-atom target)))
                                   (= mode :bond) (assoc :bond-properties (:bond-properties state {:order 1 :display :solid}))
+                                  (and (= mode :bond) (= :bonds (first target))) (assoc :painted-bonds #{(second target)})
                                   reaction-drag? (assoc :reaction-source reaction-source
                                                         :reaction-context (delay (reaction-drag-context doc)))
                                   reaction-end (assoc :reaction-end reaction-end)
@@ -1304,7 +1305,9 @@
                                   grip (assoc :frame frame :grip grip)))
                   (#{:arrow :shape} (:tool state)) (assoc :hover nil :message nil)
                   (and (= mode :pan) (:space state)) (assoc :space-panned? true))]
-      (if (#{:ring :template :bridge} mode) (pointer-move (dissoc state :template-preview) point modifiers) state))))
+      (if (or (#{:ring :template :bridge} mode) (get-in state [:gesture :painted-bonds]))
+        (pointer-move (dissoc state :template-preview) point modifiers)
+        state))))
 
 (defn ring-fill-colour [state]
   (get state :ring-fill-colour (second (first ring-fills/palette))))
@@ -1805,16 +1808,22 @@
   (let [radius (min (/ 4 zoom) (* 0.15 (get-in document [:style :bond-length])))]
     (atom-at document point radius :centre)))
 
+(defn- paint-bond [document id properties]
+  (let [old (merge {:order 1 :display :solid} (get-in document [:bonds id]))]
+    (if (= properties (select-keys old (keys properties))) document
+      (construction/change-bond document id properties))))
+
 (defn bond-preview [gesture point modifiers]
-  (let [{:keys [base target start view bond-properties]} gesture
+  (let [{:keys [base target start view bond-properties painted-bonds swept?]} gesture
         [kind id] target
         click? (<= (* (v/distance start point) (:zoom view)) 3)]
     (if (= kind :bonds)
-      {:document (if click?
-                   (let [reversed (brush-reversal base target (:display bond-properties))
-                         properties (cond-> bond-properties reversed (assoc :display reversed))]
-                     (construction/change-bond base id properties))
-                   base)}
+      {:document (cond
+                   swept? (reduce #(paint-bond %1 %2 bond-properties) base (sort painted-bonds))
+                   click? (let [reversed (brush-reversal base target (:display bond-properties))
+                                properties (cond-> bond-properties reversed (assoc :display reversed))]
+                            (paint-bond base id properties))
+                   :else base)}
       (let [[doc a] (if (= kind :nodes) [base id] (m/add-atom base start))
             origin (get-in doc [:nodes a :pos])
             automatic? (or click? (< (v/distance origin point) 1e-8))]
@@ -2235,6 +2244,19 @@
         steps (max 1 (js/Math.ceil (/ pixels 4)))]
     (map #(curves/interpolate last point (/ % steps)) (range 1 (inc steps)))))
 
+(defn- preview-bond-drag [state {:keys [painted-bonds base start last view swept? bond-properties bond-preview-key] :as gesture}
+                          point modifiers]
+  (if-not painted-bonds
+    (preview-construction state #(bond-preview gesture point modifiers))
+    (let [sweep? (or swept? (> (* (:zoom view) (v/distance start point)) 3))
+          from (if swept? last start)
+          painted (if (and sweep? (not= from point))
+                    (into painted-bonds (selection/swept-bonds base from point)) painted-bonds)
+          key [painted sweep? bond-properties]]
+      (if (= bond-preview-key key) state
+        (let [state (update state :gesture assoc :painted-bonds painted :swept? sweep? :bond-preview-key key)]
+          (preview-construction state #(bond-preview (:gesture state) point modifiers)))))))
+
 (defn- preview-mark-move [state edit]
   (try
     (update state :gesture assoc :preview (edit) :clearance-error nil :drag-hint nil)
@@ -2269,7 +2291,7 @@
                      (preview-region-selection gesture (selection/lasso base points) modifiers)))
         :box (preview-region-selection state gesture (selection/rectangle base start point) modifiers)
         :arrow-handle (preview-arrow-handle state gesture delta modifiers)
-        :bond (preview-construction state #(bond-preview gesture point modifiers))
+        :bond (preview-bond-drag state gesture point modifiers)
         :chain (preview-construction state #(chain-preview gesture point modifiers))
         :ring (preview-construction state #(construction/ring base (ring-options state gesture point modifiers)))
         :shape (preview-shape state gesture point modifiers)

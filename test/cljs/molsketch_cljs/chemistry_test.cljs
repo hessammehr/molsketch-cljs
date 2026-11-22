@@ -34,6 +34,24 @@
                    (done)))
           (.catch (fn [error] (is false (.-message error)) (done)))))))
 
+(deftest swept-carbonyls-keep-their-geometry-in-the-native-resave
+  (let [authored (cdxml/read (fs/readFileSync "test/fixtures/transfer/bond-sweep-ketones.cdxml" "utf8"))
+        saved (chemdraw/read (cdx/read (fs/readFileSync "test/fixtures/native/bond-sweep-ketones.cdx")))
+        positions #(set (map :pos (vals (:nodes %))))
+        doubles (filter #(= 2 (:order %)) (vals (:bonds saved)))]
+    (is (= 21 (count (:nodes authored)) (count (:nodes saved))))
+    (is (= 21 (count (:bonds authored)) (count (:bonds saved))))
+    (is (= (positions authored) (positions saved)))
+    (is (= 3 (count doubles)))
+    (doseq [bond doubles
+            :let [[oxygen carbon] (sort-by #(if (= :O (get-in saved [:nodes % :elem])) 0 1) (m/ends bond))
+                  origin (get-in saved [:nodes carbon :pos])
+                  ray #(v/normalize (v/displacement origin (get-in saved [:nodes % :pos])) 1)]]
+      (is (= :O (get-in saved [:nodes oxygen :elem])))
+      (is (= 2 (count (disj (m/neighbours saved carbon) oxygen))))
+      (doseq [ring-atom (disj (m/neighbours saved carbon) oxygen)]
+        (is (approx? -0.5 (v/inner-product (ray oxygen) (ray ring-atom))))))))
+
 (deftest molecular-properties-use-whole-concrete-molecules
   (async done
     (let [cases [["CCO.c1ccccc1" :bond "C₂H₆O" 46.041864812 46.069 0 1]
