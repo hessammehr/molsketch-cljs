@@ -6650,6 +6650,160 @@ test("pan with Space during a drag and place a linked intermediate beyond the or
   }
 });
 
+test("pan at the canvas edge while dragging a linked intermediate", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t, {
+    viewport: { width: 900, height: 600 },
+  });
+  await tool("Ring");
+  await click(150, 188);
+  await tool("Benzene");
+  await click(420, 188);
+  await tool("5-ring");
+  await click(700, 188);
+  await countBonds(17);
+  await tool("Arrow");
+  await drag([150, 188], [420, 188]);
+  await drag([420, 188], [700, 188]);
+  await tool("Select");
+
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  await shafts.nth(1).waitFor({ state: "attached" });
+  const geometry = async () => ({
+    bonds: await lineGeometry(canvas),
+    shafts: await shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d"))),
+  });
+  const view = () => canvas.locator("[data-canvas-layer]").evaluate(layer => {
+    const matrix = layer.getScreenCTM();
+    return [matrix.a, matrix.e, matrix.f];
+  });
+  const box = await canvas.boundingBox();
+  const edge = box.y + box.height - 2;
+  const original = await geometry();
+  const status = page.getByRole("status");
+  const panning = page.getByText("Panning at canvas edge", { exact: true });
+  const begin = async () => {
+    const [a, b] = await Promise.all([lineEnd(canvas, 6, 1), lineEnd(canvas, 6, 2)]);
+    const origin = a.map((coordinate, i) => (coordinate + b[i]) / 2);
+    await page.mouse.dblclick(...origin);
+    await canvas.locator("[data-transform-frame]").waitFor();
+    await page.mouse.move(...origin);
+    await page.mouse.down();
+    await page.mouse.move(origin[0], edge, { steps: 5 });
+    return origin;
+  };
+
+  await begin();
+  await panning.waitFor();
+  await canvas.press("Escape");
+  await panning.waitFor({ state: "detached" });
+  await page.mouse.up();
+  assert.deepEqual(await geometry(), original);
+  const cancelled = await view();
+  await page.waitForTimeout(220);
+  assert.deepEqual(await view(), cancelled);
+
+  // Refit after cancelling so the next drag starts from the same visible bond.
+  await canvas.press("f");
+  const unpanned = await view();
+  const origin = await begin();
+  await panning.waitFor();
+  const first = await view();
+  await page.waitForFunction(y => document.querySelector("[data-canvas-layer]").getScreenCTM().f < y - 90, first[2]);
+  await page.mouse.move(origin[0], edge - 64, { steps: 4 });
+  await panning.waitFor({ state: "detached" });
+  const stopped = await view();
+  assert.deepEqual(stopped.slice(0, 2), first.slice(0, 2));
+  await page.waitForTimeout(220);
+  assert.deepEqual(await view(), stopped);
+  await page.mouse.up();
+
+  const moved = await geometry();
+  assert.deepEqual(moved.bonds.slice(0, 6), original.bonds.slice(0, 6));
+  assert.deepEqual(moved.bonds.slice(15), original.bonds.slice(15));
+  moved.shafts.forEach((path, i) => assert.notEqual(path, original.shafts[i]));
+  for (let i = 6; i < 15; i++) near(bondLength(moved.bonds[i]), bondLength(original.bonds[i]), 0.00005);
+  const movedEnd = await lineEnd(canvas, 6, 1);
+  assert.ok(movedEnd[1] + unpanned[2] - stopped[2] > edge);
+  await screenshot(page, "linked-intermediate-edge-pan.png");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), original);
+  assert.deepEqual(await view(), stopped);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), moved);
+
+  const save = format => saveChainFixture(page, tools, "linked-intermediate-edge-pan", format);
+  const reactions = "C1CCCCC1>>c1ccccc1\nc1ccccc1>>C1CCCC1";
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tool("New drawing");
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await countBonds(17);
+    assert.equal(await shafts.count(), 2);
+    assert.equal((await save("smiles")).buffer.toString().trim(), reactions);
+  }
+});
+
+test("draw a chain past the canvas edge and stop on release or capture loss", async t => {
+  const { page, canvas, tool, point, countBonds } = await drawing(t, {
+    viewport: { width: 700, height: 520 },
+  });
+  await tool("Chain");
+  await canvas.evaluate(element => {
+    element.addEventListener("pointerdown", event => { element.dragPointer = event.pointerId; }, { capture: true });
+  });
+  const edge = await point([698, 200]);
+  const start = await point([380, 200]);
+  const panning = page.getByText("Panning at canvas edge", { exact: true });
+  const layer = canvas.locator("[data-canvas-layer]");
+  const begin = async () => {
+    await page.mouse.move(...start);
+    await page.mouse.down();
+    await page.mouse.move(...edge, { steps: 5 });
+    await panning.waitFor();
+    const count = await canvas.locator("[data-bond]").count();
+    await page.waitForFunction(count => document.querySelectorAll("svg.canvas [data-bond]").length > count, count);
+  };
+
+  await begin();
+  await canvas.evaluate(element => element.releasePointerCapture(element.dragPointer));
+  await page.mouse.move(edge[0], edge[1] + 8);
+  await page.mouse.up();
+  await panning.waitFor({ state: "detached" });
+  await countBonds(0);
+  const cancelled = await layer.getAttribute("transform");
+  await page.waitForTimeout(220);
+  assert.equal(await layer.getAttribute("transform"), cancelled);
+
+  await begin();
+  await page.mouse.up();
+  await panning.waitFor({ state: "detached" });
+  const finished = await layer.getAttribute("transform");
+  const drawn = await lineGeometry(canvas);
+  assert.ok(drawn.length > 8);
+  await page.waitForTimeout(220);
+  assert.equal(await layer.getAttribute("transform"), finished);
+  assert.deepEqual(await lineGeometry(canvas), drawn);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(0);
+
+  // Ring drags use the pointer to set the angle around a fixed anchor.
+  await tool("Ring");
+  await page.mouse.move(...start);
+  await page.mouse.down();
+  await page.mouse.move(...edge, { steps: 4 });
+  await countBonds(6);
+  await page.waitForTimeout(220);
+  assert.equal(await layer.getAttribute("transform"), finished);
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await countBonds(0);
+});
+
 test("wheel navigation stays in the canvas and leaves a bond drag stable", async t => {
   const { page, canvas, tools, tool, drag, countBonds } = await drawing(t);
   const layer = canvas.locator("[data-canvas-layer]");

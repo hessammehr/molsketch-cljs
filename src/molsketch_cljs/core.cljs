@@ -2845,6 +2845,31 @@
 (defn- canvas-point [state canvas event]
   (some->> (events/svg-point canvas event) (editor/view-point (:view state))))
 
+(def ^:private edge-pan-interval 33)
+
+(defn- tick-edge-pan! [{:keys [app-state svg-element] :as session} canvas id token previous]
+  (let [state @app-state]
+    (when (and (identical? canvas @svg-element)
+               (identical? token (get-in state [:gesture :edge-pan :token])))
+      (if-let [direction (when (.hasPointerCapture canvas id) (editor/drag-edge-direction state))]
+        (let [now (js/performance.now)
+              elapsed (if previous (min 50 (- now previous)) edge-pan-interval)
+              pixels (v/scale direction (* 0.62 elapsed))]
+          (swap! app-state #(-> (editor/pan-drag-at-edge % pixels)
+                                (assoc-in [:gesture :edge-pan :active?] true)))
+          (js/setTimeout #(tick-edge-pan! session canvas id token now) edge-pan-interval))
+        (swap! app-state update :gesture dissoc :edge-pan)))))
+
+(defn- track-edge-pan! [{:keys [app-state] :as session} canvas id]
+  (let [state @app-state
+        running? (get-in state [:gesture :edge-pan])]
+    (if (editor/drag-edge-direction state)
+      (when-not running?
+        (let [token (js/Object.)]
+          (swap! app-state assoc-in [:gesture :edge-pan :token] token)
+          (js/setTimeout #(tick-edge-pan! session canvas id token nil) 160)))
+      (when running? (swap! app-state update :gesture dissoc :edge-pan)))))
+
 (defn- dismiss-on-pointer-down! [{:keys [app-state svg-element]} event]
   (let [target (.-target event)]
     (dismiss-menus! (.-currentTarget event) target)
@@ -2899,10 +2924,11 @@
                            (cond-> next (:gesture next) (assoc-in [:gesture :pointer-id] id))))))))))
 
 (defn- canvas-pointer-change! [{:keys [app-state] :as session} event phase]
-  (let [id (.-pointerId event)]
+  (let [id (.-pointerId event)
+        canvas (.-currentTarget event)]
     (if (touch-event? event)
       (if (= :cancel phase) (swap! app-state touch/cancel id)
-        (when-let [position (events/svg-point (.-currentTarget event) event)]
+        (when-let [position (events/svg-point canvas event)]
           (swap! app-state (case phase :move touch/move :up touch/release)
                  id position (modifiers session event))))
       (let [{:keys [touch gesture] :as state} @app-state
@@ -2910,9 +2936,10 @@
         (when (and (not touch) (or (nil? gesture) owner?))
           (if (= :cancel phase)
             (when owner? (swap! app-state #(-> % editor/cancel-gesture editor/pointer-leave)))
-            (when-let [position (canvas-point state (.-currentTarget event) event)]
+            (when-let [position (canvas-point state canvas event)]
               (case phase
-                :move (swap! app-state editor/pointer-move position (modifiers session event))
+                :move (do (swap! app-state editor/pointer-move position (modifiers session event))
+                          (when owner? (track-edge-pan! session canvas id)))
                 :up (when owner? (swap! app-state editor/pointer-up position (modifiers session event)))))))))))
 
 (defn canvas-context-menu! [{:keys [app-state] :as session} ^js event]
@@ -3229,6 +3256,7 @@
                  :else "Move pointer or use ← → · Alt/Option for fine adjustment · Click or Enter to apply"))
              (when-let [placement (:reaction-extension state)] (editor/extension-status placement))
              (when (get-in state [:gesture :drag-pan]) "Panning · Release Space to resume the drag")
+             (when (get-in state [:gesture :edge-pan :active?]) "Panning at canvas edge")
              (editor/join-status state) (editor/transform-status state)
              (get-in state [:gesture :drag-hint])
              (when (and (= :select (:tool state)) (:painted-ring-hover state) (nil? (:gesture state)))

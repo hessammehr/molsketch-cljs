@@ -2759,6 +2759,33 @@
       (update :bridge dissoc :point :result)
       (not (import-placement? state)) (dissoc :template-point :template-preview))))
 
+(def ^:private edge-pan-band 22)
+
+(defn- edge-pressure [coordinate extent]
+  (let [band (min edge-pan-band (/ extent 4))]
+    (cond
+      (< coordinate band) (- (min 1 (/ (- band coordinate) band)))
+      (> coordinate (- extent band)) (min 1 (/ (- coordinate (- extent band)) band))
+      :else 0)))
+
+(defn drag-edge-direction [{:keys [gesture view size pointer-offset touch]}]
+  (let [{:keys [pointer-id mode start last drag-pan]} gesture]
+    (when (and pointer-id (not (or touch drag-pan))
+               (or (#{:move :chain :arrow :shape :box :lasso} mode)
+                   (and (= :bond mode) (nil? (:painted-bonds gesture))))
+               (> (* (:zoom view) (v/distance start last)) 3)
+               pointer-offset
+               (every? (fn [[point extent]]
+                         (and (pos? extent) (<= (- edge-pan-band) point (+ extent edge-pan-band))))
+                       (map vector pointer-offset size)))
+      (let [direction (mapv edge-pressure pointer-offset size)]
+        (when (not= [0 0] direction) direction)))))
+
+(defn pan-drag-at-edge [{:keys [pointer-offset pointer-modifiers view] :as state} [dx dy]]
+  (let [zoom (:zoom view)
+        view (-> view (update :x + (/ dx zoom)) (update :y + (/ dy zoom)))]
+    (pointer-move (assoc state :view view) (view-point view pointer-offset) pointer-modifiers)))
+
 (defn repoint [state]
   (if (and (:reaction-extension state) (nil? (get-in state [:reaction-extension :point])))
     state
@@ -2784,13 +2811,16 @@
         before-selection (assoc :selection before-selection)))
     state))
 
+(defn- key-gesture-modifiers [state modifiers]
+  (merge (select-keys (:pointer-modifiers state) [:client]) modifiers))
+
 (defn change-gesture-ring [state size modifiers]
   (pointer-move (assoc state :ring-size size) (get-in state [:gesture :last]) modifiers))
 
 (defn change-gesture-bond [state properties modifiers]
   (-> state (assoc :bond-properties properties)
       (assoc-in [:gesture :bond-properties] properties)
-      (pointer-move (get-in state [:gesture :last]) modifiers)))
+      (pointer-move (get-in state [:gesture :last]) (key-gesture-modifiers state modifiers))))
 
 (defn refresh-modifiers [state modifiers]
   (let [{:keys [mode start last]} (:gesture state)
@@ -2805,7 +2835,7 @@
 
       (and (#{:move :symbol-move :transform :bond :chain :ring :shape :template :bridge :arrow :arrow-handle :box :lasso} mode)
            (or (not= start last) (#{:ring :template :bridge :box :lasso} mode)))
-      (pointer-move state last modifiers)
+      (pointer-move state last (key-gesture-modifiers state modifiers))
       mode state
       (:branch-edit state)
       (if (and (get-in state [:branch-edit :pointing?])
