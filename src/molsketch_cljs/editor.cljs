@@ -1014,11 +1014,11 @@
     (or (when-let [id (visible-atom-at doc point atom-radius :pick)] [:nodes id])
         (when-let [id (visible-bond-at doc point radius)] [:bonds id]))))
 
-(defn template-target [{:keys [import-source join-kind snap? branch share-atom?]} hit modifiers]
+(defn template-target [{:keys [import-source join-kind snap? snap-after-drop? branch share-atom?]} hit modifiers]
   (let [kind (first hit)]
     (when (and snap? (#{:nodes :bonds} kind) (or branch (not (:alt modifiers)))
                (if share-atom? (= :nodes kind)
-                   (if join-kind (= kind join-kind) (or (not import-source) (:shift modifiers)))))
+                   (if join-kind (= kind join-kind) (or (not import-source) snap-after-drop? (:shift modifiers)))))
       hit)))
 
 (defn hover-template [state point modifiers]
@@ -1047,9 +1047,10 @@
           (commit-template state (template-placement (document state) template (or point position) target nil modifiers) modifiers)
           (catch :default error (assoc state :message (:error (construction-error error))))))))
 
-(defn import-placement-hint [snap?]
+(defn import-placement-hint [snap? & [snap-after-drop?]]
   (str "Click or press Enter to place · [ / ] rotate · Esc cancels"
-       (when snap? " · Shift snaps to atoms or bonds")))
+       (cond snap-after-drop? " · Alt places freely"
+             snap? " · Shift snaps to atoms or bonds")))
 
 (defn template-share-available? [{:keys [fragment anchor join-kind branch]}]
   (and (not branch) (not= :bonds join-kind)
@@ -1074,19 +1075,24 @@
                 (not (template-share-available? (:template state))) (update :template dissoc :share-atom?))
         mode (template-join-mode (:template state))
         state (assoc state :message (if (and (nil? mode) (import-placement? state))
-                                      (import-placement-hint true) (template-join-hint mode)))]
+                                      (import-placement-hint true (get-in state [:template :snap-after-drop?]))
+                                      (template-join-hint mode)))]
     (if-let [point (:template-point state)]
       (hover-template state point (:template-modifiers state))
       state)))
 
-(defn arm-import [state fragment position]
+(defn arm-import [state fragment position & [drop-modifiers]]
   (let [snap? (and (seq (:nodes fragment)) (empty? (:objects fragment)) (empty? (:schemes fragment))
                    (= 1 (count (m/components fragment)))
-                   (templates/join-sites? fragment))]
+                   (templates/join-sites? fragment))
+        state (arm-template state {:name "imported drawing" :fragment fragment :import-source fragment :snap? snap?})
+        snap-after-drop? (and drop-modifiers snap?
+                              (template-target (:template state) (target state position) {:shift true}))]
     (-> state
-        (arm-template {:name "imported drawing" :fragment fragment :import-source fragment :snap? snap?})
-        (hover-template position {})
-        (assoc :message (import-message (import-placement-hint snap?) fragment)))))
+        (cond-> snap-after-drop? (assoc-in [:template :snap-after-drop?] true)
+          (:client drop-modifiers) (track-pointer position drop-modifiers))
+        (hover-template position (or drop-modifiers {}))
+        (assoc :message (import-message (import-placement-hint snap? snap-after-drop?) fragment)))))
 
 (defn enqueue-import [state request]
   (-> state (dissoc :pending-open)
@@ -1125,12 +1131,12 @@
 
 (defn place-ready-import [state]
   (if (import-ready? state)
-    (let [[{:keys [fragment error pos cursor preview?]} & remaining] (:pending-imports state)
+    (let [[{:keys [fragment error pos cursor preview? drop-modifiers]} & remaining] (:pending-imports state)
           state (if (seq remaining) (assoc state :pending-imports (vec remaining)) (dissoc state :pending-imports))]
       (try
         (cond
           error (assoc state :message error)
-          preview? (arm-import state (fit-raster-import state fragment) pos)
+          preview? (arm-import state (fit-raster-import state fragment) pos drop-modifiers)
           :else (assoc-in (insert-document state (fit-raster-import state fragment) pos) [:last-insert :cursor] cursor))
         (catch :default error (assoc state :message (str "Could not place drawing. " (.-message error))))))
     state))
@@ -2645,7 +2651,13 @@
       (pointer-move (get-in state [:gesture :last]) modifiers)))
 
 (defn refresh-modifiers [state modifiers]
-  (let [{:keys [mode start last]} (:gesture state)]
+  (let [{:keys [mode start last]} (:gesture state)
+        ;; Keys can be released while a dropped file is still being read.
+        state (cond-> state (seq (:pending-imports state))
+                (update :pending-imports
+                        #(mapv (fn [request]
+                                 (cond-> request (:drop-modifiers request)
+                                   (update :drop-modifiers merge modifiers))) %)))]
     (cond
       (get-in state [:gesture :drag-pan]) (update state :pointer-modifiers merge modifiers)
 
@@ -2660,7 +2672,9 @@
         state)
       (:reaction-extension state) (preview-extension state (get-in state [:reaction-extension :point]) modifiers)
       (and (= :template (:tool state)) (:template-point state))
-      (hover-template state (:template-point state) modifiers)
+      (-> state
+          (update :pointer-modifiers merge modifiers)
+          (hover-template (:template-point state) modifiers))
       (= :bridge (:tool state)) (refresh-bridge state modifiers)
       (or (#{:ring :plus} (:tool state)) (curved-arrow-tool? state)) (update state :pointer-modifiers merge modifiers)
       :else state)))

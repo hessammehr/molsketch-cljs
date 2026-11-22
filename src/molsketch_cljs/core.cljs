@@ -240,9 +240,9 @@
       (or (:cursor state)
           (editor/view-center state)))))
 
-(defn receive-import! [{:keys [app-state svg-element]} source position preview? failure]
+(defn receive-import! [{:keys [app-state svg-element]} source request failure]
   (let [token (js-obj)
-        request {:token token :pos position :preview? preview? :cursor (:cursor @app-state)}
+        request (assoc request :token token :cursor (:cursor @app-state))
         finish! #(when @svg-element (swap! app-state editor/receive-import token %))]
     (swap! app-state editor/enqueue-import request)
     (-> source
@@ -257,19 +257,22 @@
     (when-let [source (transfer/read-data (.-clipboardData event) (:style (current session)) true)]
       (.preventDefault event)
       (.stopPropagation event)
-      (receive-import! session source (insert-position session true) false "Could not paste: "))))
+      (receive-import! session source {:pos (insert-position session true)} "Could not paste: "))))
 
 (defn drop! [{:keys [svg-element] :as session} event]
   (.preventDefault event)
   (when-let [source (transfer/read-data (.-dataTransfer event) (:style (current session)))]
     (some-> @svg-element .focus)
-    (receive-import! session source (point session event) (.-shiftKey event) "Could not drop drawing: ")))
+    (let [{:keys [shift] :as event-modifiers} (modifiers session event)]
+      (receive-import! session source (cond-> {:pos (point session event) :preview? shift}
+                                        shift (assoc :drop-modifiers (select-keys event-modifiers [:alt :align :client])))
+                       "Could not drop drawing: "))))
 
 (defn submit-structure! [{:keys [app-state svg-element] :as session} {:keys [value position link-steps?]} preview?]
   (swap! app-state dissoc :structure-input)
   (some-> @svg-element .focus)
   (receive-import! session (transfer/read-text value nil (:style (current session)) {:link-steps? link-steps?})
-                   position preview? "Could not insert structure: "))
+                   {:pos position :preview? preview?} "Could not insert structure: "))
 
 (defn finish-structure-preview! [{:keys [app-state svg-element]} apply?]
   (swap! app-state editor/finish-structure-preview apply?)
@@ -1097,7 +1100,8 @@
         menu (:item-menu state)
         menu-target (when (next (:targets menu)) (or (:preview menu) (:target menu)))
         selecting-area? (#{:box :lasso} (get-in state [:gesture :mode]))
-        selected (when-not (or bridge? erase? painting-element? painting-bond? menu-target (#{:ring :ring-fill} (:tool state)))
+        drop-join? (and (editor/import-placement? state) (get-in state [:template :snap-after-drop?]))
+        selected (when-not (or bridge? erase? painting-element? painting-bond? menu-target drop-join? (#{:ring :ring-fill} (:tool state)))
                    (or (get-in state [:gesture :selection-preview]) (:selection state)))
         linked-arrow (:id (editor/selected-following-step state))
         frame (editor/selection-frame state)
@@ -1204,7 +1208,11 @@
      (when-let [shape (item-highlight document hover zoom true)]
        [:g {:stroke "#B53D36" :data-erase-target (name (first hover))} shape])
      (for [[kind id :as item] (when-not editing? (conj roots hover)) :when kind
-           :let [shape (item-highlight document item zoom false selecting-area?)] :when shape]
+           :let [shape (item-highlight document item zoom false selecting-area?)] :when shape
+           :let [shape (if (and drop-join? (= item (get-in state [:template-preview :target]))
+                                (get-in state [:template-preview :document]))
+                         [:g {:data-import-join-preview (name kind) :aria-hidden true} shape]
+                         shape)]]
        (with-meta shape {:key (str (name kind) id)})))
    (when frame [transform-overlay frame (get-in state [:view :zoom])])
    (when bridge? [bridge-overlay document state zoom])
@@ -2042,7 +2050,8 @@
                                 (if import?
                                   (do (some-> @svg-element .focus)
                                       (receive-import! session (transfer/read-files files (:style (current session)))
-                                                       (insert-position session true) true "Could not import: "))
+                                                       {:pos (insert-position session true) :preview? true}
+                                                       "Could not import: "))
                                   (load-file! session (first files))))))}]
       [menu-action session "Save editable drawing" #(save! session :native) {:title "⌘/Ctrl-S"}]
       [menu-action session "Copy vector artwork" #(copy! session) {:title "⌘/Ctrl-C"}]
@@ -2673,15 +2682,16 @@
 
 (defn- template-status [{:keys [gesture template-preview template template-point template-modifiers]}]
   (let [{:keys [attachment fusion shared-atom error replaced-hydrogens]} (or gesture template-preview)
-        action (if gesture "Release to " "Click or press Enter to ")]
+        action (if gesture "Release to " "Click or press Enter to ")
+        free-hint (when (:snap-after-drop? template) " · Alt places freely")]
     (cond
       error error
       attachment (str action (cond (:relocate template) "move the branch here"
                                    (:branch template) "copy the branch here"
                                    :else "attach")
-                      (hydrogen-replacement-note replaced-hydrogens))
-      fusion (str action "fuse · [ / ] switch side")
-      shared-atom (str action "share the atom" (hydrogen-replacement-note replaced-hydrogens))
+                      (hydrogen-replacement-note replaced-hydrogens) free-hint)
+      fusion (str action "fuse · [ / ] switch side" free-hint)
+      shared-atom (str action "share the atom" (hydrogen-replacement-note replaced-hydrogens) free-hint)
       (and template-point (:alt template-modifiers) (not (:branch template))) (str action "place freely"))))
 
 (def ^:private bracket-annotation-hint "+ / − adjusts bracket charge · Shift+G toggles ‡")

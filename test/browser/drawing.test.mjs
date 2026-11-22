@@ -10407,6 +10407,125 @@ test("choose an imported atom and ring bond to attach and fuse native drawings",
   }
 });
 
+test("shift-drop opens a join preview at the pointed atom or bond", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  const status = page.getByRole("status");
+  const picker = page.getByRole("button", { name: "Choose join site…", exact: true });
+  const bondGroups = canvas.locator("[data-bond]");
+  const freePreview = canvas.locator("[data-template-free-preview]");
+  const attachmentPreview = canvas.locator('[data-import-join-preview="nodes"]');
+  const fusionPreview = canvas.locator('[data-import-join-preview="bonds"]');
+  await canvas.press("?");
+  const shortcut = tools.getByRole("searchbox", { name: "Find a shortcut", exact: true });
+  await shortcut.fill("Shift + drop");
+  await tools.getByText("Preview a dropped molecule on an atom or bond", { exact: true }).waitFor();
+  await shortcut.press("Escape");
+  await tool("Benzene");
+  await click(300, 335);
+  await tool("Ring");
+  await click(750, 335);
+  await countBonds(12);
+
+  const coordinate = (i, fraction) => bondGroups.nth(i).locator("line").first().evaluate((line, t) => {
+    const lerp = axis => line[`${axis}1`].baseVal.value * (1 - t) + line[`${axis}2`].baseVal.value * t;
+    const { x, y } = new DOMPoint(lerp("x"), lerp("y")).matrixTransform(line.getScreenCTM());
+    return [x, y];
+  }, fraction);
+  async function drop(position, { text, filename }, altKey = false) {
+    await page.mouse.move(...position);
+    await page.keyboard.down("Shift");
+    await canvas.evaluate((element, { text, filename, position, altKey }) => {
+      const dataTransfer = new DataTransfer();
+      if (filename) dataTransfer.items.add(new File([text], filename, { type: "application/xml" }));
+      else dataTransfer.setData("text/plain", text);
+      element.dispatchEvent(new DragEvent("drop", {
+        bubbles: true, cancelable: true, dataTransfer, shiftKey: true, altKey, clientX: position[0], clientY: position[1],
+      }));
+    }, { text, filename, position, altKey });
+    await picker.waitFor();
+    await page.keyboard.up("Shift");
+  }
+  const alcohol = {
+    filename: "methanol.cdxml",
+    text: `<CDXML BondLength="14.3984375"><page id="10"><fragment id="20">
+      <n id="1" p="40 60" Element="8" NumHydrogens="1"/><n id="2" p="54.3984375 60"/>
+      <b id="3" B="1" E="2"/></fragment></page></CDXML>`,
+  };
+  const atom = await coordinate(0, 0);
+  const seam = await coordinate(6, 0.5);
+  const expectAttach = () => status.getByText("Click or press Enter to attach", { exact: false }).waitFor();
+
+  await page.keyboard.down("Alt");
+  await drop(atom, alcohol, true);
+  await freePreview.waitFor();
+  await countBonds(13);
+  await page.keyboard.up("Alt");
+  await page.setViewportSize({ width: 1260, height: 830 });
+  await expectAttach();
+  await attachmentPreview.waitFor();
+  await countBonds(14);
+  assert.equal(await canvas.locator("[data-atom-highlight]").count(), 1);
+  await page.keyboard.down("Alt");
+  await freePreview.waitFor();
+  await attachmentPreview.waitFor({ state: "detached" });
+  await countBonds(13);
+  await page.keyboard.up("Alt");
+  await expectAttach();
+  await countBonds(14);
+  await screenshot(page, "shift-drop-attach-preview.png");
+  await canvas.press("Escape");
+  await picker.waitFor({ state: "detached" });
+  await countBonds(12);
+
+  await drop(atom, alcohol);
+  await expectAttach();
+  await canvas.press("Enter");
+  await picker.waitFor({ state: "detached" });
+  await countBonds(14);
+  await canvas.getByText("O", { exact: true }).waitFor();
+  await drop(seam, { text: "C1CCCC1" });
+  await status.getByText("Click or press Enter to fuse", { exact: false }).waitFor();
+  await fusionPreview.waitFor();
+  await countBonds(18);
+  await screenshot(page, "shift-drop-fusion-preview.png");
+  await page.mouse.click(...seam);
+  await picker.waitFor({ state: "detached" });
+  await countBonds(18);
+  await canvas.press("Control+z");
+  await countBonds(14);
+  await canvas.press("Control+z");
+  await countBonds(12);
+  await canvas.press("Control+Shift+z");
+  await countBonds(14);
+  await canvas.press("Control+Shift+z");
+  await countBonds(18);
+
+  const expected = ["COc1ccccc1", "C1CCC2CCCC2C1"].sort();
+  async function assertIdentity() {
+    const { buffer } = await saveChainFixture(page, tools, "shift-drop-attachment", "smiles");
+    assert.deepEqual(buffer.toString().trim().split(".").sort(), expected);
+  }
+  await assertIdentity();
+  for (const format of ["svg", "cdxml", "cdx"]) {
+    const saved = await saveChainFixture(page, tools, "shift-drop-attachment", format);
+    await file.click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await countBonds(18);
+    await assertIdentity();
+  }
+
+  // A drop in blank space remains freely positioned once Shift is released.
+  const blank = await point([1100, 640]);
+  await drop(blank, alcohol);
+  await freePreview.waitFor();
+  await canvas.press("Escape");
+  await countBonds(18);
+});
+
 test("block a crowded decalin template and fuse its clear outside edge", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   await tool("Ring");

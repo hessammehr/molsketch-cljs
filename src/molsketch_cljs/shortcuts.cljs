@@ -73,6 +73,8 @@
      ["Copy as SMILES" "⌘/Ctrl + Shift + C"]
      ["Copy for ChemDraw" "⌘/Ctrl + Alt + C"]
      ["Insert SMILES or MOL" "⌘/Ctrl + K"]
+     ["Preview a dropped molecule on an atom or bond" "Shift + drop"]
+     ["Place freely during a join preview" "Alt"]
      ["Open drawing commands" "⌘/Ctrl + Shift + K"]
      ["Save drawing file" "⌘/Ctrl + S"]]]])
 
