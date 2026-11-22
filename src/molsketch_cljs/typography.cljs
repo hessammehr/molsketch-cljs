@@ -150,30 +150,43 @@
                 [js/-Infinity js/Infinity] planes)]
     (when (<= from to) [from to])))
 
-(defn ink-clearance [glyph [px py] angle margin width]
-  (let [ux (js/Math.cos angle) uy (js/Math.sin angle)
-        planes (mapv (fn [a]
-                       (let [nx (js/Math.cos a) ny (js/Math.sin a)]
-                         [(+ (* nx ux) (* ny uy)) (- (* ny ux) (* nx uy))
-                          (- (ink-support glyph a) (* nx px) (* ny py))]))
-                     ink-plane-angles)
-        forward (- (ink-support glyph angle) (* px ux) (* py uy))]
+(defn- projected-ink [glyph [px py] angle]
+  (let [ux (js/Math.cos angle) uy (js/Math.sin angle)]
+    {:planes (mapv (fn [a]
+                     (let [nx (js/Math.cos a) ny (js/Math.sin a)]
+                       [(+ (* nx ux) (* ny uy)) (- (* ny ux) (* nx uy))
+                        (- (ink-support glyph a) (* nx px) (* ny py))]))
+                   ink-plane-angles)
+     :forward (- (ink-support glyph angle) (* px ux) (* py uy))}))
+
+(defn- strip-exit [planes forward half-strip]
+  ;; The tiny inward shift accommodates the rounding of sampled font bounds.
+  (let [[low high] (ink-span planes :across (- forward 1e-5))]
+    (if (and low high (<= low half-strip) (>= high (- half-strip)))
+      forward
+      ;; Otherwise the forwardmost ink inside the strip is on one of its edges.
+      (reduce max js/-Infinity
+              (keep #(second (ink-span planes :along %)) [half-strip (- half-strip)])))))
+
+(defn ink-clearance [glyph origin angle margin width]
+  (let [{:keys [planes forward]} (projected-ink glyph origin angle)]
     (if (some? width)
-      (let [half-strip (+ margin (/ width 2))
-            ;; The tiny inward shift accommodates the rounding of sampled font bounds.
-            [low high] (ink-span planes :across (- forward 1e-5))
-            extreme (if (and low high (<= low half-strip) (>= high (- half-strip)))
-                      forward
-                      ;; Otherwise the forwardmost ink inside the strip is on one of its edges.
-                      (reduce max js/-Infinity
-                              (keep #(second (ink-span planes :along %)) [half-strip (- half-strip)])))]
-        (+ extreme margin))
+      (+ (strip-exit planes forward (+ margin (/ width 2))) margin)
       ;; Tapers, waves, and several parallel strokes use the common bond axis.
       (when-let [[_ exit] (ink-span (mapv #(update % 2 + margin) planes) :along 0)]
         (+ (min forward exit) margin)))))
 
 (defn label-clearance [style entity runs pos origin angle margin width]
   (reduce max 0 (keep #(ink-clearance % origin angle margin width) (glyph-ink style entity runs pos))))
+
+(defn stroke-label-clearance [style entity runs pos origin angle margin width]
+  ;; Offset the ink's support planes by the true margin before intersecting
+  ;; the painted stroke. A script just beside the stroke also needs clearance.
+  (reduce max 0
+          (map (fn [glyph]
+                 (let [{:keys [planes forward]} (projected-ink glyph origin angle)]
+                   (strip-exit (mapv #(update % 2 + margin) planes) (+ forward margin) (/ width 2))))
+               (glyph-ink style entity runs pos))))
 
 (defn placed-bounds [layout anchor [x y]]
   (reduce union-box nil

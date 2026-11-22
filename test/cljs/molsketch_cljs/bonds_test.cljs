@@ -342,11 +342,61 @@
     (is (< (abs (- (endpoint-x fallback) (endpoint-x document) 3)) 1e-9))
     (is (= (endpoint-x document) (endpoint-x (cdxml/read (cdxml/write document)))))))
 
+(deftest project-a-uniform-label-margin-with-reversible-native-metadata
+  (let [base (-> (assoc m/blank
+                        :nodes {1 {:pos [40 50]} 2 {:pos [60 50] :elem :O}
+                                3 {:pos [40 85]} 4 {:pos [60 85] :elem :O}})
+                 (m/connect 1 2 {:order 2 :style {:margin 3.25}})
+                 (m/connect 3 4 {:order 2 :style {:margin 3.25}}))
+        original (get-in base [:style :margin])
+        tree (chemdraw/write-for-transfer base)
+        read #(-> % cdx/write cdx/read chemdraw/read)
+        local #(mapv (fn [id] (get-in % [:bonds id :style :margin])) [5 6])
+        global #(chemdraw/coord-prop % 0x808 -1)
+        warn? #(some (fn [text] (str/includes? text "drawing's label margin")) (cdxml/export-warnings %))
+        native-tree (letfn [(remove-redundant [{:keys [tag children] :as object}]
+                              (cond-> object
+                                (= tag 0x8005) (update :properties dissoc 0x808)
+                                (seq children) (update :children #(mapv remove-redundant %))))]
+                      (remove-redundant tree))
+        native-edit (read (assoc-in native-tree [:properties 0x808] (cdx/coordinate 4.5)))
+        reopened (cdxml/read (cdxml/write-for-transfer base))
+        mixed (assoc-in reopened [:bonds 6 :style :margin] 2.25)
+        crossing (-> base (update :nodes merge {10 {:pos [90 40]} 11 {:pos [110 60]}
+                                               12 {:pos [90 60]} 13 {:pos [110 40]}})
+                     (m/connect 10 11) (m/connect 12 13))]
+    (is (= 3.25 (global tree)))
+    (is (not (warn? base)))
+    (doseq [result [reopened (read tree) (read native-tree)]]
+      (is (= original (get-in result [:style :margin])))
+      (is (= [3.25 3.25] (local result)))
+      (is (= (mapv #(rendered-lines base %) [5 6])
+             (mapv #(rendered-lines result %) [5 6]))))
+    (is (= 4.5 (get-in native-edit [:style :margin])))
+    (is (= [nil nil] (local native-edit)))
+    (is (= original (global (chemdraw/write-for-transfer mixed))))
+    (is (= [3.25 2.25] (local (cdxml/read (cdxml/write-for-transfer mixed)))))
+    (is (warn? mixed))
+    (is (= 1 (count (drawing/bond-crossings crossing))))
+    (is (= original (global (chemdraw/write-for-transfer crossing))))
+    (is (warn? crossing))))
+
 (defn endpoint-error [[a b] [p q]]
   (min (max (v/distance a p) (v/distance b q)) (max (v/distance a q) (v/distance b p))))
 
 (defn closest-stroke [native line]
   (apply min-key #(v/distance (apply midpoint line) (apply midpoint (:ends %))) native))
+
+(deftest a-native-margin-resave-restores-the-default-and-the-bond-overrides
+  (let [root "test/fixtures/native/uniform-label-margins"
+        document (cdxml/read (fs/readFileSync (str root ".cdxml") "utf8"))
+        native (native-bond-strokes (str root ".svg"))
+        bonds (sort (keys (:bonds document)))]
+    (is (= 2 (count bonds)))
+    (is (= (:margin m/reference-style) (get-in document [:style :margin])))
+    (is (= [3.25 3.25] (mapv #(get-in document [:bonds % :style :margin]) bonds)))
+    (doseq [id bonds line (rendered-lines document id)]
+      (is (< (endpoint-error line (:ends (closest-stroke native line))) 0.08)))))
 
 (deftest native-carbonyl-junction
   (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/reference-style-lactic-acid.cdxml" "utf8"))

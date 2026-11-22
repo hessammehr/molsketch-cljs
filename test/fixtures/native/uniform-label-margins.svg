@@ -1,0 +1,12 @@
+<?xml version="1.0" standalone="no" ?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg width="126px" height="19px" viewBox="0 0 126 19" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" >
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 12.9023 16.5864)" style="font:normal normal normal 200px 'Helvetica'" >
+O</text>
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -86 -69)" d="M 1912,1605.01 L 1912,1623.15 L 1760,1623.15 L 1760,1605.01 L 1912,1605.01 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -86 -69)" d="M 1912,1656.85 L 1912,1674.99 L 1760,1674.99 L 1760,1656.85 L 1912,1656.85 Z " />
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 116.973 9.38721)" style="font:normal normal normal 200px 'Helvetica'" >
+O</text>
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -86 -69)" d="M 3989.59,1536.33 L 3998.66,1552.04 L 3871.58,1625.41 L 3862.51,1609.7 L 3989.59,1536.33 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -86 -69)" d="M 4015.5,1581.22 L 4024.57,1596.93 L 3897.49,1670.3 L 3888.42,1654.59 L 4015.5,1581.22 Z " />
+</svg>

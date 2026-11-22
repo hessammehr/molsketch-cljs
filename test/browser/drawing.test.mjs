@@ -6578,6 +6578,85 @@ test("a widened double bond clears its isotope label", async t => {
   }
 });
 
+test("native exports match a shared label margin and report mixed margins", async t => {
+  const { page, canvas, tools, tool, drag, point, countBonds } = await drawing(t);
+  for (const [from, end] of [[[270, 255], [306, 255]], [[535, 255], [566, 237]]]) {
+    await tool("Double bond");
+    await drag(from, end);
+    await page.mouse.move(...await point(end));
+    await canvas.press("o");
+  }
+  await countBonds(2);
+  await tool("Select");
+  const baseline = await lineGeometry(canvas);
+  const status = page.getByRole("status");
+  const editor = page.getByRole("dialog", {name: "Edit bond"});
+  const warning = status.getByText(/ChemDraw 18 uses the drawing's label margin/);
+  const midpoint = i => canvas.locator("[data-bond]").nth(i).locator("line").first().evaluate(line => {
+    const centre = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+    return [centre.x, centre.y];
+  });
+  const margin = async (i, value, apply = true) => {
+    await page.mouse.move(...await midpoint(i));
+    await canvas.press("Enter");
+    await editor.getByText("Dimensions", {exact: true}).click();
+    await editor.getByLabel("Label margin (pt)", {exact: true}).fill(value);
+    await editor.getByRole("button", {name: apply ? "Apply" : "Cancel", exact: true}).click();
+    await editor.waitFor({state: "detached"});
+  };
+  const readXML = file => new DOMParser().parseFromString(file.buffer.toString(), "application/xml");
+  const save = (name, format) => saveChainFixture(page, tools, name, format);
+  await margin(0, "4.5", false);
+  assert.deepEqual(await lineGeometry(canvas), baseline);
+  await margin(0, "3.25");
+  const mixed = await lineGeometry(canvas);
+  assert.ok(bondLength(baseline[0]) - bondLength(mixed[0]) > 1.6);
+  assert.deepEqual(mixed.slice(2), baseline.slice(2));
+  const mixedFile = await save("mixed-label-margins", "cdxml");
+  await warning.waitFor();
+  const defaultMargin = Number(readXML(mixedFile).documentElement.getAttribute("MarginWidth"));
+  near(defaultMargin, 1.60156, 0.0001);
+  assert.deepEqual(Array.from(readXML(mixedFile).getElementsByTagName("b"), b => b.getAttribute("MarginWidth")), ["3.25", null]);
+
+  await page.mouse.click(...await midpoint(0));
+  await tools.getByText("File", {exact: true}).click();
+  const [download] = await Promise.all([page.waitForEvent("download"), tool("Save selection as CDXML")]);
+  const selected = new DOMParser().parseFromString(await readFile(await download.path(), "utf8"), "application/xml");
+  assert.equal(selected.getElementsByTagName("b").length, 1);
+  assert.equal(Number(selected.documentElement.getAttribute("MarginWidth")), 3.25);
+
+  await margin(1, "3.25");
+  const uniform = await lineGeometry(canvas);
+  assert.deepEqual(uniform.slice(0, 2), mixed.slice(0, 2));
+  assert.ok(bondLength(baseline[2]) - bondLength(uniform[2]) > 1.6);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", {exact:true}).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), mixed);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", {exact:true}).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), uniform);
+  await screenshot(page, "uniform-label-margins.png");
+
+  const formats = [];
+  for (const format of ["cdxml", "cdx", "svg"]) formats.push(await save("uniform-label-margins", format));
+  const xml = readXML(formats[0]);
+  assert.equal(Number(xml.documentElement.getAttribute("MarginWidth")), 3.25);
+  assert.equal(Array.from(xml.getElementsByTagName("objecttag")).filter(tag =>
+    tag.getAttribute("Name").startsWith("/molsketch/label-margin/")).length, 2);
+  const file = tools.getByText("File", {exact: true});
+  for (const [source, geometry] of [...formats.map(source => [source, uniform]), [mixedFile, mixed]]) {
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await countBonds(2);
+    (await lineGeometry(canvas)).flat().forEach((value, i) => near(value, geometry.flat()[i], 0.0002));
+    assert.equal((await save("label-margin-identity", "smiles")).buffer.toString().trim(), "C=O.C=O");
+  }
+});
+
 test("a widened crossed double bond clears its isotope label", async t => {
   const { page, canvas, tools, tool, drag, click, point, countBonds } = await drawing(t);
   await tool("Double bond");

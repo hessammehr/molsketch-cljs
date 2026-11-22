@@ -16,6 +16,7 @@
             [molsketch-cljs.formats.cdx-brackets :as bracket-format]
             [molsketch-cljs.formats.cdx-groups :as layout]
             [molsketch-cljs.formats.cdx-label-alignment :as labels]
+            [molsketch-cljs.formats.cdx-label-margins :as label-margins]
             [molsketch-cljs.formats.cdx-reaction-chords :as chords]
             [molsketch-cljs.formats.cdx-reactions :as reactions]
             [molsketch-cljs.formats.cdx-ring-fills :as fills]
@@ -728,6 +729,7 @@
             document (cond-> document (seq groups) (assoc :groups groups))
             document (anchors/restore tree (attach-brackets document tree fonts) symbol-attachments)
             document (labels/restore-stacks tree document)
+            document (label-margins/restore tree document)
             document (alternatives/read-definitions tree document)
             free-arrows (reactions/read-free-arrows tree document)
             {:keys [schemes corrected-arrows restored-captions free-captions reoriented-maps? merged-routes?
@@ -1277,11 +1279,14 @@
   ([document] (bond-warnings document (when (or (:cdx-source document) (seq (:cdx-imports document))
                                                (seq (m/current-aromatic document)) (seq (spacing/point-bonds document))
                                                (seq (near-chemistry-ovals document))
+                                               (label-margins/custom? document)
                                                (some #(and (= 2 (:order %)) (some #{:dash} [(:display %) (:display2 %)]))
                                                      (abbreviations/chemical-bonds document)))
                                        (write-for-transfer document))))
   ([document tree]
    (cond-> (into (spacing/warnings document tree) (m/native-aromatic-warnings document))
+     (and (label-margins/custom? document) (not (:projected-label-margin? tree)))
+     (conj "ChemDraw 18 uses the drawing's label margin. Molsketch retains the individual margins on reopen. Use SVG for the exact artwork.")
      (:aromatic-omissions tree)
      (conj "Some rings use bond lines in ChemDraw. Molsketch restores their circles on reopen. Use SVG or EMF to retain the circular artwork.")
      (:cross-fragment-edits tree)
@@ -1359,6 +1364,7 @@
   (let [tree (when (or (:cdx-source document) (seq (:cdx-imports document))
                       (seq (m/current-aromatic document)) (seq (m/stereo-group-keys document))
                       (seq (spacing/point-bonds document)) (seq (near-chemistry-ovals document))
+                      (label-margins/custom? document)
                       (some #(= :bracketed-group (:feature %)) (:warnings document)))
                (write-for-transfer document))]
     (cond-> (vec (concat (arrow-warnings document) (reaction-warnings document) (cdx-radical-warnings document)
@@ -1971,7 +1977,8 @@
                  (circular/write-order-review document)
                  bond-display/project
                  (project-arrow-curves document)
-                 (project-reaction-chords document))
+                 (project-reaction-chords document)
+                 (label-margins/project document))
         ids (near-chemistry-ovals document)]
     (if (empty? ids) tree
       (let [resources {:colors (color-table tree)}]

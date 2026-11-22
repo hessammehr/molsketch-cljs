@@ -327,12 +327,16 @@
        origin))))
 
 (defn- clear-shifted-label [document id origin toward endpoint width margin]
-  ;; Strokes normally share a trim plane. An off-axis stroke can still reach
-  ;; a script that the central axis clears.
-  (if (and (seq (atom-runs document id))
-           (let [ink (clipped-label document id origin toward width 0)]
-             (> (v/inner-product (v/displacement origin toward) (v/displacement endpoint ink)) 1e-8)))
-    (clipped-label document id origin toward width margin)
+  ;; Keep the common trim plane unless the shifted stroke needs extra room.
+  (if (seq (atom-runs document id))
+    (let [{:keys [runs pos anchor style]} (label-layout document id)
+          [dx dy :as direction] (v/displacement origin toward)
+          axis (v/normalize direction 1)
+          required (typography/stroke-label-clearance style {:text-anchor anchor} runs pos origin
+                                                     (js/Math.atan2 dy dx) (or margin (:margin style)) width)]
+      (if (> required (+ (v/inner-product axis (v/displacement origin endpoint)) 1e-8))
+        (v/translate origin (v/scale axis required))
+        endpoint))
     endpoint))
 
 (defonce ^:private visible-axis-cache (js/WeakMap.))

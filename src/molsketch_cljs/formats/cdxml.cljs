@@ -10,6 +10,7 @@
             [molsketch-cljs.formats.cdx-bond-display :as bond-display]
             [molsketch-cljs.formats.cdx-brackets :as bracket-format]
             [molsketch-cljs.formats.cdx-label-alignment :as labels]
+            [molsketch-cljs.formats.cdx-label-margins :as label-margins]
             [molsketch-cljs.formats.cdx-reaction-chords :as chords]
             [molsketch-cljs.formats.cdx-reactions :as reactions]
             [molsketch-cljs.formats.cdx-spacing :as spacing]
@@ -118,6 +119,7 @@
                                                                       (bond-display/tag-name? value)
                                                                       (bracket-format/tag-name? value)
                                                                       (labels/tag-name? value)
+                                                                      (label-margins/tag-name? value)
                                                                       (spacing/tag-name? value)
                                                                       (chords/tag-name? value)
                                                                       (reactions/tag-name? value)))
@@ -235,6 +237,7 @@
                                                          (bond-display/tag-bytes? data)
                                                          (bracket-format/tag-bytes? data)
                                                          (labels/tag-bytes? data)
+                                                         (label-margins/tag-bytes? data)
                                                          (spacing/tag-bytes? data)
                                                          (chords/tag-bytes? data)
                                                          (reactions/tag-bytes? data)))
