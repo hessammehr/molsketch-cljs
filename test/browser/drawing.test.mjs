@@ -7530,6 +7530,10 @@ test("find and use contextual drawing shortcuts at a narrow viewport", async t =
 test("compact toolbar draws and reopens a filled fused ring reaction", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const checkToolbar = async (width, height) => {
+    await page.waitForFunction(([width, height]) => {
+      const toolbar = document.querySelector(".toolbox");
+      return toolbar.clientWidth === width && toolbar.getBoundingClientRect().height <= height;
+    }, [width, height]);
     const sizes = await tools.evaluate(nav => [nav.clientWidth, nav.scrollWidth, nav.getBoundingClientRect().height]);
     assert.deepEqual(sizes.slice(0, 2), [width, width]);
     assert.ok(sizes[2] <= height, `toolbar height ${sizes[2]} exceeds ${height} at ${width}px`);
@@ -7562,18 +7566,22 @@ test("compact toolbar draws and reopens a filled fused ring reaction", async t =
   await page.keyboard.press("Escape");
   await shortcuts.waitFor({ state: "hidden" });
 
-  await page.setViewportSize({ width: 320, height: 700 });
-  await checkToolbar(320, 105);
-  for (const width of [360, 375, 390, 414, 440, 441]) {
+  for (const width of [320, 321, 340, 359, 360, 375, 390, 414, 440, 441]) {
     await page.setViewportSize({ width, height: 700 });
     await checkToolbar(width, 73);
   }
-  await page.setViewportSize({ width: 360, height: 700 });
+  await page.setViewportSize({ width: 1100, height: 700 });
+  const editor = page.locator(".molsketch-editor");
+  await editor.evaluate(root => root.style.width = "320px");
+  await checkToolbar(320, 73);
+  await editor.evaluate(root => root.style.removeProperty("width"));
+  await page.setViewportSize({ width: 320, height: 700 });
+  await checkToolbar(320, 73);
   const rowPositions = new Set();
   for (const name of primaryTools) {
     const box = await tools.getByRole("button", { name, exact: true }).boundingBox();
-    assert.ok(box && box.width >= 24 && box.height >= 32 && box.x >= 0 && box.x + box.width <= 360,
-      `${name} is directly clickable at 360px`);
+    assert.ok(box && box.width >= 24 && box.height >= 32 && box.x >= 0 && box.x + box.width <= 320,
+      `${name} is directly clickable at 320px`);
     rowPositions.add(box.y);
   }
   assert.equal(rowPositions.size, 2);
@@ -7582,16 +7590,27 @@ test("compact toolbar draws and reopens a filled fused ring reaction", async t =
   const arrowDrawer = tools.locator(".arrow-picker");
   await arrowDrawer.getByRole("button", { name: "Curved arrow", exact: true }).waitFor();
   const drawer = await arrowDrawer.boundingBox();
-  assert.ok(drawer.x >= 0 && drawer.x + drawer.width <= 360);
+  assert.ok(drawer.x >= 0 && drawer.x + drawer.width <= 320);
   await page.keyboard.press("Escape");
   await arrowDrawer.waitFor({ state: "hidden" });
-  for (const [menu, command] of [["Edit", "Undo"], ["Tools", "Zoom in"]]) {
-    await tools.locator(`summary[aria-label="${menu}"]`).click();
-    const entry = tools.getByRole("button", { name: command, exact: true });
-    await entry.waitFor();
-    await page.keyboard.press("Escape");
-    await entry.waitFor({ state: "hidden" });
-  }
+  const toolsMenu = tools.locator('summary[aria-label="Tools"]');
+  await toolsMenu.press("Enter");
+  await tools.getByRole("button", { name: "Undo", exact: true }).waitFor();
+  await tools.getByRole("button", { name: "Zoom in", exact: true }).waitFor();
+  const keyboardHelp = tools.getByRole("button", { name: "Keyboard shortcuts…", exact: true });
+  await keyboardHelp.press("Enter");
+  const filter = shortcuts.getByRole("searchbox", { name: "Find a shortcut" });
+  await filter.waitFor();
+  assert.equal(await filter.evaluate(input => document.activeElement === input), true);
+  await filter.fill("wedge");
+  await shortcuts.getByText("Wedge / hashed wedge", { exact: true }).waitFor();
+  await filter.press("Escape");
+  await shortcuts.waitFor({ state: "hidden" });
+  assert.equal(await toolsMenu.evaluate(menu => document.activeElement === menu), true);
+  await canvas.press("?");
+  await filter.waitFor();
+  await filter.press("Escape");
+  await shortcuts.waitFor({ state: "hidden" });
 
   const [left, right] = [80, 270];
   await tool("Benzene");
@@ -7621,7 +7640,7 @@ test("compact toolbar draws and reopens a filled fused ring reaction", async t =
   const addCondition = page.getByRole("button", { name: "Add condition…", exact: true });
   await addCondition.waitFor();
 
-  await checkToolbar(360, 73);
+  await checkToolbar(320, 73);
   const reaction = page.locator(".reaction-controls > button");
   const rows = await reaction.evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().y));
   assert.equal(rows.length, 5);

@@ -136,7 +136,7 @@
   :where(.molsketch-editor) .toolbox-more { display: contents; }
   :where(.molsketch-editor) .selection-colour-menu > summary { gap: 2px; }
 }
-@container (360px <= width <= 440px) {
+@container (max-width: 440px) {
   :where(.molsketch-editor) .toolbox { padding-inline: 0; }
   :where(.molsketch-editor) .toolbox-row { display: flex; flex: 0 0 100%; flex-wrap: wrap; align-items: center; }
   :where(.molsketch-editor) .toolbox-row .toolbox-group { padding-left: 0; border-left: 0; }
@@ -145,6 +145,12 @@
   :where(.molsketch-editor) .toolbox-row .toolbox-split > button .arrow-preview { width: 20px; height: 15px; }
   :where(.molsketch-editor) .selection-colour-menu > summary { justify-content: center; width: 24px; }
   :where(.molsketch-editor) .selection-colour-menu > summary::after { content: none; }
+}
+@container (max-width: 359px) {
+  :where(.molsketch-editor) .file-menu > summary { width: 24px; min-width: 24px; justify-content: center; padding-inline: 1px; }
+  :where(.molsketch-editor) .toolbox-row .tool-variants > summary { min-width: 18px; padding-inline: 4px; }
+  :where(.molsketch-editor) :is(.edit-menu, .shortcuts-menu > summary) { display: none; }
+  :where(.molsketch-editor) .compact-edit-actions { grid-row: span 2; }
 }
 @container (max-width: 383px) {
   :where(.molsketch-editor) .utility-text { display: none; }
@@ -162,6 +168,10 @@
   :where(.molsketch-editor) .reaction-controls button { padding-inline: 5px; }
   :where(.molsketch-editor) .reaction-controls :is(.tool-label, button > kbd) { display: none; }
   :where(.molsketch-editor) .reaction-controls .tool-compact { display: block; }
+}
+@container (max-width: 359px) {
+  :where(.molsketch-editor) .reaction-controls { gap: 3px; }
+  :where(.molsketch-editor) .reaction-controls button { min-height: 32px; padding-inline: 4px; }
 }
 :where(.molsketch-editor) .curve-bend { display: flex; align-items: center; gap: 5px; font-size: 13px; }
 :where(.molsketch-editor) .curve-bend input { width: 100px; margin: 0; accent-color: #345e5c; }

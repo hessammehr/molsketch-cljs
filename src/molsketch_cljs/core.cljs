@@ -545,6 +545,12 @@
 (def bridge-element-keys
   (into {} (map (juxt (comp str/lower-case name) identity)) bridges/brush-elements))
 
+(defn- open-shortcuts! [{:keys [svg-element]}]
+  (when-let [menu (some-> @svg-element (.closest ".molsketch-editor") (.querySelector ".shortcuts-menu"))]
+    (when-not (.-open menu) (.click (.querySelector menu "summary")))
+    (some-> (.querySelector menu ".shortcuts-filter") .focus)
+    true))
+
 (defn canvas-key? [{:keys [svg-element standalone?]} event]
   (let [target (.-target event)]
     (or (= @svg-element target)
@@ -803,13 +809,7 @@
                   true)
               (placement-key session event key lower command finish-branch!))
             (and (= key "?") (not command))
-            (when-let [help (some-> @(:svg-element session) (.closest ".molsketch-editor")
-                                   (.querySelector ".shortcuts-menu > summary"))]
-              (let [menu (.-parentElement help)]
-                (.click help)
-                (when (.-open menu)
-                  (some-> (.querySelector menu ".shortcuts-filter") .focus))
-                true))
+            (open-shortcuts! session)
             (and (canvas-key? session event) (or (= key "ContextMenu") (and (= key "F10") (.-shiftKey event))))
             (item-menu/open-keyboard! app-state @(:svg-element session))
             nudge?
@@ -2203,12 +2203,11 @@
       (when (seq selection)
         [menu-action session (if pdf? "Print selection / PDF" (str "Save selection as " format-name)) #(save true)])]]))
 
-(defn edit-menu [{:keys [app-state svg-element] :as session} state document]
+(defn- edit-actions [{:keys [app-state svg-element] :as session} state document]
   (let [selected? (seq (:selection state))
         atoms? (seq (m/selection-nodes document (:selection state)))
         expandable? (seq (abbreviations/expandable-ids document (:selection state)))]
-    [toolbox-menu (utility-label "Edit" :edit) "edit-menu"
-     [:div.toolbox-popover
+    [:<>
       [menu-action session "Undo" #(history! session editor/undo) {:disabled (not (editor/undo-available? state)) :title "⌘/Ctrl-Z"}]
       [menu-action session "Redo" #(history! session editor/redo) {:disabled (empty? (get-in state [:history :future])) :title "⌘/Ctrl-Shift-Z"}]
       [menu-action session (if selected? "Edit item…" "Place atom…") #(edit-item! session) {:dialog? true :title "Enter"}]
@@ -2246,8 +2245,12 @@
          (when (seq (editor/stereo-selection state))
            [menu-action session "Stereo groups…" #(swap! app-state editor/begin-stereo-edit) {:dialog? true :title "Shift-S"}])
          (when expandable?
-           [menu-action session "Expand abbreviations" #(swap! app-state editor/expand-abbreviations) {:title "E"}])])]
-     {:aria-label "Edit" :title "Edit"}]))
+           [menu-action session "Expand abbreviations" #(swap! app-state editor/expand-abbreviations) {:title "E"}])])]))
+
+(defn edit-menu [session state document]
+  [toolbox-menu (utility-label "Edit" :edit) "edit-menu"
+   [:div.toolbox-popover [edit-actions session state document]]
+   {:aria-label "Edit" :title "Edit"}])
 
 (def brush-options
   [["Single" {:order 1 :display :solid} "1"]
@@ -2489,12 +2492,19 @@
                 [menu-action session "Match drawing style" #(swap! app-state editor/toggle-import-style) {:title "Shift-M"}])
     nil))
 
-(defn tools-menu [{:keys [app-state] :as session} state document]
+(defn tools-menu [{:keys [app-state] :as session} state document compact?]
   (let [options (tool-options session state)
         arrow-selected? (seq (reaction-edit/selected-arrows document (:selection state)))]
     [toolbox-menu (utility-label "Tools" :more) "tools-menu"
      [:div.toolbox-popover.toolbox-columns
+      (when compact?
+        [:div.toolbox-section.compact-edit-actions
+         [:h3 "Edit"]
+         [edit-actions session state document]])
       [:div.toolbox-section
+       (when compact?
+         [menu-action session "Keyboard shortcuts…" #(open-shortcuts! session)
+          {:title "?" :dialog? true}])
        (when options [:<> [:h3 "Current tool"] options [:div.toolbox-rule]])
        [:h3 "Draw"]
        [menu-action session "Bridge" #(swap! app-state select-tool :bridge) {:title "Shift-B"}]
@@ -2529,7 +2539,7 @@
          [menu-action session "Review aromatic bonds…" #(review-aromatic! session) {}])
        [:div.toolbox-rule]
        [menu-action session "Commands…" #(agent-panel/open! app-state) {:title "⌘/Ctrl-Shift-K" :dialog? true}]]]
-     {:aria-label "Tools" :title "Tools"}]))
+     {:aria-label "Tools" :title (if compact? "Edit, tools and shortcuts" "Tools")}]))
 
 (defn shortcuts-menu []
   (r/with-let [query (r/atom "") origin (volatile! nil)]
@@ -2605,11 +2615,12 @@
          {:aria-label "Math formula" :title "Math formula (Alt+T)" :pressed (= :math (:tool state))}] 1]
        {:aria-label "More text tools" :title "More text tools (↓)"
         :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}]]]
-    [:div.toolbox-group.toolbox-more
-     [edit-menu session state document]
-     [selection-colour-menu session state document]
-     [tools-menu session state document]
-     [shortcuts-menu]]]])
+    (let [compact? (< (first (:size state)) 360)]
+      [:div.toolbox-group.toolbox-more
+       (when-not compact? [edit-menu session state document])
+       [selection-colour-menu session state document]
+       [tools-menu session state document compact?]
+       [shortcuts-menu]])]])
 
 (defn alignment-controls [{:keys [app-state svg-element] :as session} {:keys [mode bond atom preview]}]
   [:div.tool-controls {:role "group" :aria-label (cond (= mode :stroke-style) "Match bond stroke"
@@ -2775,13 +2786,13 @@
            (when condition?
              [:button {:type "button" :title "Add condition (T over the arrow)" :aria-label "Add condition…"
                        :on-click #(swap! app-state editor/begin-selected-condition)}
-              (adaptive-label "Add condition…" "Condition…")])
+              (adaptive-label "Add condition…" "Condition")])
            (when arrow?
              [:button {:type "button" :title "Reaction steps (R)" :aria-label "Reaction steps…"
                        :on-click #(begin-reaction! session true)}
-              (adaptive-label "Reaction steps…" "Steps…")])
+              (adaptive-label "Reaction steps…" "Steps")])
            (when extend?
-             [toolbar-button session "Extend reaction…" "Alt+R" false editor/begin-extension {:compact "Extend…"}])]))))
+             [toolbar-button session "Extend reaction…" "Alt+R" false editor/begin-extension {:compact "Extend"}])]))))
     :ring
     [:div.tool-controls {:role "group" :aria-label "Ring drawing options"}
      [menu-choice "On an atom" (name (:ring-atom-mode state :auto))
