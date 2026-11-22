@@ -15321,10 +15321,25 @@ test("edit the chemistry of a reflected counted linker and rename its label sepa
   assert.equal(await identity(), expected);
   await screenshot(page, "edited-counted-linker.png");
 
-  for (const format of ["svg", "cdx", "cdxml"]) {
-    const saved = await save(format);
+  const placements = () => after.locator("tspan").evaluateAll(spans => spans.map(span => ({
+    text: span.textContent, x: Number(span.getAttribute("x")), y: Number(span.getAttribute("y")),
+  })));
+  const original = await placements();
+  assert.ok(original.length >= 4);
+  const files = [];
+  for (const format of ["svg", "cdx", "cdxml"]) files.push(await save(format));
+  for (const format of ["cdx", "cdxml"]) {
+    files.push(resolve(import.meta.dirname, `../fixtures/native/centred-counted-linker.${format}`));
+  }
+  for (const saved of files) {
     await open(saved);
     await after.waitFor();
+    const reopened = await placements();
+    assert.deepEqual(reopened.map(run => run.text), original.map(run => run.text));
+    for (const [index, run] of reopened.entries()) {
+      near(run.x, original[index].x, 0.02);
+      near(run.y, original[index].y, 0.02);
+    }
     assert.equal(await identity(), expected);
     await after.click({ button: "right" });
     await menu.getByRole("menuitem", { name: "Expand abbreviation", exact: true }).click();

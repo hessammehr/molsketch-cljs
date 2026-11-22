@@ -183,6 +183,41 @@
           (.catch #(is false (str %)))
           (.finally done)))))
 
+(deftest native-resaves-restore-centred-labels-with-matching-ordered-attachments
+  (let [fixture #(str "test/fixtures/native/centred-" %)
+        xml (fs/readFileSync (fixture "counted-linker.cdxml") "utf8")
+        tree (cdx/read (fs/readFileSync (fixture "counted-linker.cdx")))
+        binary (chemdraw/read tree)
+        document (cdxml/read xml)
+        custom (cdxml/read (fs/readFileSync (fixture "custom-linker.cdxml") "utf8"))
+        with-size (cdxml/read (str/replace xml #"size=\"10\"( color=\"0\" face=\"96\">HN\[CH2\]3O)" "size=\"12\"$1"))
+        renamed (cdxml/read (str/replace xml "HN[CH2]3O" "Spacer"))
+        moved (assoc-in tree (conj (get-in binary [:nodes 1 :cdx-path]) :properties 0x200)
+                        (cdx/point (v/translate (get-in binary [:nodes 1 :pos]) [1 -1])))
+        swapped (update-in tree (conj (get-in binary [:nodes 2 :cdx-path]) :properties 0x431)
+                           #(vec (mapcat identity (reverse (partition 4 %)))))
+        translated (reduce (fn [tree [_ {:keys [pos cdx-path]}]]
+                             (assoc-in tree (conj cdx-path :properties 0x200) (cdx/point (v/translate pos [36 -12]))))
+                           tree (:nodes binary))
+        centred? (fn [document id]
+                   (let [{:keys [box alignment]} (drawing/label-layout document id)
+                         [[left _] [right _]] box]
+                     (and (= :center alignment)
+                          (< (abs (- (* 0.5 (+ left right)) (get-in document [:nodes id :pos 0]))) 0.001))))]
+    (is (str/includes? xml "LabelAlignment=\"Below\""))
+    (doseq [doc [binary document with-size (chemdraw/read translated)]]
+      (is (centred? doc 2)))
+    (is (centred? custom 4))
+    (is (every? #(= 12 (:size %)) (drawing/atom-runs with-size 2)))
+    (doseq [doc [renamed (chemdraw/read moved) (chemdraw/read swapped)]]
+      (is (= :below (:alignment (drawing/label-layout doc 2)))))
+    (let [source (cdxml/read (fs/readFileSync "test/fixtures/transfer/typed-counted-linker-reflected.cdxml" "utf8"))
+          edited (editor/replace-group source 2 {:label "HN[CH2]3O"})
+          output (cdxml/write edited)]
+      (is (str/includes? output "/molsketch/centred-abbreviation/"))
+      (is (centred? (cdxml/read output) 2))
+      (is (some #(str/includes? % "restores saved centring") (cdxml/export-warnings edited))))))
+
 (deftest condensed-chains-specify-their-bond-path-and-repeat-direction
   (doseq [[input forward backwards elements]
           [["O(CH₂)₃OH" "O(CH2)3OH" "HO(CH2)3O" [:O :C :C :C :O]]
