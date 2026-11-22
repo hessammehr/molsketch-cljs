@@ -837,7 +837,7 @@
     (let [doc (document state)]
       (when-let [face (ring-fills/painted-shape-at doc point)]
         (when (or (nil? item)
-                  (and (= :objects kind) (m/background-artwork? doc id))
+                  (and (= :objects kind) (not (drawing/object-above? doc id (drawing/ring-fill-item doc (:face face)))))
                   ;; Leave room to grab a small filled face at fit scale, while
                   ;; giving visible bond ink and its immediate edge priority.
                   (and (= :bonds kind)
@@ -1405,6 +1405,17 @@
 (defn ring-fill-colour [state]
   (get state :ring-fill-colour (second (first ring-fills/palette))))
 
+(defn- ring-fill-visibility [document from to]
+  (let [exposed? (selection/sweep-visibility document from to)]
+    (fn [face interval] (exposed? (drawing/ring-fill-item document face) interval))))
+
+(defn ring-fill-target [state]
+  (when (and (= :ring-fill (:tool state)) (not-any? state [:gesture :ring-preview-paused?]))
+    (when-let [point (pointer-position state)]
+      (let [doc (document state)
+            {:keys [face] :as shape} (ring-fills/shape-at doc point)]
+        (when (and face ((ring-fill-visibility doc point point) face [0 1])) shape)))))
+
 (defn arm-ring-fill [state colour]
   (assoc (dissoc (cancel state) :ring-preview-paused?) :tool :ring-fill :ring-fill-colour colour :hover nil
          :message (if colour "Click or drag through ring interiors to colour them · Esc to finish"
@@ -1412,7 +1423,7 @@
 
 (defn- paint-rings [state from to]
   (let [{:keys [base painted]} (:gesture state)
-        new-faces (remove painted (ring-fills/swept-faces base from to))
+        new-faces (remove painted (ring-fills/swept-faces base from to (ring-fill-visibility base from to)))
         colour (ring-fill-colour state)]
     (if (seq new-faces)
       (update state :gesture assoc :painted (into painted new-faces)

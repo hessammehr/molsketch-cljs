@@ -7962,6 +7962,74 @@ test("a fast ring-fill stroke catches the corners of two rings in one edit", asy
   assert.deepEqual(await colours(), [colour, colour]);
 });
 
+test("paint only exposed ring interiors through a fast stroke", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  await tool("Benzene");
+  for (const x of [190, 465, 740]) await click(x, 300);
+  await countBonds(18);
+  const bonds = await lineGeometry(canvas);
+  await tool("Select");
+  const site = await point([465, 300]);
+  const panel = await dropTemplatePanel(page, canvas, site, 42, 40);
+  const position = await panel.getAttribute("transform");
+  const targets = canvas.locator("[data-ring-fill-target]");
+  const fills = canvas.locator('[data-ring-fill][fill="#E1ECF3" i]');
+  const fillCount = count => page.waitForFunction(n =>
+    document.querySelectorAll('svg.canvas [data-ring-fill][fill="#E1ECF3" i]').length === n, count);
+  await tool("Ring fill");
+  await fillColour(tools, "#E1ECF3");
+  await page.mouse.move(...site);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await targets.count(), 0, "a covered ring must not preview");
+  await page.mouse.click(...site);
+  assert.equal(await fills.count(), 0, "a covered ring must not gain a fill");
+
+  const stroke = async () => {
+    await page.mouse.move(...await point([110, 300]));
+    await page.mouse.down();
+    await page.mouse.move(...await point([820, 300]));
+  };
+  await stroke();
+  await fillCount(2);
+  await screenshot(page, "ring-fill-skip-foreground-preview.png");
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await fillCount(0);
+  await tool("Ring fill");
+  await stroke();
+  await fillCount(2);
+  await page.mouse.up();
+  assert.equal(await panel.getAttribute("transform"), position);
+  await canvas.press("ControlOrMeta+z");
+  await fillCount(0);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await fillCount(2);
+
+  await tool("Select");
+  await page.mouse.click(...site, { button: "right" });
+  await page.getByRole("menuitem", { name: "Send to back", exact: true }).click();
+  await tool("Ring fill");
+  await page.mouse.move(...site);
+  await targets.waitFor();
+  await fillCount(3);
+  await page.mouse.click(...site);
+  await page.mouse.move(...await point([820, 300]));
+  await fillCount(3);
+  await screenshot(page, "ring-fill-on-backdrop.png");
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  const menu = tools.getByText("File", { exact: true });
+  const save = format => saveChainFixture(page, tools, "ring-fill-backdrop", format);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await menu.click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(18);
+    await fillCount(3);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1.c1ccccc1.c1ccccc1");
+  }
+});
+
 test("Option duplicates a filled fused molecule before or during the drag", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Ring");

@@ -92,9 +92,11 @@
 (defn at [document point]
   (:face (shape-at document point)))
 
-(defn swept-faces [document from to]
+(defn swept-faces [document from to & [exposed?]]
   (if (= from to)
-    (if-let [face (at document from)] #{face} #{})
+    (if-let [face (at document from)]
+      (if (or (nil? exposed?) (exposed? face [0 1])) #{face} #{})
+      #{})
     (let [axis (v/displacement from to)
           length-squared (v/len-squared axis)
           normal (crossings/normal from to)
@@ -107,11 +109,12 @@
                                      (concat (crossings/slice points distance)
                                              (filter #(< (abs (distance %)) edge-tolerance) points))))
                            (map fraction) (filter #(< 0 % 1))) candidates)]
-      ;; Between polygon crossings the same visible face owns the entire interval.
+      ;; Between polygon crossings the same face owns the entire interval.
       (into #{}
-            (keep (fn [[start end]]
+            (keep (fn [[start end :as interval]]
                     (let [midpoint (curves/interpolate from to (* 0.5 (+ start end)))]
-                      (:face (containing-shape candidates midpoint)))))
+                      (when-let [face (:face (containing-shape candidates midpoint))]
+                        (when (or (nil? exposed?) (exposed? face interval)) face)))))
             (partition 2 1 cuts)))))
 
 (defn valid? [document]

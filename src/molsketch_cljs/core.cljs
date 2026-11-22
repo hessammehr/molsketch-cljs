@@ -2835,8 +2835,7 @@
                      :plus-preview (editor/plus-preview state) :bond-hover-preview (editor/bond-hover-preview state))
         document (editor/document state)
         ring-document (get-in state [:ring-preview :document])
-        fill-target (when (and (= :ring-fill (:tool state)) (not-any? state [:gesture :ring-preview-paused?]))
-                      (some->> (editor/pointer-position state) (ring-fills/shape-at document)))
+        fill-target (editor/ring-fill-target state)
         fill-document (when-let [face (:face fill-target)]
                         (let [colour (editor/ring-fill-colour state)]
                           (when (not= colour (get-in document [:ring-fills face]))

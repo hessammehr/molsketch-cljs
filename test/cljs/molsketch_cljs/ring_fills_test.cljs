@@ -14,6 +14,7 @@
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.ring-fills :as ring-fills]
+            [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.util :as v]
             ["fs" :as fs]))
 
@@ -142,6 +143,35 @@
     (is (= #{inner} (ring-fills/swept-faces nested [3.2 3.5] [4 3.5])
                      (ring-fills/swept-faces nested [3.5 3.5] [3.5 3.5])))
     (is (= #{outer inner} (ring-fills/swept-faces nested [-1 3.5] [13 3.5])))))
+
+(deftest ring-fill-picking-follows-the-rendered-artwork-order
+  (let [face [1 2 3 4]
+        panel (fn [left right] (assoc (shapes/from-corners :rectangle [left -2] [right 14]) :filled? true))
+        covered (assoc-in square-with-branch [:objects 11] (panel -2 14))
+        partial (assoc-in covered [:objects 11] (panel 1 11))
+        back (assoc-in covered [:objects 11 :layer] -1)
+        [grouped-back] (m/group-items back (m/all-items back))
+        other-ring (-> back
+                       (assoc-in [:nodes 12] {:pos [30 2]})
+                       (assoc-in [:nodes 13] {:pos [42 2]})
+                       (m/connect 12 13))
+        [other-back] (m/group-items other-ring #{[:nodes 12] [:objects 11]})
+        arm (fn [doc colour] (editor/arm-ring-fill (editor/create doc) colour))
+        target (fn [state point] (:face (editor/ring-fill-target (editor/pointer-move state point {}))))
+        stroke (fn [state from to] (-> state (editor/pointer-down from {}) (editor/pointer-up to {})))
+        centre [6 6]]
+    (doseq [doc [covered partial other-back]]
+      (is (nil? (target (arm doc blue) centre)))
+      (is (= doc (editor/document (stroke (arm doc blue) centre centre)))))
+    (doseq [doc [back grouped-back]]
+      (is (= face (target (arm doc blue) centre)))
+      (is (= {face blue} (:ring-fills (editor/document (stroke (arm doc blue) centre centre))))))
+    (is (= face (target (arm partial blue) [0.45 6])))
+    (doseq [doc [covered other-back]]
+      (is (= doc (editor/document (stroke (arm doc blue) [-4 6] [15 6])))))
+    (is (= {face blue} (:ring-fills (editor/document (stroke (arm partial blue) [-4 6] [15 6])))))
+    (let [filled (ring-fills/set-fill covered face blue)]
+      (is (= filled (editor/document (stroke (arm filled nil) centre centre)))))))
 
 (deftest ring-fill-faces-in-fused-macrocyclic-and-spiro-structures
   (async done

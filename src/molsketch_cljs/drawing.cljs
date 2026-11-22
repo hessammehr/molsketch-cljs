@@ -1194,20 +1194,39 @@
 
 (defonce ^:private paint-order-cache (js/WeakMap.))
 
-(defn- painted-items [document layers]
+(defn- ring-fill-owner [document layers]
+  (when (and (seq (:groups document)) (some neg? (vals layers)))
+    (let [parents (groups/parent-index (:groups document))
+          with-backdrops (into #{} (mapcat (fn [[id layer]]
+                                             (when (neg? layer) (groups/parent-chain parents [:objects id])))) layers)]
+      (when (seq with-backdrops)
+        (fn [face]
+          (when-let [group (groups/common-parent parents (map #(vector :nodes %) face))]
+            (when (some with-backdrops (cons group (groups/parent-chain parents group))) group)))))))
+
+(defn- painted-items [document layers fill-owner]
   ;; A group takes the depth of its first visible member and paints its children together.
   (letfn [(items [shape]
             (if-let [item (::item (meta shape))]
               [item]
               (when (get-in shape [1 :data-group-id])
-                (mapcat items (nth shape 2)))))]
-    (vec (mapcat items (painted-shapes document nil nil layers {} true)))))
+                (mapcat items (nth shape 2)))))
+          (fill-marker [owner]
+            (with-meta [:g] {::item [:ring-fills owner]}))]
+    ;; Index where a fill would be painted even when the face has no colour yet.
+    (let [group-fills (if fill-owner
+                        (into {} (map (fn [id] (let [owner [:groups id]] [owner [(fill-marker owner)]])))
+                              (keys (:groups document)))
+                        {})
+          shapes (painted-shapes document nil nil layers group-fills true)]
+      (vec (mapcat items (with-ring-fills shapes [(fill-marker nil)]))))))
 
 (defn- paint-order [document]
   (or (.get paint-order-cache document)
       (let [layers (m/artwork-layers document)
+            fill-owner (ring-fill-owner document layers)
             items (when (or (seq (:groups document)) (uses-z-order? document))
-                    (painted-items document layers))
+                    (painted-items document layers fill-owner))
             depths (when items (zipmap items (range)))
             junctions (when depths
                         (reduce-kv (fn [rank id {:keys [nodes]}]
@@ -1217,12 +1236,16 @@
             ids (if items
                   (keep (fn [[kind id]] (when (= kind :objects) id)) items)
                   (sort-by #(vector (get layers % 0) %) (keys (:objects document))))
-            order {:objects (vec ids) :depths depths :junctions junctions :layers layers}]
+            order {:objects (vec ids) :depths depths :junctions junctions :layers layers :fill-owner fill-owner}]
         (.set paint-order-cache document order)
         order)))
 
 (defn object-paint-order [document]
   (:objects (paint-order document)))
+
+(defn ring-fill-item [document face]
+  (let [owner (:fill-owner (paint-order document))]
+    [:ring-fills (when owner (owner face))]))
 
 (defn object-above? [document id [kind other :as item]]
   (let [{:keys [depths junctions layers]} (paint-order document)]
@@ -1235,15 +1258,9 @@
           (not (neg? layer)))))))
 
 (defn- ring-fill-shapes [document layers]
-  (let [parents (groups/parent-index (:groups document))
-        with-backdrops (into #{} (mapcat (fn [[id layer]]
-                                           (when (neg? layer) (groups/parent-chain parents [:objects id])))) layers)
-        owner (fn [face]
-                (when (seq with-backdrops)
-                  (when-let [group (groups/common-parent parents (map #(vector :nodes %) face))]
-                    (when (some with-backdrops (cons group (groups/parent-chain parents group))) group))))]
+  (let [owner (ring-fill-owner document layers)]
     (reduce (fn [by-group {:keys [face colour] polygon :points}]
-              (update by-group (owner face) (fnil conj [])
+              (update by-group (when owner (owner face)) (fnil conj [])
                       (with-meta [:polygon {:points (points polygon) :fill colour :data-ring-fill true}]
                         {:key (str "fill" face)})))
             {} (ring-fills/layers document))))
