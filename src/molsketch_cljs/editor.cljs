@@ -738,8 +738,8 @@
 
 (defn- label-pick-boxes [document]
   (or (.get label-pick-cache document)
-      (let [boxes (vec (for [[id {:keys [elem label label-runs label-visibility charge isotope radical pos]}] (:nodes document)
-                             :when (or (and elem (not= :C elem)) label (seq label-runs)
+      (let [boxes (vec (for [[id {:keys [elem label mol-alias label-runs label-visibility charge isotope radical pos]}] (:nodes document)
+                             :when (or (and elem (not= :C elem)) label mol-alias (seq label-runs)
                                        (= :show label-visibility) charge isotope radical)
                              :let [[a b] (:box (drawing/label-layout document id))]]
                          [id pos (into a b)]))]
@@ -1956,7 +1956,7 @@
   (reduce drawing/space-abbreviation document (cons id (sort (m/neighbours document id)))))
 
 (defn reflow-atom-label [document id properties]
-  (if (some #(contains? properties %) (conj atoms/chemical-keys :label))
+  (if (some #(contains? properties %) (into atoms/chemical-keys [:label :mol-alias]))
     (-> document (space-around-atom id) (drawing/space-terminal-label id))
     document))
 
@@ -3458,12 +3458,15 @@
 
 (def atom-field-properties
   {:label (into atoms/chemical-keys [:label :generic-nickname])
+   :mol-alias [:mol-alias]
    :charge [:charge] :isotope [:isotope] :radical [:radical] :hydrogens [:hydrogen-count]
    :atom-number [:atom-number :atom-number-hidden?] :show-atom-number [:atom-number-hidden?]
    :visibility [:label-visibility] :alignment [:label-alignment] :show-hydrogens [:hide-hydrogens?]})
 
 (defn- atom-draft-properties [{:keys [base id fields initial edited-fields]}]
-  (let [parsed (atoms/properties fields)
+  (let [parsed (cond-> (atoms/properties fields)
+                 (contains? fields :mol-alias)
+                 (assoc :mol-alias (atoms/mol-alias (when-not (str/blank? (:mol-alias fields)) (:mol-alias fields)))))
         changed (into (set/intersection edited-fields #{:label :hydrogens})
                       (filter #(not= (get fields %) (get initial %))) (keys fields))
         properties (if id (select-keys parsed (mapcat atom-field-properties changed)) parsed)
@@ -3482,7 +3485,7 @@
 
 (defn change-atom-field [state field value]
   (let [{:keys [base id position fields abbreviation? replacement? edited-fields] :as draft} (:atom-edit state)
-        fields (assoc fields field value)
+        fields (cond-> (assoc fields field value) (= field :label) (dissoc :mol-alias))
         edited-fields (cond-> (conj (or edited-fields #{}) field)
                         (= field :label) (disj :charge :radical :hydrogens))
         draft (assoc draft :fields fields :edited-fields edited-fields)
@@ -3511,6 +3514,15 @@
             (update :atom-edit dissoc :error)))
       (catch :default error (-> state (assoc-in [:atom-edit :error] (.-message error))
                                (update :atom-edit dissoc :preview :preview-hydrogens :reaction-spacing-message))))))
+
+(defn interpret-atom-alias [state]
+  (let [alias (get-in state [:atom-edit :fields :mol-alias])]
+    (try
+      (let [parsed (atoms/parse-label alias)]
+        (when (and (:label parsed) (not (abbreviations/standard (:label parsed))))
+          (throw (ex-info "Enter an element, formula or known abbreviation to interpret this alias." {})))
+        (change-atom-field state :label alias))
+      (catch :default error (assoc-in state [:atom-edit :error] (.-message error))))))
 
 (defn apply-atom-edit [state]
   (let [{:keys [base preview error result-id id abbreviation? replacement? edited-fields]} (:atom-edit state)]

@@ -804,7 +804,7 @@
                                       (seq graphics) (assoc :aromatic-graphics graphics)
                                       (seq fill-graphics) (assoc :ring-fill-graphics fill-graphics)))))))
 
-(def label-keys [:elem :element-list :label :generic-nickname :label-runs :label-face :label-visibility :label-alignment :hide-hydrogens?
+(def label-keys [:elem :element-list :label :mol-alias :generic-nickname :label-runs :label-face :label-visibility :label-alignment :hide-hydrogens?
                  :style :charge :isotope :radical :hydrogen-count :attachment-point])
 
 (defn- drawn-charge? [node]
@@ -942,12 +942,14 @@
 
 (defn native-label-runs [document id]
   (let [node (get-in document [:nodes id])]
-    (if (seq (:label-runs node))
+    (cond
+      (:mol-alias node) (drawing/atom-runs document id)
+      (seq (:label-runs node))
       (->> (:label-runs node)
            (map #(if (:formula? %) (update % :face (fn [face] (bit-or (bit-and face 31) 96))) %))
            (partition-by #(dissoc % :text :start))
            (mapv #(assoc (first %) :text (apply str (map :text %)))))
-      (let [runs (drawing/atom-runs document id)
+      :else (let [runs (drawing/atom-runs document id)
             isotope (when (and (:isotope node) (not (and (= :H (:elem node)) (#{2 3} (:isotope node))))) (first runs))
             runs (vec (if isotope (rest runs) runs))
             radical (when (and (pos? (:radical node 0))
@@ -971,7 +973,10 @@
     {0x430 [7] 0x431 (vec (mapcat #(cdx/bytes % 4) order))}))
 
 (defn node-tree [document resources id node]
-  {:tag 0x8004 :id id :properties (merge (node-properties resources node) (ordered-stereo-properties document id))
+  {:tag 0x8004 :id id :properties (if (:mol-alias node)
+                                    (assoc (select-keys (node-properties resources node) [0x200 0x301 0x439 0x43c])
+                                           0x400 [0 0])
+                                    (merge (node-properties resources node) (ordered-stereo-properties document id)))
    :children (let [runs (native-label-runs document id)
                    {:keys [pos native-box anchor alignment]} (drawing/label-layout document id)]
                (if (seq runs)
@@ -1406,6 +1411,8 @@
   (cond-> []
     (some #(= :unsupported-mol (:kind %)) (:warnings document))
     (conj "Some MOL annotations cannot be transferred into ChemDraw. The original file or editable drawing retains them.")
+    (some :mol-alias (abbreviations/chemical-nodes document))
+    (conj "ChemDraw receives atom aliases as labels and may interpret them as chemistry. Keep MOL, SDF or editable SVG to retain their source atom data.")
     (some :reaction-center-explicit? (abbreviations/chemical-bonds document))
     (conj "ChemDraw retains the reacting-centre type without the separate MDL centre bit.")))
 
@@ -1485,6 +1492,10 @@
     (cond-> (-> original
                 (update :properties merge (:properties generated))
                 (update :children #(mapv (fn [child] (source/translate-tree child delta)) %)))
+      (:mol-alias after) (update :properties dissoc 0x402 0x403 0x420 0x421 0x422 0x42b 0x430 0x431)
+      (and (:mol-alias before) (not (:mol-alias after))
+           (not (or (m/attachment-point? after) (abbreviations/r-group? after) (:element-list after))))
+      (update :properties dissoc 0x400)
       (or (abbreviations/r-group? after) (:element-list after)) (update :properties dissoc 0x402)
       (m/attachment-point? after) (update :properties dissoc 0x402 0x433)
       (and (= 9 (number-prop original 0x400 0)) (nil? (prop original 0x402))) (update :properties dissoc 0x402)

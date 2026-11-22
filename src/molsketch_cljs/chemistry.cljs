@@ -139,11 +139,16 @@
   (let [symbols (when (#{:geometry :search} mode)
                   (into #{} (keep (fn [[id node]] (when (terminal-r-group? document id node) id))) (:nodes document)))
         queries (filter (comp :element-list val) (:nodes document))
+        aliases (filter (comp :mol-alias val) (:nodes document))
         unexpanded (keep (fn [[id node]]
                            (when-not (or (contains? symbols id) (:element-list node) (atoms/simple-label? node))
                              [id (or (:label node) (:generic-nickname node))])) (:nodes document))]
     (when (some #(= :unsupported-mol (:kind %)) (:warnings document))
       (throw (ex-info "Resolve the unsupported MOL annotations before chemical conversion" {:warnings (:warnings document)})))
+    (when (and (seq aliases) (not= :ctfile mode))
+      (throw (ex-info (str "Resolve these atom aliases before chemical conversion: "
+                           (str/join ", " (distinct (map (comp :mol-alias val) aliases))))
+                      {:kind :atom-alias :atoms (mapv key aliases)})))
     (when (and (seq queries) (not= :ctfile mode))
       (throw (ex-info (case mode
                        :geometry "Resolve the atom lists before geometry cleanup"

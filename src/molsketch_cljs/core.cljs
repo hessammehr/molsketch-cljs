@@ -1426,8 +1426,10 @@
         [x y] (or (get-in base [:nodes id :pos]) position)
         style (or (:style layout) (drawing/style base {}))
         anchor (if (seq (:runs layout)) (first (:box layout)) [x (- y (/ (:font-size style) 2))])
-        {:keys [entry controls]} (inline-text-layout state anchor style (:label fields) :left 65
-                                                      false (if settings? 235 40) (if settings? 336 98))
+        alias? (contains? fields :mol-alias)
+        label-field (if alias? :mol-alias :label)
+        {:keys [entry controls]} (inline-text-layout state anchor style (label-field fields) :left 65
+                                                      false (if settings? 235 40) (cond settings? 336 alias? 128 :else 98))
         settings-label (if abbreviation? "Label typography" "Atom properties")
         apply-label (if id "Apply" "Place")]
     [:form.inline-text-editor {:role "dialog" :aria-label (cond replacement? "Replace group" abbreviation? "Edit abbreviation"
@@ -1435,17 +1437,23 @@
                         :on-submit #(do (.preventDefault %) (finish-atom-edit! session true))
                         :on-key-down #(do (.stopPropagation %)
                                           (when (= "Escape" (.-key %)) (.preventDefault %) (finish-atom-edit! session false)))}
-     [:input.inline-entry {:type "text" :aria-label (cond replacement? "New group" abbreviation? "Abbreviation name" :else "Atom or label") :style entry
-                           :value (:label fields) :auto-focus true :on-focus #(.select (.-target %))
-                           :title (when-not (or abbreviation? replacement?) "Element, formula, or atom list such as [F,Cl] or NOT [F,Cl]")
-                           :placeholder (if abbreviation? "Abbreviation" "Atom label")
+     [:input.inline-entry {:type "text" :aria-label (cond replacement? "New group" abbreviation? "Abbreviation name"
+                                                        alias? "Atom alias" :else "Atom or label") :style entry
+                           :value (label-field fields) :auto-focus true :on-focus #(.select (.-target %))
+                           :title (cond alias? "Delete the alias text to show the source atom."
+                                        (not (or abbreviation? replacement?)) "Element, formula, or atom list such as [F,Cl] or NOT [F,Cl]")
+                           :placeholder (cond abbreviation? "Abbreviation" alias? "Atom alias" :else "Atom label")
                            :on-key-down (fn [^js event]
                                           (when (and (= "Enter" (.-key event)) (not (.. event -nativeEvent -isComposing)))
                                             (.preventDefault event)
                                             (finish-atom-edit! session true)))
-                           :on-change #(swap! app-state editor/change-atom-field :label (.-value (.-target %)))}]
+                           :on-change #(swap! app-state editor/change-atom-field label-field (.-value (.-target %)))}]
      [:div.inline-text-tools.atom-label-tools {:style controls}
       [:div.caption-controls
+       (when alias?
+         [:button {:type "button" :aria-label "Interpret as chemistry" :title "Interpret as chemistry"
+                   :disabled (str/blank? (:mol-alias fields))
+                   :on-click #(swap! app-state editor/interpret-atom-alias)} "ƒx"])
        (when-not replacement?
          [:button {:type "button" :aria-label settings-label :title settings-label :aria-expanded (boolean settings?)
                    :on-click #(swap! app-state update-in [:atom-edit :settings?] not)} "⋯"])

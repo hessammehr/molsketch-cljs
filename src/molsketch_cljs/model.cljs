@@ -690,7 +690,7 @@
        (zero? (or charge 0))
        (zero? (or radical 0))
        (not= :show label-visibility)
-       (not-any? #(contains? node %) [:label :label-runs :hydrogen-count :isotope :mass-difference
+       (not-any? #(contains? node %) [:label :mol-alias :label-runs :hydrogen-count :isotope :mass-difference
                                     :abbreviation :generic-nickname :atom-map :mol-parity :tetrahedral-order
                                     :stereo-group :stereo-label :valence :attachment-point])))
 

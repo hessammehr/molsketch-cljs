@@ -25265,6 +25265,75 @@ test("edit atom lists from their visible labels and reopen the query exports", a
   await label("NOT [F,Cl,Br]").waitFor({ state: "detached" });
 });
 
+test("edit legacy MOL aliases in place and keep their underlying atoms on export", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  const label = text => canvas.getByText(text, { exact: true });
+  const alias = page.getByRole("textbox", { name: "Atom alias", exact: true });
+  const source = await readFile(new URL("../fixtures/transfer/legacy-atom-aliases.mol", import.meta.url));
+
+  async function open(drawingFile) {
+    await file.click();
+    await tools.locator('input[type="file"]').setInputFiles(drawingFile);
+    await countBonds(3);
+  }
+
+  await open({ name: "legacy-atom-aliases.mol", mimeType: "chemical/x-mdl-molfile", buffer: source });
+  await label("Ph").waitFor();
+  await label("Boc").waitFor();
+  await label("sample A").hover();
+  await canvas.press("t");
+  assert.equal(await alias.inputValue(), "sample A");
+  await alias.fill("Ligand 2");
+  await label("Ligand 2").waitFor();
+  await alias.press("Enter");
+  await alias.waitFor({ state: "detached" });
+  await canvas.press("Control+z");
+  await label("sample A").waitFor();
+  await canvas.press("Control+Shift+z");
+  await label("Ligand 2").waitFor();
+  await canvas.press("Control+Shift+c");
+  await page.getByText("Resolve these atom aliases before chemical conversion:", { exact: false }).waitFor();
+
+  const files = [];
+  for (const format of ["mol", "sdf", "svg", "cdxml", "cdx"]) {
+    files.push(await saveChainFixture(page, tools, "legacy-atom-aliases-edited", format));
+  }
+  assert.match(files[0].buffer.toString(), /A\s+6\nLigand 2\nM  END/);
+  assert.match(files[1].buffer.toString(), /\n\s*[\d.-]+\s+[\d.-]+\s+[\d.-]+ O /);
+  for (const drawingFile of files) {
+    await file.click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await open(drawingFile);
+    await label("Ligand 2").waitFor();
+    await label("Boc").waitFor();
+  }
+
+  await file.click();
+  await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+  await countBonds(0);
+  await open(files[2]);
+  await page.getByText("Opened legacy-atom-aliases-edited.svg", { exact: true }).waitFor();
+  await canvas.focus();
+  await canvas.hover({ position: { x: 30, y: 30 } });
+  await label("Ph").hover();
+  await page.keyboard.press("t");
+  assert.equal(await alias.inputValue(), "Ph");
+  await screenshot(page, "legacy-aliases-browser.png");
+  await page.getByRole("button", { name: "Interpret as chemistry" }).click();
+  const formula = page.getByRole("textbox", { name: "Atom or label", exact: true });
+  assert.equal(await formula.inputValue(), "Ph");
+  await formula.press("Enter");
+  await formula.waitFor({ state: "detached" });
+  await label("Ligand 2").hover();
+  await canvas.press("t");
+  await alias.fill("");
+  await alias.press("Enter");
+  await label("Ligand 2").waitFor({ state: "detached" });
+  await label("O").waitFor();
+});
+
 async function stampReferenceBranches(t, example) {
   const { page, tools, canvas, tool, click, drag, point, countBonds } = await drawing(t);
   const hydrazide = example === "tricarbohydrazide";

@@ -39,12 +39,13 @@
         (re-seq #"[0-9]+|[^0-9]+" text)))
 
 (defn- compute-atom-runs [document id]
-  (let [{:keys [elem label label-runs label-face label-visibility hide-hydrogens? charge isotope radical element-list]
+  (let [{:keys [elem label mol-alias label-runs label-face label-visibility hide-hydrogens? charge isotope radical element-list]
          :or {elem :C charge 0 label-face 0} :as node} (get-in document [:nodes id])
         hydrogen-isotope (when (= elem :H) (get {2 "D" 3 "T"} isotope))
         marks (into #{} (map :symbol) (symbols/marks node))]
     (cond
       (m/attachment-point? node) []
+      mol-alias [{:text mol-alias :face label-face}]
       (seq label-runs) label-runs
       (and (nil? label) (not= label-visibility :show) (= elem :C) (zero? charge) (nil? isotope) (not (pos? (or radical 0)))
            (seq (m/neighbours document id))) []
@@ -207,7 +208,8 @@
             (assoc s :line-height (* (/ 7 6) (/ (- (get-in (typography/measure-run s {:text "N"}) [:box 0 1])) (:font-size s)))) s)
         s (or (:style stacked) s)
         right? (= alignment :right)
-        runs (or (:runs stacked)
+        runs (or (when (:mol-alias node) canonical-runs)
+                 (:runs stacked)
                  (case alignment
                    :above (stack-formula-runs canonical-runs true)
                    :below (stack-formula-runs canonical-runs false)
@@ -220,6 +222,7 @@
         ;; attachment element need not occur anywhere in the printed name.
         edge (cond
                (:element-list node) (if right? "]" (if (get-in node [:element-list :exclude?]) "N" "["))
+               (:mol-alias node) ((if right? last first) (str/trim (:mol-alias node)))
                (:abbreviation node) (let [letters (filter #(re-matches #"[A-Za-z]" %) (mapcat :text runs))]
                                       ((if right? last first) letters)))
         attachment (typography/attachment s layout (or edge (name (:elem node :C))) right?)

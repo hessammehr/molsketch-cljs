@@ -58,7 +58,7 @@
         {:version 1 :revision (revision document selection) :selection (vec (sort selection))
          :style (:style document) :bounds (drawing/bounds document)
          :nodes (mapv (fn [[id node]] (cond-> (assoc (select-keys node (concat atoms/chemical-keys
-                                                                            [:pos :label :generic-nickname :style :label-visibility
+                                                                            [:pos :label :mol-alias :generic-nickname :style :label-visibility
                                                                              :label-alignment :hide-hydrogens? :stereo-group :tetrahedral-order
                                                                              :atom-number :atom-number-hidden?
                                                                              :stereo-label-hidden? :attachment-point :chemical-symbols]))
@@ -156,7 +156,7 @@
 
 (defn atom-properties [value]
   (known-keys! value (concat (remove #{:element-list} atoms/chemical-keys)
-                            [:label :style :label-face :label-visibility :label-alignment :hide-hydrogens?
+                            [:label :mol-alias :style :label-face :label-visibility :label-alignment :hide-hydrogens?
                              :atom-number :atom-number-hidden?]))
   (when (contains? value :label) (require! (or (nil? (:label value)) (string? (:label value))) "Label must be text or null"))
   (when (contains? value :atom-number)
@@ -164,6 +164,7 @@
   (when (contains? value :label-face)
     (require! (#{0 1 2 3} (:label-face value)) "Label face must be 0 (regular), 1 (bold), 2 (italic), or 3 (bold italic)"))
   (let [props (cond-> value
+                (contains? value :mol-alias) (update :mol-alias atoms/mol-alias)
                 (contains? value :atom-number) (update :atom-number #(when-not (str/blank? %) (str/trim %)))
                 (contains? value :elem) (update :elem keyword)
                 (string? (:label value)) (as-> p (merge (zipmap (conj atoms/chemical-keys :label) (repeat nil))

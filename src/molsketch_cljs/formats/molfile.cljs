@@ -66,6 +66,39 @@
            :message "An atom list in the MOL file contains unsupported entries."}
     id (assoc :items #{[:nodes id]})))
 
+(defn- query-warnings [text]
+  (when (or (re-find #"(?m)^M  (?:RGP|LOG|RBC|SUB|UNS|LIN)\b" text)
+            (re-find #"\b(?:ENDPTS|ATTCHPT|RGROUPS|SUBST|UNSAT|RBCNT|HCOUNT)=" text))
+    [{:kind :unsupported-mol :message "Some query information is not yet represented in the editor."}]))
+
+(defn- v2000-properties [document lines]
+  ;; Alias and legacy group labels occupy a whole line, even if the text
+  ;; resembles a property record.
+  (loop [doc document, lines (seq lines), properties []]
+    (if-let [line (first lines)]
+      (cond
+        (str/starts-with? line "M  END") [doc properties]
+        (re-matches #"A\s+\d+\s*" line)
+        (let [id (number-field (subs line 1))
+              alias (second lines)
+              has-text-line? (and alias (not (str/starts-with? alias "M  END")))
+              valid? (and has-text-line? (atoms/valid-mol-alias? alias)
+                          (contains? (:nodes doc) id) (nil? (get-in doc [:nodes id :mol-alias])))]
+          (recur (if valid?
+                   (assoc-in doc [:nodes id :mol-alias] alias)
+                   (update doc :warnings (fnil conj [])
+                           {:kind :unsupported-mol :feature :atom-alias
+                            :message "A MOL atom alias is incomplete or has an invalid or repeated atom number."}))
+                 (if has-text-line? (nnext lines) (next lines))
+                 properties))
+        (re-matches #"G  [ \d]{6}\s*" line)
+        (recur doc (nnext lines) properties)
+        :else
+        (if-let [[_ n] (re-matches #"S  SKP\s*(\d+)\s*" line)]
+          (recur doc (drop (inc (number-field n)) lines) properties)
+          (recur doc (next lines) (conj properties line))))
+      (fail "The MOL file is incomplete" {}))))
+
 (defn- read-v2000-lists [document atom-lines legacy-lines property-lines]
   (let [legacy (map (fn [line]
                      (let [[_ id flag size entries] (re-matches #"\s*(\d+)\s+([TF])\s+(\d)\s+([\d\s]+)" line)
@@ -115,8 +148,9 @@
                                    (bond (field line 0 3) (field line 3 6) (field line 6 9) (field line 9 12))
                                    (field line 15 18) (field line 18 21))))
                     doc (range nb))
-        tail (drop (+ 4 na nb) lines)]
-    (when-not (some #(str/starts-with? % "M  END") tail) (fail "The MOL file is incomplete" {}))
+        tail (drop (+ 4 na nb) lines)
+        [legacy tail] (split-at (field counts 6 9) tail)
+        [doc properties] (v2000-properties doc tail)]
     (validate
      (reduce (fn [doc line]
                (if-let [[_ kind values] (re-matches #"M  (CHG|ISO|RAD)\s+(.*)" line)]
@@ -125,9 +159,10 @@
                    (reduce (fn [doc [id value]] (assoc-in doc [:nodes id property] value)) doc
                            (partition 2 (rest values)))) doc))
              (-> doc
-                 (assoc :mol-sgroups (sgroups/read-v2000 tail na))
-                 (read-v2000-lists atom-lines (take (field counts 6 9) tail) tail))
-             tail))))
+                 (assoc :mol-sgroups (sgroups/read-v2000 properties na))
+                 (read-v2000-lists atom-lines legacy properties)
+                 (update :warnings (fnil into []) (query-warnings (str/join "\n" properties))))
+             properties))))
 
 (defn v3000-lines [lines]
   (->> lines (filter #(str/starts-with? % "M  V30 "))
@@ -219,17 +254,12 @@
                   (update :bonds #(into {} (map (fn [[id b]] [(bond-ids id) b])) %))
                   (assoc :mol-sgroups (sgroups/read-v3000 records bond-ids))))))
 
-(defn import-warnings [text groups]
+(defn import-warnings [groups]
   (cond-> []
     (nil? groups)
     (conj {:kind :unsupported-mol :message "Some MOL Sgroups could not be represented. Their annotations are retained in the original file."})
     (some (comp seq :vectors) groups)
-    (conj {:kind :mol-sgroup-display :message "MOL abbreviation bond vectors are retained in the original file. The editor lays out the label using atom coordinates."})
-    (or (re-find #"(?m)^M  (?:RGP|LOG|RBC|SUB|UNS|LIN)\b" text)
-        (re-find #"\b(?:ENDPTS|ATTCHPT|RGROUPS|SUBST|UNSAT|RBCNT|HCOUNT)=" text))
-    (conj {:kind :unsupported-mol :message "Some query information is not yet represented in the editor."})
-    (re-find #"(?m)^A\s+[0-9]+" text)
-    (conj {:kind :unsupported-mol :message "MOL atom aliases are not yet editable; their original file data is retained."})))
+    (conj {:kind :mol-sgroup-display :message "MOL abbreviation bond vectors are retained in the original file. The editor lays out the label using atom coordinates."})))
 
 (defn read [text]
   (let [lines (str/split (str/replace text "\r\n" "\n") #"\n" -1)
@@ -239,8 +269,9 @@
         document ((if (= version :v3000) read-v3000 read-v2000) lines)
         groups (:mol-sgroups document)
         groups (when (sgroups/supported? document groups) groups)
-        document (-> document (dissoc :mol-sgroups) (assoc :mol-scale 20 :mol-version version)
-                     (update :warnings (fnil into []) (import-warnings text groups)))]
+        document (cond-> (-> document (dissoc :mol-sgroups) (assoc :mol-scale 20 :mol-version version)
+                             (update :warnings (fnil into []) (import-warnings groups)))
+                   (= version :v3000) (update :warnings into (query-warnings text)))]
     (assoc document :mol-source (cond-> {:text text :baseline document} (seq groups) (assoc :groups groups)))))
 
 (defn bond-fields [mapping b]
@@ -299,6 +330,9 @@
                       (for [[id {{:keys [elements exclude?]} :element-list}] nodes :when (seq elements)]
                         (str "M  ALS " (pad (mapping id) 3) (pad (count elements) 3) (if exclude? " T " " F ")
                              (apply str (map #(.padEnd (name %) 4 " ") elements))))
+                      (mapcat (fn [[id node]]
+                                (when-let [alias (atoms/mol-alias (:mol-alias node))]
+                                  [(str "A  " (pad (mapping id) 3)) alias])) nodes)
                       (sgroups/v2000-lines (:mol-sgroups document) mapping bond-ids)
                       ["M  END" ""]))))
 
@@ -313,6 +347,8 @@
             ["M  V30 END COLLECTION"])))
 
 (defn write-v3000 [document]
+  (when (some :mol-alias (vals (:nodes document)))
+    (fail "Resolve the atom aliases before V3000 export, or save as editable SVG to retain them." {:kind :atom-alias}))
   (validate document)
   (let [document (stereobonds/materialize document)
         nodes (sort-by key (:nodes document)) bonds (sort-by key (:bonds document))
@@ -359,7 +395,7 @@
        (= (set (keys (:bonds document))) (set (keys (:bonds baseline))))
        (every? (fn [[id node]]
                  (let [before (get-in baseline [:nodes id])
-                       properties [:elem :element-list :charge :isotope :radical :valence :hydrogen-count
+                       properties [:elem :element-list :mol-alias :charge :isotope :radical :valence :hydrogen-count
                                    :mol-parity :mass-difference :atom-map :stereo-group :tetrahedral-order]]
                    (and (= (select-keys node properties) (select-keys before properties))
                         (every? #(< (abs %) 1e-10)

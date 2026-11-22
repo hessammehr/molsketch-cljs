@@ -30,6 +30,16 @@
 (def chemical-keys [:elem :charge :isotope :radical :hydrogen-count :element-list])
 (def label-cache [:label-runs :label-pos :label-box :label-anchor :label-reverse?])
 
+(defn valid-mol-alias? [text]
+  (and (string? text) (not (str/blank? text)) (not (re-find #"[\r\n\u0000]" text))
+       (not (str/starts-with? text "M  END"))))
+
+(defn mol-alias [text]
+  (when (some? text)
+    (when-not (valid-mol-alias? text)
+      (throw (ex-info "Enter a single line of alias text" {})))
+    text))
+
 (def ^:private subscript-digits "₀₁₂₃₄₅₆₇₈₉")
 (def ^:private superscript-digits "⁰¹²³⁴⁵⁶⁷⁸⁹")
 (def ^:private plain-subscripts (zipmap subscript-digits "0123456789"))
@@ -121,7 +131,7 @@
                 (catch :default _ false)))))
 
 (defn fields [node]
-  {:label (if-let [query (:element-list node)]
+  (cond-> {:label (if-let [query (:element-list node)]
             (element-list-text query)
             (if (simple-label? node) (name (:elem node :C)) (:label node)))
    :charge (str (:charge node 0)) :isotope (str (:isotope node ""))
@@ -130,7 +140,8 @@
    :show-hydrogens (not (:hide-hydrogens? node))
    :alignment (name (or (:label-alignment node) :auto))
    :atom-number (:atom-number node "") :show-atom-number (not (:atom-number-hidden? node))
-   :label-font "" :label-size "" :typeface ""})
+   :label-font "" :label-size "" :typeface ""}
+    (:mol-alias node) (assoc :mol-alias (:mol-alias node))))
 
 (defn label-fields [fields text]
   (let [parsed (parse-label text)]
@@ -200,10 +211,14 @@
   [node properties & [inherited-font]]
   (let [{:keys [style label-face]} properties
         properties (cond-> (dissoc properties :style :label-face) (contains? properties :elem) (update :elem #(or % :C)))
+        properties (cond-> properties
+                     (and (:mol-alias node) (not (contains? properties :mol-alias))
+                          (or (contains? properties :elem) (contains? properties :label)))
+                     (assoc :mol-alias nil))
         properties (replacement-properties node properties)
         changed (set (filter #(not= (get node %) (get properties %)) (keys properties)))
         chemical? (some changed chemical-keys)
-        label? (some changed (concat chemical-keys [:generic-nickname :label :label-visibility :hide-hydrogens?]))
+        label? (some changed (concat chemical-keys [:generic-nickname :label :mol-alias :label-visibility :hide-hydrogens?]))
         placement? (or label? (changed :label-alignment))
         abbreviation (when (changed :label) (abbreviations/standard (:label properties)))
         run (first (or (seq (remove #(pos? (bit-and 96 (:face % 0))) (:label-runs node))) (:label-runs node)))
@@ -232,7 +247,7 @@
       (some? label-face) (set-typeface label-face inherited-font))))
 
 (defn choose-element [node element]
-  (if (and (= element (:elem node :C)) (not (:abbreviation node)) (simple-label? node))
+  (if (and (= element (:elem node :C)) (not (:abbreviation node)) (not (:mol-alias node)) (simple-label? node))
     node
     (update-node node {:elem element :label nil :generic-nickname nil})))
 
