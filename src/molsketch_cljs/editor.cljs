@@ -1389,9 +1389,11 @@
 (defn arm-eraser [state]
   (assoc (cancel state) :tool :erase :hover nil :selection #{} :message nil))
 
-(defn- erase-target [document point {:keys [zoom] :as view}]
+(def ^:private eraser-reach 4) ;; Screen pixels for both picking and sweep sampling.
+
+(defn- erase-target [document point {:keys [zoom]}]
   (or (annotations/at document point zoom)
-      (hit document point (pointer-radius view))))
+      (hit document point (/ eraser-reach zoom))))
 
 (defn- erase-at [state points]
   (let [{:keys [base erased]} (:gesture state)
@@ -2322,9 +2324,9 @@
                                   [(assoc-in base [:objects (m/next-id base)] (with-drawing-colour state object))])))]
     (update state :gesture assoc :preview preview :selection selection)))
 
-(defn- swept-points [last point view]
+(defn- eraser-samples [last point view]
   (let [pixels (* (:zoom view) (v/distance last point))
-        steps (max 1 (js/Math.ceil (/ pixels 4)))]
+        steps (max 1 (js/Math.ceil (/ pixels eraser-reach)))]
     (map #(curves/interpolate last point (/ % steps)) (range 1 (inc steps)))))
 
 (defn- preview-bond-drag [state {:keys [painted-bonds base start last view swept? bond-properties bond-preview-key] :as gesture}
@@ -2386,7 +2388,7 @@
                      (preview-mark-move (assoc-in state [:gesture :dragged?] (or dragged? away?))
                        #(when away? (annotations/set-lone-pair base atom point true mark))))
         :ring-fill (paint-rings state last point)
-        :erase (erase-at state (swept-points last point (:view state)))
+        :erase (erase-at state (eraser-samples last point (:view state)))
         :element (if (or (:swept? gesture) (> (* (get-in state [:view :zoom]) (v/distance start point)) 3))
                    (let [from (if (:swept? gesture) last start)]
                      (cond-> (assoc-in state [:gesture :swept?] true)

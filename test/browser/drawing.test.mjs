@@ -17718,6 +17718,63 @@ test("erase a sweep of bonds and annotations with one undo", async t => {
   assert.equal(await canvas.getByText("CH4", { exact: true }).count(), 0);
 });
 
+test("erase a fast stroke without picking nearby bonds or arrow ink", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  await tool("Bond");
+  await drag([340, 260], [376, 260]);
+  await drag([446, 268], [482, 268]);
+  await tool("Ring");
+  await click(660, 320);
+  await countBonds(8);
+  await tool("Arrow");
+  await page.keyboard.down("Alt");
+  await drag([533, 267], [610, 267]);
+  await page.keyboard.up("Alt");
+  const shaft = canvas.locator('path[fill="none"][stroke-width]');
+  await shaft.waitFor({ state: "attached" });
+  const original = await lineGeometry(canvas);
+  const arrow = await shaft.getAttribute("d");
+  await tool("Eraser");
+  const target = canvas.locator('[data-erase-target="bonds"]');
+  await page.mouse.move(...await point([464, 268]));
+  await target.waitFor({ state: "attached" });
+  await page.mouse.move(...await point([464, 260]));
+  await target.waitFor({ state: "detached" });
+
+  const sweep = async () => {
+    await page.mouse.move(...await point([323, 260]));
+    await page.mouse.down();
+    await page.mouse.move(...await point([575, 260]));
+    await countBonds(7);
+    assert.deepEqual(await lineGeometry(canvas), original.slice(1));
+    assert.equal(await shaft.getAttribute("d"), arrow);
+  };
+  await sweep();
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await countBonds(8);
+  await sweep();
+  await page.mouse.up();
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(8);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(7);
+  assert.equal(await shaft.getAttribute("d"), arrow);
+  await screenshot(page, "precision-erase-sweep.png");
+
+  const identity = (await saveChainFixture(page, tools, "precision-erase-sweep", "smiles")).buffer.toString().trim();
+  assert.equal(identity, "C1CCCCC1.CC");
+  for (const format of ["cdx", "cdxml", "svg"]) {
+    const file = await saveChainFixture(page, tools, "precision-erase-sweep", format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(7);
+    await shaft.waitFor({ state: "attached" });
+    assert.equal((await saveChainFixture(page, tools, "precision-erase-sweep", "smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("clean a distorted branch while keeping its fused scaffold and attachment fixed", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Ring");
