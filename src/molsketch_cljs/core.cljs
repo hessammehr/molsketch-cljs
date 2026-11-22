@@ -849,7 +849,7 @@
             (= lower "u") (do (swap! app-state assoc :tool :lasso) true)
             (and (= lower "b") (.-shiftKey event)) (do (swap! app-state editor/arm-bridge) true)
             (= lower "b") (do (swap! app-state assoc :tool :bond :bond-properties {:order 1 :display :solid}) true)
-            (= lower "j") (do (swap! app-state assoc :tool :chain :message "Drag to grow a chain · Shift flips · Alt frees the angle") true)
+            (= lower "j") (do (swap! app-state assoc :tool :chain :message nil) true)
             (= lower "a") (do (swap! app-state editor/arm-arrow (cond (.-shiftKey event) :equilibrium
                                                                      (.-altKey event) :wavy :else :normal) nil) true)
             (= lower "q") (do (swap! app-state editor/arm-arrow (if (.-shiftKey event) :fishhook :normal) :circular) true)
@@ -1113,33 +1113,38 @@
             [:line (assoc (dissoc attrs :stroke :stroke-width) :data-ring-double-preview true)])
           (when-let [[from to] link]
             (drawing/line from to {:stroke-dasharray dash :data-ring-link-preview true}))])))
-   (when-let [{:keys [points link crossing-bonds overlapping-artwork enclosed-atoms occupied-face template-edges]}
-              (or (get-in state [:gesture :ring-collision])
+   (when-let [{:keys [points link crossing-bonds overlapping-artwork enclosed-atoms occupied-face template-edges
+                     chain-edges colliding-atoms]}
+              (or (get-in state [:gesture :chain-collision])
+                  (get-in state [:gesture :ring-collision])
                   (get-in state [:gesture :join-preview :ring-collision])
                   (get-in state [:ring-preview :ring-collision])
                   (get-in state [:template-preview :ring-collision]))]
      (let [colour "#A86B00"
            dash (str (/ 4 zoom) " " (/ 3 zoom))]
-       [:g {:data-ring-preview "blocked" :stroke colour}
+       [:g {(if chain-edges :data-chain-preview :data-ring-preview) "blocked" :stroke colour}
         (when occupied-face
           [:polygon {:points (drawing/points occupied-face) :fill colour :fill-opacity 0.14
                      :data-ring-occupied-side true}])
         (when points [:polygon {:points (drawing/points points) :stroke-dasharray dash :fill colour :fill-opacity 0.07}])
+        (for [[i [from to]] (map-indexed vector chain-edges)]
+          ^{:key i} (drawing/line from to {:stroke-dasharray dash}))
         (for [[i [from to]] (map-indexed vector template-edges)]
           ^{:key i} (drawing/line from to {:stroke-dasharray dash :data-template-blocked-edge true}))
         (when-let [[from to] link]
           (drawing/line from to {:stroke-dasharray dash}))
         (for [id crossing-bonds]
           ^{:key id}
-          [:g {:data-ring-crossing id} (bond-highlight document id colour)])
+          [:g {(if chain-edges :data-chain-crossing :data-ring-crossing) id} (bond-highlight document id colour)])
         (for [id overlapping-artwork]
           ^{:key id}
-          [:g {:data-ring-artwork id} (text-highlight (picking/object-box document id) zoom id colour)])
-        (for [id enclosed-atoms
+          [:g {(if chain-edges :data-chain-artwork :data-ring-artwork) id}
+           (text-highlight (picking/object-box document id) zoom id colour)])
+        (for [id (or colliding-atoms enclosed-atoms)
               :let [[x y] (get-in document [:nodes id :pos])
                     {:keys [runs box]} (drawing/label-layout document id)]]
           ^{:key id}
-          [:g {:data-ring-enclosure id}
+          [:g {(if chain-edges :data-chain-collision :data-ring-enclosure) id}
            (if (seq runs)
              (text-highlight (into (first box) (second box)) zoom id colour)
              [:circle {:cx x :cy y :r (/ 5 zoom)}])])]))
@@ -2731,7 +2736,7 @@
             "Click to add a reaction condition · Alt-click for a free caption"
             "Click an atom to edit its label · Click blank space for a caption")
     :math "Click to place or edit a LaTeX formula"
-    :chain "Drag to draw a chain"
+    :chain "Drag to draw a chain · Shift flips · Alt frees the angle"
     nil)))
 
 (defn- touch-event? [event] (= "touch" (.-pointerType event)))
@@ -3103,7 +3108,10 @@
              (:reaction-spacing-message (or (:gesture state) (:atom-edit state) (:bond-edit state) (:structure-preview state) state))
              (when-let [{:keys [preview summary pending-label]} (:structure-preview state)]
                (if preview summary pending-label))
-             (when (get-in state [:gesture :connect-to]) "Release to connect to this atom")
+             (when (get-in state [:gesture :connect-to])
+               (if (= :chain (get-in state [:gesture :mode]))
+                 "Release to join · Shift flips · Alt allows overlap · Esc cancels"
+                 "Release to connect to this atom"))
              (when (= :template (:tool state)) (template-status state))
              (when (= :bridge (:tool state)) (:error (editor/bridge-preview state)))
              (editor/import-status state)

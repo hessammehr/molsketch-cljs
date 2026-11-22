@@ -265,6 +265,7 @@
   {"id":"naphthalene","smiles":"c1ccc2ccccc2c1","covers":["fused aromatic rings","ring junctions"]},
   {"id":"chain-to-ring","svg":"transfer/chain-to-ring.svg","identity":"CCCCC1CCCCC1","covers":["deliberate chain graft onto a saturated ring","four equal chain bonds and one fixed ring junction"]},
   {"id":"chain-oxygen-approach","svg":"transfer/chain-oxygen-approach.svg","identity":"CCCCOC","covers":["automatic zigzag phase at a directed ether junction","120-degree approach and clipped oxygen label"]},
+  {"id":"chain-foreground","svg":"transfer/chain-foreground.svg","identity":"CCCCCCC","covers":["fitted chain chooses the clear side of a foreground SVG","fixed anchors and equal bond lengths","retained vector artwork"]},
   {"id":"spaced-reaction-captions","svg":"transfer/spaced-reaction-captions.svg","covers":["18 pt gap between arrow and caption artwork","two steps with a shared intermediate","condition follows its selected arrow"]},
   {"id":"arranged-reaction-captions","svg":"transfer/arranged-reaction-captions.svg","covers":["individual arrow aligned to a stationary shaft","retained condition clearances","both above and below reaction assignments"]},
   {"id":"copied-reaction-subset","svg":"transfer/copied-reaction-subset.svg","covers":["complete selected reaction steps with only one selected caption","shared intermediate and editable vector artwork"]},

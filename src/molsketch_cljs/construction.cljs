@@ -69,19 +69,25 @@
         exposed (if shared-bond (rest edges) edges)]
     (cond->> exposed link (cons link))))
 
-(defn- ring-crossings [{:keys [nodes bonds]} edges shared-bond]
-  (let [bounded-edges (mapv #(vector % (v/segment-box % 0)) edges)]
-    (into #{}
-          (keep (fn [[id bond]]
-                  (when (not= id shared-bond)
-                    (let [axis (mapv #(get-in nodes [% :pos]) (m/ends bond))
-                          bounds (v/segment-box axis 0)]
-                      (when (some (fn [[edge box]]
-                                    (and (v/boxes-intersect? bounds box)
-                                         (crossings/crossing-point [axis edge])))
-                                  bounded-edges)
-                        id)))))
-          bonds)))
+(defn- crossing-bonds
+  ([document edges shared-bond] (crossing-bonds document edges shared-bond nil 0))
+  ([{:keys [nodes bonds]} edges shared-bond new-atoms radius]
+   (let [bounded-edges (mapv #(vector % (v/segment-box % 0)) edges)]
+     (into #{}
+           (keep (fn [[id bond]]
+                   (when (not= id shared-bond)
+                     (let [[a b :as axis] (mapv #(get-in nodes [% :pos]) (m/ends bond))
+                           bounds (v/segment-box axis 0)]
+                       (when (or (some (fn [[edge box]]
+                                         (and (v/boxes-intersect? bounds box)
+                                              (crossings/crossing-point [axis edge])))
+                                       bounded-edges)
+                                 (some (fn [point]
+                                         (and (v/boxes-intersect? (v/segment-box [point point] radius) bounds)
+                                              (< (v/distance-line-section a b point) radius)))
+                                       new-atoms))
+                         id)))))
+           bonds))))
 
 (defn- ring-artwork-crossings [document edges]
   (drawing/foreground-artwork-across document edges (/ (:line-width (drawing/style document nil)) 2)))
@@ -95,7 +101,7 @@
                (let [points (fused-points document bond size side)
                      edges (new-ring-edges {:points points} bond)]
                  [(if (contains? faces side) 1 0)
-                  (+ (count (ring-crossings document edges bond)) (count (ring-artwork-crossings document edges)))
+                  (+ (count (crossing-bonds document edges bond)) (count (ring-artwork-crossings document edges)))
                   (reduce + 0 (for [p (drop 2 points) q others]
                                 (/ 1 (+ 0.01 (/ (v/distance-squared p q) (* length length))))))]))]
     (if (neg? (compare (rank :right) (rank :left))) :right :left)))
@@ -412,7 +418,7 @@
             obstruction (fn [candidate]
                           (let [edges (new-ring-edges candidate bond)]
                             (or (when-not allow-crossings?
-                                  (when-let [crossed (not-empty (ring-crossings document edges bond))]
+                                  (when-let [crossed (not-empty (crossing-bonds document edges bond))]
                                     {:crossing-bonds crossed}))
                                 (when (and (or bond anchor-atom) (not allow-overlap?))
                                   (when-let [crossed (not-empty (ring-artwork-crossings document edges))]
@@ -522,7 +528,7 @@
                       (m/sprout-positions document atom 1))))
     0))
 
-(defn preferred-join-flip? [document start atom join bonds]
+(defn- preferred-join-flip? [document start atom join bonds]
   (let [end (get-in document [:nodes join :pos])
         error (fn [flip?]
                 (let [points (fit-chain (chain-points start bonds 1 0 flip?) end)]
@@ -530,9 +536,66 @@
                      (chain-attachment-error document join (points (dec bonds))))))]
     (< (error true) (- (error false) 1e-9))))
 
+(defn- add-chain-path [document atom join points]
+  (let [[document first-id] (if atom [document atom] (m/add-atom document (first points)))
+        penultimate (- (count points) 2)
+        [document ids] (reduce (fn [[doc ids] [i point]]
+                                 (let [[doc id] (if (and join (= i penultimate)) [doc join] (m/add-atom doc point))]
+                                   [(draw-bond doc (peek ids) id {}) (conj ids id)]))
+                               [document [first-id]] (map-indexed vector (rest points)))]
+    {:document document :atoms ids}))
+
+(defn- chain-obstacles [before {:keys [document atoms]}]
+  (let [bonds (remove (:bonds before) (keys (:bonds document)))
+        position #(get-in document [:nodes % :pos])
+        edges (mapv #(mapv position (m/ends (get-in document [:bonds %]))) bonds)
+        width (:line-width (drawing/style document nil))
+        radius (/ width 2)
+        anchors #{(peek atoms)}
+        anchors (cond-> anchors (get-in before [:nodes (first atoms)]) (conj (first atoms)))
+        new-atoms (map position (remove anchors atoms))
+        colliding-atoms (into #{} (for [[id {:keys [pos]}] (:nodes before)
+                                        :when (and (not (anchors id))
+                                                   (some #(v/stroke-intersects-box? % radius (v/segment-box [pos pos] 0)) edges))]
+                                    id))
+        artwork (drawing/foreground-artwork-across
+                  before
+                  (for [id bonds
+                        :let [[a b] (m/ends (get-in document [:bonds id]))
+                              axis (drawing/visible-bond-axis document a b width)]
+                        :when axis]
+                        [axis radius]))]
+    {:chain-edges edges :crossing-bonds (crossing-bonds before edges nil new-atoms radius)
+     :colliding-atoms colliding-atoms :overlapping-artwork artwork}))
+
+(defn- fitted-chain [document start {:keys [atom join bonds flip? alternate? allow-crossings? allow-overlap?]}]
+  (let [end (get-in document [:nodes join :pos])
+        candidate (fn [flip?]
+                    (let [points (fit-chain (chain-points start bonds 1 0 flip?) end)
+                          result (add-chain-path document atom join points)
+                          {:keys [crossing-bonds colliding-atoms overlapping-artwork] :as obstacles}
+                          (chain-obstacles document result)
+                          skeleton? (or (seq crossing-bonds) (seq colliding-atoms))
+                          artwork? (seq overlapping-artwork)
+                          error (cond
+                                  (and skeleton? (not allow-crossings?)) "Chain would cross the existing structure"
+                                  (and artwork? (not allow-overlap?)) "Chain would overlap foreground artwork")]
+                      {:result result :error error :obstacles obstacles
+                       :rank (cond error 2 (or skeleton? artwork?) 1 :else 0)}))
+        phase (if (some? flip?) flip? (preferred-join-flip? document start atom join bonds))
+        first-choice (candidate phase)
+        second-choice (when (and (> bonds 1) (nil? flip?) (or alternate? (pos? (:rank first-choice))))
+                        (candidate (not phase)))
+        [preferred alternate] (if (and second-choice (< (:rank second-choice) (:rank first-choice)))
+                                 [second-choice first-choice] [first-choice second-choice])
+        {:keys [result error obstacles]} (if (and alternate? alternate) alternate preferred)]
+    (when error
+      (throw (ex-info error {:chain-collision obstacles})))
+    result))
+
 (defn chain
   "Build a regular zigzag from a point or existing atom, fitting it to the optional endpoint atom."
-  [document {:keys [at atom bonds angle flip? join] :or {angle 0}}]
+  [document {:keys [at atom bonds angle flip? join] :or {angle 0} :as options}]
   (when-not (and (js/Number.isInteger bonds) (<= 1 bonds max-chain-bonds))
     (throw (ex-info "A chain needs between 1 and 128 bonds" {})))
   (when (and atom (not (get-in document [:nodes atom])))
@@ -540,16 +603,11 @@
   (when (and join (or (= atom join) (not (get-in document [:nodes join]))))
     (throw (ex-info "The chain's endpoint must be another existing atom" {})))
   (let [start (if atom (get-in document [:nodes atom :pos]) at)
-        flip? (cond (some? flip?) flip?
-                    join (preferred-join-flip? document start atom join bonds)
-                    :else (preferred-flip? document atom angle))
-        points (chain-points start bonds (get-in document [:style :bond-length]) angle flip?)
-        points (if join (fit-chain points (get-in document [:nodes join :pos])) points)
-        before (m/all-items document)
-        [document first-id] (if atom [document atom] (m/add-atom document start))
-        [document ids] (reduce (fn [[doc ids] [i point]]
-                                 (let [[doc id] (if (and join (= i (dec bonds))) [doc join] (m/add-atom doc point))]
-                                   [(draw-bond doc (peek ids) id {}) (conj ids id)]))
-                               [document [first-id]] (map-indexed vector (rest points)))]
-    {:document document :atoms ids
-     :selection (into (set/difference (m/all-items document) before) (map #(vector :nodes %) ids))}))
+        {:keys [atoms] :as result}
+        (if join
+          (fitted-chain document start options)
+          (let [flip? (if (some? flip?) flip? (preferred-flip? document atom angle))
+                points (chain-points start bonds (get-in document [:style :bond-length]) angle flip?)]
+            (add-chain-path document atom nil points)))]
+    (assoc result :selection (into (set/difference (m/all-items (:document result)) (m/all-items document))
+                                   (map #(vector :nodes %) atoms)))))

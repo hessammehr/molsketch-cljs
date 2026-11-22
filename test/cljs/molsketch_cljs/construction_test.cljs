@@ -418,6 +418,27 @@
     (is (= [points (mapv (fn [[x y]] [x (- y)]) points)]
            (sort-by #(second (% 1)) (map build [{:flip? false} {:flip? true}]))))))
 
+(deftest fitted-chains-avoid-crossings-and-coincident-atoms
+  (let [base (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [50 0]}})
+        options {:atom 1 :join 2 :bonds 4}
+        positions (fn [{:keys [document atoms]}] (mapv #(get-in document [:nodes % :pos]) atoms))
+        initial (positions (construction/chain base options))
+        other-side (mapv (fn [[x y]] [x (- y)]) initial)
+        [x y :as apex] (initial 1)
+        midpoint (v/scale apex 0.5)]
+    (doseq [[a b] [[(v/translate midpoint [0 -2]) (v/translate midpoint [0 2])]
+                    [(v/translate apex [0 -2]) (v/translate apex [0 2])]
+                    [apex (v/scale apex 1.5)]]
+            :let [obstructed (-> base (assoc-in [:nodes 10 :pos] a) (assoc-in [:nodes 11 :pos] b) (m/connect 10 11))]]
+      (is (= other-side (positions (construction/chain obstructed options))))
+      (is (thrown-with-msg? js/Error #"Chain would cross the existing structure"
+                            (construction/chain obstructed (assoc options :flip? false))))
+      (is (= initial (positions (construction/chain obstructed (assoc options :flip? false :allow-crossings? true)))))
+      (is (= initial (positions (construction/chain obstructed (assoc options :alternate? true :allow-crossings? true))))))
+    (let [blocked (-> base (assoc-in [:nodes 10 :pos] apex) (assoc-in [:nodes 11 :pos] [x (- y)]))]
+      (is (thrown-with-msg? js/Error #"Chain would cross the existing structure"
+                            (construction/chain blocked options))))))
+
 (deftest extending-a-terminal-chain-preserves-its-zigzag
   (let [{first-doc :document ids :atoms} (construction/chain m/blank {:at [0 0] :bonds 3})
         {extended :document more :atoms} (construction/chain first-doc {:atom (peek ids) :bonds 4})

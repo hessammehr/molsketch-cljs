@@ -536,8 +536,10 @@
 
 (defn- construction-error [error]
   (let [message (.-message error)
-        {:keys [ring-collision side feature]} (ex-data error)]
+        {:keys [chain-collision ring-collision side feature]} (ex-data error)]
     (cond-> {:error message}
+      chain-collision (assoc :chain-collision chain-collision
+                             :error (str message " · Shift flips · Alt allows overlap"))
       ring-collision (assoc :ring-collision ring-collision
                             :error (str message
                                         (case feature
@@ -2013,8 +2015,8 @@
         near (or pointed (when-not (:alt modifiers) (snapped-join-atom base point endpoint view)))
         join (when-not (= near atom) near)
         options (cond-> (assoc parameters :at start :atom atom :join join)
-                  join (assoc :flip? (not= (boolean (:shift modifiers))
-                                           (construction/preferred-join-flip? base start atom join (:bonds parameters)))))
+                  join (assoc :flip? nil :alternate? (:shift modifiers)
+                              :allow-crossings? (:alt modifiers) :allow-overlap? (:alt modifiers)))
         result (build-chain base options)]
     (cond-> result (and join (not= base (:document result))) (assoc :connect-to join))))
 
@@ -2331,7 +2333,7 @@
           document (mechanism-arrows/reflow-edited-ink base document)
           {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base document)]
       (cond-> (update state :gesture #(-> % (assoc :preview document :reaction-spacing-message (reaction-spacing-message reflow))
-                                         (dissoc :error :ring-collision :attachment :fusion :shared-atom :connect-to :replaced-hydrogens)))
+                                         (dissoc :error :chain-collision :ring-collision :attachment :fusion :shared-atom :connect-to :replaced-hydrogens)))
         (and error (= error (:message state))) (dissoc :message)
         selection (assoc-in [:gesture :selection] selection)
         attachment (assoc-in [:gesture :attachment] attachment)
@@ -2342,7 +2344,7 @@
     (catch :default error
       (let [failure (construction-error error)]
         (-> state
-            (update :gesture #(merge (dissoc % :preview :ring-collision :attachment :fusion :shared-atom :connect-to
+            (update :gesture #(merge (dissoc % :preview :chain-collision :ring-collision :attachment :fusion :shared-atom :connect-to
                                               :reaction-spacing-message :replaced-hydrogens) failure))
             (assoc :message (:error failure)))))))
 

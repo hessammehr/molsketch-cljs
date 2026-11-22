@@ -3117,13 +3117,17 @@ test("contract a filled seven-membered lactone and keep its nearby wedge", async
   await tool("Select");
   await canvas.click({ button: "right", position: { x: 392, y: 235 } });
   await page.getByRole("menuitem", { name: "Insert atom…", exact: true }).click();
+  const insertion = page.getByRole("region", { name: "Insert atom preview", exact: true });
+  const oxygens = canvas.getByText("O", { exact: true });
+  await insertion.waitFor();
   await canvas.press("o");
+  await oxygens.nth(1).waitFor();
   await canvas.press("Enter");
+  await insertion.waitFor({ state: "detached" });
   await countBonds(9);
   const caption = page.getByRole("status");
   const lactone = await lineGeometry(canvas);
   const expanded = await fill.getAttribute("points");
-  const oxygens = canvas.getByText("O", { exact: true });
   const file = tools.getByText("File", { exact: true });
   const save = async (format, base = "contracted-lactone") => {
     await file.click();
@@ -10380,15 +10384,15 @@ test("block a crowded decalin template and fuse its clear outside edge", async t
   }
 });
 
-async function dropTemplatePanel(page, canvas, [clientX, clientY], width, height) {
-  const transfer = await page.evaluateHandle(({ width, height }) => {
+async function dropTemplatePanel(page, canvas, [clientX, clientY], width, height, labelled = true) {
+  const transfer = await page.evaluateHandle(({ width, height, labelled }) => {
     const source = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}pt" height="${height}pt" viewBox="0 0 ${width} ${height}">` +
       `<rect width="${width}" height="${height}" rx="1" fill="#E7EEE1"/>` +
-      '<text x="1.8" y="5" font-size="4">TLC</text></svg>';
+      (labelled ? '<text x="1.8" y="5" font-size="4">TLC</text>' : '') + '</svg>';
     const data = new DataTransfer();
     data.items.add(new File([source], "template-panel.svg", { type: "image/svg+xml" }));
     return data;
-  }, { width, height });
+  }, { width, height, labelled });
   await canvas.dispatchEvent("drop", { dataTransfer: transfer, clientX, clientY });
   await transfer.dispose();
   const panel = canvas.locator("[data-svg-artwork]");
@@ -13556,6 +13560,93 @@ test("aim a fitted alkyl chain into the open angle at an oxygen", async t => {
   near(Math.abs(first[2] - first[0]), 0);
   near(Math.abs(last[3] - last[1]) / bondLength(last), 0.5, 1e-5);
   assert.equal((await save("smiles")).buffer.toString().trim(), "CCCCOC");
+});
+
+test("fit a chain around foreground artwork and preview a deliberate overlap", async t => {
+  const { page, canvas, tools, tool, drag, click, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const target = canvas.locator("[data-connect-to]");
+  const blocked = canvas.locator('[data-chain-preview="blocked"]');
+  await tool("Bond");
+  await drag([229, 300], [265, 300]);
+  await drag([389, 300], [425, 300]);
+  await countBonds(2);
+  const original = await lineGeometry(canvas);
+  const from = await lineEnd(canvas, 0, 2);
+  const to = await lineEnd(canvas, 1, 1);
+  const fit = async () => {
+    await tool("Chain");
+    await page.mouse.move(...from);
+    await page.mouse.down();
+    await page.mouse.move(...to, { steps: 6 });
+    await target.waitFor();
+    await status.getByText(/Release to join · Shift flips · Alt allows overlap/).waitFor();
+    await countBonds(6);
+  };
+  await fit();
+  const initialFit = (await lineGeometry(canvas)).slice(2);
+  const apex = await lineEnd(canvas, 2, 2);
+  assert.ok(Math.abs(apex[1] - from[1]) > 10);
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await countBonds(2);
+
+  await tool("Select");
+  await dropTemplatePanel(page, canvas, apex, 6, 6, false);
+  await click(820, 456);
+  await fit();
+  assert.deepEqual((await lineGeometry(canvas)).slice(0, 2), original);
+  const clearFit = (await lineGeometry(canvas)).slice(2);
+  const y = initialFit[0][1];
+  assert.ok((initialFit[0][3] - y) * (clearFit[0][3] - y) < 0, "the chain should take the clear side");
+  near(clearFit[0][1], y);
+  near(clearFit.at(-1)[3], y);
+  clearFit.forEach((line, i) => near(bondLength(line), bondLength(initialFit[i])));
+
+  await page.keyboard.down("Shift");
+  await blocked.waitFor();
+  await status.getByText(/Chain would overlap foreground artwork/).waitFor();
+  await countBonds(2);
+  await screenshot(page, "chain-foreground-blocked.png");
+  await page.mouse.up();
+  await blocked.waitFor({ state: "detached" });
+  await page.keyboard.up("Shift");
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await fit();
+  await page.keyboard.down("Shift");
+  await blocked.waitFor();
+  await page.keyboard.down("Alt");
+  await countBonds(6);
+  await blocked.waitFor({ state: "detached" });
+  assert.deepEqual((await lineGeometry(canvas)).slice(2), initialFit);
+  await page.keyboard.up("Alt");
+  await blocked.waitFor();
+  await page.keyboard.up("Shift");
+  await countBonds(6);
+  assert.deepEqual((await lineGeometry(canvas)).slice(2), clearFit);
+  await page.mouse.up();
+  await target.waitFor({ state: "detached" });
+
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(2);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(6);
+  assert.deepEqual((await lineGeometry(canvas)).slice(2), clearFit);
+  await tool("Select");
+  await click(820, 456);
+  await screenshot(page, "chain-foreground-clear.png");
+
+  const save = format => saveChainFixture(page, tools, "chain-foreground", format);
+  const file = tools.getByText("File", { exact: true });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(6);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "CCCCCCC");
+  }
 });
 
 test("press 9 to sprout a pair of bonds in one undo step", async t => {
