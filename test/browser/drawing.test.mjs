@@ -9787,6 +9787,26 @@ test("block a crowded decalin template and fuse its clear outside edge", async t
     await picker.waitFor({ state: "detached" });
   };
   await armDecalin();
+  const empty = [900, 420];
+  const freePreview = canvas.locator("[data-template-free-preview]");
+  await click(...empty);
+  await countBonds(7);
+  await canvas.press("Enter");
+  await countBonds(7);
+  await page.getByRole("button", { name: "Choose join site…", exact: true }).waitFor();
+  await page.keyboard.down("Alt");
+  await freePreview.waitFor();
+  await countBonds(18);
+  await page.keyboard.up("Alt");
+  await freePreview.waitFor({ state: "detached" });
+  await countBonds(7);
+  await canvas.press("Alt+Enter");
+  await page.getByRole("status").getByText("Placed Decalin", { exact: true }).waitFor();
+  await countBonds(18);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(7);
+
+  await armDecalin();
   await page.mouse.move(seam.x, seam.y);
   const blocker = canvas.locator("[data-ring-crossing]");
   const blocked = canvas.locator("[data-template-blocked-edge]");

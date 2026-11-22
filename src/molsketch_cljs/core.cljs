@@ -820,7 +820,7 @@
             (and (= key "Enter") (= :bridge (:tool state)))
             (do (swap! app-state editor/place-bridge) true)
             (and (= key "Enter") (= :template (:tool state)))
-            (do (swap! app-state editor/place-template (insert-position session)) true)
+            (do (swap! app-state editor/place-template (insert-position session) (drawing-modifiers event)) true)
             (= key "Enter") (do (edit-item! session) true)
             (and (= lower "i") (.-shiftKey event) (not (.-altKey event)))
             (do (when-not (.-repeat event)
@@ -2567,7 +2567,7 @@
     (when (pos? replaced)
       (str " · Replaces " replaced (if (= 1 replaced) " hydrogen" " hydrogens")))))
 
-(defn- template-status [{:keys [gesture template-preview template]}]
+(defn- template-status [{:keys [gesture template-preview template template-point template-modifiers]}]
   (let [{:keys [attachment fusion shared-atom error replaced-hydrogens]} (or gesture template-preview)
         action (if gesture "Release to " "Click or press Enter to ")]
     (cond
@@ -2577,7 +2577,8 @@
                                    :else "attach")
                       (hydrogen-replacement-note replaced-hydrogens))
       fusion (str action "fuse · [ / ] switch side")
-      shared-atom (str action "share the atom" (hydrogen-replacement-note replaced-hydrogens)))))
+      shared-atom (str action "share the atom" (hydrogen-replacement-note replaced-hydrogens))
+      (and template-point (:alt template-modifiers) (not (:branch template))) (str action "place freely"))))
 
 (def ^:private bracket-annotation-hint "+ / − adjusts bracket charge · Shift+G toggles ‡")
 
@@ -2941,10 +2942,10 @@
                (when (or ring-document fill-document) document))
            (str id-prefix "-canvas")]
           (when (and (= :template (:tool state)) (:template-point state) (nil? (:gesture state)) (nil? preview)
-                     (not (get-in state [:template :branch])))
+                     (editor/template-free-placement? state))
             (let [{:keys [fragment angle import-source]} (:template state)
                   positioned (if import-source templates/positioned-import templates/positioned)]
-              [:g {:opacity 0.45 :pointer-events "none"}
+              [:g {:opacity 0.45 :pointer-events "none" :data-template-free-preview true}
                (drawing/structure (positioned fragment (:template-point state) angle) nil (str id-prefix "-placement"))]))
           (cond
             (:alternative-edit state) [alternative-overlay document (:alternative-edit state) zoom]

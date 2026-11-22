@@ -1030,6 +1030,37 @@
     (is (= (place-freely {}) (place-freely {:alt true})))
     (is (= 2 (count (m/components (place-freely {})))))))
 
+(deftest explicit-template-sites-prevent-accidental-free-placement
+  (let [template (templates/find-template :decalin m/default-style)
+        base (-> m/blank
+                 (assoc :nodes {1 {:pos [70 55]} 2 {:pos [70 71]} 4 {:pos [140 50] :elem :O}})
+                 (m/connect 1 2))
+        aim [70 63]
+        away [120 90]
+        armed (-> (e/create base) (e/arm-template template) (e/choose-template-site [:bonds 20]))
+        missing (e/pointer-move armed away {})
+        click (-> missing (e/pointer-down away {}) (e/pointer-up away {}))
+        wrong-kind (-> armed (e/pointer-down [140 50] {}) (e/pointer-up [140 50] {}))
+        free (e/place-template missing away {:alt true})
+        aborted-bypass (-> missing (e/pointer-down away {:alt true}) (e/pointer-up away {}))
+        fused (-> missing (e/pointer-down away {}) (e/pointer-move aim {}) (e/pointer-up aim {}))
+        shared (-> (e/create base) (e/arm-template template) e/toggle-template-sharing (e/pointer-move away {}))
+        automatic (e/choose-template-site armed nil)]
+    (is (not (e/template-free-placement? missing)))
+    (is (not (e/template-free-placement? shared)))
+    (is (e/template-free-placement? (e/refresh-modifiers missing {:alt true})))
+    (doseq [blocked [click wrong-kind aborted-bypass (e/place-template missing away) (e/place-template shared away)]]
+      (is (= base (e/document blocked)))
+      (is (empty? (get-in blocked [:history :past])))
+      (is (= :template (:tool blocked))))
+    (is (re-find #"destination bond" (:message wrong-kind)))
+    (is (= 3 (count (m/components (e/document free)))))
+    (is (= 2 (count (m/components (e/document fused)))))
+    (is (= 11 (count (:bonds (e/document fused)))))
+    (is (= base (e/document (e/undo free)) (e/document (e/undo fused))))
+    (is (e/template-free-placement? automatic))
+    (is (= (e/document free) (e/document (e/place-template automatic away))))))
+
 (deftest template-snap-previews-the-connection-and-commits-once
   (let [base (-> m/blank
                  (assoc :nodes {1 {:pos [25 65] :elem :C} 2 {:pos [40 65] :elem :O}})

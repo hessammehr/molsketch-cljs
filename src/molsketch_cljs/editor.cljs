@@ -472,13 +472,25 @@
     :share "Click a matching terminal atom to share it · Drag to aim · Alt places freely"
     :nodes "Click an atom to attach · Drag to aim · Alt places freely"
     :bonds "Click a destination bond · [ / ] switch side · Alt places freely"
-    "Drop on an atom to attach · drop on a bond to fuse · Alt places freely"))
+    "Click to place · Point at an atom to attach or a bond to fuse · Alt places freely"))
 
-(defn arm-template [state {:keys [fragment join-kind anchor share-atom?] :as template}]
+(defn- template-join-mode [{:keys [share-atom? join-kind]}]
+  (if share-atom? :share join-kind))
+
+(defn- missing-template-target [{:keys [branch relocate] :as template} {:keys [alt]}]
+  (cond
+    relocate "Choose an atom for the moved branch"
+    branch "Choose an atom for the copied branch"
+    (not alt) (some-> (template-join-mode template) template-join-hint)))
+
+(defn template-free-placement? [{:keys [template template-modifiers]}]
+  (nil? (missing-template-target template template-modifiers)))
+
+(defn arm-template [state {:keys [fragment anchor] :as template}]
   (let [template (cond-> (assoc template :angle 0 :default-anchor anchor)
                    (not (contains? template :snap?)) (assoc :snap? (boolean (templates/join-sites? fragment))))]
-    (-> state cancel (dissoc :template-point :reaction-edit)
-        (assoc :template template :tool :template :hover nil :message (template-join-hint (if share-atom? :share join-kind))))))
+    (-> state cancel (dissoc :template-point :template-modifiers :reaction-edit)
+        (assoc :template template :tool :template :hover nil :message (template-join-hint (template-join-mode template))))))
 
 (defn arm-branch-placement [state bond side move?]
   (let [template (templates/branch-template (document state) bond side)]
@@ -532,8 +544,8 @@
                                           " · Drag to try another placement · Hold Alt to allow it")))
       side (assoc :side side))))
 
-(defn template-placement [document {:keys [fragment anchor angle edge side import-source join-kind branch share-atom? relocate]}
-                          position [kind id] direction & [{:keys [alt align]}]]
+(defn template-placement [document {:keys [fragment anchor angle edge side import-source branch share-atom? relocate] :as template}
+                          position [kind id] direction & [{:keys [align] :as modifiers}]]
   (let [turn (if (some? direction) 0 angle)]
     (case kind
       :nodes (if relocate
@@ -547,8 +559,7 @@
                                               :branch branch :allow-overlap? align})))
       :bonds (templates/fuse document fragment id {:edge edge :side (or direction side) :allow-overlap? align})
       (let [place (if import-source templates/place-import templates/place)
-            _ (when branch (throw (ex-info (if relocate "Choose an atom for the moved branch" "Choose an atom for the copied branch") {})))
-            _ (when (and import-source (not alt) join-kind) (throw (ex-info (template-join-hint join-kind) {})))
+            _ (when-let [message (missing-template-target template modifiers)] (throw (ex-info message {})))
             [document selection] (place document fragment position (or direction angle))]
         {:document document :selection selection :position position}))))
 
@@ -568,15 +579,6 @@
                      :message (import-message (str (cond fusion "Fused " shared-atom "Joined " attachment "Attached " :else "Placed ") name)
                                               import-source))
         (and import-source position) (assoc :last-insert {:pos position :cursor (:cursor state)})))))
-
-(defn place-template [state position]
-  (if (:gesture state) state
-      (try
-        (let [position (or (:template-point state) position)]
-          (commit-template state (template-placement (document state) (:template state) position
-                                                     (get-in state [:template-preview :target]) nil
-                                                     (:template-modifiers state))))
-        (catch :default error (assoc state :message (.-message error))))))
 
 (defn selected-arrow [state]
   (let [[item & others] (or (seq (:selection state)) (when-let [hover (:hover state)] [hover]))
@@ -976,6 +978,16 @@
                         (catch :default error (construction-error error)))]
         (assoc state :template-preview (assoc result :target target :base drawing :template template))))))
 
+(defn place-template [state position & [modifiers]]
+  (if (:gesture state) state
+      (let [point (:template-point state)
+            modifiers (or modifiers (:template-modifiers state))
+            template (:template state)
+            target (when point (template-target template (target state point) modifiers))]
+        (try
+          (commit-template state (template-placement (document state) template (or point position) target nil modifiers))
+          (catch :default error (assoc state :message (:error (construction-error error))))))))
+
 (defn import-placement-hint [snap?]
   (str "Click or press Enter to place · [ / ] rotate · Esc cancels"
        (when snap? " · Shift snaps to atoms or bonds")))
@@ -987,8 +999,7 @@
 
 (defn toggle-template-sharing [state]
   (let [template (update (:template state) :share-atom? not)
-        mode (if (:share-atom? template) :share (:join-kind template))
-        state (assoc state :template template :message (template-join-hint mode))]
+        state (assoc state :template template :message (template-join-hint (template-join-mode template)))]
     (if-let [point (:template-point state)]
       (hover-template state point (:template-modifiers state))
       state)))
@@ -1002,7 +1013,7 @@
                           (= :bonds kind) (assoc :edge id :join-kind kind))))
         state (cond-> state
                 (not (template-share-available? (:template state))) (update :template dissoc :share-atom?))
-        mode (if (get-in state [:template :share-atom?]) :share kind)
+        mode (template-join-mode (:template state))
         state (assoc state :message (if (and (nil? mode) (import-placement? state))
                                       (import-placement-hint true) (template-join-hint mode)))]
     (if-let [point (:template-point state)]
@@ -2617,7 +2628,7 @@
       :erase (if (seq (get-in state [:gesture :erased])) (commit state doc) (cancel state))
       :element (finish-element state)
       :template (if (get-in state [:gesture :error])
-                  (cancel state)
+                  (repoint (cancel state))
                   (commit-template state (assoc (:gesture state) :document doc)))
       (:box :lasso) (assoc (cancel state) :selection (get-in state [:gesture :selection-preview]))
       (cancel state))))
