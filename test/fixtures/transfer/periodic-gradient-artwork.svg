@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="148" viewBox="0 0 240 148">
+  <defs>
+    <linearGradient id="bands" gradientUnits="userSpaceOnUse" x1="40" x2="67" spreadMethod="repeat">
+      <stop offset=".12" stop-color="#a4d3dd"/>
+      <stop offset=".48" stop-color="#4e7f9a"/>
+      <stop offset=".48" stop-color="#44426a"/>
+      <stop offset=".88" stop-color="#7668a0"/>
+    </linearGradient>
+    <linearGradient id="mirror" href="#bands" spreadMethod="reflect" gradientTransform="rotate(15 57 31)"/>
+    <radialGradient id="ripples" cx=".51" cy=".47" r=".22" fx=".46" fy=".44" fr=".035" spreadMethod="repeat">
+      <stop offset="0" stop-color="#e9f3ef"/>
+      <stop offset=".58" stop-color="#8bbcb4"/>
+      <stop offset="1" stop-color="#347781"/>
+    </radialGradient>
+    <radialGradient id="echo" href="#ripples" spreadMethod="reflect" gradientTransform="rotate(-24 .5 .5)"/>
+    <clipPath id="trim">
+      <rect x="8" y="67" width="105" height="71" rx="12"/>
+    </clipPath>
+  </defs>
+  <rect x="8" y="10" width="105" height="48" rx="9" fill="url(#bands)"/>
+  <rect x="127" y="10" width="105" height="48" rx="9" fill="url(#mirror)"/>
+  <path d="M3 65H118V141H3Z M39 92H64V113H39Z" clip-path="url(#trim)" fill-rule="evenodd" fill="url(#ripples)"/>
+  <rect x="127" y="67" width="105" height="71" rx="12" fill="url(#echo)"/>
+  <circle cx="235" cy="143" r="3" fill="#407d88"/>
+</svg>

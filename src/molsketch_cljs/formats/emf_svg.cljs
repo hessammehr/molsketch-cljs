@@ -209,10 +209,10 @@
     [[from start] [to end]]))
 
 (defn- gradient-paint [{:keys [ids viewport style]} id segments key]
-  (let [{:keys [tag attrs stops interpolation]} (gradient-definition ids id #{})]
-    (when-not (and tag (= "pad" (:spreadMethod attrs "pad"))
-                   (#{"sRGB" "auto"} interpolation))
-      (throw (ex-info "SVG gradients or patterns outside padded sRGB gradients" {})))
+  (let [{:keys [tag attrs stops interpolation]} (gradient-definition ids id #{})
+        spread (:spreadMethod attrs "pad")]
+    (when-not (and tag (#{"pad" "repeat" "reflect"} spread) (#{"sRGB" "auto"} interpolation))
+      (throw (ex-info "SVG patterns or unsupported gradient settings" {})))
     (when (< (alpha (style ({:fill :fill-opacity :stroke :stroke-opacity} key))) 1)
       (throw (ex-info (str "transparent SVG gradient " (name key) "s") {})))
     (let [object-space? (not= "userSpaceOnUse" (:gradientUnits attrs))
@@ -229,7 +229,7 @@
                     gradient-transform)]
       (when context
         (if (inverse context)
-          (assoc geometry :matrix context :stops (gradient-stops stops))
+          (assoc geometry :matrix context :spread spread :stops (gradient-stops stops))
           (throw (ex-info "singular SVG gradient transforms" {})))))))
 
 (defn- path-paint [{:keys [style warn!] :as context} segments key]

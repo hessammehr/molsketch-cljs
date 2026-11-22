@@ -140,6 +140,24 @@
 (defn- rgb-hex [channels]
   (str "#" (apply str (map #(.padStart (.toString (js/Math.round %) 16) 2 "0") channels))))
 
+(def ^:private periodic-band-limit 2048)
+
+(defn- gradient-complexity-error []
+  (ex-info "SVG repeating gradients with too many vector bands" {}))
+
+(defn- periodic-stops [stops spread minimum maximum]
+  (let [begin (js/Math.floor minimum)
+        end (js/Math.ceil maximum)
+        forward (into [[0 (second (first stops))]] (conj stops [1 (second (peek stops))]))
+        backward (mapv (fn [[offset colour]] [(- 1 offset) colour]) (rseq forward))]
+    (when (or (not (every? js/Number.isSafeInteger [begin end]))
+              (> (* (- end begin) (count forward)) periodic-band-limit))
+      (throw (gradient-complexity-error)))
+    (into [] (mapcat (fn [period]
+                       (map (fn [[offset colour]] [(+ period offset) colour])
+                            (if (and (= spread "reflect") (odd? period)) backward forward))))
+          (range begin end))))
+
 (defn- gradient-shades [stops minimum maximum]
   (let [[first-stop first-colour] (first stops)
         [last-stop last-colour] (peek stops)
@@ -157,7 +175,15 @@
                 weight (/ (- (+ start mid) left) (- right left))]]
       [(+ start edge) (rgb-hex (map + a (map #(* weight %) delta)))])))
 
-(defn- linear-region [polygons {:keys [matrix axis stops]}]
+(defn- visible-shades [stops spread minimum maximum]
+  (if (= spread "pad")
+    (gradient-shades stops minimum maximum)
+    (let [stops (periodic-stops stops spread minimum maximum)
+          shades (vec (take (inc periodic-band-limit) (gradient-shades stops minimum maximum)))]
+      (when (> (count shades) periodic-band-limit) (throw (gradient-complexity-error)))
+      shades)))
+
+(defn- linear-region [polygons {:keys [matrix axis stops spread]}]
   (when (and (seq polygons) (seq stops))
     (let [[from to] axis
           direction (v/displacement from to)
@@ -177,7 +203,7 @@
               place (fn [along across]
                       (svg/project matrix
                                    (v/translate from (v/translate (v/scale direction along) (v/scale normal across)))))
-              shades (gradient-shades stops (- left epsilon) (+ right epsilon))]
+              shades (visible-shades stops spread (- left epsilon) (+ right epsilon))]
           ;; Paint each shade over the previous one to keep antialiased strip
           ;; boundaries opaque in readers that render the paths separately.
           (into [(polygon-ink polygons (second (first shades)))]
@@ -190,7 +216,23 @@
                           (polygon-ink (intersection polygons #js [strip] nil) colour))))
                 (rest shades)))))))
 
-(defn- radial-region [polygons {:keys [matrix circles stops]}]
+(defn- periodic-radial-range [polygons matrix [[from start] [to end]]]
+  (let [growth (- end start)
+        drift (v/distance from to)
+        speed (- growth drift)
+        inverse (svg/inverse matrix)]
+    (when-not (pos? speed)
+      (throw (ex-info "SVG repeating radial gradients with tangent focal circles" {})))
+    (when-not inverse
+      (throw (ex-info "singular SVG gradient transforms" {})))
+    (let [minimum (/ (- start) growth)
+          farthest (apply max (map #(v/distance from (svg/project inverse %))
+                                   (v/box-corners (:bounds (region polygons)))))
+          ;; Each circle encloses a disc centred on the focus of radius start + speed * t.
+          maximum (max 1 (/ (- farthest start) speed))]
+      [minimum maximum])))
+
+(defn- radial-region [polygons {:keys [matrix circles stops spread]}]
   (when (and (seq polygons) (seq stops))
     (let [[[from start] [to end]] circles
           outer-ink (polygon-ink polygons (rgb-hex (second (peek stops))))]
@@ -198,7 +240,10 @@
         (or (= 1 (count stops)) (zero? end)) [outer-ink]
         (= (first circles) (peek circles)) nil
         :else
-        (let [radius (* (scale-bound matrix) end)
+        (let [padded? (= spread "pad")
+              [minimum maximum] (if padded? [0 1] (periodic-radial-range polygons matrix circles))
+              shades (vec (visible-shades stops spread minimum maximum))
+              radius (* (scale-bound matrix) (+ start (* maximum (- end start))))
               arc-limit (js/Math.sqrt (/ (* 2 tolerance) radius))
               samples (min 512 (max 24 (js/Math.ceil (/ js/Math.PI arc-limit))))
               directions (mapv #(v/rotate-degrees [1 0] (/ (* % 360) samples)) (range samples))
@@ -209,9 +254,9 @@
                                           directions))))
               colour-inside (fn [[edge colour]]
                               (polygon-ink (intersection polygons #js [(disc edge)] nil) colour))
-              shades (gradient-shades stops 0 1)
-              bands (mapv (fn [[_ colour] [edge]] [edge colour]) shades (concat (rest shades) [[1]]))
-              layers (cond-> (rseq bands) (pos? start) (concat [[0 (rgb-hex (second (first stops)))]]))]
+              bands (mapv (fn [[_ colour] [edge]] [edge colour]) shades (concat (rest shades) [[maximum]]))
+              layers (cond-> (rseq bands) (and padded? (pos? start)) (concat [[0 (rgb-hex (second (first stops)))]]))
+              outer-ink (if padded? outer-ink (assoc-in outer-ink [:style :fill] (second (peek shades))))]
           ;; Nest the discs so separate antialiased fills cannot expose the backdrop between bands.
           (into [outer-ink] (keep colour-inside) layers))))))
 

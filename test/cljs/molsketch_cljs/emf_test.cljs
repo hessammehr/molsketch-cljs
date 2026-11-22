@@ -148,12 +148,12 @@
 
 (deftest an-unsupported-svg-paint-does-not-discard-supported-strokes
   (let [document (svg/read (str "<svg width='50' height='40' xmlns='http://www.w3.org/2000/svg'>"
-                                "<defs><radialGradient id='shade' spreadMethod='reflect'><stop stop-color='red'/></radialGradient></defs>"
+                                "<defs><radialGradient id='shade'><stop stop-color='red' stop-opacity='0.5'/></radialGradient></defs>"
                                 "<path d='M5 5 H45 V35 H5 Z' fill='url(#shade)' stroke='#21773F'/>"
                                 "</svg>"))
         {:keys [bytes warnings]} (emf/export document)
         types (map first (records bytes))]
-    (is (some #(str/includes? % "SVG gradients or patterns") warnings))
+    (is (some #(str/includes? % "transparent SVG gradient stops") warnings))
     (is (some #{(emf/record-types :stroke-path)} types))
     (is (not-any? #{(emf/record-types :fill-path)} types))))
 
@@ -270,6 +270,48 @@
     (is (every? #(< (abs %) 4) (map - [64 0 255] (colour-at [23.5 30]))))
     (is (> (first (colour-at [27.15 30])) 245) "The approach to the half-way stop is still red")
     (is (= 255 (peek (colour-at [26.85 30]))) "The next band starts at the same half-way stop")))
+
+(deftest periodic-svg-gradients-extend-on-both-sides-of-the-original-band
+  (let [source [:svg {:width 114 :height 100 :viewBox "0 0 114 100" :overflow "visible"}
+                [:defs
+                 [:linearGradient {:id "repeat" :gradientUnits "userSpaceOnUse" :x1 30 :x2 50 :spreadMethod "repeat"}
+                  [:stop {:offset 0.2 :stop-color "#ff0000"}]
+                  [:stop {:offset 0.8 :stop-color "#0000ff"}]]
+                 [:linearGradient {:id "reflect" :href "#repeat" :spreadMethod "reflect"}]
+                 [:radialGradient {:id "radial" :gradientUnits "userSpaceOnUse" :cx 55 :cy 72 :r 20
+                                   :fx 53 :fr 8 :spreadMethod "repeat"}
+                  [:stop {:stop-color "#ff0000"}]
+                  [:stop {:offset 1 :stop-color "#0000ff"}]]]
+                [:rect {:width 114 :height 18 :fill "url(#repeat)"}]
+                [:rect {:y 20 :width 114 :height 18 :fill "url(#reflect)"}]
+                [:path {:d "M0 44H114V100H0Z M24 63H36V79H24Z" :fill-rule "evenodd" :fill "url(#radial)"}]]
+        warn! (fn [warning] (throw (js/Error. warning)))
+        shapes (emf-clip/prepare (emf-svg/scene source warn! (constantly {})) warn! (constantly {}))
+        colour-at (partial shade-at shapes)
+        close? (fn [rgb point]
+                 (when-let [actual (colour-at point)]
+                   (every? #(< (abs %) 4) (map - rgb actual))))]
+    (doseq [x [12 32 52 72 92 112]]
+      (is (= [255 0 0] (colour-at [x 10]))))
+    (is (= [0 0 255] (colour-at [29.9 10])))
+    (is (= [255 0 0] (colour-at [30.1 10])))
+    (doseq [x [12 52 92]] (is (= [0 0 255] (colour-at [x 29]))))
+    (doseq [x [32 72 112]] (is (= [255 0 0] (colour-at [x 29]))))
+    (is (close? [135 0 120] [53.5 72.5]))
+    (is (close? [173 0 82] [79.5 72.5]))
+    (is (close? [137 0 118] [95.5 72.5]))
+    (is (nil? (colour-at [30 71])))))
+
+(deftest an-excessively-dense-periodic-gradient-reports-an-omission
+  (let [document (svg/read (str "<svg width='50' height='40' xmlns='http://www.w3.org/2000/svg'>"
+                                "<defs><linearGradient id='shade' gradientUnits='userSpaceOnUse' x2='0.001' spreadMethod='repeat'>"
+                                "<stop stop-color='red'/><stop offset='1' stop-color='blue'/></linearGradient></defs>"
+                                "<path d='M5 5 H45 V35 H5 Z' fill='url(#shade)' stroke='#21773F'/></svg>"))
+        {:keys [bytes warnings]} (emf/export document)
+        types (map first (records bytes))]
+    (is (some #(str/includes? % "repeating gradients with too many vector bands") warnings))
+    (is (some #{(emf/record-types :stroke-path)} types))
+    (is (not-any? #{(emf/record-types :fill-path)} types))))
 
 (deftest radial-svg-degeneracy-and-unsupported-focus-preserve-other-artwork
   (let [source [:svg {:width 60 :height 30 :overflow "visible"}
