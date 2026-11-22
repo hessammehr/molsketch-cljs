@@ -753,16 +753,17 @@
 
 (defn hit [document point radius]
   (let [atom (atom-at document point radius :pick)
-        [distance object] (selection/object-hit document point (if atom 1e-8 radius))
         [bond-distance bond] (when-not atom (selection/bond-hit document point radius))
-        chemistry (cond atom [:nodes atom] bond [:bonds bond])]
+        chemistry (cond atom [:nodes atom] bond [:bonds bond])
+        ink (selection/object-ink-hit document point (if atom 1e-8 radius))
+        [distance object] (if (or chemistry (second ink)) ink (selection/object-hit document point radius))]
     (if (and object (or (nil? chemistry)
                         (and (if atom (zero? distance) (<= distance bond-distance))
                              (drawing/object-above? document object chemistry))))
       [:objects object] chemistry)))
 
 (defn- covering-object [document point item & [include?]]
-  (let [[distance id] (selection/object-hit document point 1e-8 include?)]
+  (let [[distance id] (selection/object-ink-hit document point 1e-8 include?)]
     (when (and id (zero? distance) (drawing/object-above? document id item)) [:objects id])))
 
 (defn- visible-atom-at [document point radius mode]

@@ -7,6 +7,7 @@
             [molsketch-cljs.model :as m]
             [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.stroke :as stroke]
+            [molsketch-cljs.svg-artwork :as svg-artwork]
             [molsketch-cljs.util :as v]))
 
 (defn inside-box? [[left top right bottom] [x y]]
@@ -17,6 +18,17 @@
 
 (defn- outline [vertices]
   {:box (v/points-box vertices) :edges (polygon-edges vertices)})
+
+(defonce ^:private svg-coverage-cache (js/WeakMap.))
+
+(defn- coverage-outline [object]
+  (if (.has svg-coverage-cache object)
+    (.get svg-coverage-cache object)
+    (let [coverage (when-some [contours (svg-artwork/painted-polygons object)]
+                     (cond-> {:edges (into [] (mapcat polygon-edges) contours)}
+                       (seq contours) (assoc :box (v/points-box (mapcat identity contours)))))]
+      (.set svg-coverage-cache object coverage)
+      coverage)))
 
 (def ^:private boundary-slop 1e-8)
 
@@ -262,15 +274,30 @@
         (.set front-objects-cache document entries)
         entries)))
 
-(defn object-hit [document point radius & [include?]]
+(defn- nearest-object [document point radius include? distance-at]
   (reduce (fn [[nearest _ :as best] [id object :as entry]]
             (let [distance (when (and (not (:bracket-members object)) (or (nil? include?) (include? object)))
-                             (object-distance document point nearest entry))]
+                             (distance-at document point nearest entry))]
               (cond
                 (= 0 distance) (reduced [0 id])
                 (and distance (< distance nearest)) [distance id]
                 :else best)))
           [radius nil] (front-objects document)))
+
+(defn object-hit [document point radius & [include?]]
+  (nearest-object document point radius include? object-distance))
+
+(defn- object-ink-distance [document point limit [_ {:keys [kind] :as object} :as entry]]
+  (let [distance (object-distance document point limit entry)]
+    (if (and (#{:svg-artwork :math-formula} kind)
+             (or (< distance limit) (svg-artwork/overflow-visible? object)))
+      (if-let [coverage (coverage-outline object)]
+        (when (:box coverage) (outline-distance coverage point limit))
+        distance)
+      distance)))
+
+(defn object-ink-hit [document point radius & [include?]]
+  (nearest-object document point radius include? object-ink-distance))
 
 (defn object-hits [document point radius & [include?]]
   (sort-by first (for [[id object :as entry] (front-objects document)
@@ -309,7 +336,8 @@
 (defonce ^:private sweep-artwork-cache (js/WeakMap.))
 
 (defn- object-sweep-outlines [document id {:keys [kind] :as object} {:keys [paths label-boxes ink]}]
-  (let [style (drawing/style document object)]
+  (let [style (drawing/style document object)
+        frame #(outline (or (:points (first paths)) (v/box-corners (object-box document id))))]
     (case kind
       :arrow (:polygons @ink)
       :shape (let [[_ attrs] (shapes/artwork object style)]
@@ -317,10 +345,10 @@
       :bracket (let [stroke {:stroke (:color style) :stroke-width (:line-width style)}]
                  (concat (map (comp outline v/box-corners) label-boxes)
                          (mapcat #(path-sweep-outlines % false stroke nil) paths)))
-      (:text :plus :svg-artwork :raster-artwork :math-formula)
-      (if-let [path (first paths)]
-        [(outline (:points path))]
-        [(outline (v/box-corners (object-box document id)))])
+      (:svg-artwork :math-formula) (if-let [painted (coverage-outline object)]
+                                    (when (:box painted) [painted])
+                                    [(frame)])
+      (:text :plus :raster-artwork) [(frame)]
       nil)))
 
 (defn- sweep-artwork [document]

@@ -4,8 +4,7 @@
             [molsketch-cljs.formats.emf-bitmap :as bitmap]
             [molsketch-cljs.formats.emf-clip :as clipping]
             [molsketch-cljs.formats.emf-svg :as embedded-svg]
-            [molsketch-cljs.raster-artwork :as raster]
-            [molsketch-cljs.typography :as typography]))
+            [molsketch-cljs.raster-artwork :as raster]))
 
 ;; The reference device is 10 inches square at 3600 dpi. Logical positions
 ;; therefore have a resolution of 1/50 pt, independent of the output device.
@@ -107,21 +106,8 @@
     (utf16! view 40 (subs family 0 (min 31 (count family))))
     bytes))
 
-(defn- font-settings [{:keys [font-family font-weight font-style]}]
-  {:family (-> (str/split font-family #",\s*") first (str/replace #"^['\"]|['\"]$" ""))
-   :bold? (boolean (#{"bold" "600" "700" "800" "900"} font-weight))
-   :italic? (boolean (#{"italic" "oblique"} font-style))})
-
-(defn- measure-text [{:keys [font-size] :as style} text]
-  (let [{:keys [family bold? italic?]} (font-settings style)
-        font (str family (when bold? " Bold") (when italic? " Italic"))
-        style {:font font :font-size font-size}
-        {:keys [units ascent descent]} (:metrics (typography/font style {}))
-        scale (/ font-size units)]
-    (assoc (typography/measure-run style {:text text}) :cell [(* (- ascent) scale) (* (- descent) scale)])))
-
 (defn- text-advances [style text]
-  (let [{:keys [width glyphs]} (measure-text style text)]
+  (let [{:keys [width glyphs]} (embedded-svg/measure-text style text)]
     (mapcat (fn [[a b]]
               (let [advance (- (units (:x b)) (units (:x a)))]
                 (if (> (:character a) 0xffff) [0 advance] [advance])))
@@ -129,7 +115,7 @@
 
 (defn text-records [{:keys [project bounds transformed?]}
                    {:keys [x y fill font-size text-decoration] :as style} text]
-  (let [{:keys [family bold? italic?]} (font-settings style)
+  (let [{:keys [family bold? italic?]} (embedded-svg/font-settings style)
         length (count text)
         dx-offset (+ 76 (* 4 (quot (inc length) 2)))
         [bytes view] (packet :text (+ dx-offset (* length 4)))]
@@ -227,7 +213,7 @@
                     [(record :restore-dc [-1])]))))
 
 (defn- svg-records [{:keys [warn!] :as frame} node]
-  (let [items (clipping/prepare (embedded-svg/scene node warn! measure-text) warn! measure-text)
+  (let [items (clipping/prepare (embedded-svg/scene node warn! embedded-svg/measure-text) warn! embedded-svg/measure-text)
         local-frame (assoc frame :page-project (:project frame) :project #(mapv units %) :transformed? true)]
     (when (seq items)
       (concat [(record :save-dc [])]

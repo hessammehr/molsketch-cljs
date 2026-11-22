@@ -5,6 +5,7 @@
             ["colord/plugins/names" :as colour-names]
             ["svgpath" :as svgpath]
             [molsketch-cljs.curves :as curves]
+            [molsketch-cljs.typography :as typography]
             [molsketch-cljs.util :as v]))
 
 (colour/extend #js [(or (.-default colour-names) colour-names)])
@@ -270,6 +271,19 @@
     [(+ (if-some [value (:x attrs)] (length-in value w) x) (length-in (:dx attrs) w))
      (+ (if-some [value (:y attrs)] (length-in value h) y) (length-in (:dy attrs) h))]))
 
+(defn font-settings [{:keys [font-family font-weight font-style]}]
+  {:family (-> (str/split font-family #",\s*") first (str/replace #"^['\"]|['\"]$" ""))
+   :bold? (boolean (#{"bold" "600" "700" "800" "900"} font-weight))
+   :italic? (boolean (#{"italic" "oblique"} font-style))})
+
+(defn measure-text [{:keys [font-size] :as style} text]
+  (let [{:keys [family bold? italic?]} (font-settings style)
+        font (str family (when bold? " Bold") (when italic? " Italic"))
+        style {:font font :font-size font-size}
+        {:keys [units ascent descent]} (:metrics (typography/font style {}))
+        scale (/ font-size units)]
+    (assoc (typography/measure-run style {:text text}) :cell [(* (- ascent) scale) (* (- descent) scale)])))
+
 (defn- text-commands [{:keys [style matrix warn! measure-text measure?] :as context} attrs children start chunk]
   (when (some attrs [:rotate :textLength :lengthAdjust :letter-spacing :word-spacing :dominant-baseline :baseline-shift])
     (warn! "some SVG text positioning"))
@@ -293,9 +307,10 @@
                   (if (or (empty? text) (and (str/blank? text) (> (count children) 1)))
                     state
                     (let [[x y] position
-                          {:keys [width cell]} (measure-text settings text)]
+                          {:keys [width cell box]} (measure-text settings text)]
                       {:position [(+ x width) y] :chunk chunk
                        :items (conj items {:kind :text :matrix matrix :text text :width width :cell cell :chunk chunk
+                                          :ink-box box
                                           :style (assoc settings :x x :y y) :visible? visible?})})))
                 (let [[tag attrs children] (node-parts child)]
                   (if (and (= :tspan tag) (not= "none" (:display attrs)))

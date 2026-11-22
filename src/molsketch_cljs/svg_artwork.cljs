@@ -1,6 +1,8 @@
 (ns molsketch-cljs.svg-artwork
   "Static SVG artwork with local references, kept separate from chemical data."
   (:require [clojure.string :as str]
+            [molsketch-cljs.formats.emf-clip :as clipping]
+            [molsketch-cljs.formats.emf-svg :as svg-geometry]
             [molsketch-cljs.formats.xml :as xml]
             [molsketch-cljs.embedded-artwork :as artwork]
             [molsketch-cljs.raster-artwork :as raster-artwork]
@@ -161,6 +163,9 @@
 
 (defn size [object] (:size (parse-artwork (:artwork object))))
 
+(defn overflow-visible? [object]
+  (= "visible" (get-in (parse-artwork (:artwork object)) [:tree :attrs "overflow"])))
+
 (defn validate [object]
   (when (#{:svg-artwork :math-formula} (:kind object))
     (parse-artwork (:artwork object))
@@ -191,3 +196,13 @@
     [:g {:transform (artwork/transform object size)}
      (-> (svg-node tree ids prefix)
          (update 1 #(assoc % :x 0 :y 0 :width w :height h)))]))
+
+(defn painted-polygons
+  "Return the SVG's painted contours, or nil when its coverage cannot be measured."
+  [object]
+  (try
+    (let [unsupported? (volatile! false)
+          warn! (fn [message] (when-not (= "partial SVG opacity" message) (vreset! unsupported? true)))
+          items (svg-geometry/scene (render object "ink-") warn! svg-geometry/measure-text)]
+      (when-not @unsupported? (clipping/painted-polygons items)))
+    (catch :default _ nil)))

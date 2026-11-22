@@ -5,6 +5,7 @@
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.editor :as editor]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-source :as source]
             [molsketch-cljs.formats.cdxml :as cdxml]
@@ -14,6 +15,7 @@
             [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.selection :as selection]
             [molsketch-cljs.shapes :as shapes]
+            [molsketch-cljs.svg-artwork :as svg-artwork]
             [molsketch-cljs.util :as v]
             ["fs" :as fs]))
 
@@ -77,6 +79,40 @@
     (doseq [[document expected] [[base [3 2 1]] [layered [1 3 2]] [grouped [2 3 1]] [nested [2 3 1]]]]
       (is (= expected (order document)))
       (is (= [0 (first expected)] (selection/object-hit document [10 10] 1))))))
+
+(deftest transparent-svg-areas-leave-chemistry-available-to-clicks-and-sweeps
+  (let [source (str "<svg xmlns='http://www.w3.org/2000/svg' width='100pt' height='80pt' viewBox='0 0 100 80'>"
+                    "<defs><clipPath id='panel'><rect x='70' y='27' width='18' height='26'/></clipPath></defs>"
+                    "<rect width='100' height='80' fill='none' stroke='black' stroke-width='2'/>"
+                    "<rect width='100' height='80' fill='transparent'/>"
+                    "<path fill-rule='evenodd' d='M10 10H60V70H10Z M22 24H52V56H22Z'/>"
+                    "<rect x='65' y='20' width='32' height='40' clip-path='url(#panel)'/></svg>")
+        [artwork] (svg-artwork/from-source source)
+        drawing (assoc m/blank :nodes {1 {:pos [34 40] :elem :O} 2 {:pos [17 40] :elem :O}}
+                       :objects {3 artwork})
+        ink #(selection/object-ink-hit drawing % 1e-8)
+        sweep (selection/sweep-visibility drawing [-1 40] [101 40])
+        exposed? (fn [from to] (sweep [:nodes 1] (mapv #(/ (inc %) 102) [from to])))
+        charge (editor/arm-annotation (editor/create drawing) :circle-plus)
+        pointed (fn [site] (editor/document (editor/pointer-down charge site {})))]
+    (is (= [0 3] (ink [0.5 40]) (ink [17 40]) (ink [82 40])))
+    (is (= [1e-8 nil] (ink [34 40]) (ink [94 40])))
+    (is (= [0 3] (selection/object-hit drawing [34 40] 1)))
+    (is (= [:nodes 1] (editor/hit drawing [34 40] 4)))
+    (is (= [:objects 3] (editor/hit drawing [17 40] 4)))
+    (is (= 1 (get-in (pointed [34 40]) [:nodes 1 :charge])))
+    (is (= drawing (pointed [17 40])))
+    (is (false? (exposed? 14 19)))
+    (is (exposed? 32 37))
+    (is (false? (exposed? 80 86)))
+    (is (exposed? 92 97)))
+  (let [[object] (svg-artwork/from-source
+                  (str "<svg xmlns='http://www.w3.org/2000/svg' width='100pt' height='80pt' "
+                       "viewBox='0 0 100 80' overflow='visible'>"
+                       "<rect x='110' y='38' width='10' height='10'/></svg>"))
+        doc (assoc m/blank :objects {1 object})]
+    (is (= [0 1] (selection/object-ink-hit doc [113 41] 1e-8)))
+    (is (= [1e-8 nil] (selection/object-ink-hit doc [104 41] 1e-8)))))
 
 (deftest rear-artwork-sits-behind-native-ring-fills-through-interchange
   (let [shape (assoc (shapes/from-corners :rectangle [-8 -8] [28 28])

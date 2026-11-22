@@ -329,3 +329,28 @@
 
 (defn prepare [items warn! measure-text]
   (clip-items items nil warn! measure-text))
+
+(declare painted-region)
+
+(defn- painted-item-paths [{:keys [kind paths items matrix style ink-box size] :as item}]
+  (case kind
+    :clip (array-seq (intersection (painted-region items) (clip-region paths) nil))
+    :path (concat (when (or (:fill style) (:fill-gradient style))
+                    (array-seq (region-paths (assoc item :rule (:fill-rule style)))))
+                  (when (or (:stroke style) (:stroke-gradient style))
+                    (array-seq (combine (.. clipper -ClipType -ctUnion) (stroke-region item) nil nil))))
+    :image (let [[width height] size]
+             [(integer-path (map #(svg/project matrix %) (v/box-corners [0 0 width height])))])
+    :text (when-let [[a b] ink-box]
+            (let [position [(:x style) (:y style)]
+                  corners (v/box-corners (into a b))]
+              [(integer-path (map #(svg/project matrix (v/translate position %)) corners))]))
+    nil))
+
+(defn- painted-region [items]
+  (combine (.. clipper -ClipType -ctUnion) (into-array (mapcat painted-item-paths items)) nil nil))
+
+(defn painted-polygons
+  "Return outlines of the painted region after clipping, with separate contours for holes."
+  [items]
+  (mapv #(mapv point (array-seq %)) (array-seq (painted-region items))))

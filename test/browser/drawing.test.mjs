@@ -8030,6 +8030,72 @@ test("paint only exposed ring interiors through a fast stroke", async t => {
   }
 });
 
+test("click and sweep through transparent gaps in imported SVG artwork", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  await tool("Benzene");
+  for (const x of [190, 465, 740]) await click(x, 300);
+  await countBonds(18);
+  const rings = await lineGeometry(canvas);
+  const [clientX, clientY] = await point([465, 300]);
+  const transfer = await page.evaluateHandle(() => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="360pt" height="80pt" viewBox="0 0 360 80">' +
+      '<defs><clipPath id="panel"><rect x="270" y="16" width="42" height="48"/></clipPath></defs>' +
+      '<rect x="2" y="2" width="356" height="76" fill="none" stroke="#61745E"/>' +
+      '<rect x="45" y="12" width="50" height="56" fill="#E7EEE1" opacity="0"/>' +
+      '<path fill="#E7EEE1" fill-rule="evenodd" d="M129 12H230V68H129Z M152 21H208V59H152Z"/>' +
+      '<rect x="249" y="9" width="80" height="62" fill="#E7EEE1" clip-path="url(#panel)"/>' +
+      '</svg>';
+    const data = new DataTransfer();
+    data.items.add(new File([svg], "windowed-panel.svg", { type: "image/svg+xml" }));
+    return data;
+  });
+  await canvas.dispatchEvent("drop", { dataTransfer: transfer, clientX, clientY });
+  await transfer.dispose();
+  const panel = canvas.locator("[data-svg-artwork]");
+  await panel.waitFor();
+  const originalPosition = await panel.getAttribute("transform");
+  const targets = canvas.locator("[data-ring-fill-target]");
+  const fills = canvas.locator('[data-ring-fill][fill="#E1ECF3" i]');
+  const fillCount = n => page.waitForFunction(count =>
+    document.querySelectorAll('svg.canvas [data-ring-fill][fill="#E1ECF3" i]').length === count, n);
+  await tool("Ring fill");
+  await fillColour(tools, "#E1ECF3");
+  await page.mouse.move(...await point([465, 300]));
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await targets.count(), 1, "the compound SVG path leaves a visible hole");
+  await click(465, 300);
+  await page.mouse.move(...await point([100, 300]));
+  await fillCount(1);
+  await canvas.press("ControlOrMeta+z");
+  await fillCount(0);
+
+  await page.mouse.move(...await point([100, 300]));
+  await page.mouse.down();
+  await page.mouse.move(...await point([830, 300]));
+  await fillCount(2);
+  await page.mouse.up();
+  assert.equal(await panel.getAttribute("transform"), originalPosition);
+  assert.deepEqual(await lineGeometry(canvas), rings);
+  await page.mouse.move(...await point([740, 300]));
+  await targets.waitFor({ state: "detached" });
+  assert.equal(await fills.count(), 2);
+  await screenshot(page, "ring-fill-through-svg-windows.png");
+  await canvas.press("ControlOrMeta+z");
+  await fillCount(0);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await fillCount(2);
+
+  const save = format => saveChainFixture(page, tools, "ring-fill-through-svg-windows", format);
+  const svg = await save("svg");
+  await tools.getByText("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles(svg);
+  await page.getByRole("status").getByText(`Opened ${svg.name}`, { exact: false }).waitFor();
+  await countBonds(18);
+  await fillCount(2);
+  await canvas.locator("[data-svg-artwork] path[fill-rule=evenodd]").waitFor({ state: "attached" });
+  assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1.c1ccccc1.c1ccccc1");
+});
+
 test("Option duplicates a filled fused molecule before or during the drag", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Ring");
