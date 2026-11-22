@@ -2984,8 +2984,9 @@
        (:structure-preview state) [structure-preview-controls session (:structure-preview state)]
        (:reaction-edit state)
        [reaction-panel/panel (:reaction-edit state) (editor/map-gesture state)
-        (fn [f & args] (apply swap! app-state editor/change-reaction f args))
-        #(finish-reaction! session %) #(fit! session) #(review-reaction-bonds! session)]
+        {:change! (fn [f & args] (apply swap! app-state editor/change-reaction f args))
+         :finish! #(finish-reaction! session %) :fit! #(fit! session)
+         :review! #(review-reaction-bonds! session) :focus! #(some-> @svg-element .focus)}]
        placement
        [:section.reaction-panel {:aria-label (case operation
                                              :insert-intermediate "Insert reaction intermediate"

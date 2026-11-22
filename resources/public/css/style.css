@@ -288,6 +288,18 @@
 :where(.molsketch-editor) .reaction-roles { gap: 2px; }
 :where(.molsketch-editor) .reaction-row select { font: inherit; color: inherit; background: white; border: 1px solid #cdd6d2; border-radius: 4px; padding: 5px; }
 :where(.molsketch-editor) .reaction-row select[aria-label="Reaction step actions"] { max-width: 120px; }
+:where(.molsketch-editor) .reaction-scheme { padding-inline: 6px; }
+:where(.molsketch-editor) .reaction-scheme .reaction-row { gap: 4px; }
+:where(.molsketch-editor) .reaction-scheme :is(.scheme-steps, .scheme-finish) { display: flex; align-items: center; gap: 2px; }
+:where(.molsketch-editor) .reaction-scheme :is(button, select) { min-height: 32px; }
+:where(.molsketch-editor) .reaction-scheme select { padding: 4px 3px; }
+:where(.molsketch-editor) .scheme-steps select { width: 72px; }
+:where(.molsketch-editor) .reaction-scheme .reaction-actions { gap: 3px; }
+:where(.molsketch-editor) .reaction-scheme .reaction-actions select { width: 88px; }
+:where(.molsketch-editor) .reaction-scheme button { display: inline-flex; align-items: center; justify-content: center; gap: 3px; min-width: 32px; padding: 4px; }
+:where(.molsketch-editor) .reaction-scheme .reaction-roles button:not(.active) { color: var(--role-colour); }
+:where(.molsketch-editor) .reaction-scheme .scheme-apply { background: #345e5c; color: white; border-color: #345e5c; padding-inline: 6px; }
+:where(.molsketch-editor) .reaction-scheme .scheme-apply:hover:enabled { background: #284d4b; }
 :where(.molsketch-editor) .spacing-gap { display: flex; align-items: center; gap: 7px; }
 :where(.molsketch-editor) .spacing-gap input { font: inherit; width: 6em; border: 1px solid #cdd6d2; border-radius: 4px; padding: 5px; }
 :where(.molsketch-editor) .reaction-actions { margin-left: auto; }

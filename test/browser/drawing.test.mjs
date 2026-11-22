@@ -6961,6 +6961,25 @@ test("compact toolbar draws and reopens a filled fused ring reaction", async t =
   const caption = canvas.getByText("Heat", { exact: true });
   await caption.waitFor();
   await canvas.press("Escape");
+  const arrowPoint = await canvas.locator('path[fill="none"][stroke-width]').first().evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.click(...arrowPoint);
+  await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor", exact: true });
+  await canvas.locator('[data-reaction-role="above"]').waitFor();
+  await scheme.getByRole("button", { name: "Below arrow", exact: true }).click();
+  const captionPoint = await caption.evaluate(text => {
+    const { x, y, width, height } = text.getBoundingClientRect();
+    return [x + width / 2, y + height / 2];
+  });
+  await page.mouse.click(...captionPoint);
+  await canvas.locator('[data-reaction-role="below"]').waitFor();
+  await canvas.locator('[data-reaction-role="above"]').waitFor({ state: "detached" });
+  await scheme.getByRole("button", { name: "Apply scheme", exact: true }).click();
+  await scheme.waitFor({ state: "detached" });
+  await canvas.press("Escape");
   await screenshot(page, "compact-toolbar-reaction.png");
 
   async function save(format) {
@@ -6974,6 +6993,10 @@ test("compact toolbar draws and reopens a filled fused ring reaction", async t =
   }
   const expected = "c1ccc2c(c1)CCC2>>c1ccccc1";
   assert.equal((await save("smiles")).toString().trim(), expected);
+  const xml = new DOMParser().parseFromString((await save("cdxml")).toString(), "application/xml");
+  const [step] = Array.from(xml.getElementsByTagName("step"));
+  assert.ok(step.hasAttribute("ReactionStepObjectsBelowArrow"));
+  assert.ok(!step.hasAttribute("ReactionStepObjectsAboveArrow"));
   const buffer = await save("svg");
   await tools.getByText("File", { exact: true }).click();
   await tools.getByRole("button", { name: "New drawing", exact: true }).click();
@@ -18951,9 +18974,9 @@ test("export one mapped step of a drawn route as RXN and reopen it for editing",
   await tool("Select");
   await page.mouse.click(...await firstShaftPoint());
   await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
-  await scheme.getByLabel("Pick reaction role").selectOption("above");
+  await scheme.getByRole("button", { name: "Above arrow", exact: true }).click();
   await click(412, 180);
-  await scheme.getByLabel("Pick reaction role").selectOption("atom-map");
+  await scheme.getByRole("button", { name: "Atom maps", exact: true }).click();
   await click(292, 345);
   await click(548, 345);
   await scheme.getByRole("button", { name: "Apply scheme", exact: true }).click();
@@ -18991,7 +19014,7 @@ test("export one mapped step of a drawn route as RXN and reopen it for editing",
   assert.equal((await save("smiles")).buffer.toString().trim(), identity);
   await page.mouse.click(...await firstShaftPoint());
   await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
-  await scheme.getByLabel("Pick reaction role").selectOption("atom-map");
+  await scheme.getByRole("button", { name: "Atom maps", exact: true }).click();
   await canvas.locator('[data-atom-map="existing"]').first().waitFor();
   await scheme.getByRole("button", { name: "Cancel", exact: true }).click();
   await scheme.waitFor({ state: "detached" });
@@ -19038,14 +19061,14 @@ test("correct the element of a mapped reaction intermediate in both steps", asyn
   });
   const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
   const pickStep = scheme.getByLabel("Reaction step", { exact: true });
-  const pickRole = scheme.getByLabel("Pick reaction role");
+  const mapRole = scheme.getByRole("button", { name: "Atom maps", exact: true });
   const highlightedMaps = canvas.locator('[data-atom-map="existing"]');
   const mapPrompt = scheme.getByText(/^Pick one atom per side/);
   const openMaps = async () => {
     await tool("Select");
     await page.mouse.click(...await midpoint());
     await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
-    await pickRole.selectOption("atom-map");
+    await mapRole.click();
     await mapPrompt.waitFor();
     assert.equal(await pickStep.locator("option").count(), 2);
   };
@@ -19057,7 +19080,7 @@ test("correct the element of a mapped reaction intermediate in both steps", asyn
   for (let step = 0; step < 2; step++) {
     await pickStep.selectOption(String(step));
     await mapPrompt.waitFor();
-    assert.equal(await pickRole.inputValue(), "atom-map");
+    assert.equal(await mapRole.getAttribute("aria-pressed"), "true");
     for (const offset of [36, 72]) {
       await click(centres[step] + offset, y);
       await click(centres[step + 1] + offset, y);
@@ -19097,7 +19120,7 @@ test("correct the element of a mapped reaction intermediate in both steps", asyn
   await canvas.press("ArrowRight");
   await mapPrompt.waitFor();
   assert.equal(await pickStep.inputValue(), "1");
-  assert.equal(await pickRole.inputValue(), "atom-map");
+  assert.equal(await mapRole.getAttribute("aria-pressed"), "true");
   for (const step of ["0", "1"]) {
     await pickStep.selectOption(step);
     await highlightedMaps.nth(1).waitFor();
@@ -19178,7 +19201,7 @@ test("preview, cancel and correct atom maps by dragging either way across a reac
     await canvas.locator(`[data-map-target="${action}"]`).waitFor();
     assert.equal(await preview.getAttribute("data-map-preview"), action);
   };
-  assert.equal(await panel.getByLabel("Pick reaction role").inputValue(), "atom-map");
+  await panel.getByRole("button", { name: "Atom maps", exact: true, pressed: true }).waitFor();
   const fit = async () => {
     const before = await layer.getAttribute("transform");
     await panel.getByLabel("Reaction step actions").selectOption("fit");
@@ -19187,7 +19210,30 @@ test("preview, cancel and correct atom maps by dragging either way across a reac
   };
   await page.setViewportSize({ width: 360, height: 680 });
   await page.waitForFunction(() => document.querySelector("svg.canvas").clientWidth <= 360);
+  const roles = panel.getByRole("group", { name: "Assign reaction roles", exact: true });
+  assert.deepEqual(await roles.getByRole("button").evaluateAll(buttons => buttons.map(button => [
+    button.getAttribute("aria-label"), button.getAttribute("aria-keyshortcuts"),
+  ])), [
+    ["Reactants", "1"], ["Products", "2"], ["Above arrow", "3"], ["Below arrow", "4"],
+    ["Plus signs", "5"], ["Arrows", "6"], ["Atom maps", "7"],
+  ]);
+  assert.ok(await roles.getByRole("button").evaluateAll(buttons => buttons.every(button => {
+    const { width, height, top } = button.getBoundingClientRect();
+    return width >= 32 && height >= 32 && top === buttons[0].getBoundingClientRect().top;
+  })));
+  assert.ok((await panel.boundingBox()).height <= 120);
+  const products = roles.getByRole("button", { name: "Products", exact: true });
+  await products.focus();
+  await page.keyboard.press("Space");
+  await roles.getByRole("button", { name: "Products", exact: true, pressed: true }).waitFor();
+  assert.ok(await products.evaluate(button => button === document.activeElement));
+  await roles.getByRole("button", { name: "Plus signs", exact: true }).click();
+  await panel.getByRole("status").getByText("Click a plus sign", { exact: true }).waitFor();
+  assert.ok(await canvas.evaluate(svg => svg === document.activeElement));
+  await page.keyboard.press("7");
+  await roles.getByRole("button", { name: "Atom maps", exact: true, pressed: true }).waitFor();
   await fit();
+  await screenshot(page, "compact-reaction-role-toolbar.png");
   const narrowTarget = await screen(b[0]);
   await mapDrag(a.at(-1), b[0], "add");
   assert.deepEqual(await screen(b[0]), narrowTarget);
@@ -19316,7 +19362,7 @@ test("remove exactly one imported atom map by picking its ends or using Step act
     await page.mouse.click(...shaft);
     await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
     await scheme.getByLabel("Reaction step", { exact: true }).selectOption("0");
-    await scheme.getByLabel("Pick reaction role").selectOption("atom-map");
+    await scheme.getByRole("button", { name: "Atom maps", exact: true }).click();
     await markers.nth(3).waitFor();
   };
   const finish = async label => {
@@ -19443,7 +19489,7 @@ test("save a mapped reaction with both shafts of its Bézier equilibrium arrow",
   await tool("Select");
   await page.mouse.click(...await shaftPoint());
   await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
-  await map.getByLabel("Pick reaction role").selectOption("atom-map");
+  await map.getByRole("button", { name: "Atom maps", exact: true }).click();
   await click(302, 345);
   await click(708, 345);
   await map.getByRole("button", { name: "Apply scheme", exact: true }).click();
@@ -21507,7 +21553,7 @@ test("select and duplicate a linked route from its arrow", async t => {
   await page.mouse.click(...first);
   await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
   const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
-  await scheme.getByLabel("Pick reaction role").selectOption("atom-map");
+  await scheme.getByRole("button", { name: "Atom maps", exact: true }).click();
   const [ax, ay] = await lineEnd(canvas, 0, 1);
   const [bx, by] = await lineEnd(canvas, 9, 1);
   await page.mouse.click(ax, ay);
@@ -21664,7 +21710,7 @@ test("restore a manually moved arrow and reconnect its product in a two-step rou
   await selectLastArrow();
   await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
   const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
-  await scheme.getByLabel("Pick reaction role").selectOption("atom-map");
+  await scheme.getByRole("button", { name: "Atom maps", exact: true }).click();
   await click(511, 300);
   await click(739, 300);
   await scheme.getByRole("button", { name: "Apply scheme", exact: true }).click();
@@ -25849,7 +25895,7 @@ test("arrange crossed parallel branches into a readable fork and join", async t 
   const apply = scheme.getByRole("button", { name: "Apply scheme", exact: true });
   await open.click();
   await step.selectOption("2");
-  await scheme.getByLabel("Pick reaction role").selectOption("atom-map");
+  await scheme.getByRole("button", { name: "Atom maps", exact: true }).click();
   for (const line of [11, 22]) await page.mouse.click(...await lineEnd(canvas, line, 1));
   await canvas.locator('[data-atom-map="existing"]').nth(1).waitFor({ state: "attached" });
   await apply.click();
@@ -25980,7 +26026,7 @@ test("draw, arrange, and reopen a mapped three-step cycle", async t => {
   await scheme.waitFor();
   assert.equal(await steps.locator("option").count(), 3);
   await steps.selectOption("0");
-  await scheme.getByLabel("Pick reaction role").selectOption("atom-map");
+  await scheme.getByRole("button", { name: "Atom maps", exact: true }).click();
   await page.mouse.click(...await labelCentre(oxygen));
   await page.mouse.click(...await labelCentre(alcohol));
   await scheme.getByRole("button", { name: "Apply scheme", exact: true }).click();
@@ -26109,7 +26155,7 @@ test("arrange a hand-drawn cycle with an incoming step and a branch", async t =>
   await step.waitFor();
   assert.equal(await step.locator("option").count(), 5);
   await step.selectOption("4");
-  await panel.getByLabel("Pick reaction role").selectOption("atom-map");
+  await panel.getByRole("button", { name: "Atom maps", exact: true }).click();
   await click(323, 369);
   await click(300, 618);
   await apply.click();
@@ -26331,7 +26377,7 @@ test("edit restored plus-sign roles after ChemDraw re-saves either format", asyn
     await role.waitFor({ state: "detached" });
     await step.selectOption("0");
     await role.waitFor();
-    await scheme.getByLabel("Pick reaction role", { exact: true }).selectOption("pluses");
+    await scheme.getByRole("button", { name: "Plus signs", exact: true }).click();
     await plus.click();
     await role.waitFor({ state: "detached" });
     await scheme.getByRole("button", { name: "Apply scheme" }).click();
@@ -26812,7 +26858,7 @@ test("arrange a two-step route around neighbouring artwork", async t => {
   }
   await page.mouse.click(...await midpoint(0));
   await open.click();
-  await scheme.getByLabel("Pick reaction role").selectOption("atom-map");
+  await scheme.getByRole("button", { name: "Atom maps", exact: true }).click();
   for (const symbol of [/^O$/, /^(OH|HO)$/]) {
     await canvas.locator("text").filter({hasText:symbol}).click();
   }
@@ -27518,13 +27564,12 @@ test("review mapped bond changes and round-trip a reacting-centre annotation", a
   await click(520, y);
   await canvas.press("r");
   const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
-  const role = scheme.getByLabel("Pick reaction role");
   // The extra header changes screen coordinates, so use the canvas position.
-  await role.selectOption("reactants");
+  await scheme.getByRole("button", { name: "Reactants", exact: true }).click();
   if ((await canvas.locator('[data-reaction-role="reactants"]').count()) === 0) await click(245, y);
-  await role.selectOption("products");
+  await scheme.getByRole("button", { name: "Products", exact: true }).click();
   if ((await canvas.locator('[data-reaction-role="products"]').count()) === 0) await click(760, y);
-  await role.selectOption("atom-map");
+  await scheme.getByRole("button", { name: "Atom maps", exact: true }).click();
   await click(245, y);
   await click(760, y);
   await click(281, y);
