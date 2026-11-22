@@ -1417,11 +1417,39 @@
       (or (first (filter fits? candidates)) [left top])
       [left top])))
 
+(defn- caption-control-reserve [width height preferred]
+  (let [minimum (if (< width 224) 66 40)
+        available (min (- height 46) (max minimum (* 0.45 height)))]
+    (max 0 (min (max minimum preferred) available))))
+
+(defn- inline-control-position [canvas-height top height dock
+                                {:keys [control-height prefer-above? reserve]}]
+  (let [below (- canvas-height top height 14)
+        above (- top 14)
+        dock-room (or reserve 46)
+        below? (cond
+                 (and (= :below dock) (>= below dock-room)) true
+                 (and (= :above dock) (>= above dock-room)) false
+                 :else (and (not (and prefer-above? (>= above control-height)))
+                            (or (>= below control-height) (>= below above))))
+        room (if below? below above)
+        shift (if reserve (max 0 (- reserve room)) 0)
+        top (+ top (if below? (- shift) shift))]
+    {:top top
+     :controls {:top (if below? (+ top height 6) "auto")
+                :bottom (when-not below? (+ (- canvas-height top) 6))
+                :max-height (if reserve (+ room shift) (max 46 room))}}))
+
 (defn inline-text-layout [{:keys [view size]} [anchor-x anchor-y] style content alignment min-width
-                          {:keys [prefer-above? control-height control-width rotated-caption avoid-ink compact? text-zoom]}]
+                          {:keys [prefer-above? control-height control-width rotated-caption
+                                  avoid-ink compact? text-zoom reserve-controls?]}]
   (let [[canvas-width canvas-height] size
         zoom (:zoom view)
         text-zoom (or text-zoom zoom)
+        control-height (or control-height 165)
+        reserve (when reserve-controls? (caption-control-reserve canvas-width canvas-height control-height))
+        width-limit (max 26 (- canvas-width 12))
+        height-limit (max 26 (- canvas-height (if reserve (+ 20 reserve) 12)))
         font-size (* text-zoom (:font-size style))
         runs (if (string? content) [{:text content}] content)
         line-count (count (str/split (captions/text runs) #"\n" -1))
@@ -1438,9 +1466,10 @@
         text-width (* text-zoom (+ (:width layout) (max 0 (- ink-left)) (max 0 (- ink-right (:width layout)))))
         text-height (max (+ (* line-height line-count) extra-top (- full-bottom normal-bottom))
                          (+ (* text-zoom (- ink-bottom ink-top)) (* 0.4 font-size)))
-        width (min (max 26 (- canvas-width 12)) (max min-width (+ (if compact? 10 18) text-width)))
-        height (min (max 26 (- canvas-height 12))
-                    (if compact? (max 30 (+ 10 (* text-zoom (- ink-bottom ink-top)))) (+ 10 text-height)))
+        desired-width (max min-width (+ (if compact? 10 18) text-width))
+        desired-height (if compact? (max 30 (+ 10 (* text-zoom (- ink-bottom ink-top)))) (+ 10 text-height))
+        width (min width-limit desired-width)
+        height (min height-limit desired-height)
         screen-point #(v/scale (v/displacement [(:x view) (:y view)] %) zoom)
         [screen-x screen-y] (screen-point [anchor-x anchor-y])
         align-offset (case alignment :center (/ width 2) :right (- width 5) 5)
@@ -1449,34 +1478,31 @@
         box [left top (+ left width) (+ top height)]
         angle (:rotation rotated-caption)
         pivot (when angle (v/scale (v/displacement [(:x view) (:y view)] (:pos rotated-caption)) zoom))
-        [box-left box-top box-right box-bottom]
-        (if pivot (v/points-box (map (partial typography/caption-point pivot angle) (v/box-corners box))) box)
+        rotated-box (when pivot
+                      (let [[left top right bottom :as candidate]
+                            (v/points-box (map (partial typography/caption-point pivot angle) (v/box-corners box)))]
+                        (when (and (<= (- right left) width-limit) (<= (- bottom top) height-limit))
+                          candidate)))
+        [box-left box-top box-right box-bottom] (or rotated-box box)
         visible-width (- box-right box-left)
         visible-height (- box-bottom box-top)
         visible-left (max 6 (min box-left (- canvas-width visible-width 6)))
         visible-top (max 6 (min box-top (- canvas-height visible-height 6)))
-        [visible-left visible-top dock] (if avoid-ink
+        [visible-left visible-top dock] (if (and avoid-ink (not rotated-box))
                                          (entry-beside-ink size [visible-left visible-top] [width height]
                                                            (into [] (mapcat screen-point) avoid-ink) prefer-above?)
                                          [visible-left visible-top])
-        below (- canvas-height visible-top visible-height 14)
-        above (- visible-top 14)
-        control-height (or control-height 165)
-        below? (cond
-                 (and (= :below dock) (>= below 46)) true
-                 (and (= :above dock) (>= above 46)) false
-                 :else (and (not (and prefer-above? (>= above control-height)))
-                            (or (>= below control-height) (>= below above))))]
-    {:entry {:left (+ left (- visible-left box-left)) :top (+ top (- visible-top box-top))
+        {visible-top :top controls :controls}
+        (inline-control-position canvas-height visible-top visible-height dock
+                                 {:control-height control-height :prefer-above? prefer-above? :reserve reserve})]
+    {:clipped? (or (< width desired-width) (< height desired-height))
+     :entry {:left (+ left (- visible-left box-left)) :top (+ top (- visible-top box-top))
              :width width :height height :line-height (str line-height "px")
              :font-size font-size :font-family (str (:font style) ", Arial, sans-serif")
              :text-align (name alignment) :padding-top (+ 3 extra-top)
-             :transform (when pivot (str "rotate(" angle "deg)"))
-             :transform-origin (when pivot (let [[dx dy] (v/displacement [left top] pivot)] (str dx "px " dy "px")))}
-     :controls {:left (max 6 (min visible-left (- canvas-width (or control-width 336))))
-                :top (if below? (+ visible-top visible-height 6) "auto")
-                :bottom (when-not below? (+ (- canvas-height visible-top) 6))
-                :max-height (max 46 (if below? below above))}}))
+             :transform (when rotated-box (str "rotate(" angle "deg)"))
+             :transform-origin (when rotated-box (let [[dx dy] (v/displacement [left top] pivot)] (str dx "px " dy "px")))}
+     :controls (assoc controls :left (max 6 (min visible-left (- canvas-width (or control-width 336)))))}))
 
 (defn- atom-input-layout [state]
   (let [{:keys [id result-id position base preview fields settings?]} (:atom-edit state)
@@ -1629,30 +1655,24 @@
      [:button {:type "button" :on-click #(close-stereo! session)} "Cancel"]
      [:button {:type "submit" :disabled (boolean pending)} (if pending "Checking…" "Apply")]]]])
 
-(defn caption-editor [{:keys [app-state caption-element] :as session}
-                      {:keys [runs anchor existing? positioned condition size-input error base id preview remove?
-                              formula? range restore-range typing-face settings?] :as draft}]
-  (let [state @app-state
-        value (captions/text runs)
-        atom-size (:font-size (drawing/style base {}))
+(defn- caption-input-layout [state {:keys [runs anchor existing? positioned condition base id preview remove? settings?]}]
+  (let [value (captions/text runs)
         display-runs (if (= value (:text positioned)) (captions/editing-runs positioned) runs)
         run-size (some :size display-runs)
         style (let [style (drawing/style base positioned)]
                 (if (and run-size (every? #(= run-size (:size %)) display-runs))
                   (assoc style :font-size run-size)
                   style))
-        definition (m/alternative-definition base [:objects id])
-        submit-on-enter? (caption-enter-applies? draft)
         [x y] (:pos positioned)
         zoom (get-in state [:view :zoom])
         text-zoom (max zoom (/ minimum-inline-font-size (:font-size style)))
         enlarged? (> text-zoom zoom)
-        ink (when enlarged?
+        rotated-caption (when-not (zero? (:rotation positioned 0)) positioned)
+        ink (when (or enlarged? rotated-caption)
               (let [caption-points (drawing/caption-corners base positioned)
                     arrow-points (when-let [arrow (:arrow condition)]
                                    (v/box-corners (picking/object-box base arrow)))]
                 (mapv vec (partition 2 (v/points-box (into caption-points arrow-points))))))
-        rotated-caption (when-not (zero? (:rotation positioned 0)) positioned)
         top (cond
               rotated-caption (or (get-in (typography/bounds style positioned display-runs [x y]) [0 1])
                                   (- y (:font-size style)))
@@ -1660,12 +1680,24 @@
               existing? (second (picking/object-box base id))
               :else (- y (:font-size style)))
         alignment ({"start" :left "middle" :center "end" :right} anchor :left)
-        {:keys [entry controls]} (inline-text-layout state [x top] style (if (empty? value) "Text" display-runs) alignment 44
-                                                       {:prefer-above? (= :above (:side condition))
-                                                        :control-height (if settings? 112 40)
-                                                        :control-width (if settings? 336 218)
-                                                        :rotated-caption (when-not enlarged? rotated-caption)
-                                                        :text-zoom text-zoom :avoid-ink ink})
+        layout (inline-text-layout state [x top] style (if (empty? value) "Text" display-runs) alignment 44
+                                   {:prefer-above? (= :above (:side condition))
+                                    :control-height (if settings? 112 40)
+                                    :control-width (if settings? 336 218)
+                                    :reserve-controls? true
+                                    :rotated-caption (when-not enlarged? rotated-caption)
+                                    :text-zoom text-zoom :avoid-ink ink})]
+    (assoc layout
+           :value value :display-runs display-runs :run-size run-size :style style :text-zoom text-zoom
+           :editing-caption (when (and (:clipped? layout) (not enlarged?) (not rotated-caption)) id))))
+
+(defn caption-editor [{:keys [app-state caption-element] :as session}
+                      {:keys [runs anchor existing? positioned condition size-input error base id remove?
+                              formula? range restore-range typing-face settings?] :as draft}
+                      {:keys [entry controls value display-runs run-size style text-zoom]}]
+  (let [atom-size (:font-size (drawing/style base {}))
+        definition (m/alternative-definition base [:objects id])
+        submit-on-enter? (caption-enter-applies? draft)
         face-bits (:face typing-face (apply captions/face-at runs (sort range)))
         entry-style #js {:left (:left entry) :top (:top entry) :width (:width entry) :height (:height entry)
                          :lineHeight (:line-height entry) :fontSize (:font-size entry) :paddingTop (:padding-top entry)
@@ -3112,6 +3144,8 @@
                      :plus-preview (editor/plus-preview state) :bond-hover-preview (editor/bond-hover-preview state))
         document (editor/document state)
         atom-input (when (:atom-edit state) (atom-input-layout state))
+        caption-draft (:text-edit state)
+        caption-input (when caption-draft (caption-input-layout state caption-draft))
         ring-document (get-in state [:ring-preview :document])
         fill-target (editor/ring-fill-target state)
         fill-document (when-let [face (:face fill-target)]
@@ -3219,7 +3253,8 @@
                (get-in state [:gesture :base])
                (when (get-in state [:template :branch]) (:base preview))
                (when (or ring-document fill-document) document))
-           (str id-prefix "-canvas") {:editing-label (:editing-label atom-input)}]
+           (str id-prefix "-canvas") {:editing-label (:editing-label atom-input)
+                                      :editing-caption (:editing-caption caption-input)}]
           (when (and (= :template (:tool state)) (:template-point state) (nil? (:gesture state)) (nil? preview)
                      (editor/template-free-placement? state))
             (let [{:keys [fragment angle import-source]} (:template state)
@@ -3303,7 +3338,7 @@
       (when (and (:transform-edit state) (not spacing)) [transform-editor session (:transform-edit state)])
       (when-let [edit (:arrow-edit state)] [arrow-editor session edit])
       (when (:agent-edit state) [agent-panel/panel app-state #(some-> @svg-element .focus)])
-      (when-let [edit (:text-edit state)] [caption-editor session edit])
+      (when caption-draft [caption-editor session caption-draft caption-input])
       (when-let [edit (:math-edit state)] [math-editor/panel session edit])
       (when-let [edit (:sdf-edit state)] [sdf-editor/panel session edit])
       (when-let [panel (:molecular-properties state)]

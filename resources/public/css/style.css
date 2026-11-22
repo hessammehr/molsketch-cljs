@@ -201,7 +201,8 @@
 :where(.molsketch-editor) .math-editor-actions input { width: 45px; }
 :where(.molsketch-editor) .math-editor-error { color: #a13c35; margin-top: 4px; }
 :where(.molsketch-editor) .caption-controls { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; }
-:where(.molsketch-editor) .atom-label-tools > .caption-controls { position: sticky; top: 0; z-index: 1; background: white; }
+:where(.molsketch-editor) .caption-tools { box-sizing: border-box; }
+:where(.molsketch-editor) :is(.atom-label-tools, .caption-tools) > .caption-controls { position: sticky; top: 0; z-index: 1; background: white; }
 :where(.molsketch-editor) .caption-controls button { min-width: 27px; min-height: 27px; padding: 3px 6px; border-color: transparent; }
 :where(.molsketch-editor) .caption-controls button[aria-pressed=true] { color: #23544e; background: #e1ece6; }
 :where(.molsketch-editor) .caption-controls button[type=submit] { color: #23544e; }

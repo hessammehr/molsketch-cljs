@@ -4760,6 +4760,97 @@ test("resize angled caption type from a canvas corner", async t => {
   }
 });
 
+test("keep the controls and caret reachable when editing a long caption in a narrow window", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t, {
+    viewport: { width: 370, height: 535 },
+  });
+  await tool("Ring");
+  await click(180, 70);
+  await countBonds(6);
+  const bonds = await lineGeometry(canvas);
+  await tool("Text");
+  await click(55, 172);
+  const dialog = page.getByRole("dialog", { name: "Place caption", exact: true });
+  const field = dialog.getByRole("textbox", { name: "Caption", exact: true });
+  const actions = dialog.getByRole("group", { name: "Text formatting", exact: true });
+  const lines = ["Conditions: H2O", ...Array.from({ length: 20 }, (_, i) => `Entry ${i + 1}`)];
+  const original = lines.join("\n");
+  await field.fill(original);
+  const lastLine = canvas.getByText("Entry 20", { exact: true });
+  await lastLine.waitFor();
+  assert.equal(await lastLine.evaluate(line => line.closest("text").getAttribute("opacity")), "0");
+  await screenshot(page, "long-caption-preview.png");
+
+  async function checkLayout() {
+    const [pageBox, textBox, controlBox] = await Promise.all([
+      canvas.boundingBox(), field.boundingBox(), actions.boundingBox(),
+    ]);
+    for (const box of [textBox, controlBox]) {
+      assert.ok(box.y >= pageBox.y && box.y + box.height <= pageBox.y + pageBox.height,
+        `expected the field and formatting inside the canvas, got ${JSON.stringify({ pageBox, textBox, controlBox })}`);
+    }
+    assert.ok(controlBox.y >= textBox.y + textBox.height || controlBox.y + controlBox.height <= textBox.y);
+    assert.ok(await field.evaluate(node => node.scrollHeight > node.clientHeight));
+    assert.ok(await dialog.getByRole("button", { name: "Place", exact: true }).evaluate(button => {
+      const { x, y, width, height } = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    }));
+  }
+
+  await checkLayout();
+  await textSettings(dialog);
+  const size = dialog.getByRole("spinbutton", { name: "Caption size in points" });
+  await size.fill("12");
+  await canvas.locator('text[font-size="12"]').filter({ hasText: "Entry 20" }).waitFor();
+  const expandedHeight = (await field.boundingBox()).height;
+  await page.setViewportSize({ width: 322, height: 462 });
+  await page.waitForFunction(before => document.querySelector(".caption-input").clientHeight < before - 20, expandedHeight);
+  await checkLayout();
+
+  await field.evaluate(node => {
+    node.focus();
+    const selection = node.ownerDocument.getSelection();
+    selection.selectAllChildren(node);
+    selection.collapseToEnd();
+  });
+  await field.press("Shift+Enter");
+  await page.keyboard.type("Last line");
+  await canvas.getByText("Last line", { exact: true }).waitFor();
+  await page.waitForFunction(() => {
+    const field = document.querySelector(".caption-input");
+    const selection = document.getSelection();
+    if (!field.contains(selection.focusNode)) return false;
+    const caret = selection.getRangeAt(0).getBoundingClientRect();
+    const box = field.getBoundingClientRect();
+    return caret.y > box.y && caret.bottom <= box.bottom + 1;
+  });
+  await screenshot(page, "long-caption-caret.png");
+  await dialog.getByRole("button", { name: "Place", exact: true }).click();
+  await field.waitFor({ state: "detached" });
+  assert.equal(await lastLine.evaluate(line => getComputedStyle(line.closest("text")).opacity), "1");
+  await canvas.press("ControlOrMeta+z");
+  await canvas.getByText("Last line", { exact: true }).waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await canvas.getByText("Last line", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+
+  const save = format => saveChainFixture(page, tools, "long-caption", format);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(6);
+    await canvas.getByText("Last line", { exact: true }).waitFor();
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const text = Array.from(xml.getElementsByTagName("t")).find(node => node.textContent.includes("Last line"));
+    assert.equal(text.textContent.replace(/\r\n?/g, "\n"), original + "\nLast line");
+    const runs = Array.from(text.getElementsByTagName("s"));
+    assert.ok(runs.some(run => run.textContent === "2" && (Number(run.getAttribute("face")) & 96) === 32));
+    assert.ok(runs.every(run => Number(run.getAttribute("size")) === 12));
+  }
+});
+
 test("edit a rotated ChemDraw caption in place and reopen the exported drawing", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t);
   const source = await readFile(new URL("../fixtures/native/expanded-condensed-radical-marks.cdxml", import.meta.url));
@@ -17609,9 +17700,11 @@ test("new caption sizes follow the drawing's atom labels", async t => {
   await size.waitFor();
   assert.equal(await size.getAttribute("placeholder"), "11");
   await match.click();
-  await page.waitForFunction(expected =>
-    Math.abs(parseFloat(getComputedStyle(document.querySelector('.caption-input[aria-label="Caption"]')).fontSize) - expected) < 0.02,
-    captionFont(renderedSize));
+  await page.waitForFunction(expected => {
+    const entry = document.querySelector('.caption-input[aria-label="Caption"]');
+    return document.querySelector('[aria-label="Caption size in points"]').value === "" &&
+      Math.abs(parseFloat(getComputedStyle(entry).fontSize) - expected) < 0.02;
+  }, captionFont(renderedSize));
   assert.equal(await size.inputValue(), "");
   await page.getByRole("button", { name: "Apply", exact: true }).click();
   await entry.waitFor({ state: "detached" });

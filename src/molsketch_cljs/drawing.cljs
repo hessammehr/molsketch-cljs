@@ -1364,7 +1364,7 @@
 (defn- z-order [document [_ id :as item]]
   [(get-in document (conj item :z-order) id) id])
 
-(defn- painted-shapes [document base prefix layers fills & [{:keys [index-items? editing-label]}]]
+(defn- painted-shapes [document base prefix layers fills & [{:keys [index-items? editing-label editing-caption]}]]
   (let [annotations (stereo-label-layouts document)
         {:keys [aromatic atoms bonds]} (bond-layout document base)
         shapes (concat
@@ -1396,7 +1396,10 @@
                   [[:nodes id] (with-meta (assoc-in (typography/text style {} runs pos) [1 :data-atom-number] id)
                                  {:key (str "number" id)})])
                 (for [id (sort (keys (:objects document))) :let [shape (object document id prefix)] :when shape]
-                  [[:objects id] (with-meta shape {:key (str "o" id) ::layer (get layers id 0)})]))
+                  [[:objects id] (with-meta (cond-> shape
+                                             (and (= id editing-caption) (= :text (first shape)))
+                                             (update 1 assoc :opacity 0 :aria-hidden true))
+                                   {:key (str "o" id) ::layer (get layers id 0)})]))
         shapes (if index-items?
                  (map (fn [[item shape]] [item (vary-meta shape assoc ::item item)]) shapes) shapes)
         shapes (if (uses-z-order? document) (sort-by #(z-order document (first %)) shapes) shapes)
