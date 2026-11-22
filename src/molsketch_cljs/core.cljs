@@ -2727,6 +2727,13 @@
              :on-click #(finish-branch! session true)} "Apply"]
    [:button {:type "button" :title "Esc" :on-click #(finish-branch! session false)} "Cancel"]])
 
+(defn- atom-label-obstruction-overlay [document labels attr zoom]
+  (let [colour "#A86B00"]
+    (for [id labels
+          :let [[a b] (:box (drawing/label-layout document id))]]
+      ^{:key id} [:g {attr id :pointer-events "none" :fill "none" :stroke colour :stroke-width (/ 1.4 zoom)}
+                  (text-highlight (into a b) zoom nil colour)])))
+
 (defn branch-overlay [document {{:keys [fixed moving]} :side :keys [operation label-obstacles]} zoom]
   (let [[x y] (get-in document [:nodes fixed :pos])
         [end-x end-y] (get-in document [:nodes moving :pos])]
@@ -2736,10 +2743,7 @@
        [:line {:data-branch-reflection-axis true :x1 x :y1 y :x2 end-x :y2 end-y
                :stroke-dasharray (str (/ 3 zoom) " " (/ 2 zoom))}])
      [:circle {:data-branch-moving moving :cx end-x :cy end-y :r (/ 5 zoom) :opacity 0.65}]
-     (for [id label-obstacles
-           :let [[a b] (:box (drawing/label-layout document id))
-                 colour "#A86B00"]]
-       ^{:key id} [:g {:data-branch-label id :stroke colour} (text-highlight (into a b) zoom nil colour)])]))
+     (atom-label-obstruction-overlay document label-obstacles :data-branch-label zoom)]))
 
 (defn equilibrium-balance [{:keys [app-state svg-element]} state]
   (when-let [id (editor/selected-equilibrium state)]
@@ -3365,7 +3369,9 @@
                                              removal [:bonds (:bond removal)])))))
                     fill-target]
                    (when-let [pivot (get-in state [:gesture :branch-preview])]
-                     [branch-overlay document pivot zoom])])])]
+                     [branch-overlay document pivot zoom])
+                   (atom-label-obstruction-overlay document (get-in state [:gesture :atom-pivot-labels])
+                                                   :data-atom-pivot-label zoom)])])]
       (when atom-input [atom-editor session atom-input])
       (when-let [draft (:number-edit state)] [number-editor session draft])
       (when-let [edit (:bond-edit state)] [bond-editor session edit])

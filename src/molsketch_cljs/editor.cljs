@@ -1411,7 +1411,9 @@
                 length (v/distance position pivot)]
             (cond-> {:position position}
               (> length 1e-8) (assoc :pivot pivot :length length
-                                     :limits (arrange/rotation-limits document fixed id 30))))
+                                     :limits (arrange/rotation-limits document fixed id 30)
+                                     :label-clearance (delay (arrange/branch-label-clearance document
+                                                               {:fixed fixed :atoms #{id}})))))
         (let [molecule (m/molecular-items document (m/component document id))]
           {:molecule molecule :alignment (delay (arrange/alignment-geometry document molecule))})))))
 
@@ -1970,8 +1972,9 @@
                               (let [distance (v/distance proposed pos)
                                     on-axis? (or (nil? fixed-axis)
                                                  (<= (abs (- (nth proposed fixed-axis) (nth pos fixed-axis))) 1e-8))
+                                    ;; Hand-placed and imported coordinates can differ by a fraction of a point.
                                     reachable? (or (nil? terminal)
-                                                   (and (<= (abs (- (v/distance (:pivot terminal) pos) (:length terminal))) 1e-6)
+                                                   (and (<= (abs (- (v/distance (:pivot terminal) pos) (:length terminal))) 0.01)
                                                         (or (nil? (:limits terminal))
                                                             (not (:limited? (pivot-motion terminal (v/displacement (:position terminal) pos)))))))]
                                 (when (and (not (moving id)) on-axis? reachable? (<= (* distance zoom) 8)
@@ -2032,12 +2035,17 @@
         motion (or drop separator (when (:document join) join) guided
                    (arrange/translation working moving (or (:delta pivot) delta)))
         spacing (reaction-spacing-message motion)
-        clearance-error (some-> (:mechanism-error motion) .-message)]
+        mechanism-error (some-> (:mechanism-error motion) .-message)
+        labels (when (and terminal (not (or (:align modifiers) (:target join) mechanism-error))
+                          (not= [0 0] (:delta pivot)))
+                 (let [clearance @(:label-clearance terminal)]
+                   (clearance (:document motion))))
+        clearance-error (or mechanism-error (when labels "Bond would cross an atom label · ⌘/Ctrl allows overlap"))]
     (update state :gesture assoc :branch-preview nil :guides (:guides guided) :spacing (:spacing guided) :join-preview join
             :condition-drop (when drop (dissoc drop :document))
             :plus-drop (:link separator)
             :selection-preview (when-not clearance-error (or (:selection join) (:selection copy) (:molecule whole)))
-            :reaction-spacing-message spacing :clearance-error clearance-error
+            :reaction-spacing-message spacing :clearance-error clearance-error :atom-pivot-labels labels
             :drag-hint (or clearance-error spacing
                            (cond copy "Duplicating artwork · Release Alt to move the original"
                                  (:spacing guided) "Equal gaps · Release ⌘/Ctrl for free placement"

@@ -1739,6 +1739,149 @@ test("a terminal atom pivots and an internal atom moves the molecule", async t =
   await canvas.locator("[data-transform-frame]").waitFor();
 });
 
+test("pivot one terminal bond clear of a neighbouring atom label", async t => {
+  const context = await drawing(t);
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = context;
+  const status = page.getByRole("status");
+  await tool("Ring");
+  await click(365, 250);
+  await tool("Bond");
+  await drag([401, 250], [437, 250]);
+  await countBonds(7);
+  const water = await drawLargeWater(context, [473, 284]);
+  await tool("Select");
+  const waterBox = await water.boundingBox();
+  const [x, y] = await point([425, 274]);
+  assert.ok(x > waterBox.x && x < waterBox.x + waterBox.width);
+  assert.ok(y > waterBox.y && y < waterBox.y + waterBox.height);
+  const before = await lineGeometry(canvas);
+  const blocked = canvas.locator("[data-atom-pivot-label]");
+  const start = await lineEnd(canvas, 6, 2);
+  const aim = await point([453, 301]);
+  const clearAim = await point([462, 234]);
+  const startDrag = async () => {
+    await page.mouse.move(...start);
+    await page.mouse.down();
+    await page.mouse.move(...aim, { steps: 5 });
+    await blocked.waitFor();
+    assert.deepEqual(await lineGeometry(canvas), before);
+  };
+
+  await startDrag();
+  await status.getByText(/Bond would cross an atom label/).waitFor();
+  await screenshot(page, "terminal-pivot-label-blocked.png");
+  await page.mouse.up();
+  await blocked.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), before);
+  assert.deepEqual(await water.boundingBox(), waterBox);
+
+  await startDrag();
+  await page.keyboard.down("Control");
+  await blocked.waitFor({ state: "detached" });
+  const overlapping = (await lineGeometry(canvas))[6];
+  near(bondLength(overlapping), bondLength(before[6]));
+  assert.ok(overlapping[3] > overlapping[1]);
+  await page.keyboard.up("Control");
+  await blocked.waitFor();
+  await page.mouse.move(...clearAim);
+  await blocked.waitFor({ state: "detached" });
+  await page.mouse.up();
+  const after = await lineGeometry(canvas);
+  assert.deepEqual(after.slice(0, 6), before.slice(0, 6));
+  assert.deepEqual(after[6].slice(0, 2), before[6].slice(0, 2));
+  near(bondLength(after[6]), bondLength(before[6]));
+  assert.ok(after[6][3] < after[6][1]);
+  assert.deepEqual(await water.boundingBox(), waterBox);
+  const waitForEndHeight = y => page.waitForFunction(y =>
+    document.querySelectorAll("svg.canvas [data-bond] line")[6].y2.baseVal.value === y, y);
+  await canvas.press("ControlOrMeta+z");
+  await waitForEndHeight(before[6][3]);
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitForEndHeight(after[6][3]);
+  assert.deepEqual(await lineGeometry(canvas), after);
+
+  const save = format => saveChainFixture(page, tools, "terminal-pivot-label-clear", format);
+  const chemistry = async () => (await save("smiles")).buffer.toString().trim();
+  assert.equal(await chemistry(), "CC1CCCCC1.O");
+  const file = tools.getByText("File", { exact: true });
+  await canvas.press("Escape");
+  await screenshot(page, "terminal-pivot-label-clear.png");
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const exported = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(exported);
+    await status.getByText(`Opened ${exported.name}`, { exact: false }).waitFor();
+    await countBonds(7);
+    const reopened = await lineGeometry(canvas);
+    reopened.forEach((line, i) => line.forEach((coordinate, j) => near(coordinate, after[i][j], 0.005)));
+    assert.equal(await chemistry(), "CC1CCCCC1.O");
+  }
+});
+
+test("join a length-locked terminal bond at a hand-placed atom", async t => {
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  await tool("Bond");
+  await drag([401, 250], [437, 250]);
+  await countBonds(1);
+  await tool("Oxygen (O)");
+  await click(401, 286);
+  await tool("Select");
+  const [before] = await lineGeometry(canvas);
+  const start = await lineEnd(canvas, 0, 2);
+  const overshoot = await point([401, 351]);
+  const aim = await point([401, 290]);
+  const join = status.getByText(/Release to join atoms/);
+  const save = format => saveChainFixture(page, tools, "length-locked-atom-join", format);
+  const positions = async () => {
+    const { buffer } = await save("cdxml");
+    const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+    return [...xml.getElementsByTagName("n")].map(n => n.getAttribute("p").split(" ").map(Number));
+  };
+  const original = await positions();
+  const startDrag = async () => {
+    await page.mouse.move(...start);
+    await page.mouse.down();
+    await page.mouse.move(...overshoot, { steps: 5 });
+    await status.getByText(/Bond would cross an atom label/).waitFor();
+    assert.equal(await join.count(), 0);
+    await page.mouse.move(...aim);
+    await join.waitFor();
+  };
+  await startDrag();
+  await canvas.press("Escape");
+  await join.waitFor({ state: "detached" });
+  await page.mouse.up();
+  assert.deepEqual(await lineGeometry(canvas), [before]);
+  await startDrag();
+  await page.keyboard.down("Control");
+  await join.waitFor({ state: "detached" });
+  await page.keyboard.up("Control");
+  await join.waitFor();
+  await page.mouse.up();
+  await status.getByText("Atoms joined", { exact: true }).waitFor();
+
+  assert.deepEqual(await positions(), [original[0], original[2]]);
+  const chemistry = async () => (await save("smiles")).buffer.toString().trim();
+  assert.equal(await chemistry(), "CO");
+  await canvas.press("ControlOrMeta+z");
+  assert.deepEqual(await lineGeometry(canvas), [before]);
+  assert.equal(await chemistry(), "CC.O");
+  await canvas.press("ControlOrMeta+Shift+z");
+  assert.equal(await chemistry(), "CO");
+  await canvas.press("Escape");
+  const file = tools.getByText("File", { exact: true });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const exported = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(exported);
+    await status.getByText(`Opened ${exported.name}`, { exact: false }).waitFor();
+    await countBonds(1);
+    assert.equal(await chemistry(), "CO");
+  }
+});
+
 test("drag a single bond locally and double-click to move its whole molecule", async t => {
   const { page, canvas, tool, click, drag, countBonds } = await drawing(t);
   const screenOffset = [24, -18];
