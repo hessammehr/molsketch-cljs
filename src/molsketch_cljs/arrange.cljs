@@ -805,6 +805,15 @@
      :shared-edges shared-edges :shared-atom shared-atom :shared-atoms shared-atoms
      :conflicts (layout-conflicts document filled (into #{atom} cat (vals branches)) length (crossing-pairs document))}))
 
+(defn- refit-insertion-arrows [before bond result]
+  (try
+    (update result :document #(mechanism-arrows/refit-transformed-anchors
+                               before % {:require-clearance? true :edited-bonds #{bond}}))
+    (catch cljs.core.ExceptionInfo error
+      (if (= :mechanism-clearance (:feature (ex-data error)))
+        (throw (ex-info (ex-message error) (merge (ex-data error) (select-keys result [:fixed :bend :ring-size])) error))
+        (throw error)))))
+
 (defn insert-atom-into-bond [document id {:keys [element fixed bend] :or {element :C}}]
   (let [{:keys [sides ring shared-edge shared-edges shared-atom shared-atoms] :as site} (insertion-site document id)
         side (if fixed (some #(when (= fixed (:fixed %)) %) sides) (first sides))]
@@ -823,15 +832,17 @@
       (throw (ex-info "Choose a carbon, nitrogen, oxygen or sulfur atom" {:element element})))
     (when-not (contains? #{nil :left :right} bend)
       (throw (ex-info "Choose a left or right bend" {:bend bend})))
-    (if ring
-      (do (when bend (throw (ex-info "A ring expansion follows its existing winding" {:bond id})))
-          (expand-ring document id element site fixed))
-      (let [crossings (crossing-pairs document)
-            initial (insert-on-side document id element side (or bend :left) crossings)]
-        (if (and (nil? bend) (pos? (:conflicts initial)))
-          (let [alternate (insert-on-side document id element side :right crossings)]
-            (if (< (:conflicts alternate) (:conflicts initial)) alternate initial))
-          initial)))))
+    (refit-insertion-arrows
+     document id
+     (if ring
+       (do (when bend (throw (ex-info "A ring expansion follows its existing winding" {:bond id})))
+           (expand-ring document id element site fixed))
+       (let [crossings (crossing-pairs document)
+             initial (insert-on-side document id element side (or bend :left) crossings)]
+         (if (and (nil? bend) (pos? (:conflicts initial)))
+           (let [alternate (insert-on-side document id element side :right crossings)]
+             (if (< (:conflicts alternate) (:conflicts initial)) alternate initial))
+           initial))))))
 
 (defn- anchored-items? [document items]
   (some #(some (comp items :item) (vals (:anchors %))) (vals (:objects document))))

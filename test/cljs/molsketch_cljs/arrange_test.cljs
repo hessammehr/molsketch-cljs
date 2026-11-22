@@ -9,6 +9,7 @@
             [molsketch-cljs.selection :as selection]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.mechanism-arrows :as mechanism-arrows]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.reaction-geometry :as reaction-geometry]
@@ -76,6 +77,41 @@
     (is (zero? (:conflicts automatic)))
     (is (pos? (:conflicts deliberate)))
     (is (= obstacle (get-in automatic [:document :nodes 3 :pos])))))
+
+(deftest bond-insertion-fits-mechanism-contacts-on-the-retained-stroke
+  (doseq [[fixed fraction] [[1 0.84] [2 0.16] [1 0.5]]
+          bend [:left :right]
+          element [:O :N :S]]
+    (let [base (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [14.4 0]}})
+                   (m/connect 1 2)
+                   (assoc-in [:objects 4] {:kind :arrow :arrow-type :normal :from [4 -35]
+                                          :to [(* 14.4 fraction) -2] :control [1 -16]
+                                          :anchors {:to {:item [:bonds 3] :fraction fraction}}}))
+          {:keys [document]} (arrange/insert-atom-into-bond base 3 {:fixed fixed :bend bend :element element})
+          arrow (get-in document [:objects 4])
+          anchor (get-in arrow [:anchors :to])
+          contact (mechanism-arrows/attached-contact document (:to arrow) anchor)]
+      (is (= [4 -35] (:from arrow)))
+      (is (= [:bonds 3] (:item anchor)))
+      (is (some? contact))
+      (when (= 0.5 fraction) (is (= fraction (:fraction anchor))))
+      (is (close? (first (:point contact)) (first (:to arrow)))))))
+
+(deftest a-bond-insertion-with-no-exposed-contact-leaves-the-preview-editable
+  (let [base (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [2 0]}})
+                 (m/connect 1 2)
+                 (assoc-in [:objects 4] {:kind :arrow :arrow-type :normal :from [4 -35]
+                                        :to [1 -2] :control [1 -16]
+                                        :anchors {:to {:item [:bonds 3] :fraction 0.5}}}))
+        started (editor/begin-bond-insertion (editor/create base) 3)
+        blocked (editor/preview-bond-insertion started {:element :O})
+        recovered (editor/preview-bond-insertion blocked {:element :C})]
+    (is (some? (get-in started [:structure-preview :preview])))
+    (is (= base (editor/document blocked)))
+    (is (nil? (get-in blocked [:structure-preview :preview])))
+    (is (re-find #"no visible attachment" (get-in blocked [:structure-preview :pending-label])))
+    (is (some? (get-in recovered [:structure-preview :preview])))
+    (is (= [:bonds 3] (get-in (editor/document recovered) [:objects 4 :anchors :to :item])))))
 
 (deftest expanding-a-ring-carries-branches-and-its-fill
   (let [{:keys [document atoms bonds]} (construction/ring m/blank {:at [100 100] :size 6})

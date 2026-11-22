@@ -233,12 +233,13 @@
                                :message "Atom removed and bonds reconnected"))
       :else state)))
 
-(defn- blocked-ring-edit [state operation error]
-  (if-let [size (:ring-size (ex-data error))]
-    (-> state
-        (assoc-in [:structure-preview operation :ring-size] size)
-        (update :structure-preview assoc :before? true :preview nil :pending-label (ex-message error)))
-    (throw error)))
+(defn- blocked-structure-edit [state operation error]
+  (let [{:keys [ring-size feature] :as details} (ex-data error)]
+    (if (or ring-size (= :mechanism-clearance feature))
+      (-> state
+          (update-in [:structure-preview operation] merge (select-keys details [:ring-size :fixed :bend]))
+          (update :structure-preview assoc :before? true :preview nil :pending-label (ex-message error)))
+      (throw error))))
 
 (defn preview-bond-insertion [state changes]
   (let [{:keys [base insertion]} (:structure-preview state)
@@ -257,7 +258,7 @@
             (update :structure-preview assoc :before? false
                     :insertion (assoc options :fixed fixed :bend bend :atom atom :ring-size ring-size))
             (preview-structure document summary)))
-      (catch cljs.core.ExceptionInfo error (blocked-ring-edit state :insertion error)))))
+      (catch cljs.core.ExceptionInfo error (blocked-structure-edit state :insertion error)))))
 
 (defn begin-bond-insertion [state bond]
   (let [state (cancel state)
@@ -294,7 +295,7 @@
             (update :structure-preview assoc :before? false
                     :removal (assoc removal :bond bond :fixed fixed :ring-size ring-size))
             (preview-structure document summary)))
-      (catch cljs.core.ExceptionInfo error (blocked-ring-edit state :removal error)))))
+      (catch cljs.core.ExceptionInfo error (blocked-structure-edit state :removal error)))))
 
 (defn begin-linker-removal [state atom]
   (let [state (cancel state)
