@@ -13092,6 +13092,75 @@ test("choose either fishhook barb and flip it without bending the arrow", async 
   assert.equal(await head.getAttribute("d"), shape);
 });
 
+test("sweep an element brush across a zigzag in one undoable edit", async t => {
+  const { page, canvas, tool, tools, click, drag, countBonds } = await drawing(t);
+  await tool("Benzene");
+  await click(820, 301);
+  await tool("Chain");
+  await drag([215, 315], [527, 315]);
+  await countBonds(16);
+  const ridge = await canvas.locator("[data-bond] line").evaluateAll(lines => {
+    const chain = lines.slice(-10);
+    const ends = chain.flatMap(line => [[line.x1.baseVal.value, line.y1.baseVal.value],
+      [line.x2.baseVal.value, line.y2.baseVal.value]].map(([x, y]) =>
+      new DOMPoint(x, y).matrixTransform(line.getScreenCTM())));
+    const startY = ends[0].y;
+    return Array.from(new Map(ends.filter(p => Math.abs(p.y - startY) > 3)
+      .map(p => [p.x.toFixed(3), [p.x, p.y]])).values()).sort(([x], [y]) => x - y);
+  });
+  assert.equal(ridge.length, 5);
+  const [x0, y] = ridge[0], [x1] = ridge.at(-1);
+  const oxygens = canvas.getByText("O", { exact: true });
+  const countOxygen = count => page.waitForFunction(n =>
+    Array.from(document.querySelectorAll("svg.canvas text")).filter(node => node.textContent === "O").length === n, count);
+  const sweep = async () => {
+    await page.mouse.move(x0 - 16, y);
+    await page.mouse.down();
+    await page.mouse.move(x1 + 16, y, { steps: 1 });
+    await countOxygen(5);
+    await countBonds(16);
+  };
+  await tool("Oxygen (O)");
+  await sweep();
+  await screenshot(page, "element-sweep-preview.png");
+  await canvas.press("Escape");
+  await countOxygen(0);
+  await page.mouse.up();
+  await countBonds(16);
+
+  await sweep();
+  await page.mouse.up();
+  assert.equal(await oxygens.count(), 5);
+  await sweep();
+  await page.mouse.up();
+  await canvas.press("ControlOrMeta+z");
+  await countOxygen(0);
+  await countBonds(16);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countOxygen(5);
+  await click(980, 450);
+  const water = canvas.locator("text").filter({ hasText: /^(H2O|OH2)$/ });
+  await water.waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await water.waitFor({ state: "detached" });
+  await countOxygen(5);
+  await tool("Select");
+  await click(985, 485);
+  await screenshot(page, "element-sweep-polyether.png");
+
+  const save = format => saveChainFixture(page, tools, "element-sweep-polyether", format);
+  assert.equal((await save("smiles")).buffer.toString().trim(), "COCOCOCOCOC.c1ccccc1");
+  for (const format of ["cdxml", "cdx"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(16);
+    await countOxygen(5);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "COCOCOCOCOC.c1ccccc1");
+  }
+});
+
 test("inspect and copy molecular properties from a drawn bond", async t => {
   const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);

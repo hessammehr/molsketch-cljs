@@ -534,13 +534,57 @@
   (let [initial (assoc (e/create ethanol) :tool :element :element-tool :N
                        :selection (m/all-items ethanol))
         atom (get-in ethanol [:nodes 1 :pos])
-        replaced (e/pointer-down initial atom {})
+        preview (e/pointer-down initial atom {})
+        replaced (e/pointer-up preview atom {})
         blank [90 90]
-        added (e/pointer-down replaced blank {})]
+        added (-> replaced (e/pointer-down blank {}) (e/pointer-up blank {}))]
+    (is (identical? (:history initial) (:history preview)))
+    (is (= :N (get-in (e/document preview) [:nodes 1 :elem])))
     (is (= :N (get-in (e/document replaced) [:nodes 1 :elem])))
     (is (= (dissoc (:nodes ethanol) 1) (dissoc (:nodes (e/document replaced)) 1)))
     (is (= {:pos blank :elem :N} (get-in (e/document added) [:nodes (m/next-id ethanol)])))
     (is (= (e/document replaced) (e/document (e/undo added))))))
+
+(deftest an-element-sweep-uses-the-whole-segment-at-fit-scale
+  (let [initial (-> (e/create ethanol)
+                    (assoc :tool :element :element-tool :N)
+                    (assoc-in [:view :zoom] 0.2))
+        from [-18 0] to [42 0]
+        preview (-> initial (e/pointer-down from {}) (e/pointer-move to {}))
+        edited (e/pointer-up preview to {})
+        empty-sweep (-> initial (e/pointer-down [0 90] {}) (e/pointer-up [30 90] {}))
+        elements (fn [state] (mapv #(get-in (e/document state) [:nodes % :elem] :C) [1 2 3]))]
+    (is (= [:N :C :N] (elements preview) (elements edited)))
+    (is (identical? (:history initial) (:history preview)))
+    (is (= ethanol (e/document (e/cancel-gesture preview)) (e/document (e/undo edited))))
+    (is (identical? (:history initial) (:history empty-sweep)))
+    (is (= (:bonds ethanol) (:bonds (e/document edited))))
+    (is (= 3 (count (:nodes (e/document edited)))))))
+
+(deftest a-second-finger-cancels-an-active-element-sweep
+  (let [initial (assoc (e/create ethanol) :tool :element :element-tool :N :selection #{[:nodes 2]})
+        painted (-> initial (touch/press 1 [29 50] {}) (touch/move 1 [116 50] {}))
+        navigation (touch/press painted 2 [145 90] {})
+        finished (-> navigation (touch/release 1 [116 50] {}) (touch/release 2 [145 90] {}))]
+    (is (= :N (get-in (e/document painted) [:nodes 1 :elem])))
+    (is (= :navigate (get-in navigation [:touch :mode])))
+    (is (= ethanol (e/document navigation) (e/document finished)))
+    (is (= (:selection initial) (:selection finished)))
+    (is (identical? (:history initial) (:history finished)))))
+
+(deftest an-element-sweep-keeps-condensed-linker-attachments
+  (let [chain (-> m/blank
+                  (assoc :nodes {1 {:pos [0 0]} 2 {:pos [14 0]} 3 {:pos [28 0]} 4 {:pos [42 0]}})
+                  (m/connect 1 2) (m/connect 2 3) (m/connect 3 4))
+        [base id] (e/condense-selection chain #{[:nodes 2] [:nodes 3]} "Link" nil)
+        initial (assoc (e/create base) :tool :element :element-tool :N)
+        from [-14 0] to [58 0]
+        preview (-> initial (e/pointer-down from {}) (e/pointer-move to {}))
+        result (e/document (e/pointer-up preview to {}))]
+    (is (= #{id} (get-in preview [:gesture :blocked])))
+    (is (= [:N :N] (mapv #(get-in result [:nodes % :elem]) [1 4])))
+    (is (= (get-in base [:nodes id :abbreviation]) (get-in result [:nodes id :abbreviation])))
+    (is (= (:bonds base) (:bonds result)))))
 
 (deftest text-edits-the-pointed-atom-or-opens-a-caption
   (let [initial (assoc (e/create ethanol) :tool :text :selection (m/all-items ethanol))

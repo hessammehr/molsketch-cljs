@@ -19,6 +19,21 @@
 
 (defn approx? [a b] (< (abs (- a b)) 0.002))
 
+(deftest swept-elements-and-their-coordinates-survive-a-native-resave
+  (async done
+    (let [authored (cdxml/read (fs/readFileSync "test/fixtures/transfer/element-sweep-polyether.cdxml" "utf8"))
+          saved (chemdraw/read (cdx/read (fs/readFileSync "test/fixtures/native/element-sweep-polyether.cdx")))
+          labelled (fn [document]
+                     (set (map (juxt :pos #(:elem % :C)) (vals (:nodes document)))))]
+      (is (= 17 (count (:nodes authored)) (count (:nodes saved))))
+      (is (= 16 (count (:bonds authored)) (count (:bonds saved))))
+      (is (= (labelled authored) (labelled saved)))
+      (-> (chemistry/write-smiles saved)
+          (.then (fn [smiles]
+                   (is (= "COCOCOCOCOC.c1ccccc1" smiles))
+                   (done)))
+          (.catch (fn [error] (is false (.-message error)) (done)))))))
+
 (deftest molecular-properties-use-whole-concrete-molecules
   (async done
     (let [cases [["CCO.c1ccccc1" :bond "C₂H₆O" 46.041864812 46.069 0 1]

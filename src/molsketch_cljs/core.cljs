@@ -1040,9 +1040,10 @@
 (defn overlay [document state fill-target]
   (let [bridge? (= :bridge (:tool state))
         erase? (= :erase (:tool state))
+        painting-element? (= :element (get-in state [:gesture :mode]))
         menu (:item-menu state)
         menu-target (when (next (:targets menu)) (or (:preview menu) (:target menu)))
-        selected (when-not (or bridge? erase? menu-target (#{:ring :ring-fill} (:tool state)))
+        selected (when-not (or bridge? erase? painting-element? menu-target (#{:ring :ring-fill} (:tool state)))
                    (or (get-in state [:gesture :selection-preview]) (:selection state)))
         following? (:following? (editor/selected-following-step state))
         frame (editor/selection-frame state)
@@ -2600,7 +2601,13 @@
               (= :bonds (first (:hover state))) (str "Click to apply " (str/lower-case (or label "single")))
               (m/dative-bond? properties) "Drag from the donor atom to the acceptor"
               :else (str (or label "Single") " bond · Click an atom or drag")))
-    :element (str (name (:element-tool state)) " · Click an atom to replace it, or click blank space to add one")
+    :element (let [{:keys [changed blocked]} (:gesture state)
+                   n (count changed)
+                   element (name (:element-tool state))]
+               (cond
+                 (seq blocked) "Expand the abbreviation before painting its atoms"
+                 (pos? n) (str element " · Release to change " n (if (= n 1) " atom" " atoms") " · Esc cancels")
+                 :else (str element " · Click or sweep across atoms · Click blank space to add one")))
     :shape (if-let [title (some (fn [[shape _ title]] (when (= shape (:shape-brush state)) title)) bracket-presets)]
              (if (:gesture state) "Release to draw brackets"
                (or (bracket-hint state) (str title " · Drag to enclose artwork")))

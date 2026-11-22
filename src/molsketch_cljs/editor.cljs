@@ -1355,13 +1355,49 @@
              :hover nil :selection #{} :message nil)
       (erase-at [point])))
 
-(defn place-element [state point]
-  (let [[kind :as item] (target state point)
-        element (:element-tool state)]
-    (case kind
-      :nodes (set-element (assoc state :hover item) element)
-      :bonds (assoc state :message "Click a bond end to change its atom")
-      (set-element (assoc state :hover nil :selection #{}) element point))))
+(defn- paint-elements [state hits]
+  (let [{:keys [visited element] :as gesture} (:gesture state)
+        fresh (sort (remove visited hits))]
+    (if (empty? fresh) state
+      (let [paint (fn [{:keys [edited] :as stroke} id]
+                    (let [node (get-in edited [:nodes id])
+                          replacement (atoms/choose-element node element)
+                          stroke (update stroke :visited conj id)]
+                      (cond
+                        (= node replacement) stroke
+                        (get-in node [:abbreviation :ports]) (update stroke :blocked conj id)
+                        :else (-> stroke (update :edited m/edit-atom id replacement)
+                                  (update :changed conj id)))))
+            stroke (reduce paint gesture fresh)]
+        (assoc state :gesture
+               (if (identical? (:edited gesture) (:edited stroke)) stroke
+                 ;; Preview the same map, label and geometry updates that release commits.
+                 (let [preview (commit state (m/retain-warnings (:edited stroke)))]
+                   (assoc stroke :preview (get-in preview [:history :present])
+                          :reaction-spacing-message (:reaction-spacing-message preview)))))))))
+
+(defn- begin-element [state point modifiers]
+  (let [[kind id :as item] (target state point)
+        base (document state)]
+    (cond-> (-> state (track-pointer point modifiers)
+                (assoc :gesture {:mode :element :base base :edited base :start point :last point
+                                 :target item :element (:element-tool state) :visited #{} :changed #{} :blocked #{}}
+                       :hover nil :message nil))
+      (= kind :nodes) (paint-elements [id]))))
+
+(defn- swept-atoms [document from to radius]
+  (let [span [from to]
+        broad (v/segment-box span radius)]
+    (into (into #{}
+                (keep (fn [[id {:keys [pos]}]]
+                        (when (and (selection/inside-box? broad pos)
+                                   (< (v/distance-line-section from to pos)
+                                      (atom-pick-radius document id pos radius)))
+                          id)))
+                (:nodes document))
+          (keep (fn [[id _ box]]
+                  (when (v/segment-intersects-box? from to box) id)))
+          (label-pick-boxes document))))
 
 (def formal-charge-tools
   {:formal-plus [1 false] :formal-minus [-1 false] :circle-plus [1 true] :circle-minus [-1 true]})
@@ -1568,7 +1604,7 @@
     (= :bracket-annotation (:tool state)) (place-bracket-annotation state point)
     (= :ring-fill (:tool state)) (begin-ring-fill state point modifiers)
     (= :erase (:tool state)) (begin-erase state point modifiers)
-    (= :element (:tool state)) (place-element (assoc state :message nil) point)
+    (= :element (:tool state)) (begin-element state point modifiers)
     (= :text (:tool state)) (begin-text-at state point modifiers)
     (= :math (:tool state)) (begin-math-at state point)
     :else (if-let [symbol (pointed-symbol state point)]
@@ -2246,6 +2282,11 @@
                        #(when away? (annotations/set-lone-pair base atom point true mark))))
         :ring-fill (paint-rings state last point)
         :erase (erase-at state (swept-points last point (:view state)))
+        :element (if (or (:swept? gesture) (> (* (get-in state [:view :zoom]) (v/distance start point)) 3))
+                   (let [from (if (:swept? gesture) last start)]
+                     (cond-> (assoc-in state [:gesture :swept?] true)
+                       (not= from point) (paint-elements (swept-atoms base from point (pointer-radius (:view state))))))
+                   state)
         :bridge (drag-bridge state gesture point modifiers)
         :template (preview-construction state #(template-drag state gesture point modifiers))
         :arrow (preview-arrow-drag state base start (if (:shift modifiers) (v/translate start delta) point) modifiers view)
@@ -2263,6 +2304,9 @@
           :template (hover-template state point modifiers)
           :bridge (preview-bridge state point modifiers)
           :ring-fill (assoc state :cursor point :hover nil)
+          :element (assoc state :cursor point
+                          :hover (when-let [id (atom-at (document state) point (pointer-radius (:view state)) :pick)]
+                                   [:nodes id]))
           :erase (let [target (erase-target (document state) point (:view state))]
                    (assoc state :cursor point
                           :symbol-hover (when (map? target) target)
@@ -2374,6 +2418,19 @@
     (assoc (commit state (reactions/apply-draft document scheme steps))
            :message (if attachment-warning "Reaction step linked in a separate scheme" "Reaction step linked"))))
 
+(defn- finish-element [state]
+  (let [{:keys [target start element edited swept? changed blocked]} (:gesture state)
+        kind (first target)
+        message (when (seq blocked) "Expand the abbreviation before painting its atoms.")]
+    (repoint
+     (cond
+       (seq changed) (cond-> (commit state (m/retain-warnings edited)) message (assoc :message message))
+       message (assoc (cancel state) :message message)
+       swept? (cancel state)
+       (= kind :nodes) (cancel state)
+       (= kind :bonds) (assoc (cancel state) :message "Click a bond end to change its atom")
+       :else (-> state cancel (assoc :selection #{} :hover nil) (set-element element start))))))
+
 (defn pointer-up [state point modifiers]
   (let [{:keys [mode base start last drag-pan] :as gesture} (:gesture state)
         state (if drag-pan (update (pointer-move state point modifiers) :gesture dissoc :drag-pan) state)
@@ -2463,6 +2520,7 @@
                    (assoc (commit state doc) :message (if (ring-fill-colour state) "Ring colours applied" "Ring fills cleared"))
                    (assoc (cancel state) :message "Click or drag through a bounded ring"))
       :erase (if (seq (get-in state [:gesture :erased])) (commit state doc) (cancel state))
+      :element (finish-element state)
       :template (if (get-in state [:gesture :error])
                   (cancel state)
                   (commit-template state (assoc (:gesture state) :document doc)))

@@ -264,7 +264,7 @@
         pinned (assoc operation :edge 15)
         result (:document (agent/execute context operation))
         override (:document (agent/execute context (assoc pinned :allow-overlap true)))]
-    (is (= 16 (count (:nodes result) (count (:nodes override)))))
+    (is (= 16 (count (:nodes result)) (count (:nodes override))))
     (is (= [] (drawing/bond-crossings result)))
     (doseq [kind [:nodes :bonds]]
       (is (= (kind blocked) (select-keys (kind result) (keys (kind blocked))))))
