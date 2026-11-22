@@ -765,7 +765,7 @@
   (let [[distance id] (selection/object-hit document point 1e-8 include?)]
     (when (and id (zero? distance) (drawing/object-above? document id item)) [:objects id])))
 
-(defn- visible-join-atom [document point radius mode]
+(defn- visible-atom-at [document point radius mode]
   (when-let [id (atom-at document point radius mode)]
     (let [item [:nodes id]
           centre (get-in document [:nodes id :pos])]
@@ -783,7 +783,7 @@
 (defn pointer-radius [view] (/ 10 (:zoom view)))
 
 (defn- curve-target [document point zoom]
-  (or (when-let [id (visible-join-atom document point (/ 7 zoom) :pick)] [:nodes id])
+  (or (when-let [id (visible-atom-at document point (/ 7 zoom) :pick)] [:nodes id])
       (when-let [id (visible-join-bond document point (/ 5 zoom))] [:bonds id])))
 
 (defn- reaction-target [document point zoom]
@@ -820,8 +820,9 @@
         (when picking? (selection/alternative-at doc point (/ radius 2))))))
 
 (defn- bracket-hit [state point]
-  (first (selection/object-hits (document state) point (pointer-radius (:view state))
-                                #(= :bracket (:kind %)))))
+  (let [doc (document state)
+        hits (selection/object-hits doc point (pointer-radius (:view state)) #(= :bracket (:kind %)))]
+    (first (remove (fn [[_ id]] (covering-object doc point [:objects id] m/layerable-artwork?)) hits))))
 
 (defn hover-target [state point]
   (let [[distance id] (bracket-hit state point)
@@ -987,7 +988,7 @@
   (let [doc (document state)
         radius (pointer-radius (:view state))
         atom-radius (min (* 0.6 radius) (* 0.22 (get-in doc [:style :bond-length])))]
-    (or (when-let [id (visible-join-atom doc point atom-radius :pick)] [:nodes id])
+    (or (when-let [id (visible-atom-at doc point atom-radius :pick)] [:nodes id])
         (when-let [id (visible-join-bond doc point radius)] [:bonds id]))))
 
 (defn template-target [{:keys [import-source join-kind snap? branch share-atom?]} hit modifiers]
@@ -1442,10 +1443,12 @@
 (def ^:private eraser-reach 4) ;; Screen pixels for both picking and sweep sampling.
 
 (defn- visible-symbol-at [document point zoom]
-  (when-let [mark (annotations/at document point zoom)]
-    (let [cover (covering-object document point [:nodes (:atom mark)])]
-      ;; An attached mechanism arrow and its electron mark can share a point.
-      (when-not (m/layerable-artwork? (get-in document cover)) mark))))
+  (when-let [{:keys [atom pos] [a b] :box :as mark} (annotations/at document point zoom)]
+    ;; An attached mechanism arrow and its electron mark can share a point.
+    (let [covered? #(covering-object document % [:nodes atom] m/layerable-artwork?)]
+      (when (and (not (covered? point))
+                 (or (selection/inside-box? (into a b) point) (not (covered? pos))))
+        mark))))
 
 (defn- erase-target [document point {:keys [zoom]}]
   (or (visible-symbol-at document point zoom)
@@ -1524,7 +1527,7 @@
          :message (when (= brush :lone-pair) "Click an atom to add a lone pair · Drag to choose a side")))
 
 (defn- annotation-target [state point]
-  (atom-at (document state) point (pointer-radius (:view state))))
+  (visible-atom-at (document state) point (pointer-radius (:view state)) nil))
 
 (defn- pointed-symbol [state point]
   (when (and (#{:select :lasso :annotation} (:tool state))
@@ -1936,7 +1939,7 @@
 
 (defn- snapped-join-atom [document point end {:keys [zoom]}]
   (let [radius (min (/ 4 zoom) (* 0.15 (get-in document [:style :bond-length])))]
-    (when-let [id (visible-join-atom document end radius :centre)]
+    (when-let [id (visible-atom-at document end radius :centre)]
       (when-not (covering-object document point [:nodes id]) id))))
 
 (defn- paint-bond [document id properties]
@@ -1960,7 +1963,7 @@
             automatic? (or click? (< (v/distance origin point) 1e-8))]
         (if automatic?
           {:document (automatic-bond doc a bond-properties)}
-          (let [pointed (visible-join-atom base point (pointer-radius view) nil)
+          (let [pointed (visible-atom-at base point (pointer-radius view) nil)
                 end (snapped-end base origin (when (= kind :nodes) id) point (:alt modifiers))
                 b (or (when (not= a pointed) pointed)
                       (when-not (:alt modifiers) (snapped-join-atom base point end view)))]
@@ -1990,7 +1993,7 @@
         atom (when (= :nodes (first target)) (second target))
         start (if atom (get-in base [:nodes atom :pos]) start)
         length (get-in base [:style :bond-length])
-        pointed (visible-join-atom base point (pointer-radius view) :pick)
+        pointed (visible-atom-at base point (pointer-radius view) :pick)
         pointed (when-not (= atom pointed) pointed)
         toward (get-in base [:nodes pointed :pos] point)
         parameters (construction/drag-parameters start toward length (:alt modifiers) (:shift modifiers))

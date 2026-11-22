@@ -15185,6 +15185,70 @@ test("draw a bracketed charged radical annotation from icon drawers", async t =>
   }
 });
 
+test("charge, radical and lone-pair brushes skip an atom covered by artwork", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const marks = canvas.locator("[data-chemical-symbol]");
+  const status = page.getByRole("status");
+  const choose = async name => {
+    await tools.getByLabel("Charges, radicals and lone pairs", { exact: true }).click();
+    await tool(name);
+  };
+  const brushes = ["Increase formal charge with circled plus", "Add a lone pair on atom", "Toggle free radical on atom"];
+  await tool("Bond");
+  await drag([429, 300], [465, 300]);
+  await countBonds(1);
+  await tool("Oxygen (O)");
+  await click(465, 300);
+  await canvas.getByText(/^(OH|HO)$/).waitFor();
+  await tool("Select");
+  const site = await point([465, 300]);
+  const panel = await dropTemplatePanel(page, canvas, site, 24, 20);
+  const position = await panel.getAttribute("transform");
+  const save = format => saveChainFixture(page, tools, "exposed-atom-annotations", format);
+  const identity = async () => (await save("smiles")).buffer.toString().trim();
+  for (const brush of brushes) {
+    await choose(brush);
+    await page.mouse.click(...site);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await marks.count(), 0, brush);
+    assert.equal(await identity(), "CO");
+  }
+
+  await tool("Select");
+  await page.mouse.click(...site, { button: "right" });
+  await page.getByRole("menuitem", { name: "Send to back", exact: true }).click();
+  await choose(brushes[0]);
+  await page.mouse.click(...site);
+  const charge = canvas.locator('[data-chemical-symbol="circle-plus"]');
+  await charge.waitFor();
+  assert.equal(await identity(), "C[OH2+]");
+  await canvas.press("ControlOrMeta+z");
+  await charge.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await charge.waitFor();
+  await choose(brushes[1]);
+  await drag([465, 300], [465, 255]);
+  await canvas.locator('[data-chemical-symbol="lone-pair"]').waitFor();
+  await choose(brushes[2]);
+  await click(429, 300);
+  await canvas.locator('[data-chemical-symbol="electron"]').waitFor();
+  const decorated = await identity();
+  assert.equal(decorated, "[CH2][OH2+]");
+  assert.equal(await panel.getAttribute("transform"), position);
+  await screenshot(page, "annotations-over-a-backdrop.png");
+  const menu = tools.getByText("File", { exact: true });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await menu.click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(1);
+    await marks.nth(2).waitFor();
+    assert.equal(await marks.count(), 3);
+    assert.equal(await identity(), decorated);
+  }
+});
+
 test("place both amide lone pairs and tether attached marks while dragging", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const pairs = canvas.locator('[data-chemical-symbol="lone-pair"]');
@@ -15422,6 +15486,47 @@ test("bracket ink takes the charge shortcut where it crosses an atom", async t =
   await page.keyboard.press("Shift+Equal");
   await atomCharge.waitFor();
   await mark.getByText("‡ +", { exact: true }).waitFor();
+});
+
+test("use the exposed bracket for charge and transition-state notation", async t => {
+  const { page, canvas, tools, tool, click, point, drag } = await drawing(t);
+  const marks = canvas.locator("[data-bracket-annotation]");
+  const choose = async name => {
+    await tools.getByLabel("Bracket styles", { exact: true }).click();
+    await tool(name);
+  };
+  await tool("Brackets");
+  await drag([520, 210], [820, 395]);
+  await canvas.locator('[data-repeat-bracket="square"]').nth(1).waitFor();
+  await tool("Select");
+  await click(990, 415);
+  const site = await point([820, 302]);
+  await dropTemplatePanel(page, canvas, site, 24, 28);
+  await choose("Increase bracket charge");
+  await page.mouse.click(...site);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await marks.count(), 0, "the bracket drawer must skip the covered bracket");
+  await tool("Select");
+  await click(990, 415);
+  await page.mouse.move(...site);
+  await page.keyboard.press("Shift+Equal");
+  await page.keyboard.press("Shift+g");
+  assert.equal(await marks.count(), 0);
+  await page.mouse.click(...site, { button: "right" });
+  await page.getByRole("menuitem", { name: "Send to back", exact: true }).click();
+  await click(990, 415);
+  await choose("Increase bracket charge");
+  await page.mouse.click(...site);
+  await marks.getByText("+", { exact: true }).waitFor();
+  await tool("Select");
+  await page.mouse.move(...site);
+  await page.keyboard.press("Shift+g");
+  await marks.getByText("‡ +", { exact: true }).waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await marks.getByText("+", { exact: true }).waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await marks.getByText("‡ +", { exact: true }).waitFor();
+  await screenshot(page, "bracket-annotation-over-backdrop.png");
 });
 
 test("the bracket drawer annotates a selected pair in one action", async t => {

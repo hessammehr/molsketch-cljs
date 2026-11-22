@@ -455,6 +455,11 @@
     (is (nil? (get-in (e/pointer-move start [45 0] {}) [:gesture :connect-to])))
     (is (= 2 (get-in (e/pointer-move start exposed-label {}) [:gesture :connect-to])))
     (is (nil? (e/ring-target (e/create covered) [45 0])))
+    (let [charge (e/arm-annotation (e/create covered) :circle-plus)]
+      (is (nil? (:hover (e/pointer-move charge [45 0] {}))))
+      (is (= covered (e/document (e/pointer-down charge [45 0] {}))))
+      (is (= [:nodes 2] (:hover (e/pointer-move charge exposed-label {}))))
+      (is (= 1 (get-in (e/document (e/pointer-down charge exposed-label {})) [:nodes 2 :charge]))))
     (let [two (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [45 0]}}
                      :objects {3 (panel [44 -3] [46 3])})
           join (fn [doc] (e/preview-join doc #{[:nodes 1]} 1 [43.5 0] 2.5 nil nil nil))]
@@ -465,6 +470,25 @@
                      (assoc :objects {4 (panel [41 -3] [44 3])}))]
       (is (nil? (e/ring-target (e/create bonded) [42 0])))
       (is (= [:bonds 3] (e/ring-target (e/create (assoc-in bonded [:objects 4 :layer] -1)) [42 0]))))))
+
+(deftest artwork-between-a-lone-pair-and-arrow-blocks-mark-picking
+  (let [doc (assoc m/blank :nodes {1 {:pos [0 0] :elem :O}})
+        marked (-> (e/create doc) (e/arm-annotation :lone-pair)
+                   (e/pointer-down [0 0] {}) (e/pointer-up [0 0] {}) e/document)
+        {[x y :as point] :pos} (first (drawing/atom-symbols marked 1))
+        panel (assoc (shapes/from-corners :rectangle [(- x 4) (- y 4)] [(+ x 4) (+ y 4)])
+                     :filled? true)
+        arrow {:kind :arrow :from [(- x 20) y] :to [(+ x 20) y] :arrow-type :normal}
+        covered (assoc marked :objects {2 panel 3 arrow})
+        backdrop (assoc-in covered [:objects 2 :layer] -1)
+        hover (fn [form] (e/hover-symbol (e/pointer-move (e/create form) point {})))]
+    (is (= :lone-pair (:symbol (hover marked)) (:symbol (hover backdrop))))
+    (is (= [:objects 3] (e/hit covered point 4)))
+    (is (nil? (hover covered)))
+    (let [erased (-> (e/create covered) e/arm-eraser (e/pointer-down point {})
+                     (e/pointer-up point {}) e/document)]
+      (is (= (:chemical-symbols (get-in marked [:nodes 1])) (:chemical-symbols (get-in erased [:nodes 1]))))
+      (is (= {2 panel} (:objects erased))))))
 
 (deftest a-snapped-bond-drag-does-not-duplicate-an-existing-neighbour
   (let [length (get-in m/blank [:style :bond-length])
