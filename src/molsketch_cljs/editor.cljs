@@ -918,14 +918,9 @@
                                              [distance [kind id]])))))))
 
 (defn- begin-alignment [state]
-  (let [state (cancel state)
-        base (document state)
-        selection (:selection state)
-        atoms (m/selection-nodes base selection)]
-    (if (every? #(set/subset? (m/neighbours base %) atoms) atoms)
-      (assoc state :alignment {:base base :selection selection :mode :center}
-             :tool :select :hover nil :message nil)
-      (assoc state :message "Select complete molecules to align them"))))
+  (let [state (cancel state)]
+    (assoc state :alignment {:base (document state) :selection (:selection state) :mode :center}
+           :tool :select :hover nil :message nil)))
 
 (defn- preview-alignment [state point]
   (let [{:keys [base selection mode target bond] :as draft} (:alignment state)
@@ -933,7 +928,7 @@
         pointed (cond
                   (and bond (not= mode :parallel)) :axis
                   (and bond point) (when-let [id (visible-bond-at base point radius)] [:bonds id])
-                  point (hit base point radius))]
+                  point (hit base point radius (complement selection/painted-svg-outline)))]
     (if (= pointed target) state
       (let [draft (assoc (dissoc draft :preview :error) :target pointed)]
         (assoc state :alignment
@@ -961,8 +956,8 @@
     (cond
       (not= base (get-in state [:history :present]))
       (assoc (cancel state) :message "The drawing changed. Start alignment again.")
-      preview (cond-> (assoc (commit state (:document preview)) :message (if bond "Molecule oriented" "Selection aligned"))
-                bond (assoc :selection (:selection preview)))
+      preview (assoc (commit state (:document preview)) :selection (:selection preview)
+                     :message (if bond "Molecule oriented" "Selection aligned"))
       :else state)))
 
 (defn begin-branch-edit [state id]
@@ -2935,7 +2930,8 @@
                                 :ungroup (m/ungroup-items doc selection)
                                 :layer [(arrange/layer-artwork doc selection argument) selection]
                                 :reflect [(arrange/reflect doc selection argument) selection]
-                                :align [(arrange/align doc selection argument) selection]
+                                :align (let [{:keys [document selection]} (arrange/alignment doc selection argument nil)]
+                                         [document selection])
                                 :rotate [(arrange/rotate doc selection argument nil) selection]
                                 :scale [(arrange/scale doc selection argument nil) selection])]
         (-> state (commit result) (assoc :selection selected :hover nil

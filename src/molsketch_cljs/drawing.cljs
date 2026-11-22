@@ -1373,6 +1373,8 @@
 (defn bounds
   ([document] (bounds document (keys (:nodes document)) (keys (:objects document))))
   ([document atom-ids object-ids]
+   (bounds document atom-ids object-ids shapes/corners))
+  ([document atom-ids object-ids embedded-points]
    (let [annotations (when (seq atom-ids) (stereo-label-layouts document))
          numbers (when (seq atom-ids) (atom-number-layouts document))
          descriptors (when (seq atom-ids) (cip-label-layouts document))
@@ -1419,7 +1421,7 @@
                                                    (:box (bracket-label document id object s))
                                                    (:box (bracket-annotation document object)))
                                   :shape (shapes/bounds-points object s)
-                                  (:svg-artwork :raster-artwork :math-formula) (shapes/corners object)
+                                  (:svg-artwork :raster-artwork :math-formula) (embedded-points object)
                                   []))) object-ids))]
      (if (seq ps)
        (let [xs (map first ps) ys (map second ps)] [(apply min xs) (apply min ys) (apply max xs) (apply max ys)])
@@ -1562,10 +1564,15 @@
         (.set bond-ink-boxes shape box)
         box))))
 
+(defn- painted-artwork-points [{:keys [kind] :as object}]
+  (or (when (#{:svg-artwork :math-formula} kind)
+        (some-> (svg-artwork/painted-outline object) :box v/box-corners))
+      (shapes/corners object)))
+
 (defn bounds-with-bond-ink
-  "Spacing bounds for complete molecules and drawing objects, including painted joins."
+  "Arrangement bounds for complete molecules and drawing objects, including painted joins and artwork."
   [document atom-ids object-ids bond-ids base]
-  (let [box (bounds document atom-ids object-ids)]
+  (let [box (bounds document atom-ids object-ids painted-artwork-points)]
     (if (seq bond-ids)
       (let [{:keys [atoms bonds]} (bond-layout document base)
             strokes (keep #(bond-ink-box (bonds %)) bond-ids)

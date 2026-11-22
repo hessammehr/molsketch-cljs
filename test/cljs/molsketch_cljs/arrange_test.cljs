@@ -924,7 +924,7 @@
         reference #{[:nodes 2]}
         selection #{[:objects 9]}
         aligned (arrange/align document selection :center reference)
-        reference-bounds (arrange/bounds document (m/all-items ethanol))]
+        reference-bounds (drawing/bounds-with-bond-ink document (keys (:nodes ethanol)) [] (keys (:bonds ethanol)) nil)]
     (is (nil? (arrange/alignment-geometry document #{[:nodes 1] [:nodes 2]})))
     (is (= [reference-bounds] (:fixed (arrange/alignment-geometry document selection))))
     (is (close? (first (arrange/center reference-bounds))
@@ -933,6 +933,30 @@
     (is (= (:bonds document) (:bonds aligned)))
     (is (= 54 (get-in aligned [:objects 9 :pos 1])))
     (is (thrown-with-msg? js/Error #"stationary" (arrange/align document selection :center selection)))))
+
+(deftest a-partially-grouped-import-aligns-as-one-rigid-molecule
+  (let [document (assoc m/blank
+                        :nodes {1 {:pos [20 30]} 2 {:pos [30 39]} 3 {:pos [45 39]} 4 {:pos [60 30]}}
+                        :bonds {5 {:nodes #{1 2}} 6 {:nodes #{2 3}} 7 {:nodes #{3 4}}}
+                        :objects {8 {:kind :text :text "A" :pos [20 16]}
+                                  9 {:kind :text :text "B" :pos [60 16]}
+                                  10 (shapes/from-corners :rectangle [140 75] [160 85])}
+                        :groups {11 #{[:nodes 1] [:objects 8]} 12 #{[:nodes 4] [:objects 9]}})
+        {aligned :document selection :selection} (arrange/alignment document #{[:objects 8]} :left #{[:objects 10]})
+        offset (v/displacement (get-in document [:nodes 1 :pos]) (get-in aligned [:nodes 1 :pos]))]
+    (is (= (disj (m/all-items document) [:objects 10]) selection))
+    (is (pos? (first offset)))
+    (is (= (:groups document) (:groups aligned)))
+    (is (= (:bonds document) (:bonds aligned)))
+    (is (= (get-in document [:objects 10]) (get-in aligned [:objects 10])))
+    (doseq [id (keys (:nodes document))]
+      (is (< (v/distance (v/translate (get-in document [:nodes id :pos]) offset)
+                         (get-in aligned [:nodes id :pos])) 1e-8)))
+    (doseq [id [8 9]]
+      (is (< (v/distance (v/translate (get-in document [:objects id :pos]) offset)
+                         (get-in aligned [:objects id :pos])) 1e-8)))
+    (is (thrown-with-msg? js/Error #"stationary"
+          (arrange/alignment document #{[:objects 8]} :left #{[:objects 9]})))))
 
 (deftest alignment-requires-the-chosen-reference-to-stay-fixed
   (let [document (assoc-in ethanol [:objects 9]

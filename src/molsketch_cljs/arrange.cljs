@@ -26,7 +26,7 @@
     (drawing/bounds document)))
 (def center v/box-center)
 
-(defn- spacing-bounds [document items & [base]]
+(defn- arrangement-bounds [document items & [base]]
   (let [by-kind (group-by first items)]
     (drawing/bounds-with-bond-ink document (m/selection-nodes document items)
                                  (map second (:objects by-kind)) (map second (:bonds by-kind)) base)))
@@ -35,46 +35,45 @@
   (let [{overlapping true separate false} (group-by #(boolean (some items %)) parts)]
     (conj (vec separate) (into items cat overlapping))))
 
+(defonce ^:private unit-cache (js/WeakMap.))
+
+(defn- drawing-units [document]
+  (or (.get unit-cache document)
+      (let [groups (:groups document)
+          roots (sort (filter #(#{:groups :objects} (first %))
+                             (groups/roots groups (m/all-items document))))
+          artwork (map #(set (groups/leaves groups %)) roots)
+          alternatives (map #(m/expand-selection document #{(:title %)}) (:alternative-definitions document))
+          molecules (for [ids (m/components document)]
+                      (into (m/molecular-items document ids) (m/attached-bracket-items document ids)))
+          ;; An imported group can contain only part of a connected molecule.
+          parts (reduce join-overlapping-units [] (concat artwork alternatives molecules))]
+        (.set unit-cache document parts)
+        parts)))
+
 (defn units [document selection]
   (when (seq selection)
-    (let [selected (m/selected-document document selection)
-          groups (:groups selected)
-          roots (sort (filter #(= :groups (first %)) (groups/roots groups (m/all-items selected))))
-          ordinary (map #(set (groups/leaves groups %)) roots)
-          alternative (for [{:keys [title]} (:alternative-definitions selected)
-                            :when (get-in selected title)]
-                        (m/expand-selection selected #{title}))
-          grouped (reduce join-overlapping-units ordinary alternative)
-          members (into #{} cat grouped)
-          molecules (for [ids (m/components selected)
-                          :let [atoms (into #{} (comp (map #(vector :nodes %)) (remove members)) ids)]
-                          :when (seq atoms)] atoms)
-          standalone (remove members (map #(vector :objects %) (sort (keys (:objects selected)))))]
-      (concat grouped molecules (map hash-set standalone)))))
-
-(defn geometric-items [document selection]
-  (into selection (map #(vector :nodes %)) (m/selection-nodes document selection)))
+    (let [selected (set (m/expand-selection document selection))]
+      (filterv #(some selected %) (drawing-units document)))))
 
 (defn anchor-coordinate [[l t r b] mode]
   (case mode
     :left l :right r :center (/ (+ l r) 2)
     :top t :bottom b :middle (/ (+ t b) 2)))
 
-(declare spacing-units)
+(declare include-linked-conditions)
 
 (defn alignment-geometry [document selection]
   (let [ids (m/selection-nodes document selection)
-        moving (geometric-items document selection)
+        moving (into (set selection) (m/molecular-items document ids))
         stationary (remove #(some moving %))]
     (when (and (seq moving) (every? #(set/subset? (m/neighbours document %) ids) ids))
-      {:box (bounds document selection)
-       :fixed (into [] (comp stationary (map #(bounds document %)))
-                    (units document (m/all-items document)))
-       :spacing (delay
-                  (let [items (into selection (m/molecular-items document ids))]
-                    {:moving items :box (spacing-bounds document items)
-                     :fixed (into [] (comp stationary (map #(hash-map :items % :box (spacing-bounds document %))))
-                                  (spacing-units document (m/all-items document)))}))})))
+      (let [box (arrangement-bounds document moving)]
+        {:box box
+         :fixed (into [] (comp stationary (map #(arrangement-bounds document %))) (drawing-units document))
+         :spacing (delay {:moving moving :box box
+                          :fixed (into [] (comp stationary (map #(hash-map :items % :box (arrangement-bounds document %))))
+                                       (include-linked-conditions document (drawing-units document)))})}))))
 
 (defn nearest-alignment [box candidates axis tolerance]
   (let [modes (if (zero? axis) [:center :left :right] [:middle :top :bottom])
@@ -199,7 +198,7 @@
     (if mechanism-error (throw mechanism-error) document)))
 
 (defn- realized-spacing [document base {:keys [axis moving parts]} tolerance]
-  (let [boxes (mapv #(spacing-bounds document (:items % moving) base) parts)
+  (let [boxes (mapv #(arrangement-bounds document (:items % moving) base) parts)
         [[a b] [c d]] (gap-intervals boxes axis)
         gap (- b a) next-gap (- d c)]
     ;; A reaction or attached arrow can refit as the selection moves.
@@ -1148,18 +1147,16 @@
     (mechanism-arrows/refit-translated-anchors document (restore placed))))
 
 (defn alignment [document selection mode reference]
-  (let [anchor (when (seq reference)
-                 (let [items (geometric-items document reference)]
-                   (first (filter #(some items %) (units document (m/all-items document))))))
-        parts (include-linked-conditions document (vec (units document selection)) anchor)
+  (let [anchor (first (units document reference))
+        parts (include-linked-conditions document (units document selection) anchor)
         moving (into #{} cat parts)
         _ (if reference
-            (when (or (empty? parts) (empty? anchor) (some (geometric-items document moving) anchor))
+            (when (or (empty? parts) (empty? anchor) (some moving anchor))
               (throw (ex-info "Choose a stationary fragment or object outside the moving selection" {})))
             (when (< (count parts) 2) (throw (ex-info "Select at least two fragments or drawing objects to align" {}))))
-        boxes (mapv #(bounds document %) parts)
+        boxes (mapv #(arrangement-bounds document %) parts)
         axis (if (#{:left :center :right} mode) 0 1)
-        frame (if anchor (bounds document anchor)
+        frame (if anchor (arrangement-bounds document anchor)
                   (mapv (fn [i] (apply (if (< i 2) min max) (map #(nth % i) boxes))) (range 4)))
         target (anchor-coordinate frame mode)
         placements (map (fn [part box]
@@ -1168,23 +1165,14 @@
     (when (some #(not= (get-in document %) (get-in result %)) anchor)
       (throw (ex-info "Choose artwork that stays fixed while the selection moves" {})))
     (let [result (reaction-geometry/follow-participants document result (into moving anchor))]
-      (cond-> {:document result}
-        anchor (assoc :reference-box frame :guide (alignment-guide axis target (bounds result moving) frame))))))
+      (cond-> {:document result :selection moving}
+        anchor (assoc :reference-box frame :guide (alignment-guide axis target (arrangement-bounds result moving document) frame))))))
 
 (defn align [document selection mode & [reference]]
   (:document (alignment document selection mode reference)))
 
 (defn- spacing-units [document selection]
-  (let [items (m/expand-selection document selection)
-        groups (:groups document)
-        roots (sort (filter #(#{:groups :objects} (first %))
-                            (groups/roots groups (m/all-items document))))
-        artwork (map #(set (groups/leaves groups %)) roots)
-        molecules (map (fn [atoms] (into (m/molecular-items document atoms)
-                                        (m/attached-bracket-items document atoms))) (m/components document))
-        ;; A group and a connected molecule can overlap in an imported drawing.
-        joined (reduce join-overlapping-units [] (concat artwork molecules))]
-    (include-linked-conditions document (filterv #(some items %) joined))))
+  (include-linked-conditions document (units document selection)))
 
 (defn distribution [document selection axis gap]
   (when-not (or (nil? gap) (and (js/Number.isFinite gap) (not (neg? gap))))
@@ -1192,7 +1180,7 @@
   (let [index (if (= axis :x) 0 1)
         edge (+ index 2)
         parts (->> (spacing-units document selection)
-                   (map (fn [part] [part (spacing-bounds document part)]))
+                   (map (fn [part] [part (arrangement-bounds document part)]))
                    (sort-by (fn [[part box]] [(nth box index) (apply min (map second part))])))
         boxes (mapv second parts)
         _ (when (< (count boxes) 2) (throw (ex-info "Select at least two fragments or drawing objects to space" {})))
@@ -1211,7 +1199,7 @@
         moved (translate-parts document placements)
         selected (into #{} (mapcat first) parts)
         result (reaction-geometry/reflow-participants document moved selected)
-        boxes (mapv #(spacing-bounds (:document result) (first %) document) parts)
+        boxes (mapv #(arrangement-bounds (:document result) (first %) document) parts)
         guides (gap-guides boxes index (* 0.5 (get-in document [:style :bond-length])))]
     (assoc result :selection selected :gap gap :axis axis :guides guides)))
 

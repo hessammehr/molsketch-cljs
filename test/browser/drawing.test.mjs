@@ -9098,6 +9098,93 @@ test("align a caption to stationary artwork with a canvas preview", async t => {
   near(await captionX(), alignedX, 0.001);
 });
 
+test("align a wedge to the painted edge of a padded graphic beside a linked reaction", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  await tool("Benzene");
+  await click(320, 234);
+  await tool("Ring");
+  await click(760, 234);
+  await tool("Arrow");
+  await drag([320, 234], [760, 234]);
+  await tool("Wedge bond");
+  await drag([650, 535], [650, 580]);
+  await countBonds(13);
+  const shaft = canvas.locator('path[fill="none"][stroke-width]');
+  const route = await shaft.getAttribute("d");
+  const ringStrokes = (await lineGeometry(canvas)).slice(0, 12);
+  const wedge = canvas.locator("[data-bond]").last().locator("polygon");
+  const box = async mark => {
+    const { x, y, width, height } = await mark.boundingBox();
+    return [x, y, width, height];
+  };
+  const original = await box(wedge);
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="100pt" height="60pt" viewBox="0 0 100 60">' +
+    '<rect x="26" y="17" width="40" height="12" fill="#9EB9B2"/></svg>';
+  await canvas.evaluate((element, { svg, at: [clientX, clientY] }) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File([svg], "padded-panel.svg", { type: "image/svg+xml" }));
+    element.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer, clientX, clientY }));
+  }, { svg, at: await point([395, 423]) });
+  const panel = canvas.locator("[data-svg-artwork] rect[fill]");
+  await panel.waitFor();
+  const panelBox = await box(panel);
+  const ink = [panelBox[0] + panelBox[2] / 2, panelBox[1] + panelBox[3] / 2];
+  const padding = [panelBox[0] - 25, ink[1]];
+  await tool("Select");
+  const controls = page.getByRole("group", { name: "Align to artwork" });
+  const guide = canvas.locator("[data-alignment-guide]");
+  const begin = async () => {
+    await page.mouse.dblclick(original[0] + original[2] / 2, original[1] + original[3] / 2);
+    await tools.getByText("Edit", { exact: true }).click();
+    await tools.getByLabel("Arrange selection").selectOption("align-to");
+    await controls.getByLabel("Align by").selectOption("left");
+  };
+  await begin();
+  await page.mouse.move(...ink);
+  await guide.waitFor({ state: "attached" });
+  near((await box(wedge))[0], panelBox[0], 0.15);
+  await page.mouse.move(...padding);
+  await guide.waitFor({ state: "detached" });
+  assert.deepEqual(await box(wedge), original);
+  await page.mouse.move(...ink);
+  await guide.waitFor({ state: "attached" });
+  await screenshot(page, "align-painted-edges-preview.png");
+  await canvas.press("Escape");
+  await controls.waitFor({ state: "detached" });
+  assert.deepEqual(await box(wedge), original);
+
+  await begin();
+  await page.mouse.click(...ink);
+  await controls.waitFor({ state: "detached" });
+  near((await box(wedge))[0], panelBox[0], 0.15);
+  assert.equal(await shaft.getAttribute("d"), route);
+  assert.deepEqual((await lineGeometry(canvas)).slice(0, 12), ringStrokes);
+  await canvas.press("ControlOrMeta+z");
+  await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await box(wedge), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await page.getByRole("status").getByText("Redone", { exact: true }).waitFor();
+  near((await box(wedge))[0], panelBox[0], 0.15);
+
+  const file = tools.getByText("File", { exact: true });
+  const save = format => saveChainFixture(page, tools, "aligned-painted-edges", format);
+  const wedgeGeometry = () => wedge.evaluate(mark => mark.getAttribute("points").split(/[\s,]+/).map(Number));
+  const finalGeometry = await wedgeGeometry();
+  const exports = [];
+  for (const format of ["svg", "cdx", "cdxml"]) exports.push([format, await save(format)]);
+  for (const [format, saved] of exports) {
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await countBonds(13);
+    (await wedgeGeometry()).forEach((coordinate, i) => near(coordinate, finalGeometry[i], 0.012));
+    assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1>>C1CCCCC1\nCC");
+    if (format === "svg") near((await box(wedge))[0], (await box(panel))[0], 0.15);
+  }
+});
+
 test("align a molecule from the canvas and keep its mechanism arrow clear", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   const oxygen = [602, 410], carbon = [566, 410];
