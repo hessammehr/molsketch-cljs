@@ -16758,6 +16758,114 @@ test("turn written amine and alcohol hydrogens into editable radical sites", asy
   }
 });
 
+test("draw distinct singlet and triplet carbene labels and reopen their spin states", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const inspector = page.getByRole("dialog", { name: "Edit atom" });
+  const input = inspector.getByRole("textbox", { name: "Atom or label" });
+  const settings = inspector.getByRole("button", { name: "Atom properties", exact: true });
+  const spin = inspector.getByRole("combobox", { name: /^Radical/ });
+  const label = value => canvas.getByText(value, { exact: true });
+  const save = format => saveChainFixture(page, tools, "triplet-carbene", format);
+  const file = tools.getByText("File", { exact: true });
+  const triplet = label("13C");
+  const singlet = label("C:");
+  const dots = canvas.locator('[data-chemical-symbol="electron"] circle');
+
+  for (const [x, formula, shown] of [[340, "C:", singlet], [600, "13C••", triplet]]) {
+    await tool("Bond");
+    await drag([x - 36, 290], [x, 290]);
+    await drag([x, 290], [x + 31, 272]);
+    await tool("Text");
+    await click(x, 290);
+    await input.fill(formula);
+    await input.press("Enter");
+    await inspector.waitFor({ state: "detached" });
+    await shown.waitFor();
+  }
+  await countBonds(4);
+  assert.equal(await dots.count(), 2);
+  await tool("Select");
+  await triplet.hover();
+  await canvas.press("t");
+  await settings.click();
+  assert.equal(await spin.inputValue(), "3");
+  await spin.selectOption("1");
+  await label("13C:").waitFor();
+  await inspector.getByRole("button", { name: "Apply", exact: true }).click();
+  await inspector.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await triplet.waitFor();
+  assert.equal(await dots.count(), 2);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await label("13C:").waitFor();
+  assert.equal(await dots.count(), 0);
+  await canvas.press("ControlOrMeta+z");
+  await triplet.waitFor();
+  await tool("Select");
+  const centres = () => dots.evaluateAll(circles => circles.map(circle => [
+    circle.cx.baseVal.value, circle.cy.baseVal.value,
+  ]));
+  const screenPoint = () => dots.nth(1).evaluate(circle => {
+    const p = new DOMPoint(circle.cx.baseVal.value, circle.cy.baseVal.value).matrixTransform(circle.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const before = await centres();
+  const [x, y] = await screenPoint();
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 22, y - 11, { steps: 4 });
+  await page.mouse.up();
+  await page.waitForFunction(([x, y]) => [...document.querySelectorAll('svg.canvas [data-chemical-symbol="electron"] circle')]
+    .some(circle => Math.abs(circle.cx.baseVal.value - x) > 0.1 && Math.abs(circle.cy.baseVal.value - y) > 0.1), before[1]);
+  const after = await centres();
+  assert.deepEqual(after[0], before[0]);
+  assert.notDeepEqual(after[1], before[1]);
+  await page.mouse.click(...await screenPoint());
+  await canvas.press("Delete");
+  await dots.nth(1).waitFor({ state: "detached" });
+  await label("13CH").waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await dots.nth(1).waitFor();
+  assert.deepEqual(await centres(), after);
+  await click(960, 480);
+  await screenshot(page, "triplet-carbene.png");
+
+  const files = [];
+  for (const format of ["cdx", "cdxml", "svg", "sdf"]) files.push(await save(format));
+  assert.match(files[1].buffer.toString(), /Radical="Triplet"/);
+  assert.match(files[1].buffer.toString(), /molsketch\/triplet-radical/);
+  for (const format of ["cdx", "cdxml"]) {
+    files.push({ name: `native-triplet-carbene.${format}`, mimeType: "application/octet-stream",
+      buffer: await readFile(new URL(`../fixtures/native/triplet-carbene.${format}`, import.meta.url)) });
+  }
+  for (const saved of files) {
+    await file.click();
+    await tools.locator('input[type="file"]').setInputFiles(saved);
+    await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(4);
+    await singlet.waitFor();
+    if (!saved.name.endsWith(".sdf")) {
+      await dots.nth(1).waitFor();
+      const reopened = await centres();
+      assert.equal(reopened.length, 2);
+      for (const [index, [x, y]] of reopened.entries()) {
+        near(x, after[index][0], 0.008);
+        near(y, after[index][1], 0.008);
+      }
+    }
+    await (saved.name.endsWith(".sdf") ? label("13C••") : triplet).hover();
+    await canvas.press("t");
+    await settings.click();
+    assert.equal(await spin.inputValue(), "3");
+    await input.press("Escape");
+    await inspector.waitFor({ state: "detached" });
+    if (saved.name === "native-triplet-carbene.cdxml") {
+      const reexported = await saveChainFixture(page, tools, "triplet-carbene-reexported", "cdxml");
+      assert.match(reexported.buffer.toString(), /Radical="Triplet"/);
+    }
+  }
+});
+
 test("draw a bracketed charged radical annotation from icon drawers", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const file = tools.getByText("File", { exact: true });
@@ -17556,13 +17664,14 @@ test("drag a lone pair around an atom and continue with a command plan", async t
   await canvas.press(".");
   await electron.waitFor();
   await canvas.press(".");
-  await electron.waitFor({ state: "detached" });
+  await electron.nth(1).waitFor();
   await canvas.press("Enter");
   const inspector = page.getByRole("dialog", { name: "Edit atom", exact: true });
   await inspector.getByRole("button", { name: "Atom properties", exact: true }).click();
   await inspector.getByRole("combobox", { name: /^Radical/ }).selectOption("2");
   await inspector.getByRole("textbox", { name: "Atom or label" }).press("Enter");
   await inspector.waitFor({ state: "detached" });
+  await electron.nth(1).waitFor({ state: "detached" });
   await electron.waitFor();
   await canvas.press("Control+Shift+k");
   const commands = page.getByRole("dialog", { name: "Drawing commands" });

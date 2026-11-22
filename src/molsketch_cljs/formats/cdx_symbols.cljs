@@ -45,14 +45,63 @@
 (def ^:private circle-diameter-ratio (/ 8 9))
 (def ^:private circle-border-ratio 0.8)
 
-(defn- explicit-doublet [node]
-  (if (and (= 2 (:radical node)) (not (symbols/electron? node)) (atoms/simple-label? node)
-           (not (:abbreviation node)))
-    (-> node symbols/without-inline-electron symbols/with-electron)
+(defn- explicit-radical [node]
+  (if (and (pos? (symbols/unpaired-count node)) (not (:abbreviation node)) (atoms/simple-label? node))
+    (case (:radical node)
+      2 (if (symbols/electron? node) node (-> node symbols/without-inline-electron symbols/with-electron))
+      3 (-> node symbols/without-inline-triplet symbols/with-radical-electrons)
+      node)
     node))
 
-(defn project-doublets [document]
-  (update document :nodes update-vals explicit-doublet))
+(defn project-electrons [document]
+  (update document :nodes update-vals explicit-radical))
+
+(def ^:private triplet-prefix "/molsketch/triplet-radical/")
+(def ^:private triplet-prefix-bytes (text/utf8 triplet-prefix))
+
+(defn triplet-tag-name? [name] (str/starts-with? name triplet-prefix))
+(defn triplet-tag-bytes? [bytes]
+  (= triplet-prefix-bytes (vec (take (count triplet-prefix-bytes) bytes))))
+
+(defn- triplet-marker? [object]
+  (and (= 0x8011 (:tag object)) (triplet-tag-bytes? (get-in object [:properties 0x8]))))
+
+(defn- triplet-name [document id label]
+  (let [{:keys [elem charge isotope abbreviation chemical-symbols] :or {elem :C} :as node} (get-in document [:nodes id])]
+    (when (and (not abbreviation) (atoms/simple-label? node)
+               (= 2 (count (filter #(= :electron (:symbol %)) chemical-symbols))))
+      (str triplet-prefix
+           (hash [elem (or charge 0) (or isotope 0) (m/hydrogens document id)
+                  (m/bond-order document id) (count (m/incident-bonds document id)) label])))))
+
+(defn restore-triplets [tree document]
+  (reduce-kv
+   (fn [document id {:keys [radical label cdx-path]}]
+     (if-let [name (when (= 1 radical) (triplet-name document id label))]
+       (let [stored (filter triplet-marker? (:children (get-in tree cdx-path)))]
+         (if (= [(text/utf8 name)] (mapv #(get-in % [:properties 0x8]) stored))
+           (assoc-in document [:nodes id :radical] 3)
+           document))
+       document))
+   document (:nodes document)))
+
+(defn write-triplets [tree document]
+  (let [names (into {} (keep (fn [[id node]]
+                               (when (= 3 (:radical node))
+                                 (let [label (apply str (map :text (drawing/atom-runs document id)))]
+                                   (when-let [name (triplet-name document id label)] [id name])))))
+                    (:nodes document))]
+    (if (or (seq names) (some triplet-marker? (source/objects tree)))
+      (letfn [(visit [{:keys [tag id children] :as object}]
+                (if (seq children)
+                  (let [name (when (= 0x8004 tag) (names id))]
+                    (cond-> (assoc object :children (into [] (comp (remove triplet-marker?) (map visit)) children))
+                      name (-> (assoc-in [:properties 0x422] [3])
+                               (update :children conj {:tag 0x8011 :id 0 :children []
+                                                      :properties {0x8 (text/utf8 name) 0xd00 [3 0] 0xd04 [1]}}))))
+                  object))]
+        (visit tree))
+      tree)))
 
 (defn- property [{:keys [properties]} tag]
   (cdx/integer (get properties tag [0]) false))

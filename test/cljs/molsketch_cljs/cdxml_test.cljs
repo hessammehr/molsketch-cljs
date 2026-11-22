@@ -343,6 +343,27 @@
     ;; The separate native triplet conversion is still reported.
     (is (some #(str/includes? % "triplet") (cdxml/export-warnings supplied)))))
 
+(deftest native-triplet-tags-require-two-electrons-and-matching-atom-chemistry
+  (let [fixture #(str "test/fixtures/native/triplet-carbene." %)
+        raw (fs/readFileSync (fixture "cdxml") "utf8")
+        tree (cdx/read (fs/readFileSync (fixture "cdx")))
+        xml (cdxml/read raw)
+        binary (chemdraw/read tree)
+        isotope-path (conj (get-in binary [:nodes 7 :cdx-path]) :properties 0x420)
+        edited (chemdraw/read (assoc-in tree isotope-path (cdx/bytes 14 2)))
+        removed-dot (cdxml/read (str/replace raw #"<graphic\s+id=\"15\"[\s\S]*?</graphic>" ""))
+        untagged (cdxml/read (str/replace raw #"<objecttag[^>]*triplet-radical[^>]*/>" ""))
+        states #(mapv (fn [id] (get-in % [:nodes id :radical])) [2 7])]
+    (is (= "Singlet" (get-in (find-element (parsed raw) "n" 7) [:attrs "Radical"])))
+    (is (= [1 3] (states xml) (states binary)))
+    (is (= [1 1] (states edited) (states removed-dot) (states untagged)))
+    (is (= "Triplet" (get-in (find-element (parsed (cdxml/write-for-transfer xml)) "n" 7) [:attrs "Radical"])))
+    (is (some #(str/includes? % "triplets as singlets") (cdxml/export-warnings xml)))
+    (doseq [doc [xml binary]]
+      (is (= 13 (get-in doc [:nodes 7 :isotope])))
+      (is (= 0 (m/hydrogens doc 7)))
+      (is (= [:electron :electron] (mapv :symbol (drawing/atom-symbols doc 7)))))))
+
 (deftest a-saved-inline-doublet-gets-a-native-electron-on-binary-transfer
   (let [input (cdxml/read (fs/readFileSync "test/fixtures/transfer/legacy-keyboard-doublet.cdxml" "utf8"))
         old (-> (fs/readFileSync "test/fixtures/native/legacy-keyboard-doublet-before.cdx") cdx/read chemdraw/read)

@@ -768,6 +768,7 @@
             document (cond-> document (seq groups) (assoc :groups groups))
             document (anchors/restore tree (attach-brackets document tree fonts) symbol-attachments)
             document (labels/restore tree document)
+            document (decorations/restore-triplets tree document)
             document (label-margins/restore tree document)
             document (alternatives/read-definitions tree document)
             free-arrows (reactions/read-free-arrows tree document)
@@ -1309,7 +1310,7 @@
 
 (defn radical-warnings [document]
   (when (some #(= 3 (:radical %)) (abbreviations/chemical-nodes document))
-    ["ChemDraw 18 normalizes triplet radicals to singlets in the tested native imports. The drawing and exported radical flag retain the supplied spin state; verify it in ChemDraw."]))
+    ["ChemDraw 18 treats triplets as singlets. Molsketch restores supported triplets on reopen when both saved dots and the atom chemistry still match."]))
 
 (defn reaction-warnings [document]
   (when (some (comp seq :pluses) (mapcat val (:schemes document)))
@@ -1359,7 +1360,7 @@
 (defn cdx-radical-warnings [document]
   (cond-> (vec (radical-warnings document))
     (some #(and (= 2 (:radical %)) (not (symbols/electron? %)) (not (atoms/simple-label? %)))
-          (abbreviations/chemical-nodes (decorations/project-doublets document)))
+          (abbreviations/chemical-nodes (decorations/project-electrons document)))
     (conj "A doublet in a custom label may be reinterpreted on binary CDX import. Use CDXML or MOL to transfer the doublet chemistry.")))
 
 (def mac-roman-characters (delay (set (text/decode (vec (range 256)) 10000))))
@@ -2036,8 +2037,9 @@
 (defn write-for-transfer
   "Encode editable chemistry with the native drawing program's display conventions."
   [document]
-  (let [document (decorations/project-doublets document)
+  (let [document (decorations/project-electrons document)
         tree (-> (write document)
+                 (decorations/write-triplets document)
                  (circular/write-order-review document)
                  bond-display/project
                  (project-arrow-curves document)

@@ -424,8 +424,7 @@
                         :emf (concat (drawing/artwork-warnings document) format-warnings)
                         :cdx (chemdraw/export-warnings document)
                         :cdxml (cdxml/export-warnings document)
-                        (:mol :sdf :rxn) (concat (chemdraw/radical-warnings document) format-warnings
-                                                 (drawing/embedded-artwork-omission document))
+                        (:mol :sdf :rxn) (concat format-warnings (drawing/embedded-artwork-omission document))
                         :smiles (concat (reaction-smiles/warnings document) (drawing/embedded-artwork-omission document))
                         nil))]
     (cond

@@ -33,12 +33,12 @@
   {:H 1 :B 3 :C 4 :Si 4 :N 5 :P 5 :As 5 :O 6 :S 6 :Se 6 :Te 6 :F 7 :Cl 7 :Br 7 :I 7})
 
 (defn lone-pair-capacity [document id]
-  (let [{:keys [elem charge radical abbreviation] :or {elem :C charge 0} :as node} (get-in document [:nodes id])
+  (let [{:keys [elem charge abbreviation] :or {elem :C charge 0} :as node} (get-in document [:nodes id])
         electrons (valence-electrons elem)]
     (when (and node electrons (not abbreviation) (atoms/simple-label? node)
                (not-any? #(or (m/dative-bond? %) (= 1.5 (:order %))) (m/incident-bonds document id)))
       (let [shared (+ (m/bond-order document id) (m/hydrogens document id))
-            unpaired (get {2 1 3 2} radical 0)]
+            unpaired (symbols/unpaired-count node)]
         (max 0 (int (/ (- electrons charge shared unpaired) 2)))))))
 
 (defn- pairs [marks] (filter #(= :lone-pair (:symbol %)) marks))
@@ -218,7 +218,12 @@
 (defn remove-mark [document {:keys [atom index symbol]}]
   (case symbol
     :lone-pair (set-lone-pair document atom nil false (get-in document [:nodes atom :chemical-symbols index]))
-    :electron (toggle-doublet document atom)
+    :electron (let [node (get-in document [:nodes atom])]
+                (if (= 3 (:radical node))
+                  (let [marks (into [] (keep-indexed #(when (not= index %1) %2)) (:chemical-symbols node))]
+                    (m/edit-atom document atom
+                                 (assoc (atoms/update-atom document atom {:radical 2}) :chemical-symbols marks)))
+                  (toggle-doublet document atom)))
     (adjust-charge document atom (- (get-in document [:nodes atom :charge])) false)))
 
 (defn remove-marks [document marks]
@@ -226,8 +231,12 @@
   ;; pairs in reverse index order before a charge or radical can shift them.
   (let [order (juxt #(not= :lone-pair (:symbol %)) :atom #(- (:index % -1)))]
     (reduce (fn [document {:keys [atom symbol] :as mark}]
-              (let [mark (cond-> mark (not= :lone-pair symbol) (dissoc :index))]
-                (if-let [target (and (get-in document [:nodes atom]) (resolve-mark document mark))]
+              (let [node (get-in document [:nodes atom])
+                    target (if (and (= :electron symbol) (= 3 (:radical node)))
+                             (some #(when (and (= :electron (:symbol %)) (= (:pos mark) (:pos %))) %)
+                                   (atom-targets document atom node))
+                             (when node (resolve-mark document (cond-> mark (not= :lone-pair symbol) (dissoc :index)))))]
+                (if target
                   (remove-mark document target)
                   document)))
             document (sort-by order marks))))
@@ -270,6 +279,7 @@
 (defn move-mark [document {:keys [atom index run pos symbol] :as target} delta]
   (let [node (get-in document [:nodes atom])
         offset (contain-offset document atom (v/displacement (:pos node) (v/translate pos delta)))
+        offset (if (= :electron symbol) (drawing/owned-electron-offset document atom offset) offset)
         updated (cond
                   (and run (= :electron symbol)) (separate-electron document atom node target offset)
                   run (separate-charge document node target offset)

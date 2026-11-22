@@ -107,8 +107,9 @@
 
 (defn- parse-text-label [text formula-parts]
   (let [text (str/trim text)
-        radical (case (last text) ":" 1 "•" 2 "·" 2 nil)
-        body (if radical (subs text 0 (dec (count text))) text)]
+        suffix (re-find #"(?:••|[:•·])$" text)
+        radical (symbols/radical-literal suffix)
+        body (subs text 0 (- (count text) (count suffix)))]
     (cond-> (parse-body body formula-parts) radical (assoc :radical radical))))
 
 (defn parse-label [text]
@@ -199,7 +200,7 @@
         style-run (fn [{:keys [text] :as run}]
                     (cond-> (update run :face set-face)
                       (:font run) (update :font family)
-                      (#{"•" "·" ":"} text) (update :face bit-or 1)))]
+                      (symbols/radical-literal text) (update :face bit-or 1)))]
     (cond-> (-> node (update :label-face set-face) (dissoc :label-pos :label-box))
       (and font (not= font (family font))) (assoc-in [:style :font] (family font))
       (seq (:label-runs node)) (update :label-runs #(mapv style-run %)))))
@@ -248,7 +249,8 @@
                                       (and (= key :label-visibility) (= value :auto)))
                                 (dissoc node key) (assoc node key value))) result properties))]
     (cond-> result
-      (and (= 2 (:radical result)) (not= 2 (:radical node)) (not (seq (:label-runs result)))) symbols/with-electron
+      (and (pos? (symbols/unpaired-count result)) (not= (:radical result) (:radical node))
+           (not (seq (:label-runs result)))) symbols/with-radical-electrons
       (seq style) (m/restyle style)
       (some? label-face) (set-typeface label-face inherited-font))))
 

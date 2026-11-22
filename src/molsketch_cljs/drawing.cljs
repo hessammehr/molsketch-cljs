@@ -70,7 +70,7 @@
                               [{:text (str (when (> (abs charge) 1) (abs charge))
                                            (cond (pos? charge) "+" label "−" :else "-")) :face 64}])
                             (when (and (pos? (or radical 0)) (not (marks :electron)))
-                              [{:text (if (= radical 2) "•" ":") :face (if (= radical 2) 65 1)}])))))))
+                              [{:text (get symbols/radical-glyph radical ":") :face (if (= radical 1) 1 65)}])))))))
 
 (defn- cached-geometry [cache document key compute]
   ;; Use the immutable snapshot as the owner so an edit cannot stale a result.
@@ -90,7 +90,7 @@
   (cached-geometry atom-run-cache document id #(compute-atom-runs document id)))
 
 (defn formula-groups [runs]
-  (let [radical (when (#{":" "•"} (:text (last runs))) (last runs))
+  (let [radical (when (symbols/radical-literal (:text (last runs))) (last runs))
         runs (if radical (vec (butlast runs)) runs)
         charge (when (and (= 64 (bit-and 96 (:face (last runs) 0)))
                           (re-matches #"[0-9]*[+−-]+" (:text (last runs)))) (last runs))
@@ -295,22 +295,70 @@
                                                anchor pos)]
             (when ink {:run run :box ink :symbol (if (pos? charge) :plus :minus)})))))))
 
+(defn- limit-electron-offset [origin offset positions]
+  (let [fraction (reduce
+                  (fn [limit pos]
+                    (let [axis (v/displacement origin pos)
+                          projection (v/inner-product offset axis)]
+                      (if (pos? projection)
+                        ;; Stay short of the midpoint so native apps keep the
+                        ;; electron on this atom after rounding its position.
+                        (min limit (/ (* 0.45 (v/len-squared axis)) projection))
+                        limit)))
+                  1 positions)]
+    (v/scale offset fraction)))
+
+(defn owned-electron-offset [document id offset]
+  (let [nodes (:nodes document)]
+    (limit-electron-offset (:pos (nodes id)) offset (map :pos (vals nodes)))))
+
+(defn- electron-defaults [document id [[left top] [right bottom]] {:keys [font-size line-width]} amount]
+  (let [[x y :as origin] (get-in document [:nodes id :pos])
+        gap (* 1.6 line-width)
+        step (* 0.28 font-size)
+        spread (* step (/ (dec amount) 2))
+        offsets (map #(- (* step %) spread) (range amount))
+        row (fn [x y] (mapv #(vector (+ x %) y) offsets))
+        column (fn [x y] (mapv #(vector x (+ y %)) offsets))
+        ends (for [bond (m/incident-bonds document id)
+                   :let [other (first (remove #{id} (m/ends bond)))
+                         local (style document bond)
+                         width (if (or (m/wedged-atom bond) (= :bold (:display bond)))
+                                 (:bold-width local) (:line-width local))]]
+               [(get-in document [:nodes other :pos]) (+ line-width (* 0.5 width))])
+        clamp (fn [point] (limit-electron-offset origin (v/displacement origin point) (map first ends)))
+        clear? (fn [point]
+                 (let [offset (v/displacement origin point)]
+                   (and (< (v/distance-squared offset (clamp point)) 1e-8)
+                        (every? (fn [[end margin]] (> (v/distance-line-section origin end point) margin)) ends))))
+        candidates [(row (+ right gap spread) (+ top (* 0.12 font-size)))
+                    (row x (- top gap))
+                    (row x (+ bottom gap))
+                    (column (- left gap) y)
+                    (column (+ right gap) y)]]
+    (or (some #(when (every? clear? %) %) candidates)
+        (mapv #(v/translate origin (clamp %)) (second candidates)))))
+
 (defn atom-symbols [document id]
   (let [node (get-in document [:nodes id])
         marks (seq (symbols/marks node))]
     (when marks
       (let [s (style document node)
-            [[_ top] [right _]] (or (:box (label-layout document id)) [(:pos node) (:pos node)])
+            [[_ top] [right _] :as box] (or (:box (label-layout document id)) [(:pos node) (:pos node)])
             size (* 0.46 (:font-size s))
-            electron-position [(+ right (* 1.6 (:line-width s))) (+ top (* 0.12 (:font-size s)))]]
+            electrons (filter #(= :electron (:symbol %)) marks)
+            defaults (when (some (comp nil? :offset) electrons)
+                       (electron-defaults document id box s (count electrons)))
+            electron-index (volatile! -1)]
         (mapv (fn [{:keys [offset span symbol] :as mark}]
                 (let [circled? (symbols/circled-charges symbol)
                       diameter (if circled? (* 1.35 size) size)
                       span (or span [diameter diameter])
-                      width (if circled? (first span) size)]
+                      width (if circled? (first span) size)
+                      electron (when (= symbol :electron) (vswap! electron-index inc))]
                   (assoc mark :pos (cond
                                      offset (v/translate (:pos node) offset)
-                                     (= symbol :electron) electron-position
+                                     electron (defaults electron)
                                      :else [(+ right (/ (+ size width) 2)) (- top (* 0.12 size))])
                               :span span))) marks)))))
 

@@ -6,10 +6,15 @@
 
 (def circled-charges #{:circle-plus :circle-minus})
 
+(def radical-glyph {1 ":" 2 "•" 3 "••"})
+(def radical-literal {":" 1 "•" 2 "·" 2 "••" 3})
+
+(defn unpaired-count [node] (get {2 1 3 2} (:radical node) 0))
+
 (defn visible? [node {:keys [symbol]}]
   (case symbol
     :lone-pair true
-    :electron (= 2 (:radical node))
+    :electron (pos? (unpaired-count node))
     (when-let [charge (charge-signs symbol)] (= charge (:charge node)))))
 
 (defn marks [node]
@@ -21,19 +26,35 @@
 (defn with-electron [node]
   (cond-> node (not (electron? node)) (update :chemical-symbols (fnil conj []) {:symbol :electron})))
 
+(defn with-radical-electrons [node]
+  (let [marks (:chemical-symbols node)
+        electron? #(= :electron (:symbol %))
+        existing (filter electron? marks)
+        slots (unpaired-count node)]
+    (if (= slots (count existing)) node
+      (assoc node :chemical-symbols
+             (into (filterv (complement electron?) marks)
+                   (take slots (concat existing (repeat {:symbol :electron}))))))))
+
 (def ^:private electron-characters #{"•" "·"})
 
 (defn electron-glyph? [code]
   (electron-characters (js/String.fromCodePoint code)))
 
-(defn without-inline-electron [{:keys [label-runs label] :as node}]
-  (let [strip #(apply str (remove electron-characters %))
+(defn- without-inline-mark [{:keys [label-runs label] :as node} characters]
+  (let [strip #(apply str (remove characters %))
         runs (into [] (keep (fn [{:keys [text] :as run}]
                               (let [value (strip text)]
                                 (when (or (seq value) (= text value)) (assoc run :text value))))) label-runs)]
     (cond-> node
       label (assoc :label (strip label))
       (and (seq label-runs) (not= label-runs runs)) (-> (assoc :label-runs runs) (dissoc :label-box)))))
+
+(defn without-inline-electron [node]
+  (without-inline-mark node electron-characters))
+
+(defn without-inline-triplet [node]
+  (without-inline-mark node (conj electron-characters ":")))
 
 (defn pair-by-id [node id]
   (when id (some #(when (and (= :lone-pair (:symbol %)) (= id (:pair-id %))) %)
