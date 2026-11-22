@@ -1100,10 +1100,15 @@
             (assoc moved :corners [[l t] [r t] [r b] [l b]] :outline-only? true))))
       moved)))
 
-(defn- reflect-bonds [document ids]
+(defn- reflect-bonds [before document ids]
   (update document :bonds
           #(into {} (for [[id bond] %]
-                      [id (if (set/subset? (set (:nodes bond)) ids) (m/reflect-bond bond) bond)]))))
+                      [id (if (set/subset? (set (:nodes bond)) ids)
+                            (let [{:keys [side axial-tie?]} (when (and (= 2 (:order bond)) (nil? (:double-side bond)))
+                                                           (drawing/automatic-double-placement before (get-in before [:bonds id])))]
+                              ;; A perfectly straight backbone has no geometric side to reflect.
+                              (cond-> (m/reflect-bond bond) axial-tie? (assoc :double-side (- side))))
+                            bond)]))))
 
 (defn reflect [document selection axis]
   (when-not (seq selection) (throw (ex-info "Select something to reflect" {})))
@@ -1123,13 +1128,13 @@
                                         (:label-alignment node) (update :label-alignment #(get alignment % %))
                                         (and (= axis :x) (:label-anchor node)) (update :label-anchor #(get {:start :end :end :start} % %))
                                         (and (= axis :x) (contains? node :label-reverse?)) (update :label-reverse? not))))) result ids)]
-    (mechanism-arrows/refit-transformed-anchors document (reflect-bonds result ids))))
+    (mechanism-arrows/refit-transformed-anchors document (reflect-bonds document result ids))))
 
 (defn- mirror-side [document {:keys [moving atoms] :as side} attachment]
   (let [selection (into #{} (map #(vector :nodes %)) atoms)
         transformed (transform-artwork document selection (mirror-in-bond document side))
         adjusted (reduce #(update-in %1 [:nodes %2] abbreviations/reflect-hidden) transformed atoms)
-        adjusted (cond-> (reflect-bonds adjusted atoms)
+        adjusted (cond-> (reflect-bonds document adjusted atoms)
                    (= moving (m/wedged-atom (get-in document [:bonds attachment])))
                    (update-in [:bonds attachment] m/reflect-bond))]
     (mechanism-arrows/refit-transformed-anchors document

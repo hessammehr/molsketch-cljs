@@ -8881,6 +8881,112 @@ test("making butane's middle bond double preserves the backbone by default", asy
   }
 });
 
+test("a double bond keeps a straight backbone connected by default", async t => {
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByText("File", { exact: true });
+  const strokes = () => canvas.locator("[data-bond]").evaluateAll(bonds => bonds.map(bond =>
+    [...bond.querySelectorAll("line")].map(line => ["x1", "y1", "x2", "y2"].map(key => Number(line.getAttribute(key))))));
+  await tool("Bond");
+  await page.keyboard.down("Alt");
+  for (const [y, count] of [[320, 3], [405, 2], [490, 1]]) {
+    for (let n = 0; n < count; n++) await drag([300 + 36 * n, y], [336 + 36 * n, y]);
+  }
+  await page.keyboard.up("Alt");
+  await countBonds(6);
+  const original = await strokes();
+  await tool("Double bond");
+  await click(354, 320);
+  await tool("Select");
+  await page.mouse.move(...await point([354, 405]));
+  await canvas.press("2");
+  await page.mouse.move(...await point([318, 490]));
+  await canvas.press("2");
+  const check = async (tolerance = 1e-8) => {
+    await page.waitForFunction(() => document.querySelectorAll("svg.canvas [data-bond] line").length === 9);
+    const drawn = await strokes();
+    for (const i of [1, 4]) {
+      assert.equal(drawn[i].length, 2);
+      drawn[i][0].forEach((value, axis) => near(value, original[i][0][axis], tolerance));
+      near(Math.abs(drawn[i][1][1] - drawn[i][0][1]), 14.4 * 0.18, tolerance);
+      const joined = drawn[i - 1][0];
+      assert.deepEqual(joined.slice(2), drawn[i][0].slice(0, 2));
+    }
+    assert.deepEqual(drawn[1][0].slice(2), drawn[2][0].slice(0, 2));
+    near((drawn[5][0][1] + drawn[5][1][1]) / 2, original[5][0][1], tolerance);
+  };
+  await check();
+
+  const centre = await point([354, 320]);
+  const double = canvas.locator("[data-bond]").nth(1);
+  const stroke = index => double.locator("line").nth(index);
+  const selector = `svg.canvas [data-bond="${await double.getAttribute("data-bond")}"] line:last-child`;
+  const waitForSideChange = old => page.waitForFunction(({ old, selector }) =>
+    document.querySelector(selector).getAttribute("y1") !== old, { old, selector });
+  let centred;
+  for (const [key, side] of [["c", 0], ["l", -1], ["r", 1]]) {
+    await page.mouse.move(...centre);
+    const old = await stroke(1).getAttribute("y1");
+    await canvas.press(key);
+    await waitForSideChange(old);
+    const axis = original[1][0][1];
+    const offsets = await Promise.all([stroke(0), stroke(1)].map(async line => Number(await line.getAttribute("y1")) - axis));
+    if (side) {
+      near(offsets[0], 0);
+      assert.equal(Math.sign(offsets[1]), side);
+    } else {
+      near(offsets[0] + offsets[1], 0);
+      centred = await saveChainFixture(page, tools, "straight-backbone-explicit-centre", "cdxml");
+    }
+  }
+  for (let i = 0; i < 3; i++) {
+    const old = await stroke(1).getAttribute("y1");
+    await canvas.press("ControlOrMeta+z");
+    await status.getByText("Undone", { exact: true }).waitFor();
+    await waitForSideChange(old);
+  }
+  await check();
+
+  await page.mouse.dblclick(...centre);
+  await tools.getByLabel("Edit", { exact: true }).click();
+  const originalSide = await stroke(1).getAttribute("y1");
+  await tools.getByLabel("Arrange selection").selectOption("flip-y");
+  await waitForSideChange(originalSide);
+  near(Number(await stroke(1).getAttribute("y1")), 2 * original[1][0][1] - Number(originalSide));
+  const oppositeSide = await stroke(1).getAttribute("y1");
+  await canvas.press("ControlOrMeta+z");
+  await waitForSideChange(oppositeSide);
+  await check();
+  const save = format => saveChainFixture(page, tools, "straight-backbone-doubles", format);
+  const identity = "C=C.C=CC.CC=CC";
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const data = await save(format);
+    if (format === "cdxml") {
+      const tree = new DOMParser().parseFromString(data.buffer.toString(), "application/xml");
+      const doubles = [...tree.getElementsByTagName("b")].filter(bond => bond.getAttribute("Order") === "2");
+      assert.equal(doubles.length, 3);
+      for (const bond of doubles.slice(0, 2)) assert.match(bond.getAttribute("DoublePosition"), /^(Left|Right)$/);
+      assert.equal(doubles[2].hasAttribute("DoublePosition"), false);
+    }
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(data);
+    await countBonds(6);
+    await check(0.015);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+  await screenshot(page, "straight-backbone-doubles.png");
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles(centred);
+  await status.getByText(`Opened ${centred.name}`, { exact: true }).waitFor();
+  const [first, second] = (await strokes())[1];
+  near((first[1] + second[1]) / 2, original[1][0][1], 0.015);
+  assert.ok(Math.abs(first[1] - original[1][0][1]) > 1);
+});
+
 test("terminal ethyl bonds follow the drawn axis with both clicks and shortcuts", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const cases = [

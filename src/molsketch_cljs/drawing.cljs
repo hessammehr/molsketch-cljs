@@ -576,15 +576,31 @@
                 side (v/inner-product (arrows/normal axis) branch)]
             (when (> (abs side) 1e-8) (if (pos? side) 1 -1))))))))
 
+(defn- linear-ray-side [axis ray]
+  (let [cross (crossings/cross axis ray)
+        along (abs (v/inner-product axis ray))]
+    ;; Allow the small angle introduced by coordinate rounding on import.
+    (when (> (abs cross) (max 1e-8 (* 0.001 along)))
+      (compare cross 0))))
+
+(defn- straight-continuation? [document end opposite direction]
+  (let [origin (get-in document [:nodes end :pos])]
+    (some (fn [bond]
+            (when (and (= 1 (:order bond 1)) (#{:solid :bold} (:display bond :solid))
+                       (not ((:nodes bond) opposite)))
+              (let [other (first (disj (:nodes bond) end))
+                    ray (v/displacement origin (get-in document [:nodes other :pos]))]
+                (and (pos? (v/inner-product ray direction)) (nil? (linear-ray-side direction ray))))))
+          (m/incident-bonds document end))))
+
 (defn- chain-double-placement [document a b]
   (let [position #(get-in document [:nodes % :pos])
-        normal (arrows/normal (v/normalize (v/displacement (position a) (position b)) 1))
+        axis (v/normalize (v/displacement (position a) (position b)) 1)
         start-branches (disj (m/neighbours document a) b)
         end-branches (disj (m/neighbours document b) a)
         branch-sides (fn [end branches]
                        (keep (fn [branch]
-                               (let [side (v/inner-product normal (v/displacement (position end) (position branch)))]
-                                 (when (> (abs side) 1e-8) (compare side 0))))
+                               (linear-ray-side axis (v/displacement (position end) (position branch))))
                              branches))
         begin (branch-sides a start-branches)
         end (branch-sides b end-branches)
@@ -592,6 +608,12 @@
         end-label? (seq (atom-runs document b))
         side (compare (reduce + (concat begin end)) 0)]
     (cond
+      ;; A centred double leaves two gaps beside an axial single stroke.
+      (or (and (not start-label?) (straight-continuation? document a b (v/invert axis)))
+          (and (not end-label?) (straight-continuation? document b a axis)))
+      (let [preferred (or (when-not (zero? side) side)
+                          (first (if (< a b) (concat begin end) (concat end begin))))]
+        {:side (or preferred (if (< a b) 1 -1)) :write-side? true :axial-tie? (nil? preferred)})
       ;; At a single unlabelled junction, keep the main stroke connected
       ;; and inset the other stroke on the inside of the angle.
       (and (not start-label?) (= 1 (count start-branches)) (or end-label? (empty? end-branches))) {:side (first begin)}

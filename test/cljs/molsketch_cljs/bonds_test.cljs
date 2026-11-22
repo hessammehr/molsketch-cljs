@@ -636,8 +636,10 @@
             [[p q :as main] [r s :as secondary]] (rendered-lines document 11)
             spacing (drawing/bond-separation document (get-in document [:bonds 11]))
             [left-side] (map side-of left)
-            [right-side] (map side-of right)]
-        (is (= placement (- (side reversed)) (- (side mirror))))
+            [right-side] (map side-of right)
+            tie? (:axial-tie? (drawing/automatic-double-placement document (get-in document [:bonds 11])))]
+        (is (= placement (- (side reversed))
+               (if tie? (side mirror) (- (side mirror)))))
         (is (every? js/Number.isFinite (mapcat identity [p q r s])))
         (is (< (abs (- spacing (abs (- (second p) (second r))))) 1e-7))
         (if (zero? placement)
@@ -647,6 +649,29 @@
           (is (= left-side placement)))
         (is (< (endpoint-error secondary (nth (rendered-lines reversed 11) (if (zero? placement) 0 1))) 1e-7)
             (str "Reversing the drawn bond changes the second stroke at " [left right]))))))
+
+(deftest a-straight-single-stroke-keeps-an-axial-double-stroke
+  (let [document (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [14 0.004]}
+                                           3 {:pos [28 0.008]} 4 {:pos [42 0.011]}})
+                     (m/connect 1 2) (m/connect 2 3 {:order 2}) (m/connect 3 4))
+        id 6
+        placement (fn [doc] (drawing/automatic-double-placement doc (get-in doc [:bonds id])))
+        reversed (assoc-in document [:bonds id :ends] [3 2])
+        [main secondary] (rendered-lines document id)
+        labelled (-> document (assoc-in [:nodes 2 :label-visibility] :show)
+                              (assoc-in [:nodes 3 :label-visibility] :show))
+        cumulene (-> document (assoc-in [:bonds 5 :order] 2) (assoc-in [:bonds 7 :order] 2))
+        manual (assoc-in document [:bonds id :double-side] 0)]
+    (is (= {:side 1 :write-side? true :axial-tie? true} (placement document)))
+    (is (= {:side -1 :write-side? true :axial-tie? true} (placement reversed)))
+    (is (= [[14 0.004] [28 0.008]] main))
+    (is (< (endpoint-error secondary (second (rendered-lines reversed id))) 1e-8))
+    (is (= 0 (drawing/double-side labelled (get-in labelled [:bonds id]))))
+    (is (= 0 (drawing/double-side cumulene (get-in cumulene [:bonds id]))))
+    (is (= 0 (drawing/double-side manual (get-in manual [:bonds id]))))
+    (let [reflected (arrange/reflect document (m/all-items document) :y)]
+      (is (= -1 (get-in reflected [:bonds id :double-side])))
+      (is (< (endpoint-error secondary (second (rendered-lines (arrange/reflect reflected (m/all-items reflected) :y) id))) 1e-8)))))
 
 (deftest terminal-alkene-matches-the-native-chain-junction
   (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/terminal-alkene.cdxml" "utf8"))
@@ -662,6 +687,14 @@
     (doseq [[line reverse-line] (map vector [axial inset] (rendered-lines reversed id))]
       (is (< (endpoint-error line reverse-line) 1e-8))
       (is (< (endpoint-error line (:ends (closest-stroke native line))) 0.01)))))
+
+(deftest native-straight-alkenes-show-the-same-axial-strokes
+  (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/straight-backbone-doubles.cdxml" "utf8"))
+        native (native-bond-strokes "test/fixtures/native/straight-backbone-doubles.svg")
+        lines (mapcat #(rendered-lines document %) (keys (:bonds document)))]
+    (is (= 9 (count lines) (count native)))
+    (doseq [line lines]
+      (is (< (endpoint-error line (:ends (closest-stroke native line))) 0.006)))))
 
 (deftest private-reference-centred-carbonyls
   (when-let [source (.-MOLSKETCH_REFERENCE_CDXML js/process.env)]
