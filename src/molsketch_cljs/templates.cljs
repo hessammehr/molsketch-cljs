@@ -618,15 +618,17 @@
 
 (defn fuse-moving-ring
   "Share the two ends and bond of a selected ring with an existing ring edge."
-  [document {:keys [edge items fragment axis stationary]} target]
+  [document {:keys [edge items fragment axis stationary]} target & [{:keys [fit?]}]]
   (let [bond (get-in stationary [:bonds target])
-        fixed-axis (edge-points stationary bond)
         inside (when (fusion-site? stationary target) (ring-side stationary bond))]
     (when-not inside
       (throw (ex-info "Choose the outside edge of another ring" {:bond target})))
-    (when (> (abs (- (apply v/distance fixed-axis) (apply v/distance axis))) 0.01)
-      (throw (ex-info "Both ring edges need the same bond length" {:bond target})))
-    (let [[to] (m/ends bond)
+    (let [old-length (apply v/distance axis)
+          new-length (apply v/distance (edge-points stationary bond))
+          resize? (> (abs (- new-length old-length)) 0.01)
+          [to] (m/ends bond)
+          _ (when (and resize? (not fit?))
+              (throw (ex-info "Both ring edges need the same bond length or an explicit fit" {:bond target})))
           compatible? (fn [pose]
                         (and (not= inside (:side pose))
                              (nil? (fusion-obstruction stationary fragment target pose))))
@@ -647,5 +649,6 @@
         (when (or (not= (count (:objects document)) (count (:objects merged)))
                   (not= (step-ids document) (step-ids merged)))
           (throw (ex-info "Fusing these rings would remove an existing reaction or repeat unit" {:bond target})))
-        {:document merged :selection (m/molecular-items merged (m/component merged to))
-         :target target :kind :bonds :shared shared :rephased? (boolean (seq ring-orders))}))))
+        (cond-> {:document merged :selection (m/molecular-items merged (m/component merged to))
+                 :target target :kind :bonds :shared shared :rephased? (boolean (seq ring-orders))}
+          resize? (assoc :fit-scale (/ new-length old-length)))))))

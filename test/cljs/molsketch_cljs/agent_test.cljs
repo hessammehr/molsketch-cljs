@@ -223,12 +223,13 @@
 
 (deftest fuse-existing-rings-retains-geometry-ring-fill-and-bond-anchors
   (let [{base :document fixed-atoms :atoms [target] :bonds} (construction/ring m/blank {:at [15 30]})
-        {source :document moving-atoms :atoms [edge] :bonds} (construction/ring base {:at [85 30] :size 5})
+        {source :document moving-atoms :atoms [edge styled] :bonds} (construction/ring base {:at [85 30] :size 5})
         [tip next] moving-atoms
         tip-pos (get-in source [:nodes tip :pos])
         end (curves/interpolate tip-pos (get-in source [:nodes next :pos]) 0.25)
         arrow (m/next-id source)
         painted (-> source (ring-fills/set-fill (ring-fills/boundary moving-atoms) "#E1ECF3")
+                    (assoc-in [:bonds styled :style] {:line-width 1.2 :color "#3B7E88"})
                     (assoc-in [:objects arrow] {:kind :arrow :from (v/translate end [0 -16]) :to end
                                                 :anchors {:to {:item [:bonds edge] :fraction 0.25}}}))
         context {:document painted :selection #{} :ids {"moving" [:bonds edge] "tip" [:nodes tip]}}
@@ -249,6 +250,23 @@
     (is (= (m/molecular-items fused (set (keys (:nodes fused)))) selection))
     (is (thrown-with-msg? js/Error #"same bond length"
           (agent/execute (update context :document assoc-in [:nodes tip :pos] (v/translate tip-pos [3 0])) operation)))
+    (is (thrown-with-msg? js/Error #"fit must be true or false"
+          (agent/execute context (assoc operation :fit "yes"))))
+    (doseq [scale [0.6 1.4]]
+      (let [center [85 30]
+            resized (m/transform-selection painted (m/molecular-items painted (set moving-atoms))
+                                           #(v/translate center (v/scale (v/displacement center %) scale)))
+            adjusted (assoc context :document resized)
+            {readied :document new-ids :ids} (agent/execute adjusted (assoc operation :fit true))]
+        (is (thrown-with-msg? js/Error #"same bond length" (agent/execute adjusted operation)))
+        (is (every? (fn [[id {:keys [pos]}]] (< (v/distance pos (get-in readied [:nodes id :pos])) 1e-8))
+                    (:nodes fused)))
+        (is (= [:bonds target] (new-ids "moving")))
+        (is (= (get-in fused [:objects arrow :anchors]) (get-in readied [:objects arrow :anchors])))
+        (is (= (:ring-fills fused) (:ring-fills readied)))
+        (is (= (get-in painted [:bonds styled :style]) (get-in readied [:bonds styled :style])))
+        (doseq [[id bond] (:bonds readied)]
+          (is (< (abs (- (side-length fused (get-in fused [:bonds id])) (side-length readied bond))) 1e-8)))))
     (is (thrown-with-msg? js/Error #"remove an existing reaction"
           (agent/execute (assoc-in context [:document :schemes 100]
                                    [{:id 101 :arrows [arrow] :reactants [fixed-atoms] :products [moving-atoms]}]) operation)))))

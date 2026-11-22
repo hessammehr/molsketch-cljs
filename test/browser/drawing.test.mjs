@@ -2186,6 +2186,122 @@ test("drag a painted pyrrolidine onto a cyclohexane edge to fuse the two rings",
 });
 
 
+test("fit a differently scaled ring as part of an edge fusion", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(280, 263);
+  await tool("5-ring");
+  await click(565, 263);
+  await countBonds(11);
+
+  await tool("Ring fill");
+  await fillColour(tools, "#E1ECF3");
+  await click(565, 263);
+  const fill = canvas.locator('[data-ring-fill][fill="#E1ECF3" i]');
+  await fill.waitFor();
+  await tool("Select");
+
+  const midpoint = async i => {
+    const [a, b] = await Promise.all([lineEnd(canvas, i, 1), lineEnd(canvas, i, 2)]);
+    return a.map((v, axis) => (v + b[axis]) / 2);
+  };
+  await page.mouse.dblclick(...await midpoint(8));
+  await canvas.press("Shift+d");
+  const transform = page.getByRole("dialog", { name: "Transform selection", exact: true });
+  await transform.getByLabel("Rotation (°)").fill("24");
+  await transform.getByLabel("Scale (%)").fill("80");
+  await transform.getByRole("button", { name: "Apply", exact: true }).click();
+  await transform.waitFor({ state: "detached" });
+  const before = await lineGeometry(canvas);
+  near(bondLength(before[8]) / bondLength(before[0]), 0.8, 0.00001);
+  const fixedSeam = await midpoint(2);
+  const movingSeam = await midpoint(8);
+  const bondId = async index => Number(await canvas.locator("[data-bond]").nth(index).getAttribute("data-bond"));
+  const [target, source] = await Promise.all([bondId(2), bondId(8)]);
+  const originalFill = await fill.getAttribute("points");
+  const ready = canvas.locator('[data-ring-join="ready"]');
+  const dragToSeam = async () => {
+    await page.mouse.move(...movingSeam);
+    await page.mouse.down();
+    await page.mouse.move(...fixedSeam, { steps: 7 });
+  };
+  const checkFit = async () => {
+    await ready.waitFor();
+    await countBonds(10);
+    const lines = await lineGeometry(canvas);
+    assert.deepEqual(lines.slice(0, 6), before.slice(0, 6));
+    for (const line of lines.slice(6)) near(bondLength(line), bondLength(before[2]));
+    await page.getByRole("status").getByText(/Scale moving ring to 125%/).waitFor();
+  };
+  await dragToSeam();
+  await checkFit();
+  await screenshot(page, "fit-ring-edges-preview.png");
+  await page.keyboard.down("Shift");
+  await ready.waitFor({ state: "detached" });
+  await countBonds(11);
+  near(bondLength((await lineGeometry(canvas))[8]), bondLength(before[8]));
+  await page.keyboard.up("Shift");
+  await checkFit();
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await countBonds(11);
+  assert.deepEqual(await lineGeometry(canvas), before);
+  assert.equal(await fill.getAttribute("points"), originalFill);
+
+  await dragToSeam();
+  await checkFit();
+  await page.mouse.up();
+  await page.getByText("Rings fused", { exact: true }).waitFor();
+  const fitted = await lineGeometry(canvas);
+  assert.notEqual(await fill.getAttribute("points"), originalFill);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(11);
+  assert.deepEqual(await lineGeometry(canvas), before);
+  assert.equal(await fill.getAttribute("points"), originalFill);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(10);
+  assert.deepEqual(await lineGeometry(canvas), fitted);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(11);
+
+  await tools.getByText("Tools", { exact: true }).click();
+  await tool("Commands…");
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const current = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  await commands.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: current.revision, commands: [{ op: "fuse-rings", from: source, to: target, fit: true }],
+  }));
+  await commands.getByRole("button", { name: "Preview commands" }).click();
+  await commands.getByRole("img", { name: "After commands" }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await commands.getByRole("button", { name: "Apply commands" }).click();
+  await countBonds(10);
+  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  assert.deepEqual(await lineGeometry(canvas), fitted);
+  await click(810, 456);
+  await canvas.locator("[data-transform-frame]").waitFor({ state: "detached" });
+  await screenshot(page, "fit-ring-edges.png");
+
+  const save = format => saveChainFixture(page, tools, "fit-ring-edges", format);
+  const identity = "C1CCC2CCCC2C1";
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  const files = [];
+  for (const format of ["cdx", "cdxml", "svg"]) files.push(await save(format));
+  files.push(resolve(import.meta.dirname, "../fixtures/native/fit-ring-edges-resaved.cdx"));
+  const file = tools.getByText("File", { exact: true });
+  for (const input of files) {
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await countBonds(10);
+    await fill.waitFor();
+    for (const line of await lineGeometry(canvas)) near(bondLength(line), bondLength(before[0]), 0.001);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("fuse independently drawn aromatic rings from their single strokes", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   await tool("Benzene");

@@ -1667,7 +1667,7 @@
         previous
         (when (apply m/ring-path stationary (m/ends (get-in stationary [:bonds target])))
           (try
-            (let [joined (templates/fuse-moving-ring base ring target)]
+            (let [joined (templates/fuse-moving-ring base ring target {:fit? true})]
               (merge joined (reaction-geometry/reflow-edited-participants base (:document joined))))
             (catch :default error {:kind :bonds :target target :error (.-message error)})))))))
 
@@ -1746,11 +1746,13 @@
                              "Rotating branch · Shift snaps · Alt duplicates")))))
 
 (defn join-status [state]
-  (when-let [{:keys [error kind rephased?]} (get-in state [:gesture :join-preview])]
+  (when-let [{:keys [error kind rephased? fit-scale]} (get-in state [:gesture :join-preview])]
     (if (= kind :bonds)
-      (cond error (str error " · Shift moves without fusing")
-            rephased? "Release to fuse rings · Alternating bonds adjust · Esc cancels"
-            :else "Release to fuse rings · Esc cancels")
+      (if error (str error " · Shift moves without fusing")
+        (str "Release to fuse rings"
+             (when fit-scale (str " · Scale moving ring to " (js/Number (.toFixed (* 100 fit-scale) 2)) "%"))
+             (when rephased? " · Alternating bonds adjust")
+             " · Esc cancels"))
       (or error "Release to join atoms · Alt for free placement"))))
 
 (defn- snapped-end [document start atom point free?]

@@ -274,7 +274,7 @@
   {"select" [:items] "select-reaction" [:arrow :scope]
    "add-atom" [:id :pos :properties] "add-bond" [:id :ends :properties]
    "join" [:from :to :id]
-   "fuse-rings" [:from :to :id]
+   "fuse-rings" [:from :to :id :fit]
    "copy-branch" [:bond :root :atom :angle :id]
    "move-branch" [:bond :root :atom :angle :id]
    "chain" [:id :at :atom :bonds :angle :flip :join]
@@ -341,7 +341,9 @@
                          to (reference context :bonds (:to command))
                          ring (templates/moving-ring document from nil)
                          _ (require! ring "Choose the outside edge of the moving ring")
-                         {drawing :document :keys [selection shared]} (templates/fuse-moving-ring document ring to)
+                         fit? (:fit command false)
+                         _ (require! (boolean? fit?) "fit must be true or false")
+                         {drawing :document :keys [selection shared]} (templates/fuse-moving-ring document ring to {:fit? fit?})
                          {:keys [document]} (reaction-geometry/reflow-edited-participants document drawing)]
                      (-> context (assoc :document document :selection selection)
                          (update :ids update-vals (fn [[kind :as item]] [kind (get shared item (second item))]))
