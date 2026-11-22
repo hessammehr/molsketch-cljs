@@ -17118,6 +17118,107 @@ test("an attached mechanism arrow clears a label added after drawing", async t =
   assert.equal((await readFile(await download.path(), "utf8")).trim(), "CC(C)=O");
 });
 
+test("refit an attached arrow when its stroke or head dimensions change", async t => {
+  const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  const oxygen = [560, 285], carbon = [596, 285];
+  const head = canvas.locator('path[stroke-width][fill]:not([fill="none"])');
+  const shaft = canvas.locator('path[fill="none"][stroke-width]');
+  const label = canvas.locator("text").filter({ hasText: /^18O$/ });
+  const editor = page.getByRole("dialog", { name: "Edit arrow", exact: true });
+  const line = editor.getByLabel("Line width (pt)", { exact: true });
+  const apply = editor.getByRole("button", { name: "Apply", exact: true });
+  const tip = () => head.evaluate(path => {
+    const p = path.getPointAtLength(0);
+    return [p.x, p.y];
+  });
+  const tail = () => shaft.evaluate(path => {
+    const p = path.getPointAtLength(0);
+    return [p.x, p.y];
+  });
+  const waitHead = geometry => page.waitForFunction(d =>
+    document.querySelector('svg.canvas path[stroke-width][fill]:not([fill="none"])')?.getAttribute("d") === d, geometry);
+  const start = async () => {
+    await tool("Select");
+    const location = await shaft.evaluate(path => {
+      const p = path.getPointAtLength(path.getTotalLength() * 0.4).matrixTransform(path.getScreenCTM());
+      return [p.x, p.y];
+    });
+    await page.mouse.move(...location);
+    await canvas.press("Enter");
+    await editor.waitFor();
+  };
+
+  await tool("Double bond");
+  await drag(carbon, oxygen);
+  await countBonds(1);
+  await tool("Select");
+  await page.mouse.move(...await point(oxygen));
+  await canvas.press("t");
+  const formula = page.getByRole("textbox", { name: "Atom or label" });
+  await formula.fill("¹⁸O");
+  await formula.press("Enter");
+  await label.waitFor();
+  await arrowStyle(tools, "Curved arrow");
+  await page.getByRole("slider", { name: "New arrow bend" }).fill("5");
+  await drag([750, 285], carbon);
+  await head.waitFor();
+  const original = await head.getAttribute("d");
+  const initialTip = await tip();
+  const freeEnd = await tail();
+  const baseBonds = await lineGeometry(canvas);
+  await saveChainFixture(page, tools, "attached-arrow-style-before", "cdxml");
+
+  const widen = async () => {
+    await start();
+    await line.fill("3");
+    await page.waitForFunction(() =>
+      document.querySelector('svg.canvas path[fill="none"][stroke-width]')?.getAttribute("stroke-width") === "3");
+    const wide = await head.getAttribute("d");
+    await editor.getByText("Arrowhead dimensions", { exact: true }).click();
+    await editor.getByLabel("Head half-width (pt)", { exact: true }).fill("4");
+    await page.waitForFunction(d =>
+      document.querySelector('svg.canvas path[stroke-width][fill]:not([fill="none"])')?.getAttribute("d") !== d, wide);
+  };
+  await widen();
+  const fitted = await head.getAttribute("d");
+  const fittedTip = await tip();
+  assert.ok(fittedTip[0] > initialTip[0] + 0.8, "the wider stroke needs additional space from the carbonyl carbon");
+  assert.deepEqual(await tail(), freeEnd, "the free tail stays fixed");
+  assert.deepEqual(await lineGeometry(canvas), baseBonds);
+
+  await line.fill("90");
+  await editor.getByRole("alert").getByText("Leave more space", { exact: false }).waitFor();
+  assert.ok(await apply.isDisabled());
+  await waitHead(original);
+  await line.fill("3");
+  await waitHead(fitted);
+  await editor.getByRole("button", { name: "Cancel", exact: true }).click();
+  await waitHead(original);
+  await widen();
+  await waitHead(fitted);
+  await apply.click();
+  await editor.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await waitHead(original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitHead(fitted);
+  await screenshot(page, "attached-arrow-style-preview.png");
+
+  const files = [];
+  for (const format of ["cdxml", "cdx", "svg"]) files.push(await saveChainFixture(page, tools, "attached-arrow-style", format));
+  for (const saved of files) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(1);
+    (await tip()).forEach((value, i) => near(value, fittedTip[i], 0.014));
+    await label.waitFor();
+    const identity = await saveChainFixture(page, tools, "attached-arrow-style", "smiles");
+    assert.equal(identity.buffer.toString().trim(), "C=[18O]");
+  }
+});
+
 test("keep a mechanism arrow clear when transforming its labelled molecule", async t => {
   const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
   const oxygen = [560, 285];

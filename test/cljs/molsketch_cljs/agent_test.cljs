@@ -67,6 +67,33 @@
               end [:from :to]]
         (is (< (v/distance (restored end) (authored end)) 0.005))))))
 
+(deftest command-restyles-an-attached-arrow-with-a-shared-clearance-fit
+  (let [commands [{:op "add-atom" :id "oxygen" :pos [85.6 60] :properties {:elem "O" :isotope 18}}
+                  {:op "add-atom" :id "carbon" :pos [100 60]}
+                  {:op "add-bond" :ends ["carbon" "oxygen"] :properties {:order 2}}
+                  {:op "arrow" :id "attack" :from [162 60] :bend [131 63] :to [100 60]}
+                  {:op "attach-arrow" :id "attack" :end "to" :atom "carbon"}]
+        {:keys [document ids] :as base} (reduce agent/execute {:document m/blank :selection #{} :ids {}} commands)
+        id (second (ids "attack"))
+        original (get-in document [:objects id])
+        command {:op "set-arrow" :id "attack" :properties {:line-width 3 :head-width 4}}
+        after (:document (agent/execute base command))
+        arrow (get-in after [:objects id])
+        before-editor (-> (editor/create document) (assoc :selection #{[:objects id]}) editor/begin-arrow-edit)
+        preview (-> before-editor (editor/preview-arrow :line-width "3") (editor/preview-arrow :head-width "4"))
+        blocked (editor/preview-arrow preview :line-width "90")]
+    (is (= after (editor/document preview)))
+    (is (= document (editor/document blocked)))
+    (is (= blocked (editor/apply-arrow blocked)))
+    (is (= (:from original) (:from arrow)))
+    (is (= (:anchors original) (:anchors arrow)))
+    (is (> (v/distance (:to original) (:to arrow)) 0.8))
+    (is (= (:nodes document) (:nodes after)))
+    (is (= (:bonds document) (:bonds after)))
+    (is (= document (editor/document (editor/undo (editor/apply-arrow preview)))))
+    (is (thrown-with-msg? js/Error #"Leave more space"
+                          (agent/execute base (assoc-in command [:properties :line-width] 90))))))
+
 (deftest copy-branch-retains-its-attachment-geometry-style-and-label
   (let [base (-> m/blank
                  (assoc :nodes {1 {:pos [0 0]} 2 {:pos [12 0] :elem :N :hydrogen-count 1}

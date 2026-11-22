@@ -1,6 +1,7 @@
 (ns molsketch-cljs.mechanism-arrows
   "Fit attached mechanism arrows around the marks they point to."
-  (:require [molsketch-cljs.arrows :as arrows]
+  (:require [clojure.set :as set]
+            [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.drawing :as drawing]
@@ -154,11 +155,12 @@
         arrow))
     arrow))
 
-(defn fit-contact-heads [document arrow contacts]
+(defn fit-contact-heads [document arrow contacts & [head-obstacles]]
   (let [style (drawing/style document arrow)]
     (reduce-kv (fn [arrow end contact]
                  (if (and contact (head-index arrow end))
-                   (fit-contact-head arrow end contact style (contact-ink document contact))
+                   (fit-contact-head arrow end contact style
+                                     (if head-obstacles (get head-obstacles end) (contact-ink document contact)))
                    arrow))
                arrow contacts)))
 
@@ -171,14 +173,22 @@
   (when (and (get-in arrow [:anchors :from]) (get-in arrow [:anchors :to]))
     (drawing/foreground-artwork-contact document (lazy-seq (drawing/arrow-paint-regions document arrow)))))
 
+(defn- atom-label-box [document atom]
+  (when atom
+    (let [{[a b] :box :keys [runs]} (drawing/label-layout document atom)]
+      (when (seq runs) (into a b)))))
+
 (defn crosses-contact-label? [document arrow contacts]
   (let [paint (lazy-seq (drawing/arrow-paint-regions document arrow))]
     (some (fn [{:keys [atom]}]
-            (when atom
-              (let [{[a b] :box :keys [runs]} (drawing/label-layout document atom)]
-                (when (seq runs)
-                  (some #(drawing/ink-contact? % {:box (into a b)}) paint)))))
+            (when-let [box (atom-label-box document atom)]
+              (some #(drawing/ink-contact? % {:box box}) paint)))
           contacts)))
+
+(defn- clearance-style [document arrow]
+  (let [style (drawing/style document arrow)]
+    (cond-> style
+      (= :bold (:line-type arrow)) (update :line-width max (:bold-width style)))))
 
 (defn- move-ends [arrow [from to :as endpoints]]
   (if (:arc arrow)
@@ -192,7 +202,7 @@
 (defn- preserves-clearance? [{before :document original :arrow} document arrow contacts style]
   (let [path (arrows/path arrow)
         previous-path (arrows/path original)
-        previous-style (drawing/style before original)]
+        previous-style (clearance-style before original)]
     (every? (fn [[end {:keys [point] :as contact}]]
               (let [endpoint (arrow end)
                     offset (v/displacement point endpoint)
@@ -208,7 +218,7 @@
 (defn- fit-ends [document arrow contacts & [previous]]
   (let [ends [:from :to]
         [from to :as centres] (mapv #(get-in contacts [% :point] (arrow %)) ends)
-        style (drawing/style document arrow)
+        style (clearance-style document arrow)
         width (:line-width style)]
     (when (> (v/distance from to) width)
       (let [path (arrows/path (move-ends arrow centres))
@@ -223,7 +233,7 @@
                          arrow
                          (move-ends arrow clipped))
                 fitted (m/with-arrow-anchors placed anchors)]
-            (fit-contact-heads document fitted contacts)))))))
+            (fit-contact-heads document fitted contacts (:head-obstacles previous))))))))
 
 (defn attach-end [document arrow end contact]
   (let [opposite (if (= end :from) :to :from)
@@ -232,6 +242,53 @@
                (or (nil? other) (> (v/distance (:point contact) (:point other))
                                     (:line-width (drawing/style document arrow)))))
       (fit-ends document arrow {end contact}))))
+
+(defn- appearance-contacts [document arrow]
+  (into (array-map)
+        (keep (fn [end]
+                (when-let [contact (attached-contact document (arrow end) (get-in arrow [:anchors end]))]
+                  [end contact])))
+        [:from :to]))
+
+(defn- contact-obstacles [document {:keys [anchor] :as contact}]
+  (let [[kind id] (:item anchor)
+        atom (when (= kind :nodes) id)
+        label (atom-label-box document atom)]
+    (cond-> (contact-ink document (assoc contact :atom atom))
+      label (conj (polygon (vec (v/box-corners label)))))))
+
+(defn- new-label-overlap? [document original arrow contacts]
+  (let [paint (delay (drawing/arrow-paint-regions document arrow))
+        original-paint (delay (drawing/arrow-paint-regions document original))]
+    (some (fn [{:keys [anchor]}]
+            (let [[kind id] (:item anchor)]
+              (when-let [box (when (= kind :nodes) (atom-label-box document id))]
+                (let [hit? #(drawing/ink-contact? % {:box box})]
+                  (and (some hit? @paint) (not (some hit? @original-paint)))))))
+          contacts)))
+
+(defn refit-appearance [document id arrow]
+  (let [original (get-in document [:objects id])
+        contacts (when (and (not= original arrow) (seq (:anchors arrow))) (appearance-contacts document arrow))]
+    (if (seq contacts)
+      (let [old-layout (arrows/layout original (drawing/style document original))
+            obstacles (update-vals contacts #(contact-obstacles document %))
+            head-obstacles (into {} (map (fn [[end ink]]
+                                          [end (remove #(head-overlap? old-layout (head-index original end) [%]) ink)]))
+                                 obstacles)
+            fitted (fit-ends document arrow contacts
+                             {:document document :arrow original :head-obstacles head-obstacles})]
+        (when-not fitted
+          (throw (ex-info "Leave more space between the attached arrow ends, or choose a thinner stroke"
+                          {:feature :mechanism-clearance :arrow id})))
+        (let [layout (arrows/layout fitted (drawing/style document fitted))]
+          (when (or (new-label-overlap? document original fitted (vals contacts))
+                    (some (fn [[end ink]] (head-overlap? layout (head-index fitted end) ink)) head-obstacles)
+                    (seq (set/difference (crossed-artwork document fitted) (crossed-artwork document original))))
+            (throw (ex-info "The arrow would cover its attachment or nearby artwork. Choose a smaller head or stroke."
+                            {:feature :mechanism-clearance :arrow id})))
+          fitted))
+      arrow)))
 
 (defn defer-anchored-arrows [document moving]
   ;; A layout moves its parts separately. Fit the arrows that follow those

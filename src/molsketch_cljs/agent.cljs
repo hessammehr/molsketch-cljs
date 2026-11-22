@@ -610,7 +610,8 @@
                                                        (choice value choices (str "arrow " (name key))) value)])) properties)]
                     (assoc context :document
                            (reaction-geometry/update-arrow
-                            document id (arrows/edit-appearance object (drawing/style document object) settings) true)))
+                            document id (mechanism-arrows/refit-appearance
+                                         document id (arrows/edit-appearance object (drawing/style document object) settings)) true)))
       "set-equilibrium" (let [id (reference context :objects id)
                               object (get-in document [:objects id])
                               settings (select-keys command [:equilibrium-ratio :shaft-spacing])]

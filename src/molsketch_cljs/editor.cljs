@@ -631,7 +631,10 @@
     (let [base (document state)
           arrow (get-in base [:objects id])
           head (if (= :half-right (arrows/head-shape arrow)) :half-left :half-right)]
-      (commit state (reaction-geometry/update-arrow base id (assoc arrow :head head) true)))
+      (try
+        (let [updated (mechanism-arrows/refit-appearance base id (assoc arrow :head head))]
+          (commit state (reaction-geometry/update-arrow base id updated true)))
+        (catch :default error (assoc state :message (.-message error)))))
     state))
 
 (defn curved-arrow-tool? [state]
@@ -713,7 +716,8 @@
                                         [key (if (arrows/appearance-options key) value (js/Number value))])))
                            (dissoc fields :path-kind))
             shape (if-let [kind (:path-kind fields)] (edit-arrow-path object kind) object)
-            updated (arrows/edit-appearance shape (drawing/style base shape) settings)
+            updated (mechanism-arrows/refit-appearance
+                     base id (arrows/edit-appearance shape (drawing/style base shape) settings))
             preview (reaction-geometry/update-arrow base id updated true)]
         (update state :arrow-edit #(-> % (assoc :preview preview) (dissoc :error))))
       (catch :default error
