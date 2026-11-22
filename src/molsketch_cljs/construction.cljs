@@ -118,25 +118,6 @@
 (defn edge-id [document a b]
   (first (keep (fn [[id bond]] (when (= #{a b} (set (:nodes bond))) id)) (:bonds document))))
 
-(defn sprout-position
-  "Use the clear terminal continuation when the preferred direction is occupied."
-  [{:keys [nodes bonds style] :as document} atom order]
-  (let [[preferred alternate] (m/sprout-positions document atom order)
-        start (:pos (nodes atom))
-        clearance (* 0.15 (:bond-length style))
-        obstructed? (fn [end]
-                      (let [axis [start end]]
-                        (or (some (fn [[id {:keys [pos]}]]
-                                    (and (not= atom id) (< (v/distance-line-section start end pos) clearance)))
-                                  nodes)
-                            (some (fn [bond]
-                                    (and (not (contains? (:nodes bond) atom))
-                                         (crossings/crossing-point [axis (mapv (comp :pos nodes) (m/ends bond))])))
-                                  (vals bonds)))))]
-    (if (and alternate (obstructed? preferred) (not (obstructed? alternate)))
-      alternate
-      preferred)))
-
 (defn consume-hydrogens [document id order]
   (let [{:keys [hydrogen-count] :as node} (get-in document [:nodes id])]
     (if (and (pos? order) (pos? (or hydrogen-count 0)) (atoms/simple-label? node))
@@ -206,6 +187,42 @@
             changed (reduce #(add-valence document %1 %2 (m/bond-valence bond %2) (not (m/dative-bond? bond)))
                             connected [a b])]
         (if (> order 1) (clear-planar-carbon-stereo document changed [a b]) changed)))))
+
+(defn extend-bond [document atom endpoint properties space?]
+  (let [[extended terminal] (m/add-atom document endpoint)
+        connected (draw-bond extended atom terminal properties)
+        extended (drawing/reflow-imported-labels document connected [atom])]
+    (cond-> extended space? (drawing/space-new-bond atom terminal))))
+
+(defn- sprout-obstructed? [{:keys [nodes bonds style] :as document} candidate atom terminal]
+  (let [start (:pos (nodes atom))
+        end (get-in candidate [:nodes terminal :pos])
+        axis [start end]
+        clearance (* 0.15 (:bond-length style))]
+    (or (some (fn [[id {:keys [pos]}]]
+                (and (not= atom id) (< (v/distance-line-section start end pos) clearance)))
+              nodes)
+        (some (fn [bond]
+                (and (not (contains? (:nodes bond) atom))
+                     (crossings/crossing-point [axis (mapv (comp :pos nodes) (m/ends bond))])))
+              (vals bonds))
+        (seq (drawing/foreground-artwork-contact
+              document
+              (lazy-seq (drawing/bond-paint-regions candidate (edge-id candidate atom terminal))))))))
+
+(defn sprout-bond
+  "Choose the clear terminal continuation after spacing the new bond from its label."
+  [document atom properties]
+  (let [[preferred alternate] (m/sprout-positions document atom (:order properties 1))
+        extend #(extend-bond document atom % properties true)
+        first-choice (extend preferred)]
+    (if alternate
+      (let [terminal (m/next-id document)]
+        (if (sprout-obstructed? document first-choice atom terminal)
+          (let [second-choice (extend alternate)]
+            (if (sprout-obstructed? document second-choice atom terminal) first-choice second-choice))
+          first-choice))
+      first-choice)))
 
 (defn change-bond [document id properties]
   (let [before (get-in document [:bonds id])

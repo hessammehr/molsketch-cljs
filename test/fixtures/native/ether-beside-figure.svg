@@ -1,0 +1,15 @@
+<?xml version="1.0" standalone="no" ?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg width="60px" height="35px" viewBox="0 0 60 35" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" >
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 10.707 18.5864)" style="font:normal normal normal 200px 'Helvetica'" >
+O</text>
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -97 -73)" d="M 2661.25,2000.32 L 2650.78,2018.46 L 2506.79,1769.07 L 2512.03,1760 L 2522.51,1760 L 2661.25,2000.32 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -97 -73)" d="M 2938.75,2000.32 L 2949.22,2018.46 L 2650.78,2018.46 L 2661.25,2000.32 L 2938.75,2000.32 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -97 -73)" d="M 3077.49,1760 L 3098.44,1760 L 2949.22,2018.46 L 2938.75,2000.32 L 3077.49,1760 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -97 -73)" d="M 2938.75,1519.68 L 2949.22,1501.54 L 3098.44,1760 L 3077.49,1760 L 2938.75,1519.68 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -97 -73)" d="M 2661.25,1519.68 L 2650.78,1501.54 L 2949.22,1501.54 L 2938.75,1519.68 L 2661.25,1519.68 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -97 -73)" d="M 2522.51,1760 L 2512.03,1760 L 2506.79,1750.93 L 2650.78,1501.54 L 2661.25,1519.68 L 2522.51,1760 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -97 -73)" d="M 2325.12,1769.07 L 2325.12,1750.93 L 2506.79,1750.93 L 2512.03,1760 L 2506.79,1769.07 L 2325.12,1769.07 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -97 -73)" d="M 2072.22,1515.15 L 2087.93,1506.08 L 2177.97,1662.02 L 2162.26,1671.09 L 2072.22,1515.15 Z " />
+<path stroke="#7a8586" stroke-width="13" fill="transparent" transform="matrix(0.05 0 0 0.05 -97 -73)" stroke-dasharray="39" d="M 2160,2108 C 2160,2108 2160,1908 2160,1908 C 2160,1908 2000,1908 2000,1908 C 2000,1908 2000,2108 2000,2108 C 2000,2108 2160,2108 2160,2108 " />
+</svg>

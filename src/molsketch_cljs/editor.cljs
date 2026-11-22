@@ -2140,15 +2140,6 @@
       (let [node (atoms/replace-abbreviation (get-in document [:nodes id]) properties (get-in document [:style :font]))]
         (edit-atom-label document id node properties)))))
 
-(defn extend-bond [document a endpoint properties space?]
-  (let [[extended b] (m/add-atom document endpoint)
-        connected (construction/draw-bond extended a b properties)
-        extended (drawing/reflow-imported-labels document connected [a])]
-    (cond-> extended space? (drawing/space-new-bond a b))))
-
-(defn- automatic-bond [document atom properties]
-  (extend-bond document atom (construction/sprout-position document atom (:order properties)) properties true))
-
 (defn add-bond-to [document a b properties]
   (if (<= (v/distance (get-in document [:nodes a :pos]) (get-in document [:nodes b :pos])) 1e-8)
     (throw (ex-info "Move overlapping atoms apart before connecting them" {}))
@@ -2188,7 +2179,7 @@
             origin (get-in doc [:nodes a :pos])
             automatic? (or click? (< (v/distance origin point) 1e-8))]
         (if automatic?
-          {:document (automatic-bond doc a bond-properties)}
+          {:document (construction/sprout-bond doc a bond-properties)}
           (let [pointed (visible-atom-at base point (pointer-radius view) nil)
                 end (snapped-end base origin (when (= kind :nodes) id) point (:alt modifiers))
                 b (or (when (not= a pointed) pointed)
@@ -2196,7 +2187,7 @@
             (if (and b (not= a b))
               (let [connected (add-bond-to doc a b bond-properties)]
                 (cond-> {:document connected} (not= doc connected) (assoc :connect-to b)))
-              {:document (extend-bond doc a end bond-properties (not (:alt modifiers)))})))))))
+              {:document (construction/extend-bond doc a end bond-properties (not (:alt modifiers)))})))))))
 
 (defn bond-hover-preview [state]
   (let [[kind atom] (:hover state)]
@@ -2205,7 +2196,7 @@
       (let [base (document state)
             properties (:bond-properties state {:order 1 :display :solid})]
         (try
-          (let [next (automatic-bond base atom properties)
+          (let [next (construction/sprout-bond base atom properties)
                 id (first (remove (:bonds base) (keys (:bonds next))))]
             (when id {:document (colour-new-items state base next) :bond id}))
           (catch :default error {:error (.-message error)}))))))
@@ -3922,7 +3913,7 @@
   (try
     (let [base (document state)
           properties (or properties {:order 1 :display :solid})
-          document (automatic-bond base id properties)]
+          document (construction/sprout-bond base id properties)]
       (commit state (colour-new-items state base document)))
     (catch :default error (assoc state :message (.-message error)))))
 
@@ -3937,7 +3928,7 @@
         (let [base (document state)
               properties {:order 1 :display :solid}
               [branched tips] (reduce (fn [[doc tips] endpoint]
-                                        [(extend-bond doc id endpoint properties false)
+                                        [(construction/extend-bond doc id endpoint properties false)
                                          (conj tips (m/next-id doc))])
                                       [base []] (construction/branch-positions base id))
               spaced (reduce #(drawing/space-new-bond %1 id %2) branched tips)]

@@ -13992,6 +13992,77 @@ test("preview and sprout a bond into the clear terminal direction", async t => {
   }
 });
 
+test("sprout an ether clear of an adjacent figure without moving either drawing", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(400, 270);
+  await countBonds(6);
+  await tool("Bond");
+  await drag([364, 270], [328, 270]);
+  await countBonds(7);
+  const oxygen = await lineEnd(canvas, 6, 2);
+  await tool("Oxygen (O)");
+  await page.mouse.click(...oxygen);
+  await canvas.getByText(/^(OH|HO)$/).waitFor();
+  const original = await lineGeometry(canvas);
+
+  const ghost = canvas.locator("[data-bond-hover-preview] line");
+  async function preview() {
+    await tool("Bond");
+    await page.mouse.move(...oxygen);
+    await ghost.waitFor();
+    return ghost.evaluate(line => ["x1", "y1", "x2", "y2"].map(key => line[key].baseVal.value));
+  }
+  const defaultBond = await preview();
+  const end = await ghost.evaluate(line => {
+    const p = new DOMPoint(line.x2.baseVal.value, line.y2.baseVal.value).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await tool("Select");
+  const panel = await dropTemplatePanel(page, canvas, end, 8, 10, false);
+  const figurePosition = await panel.getAttribute("transform");
+  const proposed = await preview();
+  await screenshot(page, "ether-figure-preview.png");
+  assert.equal(Math.sign(proposed[3] - proposed[1]), -Math.sign(defaultBond[3] - defaultBond[1]),
+    "the ghost should use the opposite 120° continuation when the figure covers the first");
+  near(Math.abs(proposed[3] - proposed[1]) / bondLength(proposed), Math.sqrt(3) / 2);
+
+  await page.mouse.click(...oxygen);
+  await countBonds(8);
+  const result = await lineGeometry(canvas);
+  assert.deepEqual(result.slice(0, 6), original.slice(0, 6));
+  assert.deepEqual(result.at(-1), proposed);
+  assert.equal(await panel.getAttribute("transform"), figurePosition);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(7);
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  await page.mouse.move(...oxygen);
+  await canvas.press("1");
+  await countBonds(8);
+  assert.deepEqual(await lineGeometry(canvas), result);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(7);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(8);
+
+  const file = tools.getByText("File", { exact: true });
+  const save = format => saveChainFixture(page, tools, "ether-beside-figure", format);
+  const identity = "COC1CCCCC1";
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  for (const format of ["svg", "cdxml", "cdx"]) {
+    const saved = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(8);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+    const reread = await lineGeometry(canvas);
+    proposed.forEach((coordinate, i) => near(reread.at(-1)[i], coordinate, 0.012));
+    if (format === "svg") assert.equal(await panel.getAttribute("transform"), figurePosition);
+  }
+});
+
 test("resize a ring and change a bond brush during a drag without committing a second edit", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const keys = page.keyboard;

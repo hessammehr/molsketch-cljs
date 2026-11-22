@@ -1590,12 +1590,20 @@
       (when (:box outline) [outline])
       (mapv #(hash-map :box %) (object-ink-boxes document id)))))
 
-(defn arrow-paint-regions [document arrow]
-  (for [part (arrows/sampled-ink-paths arrow (style document arrow))
-        points (stroke/paint-polygons part)
-        :let [edges (v/polygon-edges points)]]
+(defn- paint-region [points]
+  (let [edges (v/polygon-edges points)]
     {:box (v/points-box points) :edges edges
      :boundary (mapv #(vector % (v/segment-box % 0)) edges)}))
+
+(defn arrow-paint-regions [document arrow]
+  (for [part (arrows/sampled-ink-paths arrow (style document arrow))
+        points (stroke/paint-polygons part)]
+    (paint-region points)))
+
+(defn bond-paint-regions [document id]
+  (for [primitive (bond-primitives (bond document id))
+        [_ points] (crossings/ink primitive true)]
+    (paint-region points)))
 
 (defn- axes-contact? [[a b :as axis] [c d :as other] reach]
   (or (crossings/crossing-point [axis other])

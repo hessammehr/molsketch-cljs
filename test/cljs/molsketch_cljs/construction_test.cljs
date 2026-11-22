@@ -47,6 +47,34 @@
     (is (= base (editor/document (editor/undo branched))))
     (is (= result (editor/document (editor/redo (editor/undo branched)))))))
 
+(deftest terminal-sprouts-test-the-spaced-bond-against-painted-artwork
+  (let [base (-> (assoc m/blank :nodes {1 {:pos [0 0]}
+                                        2 {:pos [14.4 0] :elem :O :style {:font-size 30}}})
+                 (m/connect 1 2))
+        [preferred alternate] (m/sprout-positions base 2 1)
+        properties {:order 1 :display :solid}
+        candidate (construction/extend-bond base 2 preferred properties true)
+        endpoint #(get-in %2 [:nodes (m/next-id %1) :pos])
+        first-end (endpoint base candidate)
+        second-end (endpoint base (construction/extend-bond base 2 alternate properties true))
+        ;; The panel crosses the extra visible length after the O label is spaced.
+        near-tip (fn [end]
+                   (assoc (shapes/from-corners :rectangle (v/translate end [-0.4 -0.4])
+                                              (v/translate end [0.4 0.4])) :filled? true))
+        panel (near-tip first-end)
+        foreground (assoc-in base [:objects 6] panel)
+        background (assoc-in foreground [:objects 6 :layer] -1)
+        blocked (assoc-in foreground [:objects 7] (near-tip second-end))
+        bond (construction/edge-id candidate 2 (m/next-id base))
+        [left top right bottom] (drawing/bond-ink-box (drawing/bond candidate bond))
+        frame (shapes/from-corners :rectangle [(- left 1) (- top 1)] [(+ right 1) (+ bottom 1)])
+        result #(endpoint % (construction/sprout-bond % 2 properties))]
+    (is (< 1 (v/distance preferred first-end)))
+    (is (near? second-end (result foreground)))
+    (is (near? first-end (result background)))
+    (is (near? first-end (result blocked)))
+    (is (near? first-end (result (assoc-in base [:objects 6] frame))))))
+
 (deftest regular-ring-geometry-and-explicit-attachments
   (doseq [length [(get-in m/blank [:style :bond-length]) 30]
           size (concat (range 3 13) [18 32 construction/max-ring-size])
