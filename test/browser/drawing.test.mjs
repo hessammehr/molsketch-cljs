@@ -985,6 +985,42 @@ test("export hatched SVG figures as vector tiles beside editable chemistry", t =
   fillColours: [0x887d40, 0xeff3e9, 0x7e5169, 0x5183ae], minimumColours: 5,
 }));
 
+test("export SVG arrowheads and vertex marks as vectors beside editable chemistry", t => checkVectorClipExport(t, {
+  fixture: "marker-artwork.svg", filename: "Benzene beside vector markers",
+  sourceSelector: "marker[orient=auto-start-reverse]", clipCount: 10,
+  fillColours: [0x887d40, 0x616634, 0x3856a6, 0x956574],
+}));
+
+test("pick the painted SVG arrow mark and reach chemistry through the surrounding gap", async t => {
+  const { page, canvas, tool, drag, countBonds } = await drawing(t);
+  await tool("Bond");
+  await drag([382, 332], [418, 332]);
+  await countBonds(1);
+  await tool("Select");
+  const at = fraction => canvas.locator("[data-bond] line").evaluate((line, fraction) => {
+    const xy = line.getPointAtLength(fraction * line.getTotalLength()).matrixTransform(line.getScreenCTM());
+    return [xy.x, xy.y];
+  }, fraction);
+  const source = '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="40" viewBox="0 0 64 40">' +
+    '<defs><marker id="dot" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" refX="4" refY="4">' +
+    '<circle cx="4" cy="4" r="3" fill="#407d88"/></marker></defs>' +
+    '<path d="M36 4V20" fill="none" stroke="none" marker-end="url(#dot)"/></svg>';
+  const [clientX, clientY] = await at(0.5);
+  const dataTransfer = await page.evaluateHandle(source => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([source], "marker-overlay.svg", { type: "image/svg+xml" }));
+    return transfer;
+  }, source);
+  await canvas.dispatchEvent("drop", { dataTransfer, clientX, clientY });
+  await canvas.locator("[data-svg-artwork] marker").waitFor({ state: "attached" });
+  await page.mouse.click(...await at(0.69), { button: "right" });
+  await page.getByRole("menu", { name: "Drawing object options", exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.mouse.click(...await at(0.4), { button: "right" });
+  await page.getByRole("menu", { name: "Bond options", exact: true })
+    .getByRole("menuitem", { name: "Edit bond…", exact: true }).waitFor();
+});
+
 test("pick chemistry through a transparent gap in embedded SVG hatching", async t => {
   const { page, canvas, tool, drag, countBonds } = await drawing(t);
   await tool("Bond");

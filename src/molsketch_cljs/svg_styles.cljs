@@ -4,6 +4,8 @@
 
 (def ^:private delimiters {"(" ")" "[" "]" "{" "}"})
 
+(def marker-properties ["marker-start" "marker-mid" "marker-end"])
+
 (defn- tokens [source]
   ;; Keep quoted strings and escapes whole so their punctuation cannot split a rule.
   (remove #(str/starts-with? % "/*")
@@ -61,7 +63,10 @@
                           property (some-> property str/lower-case)
                           important (when raw (re-find #"(?i)\s*!\s*important\s*$" raw))
                           value (when raw (str/trim (if important (subs raw 0 (- (count raw) (count important))) raw)))
-                          properties (if (= "font" property) (expand-font value) [[property value]])]
+                          properties (case property
+                                       "font" (expand-font value)
+                                       "marker" (map #(vector % value) marker-properties)
+                                       [[property value]])]
                       (if (and property (seq value) (seq properties) (every? #(apply allowed? %) properties))
                         (map (fn [[key setting]] [key setting (if important 1 0)]) properties)
                         (do (omitted!) nil))))))

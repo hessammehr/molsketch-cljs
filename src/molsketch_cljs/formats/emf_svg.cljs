@@ -5,6 +5,7 @@
             ["colord/plugins/names" :as colour-names]
             ["svgpath" :as svgpath]
             [molsketch-cljs.curves :as curves]
+            [molsketch-cljs.svg-markers :as markers]
             [molsketch-cljs.typography :as typography]
             [molsketch-cljs.util :as v]))
 
@@ -68,29 +69,43 @@
 (defn- node-parts [[tag & content]]
   (if (map? (first content)) [tag (first content) (rest content)] [tag {} content]))
 
-(defn path-segments [data]
+(defn- path-segment [segment x y]
+  (let [[command & coords] (array-seq segment)
+        [a b c d] coords]
+    (when-not (every? js/Number.isFinite coords)
+      (throw (ex-info "malformed SVG paths" {})))
+    (case command
+      "M" [:move coords]
+      "L" [:line coords]
+      "H" [:line [a y]]
+      "V" [:line [x a]]
+      "C" [:cubic (partition 2 coords)]
+      "Q" (let [control [a b] target [c d]
+                toward (fn [point] (v/translate point (v/scale (v/displacement point control) (/ 2 3))))]
+            [:cubic [(toward [x y]) (toward target) target]])
+      "Z" [:close])))
+
+(defn- marked-arc [segment x y]
+  (let [path (.unarc (svgpath (str "M" x " " y "A" (str/join " " (rest (array-seq segment))))))
+        steps (volatile! [])]
+    (.iterate path (fn [part index x y]
+                     (when (pos? index) (vswap! steps conj (path-segment part x y)))
+                     nil))
+    ;; Approximation cubics inside the same SVG arc do not create vertices.
+    (conj (mapv #(with-meta % {:arc-interior? true}) (pop @steps)) (peek @steps))))
+
+(defn path-segments [data & [marked?]]
   (when (seq data)
     (let [path (svgpath data)
           result (volatile! [])]
       (when (seq (.-err path)) (throw (ex-info "malformed SVG paths" {})))
-      (.iterate (-> path .abs .unshort .unarc)
+      (let [path (-> path .abs .unshort)]
+        (.iterate (if marked? path (.unarc path))
                 (fn [segment _ x y]
-                  (let [[command & coords] (array-seq segment)
-                        [a b c d] coords
-                        step (case command
-                               "M" [:move coords]
-                               "L" [:line coords]
-                               "H" [:line [a y]]
-                               "V" [:line [x a]]
-                               "C" [:cubic (partition 2 coords)]
-                               "Q" (let [control [a b] target [c d]
-                                         toward (fn [point] (v/translate point (v/scale (v/displacement point control) (/ 2 3))))]
-                                     [:cubic [(toward [x y]) (toward target) target]])
-                               "Z" [:close])]
-                    (when-not (every? js/Number.isFinite coords)
-                      (throw (ex-info "malformed SVG paths" {})))
-                    (vswap! result conj step)
-                    nil)))
+                  (if (and marked? (= "A" (aget segment 0)))
+                    (vswap! result into (marked-arc segment x y))
+                    (vswap! result conj (path-segment segment x y)))
+                  nil)))
       @result)))
 
 (defn path-bounds [matrix segments]
@@ -123,24 +138,26 @@
     (str "M" (- cx rx) " " cy "A" rx " " ry " 0 1 0 " (+ cx rx) " " cy
          "A" rx " " ry " 0 1 0 " (- cx rx) " " cy "Z")))
 
-(defn- geometry [tag attrs [width height]]
-  (let [x #(length-in (attrs %) width) y #(length-in (attrs %) height)]
+(defn- geometry [tag attrs [width height] marked?]
+  (let [x #(length-in (attrs %) width) y #(length-in (attrs %) height)
+        path #(path-segments % marked?)]
     (case tag
-      :path (path-segments (:d attrs))
+      :path (path (:d attrs))
       :line [[:move [(x :x1) (y :y1)]] [:line [(x :x2) (y :y2)]]]
       (:polyline :polygon)
       (when-let [points (seq (partition 2 (numbers (:points attrs))))]
         (cond-> (into [[:move (first points)]] (map (fn [point] [:line point])) (rest points))
           (= tag :polygon) (conj [:close])))
-      :rect (path-segments (rectangle-path (x :x) (y :y) (x :width) (y :height)
-                                           (x (if (:rx attrs) :rx :ry)) (y (if (:ry attrs) :ry :rx))))
-      :ellipse (path-segments (ellipse-path (x :cx) (y :cy) (x :rx) (y :ry)))
+      :rect (path (rectangle-path (x :x) (y :y) (x :width) (y :height)
+                                  (x (if (:rx attrs) :rx :ry)) (y (if (:ry attrs) :ry :rx))))
+      :ellipse (path (ellipse-path (x :cx) (y :cy) (x :rx) (y :ry)))
       :circle (let [r (length-in (:r attrs) (/ (v/len [width height]) (js/Math.sqrt 2)))]
-                (path-segments (ellipse-path (x :cx) (y :cy) r r))))))
+                (path (ellipse-path (x :cx) (y :cy) r r))))))
 
 (def inherited-style
   [:color :fill :fill-opacity :fill-rule :clip-rule :stroke :stroke-opacity :stroke-width
    :stroke-dasharray :stroke-dashoffset :stroke-linecap :stroke-linejoin :stroke-miterlimit :paint-order
+   :marker-start :marker-mid :marker-end
    :font-family :font-size :font-weight :font-style :text-anchor :text-decoration :visibility :xml-space])
 
 (def ^:private default-style
@@ -152,9 +169,16 @@
 (defn- alpha [value]
   (if (nil? value) 1 (length-in value 1)))
 
-(defn- paint-colour [{:keys [style warn!]} key]
-  (let [source (style key)
-        source (if (= "currentcolor" (some-> source str/lower-case)) (:color style) source)
+(defn- paint-source [{:keys [style context-paint]} key]
+  (let [source (style key)]
+    (case (some-> source str/lower-case)
+      "currentcolor" (:color style)
+      "context-fill" (:fill context-paint)
+      "context-stroke" (:stroke context-paint)
+      source)))
+
+(defn- paint-colour [{:keys [style warn!] :as context} key]
+  (let [source (paint-source context key)
         opacity (alpha (style ({:fill :fill-opacity :stroke :stroke-opacity} key)))]
     (when (and source (not= "none" source) (pos? opacity))
       (let [paint (colour/colord source)]
@@ -286,15 +310,18 @@
         {:matrix matrix :size size :items (with-clip content (:clip-path attrs) #(child-items % items))}))))
 
 (defn- path-paint [{:keys [style warn! ids] :as context} segments key]
-  (let [[_ id] (some->> (style key) (re-matches #"url\(#([^)]+)\)"))
+  (let [[_ id] (some->> (paint-source context key) (re-matches #"url\(#([^)]+)\)"))
         opacity (alpha (style ({:fill :fill-opacity :stroke :stroke-opacity} key)))]
     (if (and id (pos? opacity))
       (try
-        (if (= :pattern (first (get-in ids [id :node])))
+        (cond
+          (#{"context-stroke" "context-fill"} (some-> (style key) str/lower-case))
+          (do (warn! "SVG marker context paint from gradients or patterns") nil)
+          (= :pattern (first (get-in ids [id :node])))
           (when-let [pattern (pattern-paint context id segments opacity)]
             {(keyword (str (name key) "-pattern")) pattern})
-          (when-let [gradient (gradient-paint context id segments key)]
-            {(keyword (str (name key) "-gradient")) gradient}))
+          :else (when-let [gradient (gradient-paint context id segments key)]
+                  {(keyword (str (name key) "-gradient")) gradient}))
         (catch cljs.core.ExceptionInfo error
           (warn! (ex-message error))
           nil))
@@ -396,6 +423,62 @@
     :paths [{:kind :path :matrix matrix :segments (path-segments (rectangle-path 0 0 width height 0 0))}]
     :items items}])
 
+(defn- marker-angle [orient {:keys [angle property]}]
+  (case orient
+    "auto" angle
+    "auto-start-reverse" (if (= property :marker-start) (+ angle js/Math.PI) angle)
+    (if-let [[_ value unit] (re-matches #"([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)(deg|rad|grad|turn)?" orient)]
+      (* (js/Number value) (case unit "rad" 1 "grad" (/ js/Math.PI 200) "turn" (* 2 js/Math.PI) (/ js/Math.PI 180)))
+      (throw (ex-info "unsupported SVG marker orientations" {})))))
+
+(defn- reference-coordinate [value origin extent]
+  (let [value (get {"left" "0%" "top" "0%" "center" "50%" "right" "100%" "bottom" "100%"} value value)]
+    (+ (if (and (string? value) (str/ends-with? value "%")) origin 0)
+       (length-in value extent))))
+
+(defn resolve-marker-reference [attrs]
+  ;; Numeric references keep the marker anchor independent of the browser's
+  ;; percentage basis. The authored SVG remains available for editing.
+  (if-let [[x y width height] (view-box attrs)]
+    (cond-> attrs
+      (:refX attrs) (update :refX reference-coordinate x width)
+      (:refY attrs) (update :refY reference-coordinate y height))
+    attrs))
+
+(defn- marker-items [{:keys [ids visiting viewport matrix warn!] :as context}
+                     stroke-width {:keys [point property] :as vertex}]
+  (when-let [[_ id] (some->> (get-in context [:style property]) (re-matches #"url\(#([^)]+)\)"))]
+    (let [{:keys [node style]} (ids id)
+          [tag attrs children] (node-parts node)]
+      (cond
+        (visiting id) (do (warn! "circular SVG marker references") nil)
+        (= tag :marker)
+        (try
+          (let [[w h] (mapv length-in [(:markerWidth attrs 3) (:markerHeight attrs 3)] viewport)
+                scale (if (= "userSpaceOnUse" (:markerUnits attrs)) 1 stroke-width)]
+            (when (and (pos? w) (pos? h) (pos? scale))
+              (let [[l t vw vh :as box] (or (view-box attrs) [0 0 w h])
+                    mapped (if (:viewBox attrs) (viewport-map [w h] box (:preserveAspectRatio attrs)) identity-matrix)
+                    reference (project mapped [(reference-coordinate (:refX attrs) l vw)
+                                               (reference-coordinate (:refY attrs) t vh)])
+                    angle (marker-angle (:orient attrs "0") vertex)
+                    c (* scale (js/Math.cos angle)) s (* scale (js/Math.sin angle))
+                    local (multiply (multiply matrix (into [c s (- s) c] point))
+                                    (apply translation (v/invert reference)))
+                    content (assoc context :matrix (multiply local mapped) :viewport [vw vh]
+                                   :style (merge default-style style) :visiting (conj visiting id)
+                                   :context-paint {:fill (paint-source context :fill)
+                                                   :stroke (paint-source context :stroke)})
+                    items (with-clip content (:clip-path attrs) #(child-items % children))]
+                (when (pos? (alpha (:opacity attrs)))
+                  (when (< (alpha (:opacity attrs)) 1) (warn! "partial SVG opacity"))
+                  (if (or (empty? items) (= "visible" (:overflow attrs)))
+                    items
+                    (viewport-clip local w h items))))))
+          (catch cljs.core.ExceptionInfo error
+            (warn! (ex-message error))
+            nil))))))
+
 (defn- svg-viewport [{[pw ph] :viewport :keys [matrix measure?] :as context} attrs children]
   (let [x (length-in (:x attrs) pw) y (length-in (:y attrs) ph)
         w (length-in (:width attrs pw) pw) h (length-in (:height attrs ph) ph)
@@ -477,7 +560,32 @@
                    target)]
         (walk context node)))))
 
-(defn- element-items [{:keys [matrix viewport warn! measure? clip-shape?] :as context} tag attrs children]
+(defn- shape-items [{:keys [style matrix measure? clip-shape?] :as context} attrs segments marked?]
+  (let [paint (when-not (or measure? clip-shape?) (path-style context attrs segments))
+        path {:kind :path :matrix matrix :style paint :segments segments}
+        fills [:fill :fill-gradient :fill-pattern]
+        strokes [:stroke :stroke-gradient :stroke-pattern]
+        painted? (and paint (some paint (into fills strokes)))
+        symbols (when marked? (into [] (mapcat #(marker-items context (:stroke-width paint) %))
+                                    (markers/vertices segments)))]
+    (cond
+      clip-shape? [(assoc path :rule (:clip-rule style))]
+      measure? [path]
+      (empty? symbols) (when painted? [path])
+      (not painted?) symbols
+      :else
+      (let [layers ["fill" "stroke" "markers"]
+            order (distinct (concat (filter (set layers) (str/split (:paint-order style "normal") #"\s+")) layers))]
+        (if (= "markers" (last order))
+          (into [path] symbols)
+          (into [] (mapcat (fn [layer]
+                             (case layer
+                               "markers" symbols
+                               "fill" (when (some paint fills) [(update path :style #(apply dissoc % strokes))])
+                               "stroke" (when (some paint strokes) [(update path :style #(apply dissoc % fills))]))))
+                order))))))
+
+(defn- element-items [{:keys [viewport warn! measure? clip-shape?] :as context} tag attrs children]
   (cond
     (#{:defs :symbol :mask :clipPath :marker :linearGradient :radialGradient :pattern} tag) nil
     (and (not (or measure? clip-shape?)) (:mask attrs) (not= "none" (:mask attrs))) (warn! "masked SVG elements")
@@ -488,15 +596,12 @@
     (= :text tag) (text-items context attrs children)
     (and (not measure?) (#{"hidden" "collapse"} (get-in context [:style :visibility]))) nil
     (= :image tag) (image-item context attrs)
-    :else (when-let [segments (seq (geometry tag attrs viewport))]
-            (let [style (when-not (or measure? clip-shape?) (path-style context attrs segments))]
-              (when (or measure? clip-shape? (some style [:fill :fill-gradient :fill-pattern :stroke :stroke-gradient :stroke-pattern]))
-                (when (and style
-                           (some #(let [value (attrs %)] (and value (not= value "none")))
-                                 [:marker-start :marker-mid :marker-end]))
-                  (warn! "SVG markers"))
-                [(cond-> {:kind :path :matrix matrix :style style :segments segments}
-                   clip-shape? (assoc :rule (get-in context [:style :clip-rule])))])))))
+    :else (let [marked? (and (#{:path :line :polygon :polyline} tag)
+                            (not (or measure? clip-shape?))
+                            (some #(when-let [value (get-in context [:style %])] (not= "none" value))
+                                  markers/properties))]
+            (when-let [segments (seq (geometry tag attrs viewport marked?))]
+              (shape-items context attrs segments marked?)))))
 
 (defn- walk [{[w h] :viewport :keys [matrix style warn! measure? clip-shape?] :as context} node]
   (when (vector? node)

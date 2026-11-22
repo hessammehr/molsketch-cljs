@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="170" viewBox="0 0 256 170">
+  <defs>
+    <marker id="arrow" viewBox="-2 -3 10 6" markerWidth="5" markerHeight="4"
+            refX="80%" refY="50%" orient="auto-start-reverse">
+      <path d="M-3-3 6 0-3 3-1 0Z" fill="context-stroke"/>
+    </marker>
+    <marker id="tick" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10"
+            viewBox="0 0 10 10" refX="5" refY="5" orient="auto" overflow="visible">
+      <path d="M4 0H6V10H4Z" fill="#a65638"/>
+    </marker>
+    <marker id="diamond" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="8"
+            viewBox="0 0 12 8" preserveAspectRatio="none" refX="6" refY="4" orient="30deg">
+      <path d="M0 4 6 0 12 4 6 8Z" fill="#746595"/>
+    </marker>
+  </defs><style>
+    .arrow { marker: url(#arrow); marker-mid: url(#tick); }
+  </style>
+  <g fill="none" stroke-linejoin="round">
+    <path class="arrow" d="M22 58C39 21 59 16 86 37L127 56" stroke="#407d88" stroke-width="3"/>
+    <g marker-end="url(#arrow)" transform="translate(147 18) scale(0.9 1.15)">
+      <path d="M0 39A24 24 0 1 1 48 39L89 39" stroke="#346661" stroke-width="2.8"
+            marker-mid="url(#tick)"/>
+    </g>
+    <polyline points="26,129 69,99 105,129 141,99" stroke="#687b93" stroke-width="2.5"
+              marker-start="url(#diamond)" marker-mid="url(#diamond)" marker-end="url(#arrow)"/>
+    <path d="M157 103h24v29z m42 0h24v29z" stroke="#d19343" stroke-width="2"
+          marker-start="url(#diamond)" marker-mid="url(#tick)" marker-end="url(#diamond)"/>
+  </g>
+</svg>

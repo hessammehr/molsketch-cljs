@@ -14,6 +14,7 @@
             [molsketch-cljs.model :as m]
             [molsketch-cljs.raster-artwork :as raster]
             [molsketch-cljs.svg-artwork :as svg-artwork]
+            [molsketch-cljs.svg-markers :as markers]
             [molsketch-cljs.util :as v]
             [molsketch-cljs.model-test :refer [ethanol]]
             ["fs" :as fs]))
@@ -33,6 +34,51 @@
         offset (.getUint32 view 48 true)]
     (apply str (for [i (range count)]
                  (js/String.fromCharCode (.getUint16 view (+ offset (* i 2)) true))))))
+
+(deftest svg-marker-vertices-follow-real-seams-and-path-tangents
+  (let [segments (emf-svg/path-segments "M0 20 a20 20 0 1 1 40 0 L60 20 M80 20 h10 v10 z" true)
+        vertices (markers/vertices segments)]
+    (is (= 7 (count vertices)))
+    (is (every? #(< % 1e-10) (map v/distance [[0 20] [40 20] [60 20] [80 20] [90 20] [90 30] [80 20]]
+                                        (map :point vertices))))
+    (is (= [:marker-start :marker-mid :marker-mid :marker-mid :marker-mid :marker-mid :marker-end]
+           (mapv :property vertices)))
+    (is (every? true? (map #(< (abs (- (:angle %1) %2)) 1e-10)
+                          (take 3 vertices) [(- (/ js/Math.PI 2)) (/ js/Math.PI 4) 0])))
+    (is (= (:angle (nth vertices 3)) (:angle (peek vertices)))))
+  (is (= [[0 0] [20 0] [0 0] [0 0] [40 0]]
+         (mapv :point (markers/vertices (emf-svg/path-segments "M0 0 L20 0 Z L40 0" true))))))
+
+(deftest svg-markers-honour-paint-order-and-local-reference-position
+  (let [warnings (volatile! [])
+        scene (emf-svg/scene
+               [:g
+                [:defs [:marker {:id "square" :markerUnits "userSpaceOnUse" :viewBox "4 6 4 4"
+                                 :markerWidth 8 :markerHeight 12 :refX 6 :refY 8 :overflow "visible"}
+                        [:rect {:x 5 :y 7 :width 2 :height 2 :fill "context-fill"}]]]
+                [:path {:d "M10 10 H30 V20 Z" :fill "red" :stroke "green"
+                        :paint-order "markers stroke" :marker-start "url(#square)"}]]
+               #(vswap! warnings conj %) (constantly {}))
+        [marker stroke fill :as layers] scene]
+    (is (empty? @warnings))
+    (is (= 3 (count layers)))
+    (is (= ["#ff0000" "#008000" "#ff0000"]
+           [(get-in marker [:style :fill]) (get-in stroke [:style :stroke]) (get-in fill [:style :fill])]))
+    (is (= [8 8 12 12] (emf-svg/path-bounds (:matrix marker) (:segments marker))))))
+
+(deftest a-marker-with-gradient-context-paint-keeps-the-shaft
+  (let [warnings (volatile! [])
+        scene (emf-svg/scene
+               [:g
+                [:defs
+                 [:linearGradient {:id "ink"} [:stop {:stop-color "#407d88"}]
+                  [:stop {:offset 1 :stop-color "#346661"}]]
+                 [:marker {:id "head"} [:path {:d "M0 0 L3 1 L0 2 Z" :fill "context-stroke"}]]]
+                [:path {:d "M6 10 L46 18" :fill "none" :stroke "url(#ink)" :marker-end "url(#head)"}]]
+               #(vswap! warnings conj %) (constantly {}))]
+    (is (= ["SVG marker context paint from gradients or patterns"] @warnings))
+    (is (= 1 (count scene)))
+    (is (some? (get-in scene [0 :style :stroke-gradient])))))
 
 (deftest enhanced-metafile-retains-vector-artwork
   (let [from [36 0] to [80 0]

@@ -91,6 +91,9 @@
     (= "style" name) nil
     (elements name)
     (let [subject (when (seq rules) (styles/subject node))
+          attrs (if-let [marker (get attrs "marker")]
+                  (merge (zipmap styles/marker-properties (repeat marker)) (dissoc attrs "marker"))
+                  attrs)
           inline (when-let [source (get attrs "style")] (styles/declarations source allowed-css? omitted!))
           attrs (if (or subject (seq inline))
                   (merge attrs (styles/attributes rules subject ancestors inline))
@@ -174,20 +177,25 @@
 
 (defn- svg-node [{:keys [name attrs children] :as node} ids prefix]
   (if (string? node) node
-    (into [(keyword name)
-           (into {} (keep (fn [[key value]]
-                            (cond
-                              (= key "id") [:id (str prefix (ids value))]
-                              (= key "xml:space") [:xml-space value]
-                              (= key "font-kerning") [:style {:font-kerning value}]
-                              (and (= name "image") (= key "xlink:href")) [:xlink-href value]
-                              (#{"href" "xlink:href"} key) (when-let [id (ids (local-ref value))]
-                                                            [(if (= key "href") :href :xlink-href) (str "#" prefix id)])
-                              (and (reference-attributes key) (paint-ref value))
-                              (when-let [id (ids (paint-ref value))]
-                                [(keyword key) (str "url(#" prefix id ")")])
-                              :else [(keyword key) value]))) attrs)]
-          (map #(svg-node % ids prefix)) children)))
+    (let [attributes (into {}
+                           (keep (fn [[key value]]
+                                   (cond
+                                     (= key "id") [:id (str prefix (ids value))]
+                                     (= key "xml:space") [:xml-space value]
+                                     (= key "font-kerning") [:style {:font-kerning value}]
+                                     (and (= name "image") (= key "xlink:href")) [:xlink-href value]
+                                     (#{"href" "xlink:href"} key) (when-let [id (ids (local-ref value))]
+                                                                   [(if (= key "href") :href :xlink-href) (str "#" prefix id)])
+                                     (and (reference-attributes key) (paint-ref value))
+                                     (when-let [id (ids (paint-ref value))]
+                                       [(keyword key) (str "url(#" prefix id ")")])
+                                     :else [(keyword key) value])))
+                           attrs)
+          attributes (if (= "marker" name)
+                       (try (svg-geometry/resolve-marker-reference attributes)
+                            (catch cljs.core.ExceptionInfo _ attributes))
+                       attributes)]
+      (into [(keyword name) attributes] (map #(svg-node % ids prefix)) children))))
 
 (defn render [object prefix]
   (let [{:keys [tree size]} (parse-artwork (:artwork object))

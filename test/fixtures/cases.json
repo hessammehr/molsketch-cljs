@@ -1,4 +1,5 @@
 [
+  {"id":"svg-vertex-markers","svg":"transfer/marker-artwork.svg","covers":["inherited arrowheads and locally coloured vertex marks","rotated arcs, multiple subpaths and a clipped marker viewport"]},
   {"id":"triplet-carbene","cdxml":"transfer/triplet-carbene.cdxml","identity":"C[13C]C.C[C]C","covers":["paired singlet colon and separately positioned triplet dots","carbon-13 and two attached electron symbols through ChemDraw re-saves"]},
   {"id":"touch-ring-insertion","cdxml":"native/touch-ring-insertion.cdxml","identity":"C1CCC2OCCCC2C1","covers":["oxygen inserted into a fused ring from the touchscreen bond menu","fixed fusion edge and editable ChemDraw re-save"]},
   {"id":"attached-arrow-style","cdx":"native/attached-arrow-style-resaved.cdx","identity":"C=[18O]","covers":["thickened curved mechanism stroke and wider head","refitted endpoint at the carbonyl carbon","visible isotope and identical free tail through native re-save"]},

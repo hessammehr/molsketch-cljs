@@ -8,6 +8,8 @@ The touchscreen ring insertion comes from a 360 px standalone walkthrough. A hel
 
 The carbene sheet pairs a singlet colon with two separately positioned dots on carbon-13. Both ChemDraw 18 re-saves retain the isotope and both attachments, while recording a singlet for each atom. Molsketch recovers the authored triplet and keeps the two dot centres within 0.008 pt. Negative tests remove a dot, change the isotope, and remove the saved marker.
 
+The SVG vertex-marker sheet combines clipped arrowheads, tangent ticks and fixed-angle diamonds on cubic curves, an elliptical arc, a polyline and two closed subpaths. The standalone walkthrough reopens the SVG beside editable benzene and checks the EMF contains vector paint records. Inkscape and WordCraft render the marks from that EMF.
+
 The carbonyl addition fixture comes from the standalone pointer walkthrough. ChemDraw 18 re-saved its CDX and CDXML, renumbering both arrows and adding legacy graphics. The reimport tests check all four attachments, the bond contact fraction, and motion of the attacking arrow when the methoxide moves.
 
 The exact bond length fixture comes from a blank-canvas walkthrough. Extending the alkene to 27 pt moves its fluorinated branch and refits the linked arrow. The checks compare the hand and command edits, keep the E/Z and tetrahedral configuration through both ChemDraw 18 re-saves, and measure the double-stroke gap in the native SVG.

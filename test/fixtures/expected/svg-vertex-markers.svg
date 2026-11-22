@@ -1,0 +1,21 @@
+<svg height="139.5pt" viewBox="-6 -6 204 139.5" width="204pt" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><g shape-rendering="geometricPrecision"><g data-svg-artwork="1" transform="matrix(0.75 0 0 0.75 0 0)"><svg height="170" viewBox="0 0 256 170" width="256" x="0" y="0">
+  <defs>
+    <marker id="svg-artwork--1-0" markerHeight="4" markerWidth="5" orient="auto-start-reverse" refX="6" refY="0" viewBox="-2 -3 10 6">
+      <path d="M-3-3 6 0-3 3-1 0Z" fill="context-stroke"></path>
+    </marker>
+    <marker id="svg-artwork--1-1" markerHeight="10" markerUnits="userSpaceOnUse" markerWidth="10" orient="auto" overflow="visible" refX="5" refY="5" viewBox="0 0 10 10">
+      <path d="M4 0H6V10H4Z" fill="#a65638"></path>
+    </marker>
+    <marker id="svg-artwork--1-2" markerHeight="8" markerUnits="userSpaceOnUse" markerWidth="12" orient="30deg" preserveAspectRatio="none" refX="6" refY="4" viewBox="0 0 12 8">
+      <path d="M0 4 6 0 12 4 6 8Z" fill="#746595"></path>
+    </marker>
+  </defs>
+  <g fill="none" stroke-linejoin="round">
+    <path d="M22 58C39 21 59 16 86 37L127 56" marker-end="url(#svg-artwork--1-0)" marker-mid="url(#svg-artwork--1-1)" marker-start="url(#svg-artwork--1-0)" stroke="#407d88" stroke-width="3"></path>
+    <g marker-end="url(#svg-artwork--1-0)" transform="translate(147 18) scale(0.9 1.15)">
+      <path d="M0 39A24 24 0 1 1 48 39L89 39" marker-mid="url(#svg-artwork--1-1)" stroke="#346661" stroke-width="2.8"></path>
+    </g>
+    <polyline marker-end="url(#svg-artwork--1-0)" marker-mid="url(#svg-artwork--1-2)" marker-start="url(#svg-artwork--1-2)" points="26,129 69,99 105,129 141,99" stroke="#687b93" stroke-width="2.5"></polyline>
+    <path d="M157 103h24v29z m42 0h24v29z" marker-end="url(#svg-artwork--1-2)" marker-mid="url(#svg-artwork--1-1)" marker-start="url(#svg-artwork--1-2)" stroke="#d19343" stroke-width="2"></path>
+  </g>
+</svg></g></g></svg>
