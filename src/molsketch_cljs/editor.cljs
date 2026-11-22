@@ -776,15 +776,18 @@
                          (and (seq runs) (selection/inside-box? (into a b) point))))))
         id))))
 
-(defn- visible-join-bond [document point radius]
-  (when-let [id (selection/bond-at document point radius)]
-    (when-not (covering-object document point [:bonds id]) id)))
+(defn- visible-bond-at [document point radius]
+  (second (selection/bond-hit document point radius
+            (fn [id ink]
+              (let [item [:bonds id]]
+                (not (or (covering-object document point item)
+                         (and (not= point ink) (covering-object document ink item)))))))))
 
 (defn pointer-radius [view] (/ 10 (:zoom view)))
 
 (defn- curve-target [document point zoom]
   (or (when-let [id (visible-atom-at document point (/ 7 zoom) :pick)] [:nodes id])
-      (when-let [id (visible-join-bond document point (/ 5 zoom))] [:bonds id])))
+      (when-let [id (visible-bond-at document point (/ 5 zoom))] [:bonds id])))
 
 (defn- reaction-target [document point zoom]
   (or (curve-target document point zoom)
@@ -878,7 +881,7 @@
         radius (pointer-radius (:view state))
         pointed (cond
                   (and bond (not= mode :parallel)) :axis
-                  (and bond point) (when-let [id (selection/bond-at base point radius)] [:bonds id])
+                  (and bond point) (when-let [id (visible-bond-at base point radius)] [:bonds id])
                   point (hit base point radius))]
     (if (= pointed target) state
       (let [draft (assoc (dissoc draft :preview :error) :target pointed)]
@@ -989,7 +992,7 @@
         radius (pointer-radius (:view state))
         atom-radius (min (* 0.6 radius) (* 0.22 (get-in doc [:style :bond-length])))]
     (or (when-let [id (visible-atom-at doc point atom-radius :pick)] [:nodes id])
-        (when-let [id (visible-join-bond doc point radius)] [:bonds id]))))
+        (when-let [id (visible-bond-at doc point radius)] [:bonds id]))))
 
 (defn template-target [{:keys [import-source join-kind snap? branch share-atom?]} hit modifiers]
   (let [kind (first hit)]

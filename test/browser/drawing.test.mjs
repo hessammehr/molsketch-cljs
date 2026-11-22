@@ -9041,11 +9041,26 @@ test("orient a chiral reactant by a bond while its product stays fixed", async t
   await canvas.press("Control+z");
   await waitForPose(initial);
 
+  const target = await middle(fixed);
+  const panel = await dropTemplatePanel(page, canvas, target, 28, 26);
+  const panelPosition = await panel.getAttribute("transform");
+  await open();
+  await canvas.press("p");
+  await page.mouse.move(...target);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await reference.count(), 0, "a covered bond must not preview a parallel turn");
+  await waitForPose(initial);
+  assert.equal(await shaft.getAttribute("d"), baselineShaft);
+  await page.mouse.click(...target);
+  await controls.waitFor({ state: "detached" });
+  await waitForPose(initial);
+  await page.mouse.click(...target, { button: "right" });
+  await page.getByRole("menuitem", { name: "Send to back", exact: true }).click();
+
   await open();
   await canvas.press("p");
   await page.mouse.move(...await middle(moving));
   await page.getByRole("status").getByText("Choose a bond in stationary artwork", { exact: false }).waitFor();
-  const target = await middle(fixed);
   await page.mouse.move(...target);
   await reference.waitFor({ state: "attached" });
   const preview = await measure(moving);
@@ -9060,13 +9075,14 @@ test("orient a chiral reactant by a bond while its product stays fixed", async t
   await controls.waitFor({ state: "detached" });
   await waitForPose(preview);
   assert.equal(await shaft.getAttribute("d"), previewShaft);
+  assert.equal(await panel.getAttribute("transform"), panelPosition);
   assert.equal(await smiles(), identity);
   await canvas.press("Control+z");
   await waitForPose(initial);
   await canvas.press("Control+Shift+z");
   await waitForPose(preview);
 
-  const output = [await save("cdxml"), await save("cdx")];
+  const output = [await save("cdxml"), await save("cdx"), await save("svg")];
   const laidOut = new Map(atomGroups(output[0].buffer).flat());
   for (const fragment of atomGroups(before.buffer)) {
     for (const [id, one] of fragment) {

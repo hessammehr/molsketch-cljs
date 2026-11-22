@@ -490,6 +490,26 @@
       (is (= (:chemical-symbols (get-in marked [:nodes 1])) (:chemical-symbols (get-in erased [:nodes 1]))))
       (is (= {2 panel} (:objects erased))))))
 
+(deftest parallel-orientation-picks-visible-bond-ink
+  (let [panel (assoc (shapes/from-corners :rectangle [23 -6] [25 6]) :filled? true)
+        base (-> (assoc m/blank :nodes {1 {:pos [-45 0]} 2 {:pos [-28 2]}
+                                       3 {:pos [24 -18]} 4 {:pos [24 18]}})
+                 (m/connect 1 2) (m/connect 3 4) (assoc-in [:objects 7] panel))
+        start (fn [doc] (-> (e/create doc) (assoc-in [:view :zoom] 2.5)
+                            (e/begin-bond-alignment 5) (e/set-alignment-mode :parallel)))
+        draft (fn [doc point] (:alignment (e/pointer-move (start doc) point {})))
+        near [26.5 0]
+        shown [24 12]
+        backdrop (assoc-in base [:objects 7 :layer] -1)
+        neighbour (-> base (assoc-in [:nodes 8] {:pos [29 -18]})
+                      (assoc-in [:nodes 9] {:pos [29 18]}) (m/connect 8 9))]
+    (is (= 6 (selection/bond-at base near 4)))
+    (is (nil? (:target (draft base [24 0]))))
+    (is (nil? (:preview (draft base near))))
+    (is (= base (e/document (e/pointer-down (start base) near {}))))
+    (is (= [:bonds 6] (:target (draft base shown)) (:target (draft backdrop near))))
+    (is (= [:bonds 10] (:target (draft neighbour near))))))
+
 (deftest a-snapped-bond-drag-does-not-duplicate-an-existing-neighbour
   (let [length (get-in m/blank [:style :bond-length])
         neighbour (v/rotate-degrees [length 0] 17)
