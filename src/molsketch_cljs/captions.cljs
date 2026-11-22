@@ -15,6 +15,7 @@
 
 (defn scale-type [caption point-size factor]
   (cond-> (assoc-in caption [:style :font-size] (* point-size factor))
+    (number? (get-in caption [:style :line-spacing])) (update-in [:style :line-spacing] * factor)
     (some :size (:runs caption))
     (update :runs #(mapv (fn [run] (cond-> run (:size run) (update :size * factor))) %))))
 

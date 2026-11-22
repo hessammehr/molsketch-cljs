@@ -4833,6 +4833,12 @@ test("keep the controls and caret reachable when editing a long caption in a nar
   await canvas.press("ControlOrMeta+Shift+z");
   await canvas.getByText("Last line", { exact: true }).waitFor();
   assert.deepEqual(await lineGeometry(canvas), bonds);
+  async function checkBaselines() {
+    const last = await canvas.getByText("Last line", { exact: true }).getAttribute("y");
+    const first = await canvas.getByText("Entry 1", { exact: true }).getAttribute("y");
+    near(Number(last) - Number(first), 20 * 14.4, 0.02);
+  }
+  await checkBaselines();
 
   const save = format => saveChainFixture(page, tools, "long-caption", format);
   for (const format of ["svg", "cdx", "cdxml"]) {
@@ -4842,6 +4848,7 @@ test("keep the controls and caret reachable when editing a long caption in a nar
     await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(6);
     await canvas.getByText("Last line", { exact: true }).waitFor();
+    await checkBaselines();
     const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
     const text = Array.from(xml.getElementsByTagName("t")).find(node => node.textContent.includes("Last line"));
     assert.equal(text.textContent.replace(/\r\n?/g, "\n"), original + "\nLast line");

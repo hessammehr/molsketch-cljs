@@ -1,6 +1,7 @@
 (ns molsketch-cljs.typography-test
   (:require [cljs.test :refer-macros [deftest is]]
             [clojure.string :as str]
+            [molsketch-cljs.captions :as captions]
             [molsketch-cljs.typography :as typography]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
@@ -250,6 +251,52 @@
     (is (= text (get-in (cdxml/read (cdxml/write document)) [:objects 1 :text])))
     (is (not (warn? document)))
     (is (warn? (assoc-in document [:objects 2] {:kind :text :text "β" :pos [135 145]})))))
+
+(deftest authored-caption-keeps-its-baselines-and-caret-through-editable-formats
+  (let [caption {:kind :text :pos [100 90] :text "First\nH2O\nLast" :style {:font-size 12}
+                 :runs [{:text "First\nH"} {:text "2" :face 32} {:text "O\nLast"}]}
+        document (assoc-in m/blank [:objects 1] caption)
+        baselines (fn [document]
+                    (let [caption (get-in document [:objects 1])]
+                      (mapv :y (:runs (typography/layout (drawing/style document caption) (:runs caption))))))]
+    (doseq [reopened [(cdxml/read (cdxml/write-for-transfer document))
+                      (-> document chemdraw/write-binary cdx/read chemdraw/read)]]
+      (let [caption (get-in reopened [:objects 1])
+            style (drawing/style reopened caption)
+            runs (captions/editing-runs caption)
+            scaled (captions/scale-type caption (:font-size style) 0.5)]
+        (is (near? 14.4 (typography/line-spacing style)))
+        (is (every? true? (map near? (baselines document) (baselines reopened))))
+        (is (= 10 (typography/caret-offset style "start" runs (:pos caption) [100 118.8])))
+        (is (near? 7.2 (typography/line-spacing (drawing/style reopened scaled))))))))
+
+(deftest native-caption-spacing-inherits-and-retains-local-overrides
+  (let [source (str "<CDXML CaptionLineHeight=\"14.4\"><page id=\"1\">"
+                    "<t id=\"2\" p=\"40 40\"><s>Inherit\nSpacing</s></t>"
+                    "<t id=\"3\" p=\"70 40\" CaptionLineHeight=\"15.25\" LineHeight=\"13\"><s>Local\nSpacing</s></t>"
+                    "<t id=\"4\" p=\"100 40\" LineHeight=\"10.5\"><s>Legacy\nSpacing</s></t>"
+                    "<t id=\"5\" p=\"130 40\" CaptionLineHeight=\"variable\"><s>Variable\nSpacing</s></t>"
+                    "<t id=\"6\" p=\"160 40\" CaptionLineHeight=\"auto\"><s>Auto\nSpacing</s></t>"
+                    "</page></CDXML>")
+        document (cdxml/read source)
+        spacing #(mapv (fn [id] (get-in % [:objects id :style :line-spacing])) [2 3 4 5 6])]
+    (is (= [14.4 15.25 10.5 :variable :auto] (spacing document)))
+    (doseq [reopened [(cdxml/read (cdxml/write-for-transfer document))
+                      (-> document chemdraw/write-binary cdx/read chemdraw/read)]]
+      (is (= (spacing document) (spacing reopened))))))
+
+(deftest long-caption-spacing-matches-the-native-fixed-height-within-one-native-unit
+  (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/long-caption.cdxml" "utf8"))
+        caption (first (filter #(= :text (:kind %)) (vals (:objects document))))
+        layout (typography/layout (drawing/style document caption) (:runs caption))
+        svg (xml/parse (fs/readFileSync "test/fixtures/native/long-caption.svg" "utf8"))
+        texts (filter #(= "text" (:name %)) (:children (xml/element-tree (.-documentElement svg))))
+        native (keep #(when (= "Entry" (:text %)) (:y %)) (map native-svg-text texts))
+        authored (keep (fn [{:keys [run y]}] (when (re-matches #"Entry \d+" (:text run)) y)) (:runs layout))
+        spacings #(map (fn [[previous next]] (- next previous)) (partition 2 1 %))]
+    (is (= 20 (count authored) (count native)))
+    (is (every? #(near? 14.4 %) (spacings authored)))
+    (is (every? #(< % 0.051) (map #(abs (- %1 %2)) (spacings authored) (spacings native))))))
 
 (deftest native-binary-reaction-captions-keep-the-subscript-baselines
   (let [document (chemdraw/read (cdx/read (fs/readFileSync "test/fixtures/native/styled-reaction-captions.cdx")))

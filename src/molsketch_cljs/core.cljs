@@ -1453,7 +1453,7 @@
         font-size (* text-zoom (:font-size style))
         runs (if (string? content) [{:text content}] content)
         line-count (count (str/split (captions/text runs) #"\n" -1))
-        line-height (* font-size (:line-height style 1.2))
+        line-height (* text-zoom (typography/line-spacing style))
         layout (typography/layout style runs)
         [[ink-left ink-top] [ink-right ink-bottom]] (:box layout [[0 0] [0 0]])
         normal-top (* -0.95 font-size)

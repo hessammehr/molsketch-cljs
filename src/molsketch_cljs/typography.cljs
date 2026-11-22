@@ -45,11 +45,14 @@
 (defn cap-height [style run]
   (- (get-in (measure-run style (assoc run :text "H" :face (bit-and (:face run 0) 31))) [:box 0 1])))
 
+(defn line-spacing [{:keys [font-size line-height line-spacing] :or {line-height 1.2}}]
+  (if (number? line-spacing) line-spacing (* font-size line-height)))
+
 (defn layout [style runs]
   (let [parts (mapcat (fn [run]
                         (let [run (captions/chemical-charge-glyph run)]
                           (map #(assoc run :text %) (re-seq #"[^\r\n]+|\r\n|[\r\n]" (:text run))))) runs)
-        line-height (* (:font-size style) (:line-height style 1.2))]
+        line-height (line-spacing style)]
     (loop [parts parts x 0 line 0 result [] box nil widths {}]
       (if-let [run (first parts)]
         (if (re-matches #"\r\n|[\r\n]" (:text run))
@@ -94,7 +97,7 @@
 (defn caret-offset [style anchor runs [x y] [px py]]
   (let [layout (layout style runs)
         lines (str/split (apply str (map :text runs)) #"\n" -1)
-        height (* (:font-size style) (:line-height style 1.2))
+        height (line-spacing style)
         row (max 0 (min (dec (count lines)) (js/Math.round (/ (+ (- py y) (* 0.3 (:font-size style))) height))))
         start (reduce + (map (comp inc count) (take row lines)))
         target (- px x (anchor-offset layout anchor row))

@@ -4,6 +4,7 @@
             [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.atoms :as atoms]
+            [molsketch-cljs.captions :as captions]
             [molsketch-cljs.cip :as cip]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-alternatives :as alternatives]
@@ -73,6 +74,21 @@
   (if-let [data (prop object tag)] (cdx/read-coordinate data) default))
 (defn signed-prop [object tag default]
   (if-let [data (prop object tag)] (cdx/integer data true) default))
+
+(defn- caption-line-spacing [object]
+  (let [value (or (signed-prop object 0x707 nil) (number-prop object 0x702 nil))]
+    (case value
+      0 :variable
+      1 :auto
+      (when (and value (> value 1)) (/ value 20)))))
+
+(defn- write-caption-line-spacing [style runs]
+  (case (:line-spacing style)
+    :variable [0 0]
+    :auto [1 0]
+    (when (or (:line-spacing style) (re-find #"[\r\n]" (captions/text runs)))
+      (let [ticks (js/Math.round (* 20 (typography/line-spacing style)))]
+        (when (<= 2 ticks 32767) (cdx/bytes ticks 2))))))
 (defn relative-bond-spacing [object]
   (when-let [raw (signed-prop object 0x804 nil)]
     (when-not (neg? raw) {:bond-spacing (/ raw 1000)})))
@@ -640,8 +656,9 @@
         result (atom (cond-> (assoc m/blank :style style)
                        (seq warnings) (assoc :warnings warnings)
                        absolute? (assoc :mol-chiral 1)))]
-    (letfn [(visit [object path]
-              (let [id (if (pos? (:id object)) (:id object) (fresh-id))
+    (letfn [(visit [object path inherited-caption-spacing]
+              (let [caption-spacing (or (caption-line-spacing object) inherited-caption-spacing)
+                    id (if (pos? (:id object)) (:id object) (fresh-id))
                     p (some-> (prop object 0x200) cdx/read-point)
                     restored-curve (arrow-curves/restore object colors (:line-width style))
                     layer (when (#{0x8006 0x8007 0x8008} (:tag object)) (artwork-layers/read-layer object))
@@ -696,6 +713,7 @@
                       (swap! result assoc-in [:objects id]
                              (cond-> (merge common {:kind :text :pos p :runs runs :text (apply str (map :text runs))}
                                             (case (signed-prop object 0x701 0) -1 {:text-anchor "end"} 1 {:text-anchor "middle"} {}))
+                               caption-spacing (assoc-in [:style :line-spacing] caption-spacing)
                                (not (zero? rotation)) (assoc :rotation rotation)
                                (decorations/overall-charge? object) (assoc :overall-charge? true)))))
                   0x8007
@@ -755,8 +773,8 @@
                       ;; Old graphics shadowed by a modern arrow are deliberately not drawn twice.
                       (doseq [[i child] (map-indexed vector (:children object))
                               :when (not (source/superseded-graphic? child))]
-                        (visit child (conj path :children i))))))))]
-      (visit tree [])
+                        (visit child (conj path :children i) caption-spacing)))))))]
+      (visit tree [] nil)
       (let [{document :document fill-graphics :graphics} (fills/read-fills tree @result colors)
             document (assoc document :last-id @source-id)
             {:keys [document graphics]} (circular/read-circles tree document colors)
@@ -1205,13 +1223,16 @@
 
 (defn object-tree [document resources id object]
   (case (:kind object)
-    :text (let [runs (or (:runs object) [{:text (:text object)}])
-                corners (typography/caption-corners (drawing/style document object) object runs (:pos object))]
+    :text (let [runs (captions/runs object)
+                style (drawing/style document object)
+                spacing (write-caption-line-spacing style runs)
+                corners (typography/caption-corners style object runs (:pos object))]
             {:tag 0x8006 :id id :children (if (:overall-charge? object) [decorations/overall-charge-tag] [])
              :properties (cond-> {0x200 (cdx/point (:pos object))
                                    0x701 (cdx/bytes (get {"end" -1 "middle" 1} (:text-anchor object) 0) 1)
                                    0x700 (styled-string document resources object runs)
                                    0x708 [0]}
+                            spacing (assoc 0x707 spacing)
                             (seq corners) (assoc 0x204 (vec (mapcat cdx/point (partition 2 (v/points-box corners)))))
                             (not (zero? (:rotation object 0))) (assoc 0x205 (cdx/coordinate (:rotation object))))})
     :plus (object-tree document resources id (plus-caption document object))
