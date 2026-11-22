@@ -1187,6 +1187,35 @@
       (.set bond-topology-layout-cache document labels)
       labels)))
 
+(defonce ^:private atom-number-layout-cache (js/WeakMap.))
+
+(defn- place-atom-numbers [document]
+  (let [nodes (:nodes document)
+        numbered (sort-by key (filter (fn [[_ node]]
+                                       (and (seq (:atom-number node)) (not (:atom-number-hidden? node)))) nodes))]
+    (when (seq numbered)
+      (let [polygons (bond-ink document)
+            occupied (concat (atom-label-boxes document)
+                             (map :box (vals (stereo-label-layouts document)))
+                             (map :box (vals (cip-label-layouts document)))
+                             (map :box (vals (bond-topology-layouts document)))
+                             (mapcat #(map symbols/bounds (atom-symbols document %)) (keys nodes)))]
+        (second
+         (reduce (fn [[boxes layouts] [id node]]
+                   (let [points (map #(get-in nodes [% :pos]) (m/neighbours document id))
+                         s (update (style document node) :font-size * 0.75)
+                         label (stereo-labels/place (:pos node) points
+                                                    {:style s :run {:text (:atom-number node)}} boxes polygons)]
+                     [(conj boxes (:box label)) (assoc layouts id label)]))
+                 [(vec occupied) (sorted-map)] numbered))))))
+
+(defn atom-number-layouts [document]
+  (if (.has atom-number-layout-cache document)
+    (.get atom-number-layout-cache document)
+    (let [labels (place-atom-numbers document)]
+      (.set atom-number-layout-cache document labels)
+      labels)))
+
 (defn- uses-z-order? [document]
   (some #(and (= :shape (:kind %)) (some? (:z-order %))) (vals (:objects document))))
 
@@ -1216,6 +1245,9 @@
                 (for [[id {:keys [style runs pos]}] (bond-topology-layouts document)]
                   [[:bonds id] (with-meta (assoc-in (typography/text style {} runs pos) [1 :data-bond-topology] id)
                                  {:key (str "topology" id)})])
+                (for [[id {:keys [style runs pos]}] (atom-number-layouts document)]
+                  [[:nodes id] (with-meta (assoc-in (typography/text style {} runs pos) [1 :data-atom-number] id)
+                                 {:key (str "number" id)})])
                 (for [id (sort (keys (:objects document))) :let [shape (object document id prefix)] :when shape]
                   [[:objects id] (with-meta shape {:key (str "o" id) ::layer (get layers id 0)})]))
         shapes (if index-items?
@@ -1317,6 +1349,7 @@
   ([document] (bounds document (keys (:nodes document)) (keys (:objects document))))
   ([document atom-ids object-ids]
    (let [annotations (when (seq atom-ids) (stereo-label-layouts document))
+         numbers (when (seq atom-ids) (atom-number-layouts document))
          descriptors (when (seq atom-ids) (cip-label-layouts document))
          topologies (when (seq atom-ids) (bond-topology-layouts document))
          included-atoms (when (or (seq descriptors) (seq topologies)) (set atom-ids))
@@ -1342,6 +1375,7 @@
                     (mapcat :box query-ranks)
                     (mapcat #(mapcat symbols/bounds (atom-symbols document %)) atom-ids)
                     (mapcat #(:box (annotations %)) (when annotations atom-ids))
+                    (mapcat #(:box (numbers %)) (when numbers atom-ids))
                     (mapcat (fn [[[kind id] {:keys [box]}]]
                               (when (if (= :nodes kind) (included-atoms id)
                                       (every? included-atoms (get-in document [:bonds id :nodes])))

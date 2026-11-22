@@ -559,6 +559,10 @@
   (swap! app-state (if apply? editor/place-alternative-group editor/cancel))
   (some-> @svg-element .focus))
 
+(defn finish-numbering! [{:keys [app-state svg-element]} apply?]
+  (swap! app-state (if apply? editor/apply-numbering editor/cancel))
+  (some-> @svg-element .focus))
+
 (defn finish-branch! [{:keys [app-state svg-element]} apply?]
   (swap! app-state (if apply? editor/place-branch editor/cancel))
   (some-> @svg-element .focus))
@@ -751,6 +755,7 @@
               (do (swap! app-state editor/set-alignment-mode orientation) true)
               (placement-key session event key lower command finish-alignment!))
             (:alternative-edit state) (placement-key session event key lower command finish-alternative-group!)
+            (:number-edit state) (placement-key session event key lower command finish-numbering!)
             (:branch-edit state)
             (if-let [direction (when-not command ({"ArrowLeft" 1 "ArrowRight" -1} key))]
               (do (if (= :rotate (get-in state [:branch-edit :operation]))
@@ -1440,11 +1445,17 @@
              [atom-field session :isotope "Isotope mass" {:input-mode "numeric" :placeholder "Natural"}]
              [atom-choices session :radical "Radical" [["0" "None"] ["2" "Doublet (1 electron)"] ["1" "Singlet (2 electrons)"] ["3" "Triplet (2 electrons)"]]]
              [atom-field session :hydrogens "Hydrogen count" {:input-mode "numeric" :placeholder "Auto"}]
+             [atom-field session :atom-number "Atom number" {:placeholder "None"}]
              [atom-choices session :visibility "Carbon label" [["auto" "Automatic"] ["show" "Show carbon and H"]]]
              [atom-choices session :alignment "Label position" [["auto" "Automatic"] ["left" "Left aligned"] ["right" "Right aligned"] ["above" "Above atom"] ["below" "Below atom"]]]]
             [:button.atom-hydrogens {:type "button" :role "switch" :aria-checked (:show-hydrogens fields)
                                      :on-click #(swap! app-state editor/change-atom-field :show-hydrogens (not (:show-hydrogens fields)))}
-             "Show attached hydrogens"]])
+             "Show attached hydrogens"]
+            (when-not (str/blank? (:atom-number fields))
+              [:button.atom-hydrogens {:type "button" :role "switch" :aria-checked (:show-atom-number fields)
+                                       :aria-label "Show atom number"
+                                       :on-click #(swap! app-state editor/change-atom-field :show-atom-number (not (:show-atom-number fields)))}
+               "Show atom number"])])
          (let [typography [:div.atom-properties
                            [atom-choices session :label-font "Label font" [["" "Keep current"] ["Helvetica" "Helvetica"] ["Arial" "Arial"]]]
                            [atom-field session :label-size "Label size (pt)" {:input-mode "decimal" :placeholder "Keep current"}]
@@ -1452,6 +1463,23 @@
            (if abbreviation? typography
              [:details.atom-typography [:summary "Label typography"] typography]))])
       (when error [:p.atom-error {:role "alert"} error])]]))
+
+(defn number-editor [{:keys [app-state] :as session} {:keys [start order error]}]
+  [:form.atom-editor
+   {:role "dialog" :aria-label "Number atoms"
+    :on-submit #(do (.preventDefault %) (finish-numbering! session true))
+    :on-key-down #(when (= "Escape" (.-key %))
+                    (.preventDefault %) (.stopPropagation %) (finish-numbering! session false))}
+   [:div.atom-editor-heading [:strong "Number atoms"] [:span "Enter to apply · Esc to cancel"]]
+   [:div.atom-properties
+    [:label [:span "Start at"]
+     [:input {:type "number" :min 1 :step 1 :value start :aria-invalid (boolean error)
+              :on-change #(swap! app-state editor/change-number-start (.. % -target -value))}]]]
+   [:p.dimension-help "Click atoms in order. Click again to remove one from the sequence."]
+   (when error [:p.atom-error {:role "alert"} error])
+   [:div.atom-actions
+    [:button {:type "button" :on-click #(finish-numbering! session false)} "Cancel"]
+    [:button {:type "submit" :disabled (or (empty? order) (boolean error))} "Apply"]]])
 
 (defn stereo-editor [{:keys [app-state] :as session} {:keys [ids kind number visibility pending error]}]
   [:div.dialog-shade
@@ -2261,10 +2289,14 @@
       {:options? true :description "Chemical symbols" :title (str "Chemical symbols · " (get (into {} annotation-presets) brush))}]
      [toolbox-menu nil "tool-variants"
       [icon-drawer "Chemical symbol presets" "symbol-picker"
-       (for [[symbol title] annotation-presets]
-         ^{:key symbol}
-         [menu-action session [tool-icons/icon symbol] #(swap! app-state editor/arm-annotation symbol)
-          {:aria-label title :title title :pressed (active? symbol)}])
+       (concat
+        (for [[symbol title] annotation-presets]
+          ^{:key symbol}
+          [menu-action session [tool-icons/icon symbol] #(swap! app-state editor/arm-annotation symbol)
+           {:aria-label title :title title :pressed (active? symbol)}])
+        [^{:key :number-atoms}
+         [menu-action session [tool-icons/icon :number-atoms] #(swap! app-state editor/begin-numbering)
+          {:aria-label "Number atoms" :title "Number atoms" :dialog? true :pressed (boolean (:number-edit state))}]])
        4]
       {:aria-label "Charges, radicals and lone pairs" :title "Charges, radicals and lone pairs (↓)"
        :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}]]))
@@ -2954,7 +2986,7 @@
                     :on-pointer-up #(canvas-pointer-change! session % :up)
                     :on-pointer-cancel #(canvas-pointer-change! session % :cancel)
                     :on-lost-pointer-capture #(canvas-pointer-change! session % :cancel)
-                    :on-double-click #(when-not (:structure-search @app-state) (canvas-double-click! session %))
+                    :on-double-click #(when-not (some @app-state [:structure-search :number-edit]) (canvas-double-click! session %))
                     :on-drag-over #(.preventDefault %)
                     :on-drop #(drop! session %)}
        (let [preview (case (:tool state)
@@ -3033,6 +3065,7 @@
                    (when-let [pivot (get-in state [:gesture :branch-preview])]
                      [branch-overlay document pivot zoom])])])]
       (when (:atom-edit state) [atom-editor session])
+      (when-let [draft (:number-edit state)] [number-editor session draft])
       (when-let [edit (:bond-edit state)] [bond-editor session edit])
       (when-let [edit (:style-edit state)] [drawing-style-editor session edit])
       (when-let [edit (:repeat-edit state)] [repeat-editor session edit])

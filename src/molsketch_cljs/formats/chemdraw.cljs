@@ -225,6 +225,18 @@
       (prop object 0x422) (assoc :radical (number-prop object 0x422 0))
       (prop object 0x42b) (assoc :hydrogen-count (number-prop object 0x42b 0)))))
 
+(defn- atom-number-data [object tree fonts colors]
+  (when-let [data (prop object 0x439)]
+    (when (<= 2 (count data))
+      (let [font-id (first (sort (keys fonts)))
+            number (if (= [0 0] (subvec data 0 2))
+                     (try (text/decode (subvec data 2) 65001)
+                          (catch :default _ (text/decode (subvec data 2) (get-in fonts [font-id :charset] 10000))))
+                     (apply str (map :text (text/read-runs data fonts colors font-id))))]
+        (when (seq number)
+          (cond-> {:atom-number number}
+            (zero? (number-prop object 0x43c (number-prop tree 0x43c 0))) (assoc :atom-number-hidden? true)))))))
+
 (def bond-orders {1 1 2 2 4 3 128 1.5 4096 1})
 (def ^:private topology-by-code {1 :ring 2 :chain 3 :ring-or-chain})
 (def ^:private topology-codes (set/map-invert topology-by-code))
@@ -633,6 +645,7 @@
                                          (get-in @result [:style :font-size])))]
                     (swap! result assoc-in [:nodes id]
                            (merge common {:pos p} (atom-chemistry object)
+                                  (atom-number-data object tree fonts colors)
                                   (read-cip-label object tree :nodes p fonts colors)
                                   (when-let [order (orders id)] {:tetrahedral-order order})
                                   (when-let [group (stereo-groups (:id object))]
@@ -903,6 +916,8 @@
                  (:charge node) (assoc 0x421 (cdx/bytes (:charge node) 1))
                  (:isotope node) (assoc 0x420 (cdx/bytes (:isotope node) 2))
                  (:radical node) (assoc 0x422 (cdx/bytes (:radical node) 1))
+                 (seq (:atom-number node)) (assoc 0x439 (into [0 0] (text/utf8 (:atom-number node)))
+                                                  0x43c [(if (:atom-number-hidden? node) 0 1)])
                  (contains? node :hydrogen-count) (assoc 0x42b (cdx/bytes (:hydrogen-count node) 2))
                  (= :show (:label-visibility node)) (assoc 0x442 [] 0x443 [])
                  (:hide-hydrogens? node) (assoc 0x444 [])
@@ -1439,6 +1454,9 @@
                        (update :children #(filterv (fn [child] (not= 0x8003 (:tag child))) %))) original)
         changed-label? (regenerate-label? before after)
         generated (if changed-label? (node-tree document resources id after) {:properties (node-properties resources after)})
+        numbering-changed? (not= (select-keys before [:atom-number :atom-number-hidden?])
+                                 (select-keys after [:atom-number :atom-number-hidden?]))
+        generated (if numbering-changed? generated (update generated :properties dissoc 0x439 0x43c))
         delta (mapv - (:pos after) (:pos before))]
     (cond-> (-> original
                 (update :properties merge (:properties generated))
@@ -1461,6 +1479,7 @@
       (and changed-label? (nil? (:charge after))) (update :properties dissoc 0x421)
       (and changed-label? (nil? (:isotope after))) (update :properties dissoc 0x420)
       (and changed-label? (nil? (:radical after))) (update :properties dissoc 0x422)
+      (and numbering-changed? (not (seq (:atom-number after)))) (update :properties dissoc 0x439 0x43c)
       (and changed-label? (not (contains? after :hydrogen-count))) (update :properties dissoc 0x42b)
       (and changed-label? (not= :show (:label-visibility after))) (update :properties dissoc 0x442 0x443)
       (:clear-source-stereo? after) (update :properties dissoc 0x42e 0x42f 0x437 0x43b)

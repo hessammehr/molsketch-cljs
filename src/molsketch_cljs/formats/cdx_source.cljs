@@ -215,7 +215,11 @@
   [tree ids fonts colors offset stereo-groups style]
   (letfn [(visit [object]
               (let [id (get ids (:id object) (:id object))
-                    local (:properties object)
+                    local (cond-> (:properties object)
+                            (and (= 0x8004 (:tag object)) (get-in object [:properties 0x439])
+                                 (not (get-in object [:properties 0x43c])))
+                            ;; The original document wrapper is dropped when fragments are combined.
+                            (assoc 0x43c (get-in tree [:properties 0x43c] [0])))
                     inherited (when (#{0x8003 0x8004 0x8005 0x8007 0x8008 0x8021 0x8027} (:tag object))
                                 (cond-> style
                                   (and (contains? local 0x804) (not (neg? (cdx/integer (local 0x804) true)))

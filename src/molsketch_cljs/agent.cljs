@@ -60,6 +60,7 @@
          :nodes (mapv (fn [[id node]] (cond-> (assoc (select-keys node (concat atoms/chemical-keys
                                                                             [:pos :label :generic-nickname :style :label-visibility
                                                                              :label-alignment :hide-hydrogens? :stereo-group :tetrahedral-order
+                                                                             :atom-number :atom-number-hidden?
                                                                              :stereo-label-hidden? :attachment-point :chemical-symbols]))
                                                     :id id)
                                             (:abbreviation node) (assoc :expandable? true))) (sort-by key (:nodes document)))
@@ -154,11 +155,15 @@
 
 (defn atom-properties [value]
   (known-keys! value (concat (remove #{:element-list} atoms/chemical-keys)
-                            [:label :style :label-face :label-visibility :label-alignment :hide-hydrogens?]))
+                            [:label :style :label-face :label-visibility :label-alignment :hide-hydrogens?
+                             :atom-number :atom-number-hidden?]))
   (when (contains? value :label) (require! (or (nil? (:label value)) (string? (:label value))) "Label must be text or null"))
+  (when (contains? value :atom-number)
+    (require! (or (nil? (:atom-number value)) (string? (:atom-number value))) "Atom number must be text or null"))
   (when (contains? value :label-face)
     (require! (#{0 1 2 3} (:label-face value)) "Label face must be 0 (regular), 1 (bold), 2 (italic), or 3 (bold italic)"))
   (let [props (cond-> value
+                (contains? value :atom-number) (update :atom-number #(when-not (str/blank? %) (str/trim %)))
                 (contains? value :elem) (update :elem keyword)
                 (string? (:label value)) (as-> p (merge (zipmap (conj atoms/chemical-keys :label) (repeat nil))
                                                        (atoms/parse-label (:label value)) (dissoc p :label)))
@@ -173,6 +178,8 @@
             :let [value (get props key)] :when (some? value)]
       (require! (and (js/Number.isInteger value) (<= low value high)) (str (name key) " is out of range")))
     (when (contains? props :hide-hydrogens?) (require! (boolean? (:hide-hydrogens? props)) "hide-hydrogens? must be true or false"))
+    (when (contains? props :atom-number-hidden?)
+      (require! (boolean? (:atom-number-hidden? props)) "atom-number-hidden? must be true or false"))
     props))
 
 (defn bond-properties [value]
@@ -283,6 +290,7 @@
    "bridge" [:ends :length :elements :side :allow-overlap :atoms :bonds]
    "ring" [:at :atom :bond :attach-to :size :angle :side :alternating :allow-crossings :allow-overlap :atoms :bonds :attachment]
    "fill-ring" [:at :color]
+   "number-atoms" [:atoms :start]
    "set-atom" [:id :properties] "adjust-charge" [:id :delta :circled] "set-bond" [:id :properties]
    "crossing-order" [:over :under]
    "lone-pair" [:id :toward :enabled :pair] "overall-charge" [:id :pos :charge :style]
@@ -452,6 +460,10 @@
                                        (cond-> mark (:style command) (assoc :style (style (:style command)))))
                              (bind-id id :objects object-id)))
       "set-bond" (assoc context :document (construction/change-bond document (reference context :bonds id) (bond-properties properties)))
+      "number-atoms" (let [ids (:atoms command)]
+                       (require! (and (vector? ids) (seq ids)) "List the atoms in numbering order")
+                       (assoc context :document
+                              (atoms/number-atoms document (mapv #(reference context :nodes %) ids) (:start command 1))))
       "insert-bond-atom" (let [bond (reference context :bonds (:bond command))
                                element (choice (:element command "C") (set arrange/insertion-elements) "inserted element")
                                fixed (when-let [endpoint (:fixed command)] (reference context :nodes endpoint))

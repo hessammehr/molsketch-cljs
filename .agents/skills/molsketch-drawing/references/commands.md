@@ -39,6 +39,7 @@ Pass `--properties` to the headless CLI to add `molecular-properties` to the sna
 | `bridge` | `ends:[atom,atom]` on one or two structures, optional `length` (1–6, default 1), one entry in `elements` per new atom, `side:left\|right` and `atoms`/`bonds` alias arrays for the new path. Holds both endpoints fixed and replaces counted hydrogens on ordinary atom labels where necessary. Uses a clear path around existing artwork. Set `allow-overlap:true` for deliberate overlap with foreground artwork. |
 | `template` | Set `name` from the catalogue below and exactly one of `at:[x,y]`, `atom`, or `bond` (target id or alias). Optional `atoms` and `bonds` alias arrays. Use `angle` for placement or a new attachment, `anchor` and `attachment` for an atom, `share-atom` to share matching terminal atoms, and `edge` and `side` for a shared bond. Automatic attachments and fusions check foreground artwork. For an explicit attachment angle, set `allow-overlap: false` to check it. Set `allow-overlap: true` on a join for deliberate overlap. |
 | `set-atom` | `id` numeric/alias, `properties` |
+| `number-atoms` | `atoms` ordered list of atom ids/aliases, optional positive integer `start` (default 1) |
 | `adjust-charge` | Atom `id` and `delta` of `-1` or `1`. Uses the same hydrogen adjustment as the canvas brush. Set `circled:true` for a circled unit charge or `false` for plain text. |
 | `lone-pair` | Atom `id` and `toward:[x,y]`. Places a pair on that side of the atom. Pass its `pair-id` as `pair` to reposition that pair. Set `enabled:false` to remove the specified pair or the pair at `toward`. |
 | `overall-charge` | `pos`, signed integer `charge`, optional `id` alias and `style`. Places an editable charge sign for the artwork. |
@@ -136,6 +137,8 @@ Draw the query and its alternatives as separate molecules. Leave a terminal carb
 Labels such as `Boc`, `Ph`, `Bn`, and `OMe` carry one-ended chemical graphs. Use a single bond to attach the group. The snapshot marks expandable groups with `expandable?`. Use `expand` to inspect the hidden atoms. MOL and SDF retain supported labels as abbreviation groups with the full connection table. SMILES writes the expanded graph. Display-only labels such as `R1` require a chemical graph for molecular export. Adjacent labels may lengthen the attachment bond when `add-bond` or `set-atom` would crowd the text.
 
 Both atom commands accept formatted labels such as `¹⁵NH₃⁺`, `¹⁸O⁻` and `CO₂H`. Use superscripts for isotopes and charges and subscripts for hydrogen counts. The snapshot exposes the resulting chemical properties or expandable group.
+
+Use `number-atoms` for drawing annotations. In `set-atom`, `atom-number` takes text such as `"12a"` or null to clear it, and `atom-number-hidden?` controls visibility. Drawing numbers have no effect on reaction atom maps or molecular identity.
 
 Use `set-atom` with `{"label-face":3,"style":{"font":"Arial","font-size":12.5}}` in `properties` to style the whole atom label. The face values are 0 for regular, 1 for bold, 2 for italic and 3 for bold italic. Formula scripts and chemical identity are retained.
 

@@ -77,6 +77,7 @@
       (get-in state [:atom-edit :preview]) (get-in state [:arrow-edit :preview]) (get-in state [:bond-edit :preview])
       (get-in state [:style-edit :preview]) (get-in state [:text-edit :preview]) (get-in state [:math-edit :preview])
       (get-in state [:repeat-edit :preview])
+      (get-in state [:number-edit :preview])
       (get-in state [:transform-edit :preview]) (get-in state [:reaction-edit :layout-preview])
       (get-in state [:alternative-edit :preview :document])
       (get-in state [:reaction-extension :preview :document])
@@ -160,7 +161,7 @@
 (defn cancel [state]
   (cond-> (dissoc state :gesture :symbol-hover :painted-ring-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
                   :transform-edit :alignment :branch-edit :template-preview :reaction-extension :bridge :structure-preview
-                  :stereocentre-edit :alternative-edit :math-edit :molecular-properties :structure-search)
+                  :stereocentre-edit :alternative-edit :number-edit :math-edit :molecular-properties :structure-search)
     (:alternative-edit state) (assoc :message "R-group cancelled")
     (:stereocentre-edit state) (assoc :message "Stereocentre edit cancelled")
     (:nudge state) (assoc :message "Move cancelled")
@@ -177,12 +178,12 @@
   (and (seq (:selection state)) (#{:select :lasso} (:tool state))
        (not-any? state [:gesture :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :reaction-edit :reaction-extension :template-panel
                         :condense-edit :text-edit :math-edit :repeat-edit :transform-edit :alignment :branch-edit
-                        :structure-input :structure-preview :alternative-edit :structure-search])))
+                        :structure-input :structure-preview :alternative-edit :number-edit :structure-search])))
 
 (defn editing? [state]
   (some state [:gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit
                :text-edit :math-edit :repeat-edit :transform-edit :alignment :branch-edit :reaction-extension :reaction-edit
-               :template-panel :template-preview :bridge :condense-edit :structure-input :structure-preview :alternative-edit :structure-search]))
+               :template-panel :template-preview :bridge :condense-edit :structure-input :structure-preview :alternative-edit :number-edit :structure-search]))
 
 (defn preview-structure [state document summary]
   (let [{:keys [base]} (:structure-preview state)
@@ -832,7 +833,10 @@
                           (drawing/cip-label-layouts doc))
                     (some (fn [[id {:keys [box]}]]
                             (when (selection/inside-box? (apply into box) point) [:bonds id]))
-                          (drawing/bond-topology-layouts doc))))]
+                          (drawing/bond-topology-layouts doc))
+                    (some (fn [[id {:keys [box]}]]
+                            (when (selection/inside-box? (apply into box) point) [:nodes id]))
+                          (drawing/atom-number-layouts doc))))]
     (or (when label (or (covering-object doc point label) label))
         (when (curved-arrow-tool? state) (curve-target doc point (:zoom view)))
         (hit doc point radius (when (= :lasso (:tool state)) (complement selection/painted-svg-outline)))
@@ -1552,6 +1556,41 @@
 (defn- annotation-target [state point]
   (visible-atom-at (document state) point (pointer-radius (:view state)) nil))
 
+(defn begin-numbering [state]
+  (let [state (cancel state)]
+    (assoc state :tool :select :hover nil :message nil
+           :number-edit {:base (document state) :start "1" :order []})))
+
+(defn- preview-numbering [state start order]
+  (let [draft (assoc (:number-edit state) :start start :order order)]
+    (try
+      (let [preview (atoms/number-atoms (:base draft) order (js/Number start))]
+        (assoc state :number-edit (assoc (dissoc draft :error) :preview preview)))
+      (catch :default error
+        (assoc state :number-edit (assoc (dissoc draft :preview) :error (.-message error)))))))
+
+(defn change-number-start [state start]
+  (preview-numbering state start (get-in state [:number-edit :order])))
+
+(defn- numbering-target [{:keys [view number-edit]} point]
+  (when-let [id (visible-atom-at (:base number-edit) point (pointer-radius view) nil)]
+    [:nodes id]))
+
+(defn- pick-atom-number [state point]
+  (if-let [[_ id] (numbering-target state point)]
+    (let [{:keys [start order]} (:number-edit state)
+          updated (if (some #{id} order) (filterv #(not= id %) order) (conj order id))]
+      (preview-numbering state start updated))
+    state))
+
+(defn apply-numbering [state]
+  (let [{:keys [base order preview]} (:number-edit state)]
+    (cond
+      (not= base (get-in state [:history :present])) (cancel state)
+      (and (seq order) preview) (-> state (dissoc :number-edit) (commit preview)
+                                   (assoc :hover nil :message (str "Numbered " (count order) " atoms")))
+      :else state)))
+
 (defn- pointed-symbol [state point]
   (when (and (#{:select :lasso :annotation} (:tool state))
              (not (handle-at state point))
@@ -1733,6 +1772,7 @@
 (defn pointer-down [state point modifiers]
   (cond
     (:pan modifiers) (begin-gesture state point modifiers)
+    (:number-edit state) (pick-atom-number (track-pointer state point modifiers) point)
     (:alternative-edit state) (pick-alternative-port (track-pointer state point modifiers) point)
     (:transform-edit state) (cancel (track-pointer state point modifiers))
     (:alignment state)
@@ -2524,6 +2564,7 @@
         state))
     (let [state (track-pointer (dissoc state :symbol-hover :painted-ring-hover) point modifiers)]
       (cond
+        (:number-edit state) (assoc state :hover (numbering-target state point))
         (:alternative-edit state) (assoc-in state [:alternative-edit :hover] (alternative-pick-at state point))
         (:alignment state) (preview-alignment state point)
         (:branch-edit state) (preview-branch state point modifiers)
@@ -2663,7 +2704,7 @@
         doc (document state)
         moved? (> (v/distance start point) (/ 3 (get-in state [:view :zoom])))]
     (case mode
-      :pan (repoint (if (some state [:reaction-extension :alignment :structure-preview :branch-edit :alternative-edit])
+      :pan (repoint (if (some state [:reaction-extension :alignment :structure-preview :branch-edit :alternative-edit :number-edit])
                       (dissoc state :gesture) (cancel state)))
       :move (let [{:keys [join-preview condition-drop plus-drop selection-preview click-selection clearance-error]} (:gesture state)
                   {:keys [target error selection kind]} join-preview]
@@ -3418,6 +3459,7 @@
 (def atom-field-properties
   {:label (into atoms/chemical-keys [:label :generic-nickname])
    :charge [:charge] :isotope [:isotope] :radical [:radical] :hydrogens [:hydrogen-count]
+   :atom-number [:atom-number :atom-number-hidden?] :show-atom-number [:atom-number-hidden?]
    :visibility [:label-visibility] :alignment [:label-alignment] :show-hydrogens [:hide-hydrogens?]})
 
 (defn- atom-draft-properties [{:keys [base id fields initial edited-fields]}]

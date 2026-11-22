@@ -30,6 +30,31 @@
        "</page></CDXML><!-- after -->\n"))
 
 (defn parsed [source] (xml/element-tree (.-documentElement (xml/parse source))))
+
+(deftest atom-number-display-inherits-and-can-be-overridden
+  (let [xml (str "<CDXML ShowAtomNumber='yes'><page id='1'><fragment id='2'>"
+                 "<n id='3' p='40 40' AtomNumber='12a'/><n id='4' p='54.4 40' AtomNumber='13' ShowAtomNumber='no'/>"
+                 "<b id='5' B='3' E='4'/></fragment></page></CDXML>")
+        original (cdxml/read xml)
+        hidden (cdxml/read (str/replace xml " ShowAtomNumber='yes'" ""))
+        [pasted _] (m/append-document m/blank original [90 68])
+        reopened (cdxml/read (cdxml/write pasted))
+        moved (assoc-in original [:nodes 4 :pos] [54.4 42])
+        edited (-> original (update-in [:nodes 3] dissoc :atom-number)
+                   (update-in [:nodes 4] #(-> % (assoc :atom-number "6′") (dissoc :atom-number-hidden?))))
+        reread (-> edited chemdraw/write cdx/write cdx/read chemdraw/read)]
+    (is (= "12a" (get-in original [:nodes 3 :atom-number])))
+    (is (= #{3} (set (keys (drawing/atom-number-layouts original)))))
+    (is (= "13" (get-in hidden [:nodes 4 :atom-number])))
+    (is (empty? (drawing/atom-number-layouts hidden)))
+    (is (= ["12a"] (mapv (comp :text first :runs) (vals (drawing/atom-number-layouts reopened)))))
+    (is (= #{3} (set (keys (drawing/atom-number-layouts (cdxml/read (cdxml/write moved)))))))
+    (is (nil? (get-in reread [:nodes 3 :atom-number])))
+    (is (= "6′" (get-in reread [:nodes 4 :atom-number])))
+    (is (= #{4} (set (keys (drawing/atom-number-layouts reread)))))
+    (is (= "6′" (get-in (cdxml/read (cdxml/write edited)) [:nodes 4 :atom-number])))
+    (is (= 1 (m/bond-order reread 4)))))
+
 (defn find-element [tree name id]
   (first (filter #(and (= name (:name %)) (= (str id) (get-in % [:attrs "id"])))
                  (tree-seq #(seq (:children %)) :children tree))))

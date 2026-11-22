@@ -20,6 +20,7 @@
    :round-brackets "M5.5 2.5C2 5 2 11 5.5 13.5m5-11C14 5 14 11 10.5 13.5"
    :curly-brackets "M6 2.5c-3 0-1 5.5-4.3 5.5C5 8 3 13.5 6 13.5m4-11c3 0 1 5.5 4.3 5.5L14.3 8C11 8 13 13.5 10 13.5"
    :double-dagger "M8 2.5v11M4 5.4h8M4 10.6h8"
+   :number-atoms "M2 5l2-2v10M2 13h4M9.5 5c0-2.6 4.5-2.6 4.5 0 0 2.4-4.5 4.3-4.5 8H14"
    :flip-barb "M2 8h12M11 5l3 3m-3 3 3-3M5 5l-2 3 2 3"
    :formal-plus "M3.5 8h9M8 3.5v9"
    :formal-minus "M3.5 8h9"

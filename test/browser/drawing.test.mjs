@@ -26093,3 +26093,92 @@ test("edit and find ring and chain bonds from a drawn query", async t => {
   await canvas.press("ControlOrMeta+z");
   await expectMarker("Rng");
 });
+
+test("number a drawn ring in click order and keep its annotation editable", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(530, 318);
+  await countBonds(6);
+  await tool("Select");
+  const labels = canvas.locator("[data-atom-number]");
+  const numbered = () => labels.evaluateAll(items => items.map(item => item.textContent).sort());
+  const symbols = tools.getByRole("group", { name: "Chemical symbols tool" });
+  const startNumbering = async () => {
+    await symbols.locator("summary").click();
+    await symbols.getByRole("button", { name: "Number atoms", exact: true }).click();
+  };
+  const numbering = page.getByRole("dialog", { name: "Number atoms", exact: true });
+  const position = await point([530, 318]);
+  const vertices = await canvas.locator("[data-bond] line").evaluateAll((lines, centre) => {
+    const points = new Map();
+    for (const line of lines) {
+      for (const [x, y] of [[line.x1.baseVal.value, line.y1.baseVal.value], [line.x2.baseVal.value, line.y2.baseVal.value]]) {
+        const p = new DOMPoint(x, y).matrixTransform(line.getScreenCTM());
+        points.set([p.x.toFixed(2), p.y.toFixed(2)].join(","), [p.x, p.y]);
+      }
+    }
+    return [...points.values()].sort(([x,y],[a,b]) =>
+      Math.atan2(y-centre[1],x-centre[0]) - Math.atan2(b-centre[1],a-centre[0]));
+  }, position);
+  assert.equal(vertices.length, 6);
+  await startNumbering();
+  await numbering.getByRole("spinbutton", { name: "Start at" }).fill("12");
+  const order = [2, 1, 0, 5, 4, 3];
+  for (const index of order) await page.mouse.click(...vertices[index]);
+  await labels.filter({ hasText: /^17$/ }).waitFor();
+  assert.deepEqual(await numbered(), ["12", "13", "14", "15", "16", "17"]);
+  const preview = await labels.evaluateAll(items => items.map(item => {
+    const box = item.getBBox();
+    const p = new DOMPoint(box.x + box.width / 2, box.y + box.height / 2).matrixTransform(item.getScreenCTM());
+    return { text: item.textContent, x: p.x, y: p.y };
+  }));
+  for (const label of preview) {
+    const nearest = vertices.map(([x,y], index) => [Math.hypot(label.x-x,label.y-y), index]).sort((a,b) => a[0]-b[0])[0][1];
+    assert.equal(nearest, order[Number(label.text) - 12]);
+  }
+  await page.mouse.click(...vertices[1]);
+  await labels.filter({ hasText: /^17$/ }).waitFor({ state: "detached" });
+  await page.keyboard.press("Escape");
+  await labels.first().waitFor({ state: "detached" });
+  await startNumbering();
+  await numbering.getByRole("spinbutton", { name: "Start at" }).fill("12");
+  for (const index of order) await page.mouse.click(...vertices[index]);
+  await numbering.getByRole("button", { name: "Apply", exact: true }).click();
+  await numbering.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await labels.first().waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await labels.filter({ hasText: /^17$/ }).waitFor();
+  const mark = await labels.filter({ hasText: /^12$/ }).boundingBox();
+  await page.mouse.move(mark.x + mark.width / 2, mark.y + mark.height / 2);
+  await canvas.press("t");
+  const atom = page.getByRole("dialog", { name: "Edit atom", exact: true });
+  await atom.getByRole("button", { name: "Atom properties", exact: true }).click();
+  assert.equal(await atom.getByRole("textbox", { name: "Atom number", exact: true }).inputValue(), "12");
+  const showNumber = atom.getByRole("switch", { name: "Show atom number", exact: true });
+  await showNumber.click();
+  await labels.filter({ hasText: /^12$/ }).waitFor({ state: "detached" });
+  await showNumber.click();
+  await atom.getByRole("textbox", { name: "Atom number", exact: true }).fill("12a");
+  await atom.getByRole("button", { name: "Apply", exact: true }).click();
+  await labels.filter({hasText: /^12a$/}).waitFor();
+
+  await canvas.press("ControlOrMeta+a");
+  assert.equal((await saveChainFixture(page, tools, "numbered-ring", "smiles")).buffer.toString().trim(), "C1CCCCC1");
+  const files = [];
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    await canvas.press("ControlOrMeta+a");
+    files.push(await saveChainFixture(page, tools, "numbered-ring", format));
+  }
+  const reopened = format => resolve(import.meta.dirname, "../fixtures/native/", `numbered-ring-chemdraw.${format}`);
+  files.push(reopened("cdx"), reopened("cdxml"));
+  for (const file of files) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    const name = typeof file === "string" ? file.split(sep).at(-1) : file.name;
+    await page.getByRole("status").getByText("Opened " + name, { exact: false }).waitFor();
+    await labels.filter({hasText: /^12a$/}).waitFor();
+    await countBonds(6);
+    assert.deepEqual(await numbered(), ["12a", "13", "14", "15", "16", "17"]);
+  }
+});

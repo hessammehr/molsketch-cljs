@@ -17,6 +17,20 @@
 
 (defn text-of [document id] (apply str (map :text (drawing/atom-runs document id))))
 
+(deftest number-atoms-retains-chemistry-and-uses-the-supplied-order
+  (let [[document a] (m/add-atom m/blank [30 30] {:elem :O :isotope 18 :atom-map 7 :atom-number-hidden? true})
+        [document b] (m/add-atom document [44.4 30] {:elem :C})
+        document (m/connect document a b)
+        labelled (atoms/number-atoms document [b a] 5)]
+    (is (= "5" (get-in labelled [:nodes b :atom-number])))
+    (is (= "6" (get-in labelled [:nodes a :atom-number])))
+    (is (nil? (get-in labelled [:nodes a :atom-number-hidden?])))
+    (is (= 18 (get-in labelled [:nodes a :isotope])))
+    (is (= 7 (get-in labelled [:nodes a :atom-map])))
+    (is (= (:bonds document) (:bonds labelled)))
+    (is (thrown? js/Error (atoms/number-atoms document [a a] 1)))
+    (is (thrown? js/Error (atoms/number-atoms document [a] 0)))))
+
 (deftest atom-definitions
   (doseq [[text expected] [["Cl" {:elem :Cl}] ["Br" {:elem :Br}] ["Og" {:elem :Og}]
                            ["NH2" {:elem :N :hydrogen-count 2}]

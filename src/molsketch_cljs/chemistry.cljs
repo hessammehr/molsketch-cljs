@@ -217,6 +217,8 @@
 
 (defn smiles-warnings [document]
   (cond-> (vec (m/native-aromatic-warnings document))
+    (some :atom-number (abbreviations/chemical-nodes document))
+    (conj "SMILES omits drawing atom numbers.")
     (seq (cip/marked-items document))
     (conj "SMILES stores stereochemical configurations without their drawing labels.")
     (some #(#{1 3} (:radical %)) (abbreviations/chemical-nodes document))
@@ -897,6 +899,8 @@
   (let [ids (abbreviations/expandable-ids document (m/all-items document))
         joined (when (= :sdf format) (filter #(> (count %) 1) (map second (sdf-record-parts document))))]
     (cond-> (vec (m/native-aromatic-warnings document))
+      (some :atom-number (abbreviations/chemical-nodes document))
+      (conj "MOL/SDF omit drawing atom numbers. CDX, CDXML and editable SVG retain them.")
       (seq (cip/marked-items document))
       (conj "MOL/SDF retain stereochemistry without its displayed descriptors. CDX, CDXML and editable SVG retain the labels.")
       (some #(#{:hollow :hollow-end} (:display %)) (abbreviations/chemical-bonds document))

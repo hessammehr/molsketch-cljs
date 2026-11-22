@@ -129,6 +129,7 @@
    :visibility (name (or (:label-visibility node) :auto))
    :show-hydrogens (not (:hide-hydrogens? node))
    :alignment (name (or (:label-alignment node) :auto))
+   :atom-number (:atom-number node "") :show-atom-number (not (:atom-number-hidden? node))
    :label-font "" :label-size "" :typeface ""})
 
 (defn label-fields [fields text]
@@ -136,7 +137,8 @@
     (merge fields {:label text :charge (str (:charge parsed 0)) :isotope (str (:isotope parsed ""))
                    :radical (str (:radical parsed 0)) :hydrogens (str (:hydrogen-count parsed ""))})))
 
-(defn properties [{:keys [label charge isotope radical hydrogens visibility alignment show-hydrogens]}]
+(defn properties [{:keys [label charge isotope radical hydrogens visibility alignment show-hydrogens
+                          atom-number show-atom-number]}]
   (let [parsed (parse-label label)
         props (assoc parsed :label (:label parsed) :charge (integer charge -128 127 "Charge")
                             :radical (integer radical 0 3 "Radical type")
@@ -144,10 +146,24 @@
                             :hydrogen-count (when-not (str/blank? hydrogens) (integer hydrogens 0 14 "Hydrogen count"))
                             :label-visibility (keyword visibility)
                             :hide-hydrogens? (not show-hydrogens)
+                            :atom-number (when-not (str/blank? atom-number) (str/trim atom-number))
+                            :atom-number-hidden? (when (and (not (str/blank? atom-number)) (false? show-atom-number)) true)
                             :label-alignment (when-not (= alignment "auto") (keyword alignment)))]
     (when-not (and (#{:auto :show} (:label-visibility props))
                    (contains? #{nil :left :right :above :below} (:label-alignment props)))
       (throw (ex-info "Unknown label placement" {}))) props))
+
+(defn number-atoms [document order start]
+  (when-not (and (js/Number.isSafeInteger start) (pos? start)
+                 (js/Number.isSafeInteger (+ start (max 0 (dec (count order)))))
+                 (= (count order) (count (set order)))
+                 (every? (:nodes document) order))
+    (throw (ex-info "Use a positive whole start number and distinct atoms in the drawing" {})))
+  (reduce-kv (fn [doc index id]
+               (update-in doc [:nodes id] #(-> %
+                                               (assoc :atom-number (str (+ start index)))
+                                               (dissoc :atom-number-hidden?))))
+             document order))
 
 (defn typography-properties [{:keys [label-font label-size typeface]}]
   (let [size (when-not (str/blank? label-size)
