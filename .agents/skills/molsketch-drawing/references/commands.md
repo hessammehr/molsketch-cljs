@@ -96,6 +96,7 @@ Pass `--properties` to the headless CLI to add `molecular-properties` to the sna
 | `style` | `properties`, optional `items`; `scope:"document"` changes document defaults instead |
 | `delete` | optional `items`; deleting atoms also removes incident bonds |
 | `clean` | optional `items`. Cleans complete molecules touched by the selection, or all molecules when nothing is selected. Keeps their centres, labels and atom IDs. A plan fails atomically if any target's chemistry cannot be verified. |
+| `clean-branch` | Attachment `bond` ID or alias and optional `fixed` atom ID or alias. Regularises the opposite branch while retaining both attachment positions and the stationary scaffold. Omit `fixed` to clean the smaller eligible side. |
 | `fill-ring` | `at` point inside a bounded ring, plus `color` as a six-digit hex colour or `null` to clear the fill |
 | `aromatic` | `mode` set to `"circle"` or `"bonds"`, optional `items`; changes how the selected connected molecules are drawn |
 | `restore-aromatic-orders` | Optional `items`. Restores alternating bonds for flagged ChemDraw imports with intact centred ring circles. Omit `items` to include all flagged rings. Use when the intended aromatic chemistry is known. |

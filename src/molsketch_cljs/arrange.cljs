@@ -411,6 +411,11 @@
           (some #(when (= root (:moving %)) %) sides)
           (first sides))))))
 
+(defn branch-cleanup-sides [document id]
+  (let [bond (get-in document [:bonds id])]
+    (when (and bond (= 1 (:order bond 1)) (not (m/dative-bond? bond)))
+      (filterv #(< 1 (count (:atoms %))) (separable-bond-sides document id)))))
+
 (def insertion-elements [:C :N :O :S])
 
 (defn- special-atom? [node]

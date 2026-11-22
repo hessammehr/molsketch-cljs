@@ -928,6 +928,7 @@
       preview (assoc (commit state preview) :message
                      (case operation :flip-alkene "Alkene geometry flipped"
                                      :reflect "Branch reflected"
+                                     :clean "Branch geometry cleaned up"
                                      "Branch rotated"))
       :else state)))
 

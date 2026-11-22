@@ -17379,6 +17379,105 @@ test("erase a sweep of bonds and annotations with one undo", async t => {
   assert.equal(await canvas.getByText("CH4", { exact: true }).count(), 0);
 });
 
+test("clean a distorted branch while keeping its fused scaffold and attachment fixed", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(275, 286);
+  await tool("5-ring");
+  await click(248, 270);
+  await countBonds(10);
+  await tool("Bond");
+  await page.keyboard.down("Alt");
+  for (const [start, end] of [[[311, 286], [354, 270]], [[354, 270], [405, 274]],
+    [[405, 274], [434, 226]], [[434, 226], [490, 220]]]) await drag(start, end);
+  await page.keyboard.up("Alt");
+  await countBonds(14);
+  await tool("Oxygen (O)");
+  await click(490, 220);
+  await canvas.getByText("OH", { exact: true }).waitFor();
+  await tool("Select");
+  const save = format => saveChainFixture(page, tools, "cleaned-branch", format);
+  const chemical = async () => (await save("smiles")).buffer.toString().trim();
+  const original = await lineGeometry(canvas);
+  const identity = await chemical();
+  assert.equal(identity, "OCCCC1CCC2CCCC2C1");
+  await saveChainFixture(page, tools, "distorted-branch", "cdxml");
+  const controls = page.getByRole("group", { name: "Clean up branch", exact: true });
+  const apply = controls.getByRole("button", { name: "Apply", exact: true });
+  const swap = controls.getByRole("button", { name: "Switch end", exact: true });
+  const open = async () => {
+    await page.mouse.click(...await point([332, 278]), { button: "right" });
+    await page.getByRole("menuitem", { name: "Clean up branch…", exact: true }).click();
+    await page.getByRole("status").getByText("Both attachment ends stay fixed", { exact: false }).waitFor();
+  };
+  await open();
+  assert.equal(await apply.isEnabled(), true);
+  const cleaned = await lineGeometry(canvas);
+  assert.deepEqual(cleaned.slice(0, 11), original.slice(0, 11));
+  assert.notDeepEqual(cleaned.slice(11), original.slice(11));
+  for (const line of cleaned.slice(11, 13)) near(bondLength(line), 14.3984375, 0.001);
+  const fixed = await canvas.locator("[data-branch-pivot]").getAttribute("data-branch-pivot");
+  const movable = await canvas.locator("[data-branch-moving]").getAttribute("data-branch-moving");
+  await swap.click();
+  await canvas.locator(`[data-branch-pivot="${movable}"]`).waitFor();
+  assert.deepEqual((await lineGeometry(canvas)).slice(11), original.slice(11));
+  await canvas.press("ArrowRight");
+  await canvas.locator(`[data-branch-pivot="${fixed}"]`).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), cleaned);
+  await screenshot(page, "clean-branch-preview.png");
+  await canvas.press("Escape");
+  await controls.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await open();
+  await apply.click();
+  await controls.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), cleaned);
+  assert.equal(await chemical(), identity);
+  await canvas.press("ControlOrMeta+z");
+  await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await page.getByRole("status").getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), cleaned);
+
+  await canvas.press("ControlOrMeta+z");
+  await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
+  await tools.getByText("Tools", { exact: true }).click();
+  await tool("Commands…");
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const current = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  const attachment = current.bonds.find(bond => bond.ends.includes(Number(fixed)) && bond.ends.includes(Number(movable)));
+  await commands.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: current.revision,
+    commands: [{ op: "clean-branch", bond: attachment.id, fixed: Number(fixed) }],
+  }));
+  await commands.getByRole("button", { name: "Preview commands" }).click();
+  await commands.getByRole("img", { name: "After commands" }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await commands.getByRole("button", { name: "Apply commands" }).click();
+  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  assert.deepEqual(await lineGeometry(canvas), cleaned);
+  await click(880, 465);
+  await screenshot(page, "cleaned-branch.png");
+  const exports = [];
+  for (const format of ["cdx", "cdxml", "svg"]) exports.push(await save(format));
+  exports.push(...["cdx", "cdxml"].map(format =>
+    resolve(import.meta.dirname, `../fixtures/native/cleaned-branch-resaved.${format}`)));
+  const file = tools.getByText("File", { exact: true });
+  for (const art of exports) {
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(art);
+    await countBonds(14);
+    assert.equal(await chemical(), identity);
+    const lines = await lineGeometry(canvas);
+    const tolerance = typeof art === "string" ? 0.012 : 0.001;
+    for (const [i, line] of cleaned.slice(0, 13).entries()) near(bondLength(lines[i]), bondLength(line), tolerance);
+  }
+});
+
 test("clean a molecule beside a crowded reaction without crossing its neighbour", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Bond");

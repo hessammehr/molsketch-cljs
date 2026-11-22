@@ -262,6 +262,10 @@
        [:button {:type "button" :role "menuitem"
                  :on-click #(choose (fn [] (branch-preview! (second target) :reflect)) false)}
         "Reflect branch…"])
+     (when (and (not atom?) (seq (arrange/branch-cleanup-sides document (second target))))
+       [:button {:type "button" :role "menuitem" :title "Regularise one side of the bond with both ends fixed"
+                 :on-click #(choose (fn [] (branch-preview! (second target) :clean)) false)}
+        "Clean up branch…"])
      (when branch
        [:button {:type "button" :role "menuitem"
                  :on-click #(choose (fn [] (swap! app-state editor/arm-branch-placement (second target) branch false)) false)}

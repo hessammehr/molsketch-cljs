@@ -11,6 +11,7 @@
             [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.hydrogens :as hydrogens]
+            [molsketch-cljs.mechanism-arrows :as mechanism-arrows]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.rdkit :as rdkit]
             [molsketch-cljs.reaction-geometry :as reaction-geometry]
@@ -608,6 +609,20 @@
   (let [lengths (sort (map #(:bond-length (drawing/style document %)) (vals (:bonds document))))]
     (nth lengths (quot (count lengths) 2))))
 
+(defn- place-cleaned-atoms [document ids position]
+  (reduce (fn [doc id]
+            (let [{:keys [abbreviation-axis pos]} (get-in doc [:nodes id])
+                  target (position id)
+                  turn (if abbreviation-axis
+                         (let [neighbours (sort (m/neighbours document id))]
+                           (fitted-angle (map #(v/displacement pos (get-in document [:nodes % :pos])) neighbours)
+                                         (map #(v/displacement target (position %)) neighbours)))
+                         0)
+                  pose #(v/translate target (v/rotate-degrees (v/displacement pos %) turn))]
+              (if (and (< (v/distance pos target) 1e-4) (< (abs turn) 1e-4))
+                doc
+                (update-in doc [:nodes id] m/transform-node pose)))) document ids))
+
 (defn place-cleaned-component [document generated ids]
   (let [old #(get-in document [:nodes % :pos])
         center (centroid (mapv old ids))
@@ -617,18 +632,7 @@
         ;; Use the closest orientation on the drawing's 30-degree grid.
         snapped (* 30 (js/Math.round (/ angle 30)))
         position #(v/translate center (v/rotate-degrees (v/displacement new-center (generated %)) snapped))
-        placed (reduce (fn [doc id]
-                         (let [{:keys [abbreviation-axis pos]} (get-in doc [:nodes id])
-                               target (position id)
-                               turn (if abbreviation-axis
-                                      (let [neighbours (sort (m/neighbours document id))]
-                                        (fitted-angle (map #(v/displacement pos (old %)) neighbours)
-                                                      (map #(v/displacement target (position %)) neighbours)))
-                                      0)
-                               pose #(v/translate target (v/rotate-degrees (v/displacement pos %) turn))]
-                           (if (and (< (v/distance pos target) 1e-4) (< (abs turn) 1e-4))
-                             doc
-                             (update-in doc [:nodes id] m/transform-node pose)))) document ids)
+        placed (place-cleaned-atoms document ids position)
         labelled (drawing/reflow-imported-labels document placed ids)
         spaced (reduce drawing/space-abbreviation labelled ids)
         delta (v/displacement (centroid (mapv #(get-in spaced [:nodes % :pos]) ids)) center)]
@@ -649,7 +653,7 @@
     (assoc bond :display :solid :mol-stereo 0)
     :else bond))
 
-(defn verified-cleanup [geometry identity graph stereo]
+(defn verified-cleanup [geometry identity graph stereo & [movable-bonds]]
   (-> (geometry-smiles geometry)
       (.then (fn [smiles]
                (if (= identity smiles)
@@ -658,7 +662,9 @@
                  (let [rewedged (update geometry :bonds
                                          (fn [bonds]
                                            (into {} (map (fn [[id bond]]
-                                                           [id (cleanup-stereobond bond (stereo (get-in graph [:bonds id :nodes])))]))
+                                                           [id (if (or (nil? movable-bonds) (movable-bonds id))
+                                                                 (cleanup-stereobond bond (stereo (get-in graph [:bonds id :nodes])))
+                                                                 bond)]))
                                                  bonds)))]
                    (-> (geometry-smiles rewedged)
                        (.then (fn [verified]
@@ -666,23 +672,26 @@
                                   (throw (ex-info "Cleanup would change molecular identity or stereochemistry" {})))
                                 rewedged)))))))))
 
-(defn cleaned-component [document]
+(defn- cleanup-template [document]
   (let [graph (checked-graph document :geometry)
-        ids (vec (sort (keys (:nodes document))))
         index (vec (cons nil (sort (keys (:nodes graph)))))]
-    (-> (with-chemical-graph graph
-          (fn [^js molecule]
-            (let [identity ((graph-smiles-writer graph) molecule)
-                  arranged (generated-document molecule (cleanup-bond-length document))
-                  positions (into {} (map (fn [[id node]] [(get index id) (:pos node)])) (:nodes arranged))
-                  bonds (into {} (map (fn [bond]
-                                        [(set (map #(get index %) (:nodes bond)))
-                                         (assoc bond :ends (mapv #(get index %) (m/ends bond)))])) (vals (:bonds arranged)))]
-              (when-not (and (= (set (rest index)) (set (keys positions)))
-                             (= (set (map :nodes (vals (:bonds graph)))) (set (keys bonds))))
-                (throw (ex-info "Cleanup could not match the original atoms and bonds" {})))
-              {:identity identity :geometry (place-cleaned-component document positions ids) :stereo bonds})))
-        (.then (fn [{:keys [identity geometry stereo]}]
+    (with-chemical-graph graph
+      (fn [^js molecule]
+        (let [identity ((graph-smiles-writer graph) molecule)
+              arranged (generated-document molecule (cleanup-bond-length document))
+              positions (into {} (map (fn [[id node]] [(get index id) (:pos node)])) (:nodes arranged))
+              bonds (into {} (map (fn [bond]
+                                    [(set (map #(get index %) (:nodes bond)))
+                                     (assoc bond :ends (mapv #(get index %) (m/ends bond)))])) (vals (:bonds arranged)))]
+          (when-not (and (= (set (rest index)) (set (keys positions)))
+                         (= (set (map :nodes (vals (:bonds graph)))) (set (keys bonds))))
+            (throw (ex-info "Cleanup could not match the original atoms and bonds" {})))
+          {:graph graph :identity identity :positions positions :stereo bonds})))))
+
+(defn cleaned-component [document]
+  (-> (cleanup-template document)
+      (.then (fn [{:keys [identity graph positions stereo]}]
+               (let [geometry (place-cleaned-component document positions (sort (keys (:nodes document))))]
                  (verified-cleanup geometry identity graph stereo))))))
 
 (defn- cleanup-stroke [document bond]
@@ -699,25 +708,72 @@
                    (v/distance-line-section c d a) (v/distance-line-section c d b))
               (+ radius other-radius)))))
 
-(defn- clear-cleanup-placement [document original cleaned]
-  (let [bonds (:bonds cleaned)
+(defn- cleanup-clearance [document original ids]
+  (let [bonds (select-keys (:bonds original) ids)
         nearby (into [] (keep (fn [[id bond]]
                                 (when-not (bonds id) (cleanup-stroke document bond))))
                      (:bonds document))
-        original-strokes (into {} (map (fn [[id bond]] [id (cleanup-stroke original bond)])) (:bonds original))
-        clear? (fn [candidate]
-                 (every? (fn [[id bond]]
-                           (let [stroke (cleanup-stroke candidate bond)]
-                             ;; Preserve contacts that were already present between these bonds.
-                             (not-any? #(and (strokes-too-close? stroke %)
-                                             (not (strokes-too-close? (original-strokes id) %))) nearby)))
-                         (:bonds candidate)))]
+        original-strokes (into {} (map (fn [[id bond]] [id (cleanup-stroke original bond)])) bonds)]
+    (fn [candidate]
+      (every? (fn [[id bond]]
+                (let [stroke (cleanup-stroke candidate bond)]
+                  ;; Preserve contacts that were already present between these bonds.
+                  (not-any? #(and (strokes-too-close? stroke %)
+                                  (not (strokes-too-close? (original-strokes id) %))) nearby)))
+              (select-keys (:bonds candidate) ids)))))
+
+(defn- clear-cleanup-placement [document original cleaned]
+  (let [clear? (cleanup-clearance document original (keys (:bonds cleaned)))]
     (if (clear? cleaned) cleaned
       (let [center (centroid (map :pos (vals (:nodes cleaned))))]
         (some (fn [angle]
                 (let [candidate (arrange/rotate cleaned #{} angle center)]
                   (when (clear? candidate) candidate)))
               [-30 30 -60 60 -90 90 -120 120 -150 150 180])))))
+
+(defn- place-cleaned-branch [document positions {:keys [fixed moving atoms]}]
+  (let [old #(get-in document [:nodes % :pos])
+        root (old moving)
+        direction #(v/angle (v/displacement (% fixed) (% moving)))
+        angle (- (direction old) (direction positions))
+        mobile (disj atoms moving)
+        position (fn [id]
+                   (if (mobile id)
+                     (v/translate root (v/rotate-degrees (v/displacement (positions moving) (positions id)) angle))
+                     (old id)))
+        placed (place-cleaned-atoms document mobile position)
+        labels (drawing/reflow-imported-labels document placed atoms)]
+    (reduce drawing/space-abbreviation labels mobile)))
+
+(defn branch-cleanups [document id]
+  (let [sides (arrange/branch-cleanup-sides document id)]
+    (when-not (seq sides) (throw (ex-info "Choose a single bond attaching a branch outside a ring" {})))
+    (let [items (m/molecular-items document (m/component document (:fixed (first sides))))
+          original (m/selected-document document items)]
+      (-> (cleanup-template original)
+          (.then (fn [{:keys [positions graph identity stereo]}]
+                   (let [preview (fn [{:keys [atoms] :as side}]
+                                   (-> (js/Promise.resolve nil)
+                                       (.then (fn [_]
+                                                (let [bonds (into #{} (keep (fn [[id bond]] (when (every? atoms (:nodes bond)) id)))
+                                                                  (:bonds original))
+                                                      candidate (place-cleaned-branch original positions side)]
+                                                  (when-not ((cleanup-clearance document original bonds) candidate)
+                                                    (throw (ex-info "The cleaned branch would overlap nearby bonds" {})))
+                                                  (verified-cleanup candidate identity graph stereo bonds))))
+                                       (.then (fn [candidate]
+                                                (let [placed (-> document (update :nodes merge (:nodes candidate))
+                                                                 (update :bonds merge (:bonds candidate)))
+                                                      placed (mechanism-arrows/refit-transformed-anchors
+                                                              document (m/reposition-anchored-arrows document placed)
+                                                              {:require-clearance? true})]
+                                                  (if (= document placed)
+                                                    (assoc side :unchanged? true :error "This branch is already clean")
+                                                    (assoc side :preview
+                                                           (reaction-geometry/follow-edited-participants document placed))))))
+                                       (.catch #(assoc side :error (.-message %)))))]
+                     (js/Promise.all (into-array (map preview sides))))))
+          (.then vec)))))
 
 (defn cleanup-result
   "Clean complete molecules independently and report any that could not be placed or checked."

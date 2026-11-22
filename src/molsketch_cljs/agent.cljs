@@ -322,7 +322,8 @@
    "duplicate" [:items :offset] "reflect" [:items :axis] "align" [:items :mode :to] "distribute" [:items :axis :gap]
    "layer-artwork" [:items :direction]
    "orient-bond" [:bond :mode :to]
-   "style" [:items :scope :properties] "delete" [:items] "insert" [:text :filename :offset :atoms :bonds :match-style :link-steps] "clean" [:items]})
+   "style" [:items :scope :properties] "delete" [:items] "insert" [:text :filename :offset :atoms :bonds :match-style :link-steps]
+   "clean" [:items] "clean-branch" [:bond :fixed]})
 
 (defn execute [context {:keys [op id properties] :as command}]
   (let [document (:document context)]
@@ -846,6 +847,14 @@
       "clean" (let [selection (if (contains? command :items) (targets context command) (:selection context))]
                 (-> (chemistry/clean-up document selection)
                     (.then #(assoc context :document %))))
+      "clean-branch" (let [bond (reference context :bonds (:bond command))
+                           fixed (when (contains? command :fixed) (reference context :nodes (:fixed command)))]
+                       (-> (chemistry/branch-cleanups document bond)
+                           (.then (fn [sides]
+                                    (let [side (if fixed (some #(when (= fixed (:fixed %)) %) sides) (first sides))]
+                                      (require! side "Choose the fixed endpoint opposite an eligible branch")
+                                      (require! (or (:preview side) (:unchanged? side)) (:error side))
+                                      (assoc context :document (or (:preview side) document)))))))
       "hydrogens" (let [mode (choice (:mode command) #{:explicit :collapse} "hydrogen mode")
                         selection (if (contains? command :items) (targets context command) (:selection context))]
                     (-> (chemistry/change-hydrogens document selection mode)

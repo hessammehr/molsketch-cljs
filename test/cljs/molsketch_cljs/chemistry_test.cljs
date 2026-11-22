@@ -541,6 +541,28 @@
           (.then (fn [smiles] (is (= @expected smiles)) (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest cleanup-keeps-the-branch-attachment-and-stereochemistry
+  (async done
+    (-> (chemistry/read-smiles "C[C@H](O)CC/C=C/F")
+        (.then (fn [reference]
+                 (let [attachment (some (fn [[id bond]] (when (= #{2 4} (:nodes bond)) id)) (:bonds reference))
+                       before (m/transform-selection reference (into #{} (map #(vector :nodes %) [5 6 7 8]))
+                                                      #(v/translate % [9 10]))]
+                   (-> (chemistry/branch-cleanups before attachment)
+                       (.then (fn [sides]
+                                (let [{:keys [preview error]} (first (filter #(= 2 (:fixed %)) sides))]
+                                  (is (some? preview) error)
+                                  (is (= (select-keys (:nodes before) [1 2 3 4])
+                                         (select-keys (:nodes preview) [1 2 3 4])))
+                                  (is (= (get-in before [:bonds attachment]) (get-in preview [:bonds attachment])))
+                                  (is (not= (get-in before [:nodes 8 :pos]) (get-in preview [:nodes 8 :pos])))
+                                  (js/Promise.all #js [(chemistry/write-smiles before)
+                                                       (chemistry/write-smiles preview)]))))))))
+        (.then (fn [result]
+                 (is (= "C[C@H](O)CC/C=C/F" (aget result 0) (aget result 1)))
+                 (done)))
+        (.catch (fn [error] (is false (str error)) (done))))))
+
 (deftest cleanup-keeps-complete-molecules-in-place
   (async done
     (-> (chemistry/read-smiles "F/C=C\\F")

@@ -563,7 +563,10 @@
 
 (defn begin-branch-preview! [{:keys [app-state]} id operation]
   (let [{:keys [base request]} (:branch-edit (swap! app-state editor/begin-branch-preview operation))
-        preview (case operation :flip-alkene chemistry/alkene-flips :reflect chemistry/branch-reflections)]
+        preview (case operation
+                  :flip-alkene chemistry/alkene-flips
+                  :reflect chemistry/branch-reflections
+                  :clean chemistry/branch-cleanups)]
     (-> (js/Promise.resolve)
         (.then #(preview base id))
         (.then #(swap! app-state editor/finish-branch-preview request % nil))
@@ -2419,10 +2422,12 @@
 
 (defn branch-controls [{:keys [app-state svg-element] :as session} {:keys [sides angle operation preview]}]
   [:div.tool-controls {:role "group" :aria-label (case operation :flip-alkene "Flip alkene geometry"
-                                                               :reflect "Reflect branch" "Rotate branch")}
+                                                               :reflect "Reflect branch"
+                                                               :clean "Clean up branch" "Rotate branch")}
    (when (= 2 (count sides))
      [:button {:type "button" :title (case operation :flip-alkene "Flip the other end of the double bond (←/→)"
                                                    :reflect "Reflect the other branch (←/→)"
+                                                   :clean "Clean up the other branch (←/→)"
                                                    "Rotate the other side of the bond")
                :on-click #(do (swap! app-state editor/switch-branch-end)
                               (some-> @svg-element .focus))}
@@ -3025,6 +3030,9 @@
                                                          "Checking alkene geometry…")
                  (= :reflect (:operation branch)) (if (:preview branch) "Click or press Enter to reflect · Esc cancels"
                                                      "Checking branch stereochemistry…")
+                 (= :clean (:operation branch)) (or (get-in branch [:side :error])
+                                                     (if (:preview branch) "Both attachment ends stay fixed · Enter applies · Esc cancels"
+                                                       "Checking branch geometry…"))
                  (:limited? branch) "Limited by stereochemistry · Click or press Enter to apply"
                  :else "Move pointer or use ← → · Alt/Option for fine adjustment · Click or Enter to apply"))
              (when-let [placement (:reaction-extension state)] (editor/extension-status placement))
