@@ -498,18 +498,28 @@
                  (assoc condition :role (if (= side (:above-side frame)) :above :below)
                         :along (first along)))))))
 
-(defn condition-drop [document {:keys [source center destinations]} offset]
-  (let [point (v/translate center offset)
-        unit (get-in document [:style :bond-length])
+(defn- condition-destination-at [document destinations point linked?]
+  (let [unit (get-in document [:style :bond-length])
         margin (* 0.2 unit)
-        link? (nil? (:path source))
         nearby (into [] (comp (keep #(condition-at-point point % unit))
-                              (filter #(or link? (<= margin (:distance %))))) @destinations)
-        [{:keys [path role arrow distance] :as target} other] (sort-by :distance nearby)]
-    (when (and target (not= [path role] ((juxt :path :role) source))
-               (or (nil? other) (> (- (:distance other) distance) margin)))
+                              (filter #(or (not linked?) (<= margin (:distance %))))) destinations)
+        [{:keys [distance] :as target} other] (sort-by :distance nearby)]
+    (when (and target (or (nil? other) (> (- (:distance other) distance) margin)))
+      (select-keys target [:path :arrow :role]))))
+
+(defn condition-drop [document {:keys [source center destinations]} offset]
+  (let [link? (nil? (:path source))
+        {:keys [path role arrow] :as target}
+        (condition-destination-at document @destinations (v/translate center offset) (not link?))]
+    (when (and target (not= [path role] ((juxt :path :role) source)))
       {:arrow arrow :role role :link? link? :reagent? (some? (get-in source [:entry :atoms]))
        :document (place-linked-condition document source target role)})))
+
+(defn imported-reagent-target [document point]
+  (condition-destination-at document (condition-destinations document (condition-steps document)) point false))
+
+(defn place-imported-reagent [document {:keys [role] :as target} atoms]
+  (place-linked-condition document {:entry {:atoms (vec (sort atoms))}} target role))
 
 (defn- row-offset [before after [l t r b :as box]]
   (let [center (v/box-center box)

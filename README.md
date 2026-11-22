@@ -192,6 +192,8 @@ Groups and linked reaction steps persist in molsketch and editable SVG. CDX and 
 
 **Shift-drop** a single molecule onto an atom or bond to preview attachment or fusion immediately. Release **Shift**, then click the highlighted site or press **Enter**. Hold **Alt** for free placement. **Choose join site…** picks the imported atom or ring edge, and **[ / ]** switch the fusion side. When you start a preview in blank space, hold **Shift** to snap. **Match drawing style** (**Shift-M**) matches the drawing’s bond dimensions and typography while preserving source colours and relative text sizes.
 
+**Shift-drop** a molecule above or below a linked arrow to preview it as a reagent. Move the pointer to switch sides or steps. Click or press **Enter** to place and link it together, or hold **Alt** to place it freely.
+
 Use **File → Import…** to preview placing files into the current drawing. PNG, JPEG, GIF and WebP also work as embedded images. Drop a file or paste an image from the clipboard onto the canvas to place it at the pointer. Select the image to move it or use the handles to resize and rotate it. With **Lasso**, start in transparent SVG space and draw around the visible marks to select the diagram. Images save with the drawing.
 
 Choose **Math formula** from the **Text** chevron or press **Alt-T**, click the canvas, and enter LaTeX. The formula previews as you type. Press **Enter** to apply, or double-click a formula to edit it. Editable drawings and Molsketch SVGs retain the LaTeX source. SVG and PDF keep the typeset glyph outlines.

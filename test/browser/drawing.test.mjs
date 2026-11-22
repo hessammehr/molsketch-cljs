@@ -23603,6 +23603,135 @@ test("drag a drawn reagent onto a reaction step and transfer it to the next step
   assert.deepEqual(await smiles(), belowSecond);
 });
 
+test("shift-drop a reagent into either step of a drawn reaction", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  for (const [name, x] of [["Benzene", 190], ["Ring", 515], ["5-ring", 840]]) {
+    await tool(name);
+    await click(x, 340);
+  }
+  await countBonds(17);
+  await tool("Arrow");
+  for (const x of [190, 515]) await drag([x, 340], [x + 325, 340]);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  async function arrowPosition(index, offset) {
+    return shafts.nth(index).evaluate((path, dy) => {
+      const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+      return [p.x, p.y + dy];
+    }, offset);
+  }
+  await tool("Text");
+  await page.mouse.click(...await arrowPosition(1, 0));
+  const condition = page.getByRole("dialog", { name: "Add reaction condition" });
+  const entry = condition.getByRole("textbox", { name: "Reaction condition", exact: true });
+  await entry.fill("EtOH");
+  await textSettings(condition);
+  await condition.getByRole("combobox", { name: "Condition position" }).selectOption("below");
+  await entry.press("Enter");
+  await condition.waitFor({ state: "detached" });
+  await tool("Select");
+  const caption = canvas.getByText("EtOH", { exact: true });
+  const captionBefore = await caption.boundingBox();
+  const first = await arrowPosition(0, -22);
+  const [secondX, secondY] = await arrowPosition(1, 22);
+  const second = [secondX + 56, secondY];
+  const original = ["c1ccccc1>>C1CCCCC1", "C1CCCCC1>>C1CCCC1"];
+  const firstLinked = ["c1ccccc1>c1ccncc1>C1CCCCC1", original[1]];
+  const linked = [original[0], "C1CCCCC1>c1ccncc1>C1CCCC1"];
+  const save = format => saveChainFixture(page, tools, "dropped-reagent", format);
+  const identity = async () => (await save("smiles")).buffer.toString().trim().split(/\n/);
+  assert.deepEqual(await identity(), original);
+  const bondMarkup = () => canvas.locator("[data-bond]").evaluateAll(bonds =>
+    Object.fromEntries(bonds.map(bond => [bond.dataset.bond, bond.innerHTML])));
+  const originalBonds = await bondMarkup();
+  const originalArrows = await shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+  const marker = canvas.locator("[data-condition-drop]");
+  const ghost = canvas.locator("[data-template-free-preview]");
+  const status = page.getByRole("status");
+
+  async function drop(position, text, type = "text/plain", filename = null, shiftKey = true) {
+    await canvas.evaluate((element, { position, text, type, filename, shiftKey }) => {
+      const dataTransfer = new DataTransfer();
+      if (filename) dataTransfer.items.add(new File([text], filename, { type }));
+      else dataTransfer.setData(type, text);
+      element.dispatchEvent(new DragEvent("drop", {
+        bubbles: true, cancelable: true, dataTransfer, shiftKey, clientX: position[0], clientY: position[1],
+      }));
+    }, { position, text, type, filename, shiftKey });
+  }
+  await drop(first, "n1ccccc1");
+  await status.getByText("place reagent above the arrow", { exact: false }).waitFor();
+  assert.equal(await marker.getAttribute("data-condition-drop"), "above");
+  await countBonds(23);
+  await page.keyboard.down("Alt");
+  await ghost.waitFor();
+  await marker.waitFor({ state: "detached" });
+  await page.keyboard.up("Alt");
+  await marker.waitFor();
+  await canvas.press("Escape");
+  await marker.waitFor({ state: "detached" });
+  await countBonds(17);
+  assert.deepEqual(await identity(), original);
+
+  const cover = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="14"><rect width="40" height="14" fill="#dce8dd"/></svg>';
+  await drop(first, cover, "image/svg+xml", "cover.svg", false);
+  const panel = canvas.locator("[data-svg-artwork]");
+  await panel.waitFor();
+  await drop(first, "n1ccccc1");
+  await ghost.waitFor();
+  assert.equal(await marker.count(), 0);
+  await canvas.press("Escape");
+  await canvas.press("ControlOrMeta+z");
+  await panel.waitFor({ state: "detached" });
+
+  await drop(first, "n1ccccc1");
+  await marker.waitFor();
+  await canvas.press("Enter");
+  await marker.waitFor({ state: "detached" });
+  assert.deepEqual(await identity(), firstLinked);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(17);
+
+  await drop(first, "n1ccccc1", "chemical/x-daylight-smiles", "pyridine.smi");
+  await marker.waitFor();
+  await page.mouse.move(...second);
+  await status.getByText("place reagent below the arrow", { exact: false }).waitFor();
+  assert.equal(await marker.getAttribute("data-condition-drop"), "below");
+  await screenshot(page, "shift-drop-reagent-preview.png");
+  await page.mouse.click(...second);
+  await marker.waitFor({ state: "detached" });
+  await countBonds(23);
+  assert.deepEqual(await identity(), linked);
+  const after = await bondMarkup();
+  for (const [id, markup] of Object.entries(originalBonds)) assert.equal(after[id], markup);
+  assert.deepEqual(await shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d"))), originalArrows);
+  assert.deepEqual(await caption.boundingBox(), captionBefore);
+  const reagentTop = await canvas.locator("[data-bond]").evaluateAll((bonds, originalIds) =>
+    Math.min(...bonds.filter(bond => !originalIds.includes(bond.dataset.bond))
+      .map(bond => bond.getBoundingClientRect().top)), Object.keys(originalBonds));
+  assert.ok(reagentTop > captionBefore.y + captionBefore.height + 3);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(17);
+  assert.deepEqual(await identity(), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(23);
+  assert.deepEqual(await identity(), linked);
+  await page.mouse.move(...await point([980, 550]));
+  await screenshot(page, "shift-drop-reagent.png");
+
+  const file = tools.getByText("File", { exact: true });
+  for (const format of ["svg", "cdxml", "cdx"]) {
+    const sample = await save(format);
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator('input[type=file]').setInputFiles(sample);
+    await countBonds(23);
+    await caption.waitFor();
+    assert.deepEqual(await identity(), linked);
+  }
+});
+
 test("transform just the selected reaction arrow and carry its conditions", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const shafts = canvas.locator('path[fill="none"][stroke-width]');

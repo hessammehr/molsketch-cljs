@@ -569,12 +569,16 @@
                  (place document fragment id {:anchor anchor :angle direction :turn turn
                                               :branch branch :allow-overlap? align})))
       :bonds (templates/fuse document fragment id {:edge edge :side (or direction side) :allow-overlap? align})
+      :reagent (let [[placed selection] (templates/place-import document fragment position angle)
+                     atoms (m/selection-nodes placed selection)]
+                 {:document (reaction-geometry/place-imported-reagent placed id atoms)
+                  :selection selection :position position :condition-drop (select-keys id [:arrow :role])})
       (let [place (if import-source templates/place-import templates/place)
             _ (when-let [message (missing-template-target template modifiers)] (throw (ex-info message {})))
             [document selection] (place document fragment position (or direction angle))]
         {:document document :selection selection :position position}))))
 
-(defn commit-template [state {:keys [document selection attachment fusion shared-atom position]} {:keys [shift]}]
+(defn commit-template [state {:keys [document selection attachment fusion shared-atom position condition-drop]} {:keys [shift]}]
   (let [{:keys [name import-source branch relocate]} (:template state)
         repeat? (and shift (repeatable-template? (:template state)))
         selection (if-let [bond (and import-source (get-in document [:bonds (or attachment fusion)]))]
@@ -587,9 +591,10 @@
       relocate (assoc (dissoc state :template) :tool :select :message "Branch moved")
       branch (assoc state :message "Branch copied · click another atom or press Esc")
       :else
-      (cond-> (assoc state :message (import-message (str (cond fusion "Fused " shared-atom "Joined " attachment "Attached " :else "Placed ")
-                                                         name (when repeat? " · Shift repeats · Esc finishes"))
-                                                    import-source))
+      (cond-> (assoc state :message (import-message
+                                     (if condition-drop "Reaction reagent linked"
+                                       (str (cond fusion "Fused " shared-atom "Joined " attachment "Attached " :else "Placed ")
+                                            name (when repeat? " · Shift repeats · Esc finishes"))) import-source))
         (not repeat?) (-> (dissoc :template) (assoc :tool :select))
         (and import-source position) (assoc :last-insert {:pos position :cursor (:cursor state)})))))
 
@@ -1025,10 +1030,18 @@
                    (if join-kind (= kind join-kind) (or (not import-source) snap-after-drop? (:shift modifiers)))))
       hit)))
 
+(defn- template-point-target [drawing template hit point modifiers]
+  (or (template-target template hit modifiers)
+      (when (and (:reagent-drop? template) (not (:alt modifiers))
+                 (nil? (template-join-mode template)))
+        (when-let [{:keys [arrow] :as target} (reaction-geometry/imported-reagent-target drawing point)]
+          (when-not (covering-object drawing point [:objects arrow] m/layerable-artwork?)
+            [:reagent target])))))
+
 (defn hover-template [state point modifiers]
   (let [drawing (document state)
         template (:template state)
-        target (template-target template (target state point) modifiers)
+        target (template-point-target drawing template (target state point) point modifiers)
         preview (:template-preview state)
         same-clearance? (= (:align modifiers) (get-in state [:template-modifiers :align]))
         state (assoc state :template-point point :template-modifiers modifiers :cursor point :hover nil)]
@@ -1046,14 +1059,16 @@
       (let [point (:template-point state)
             modifiers (or modifiers (:template-modifiers state))
             template (:template state)
-            target (when point (template-target template (target state point) modifiers))]
+            drawing (document state)
+            target (when point (template-point-target drawing template (target state point) point modifiers))]
         (try
-          (commit-template state (template-placement (document state) template (or point position) target nil modifiers) modifiers)
+          (commit-template state (template-placement drawing template (or point position) target nil modifiers) modifiers)
           (catch :default error (assoc state :message (:error (construction-error error))))))))
 
-(defn import-placement-hint [snap? & [snap-after-drop?]]
+(defn import-placement-hint [{:keys [snap? snap-after-drop? reagent-drop?]}]
   (str "Click or press Enter to place · [ / ] rotate · Esc cancels"
-       (cond snap-after-drop? " · Alt places freely"
+       (cond reagent-drop? " · Point beside a reaction arrow to link a reagent · Alt places freely"
+             snap-after-drop? " · Alt places freely"
              snap? " · Shift snaps to atoms or bonds")))
 
 (defn template-share-available? [{:keys [fragment anchor join-kind branch]}]
@@ -1079,24 +1094,26 @@
                 (not (template-share-available? (:template state))) (update :template dissoc :share-atom?))
         mode (template-join-mode (:template state))
         state (assoc state :message (if (and (nil? mode) (import-placement? state))
-                                      (import-placement-hint true (get-in state [:template :snap-after-drop?]))
+                                      (import-placement-hint (:template state))
                                       (template-join-hint mode)))]
     (if-let [point (:template-point state)]
       (hover-template state point (:template-modifiers state))
       state)))
 
 (defn arm-import [state fragment position & [drop-modifiers]]
-  (let [snap? (and (seq (:nodes fragment)) (empty? (:objects fragment)) (empty? (:schemes fragment))
-                   (= 1 (count (m/components fragment)))
-                   (templates/join-sites? fragment))
-        state (arm-template state {:name "imported drawing" :fragment fragment :import-source fragment :snap? snap?})
+  (let [molecule? (and (seq (:nodes fragment)) (empty? (:objects fragment)) (empty? (:schemes fragment))
+                        (= 1 (count (m/components fragment))))
+        snap? (and molecule? (templates/join-sites? fragment))
+        reagent-drop? (and drop-modifiers molecule? (seq (:schemes (document state))))
+        state (arm-template state {:name "imported drawing" :fragment fragment :import-source fragment
+                                   :snap? snap? :reagent-drop? reagent-drop?})
         snap-after-drop? (and drop-modifiers snap?
-                              (template-target (:template state) (target state position) {:shift true}))]
+                              (template-target (:template state) (target state position) {:shift true}))
+        state (cond-> state snap-after-drop? (assoc-in [:template :snap-after-drop?] true))]
     (-> state
-        (cond-> snap-after-drop? (assoc-in [:template :snap-after-drop?] true)
-          (:client drop-modifiers) (track-pointer position drop-modifiers))
+        (cond-> (:client drop-modifiers) (track-pointer position drop-modifiers))
         (hover-template position (or drop-modifiers {}))
-        (assoc :message (import-message (import-placement-hint snap? snap-after-drop?) fragment)))))
+        (assoc :message (import-message (import-placement-hint (:template state)) fragment)))))
 
 (defn enqueue-import [state request]
   (-> state (dissoc :pending-open)
@@ -2410,41 +2427,43 @@
 
 (defn preview-construction [state build]
   (try
-    (let [{:keys [document selection attachment fusion shared-atom connect-to replaced-hydrogens]} (build)
+    (let [{:keys [document selection attachment fusion shared-atom connect-to replaced-hydrogens condition-drop]} (build)
           {:keys [mode base error]} (:gesture state)
           document (if (#{:bond :chain :ring} mode) (colour-new-items state base document) document)
           document (cond-> document connect-to (ring-fills/reconcile base))
           document (mechanism-arrows/reflow-edited-ink base document)
           {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base document)]
       (cond-> (update state :gesture #(-> % (assoc :preview document :reaction-spacing-message (reaction-spacing-message reflow))
-                                         (dissoc :error :chain-collision :ring-collision :attachment :fusion :shared-atom :connect-to :replaced-hydrogens)))
+                                         (dissoc :error :chain-collision :ring-collision :attachment :fusion :shared-atom
+                                                 :connect-to :replaced-hydrogens :condition-drop)))
         (and error (= error (:message state))) (dissoc :message)
         selection (assoc-in [:gesture :selection] selection)
         attachment (assoc-in [:gesture :attachment] attachment)
         connect-to (assoc-in [:gesture :connect-to] connect-to)
         fusion (assoc-in [:gesture :fusion] fusion)
         shared-atom (assoc-in [:gesture :shared-atom] shared-atom)
+        condition-drop (assoc-in [:gesture :condition-drop] condition-drop)
         (seq replaced-hydrogens) (assoc-in [:gesture :replaced-hydrogens] replaced-hydrogens)))
     (catch :default error
       (let [failure (construction-error error)]
         (-> state
             (update :gesture #(merge (dissoc % :preview :chain-collision :ring-collision :attachment :fusion :shared-atom :connect-to
-                                              :reaction-spacing-message :replaced-hydrogens) failure))
+                                              :reaction-spacing-message :replaced-hydrogens :condition-drop) failure))
             (assoc :message (:error failure)))))))
 
 (defn template-drag [state gesture point modifiers]
   (let [{:keys [base start target]} gesture
         template (:template state)
-        start-target (template-target template target modifiers)
+        start-target (template-point-target base template target start modifiers)
         moved? (> (v/distance start point) (/ 3 (get-in state [:view :zoom])))
         end-target (when (and moved? (not start-target))
-                     (template-target template (hit base point (/ 10 (get-in state [:view :zoom]))) modifiers))
+                     (template-point-target base template (hit base point (/ 10 (get-in state [:view :zoom]))) point modifiers))
         snap (or start-target end-target)
         [kind id] snap
         direction (when moved?
                     (cond
                       (= kind :bonds) (construction/side-toward base id (if start-target point start))
-                      end-target nil
+                      (or end-target (= kind :reagent)) nil
                       :else (let [origin (if (= kind :nodes) (get-in base [:nodes id :pos]) start)
                                   angle (v/angle (v/displacement origin point))]
                               (if (:alt modifiers) angle (* 15 (js/Math.round (/ angle 15)))))))]

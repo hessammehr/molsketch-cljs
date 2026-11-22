@@ -1243,7 +1243,7 @@
                 (get-in state [:gesture :reaction-link :artwork]))
          :let [shape (item-highlight document [:objects id] zoom false true)] :when shape]
      ^{:key id} [:g {:data-arrow-artwork id} (assoc-in shape [1 :stroke] "#A86B00")])
-   (when-let [{:keys [arrow role]} (get-in state [:gesture :condition-drop])]
+   (when-let [{:keys [arrow role]} (:condition-drop (or (:gesture state) (:template-preview state)))]
      (let [[l t r b] (picking/object-box document arrow)
            pad (/ 5 zoom)]
        [:rect {:x (- l pad) :y (- t pad) :width (+ (- r l) (* 2 pad))
@@ -2591,7 +2591,8 @@
 (defn active-tool-controls [{:keys [app-state svg-element] :as session} state]
   (case (:tool state)
     :template
-    (when (get-in state [:template :snap?])
+    (when (and (get-in state [:template :snap?])
+               (not (:condition-drop (or (:gesture state) (:template-preview state)))))
       [:div.tool-controls
        (if (get-in state [:template :branch])
          [toolbar-button session (if (get-in state [:template :relocate]) "Cancel move" "Done copying")
@@ -2681,11 +2682,12 @@
       (str " · Replaces " replaced (if (= 1 replaced) " hydrogen" " hydrogens")))))
 
 (defn- template-status [{:keys [gesture template-preview template template-point template-modifiers]}]
-  (let [{:keys [attachment fusion shared-atom error replaced-hydrogens]} (or gesture template-preview)
+  (let [{:keys [attachment fusion shared-atom error replaced-hydrogens condition-drop]} (or gesture template-preview)
         action (if gesture "Release to " "Click or press Enter to ")
         free-hint (when (:snap-after-drop? template) " · Alt places freely")]
     (cond
       error error
+      condition-drop (str action "place reagent " (name (:role condition-drop)) " the arrow · Alt places freely")
       attachment (str action (cond (:relocate template) "move the branch here"
                                    (:branch template) "copy the branch here"
                                    :else "attach")
