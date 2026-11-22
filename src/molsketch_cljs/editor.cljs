@@ -933,7 +933,7 @@
   (let [{:keys [base selection mode target bond] :as draft} (:alignment state)
         radius (pointer-radius (:view state))
         pointed (cond
-                  (and bond (not= mode :parallel)) :axis
+                  (and bond (not (arrange/bond-reference-modes mode))) :axis
                   (and bond point) (when-let [id (visible-bond-at base point radius)] [:bonds id])
                   point (hit base point radius (complement selection/painted-svg-outline)))]
     (if (= pointed target) state
@@ -948,9 +948,9 @@
                    (catch :default error (assoc draft :error (.-message error))))
                  draft))))))
 
-(defn begin-bond-alignment [state bond]
+(defn begin-bond-alignment [state bond & [mode]]
   (-> (cancel state)
-      (assoc :alignment {:base (document state) :bond bond :mode :horizontal}
+      (assoc :alignment {:base (document state) :bond bond :mode (or mode :horizontal)}
              :tool :select :hover nil :message nil)
       (preview-alignment nil)))
 
@@ -959,12 +959,14 @@
       (preview-alignment (pointer-position state))))
 
 (defn place-alignment [state]
-  (let [{:keys [base preview bond]} (:alignment state)]
+  (let [{:keys [base preview bond mode]} (:alignment state)]
     (cond
       (not= base (get-in state [:history :present]))
       (assoc (cancel state) :message "The drawing changed. Start alignment again.")
       preview (assoc (commit state (:document preview)) :selection (:selection preview)
-                     :message (if bond "Molecule oriented" "Selection aligned"))
+                     :message (cond (= :length mode) "Molecule scaled to match bond length"
+                                    bond "Molecule oriented"
+                                    :else "Selection aligned"))
       :else state)))
 
 (defn begin-branch-edit [state id]

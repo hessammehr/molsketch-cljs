@@ -260,10 +260,15 @@
        [:button {:type "button" :role "menuitem" :on-click #(choose clean! false)}
         "Clean up molecule…"])
      (when-not atom?
-       [:button {:type "button" :role "menuitem"
-                 :on-click #(do (swap! app-state editor/begin-bond-alignment (second target))
-                                (close! session))}
-        "Orient by this bond…"])
+       [:<>
+        [:button {:type "button" :role "menuitem"
+                  :on-click #(do (swap! app-state editor/begin-bond-alignment (second target))
+                                 (close! session))}
+         "Orient by this bond…"]
+        [:button {:type "button" :role "menuitem"
+                  :on-click #(do (swap! app-state editor/begin-bond-alignment (second target) :length)
+                                 (close! session))}
+         "Match bond length…"]])
      (when (and (not atom?) (arrange/insertion-site document (second target)))
        [:button {:type "button" :role "menuitem"
                  :on-click #(choose (fn [] (swap! app-state editor/begin-bond-insertion (second target))) false)}

@@ -270,23 +270,31 @@
         {:midpoint (v/scale (v/translate a b) 0.5)
          :angle (v/angle axis) :ends [a b] :axis axis :length length}))))
 
+(def bond-reference-modes #{:parallel :length})
+
+(declare scale)
+
 (defn bond-alignment [document bond mode reference]
-  (let [{:keys [midpoint angle axis] :as source} (bond-frame document bond)
-        target (when (= :parallel mode) (bond-frame document reference))
+  (let [{:keys [midpoint angle axis length] :as source} (bond-frame document bond)
+        target (when (bond-reference-modes mode) (bond-frame document reference))
         components (m/components document)
         selected (complete-bond-artwork document bond components)
         stationary (when target (complete-bond-artwork document reference components))]
     (when-not source (throw (ex-info "Choose a bond with a visible length" {})))
-    (when (and (= :parallel mode) (or (nil? target) (some selected stationary)))
+    (when (and (bond-reference-modes mode) (or (nil? target) (some selected stationary)))
       (throw (ex-info "Choose a bond in stationary artwork outside the moving molecule" {})))
-    (let [direction (case mode :horizontal 0 :vertical 90 :parallel (:angle target))
+    (let [direction (case mode :horizontal 0 :vertical 90 :parallel (:angle target) :length angle)
           ;; A bond axis is undirected. Rotate by the nearer of two angles 180° apart.
           turn (/ (v/signed-angle (* 2 (- direction angle))) 2)
-          reach (-> axis (v/rotate-degrees turn) (v/scale 0.8))]
-      {:document (if (< (abs turn) 1e-9) document (rotate document selected turn midpoint stationary))
-       :selection selected
-       :reference-bond (:ends target)
-       :guide {:ends [(v/displacement reach midpoint) (v/translate midpoint reach)]}})))
+          factor (if (= :length mode) (/ (:length target) length) 1)
+          reach (-> axis (v/rotate-degrees turn) (v/scale (* factor 0.8)))
+          aligned (cond
+                    (> (abs (- factor 1)) 1e-9) (scale document selected factor midpoint stationary)
+                    (> (abs turn) 1e-9) (rotate document selected turn midpoint stationary)
+                    :else document)]
+      (cond-> {:document aligned :selection selected :reference-bond (:ends target)
+               :guide {:ends [(v/displacement reach midpoint) (v/translate midpoint reach)]}}
+        (= :length mode) (assoc :lengths [length (:length target)])))))
 
 (defn rotation-limits [document fixed moving margin]
   (let [pivot (get-in document [:nodes fixed :pos])
@@ -958,17 +966,18 @@
           rotated (rotate document selection angle origin)]
       (drawing/reflow-imported-labels document rotated #{fixed}))))
 
-(defn- scale-artwork [document selection factor origin]
+(defn- scale-artwork [document selection factor origin stationary]
   (if (= 1 factor) document
     (let [origin (or origin (center (bounds document selection)))
           resize #(v/transform-with-origin (fn [p] (v/scale p factor)) % origin)]
       (if-let [[id caption] (single-caption document selection)]
         (let [size (:font-size (drawing/style document caption))]
           (assoc-in document [:objects id] (captions/scale-type (update caption :pos resize) size factor)))
-        (transform-artwork document (transform-items document selection) resize)))))
+        (transform-artwork document (transform-items document selection stationary) resize stationary)))))
 
-(defn scale [document selection factor origin]
-  (mechanism-arrows/refit-transformed-anchors document (scale-artwork document selection factor origin) {:require-clearance? true}))
+(defn scale [document selection factor origin & [stationary]]
+  (mechanism-arrows/refit-transformed-anchors document (scale-artwork document selection factor origin stationary)
+                                              {:require-clearance? true}))
 
 (defn placement-center [document selection]
   (let [selection (m/expand-selection document selection)
@@ -978,7 +987,7 @@
 (defn transform [document selection {:keys [at angle factor] :or {angle 0 factor 1}}]
   (let [selection (m/expand-selection document selection)
         pivot (placement-center document selection)
-        scaled (mechanism-arrows/refit-transformed-anchors document (scale-artwork document selection factor pivot))
+        scaled (mechanism-arrows/refit-transformed-anchors document (scale-artwork document selection factor pivot nil))
         result (rotate scaled selection (mod angle 360) pivot)
         delta (v/displacement (placement-center result selection) (or at pivot))]
     (when-not (every? js/Number.isFinite delta)

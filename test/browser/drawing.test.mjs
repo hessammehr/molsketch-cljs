@@ -9736,6 +9736,131 @@ test("space and align linked arrows with their own conditions", async t => {
   }
 });
 
+test("match a fused reactant to a stationary bond without rotating it", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(260, 306);
+  await tool("5-ring");
+  await drag([291, 324], [325, 328]);
+  await countBonds(10);
+  await tool("Bond");
+  await page.keyboard.down("Alt");
+  await drag([778, 275], [838, 303]);
+  await page.keyboard.up("Alt");
+  await countBonds(11);
+  await tool("Arrow");
+  await drag([260, 306], [808, 290]);
+  const status = page.getByRole("status");
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  await tool("Select");
+
+  const geometry = () => lineGeometry(canvas);
+  const shaft = canvas.locator('path[fill="none"][stroke-width]').first();
+  const initial = await geometry();
+  const originalPath = await shaft.getAttribute("d");
+  const mid = async i => {
+    const [a, b] = await Promise.all([lineEnd(canvas, i, 1), lineEnd(canvas, i, 2)]);
+    return a.map((v, axis) => (v + b[axis]) / 2);
+  };
+  const anchor = await mid(2);
+  const target = await mid(10);
+  const controls = page.getByRole("group", { name: "Match bond length" });
+  const reference = canvas.locator("[data-bond-length-reference]");
+  const open = async () => {
+    await page.mouse.click(...anchor, { button: "right" });
+    await page.getByRole("menuitem", { name: "Match bond length…", exact: true }).click();
+    await controls.waitFor();
+  };
+  const factor = bondLength(initial[10]) / bondLength(initial[2]);
+  assert.ok(factor > 1.5);
+  const checkFit = async () => {
+    const styled = await geometry();
+    const pivot = initial[2].slice(0, 2).map((v, i) => (v + initial[2][i + 2]) / 2);
+    assert.deepEqual(styled[10], initial[10]);
+    for (let i = 0; i < 10; i++) {
+      styled[i].forEach((value, j) => near(value, pivot[j % 2] + (initial[i][j] - pivot[j % 2]) * factor, 0.0002));
+    }
+    near(bondLength(styled[2]), bondLength(initial[10]), 0.0001);
+    assert.notEqual(await shaft.getAttribute("d"), originalPath);
+  };
+
+  const panel = await dropTemplatePanel(page, canvas, target, 28, 19);
+  await open();
+  await page.mouse.move(...target);
+  assert.equal(await reference.count(), 0);
+  assert.deepEqual(await geometry(), initial);
+  await page.mouse.click(...await point([1020, 460]));
+  await controls.waitFor({ state: "detached" });
+  assert.deepEqual(await geometry(), initial);
+  await page.mouse.click(...target, { button: "right" });
+  await page.getByRole("menuitem", { name: "Send to back", exact: true }).click();
+  const panelPose = await panel.getAttribute("transform");
+
+  await open();
+  await page.mouse.move(...await mid(0));
+  await status.getByText("Choose a bond in stationary artwork outside the moving molecule").waitFor();
+  assert.deepEqual(await geometry(), initial);
+  await page.mouse.move(...target);
+  await reference.waitFor({ state: "attached" });
+  await controls.getByText(`${bondLength(initial[2]).toFixed(2)} → ${bondLength(initial[10]).toFixed(2)} pt`).waitFor();
+  await checkFit();
+  await canvas.press("Escape");
+  await controls.waitFor({ state: "detached" });
+  assert.deepEqual(await geometry(), initial);
+
+  const save = format => saveChainFixture(page, tools, "matched-reactant-bond-length", format);
+  await saveChainFixture(page, tools, "reactant-before-bond-match", "svg");
+  const identity = "C1CCC2CCCC2C1>>CC";
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  await open();
+  await page.mouse.click(...target);
+  await status.getByText("Molecule scaled to match bond length", { exact: true }).waitFor();
+  await checkFit();
+  assert.equal(await panel.getAttribute("transform"), panelPose);
+  const fitted = await geometry();
+  await screenshot(page, "matched-reactant-bond-length.png");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), initial);
+  assert.equal(await shaft.getAttribute("d"), originalPath);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), fitted);
+
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  await tools.getByText("Tools", { exact: true }).click();
+  await tool("Commands…");
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  const bonds = canvas.locator("[data-bond]");
+  const bond = Number(await bonds.nth(2).getAttribute("data-bond"));
+  const to = Number(await bonds.nth(10).getAttribute("data-bond"));
+  await commands.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: snapshot.revision, commands: [{ op: "match-bond-length", bond, to }],
+  }));
+  await commands.getByRole("button", { name: "Preview commands" }).click();
+  await commands.getByRole("img", { name: "After commands" }).waitFor();
+  assert.deepEqual(await geometry(), initial);
+  await commands.getByRole("button", { name: "Apply commands" }).click();
+  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  assert.deepEqual(await geometry(), fitted);
+
+  const file = tools.getByText("File", { exact: true });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const data = await save(format);
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(data);
+    await countBonds(11);
+    const strokes = await geometry();
+    near(bondLength(strokes[2]), bondLength(strokes[10]), 0.015);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("orient a chiral reactant by a bond while its product stays fixed", async t => {
   const { page, canvas, tools, tool, drag, countBonds, point } = await drawing(t);
   const file = tools.getByText("File", { exact: true });

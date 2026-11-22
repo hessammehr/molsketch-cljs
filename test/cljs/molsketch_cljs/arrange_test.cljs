@@ -780,6 +780,29 @@
     (is (not= (get-in document [:objects 13 :pos]) (get-in oriented [:objects 13 :pos])))
     (is (thrown-with-msg? js/Error #"stationary" (arrange/bond-alignment document 8 :parallel 10)))))
 
+(deftest matching-a-bond-length-scales-the-group-and-keeps-double-stroke-spacing
+  (let [document (assoc m/blank
+                        :nodes {1 {:pos [0 0]} 2 {:pos [6 8]} 3 {:pos [38 0]} 4 {:pos [48 0]}
+                                5 {:pos [90 10]} 6 {:pos [102 26]}}
+                        :bonds {7 {:ends [1 2] :nodes #{1 2} :order 2}
+                                8 {:ends [3 4] :nodes #{3 4}}
+                                9 {:ends [5 6] :nodes #{5 6}}}
+                        :groups {10 #{[:nodes 2] [:bonds 8] [:objects 11]}}
+                        :objects {11 {:kind :text :pos [45 18] :text "Fragment" :style {:font-size 12}}})
+        {:keys [selection lengths] fitted :document} (arrange/bond-alignment document 7 :length 9)
+        position #(get-in %1 [:nodes %2 :pos])
+        before-style (drawing/style document (get-in document [:bonds 7]))
+        after-style (drawing/style fitted (get-in fitted [:bonds 7]))]
+    (is (= [10 20] lengths))
+    (is (= #{1 2 3 4} (m/selection-nodes document selection)))
+    (is (= [[-3 -4] [9 12]] (mapv (partial position fitted) [1 2])))
+    (is (= [[73 -4] [93 -4]] (mapv (partial position fitted) [3 4])))
+    (is (= (mapv (partial position document) [5 6]) (mapv (partial position fitted) [5 6])))
+    (is (close? (* 10 (:bond-spacing before-style)) (* 20 (:bond-spacing after-style))))
+    (is (= (:line-width before-style) (:line-width after-style)))
+    (is (= {:font-size 12} (get-in fitted [:objects 11 :style])))
+    (is (thrown-with-msg? js/Error #"stationary" (arrange/bond-alignment document 7 :length 8)))))
+
 (deftest orienting-to-a-linked-reagent-keeps-its-reference-bond-fixed
   (let [document (assoc m/blank
                         :nodes {1 {:pos [10 54]} 2 {:pos [17 71]}

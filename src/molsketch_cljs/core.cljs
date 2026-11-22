@@ -777,7 +777,8 @@
             (:reaction-edit state) (reaction-key session event state key lower command)
             (:reaction-extension state) (placement-key session event key lower command finish-extension!)
             (:alignment state)
-            (if-let [orientation (when (and (not command) (get-in state [:alignment :bond]))
+            (if-let [orientation (when (and (not command) (get-in state [:alignment :bond])
+                                           (not= :length (get-in state [:alignment :mode])))
                                    ({"h" :horizontal "v" :vertical "p" :parallel} lower))]
               (do (swap! app-state editor/set-alignment-mode orientation) true)
               (placement-key session event key lower command finish-alignment!))
@@ -971,7 +972,7 @@
                                    caption? "Resize text · Alt from centre · Shift for 10% steps"
                                    :else "Drag to resize · Alt from centre · Shift for 10% steps")]]))])]))
 
-(defn alignment-overlay [{:keys [reference-box reference-bond] {[a b] :ends} :guide} zoom]
+(defn alignment-overlay [{:keys [reference-box reference-bond lengths] {[a b] :ends} :guide} zoom]
   (let [pad (/ 3 zoom)]
     [:g {:pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.25 zoom) :fill "none"}
      (when-let [[left top right bottom] reference-box]
@@ -979,7 +980,8 @@
                :height (+ (- bottom top) (* 2 pad)) :rx pad :data-alignment-target true}])
      (when-let [[from to] reference-bond]
        (drawing/line from to {:stroke-width (/ 5 zoom) :stroke-linecap "round" :opacity 0.45
-                              :data-orientation-reference true}))
+                              :data-orientation-reference (when-not lengths true)
+                              :data-bond-length-reference (when lengths true)}))
      (drawing/line a b {:stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom)) :data-alignment-guide true})]))
 
 (defn spacing-overlay [{:keys [axis guides]} zoom]
@@ -2489,18 +2491,24 @@
      [shortcuts-menu]]]])
 
 (defn alignment-controls [{:keys [app-state svg-element] :as session} {:keys [mode bond preview]}]
-  [:div.tool-controls {:role "group" :aria-label (if bond "Orient by bond" "Align to artwork")}
-   (if bond
+  [:div.tool-controls {:role "group" :aria-label (cond (= mode :length) "Match bond length"
+                                                      bond "Orient by bond"
+                                                      :else "Align to artwork")}
+   (cond
+     (= mode :length)
+     (when-let [[before after] (:lengths preview)]
+       [:span (str (.toFixed before 2) " → " (.toFixed after 2) " pt")])
+     bond
      (for [[axis label key] [[:horizontal "Horizontal" "H"] [:vertical "Vertical" "V"] [:parallel "Parallel to bond" "P"]]]
        ^{:key axis}
        [:button {:type "button" :aria-label label :aria-pressed (= mode axis) :title (str label " (" key ")")
                  :on-click #(do (swap! app-state editor/set-alignment-mode axis) (some-> @svg-element .focus))}
         [tool-icons/icon axis]])
-     [menu-choice "Align by" (name mode)
+     :else [menu-choice "Align by" (name mode)
       [["center" "Horizontal centres"] ["left" "Left edges"] ["right" "Right edges"]
        ["middle" "Vertical centres"] ["top" "Top edges"] ["bottom" "Bottom edges"]]
       #(swap! app-state editor/set-alignment-mode (keyword %))])
-   (when (and bond (not= :parallel mode))
+   (when (and bond (not (arrange/bond-reference-modes mode)))
      [:button {:type "button" :title "Enter" :disabled (nil? preview)
                :on-click #(finish-alignment! session true)} "Apply"])
    [:button {:type "button" :title "Esc" :on-click #(finish-alignment! session false)} "Cancel"]])
@@ -3238,7 +3246,10 @@
              (:error alignment)
              (when alignment
                (cond
-                 (and (:bond alignment) (not= :parallel (:mode alignment))) "Apply or press Enter to orient the molecule"
+                 (= :length (:mode alignment))
+                 (if aligned "Click or press Enter to match bond length · Esc cancels"
+                     "Point at a stationary bond to preview matching its length")
+                 (and (:bond alignment) (not (arrange/bond-reference-modes (:mode alignment)))) "Apply or press Enter to orient the molecule"
                  aligned "Click or press Enter to align · Esc cancels"
                  (:bond alignment) "Point at a stationary bond to preview matching its angle"
                  :else "Point at stationary artwork to preview alignment"))

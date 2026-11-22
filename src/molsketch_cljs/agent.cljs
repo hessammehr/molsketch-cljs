@@ -345,6 +345,7 @@
    "duplicate" [:items :offset] "reflect" [:items :axis] "align" [:items :mode :to] "distribute" [:items :axis :gap]
    "layer-artwork" [:items :direction]
    "orient-bond" [:bond :mode :to]
+   "match-bond-length" [:bond :to]
    "style" [:items :scope :properties] "delete" [:items] "insert" [:text :filename :offset :atoms :bonds :match-style :link-steps]
    "clean" [:items] "clean-branch" [:bond :fixed] "set-sdf-data" [:atom :title :fields]})
 
@@ -865,6 +866,9 @@
                           target (when (contains? command :to) (reference context :bonds (:to command)))]
                       (require! (= (= :parallel mode) (some? target)) "Supply a stationary bond only for parallel orientation")
                       (assoc context :document (:document (arrange/bond-alignment document bond mode target))))
+      "match-bond-length" (let [bond (reference context :bonds (:bond command))
+                                target (reference context :bonds (:to command))]
+                            (assoc context :document (:document (arrange/bond-alignment document bond :length target))))
       "distribute" (update context :document arrange/distribute (targets context command)
                            (choice (:axis command) #{:x :y} "distribution axis")
                            (when (contains? command :gap) (finite-number (:gap command) "Gap")))
