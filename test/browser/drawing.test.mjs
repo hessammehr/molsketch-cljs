@@ -6708,6 +6708,100 @@ test("keep dashed-double artwork and double-bond chemistry through native export
   }
 });
 
+test("find and use contextual drawing shortcuts at a narrow viewport", async t => {
+  const { page, canvas, tools, tool, drag, countBonds } = await drawing(t, { viewport: { width: 360, height: 700 } });
+  await tool("Bond");
+  await drag([110, 245], [146, 245]);
+  await countBonds(1);
+  const original = await lineGeometry(canvas);
+  const endpoint = await lineEnd(canvas, 0, 2);
+  await tool("Select");
+  await page.mouse.click(...endpoint);
+  const toolbarHeight = (await tools.boundingBox()).height;
+  // Opening the guide and immediately dismissing it works before the native toggle event.
+  await canvas.evaluate(svg => {
+    svg.focus();
+    svg.dispatchEvent(new KeyboardEvent("keydown", { key: "?", bubbles: true, cancelable: true }));
+    document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  });
+  assert.equal(await tools.locator(".shortcuts-menu[open]").count(), 0);
+  assert.ok(await canvas.evaluate(svg => svg === document.activeElement));
+  await canvas.press("?");
+
+  const shortcuts = tools.locator(".shortcuts-list");
+  const search = shortcuts.getByRole("searchbox", { name: "Find a shortcut" });
+  await search.waitFor();
+  await page.waitForFunction(() => document.activeElement?.matches(".shortcuts-filter"));
+  assert.equal((await tools.boundingBox()).height, toolbarHeight);
+  const box = await shortcuts.boundingBox();
+  assert.ok(box.x >= 0 && box.x + box.width <= 360 && box.y + box.height <= 700);
+  const results = shortcuts.locator(".shortcuts-results");
+  assert.ok(await results.evaluate(list => {
+    list.scrollTop = list.scrollHeight;
+    return list.scrollTop > 0;
+  }));
+  assert.ok(await search.evaluate(input => input.getBoundingClientRect().top < 130));
+
+  await page.keyboard.type("two bo");
+  assert.equal(await search.inputValue(), "two bo");
+  const branch = shortcuts.getByText("Sprout two bonds", { exact: false });
+  await branch.waitFor();
+  await branch.locator("..").getByText("9", { exact: true }).waitFor();
+  await shortcuts.getByText("Copy for ChemDraw", { exact: true }).waitFor({ state: "detached" });
+  await screenshot(page, "narrow-shortcut-search.png");
+  await search.fill("command+alt+c");
+  await shortcuts.getByText("Copy for ChemDraw", { exact: true }).waitFor();
+  assert.equal(await branch.count(), 0);
+  await search.fill("control-alt-c");
+  await shortcuts.getByText("Copy for ChemDraw", { exact: true }).waitFor();
+  await search.fill("ctrl c");
+  await shortcuts.getByText("Copy vector artwork", { exact: true }).waitFor();
+  assert.equal(await shortcuts.getByText("Copy for ChemDraw", { exact: true }).count(), 0);
+  assert.equal(await shortcuts.getByText("Copy as SMILES", { exact: true }).count(), 0);
+  await search.fill("subscript");
+  await shortcuts.getByText("Subscript", { exact: true }).waitFor();
+  await search.fill("-");
+  await shortcuts.getByText("Adjust formal charge", { exact: true }).waitFor();
+  await shortcuts.getByText("Adjust overall charge on a bracket", { exact: true }).waitFor();
+  await search.fill("absent shortcut");
+  await shortcuts.getByText("No matching shortcuts", { exact: true }).waitFor();
+  await search.fill("a");
+  await shortcuts.getByText("Straight / equilibrium arrow", { exact: true }).waitFor();
+  assert.equal(await shortcuts.getByText("Point at a bond or ring", { exact: true }).count(), 0);
+  await search.fill("9");
+  await branch.waitFor();
+  await page.keyboard.press("Enter");
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  await page.keyboard.press("Escape");
+  await shortcuts.waitFor({ state: "hidden" });
+  assert.ok(await canvas.evaluate(svg => svg === document.activeElement));
+  await page.keyboard.press("9");
+  await countBonds(3);
+  assert.deepEqual((await lineGeometry(canvas)).slice(0, 1), original);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(1);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(3);
+
+  const trigger = tools.locator(".shortcuts-menu > summary");
+  await trigger.click();
+  await search.waitFor();
+  assert.equal(await search.inputValue(), "");
+  await page.keyboard.press("Escape");
+  await shortcuts.waitFor({ state: "hidden" });
+  assert.ok(await trigger.evaluate(button => button === document.activeElement));
+  await screenshot(page, "narrow-shortcut-branch.png");
+  const saved = await saveChainFixture(page, tools, "shortcut-branch", "svg");
+  await tools.getByText("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles(saved);
+  await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+  await countBonds(3);
+  const smiles = await saveChainFixture(page, tools, "shortcut-branch", "smiles");
+  assert.equal(smiles.buffer.toString().trim(), "CC(C)C");
+});
+
 test("compact toolbar draws and reopens a filled fused ring reaction", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const checkToolbar = async (width, height) => {
@@ -15567,8 +15661,10 @@ test("turn written amine and alcohol hydrogens into editable radical sites", asy
   await click(650, 340);
   await screenshot(page, "written-radical-sites.png");
   await canvas.press("?");
-  await tools.getByText("Cycle radical state at an atom", { exact: true }).waitFor();
-  await canvas.press("?");
+  const guide = tools.locator(".shortcuts-list");
+  await guide.getByText("Cycle radical state", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await guide.waitFor({ state: "hidden" });
 
   async function save(format, keep = false) {
     await file.click();

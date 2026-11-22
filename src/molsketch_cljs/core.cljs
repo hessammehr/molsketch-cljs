@@ -26,6 +26,7 @@
             [molsketch-cljs.raster-artwork :as raster-artwork]
             [molsketch-cljs.search-panel :as search-panel]
             [molsketch-cljs.shapes :as shapes]
+            [molsketch-cljs.shortcuts :as shortcuts]
             [molsketch-cljs.symbols :as symbols]
             [molsketch-cljs.tool-icons :as tool-icons]
             [molsketch-cljs.touch :as touch]
@@ -760,9 +761,11 @@
             (and (= key "?") (not command))
             (when-let [help (some-> @(:svg-element session) (.closest ".molsketch-editor")
                                    (.querySelector ".shortcuts-menu > summary"))]
-              (.click help)
-              (.focus (if (.-open (.-parentElement help)) help @(:svg-element session)))
-              true)
+              (let [menu (.-parentElement help)]
+                (.click help)
+                (when (.-open menu)
+                  (some-> (.querySelector menu ".shortcuts-filter") .focus))
+                true))
             (and (canvas-key? session event) (or (= key "ContextMenu") (and (= key "F10") (.-shiftKey event))))
             (item-menu/open-keyboard! app-state @(:svg-element session))
             nudge?
@@ -2307,53 +2310,43 @@
        [:div.toolbox-rule]
        [menu-action session "Commands…" #(agent-panel/open! app-state) {:title "⌘/Ctrl-Shift-K" :dialog? true}]]]]))
 
-(def shortcut-groups
-  [["Draw"
-    [["Bond, double, triple" "B / 2 / 3"] ["Wedge / hashed wedge" "W / H"] ["Chain" "J"]
-     ["Rings of 4–8 atoms" "4–8"] ["Alternating ring" "Shift + 6"] ["Template library" "Shift + T"]
-     ["Connect two atoms through a bridge" "Shift + B"]
-     ["Choose bridge element" "C N O S"]
-     ["Straight / equilibrium arrow" "A / Shift + A"] ["Curved arrow / fishhook" "Q / Shift + Q"]
-     ["Bypass arrow bend snap while dragging" "⌘/Ctrl"]
-     ["Edit text at the pointer" "T"] ["Place a caption at an atom with Text" "Alt + click"]
-     ["Place or edit a math formula" "Alt + T"]
-     ["Insert SMILES or MOL" "⌘/Ctrl + K"]]]
-   ["Edit and navigate"
-    [["Select / lasso" "V / U"] ["Select molecule" "Double-click / Space"] ["Edit item under pointer" "Enter"]
-     ["Find structure" "⌘/Ctrl + F"]
-     ["Options for items at the pointer" "Right-click / Shift + F10"]
-     ["Edit atom or type an atom list, e.g. [F,Cl]" "T"]
-     ["Select step / route over an arrow" "Space / Shift + Space"]
-     ["Delete selected or pointed item / eraser" "Delete / Shift + Delete"]
-     ["Carbon, nitrogen, oxygen, phosphorus, sulfur" "C N O P S"]
-     ["Bromine, fluorine, iodine, chlorine" "B F I Shift + C"]
-     ["Hydrogen, deuterium, potassium" "H D K"]
-     ["Boron, sodium, silicon" "Shift + B N S"]
-     ["Chlorine, nitrogen, oxygen aliases" "L W Q"]
-     ["Add a bond to an atom" "0 / 1"] ["Double bond left / right / centre" "L / R / C"]
-     ["Sprout branches at an atom or add a six-membered ring at a bond" "9"]
-     ["Adjust charge on atom or brackets" "+ / −"]
-     ["Cycle radical state at an atom" "."]
-     ["Toggle the transition-state mark on brackets" "Shift + G"]
-     ["Switch aromatic ring depiction" "M"]
-     ["Invert a stereocentre" "Shift + I"]
-     ["Reshape an atom / duplicate a selection" "Option/Alt + drag"]
-     ["Undo / redo" "⌘/Ctrl + Z / Shift + Z"] ["Copy as SMILES" "⌘/Ctrl + Shift + C"]
-     ["Copy for ChemDraw" "⌘/Ctrl + Alt + C"]
-     ["Pan canvas before or during a drag" "Hold Space"] ["Fit drawing away from an atom / fit selection" "F / Shift + F"]
-     ["Cancel or return to Select" "Esc"]]]])
-
 (defn shortcuts-menu []
-  [toolbox-menu (adaptive-label [:<> "Shortcuts" [:kbd {:aria-hidden true} "?"]] [:kbd "?"]) "shortcuts-menu"
-   [:div.toolbox-popover.shortcuts-list
-    (for [[heading rows] shortcut-groups]
-      ^{:key heading}
-      [:section
-       [:h3 heading]
-       [:dl
-        (for [[action keys] rows]
-          ^{:key action} [:div [:dt action] [:dd [:kbd keys]]])]])]
-   {:aria-label "Shortcuts" :title "Keyboard shortcuts (?)"}])
+  (r/with-let [query (r/atom "") origin (volatile! nil)]
+    (let [groups (shortcuts/matching-groups @query)]
+      [toolbox-menu (adaptive-label [:<> "Shortcuts" [:kbd {:aria-hidden true} "?"]] [:kbd "?"]) "shortcuts-menu"
+       [:div.toolbox-popover.shortcuts-list
+        [:input.shortcuts-filter {:type "search" :aria-label "Find a shortcut" :placeholder "Find a shortcut"
+                                 :on-change #(reset! query (.. % -target -value))}]
+        [:div.shortcuts-results {:key @query}
+         (if (seq groups)
+           (for [[heading rows] groups]
+             ^{:key heading}
+             [:section
+              [:h3 heading]
+              [:dl
+               (for [[action keys] rows]
+                 ^{:key action} [:div [:dt action] [:dd [:kbd keys]]])]])
+           [:div.shortcuts-empty {:role "status"} "No matching shortcuts"])]]
+       {:aria-label "Shortcuts" :title "Keyboard shortcuts (?)"
+        :on-click (fn [event]
+                    (let [summary (.-currentTarget event)]
+                      (when-not (.-open (.-parentElement summary))
+                        (vreset! origin (if (pos? (.-detail event)) summary (.. summary -ownerDocument -activeElement))))))}
+       {:on-toggle (fn [event]
+                     (let [menu (.-currentTarget event)
+                           field (.querySelector menu "input")]
+                       (if (.-open menu)
+                         (do (dismiss-menus! (.closest menu ".molsketch-editor") menu)
+                             (.focus field))
+                         (do (set! (.-value field) "") (reset! query "")))))
+        :on-key-down (fn [event]
+                       (let [menu (.-currentTarget event)]
+                         (case (.-key event)
+                           "Escape" (do (.preventDefault event) (.stopPropagation event)
+                                        (set! (.-open menu) false)
+                                        (.focus (if (some-> @origin .-isConnected) @origin (.querySelector menu "summary"))))
+                           "Enter" (when (editing-text? event) (.preventDefault event))
+                           nil)))}])))
 
 (defn toolbox [{:keys [app-state] :as session} state document inert?]
   [:nav.toolbox {:aria-label "Drawing tools" :inert (when inert? "")}
