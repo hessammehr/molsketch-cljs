@@ -467,6 +467,24 @@
       (is (thrown-with-msg? js/Error #"Chain would cross the existing structure"
                             (construction/chain blocked options))))))
 
+(deftest an-open-chain-avoids-a-coincident-terminal-atom
+  (let [base (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [-14.4 0]}}) (m/connect 1 2))
+        options {:atom 1 :angle 30 :flip? false :keep-first? true :auto-flip? true :bonds 4}
+        points (fn [document options]
+                 (let [{:keys [document atoms]} (construction/chain document options)]
+                   (mapv #(get-in document [:nodes % :pos]) atoms)))
+        ordinary (points base options)
+        mirrored (points base (construction/flip-chain options))
+        crowded (assoc-in base [:nodes 10 :pos] (peek ordinary))]
+    (is (near? (ordinary 1) (mirrored 1)))
+    (is (not (near? (peek ordinary) (peek mirrored))))
+    (is (= mirrored (points crowded options)))
+    (is (thrown-with-msg? js/Error #"Chain would cross the existing structure"
+                          (points crowded (assoc options :alternate? true))))
+    (is (= ordinary (points crowded (assoc options :alternate? true :allow-crossings? true))))
+    (is (thrown-with-msg? js/Error #"Chain would cross the existing structure"
+                          (points (assoc-in crowded [:nodes 11 :pos] (peek mirrored)) options)))))
+
 (deftest extending-a-terminal-chain-preserves-its-zigzag
   (let [{first-doc :document ids :atoms} (construction/chain m/blank {:at [0 0] :bonds 3})
         {extended :document more :atoms} (construction/chain first-doc {:atom (peek ids) :bonds 4})

@@ -15409,6 +15409,92 @@ test("fit a chain around foreground artwork and preview a deliberate overlap", a
   }
 });
 
+test("drag an open alkyl chain clear of a foreground figure", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const blocked = canvas.locator('[data-chain-preview="blocked"]');
+  const status = page.getByRole("status");
+  const keys = page.keyboard;
+  await tool("Benzene");
+  await click(420, 270);
+  await countBonds(6);
+  const original = await lineGeometry(canvas);
+  const tip = await point([456, 270]);
+  const cursor = await point([580, 270]);
+  async function start() {
+    await tool("Chain");
+    await page.mouse.move(...tip);
+    await page.mouse.down();
+    await page.mouse.move(...cursor, { steps: 5 });
+    await countBonds(10);
+  }
+
+  await start();
+  const ordinary = (await lineGeometry(canvas)).slice(original.length);
+  assert.equal(ordinary.length, 4);
+  const panelCentre = await lineEnd(canvas, -2, 1);
+  await keys.press("Escape");
+  await page.mouse.up();
+  await countBonds(6);
+
+  await tool("Select");
+  const panel = await dropTemplatePanel(page, canvas, panelCentre, 7, 7, false);
+  const position = await panel.getAttribute("transform");
+  await start();
+  const routed = await lineGeometry(canvas);
+  const [, second] = routed.slice(original.length);
+  assert.deepEqual(routed.slice(0, original.length + 1), [...original, ordinary[0]]);
+  near(second[3] - second[1], ordinary[1][1] - ordinary[1][3]);
+  assert.notEqual(second[1], second[3]);
+  routed.slice(original.length).forEach((line, i) => near(bondLength(line), bondLength(ordinary[i])));
+  assert.equal(await panel.getAttribute("transform"), position);
+  await screenshot(page, "open-chain-clear.png");
+
+  await keys.down("Shift");
+  await blocked.waitFor();
+  await canvas.locator("[data-chain-artwork]").waitFor();
+  await status.getByText(/Chain would overlap foreground artwork/).waitFor();
+  await countBonds(6);
+  await screenshot(page, "open-chain-blocked.png");
+  await page.mouse.up();
+  await keys.up("Shift");
+  await blocked.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  await start();
+  await keys.down("Shift");
+  await blocked.waitFor();
+  await keys.down("Alt");
+  await blocked.waitFor({ state: "detached" });
+  await countBonds(10);
+  await keys.up("Alt");
+  await blocked.waitFor();
+  await keys.up("Shift");
+  await countBonds(10);
+  assert.deepEqual(await lineGeometry(canvas), routed);
+  await page.mouse.up();
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(6);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(10);
+  assert.deepEqual(await lineGeometry(canvas), routed);
+
+  const save = format => saveChainFixture(page, tools, "open-chain-beside-figure", format);
+  const file = tools.getByText("File", { exact: true });
+  const identity = "CCCCc1ccccc1";
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(10);
+    const chain = (await lineGeometry(canvas)).slice(-4);
+    chain.forEach((line, i) => line.forEach((coordinate, j) => near(coordinate, routed.at(i - 4)[j], 0.015)));
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+    if (format === "svg") assert.equal(await panel.getAttribute("transform"), position);
+  }
+});
+
 test("press 9 to sprout a pair of bonds in one undo step", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   await tool("Bond");
