@@ -2,15 +2,11 @@
   "Lay out linked reactions from their painted bounds and existing roles."
   (:require [clojure.set :as set]
             [molsketch-cljs.arrange :as arrange]
-            [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.crossings :as crossings]
-            [molsketch-cljs.curves :as curves]
             [molsketch-cljs.drawing :as drawing]
-            [molsketch-cljs.embedded-artwork :as artwork]
             [molsketch-cljs.mechanism-arrows :as mechanism-arrows]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reactions :as reactions]
-            [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.util :as v]))
 
 (defn atom-items [document atoms]
@@ -441,25 +437,12 @@
 (defn overlap? [gap [l1 t1 r1 b1] [l2 t2 r2 b2]]
   (and (< l1 (+ r2 gap)) (< l2 (+ r1 gap)) (< t1 (+ b2 gap)) (< t2 (+ b1 gap))))
 
-(defn- path-ink-boxes [segments half-width]
-  (for [segment segments i (range 8)
-        :let [points (curves/bounds-points [(curves/section segment (/ i 8) (/ (inc i) 8))])
-              [l t r b] (v/points-box points)]]
-    [(- l half-width) (- t half-width) (+ r half-width) (+ b half-width)]))
-
-(defn arrow-ink-boxes [document id]
-  (let [object (get-in document [:objects id])
-        style (drawing/style document object)
-        {:keys [shafts heads decoration]} (arrows/layout object style)
-        stroke (/ (if (= :bold (:line-type object)) (:bold-width style) (:line-width style)) 2)]
-    (path-ink-boxes (mapcat identity (concat (map :path shafts) (map :contour heads) decoration)) stroke)))
-
 (defn route-clear? [document {:keys [rows edges cycle]} unit]
   (let [gap (* 0.22 unit)
         boxes (vec (for [row (concat (vals rows) (mapcat (comp vals :conditions) edges))
                          :when (seq (:elements row))]
                      (arrange/bounds document (row-items row))))
-        ink (mapv (fn [{:keys [step]}] (into [] (mapcat #(arrow-ink-boxes document %)) (:arrows step))) edges)]
+        ink (mapv (fn [{:keys [step]}] (into [] (mapcat #(drawing/object-ink-boxes document %)) (:arrows step))) edges)]
     (and (not-any? true? (for [i (range (count boxes)) j (range (inc i) (count boxes))]
                            (overlap? gap (boxes i) (boxes j))))
          (not-any? (fn [box] (some #(overlap? gap box %) boxes)) (mapcat identity ink))
@@ -560,31 +543,6 @@
          (every? (fn [[a b]] (and (seq (:products a)) (= (members (:products a)) (members (:reactants b)))))
                  (partition 2 1 steps)))))
 
-(defn- frame-ink-boxes [object]
-  (let [corners (shapes/corners object)
-        [l _ r _ :as box] (v/points-box corners)]
-    (if (every? (set (v/box-corners box)) corners)
-      [box]
-      ;; Use narrow strips of a turned frame so its empty corners stay clear.
-      (let [cuts (sort (into (set (map first corners))
-                            (map #(+ l (* (- r l) (/ % 8)))) (range 1 8)))]
-        (keep (fn [[a b]]
-                (some-> corners
-                        (crossings/clip-half-plane #(- (first %) a))
-                        (crossings/clip-half-plane #(- b (first %)))
-                        v/points-box))
-              (partition 2 1 cuts))))))
-
-(defn- object-ink-boxes [document id]
-  (let [{:keys [kind filled?] :as object} (get-in document [:objects id])
-        style (drawing/style document object)]
-    (cond
-      (= :arrow kind) (arrow-ink-boxes document id)
-      (artwork/embedded? object) (frame-ink-boxes object)
-      (and (= :shape kind) (not filled?))
-      (path-ink-boxes (shapes/path object style) (/ (shapes/stroke-width object style) 2))
-      (#{:shape :text :plus :bracket} kind) [(drawing/bounds document [] [id])])))
-
 (defn- placement-ink [document base items]
   (let [atoms (m/selection-nodes document items)
         ownership (fn [[id {:keys [anchors]}]]
@@ -605,7 +563,7 @@
             (into (mapv #(drawing/bounds-with-bond-ink document % [] (bonds %) base) (molecules key))
                   (mapcat (fn [[id]]
                             (when (or (= :moving key) (not (m/background-artwork? document id)))
-                              (object-ink-boxes document id))))
+                              (drawing/object-ink-boxes document id))))
                   (objects key)))
           [:moving :stationary])))
 

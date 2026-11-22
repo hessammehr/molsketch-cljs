@@ -1313,6 +1313,42 @@
        (let [xs (map first ps) ys (map second ps)] [(apply min xs) (apply min ys) (apply max xs) (apply max ys)])
        [0 0 100 100]))))
 
+(defn- path-ink-boxes [segments half-width]
+  (for [segment segments i (range 8)
+        :let [points (curves/bounds-points [(curves/section segment (/ i 8) (/ (inc i) 8))])
+              [l t r b] (v/points-box points)]]
+    [(- l half-width) (- t half-width) (+ r half-width) (+ b half-width)]))
+
+(defn- arrow-ink-boxes [object style]
+  (let [{:keys [shafts heads decoration]} (arrows/layout object style)
+        stroke (/ (if (= :bold (:line-type object)) (:bold-width style) (:line-width style)) 2)]
+    (path-ink-boxes (mapcat identity (concat (map :path shafts) (map :contour heads) decoration)) stroke)))
+
+(defn- frame-ink-boxes [object]
+  (let [corners (shapes/corners object)
+        [l _ r _ :as box] (v/points-box corners)]
+    (if (every? (set (v/box-corners box)) corners)
+      [box]
+      ;; Use narrow strips of a turned frame so its empty corners stay clear.
+      (let [cuts (sort (into (set (map first corners))
+                            (map #(+ l (* (- r l) (/ % 8)))) (range 1 8)))]
+        (keep (fn [[a b]]
+                (some-> corners
+                        (crossings/clip-half-plane #(- (first %) a))
+                        (crossings/clip-half-plane #(- b (first %)))
+                        v/points-box))
+              (partition 2 1 cuts))))))
+
+(defn object-ink-boxes [document id]
+  (let [{:keys [kind filled?] :as object} (get-in document [:objects id])
+        s (style document object)]
+    (cond
+      (= :arrow kind) (arrow-ink-boxes object s)
+      (artwork/embedded? object) (frame-ink-boxes object)
+      (and (= :shape kind) (not filled?))
+      (path-ink-boxes (shapes/path object s) (/ (shapes/stroke-width object s) 2))
+      (#{:shape :text :plus :bracket} kind) [(bounds document [] [id])])))
+
 (defonce ^:private bond-ink-boxes (js/WeakMap.))
 
 (defn- bond-ink-box [shape]

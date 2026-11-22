@@ -13,6 +13,7 @@
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.formats.native :as native]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.util :as v]
             [molsketch-cljs.model-test :refer [ethanol]]
             ["fs" :as fs]))
@@ -550,16 +551,25 @@
                                                       #(v/translate % [9 10]))]
                    (-> (chemistry/branch-cleanups before attachment)
                        (.then (fn [sides]
-                                (let [{:keys [preview error]} (first (filter #(= 2 (:fixed %)) sides))]
+                                (let [{:keys [preview error]} (first (filter #(= 2 (:fixed %)) sides))
+                                      [x y] (get-in preview [:nodes 8 :pos])
+                                      panel (assoc (shapes/from-corners :rectangle
+                                                                        [(- x 1) (- y 1)] [(+ x 1) (+ y 1)])
+                                                   :filled? true)
+                                      obstructed (assoc-in before [:objects (m/next-id before)] panel)]
                                   (is (some? preview) error)
                                   (is (= (select-keys (:nodes before) [1 2 3 4])
                                          (select-keys (:nodes preview) [1 2 3 4])))
                                   (is (= (get-in before [:bonds attachment]) (get-in preview [:bonds attachment])))
                                   (is (not= (get-in before [:nodes 8 :pos]) (get-in preview [:nodes 8 :pos])))
                                   (js/Promise.all #js [(chemistry/write-smiles before)
-                                                       (chemistry/write-smiles preview)]))))))))
+                                                       (chemistry/write-smiles preview)
+                                                       (chemistry/branch-cleanups obstructed attachment)]))))))))
         (.then (fn [result]
                  (is (= "C[C@H](O)CC/C=C/F" (aget result 0) (aget result 1)))
+                 (let [{:keys [preview error]} (first (filter #(= 2 (:fixed %)) (aget result 2)))]
+                   (is (nil? preview))
+                   (is (= "The cleaned branch would overlap nearby artwork" error)))
                  (done)))
         (.catch (fn [error] (is false (str error)) (done))))))
 
@@ -666,7 +676,7 @@
       (-> (chemistry/cleanup-result document selection)
           (.then (fn [{cleaned :document :keys [skipped] count :cleaned}]
                    (is (= 1 count))
-                   (is (= [{:atoms [1 2] :error "Cleaned bonds would overlap a neighbouring molecule"}] skipped))
+                   (is (= [{:atoms [1 2] :error "Cleaned geometry would overlap nearby artwork"}] skipped))
                    (is (= (select-keys (:nodes document) (range 1 7)) (select-keys (:nodes cleaned) (range 1 7))))
                    (is (approx? (get-in document [:style :bond-length])
                                 (v/distance (get-in cleaned [:nodes 7 :pos]) (get-in cleaned [:nodes 8 :pos]))))
@@ -690,6 +700,40 @@
                            (is (= (select-keys (:nodes document) [3 4]) (select-keys (:nodes cleaned) [3 4]))))))))))
         (.then (fn [_] (done)))
         (.catch (fn [error] (is false (str error)) (done))))))
+
+(deftest cleanup-clears-stationary-ink-and-keeps-existing-contacts
+  (async done
+    (let [base (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [4 0]}}) (m/connect 1 2))
+          box (fn [a b] (assoc (shapes/from-corners :rectangle a b) :filled? true))
+          panel (box [5.5 -1] [10 1])
+          note (assoc base :objects {8 {:kind :text :pos [0 0] :text "TLC"}})
+          [l top _ bottom] (drawing/bounds note [] [8])
+          note (assoc-in note [:objects 8 :pos] [(- 5.5 l) (- (/ (+ top bottom) 2))])
+          labelled (assoc-in base [:nodes 2] {:pos [4 0] :elem :O :hydrogen-count 1})
+          [_ top right bottom] (drawing/bounds labelled [2] [])
+          middle (/ (+ top bottom) 2)
+          label-blocker (box [(+ right 1) (- middle 0.6)] [(+ right 7) (+ middle 0.6)])
+          cases [[(assoc base :objects {8 panel}) true]
+                 [note true]
+                 [(assoc-in base [:nodes 8] {:pos [10 0] :elem :N}) true]
+                 [(assoc labelled :objects {8 label-blocker}) true]
+                 [(assoc base :objects {8 (assoc panel :layer -1)}) false]
+                 [(assoc base :objects {8 (box [3 -1] [10 1])}) false]
+                 [(assoc base :objects {8 (shapes/from-corners :rectangle [-12 -6] [14 6])}) false]]]
+      (-> (js/Promise.all
+           (into-array
+            (for [[document turned?] cases]
+              (-> (chemistry/clean-up document #{[:nodes 1]})
+                  (.then (fn [cleaned]
+                           (let [a (get-in cleaned [:nodes 1 :pos])
+                                 b (get-in cleaned [:nodes 2 :pos])]
+                             (is (= turned? (> (abs (v/angle (v/displacement a b))) 1)))
+                             (is (approx? (get-in document [:style :bond-length]) (v/distance a b)))
+                             (is (approx? 0 (v/distance [2 0] (chemistry/centroid [a b]))))
+                             (is (= (get-in document [:nodes 8]) (get-in cleaned [:nodes 8])))
+                             (is (= (:objects document) (:objects cleaned))))))))))
+          (.then (fn [_] (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
 
 (deftest reaction-cleanup-matches-browser-and-chemdraw-saves
   (async done

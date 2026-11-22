@@ -15,6 +15,7 @@
             [molsketch-cljs.model :as m]
             [molsketch-cljs.rdkit :as rdkit]
             [molsketch-cljs.reaction-geometry :as reaction-geometry]
+            [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.stereobonds :as stereobonds]
             [molsketch-cljs.util :as v]
             [molsketch-cljs.formats.molfile :as molfile]
@@ -700,30 +701,68 @@
         axis (mapv #(get-in document [:nodes % :pos]) (m/ends bond))]
     {:axis axis :box (v/segment-box axis radius) :radius radius}))
 
-(defn- strokes-too-close? [{[a b :as axis] :axis box :box radius :radius}
-                           {[c d :as other] :axis other-box :box other-radius :radius}]
-  (and (v/boxes-intersect? box other-box)
-       (or (crossings/crossing-point [axis other])
-           (< (min (v/distance-line-section a b c) (v/distance-line-section a b d)
-                   (v/distance-line-section c d a) (v/distance-line-section c d b))
-              (+ radius other-radius)))))
+(defn- strokes-too-close? [{[a b :as axis] :axis radius :radius}
+                           {[c d :as other] :axis other-radius :radius}]
+  (or (crossings/crossing-point [axis other])
+      (< (min (v/distance-line-section a b c) (v/distance-line-section a b d)
+              (v/distance-line-section c d a) (v/distance-line-section c d b))
+         (+ radius other-radius))))
 
-(defn- cleanup-clearance [document original ids]
-  (let [bonds (select-keys (:bonds original) ids)
-        nearby (into [] (keep (fn [[id bond]]
-                                (when-not (bonds id) (cleanup-stroke document bond))))
-                     (:bonds document))
-        original-strokes (into {} (map (fn [[id bond]] [id (cleanup-stroke original bond)])) bonds)]
+(defn- stroke-meets-box? [{[a b] :axis radius :radius} [l t r bottom :as box]]
+  (or (v/segment-intersects-box? a b box)
+      (some (fn [[x y]] (< (v/len [(max 0 (- l x) (- x r)) (max 0 (- t y) (- y bottom))]) radius)) [a b])
+      (some #(< (v/distance-line-section a b %) radius) (v/box-corners box))))
+
+(defn- ink-contact? [{:keys [axis box] :as a} {other-axis :axis other-box :box :as b}]
+  (and box other-box (v/boxes-intersect? box other-box)
+       (cond
+         (and axis other-axis) (strokes-too-close? a b)
+         axis (stroke-meets-box? a other-box)
+         other-axis (stroke-meets-box? b box)
+         :else true)))
+
+(defn- chemical-ink [document atoms bonds]
+  (into {}
+        (concat
+         (for [id atoms :let [[l t r b :as box] (drawing/bounds document [id] [])]
+               :when (and (< l r) (< t b))]
+           [[:nodes id] {:box box}])
+         (for [id bonds]
+           [[:bonds id] (cleanup-stroke document (get-in document [:bonds id]))]))))
+
+(defn- cleanup-followers [document atoms]
+  (into #{}
+        (concat
+         (for [[id {:keys [anchors]}] (:objects document)
+               :when (some #(some atoms (m/selection-nodes document [(:item %)])) (vals anchors))]
+           id)
+         (mapcat m/step-objects
+                 (filter (fn [step]
+                           (and (:follow-participants? step) (reactions/single-participant-arrow document step)
+                                (some atoms (mapcat identity (mapcat step m/reaction-molecule-roles)))))
+                         (mapcat val (:schemes document)))))))
+
+(defn- cleanup-clearance [document original atoms bonds]
+  (let [following (cleanup-followers document atoms)
+        stationary (chemical-ink document (remove atoms (keys (:nodes document)))
+                                 (remove bonds (keys (:bonds document))))
+        obstacles (into (mapv vector (vals stationary))
+                        (keep (fn [id]
+                                (when-not (or (following id) (m/background-artwork? document id))
+                                  (not-empty (mapv #(hash-map :box %) (drawing/object-ink-boxes document id))))))
+                        (keys (:objects document)))
+        before (chemical-ink original atoms bonds)]
     (fn [candidate]
-      (every? (fn [[id bond]]
-                (let [stroke (cleanup-stroke candidate bond)]
-                  ;; Preserve contacts that were already present between these bonds.
-                  (not-any? #(and (strokes-too-close? stroke %)
-                                  (not (strokes-too-close? (original-strokes id) %))) nearby)))
-              (select-keys (:bonds candidate) ids)))))
+      (every? (fn [[item ink]]
+                ;; Existing contacts remain valid. Treat an arrow or graphic
+                ;; as one obstacle even when its ink is represented in strips.
+                (not-any? (fn [regions]
+                            (and (some #(ink-contact? ink %) regions)
+                                 (not-any? #(ink-contact? (before item) %) regions))) obstacles))
+              (chemical-ink candidate atoms bonds)))))
 
 (defn- clear-cleanup-placement [document original cleaned]
-  (let [clear? (cleanup-clearance document original (keys (:bonds cleaned)))]
+  (let [clear? (cleanup-clearance document original (set (keys (:nodes cleaned))) (set (keys (:bonds cleaned))))]
     (if (clear? cleaned) cleaned
       (let [center (centroid (map :pos (vals (:nodes cleaned))))]
         (some (fn [angle]
@@ -758,8 +797,8 @@
                                                 (let [bonds (into #{} (keep (fn [[id bond]] (when (every? atoms (:nodes bond)) id)))
                                                                   (:bonds original))
                                                       candidate (place-cleaned-branch original positions side)]
-                                                  (when-not ((cleanup-clearance document original bonds) candidate)
-                                                    (throw (ex-info "The cleaned branch would overlap nearby bonds" {})))
+                                                  (when-not ((cleanup-clearance document original atoms bonds) candidate)
+                                                    (throw (ex-info "The cleaned branch would overlap nearby artwork" {})))
                                                   (verified-cleanup candidate identity graph stereo bonds))))
                                        (.then (fn [candidate]
                                                 (let [placed (-> document (update :nodes merge (:nodes candidate))
@@ -799,7 +838,7 @@
                                           (assoc :document (-> document (update :nodes merge (:nodes placed))
                                                                         (update :bonds merge (:bonds placed))))))
                                     (update result :skipped conj {:atoms (vec (sort (keys (:nodes original))))
-                                                                  :error "Cleaned bonds would overlap a neighbouring molecule"}))
+                                                                  :error "Cleaned geometry would overlap nearby artwork"}))
                              :else result))
                          {:document document :cleaned 0 :skipped []} (array-seq results))))
         (.then #(update % :document (partial m/reposition-anchored-arrows document))))))
