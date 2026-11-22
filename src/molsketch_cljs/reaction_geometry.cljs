@@ -116,10 +116,17 @@
     (concat (map #(vector :nodes %) atoms)
             (map #(vector :objects %) (m/step-objects step)))))
 
+(defn- reagent-components [document atoms]
+  (loop [remaining atoms components []]
+    (if-let [id (first remaining)]
+      (let [component (m/component document id)]
+        (when (and (get-in document [:nodes id]) (set/subset? component remaining))
+          (recur (set/difference remaining component) (conj components component))))
+      components)))
+
 (defn- condition-items [document uses {:keys [atoms object]}]
   (let [items (cond
-                (and (seq atoms) (every? (:nodes document) atoms)
-                     (= (set atoms) (m/component document (first atoms))))
+                (seq (reagent-components document (set atoms)))
                 (m/molecular-items document (set atoms))
 
                 (and (#{:text :plus} (get-in document [:objects object :kind]))
@@ -187,7 +194,8 @@
 (defn- condition-gap [style] (* 0.3 (:bond-length style)))
 
 (defn- condition-obstacles [document excluded & [moving-atoms]]
-  (let [molecules (vals (dissoc (participant-boxes document) moving-atoms))
+  (let [molecules (for [[atoms box] (participant-boxes document)
+                        :when (not (and moving-atoms (every? moving-atoms atoms)))] box)
         objects (for [[id {:keys [kind]}] (:objects document) :when (not (excluded id))]
                   (cond
                     (#{:text :plus :arrow} kind) [{:box (drawing/bounds document [] [id])}]
@@ -367,23 +375,35 @@
                     {:path path :role role :entry entry}))
                 m/reaction-condition-roles))))))
 
+(defn- reagent-entry [atoms]
+  {:atoms (vec (sort atoms))})
+
 (defn- reagent-source [document steps atoms]
-  (when-let [id (first atoms)]
-    (let [items (m/molecular-items document atoms)]
-      (when (and (= atoms (m/component document id)) (= items (m/expand-selection document items)))
-        (let [[[path step] & others] (filter (fn [[_ step]] (some atoms (m/step-atoms step))) steps)]
+  (when (seq atoms)
+    (let [items (m/molecular-items document atoms)
+          components (reagent-components document atoms)]
+      (when (and (seq components) (= items (m/expand-selection document items)))
+        (let [[[path step] & others] (filter (fn [[_ step]] (some atoms (m/step-atoms step))) steps)
+              ;; Place the selection as one footprint and retain its individual reaction entries.
+              source {:entry (reagent-entry atoms)}]
           (cond
-            (nil? path) {:entry {:atoms (vec (sort atoms))}}
+            (nil? path) (assoc source :entries (mapv reagent-entry (sort-by #(apply min %) components)))
             (and (empty? others) (not-any? #(some atoms %) (reactions/atom-roles step)))
-            (let [[match & more] (for [role m/reaction-condition-roles entry (get step role)
-                                       :when (some atoms (:atoms entry))]
-                                   {:path path :role role :entry entry})]
-              (when (and match (empty? more) (= atoms (set (get-in match [:entry :atoms])))) match))))))))
+            (let [matches (for [role m/reaction-condition-roles entry (get step role)
+                                :when (some atoms (:atoms entry))]
+                            [role entry])
+                  roles (set (map first matches))
+                  entries (mapv second matches)
+                  assigned (mapcat :atoms entries)]
+              (when (and (= 1 (count roles)) (= atoms (set assigned)) (= (count atoms) (count assigned)))
+                (assoc source :path path :role (first roles) :entries entries)))))))))
 
 (defn linked-reagent [document item]
   (when (seq (:schemes document))
-    (let [source (reagent-source document (condition-steps document) (participant document item))]
-      (when (:path source) source))))
+    (when-let [atoms (participant document item)]
+      (let [items (m/expand-selection document (m/molecular-items document atoms))
+            source (reagent-source document (condition-steps document) (m/selection-nodes document items))]
+        (when (:path source) source)))))
 
 (defn- movable-condition [document steps {:keys [object atoms]}]
   (if object (condition-source document steps object) (reagent-source document steps atoms)))
@@ -434,10 +454,10 @@
         (assoc target :frame (arrow-frame document (get-in document [:objects arrow]))
                :side role :original-side role :entry entry)))))
 
-(defn remove-condition [document {:keys [path role entry]}]
-  (cond-> document path (update-in (conj path role) #(filterv (partial not= entry) %))))
+(defn remove-condition [document {:keys [path role entry entries]}]
+  (cond-> document path (update-in (conj path role) #(into [] (remove (set (or entries [entry]))) %))))
 
-(defn- place-linked-condition [document {:keys [path role entry] :as source} destination side]
+(defn- place-linked-condition [document {:keys [path role entry entries] :as source} destination side]
   (if (= [path role] [(:path destination) side])
     document
     (let [{:keys [object atoms]} entry
@@ -445,7 +465,7 @@
           placed (if object
                    (update-in document [:objects object] #(place-condition document (:arrow destination) side % object))
                    (place-reagent document (:arrow destination) side (set atoms)))]
-      (update-in placed (conj (:path destination) side) (fnil conj []) entry))))
+      (update-in placed (conj (:path destination) side) (fnil into []) (or entries [entry])))))
 
 (defn move-condition [document entry arrow side]
   (let [steps (condition-steps document)
@@ -566,7 +586,9 @@
   (condition-destination-at document (condition-destinations document) point false nil))
 
 (defn place-imported-reagent [document {:keys [role] :as target} atoms]
-  (place-linked-condition document {:entry {:atoms (vec (sort atoms))}} target role))
+  (if-let [source (reagent-source document [] atoms)]
+    (place-linked-condition document source target role)
+    (throw (ex-info "Place complete molecules as reagents" {}))))
 
 (defn- row-offset [before after [l t r b :as box]]
   (let [center (v/box-center box)

@@ -571,7 +571,7 @@
           {linked :document :keys [selection]} (agent/execute standalone operation)]
       (is (= moved linked))
       (is (= (:selection context) selection)))
-    (is (thrown-with-msg? js/Error #"individually linked"
+    (is (thrown-with-msg? js/Error #"condition artwork"
           (agent/execute (update-in context [:document :schemes 10 1 :below] conj {:object 6}) operation)))
     (let [reagent (-> context (assoc-in [:document :nodes 16] {:pos [60 150] :elem :N})
                       (assoc-in [:document :nodes 17] {:pos [73 156] :elem :C})
@@ -584,7 +584,34 @@
       (is (> top water-bottom))
       (is (= #{{:object 7} {:atoms [16 17]}} (set (get-in turned [:schemes 10 1 :above]))))
       (is (= [[2 3]] (get-in turned [:schemes 10 1 :manual-map])))
-      (is (thrown-with-msg? js/Error #"individually linked" (agent/execute reagent (assoc command :atom 2)))))))
+      (is (thrown-with-msg? js/Error #"condition artwork" (agent/execute reagent (assoc command :atom 2)))))))
+
+(deftest transfer-a-reagent-set-with-its-existing-component-assignments
+  (let [document (assoc m/blank
+                        :nodes {1 {:pos [15 80]} 2 {:pos [100 80]} 3 {:pos [200 80]}
+                                4 {:pos [49 55] :elem :Na :charge 1}
+                                5 {:pos [75 52] :elem :Cl :charge -1}
+                                6 {:pos [152 53] :elem :N}}
+                        :objects {7 {:kind :arrow :from [28 80] :to [86 80]}
+                                  8 {:kind :arrow :from [114 80] :to [185 80]}
+                                  9 {:kind :text :text "Heat" :pos [142 105]}}
+                        :schemes {10 [{:id 11 :arrows [7] :reactants [[1]] :products [[2]]
+                                       :above [{:atoms [4 5]}]}
+                                      {:id 12 :arrows [8] :reactants [[2]] :products [[3]]
+                                       :above [{:atoms [6]}] :below [{:object 9}]}]})
+        context {:document document :selection #{} :ids {"sodium" [:nodes 4] "chloride" [:nodes 5]}}
+        command {:op "move-reaction-condition" :atoms ["sodium" "chloride"] :arrow 8 :side "below"}
+        moved (:document (agent/execute context command))
+        pos (fn [doc id] (get-in doc [:nodes id :pos]))
+        pair-offset #(v/displacement (pos % 4) (pos % 5))]
+    (is (= [] (get-in moved [:schemes 10 0 :above])))
+    (is (= [{:object 9} {:atoms [4 5]}] (get-in moved [:schemes 10 1 :below])))
+    (is (not= (pos document 4) (pos moved 4)))
+    (is (< (v/distance (pair-offset document) (pair-offset moved)) 1e-8))
+    (is (= (:objects document) (:objects moved)))
+    (is (= (select-keys (:nodes document) [1 2 3 6]) (select-keys (:nodes moved) [1 2 3 6])))
+    (doseq [atoms [[4] [4 5 2] [4 5 6]]]
+      (is (thrown-with-msg? js/Error #"condition artwork" (agent/execute context (assoc command :atoms atoms)))))))
 
 (deftest prepend-a-mapped-precursor-and-bind-the-step-artwork
   (let [step {:id 8 :reactants [[1 2]] :products [[3 4]] :arrows [7]

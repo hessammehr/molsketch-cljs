@@ -1122,10 +1122,9 @@
       state)))
 
 (defn arm-import [state fragment position & [drop-modifiers]]
-  (let [molecule? (and (seq (:nodes fragment)) (empty? (:objects fragment)) (empty? (:schemes fragment))
-                        (= 1 (count (m/components fragment))))
-        snap? (and molecule? (templates/join-sites? fragment))
-        reagent-drop? (and drop-modifiers molecule? (seq (:schemes (document state))))
+  (let [molecular? (and (seq (:nodes fragment)) (empty? (:objects fragment)) (empty? (:schemes fragment)))
+        snap? (and molecular? (= 1 (count (m/components fragment))) (templates/join-sites? fragment))
+        reagent-drop? (and drop-modifiers molecular? (seq (:schemes (document state))))
         state (arm-template state {:name "imported drawing" :fragment fragment :import-source fragment
                                    :snap? snap? :reagent-drop? reagent-drop?})
         snap-after-drop? (and drop-modifiers snap?

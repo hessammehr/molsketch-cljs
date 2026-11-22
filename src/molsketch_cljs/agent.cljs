@@ -323,7 +323,7 @@
    "attach-arrow" [:id :end :atom :bond :pair :fraction]
    "link-arrow" [:arrow :reactant :product]
    "unlink-reaction-step" [:arrow]
-   "retarget-reaction-end" [:id :end :atom :scope] "move-reaction-condition" [:id :atom :arrow :side]
+   "retarget-reaction-end" [:id :end :atom :scope] "move-reaction-condition" [:id :atom :atoms :arrow :side]
    "set-equilibrium" [:id :equilibrium-ratio :shaft-spacing]
    "translate" [:items :delta :follow-conditions] "rotate" [:items :center :angle] "scale" [:items :center :factor]
    "rotate-branch" [:bond :fixed :angle]
@@ -679,15 +679,18 @@
                                     (reaction-geometry/retarget-end document target (m/component document atom) scope)]
                                 (require! (nil? error) error)
                                 (assoc context :document document))
-      "move-reaction-condition" (let [atom (:atom command)
-                                       _ (require! (not= (some? id) (some? atom)) "Supply a caption id or a reagent atom")
-                                       entry (if atom
-                                               {:atoms (m/component document (reference context :nodes atom))}
-                                               {:object (reference context :objects id)})
+      "move-reaction-condition" (let [seeds (if-let [atom (:atom command)] [atom] (:atoms command))
+                                       _ (require! (= 1 (count (keep command [:id :atom :atoms])))
+                                                   "Supply a caption id, a reagent atom, or an array of reagent atoms")
+                                       entry (if id
+                                               {:object (reference context :objects id)}
+                                               (do (require! (and (vector? seeds) (seq seeds))
+                                                             "Supply a nonempty array of reagent atoms")
+                                                   {:atoms (into #{} (mapcat #(m/component document (reference context :nodes %))) seeds)}))
                                        arrow (reference context :objects (:arrow command))
                                        side (choice (:side command) #{:above :below} "condition side")
                                        moved (reaction-geometry/move-condition document entry arrow side)]
-                                   (require! moved "Choose standalone or individually linked condition artwork and one reaction arrow")
+                                   (require! moved "Choose a destination arrow and condition artwork that is free or belongs to one condition row")
                                    (assoc context :document moved))
       "translate" (let [selection (targets context command) delta (point (:delta command))
                         follow? (:follow-conditions command false)
