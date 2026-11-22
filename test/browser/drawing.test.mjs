@@ -3085,6 +3085,107 @@ test("resize a filled unsaturated ring fused to benzene and keep its double bond
   }
 });
 
+test("reflect a branch across a wedge without changing either stereocentre or the alkene", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const [a, b, f, cl, o, c, d, br] = [
+    [436, 330], [472, 330], [418, 299], [418, 361], [490, 299], [490, 361], [526, 361], [544, 392],
+  ];
+  await tool("Wedge bond");
+  await drag(b, a);
+  await drag(a, f);
+  await tool("Bond");
+  await drag(a, cl);
+  await drag(b, o);
+  await drag(b, c);
+  await tool("Double bond");
+  await drag(c, d);
+  await tool("Bond");
+  await drag(d, br);
+  await countBonds(7);
+  await tool("Select");
+  for (const [at, key, label] of [[f, "f", "F"], [cl, "Shift+c", "Cl"], [o, "o", "OH"], [br, "b", "Br"]]) {
+    await page.mouse.move(...await point(at));
+    await canvas.press(key);
+    await canvas.getByText(label, { exact: false }).first().waitFor();
+  }
+  await click(790, 470);
+  const save = format => saveChainFixture(page, tools, "reflected-stereochemical-branch", format);
+  const originalChemistry = (await save("smiles")).buffer.toString().trim();
+  assert.equal((originalChemistry.match(/@@?/g) ?? []).length, 2);
+  assert.match(originalChemistry, /[/\\]C=C[/\\]/);
+  const read = input => new DOMParser().parseFromString(input.buffer.toString(), "application/xml");
+  const before = read(await saveChainFixture(page, tools, "before-reflecting-stereochemical-branch", "cdxml"));
+  const ink = () => canvas.locator("[data-bond]").evaluateAll(groups => groups.map(group => group.innerHTML));
+  const start = await ink();
+  const controls = page.getByRole("group", { name: "Reflect branch", exact: true });
+  const axis = canvas.locator("[data-branch-reflection-axis]");
+  const menu = page.getByRole("menu", { name: "Bond options" });
+  const begin = async () => {
+    await canvas.click({ button: "right", position: { x: 454, y: 330 } });
+    await menu.getByRole("menuitem", { name: "Reflect branch…", exact: true }).click();
+    await axis.waitFor({ state: "attached" });
+    await controls.getByRole("button", { name: "Switch end", exact: true }).waitFor();
+  };
+  await begin();
+  const fixB = await canvas.locator("[data-branch-pivot]").getAttribute("data-branch-pivot");
+  assert.notDeepEqual(await ink(), start);
+  await canvas.press("ArrowRight");
+  await canvas.locator(`[data-branch-moving="${fixB}"]`).waitFor();
+  const reversed = await ink();
+  assert.notDeepEqual(reversed, start);
+  await screenshot(page, "reflect-branch-preview.png");
+  await canvas.press("Escape");
+  await controls.waitFor({ state: "detached" });
+  assert.deepEqual(await ink(), start);
+  await begin();
+  await controls.getByRole("button", { name: "Switch end", exact: true }).click();
+  await controls.getByRole("button", { name: "Apply", exact: true }).click();
+  await controls.waitFor({ state: "detached" });
+  assert.deepEqual(await ink(), reversed);
+  await canvas.press("ControlOrMeta+z");
+  await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await ink(), start);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await page.getByRole("status").getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await ink(), reversed);
+  assert.equal((await save("smiles")).buffer.toString().trim(), originalChemistry);
+
+  const xml = await save("cdxml");
+  const after = read(xml);
+  const positions = doc => new Map([...doc.getElementsByTagName("n")].map(n =>
+    [n.getAttribute("id"), n.getAttribute("p").split(" ").map(Number)]));
+  const old = positions(before), moved = positions(after);
+  const source = [...before.getElementsByTagName("b")];
+  const output = [...after.getElementsByTagName("b")];
+  const attachment = output[0];
+  assert.equal(attachment.getAttribute("Display"), "WedgedHashBegin");
+  assert.equal(output[1].getAttribute("Display"), source[1].getAttribute("Display"));
+  const y = old.get(attachment.getAttribute("B"))[1];
+  for (const id of ["B", "E"].map(end => attachment.getAttribute(end))) assert.deepEqual(moved.get(id), old.get(id));
+  for (const element of [9, 17, 8, 35]) {
+    const atom = [...after.getElementsByTagName("n")].find(n => Number(n.getAttribute("Element")) === element);
+    const id = atom.getAttribute("id");
+    near(moved.get(id)[0], old.get(id)[0]);
+    near(moved.get(id)[1], element === 9 || element === 17 ? old.get(id)[1] : 2 * y - old.get(id)[1]);
+  }
+  for (const bond of output) {
+    const ids = ["B", "E"].map(end => bond.getAttribute(end));
+    const length = points => Math.hypot(...points.get(ids[0]).map((v, i) => v - points.get(ids[1])[i]));
+    near(length(moved), length(old));
+  }
+  const binary = await save("cdx");
+  const svg = await save("svg");
+  for (const input of [xml, binary, svg]) {
+    await tools.getByText("File", { exact: true }).click();
+    await tool("New drawing");
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await countBonds(7);
+    assert.equal((await save("smiles")).buffer.toString().trim(), originalChemistry);
+  }
+});
+
 test("rotate an ethyl branch without moving the ring or stretching a bond", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Ring");

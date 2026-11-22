@@ -382,6 +382,27 @@
   (when-let [sides (pivot-sides document id)]
     (filterv #(not= [0 0] (:limits %)) sides)))
 
+(defn- mirror-in-bond [document {:keys [fixed moving]}]
+  (let [origin (get-in document [:nodes fixed :pos])
+        end (get-in document [:nodes moving :pos])
+        axis (v/normalize (v/displacement origin end) 1)]
+    (fn [point]
+      (if (or (= point end) (= point origin)) point
+        (let [offset (v/displacement origin point)
+              along (v/scale axis (* 2 (v/inner-product offset axis)))]
+          (v/translate origin (v/displacement offset along)))))))
+
+(defn branch-reflection-sides [document id]
+  (let [bond (get-in document [:bonds id])]
+    (when (and bond (= 1 (:order bond 1)) (not (m/dative-bond? bond)))
+      (filterv (fn [{:keys [atoms] :as side}]
+                 (let [mirror (mirror-in-bond document side)]
+                   (some (fn [atom]
+                           (let [p (get-in document [:nodes atom :pos])]
+                             (> (v/distance-squared p (mirror p)) 1e-12)))
+                         atoms)))
+               (separable-bond-sides document id)))))
+
 (defn branch-copy-side [document id root]
   (when-let [bond (get-in document [:bonds id])]
     (when (m/plain-single-bond? bond)
@@ -1091,20 +1112,21 @@
                                         (and (= axis :x) (contains? node :label-reverse?)) (update :label-reverse? not))))) result ids)]
     (mechanism-arrows/refit-transformed-anchors document (reflect-bonds result ids))))
 
-(defn flip-alkene-side [document {:keys [fixed moving atoms]}]
-  (let [origin (get-in document [:nodes fixed :pos])
-        end (get-in document [:nodes moving :pos])
-        axis (v/normalize (v/displacement origin end) 1)
-        mirror (fn [point]
-                 (if (= end point) point
-                   (let [offset (v/displacement origin point)
-                         along (v/scale axis (* 2 (v/inner-product offset axis)))]
-                     (v/translate origin (v/displacement offset along)))))
-        selection (into #{} (map #(vector :nodes %)) atoms)
-        transformed (transform-artwork document selection mirror)
-        adjusted (reduce #(update-in %1 [:nodes %2] abbreviations/reflect-hidden) transformed atoms)]
+(defn- mirror-side [document {:keys [moving atoms] :as side} attachment]
+  (let [selection (into #{} (map #(vector :nodes %)) atoms)
+        transformed (transform-artwork document selection (mirror-in-bond document side))
+        adjusted (reduce #(update-in %1 [:nodes %2] abbreviations/reflect-hidden) transformed atoms)
+        adjusted (cond-> (reflect-bonds adjusted atoms)
+                   (= moving (m/wedged-atom (get-in document [:bonds attachment])))
+                   (update-in [:bonds attachment] m/reflect-bond))]
     (mechanism-arrows/refit-transformed-anchors document
-      (drawing/reflow-imported-labels document (reflect-bonds adjusted atoms) atoms))))
+      (drawing/reflow-imported-labels document adjusted atoms))))
+
+(defn flip-alkene-side [document side]
+  (mirror-side document side nil))
+
+(defn reflect-branch-side [document id side]
+  (mirror-side document side id))
 
 (defn- include-linked-conditions [document parts & [stationary]]
   (if-not (seq (:schemes document)) parts

@@ -561,12 +561,13 @@
   (swap! app-state (if apply? editor/place-branch editor/cancel))
   (some-> @svg-element .focus))
 
-(defn begin-alkene-flip! [{:keys [app-state]} id]
-  (let [{:keys [base request]} (:branch-edit (swap! app-state editor/begin-alkene-flip))]
+(defn begin-branch-preview! [{:keys [app-state]} id operation]
+  (let [{:keys [base request]} (:branch-edit (swap! app-state editor/begin-branch-preview operation))
+        preview (case operation :flip-alkene chemistry/alkene-flips :reflect chemistry/branch-reflections)]
     (-> (js/Promise.resolve)
-        (.then #(chemistry/alkene-flips base id))
-        (.then #(swap! app-state editor/finish-alkene-preview request % nil))
-        (.catch #(swap! app-state editor/finish-alkene-preview request nil (.-message %))))))
+        (.then #(preview base id))
+        (.then #(swap! app-state editor/finish-branch-preview request % nil))
+        (.catch #(swap! app-state editor/finish-branch-preview request nil (.-message %))))))
 
 (defn change-stereocentre! [{:keys [app-state]} id action]
   (let [[edit message] (case action
@@ -745,9 +746,9 @@
             (:alternative-edit state) (placement-key session event key lower command finish-alternative-group!)
             (:branch-edit state)
             (if-let [direction (when-not command ({"ArrowLeft" 1 "ArrowRight" -1} key))]
-              (do (if (get-in state [:branch-edit :flip-alkene?])
-                    (swap! app-state editor/switch-branch-end)
-                    (swap! app-state editor/step-branch-angle (* direction (if (.-altKey event) 1 30))))
+              (do (if (= :rotate (get-in state [:branch-edit :operation]))
+                    (swap! app-state editor/step-branch-angle (* direction (if (.-altKey event) 1 30)))
+                    (swap! app-state editor/switch-branch-end))
                   true)
               (placement-key session event key lower command finish-branch!))
             (and (= key "?") (not command))
@@ -2411,23 +2412,28 @@
                  (when (and hover (<= rank valence) (not (some #{hover} ports))) (str " · next rank " rank))
                  (when (alternatives/ready? valence counts) " · Enter to define")))))
 
-(defn branch-controls [{:keys [app-state svg-element] :as session} {:keys [sides angle flip-alkene? preview]}]
-  [:div.tool-controls {:role "group" :aria-label (if flip-alkene? "Flip alkene geometry" "Rotate branch")}
+(defn branch-controls [{:keys [app-state svg-element] :as session} {:keys [sides angle operation preview]}]
+  [:div.tool-controls {:role "group" :aria-label (case operation :flip-alkene "Flip alkene geometry"
+                                                               :reflect "Reflect branch" "Rotate branch")}
    (when (= 2 (count sides))
-     [:button {:type "button" :title (if flip-alkene? "Flip the other end of the double bond (←/→)"
-                                                       "Rotate the other side of the bond")
+     [:button {:type "button" :title (case operation :flip-alkene "Flip the other end of the double bond (←/→)"
+                                                   :reflect "Reflect the other branch (←/→)"
+                                                   "Rotate the other side of the bond")
                :on-click #(do (swap! app-state editor/switch-branch-end)
                               (some-> @svg-element .focus))}
       "Switch end"])
-   [:button {:type "button" :title "Enter" :disabled (if flip-alkene? (nil? preview) (zero? angle))
+   [:button {:type "button" :title "Enter" :disabled (if (= operation :rotate) (zero? angle) (nil? preview))
              :on-click #(finish-branch! session true)} "Apply"]
    [:button {:type "button" :title "Esc" :on-click #(finish-branch! session false)} "Cancel"]])
 
-(defn branch-overlay [document {{:keys [fixed moving]} :side} zoom]
+(defn branch-overlay [document {{:keys [fixed moving]} :side :keys [operation]} zoom]
   (let [[x y] (get-in document [:nodes fixed :pos])
         [end-x end-y] (get-in document [:nodes moving :pos])]
     [:g {:pointer-events "none" :fill "none" :stroke "#178478" :stroke-width (/ 1.4 zoom)}
      [:circle {:data-branch-pivot fixed :cx x :cy y :r (/ 7 zoom)}]
+     (when (= :reflect operation)
+       [:line {:data-branch-reflection-axis true :x1 x :y1 y :x2 end-x :y2 end-y
+               :stroke-dasharray (str (/ 3 zoom) " " (/ 2 zoom))}])
      [:circle {:data-branch-moving moving :cx end-x :cy end-y :r (/ 5 zoom) :opacity 0.65}]]))
 
 (defn equilibrium-balance [{:keys [app-state svg-element]} state]
@@ -2954,7 +2960,7 @@
           [molecular-properties-panel session panel]))
       (when-let [menu (:item-menu state)]
         [item-menu/panel session menu brush-options brush-previews
-         #(edit-item! session) #(clean! session true) #(begin-alkene-flip! session %)
+         #(edit-item! session) #(clean! session true) #(begin-branch-preview! session %1 %2)
          #(change-stereocentre! session %1 %2) #(depict-aromatic! session :toggle %)
          #(set-cip-visibility! session %1 %2) #(show-molecular-properties! session %)])
       (when (and (empty? (:nodes document)) (empty? (:objects document)) (not (editor/import-placement? state)))
@@ -3002,8 +3008,10 @@
              (:reaction-spacing-message branch)
              (when branch
                (cond
-                 (:flip-alkene? branch) (if (:preview branch) "Click or press Enter to flip · Esc cancels"
-                                           "Checking alkene geometry…")
+                 (= :flip-alkene (:operation branch)) (if (:preview branch) "Click or press Enter to flip · Esc cancels"
+                                                         "Checking alkene geometry…")
+                 (= :reflect (:operation branch)) (if (:preview branch) "Click or press Enter to reflect · Esc cancels"
+                                                     "Checking branch stereochemistry…")
                  (:limited? branch) "Limited by stereochemistry · Click or press Enter to apply"
                  :else "Move pointer or use ← → · Alt/Option for fine adjustment · Click or Enter to apply"))
              (when-let [placement (:reaction-extension state)] (editor/extension-status placement))

@@ -303,6 +303,7 @@
    "set-equilibrium" [:id :equilibrium-ratio :shaft-spacing]
    "translate" [:items :delta :follow-conditions] "rotate" [:items :center :angle] "scale" [:items :center :factor]
    "rotate-branch" [:bond :fixed :angle]
+   "reflect-branch" [:bond :fixed]
    "resize-bond" [:bond :fixed :length]
    "insert-bond-atom" [:bond :element :fixed :bend :id]
    "remove-linker" [:atom :fixed :id]
@@ -658,13 +659,15 @@
                             length (finite-number (:length command) "Bond length")
                             fixed (when (contains? command :fixed) (reference context :nodes (:fixed command)))]
                         (update context :document arrange/resize-bond bond length fixed))
-      "flip-alkene" (let [bond (reference context :bonds (:bond command))
-                          fixed (when (contains? command :fixed) (reference context :nodes (:fixed command)))]
-                      (-> (chemistry/alkene-flips document bond)
-                          (.then (fn [sides]
-                                   (let [side (if fixed (some #(when (= fixed (:fixed %)) %) sides) (first sides))]
-                                     (require! side "Choose a fixed end that preserves neighbouring stereochemistry")
-                                     (assoc context :document (:preview side)))))))
+      ("flip-alkene" "reflect-branch")
+      (let [bond (reference context :bonds (:bond command))
+            fixed (when (contains? command :fixed) (reference context :nodes (:fixed command)))
+            preview (if (= op "reflect-branch") chemistry/branch-reflections chemistry/alkene-flips)]
+        (-> (preview document bond)
+            (.then (fn [sides]
+                     (let [side (if fixed (some #(when (= fixed (:fixed %)) %) sides) (first sides))]
+                       (require! side "Choose a fixed end that preserves neighbouring stereochemistry")
+                       (assoc context :document (:preview side)))))))
       "scale" (let [selection (targets context command)
                     origin (some-> (:center command) point)
                     factor (finite-number (:factor command) "Scale")]

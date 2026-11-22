@@ -163,8 +163,10 @@
     (:stereocentre-edit state) (assoc :message "Stereocentre edit cancelled")
     (:nudge state) (assoc :message "Move cancelled")
     (:alignment state) (assoc :message "Alignment cancelled")
-    (:branch-edit state) (assoc :message (if (get-in state [:branch-edit :flip-alkene?])
-                                           "Alkene flip cancelled" "Branch rotation cancelled"))
+    (:branch-edit state) (assoc :message (case (get-in state [:branch-edit :operation])
+                                           :flip-alkene "Alkene flip cancelled"
+                                           :reflect "Branch reflection cancelled"
+                                           "Branch rotation cancelled"))
     (:reaction-extension state) (assoc :message "Step placement cancelled")
     (#{:bond :chain :ring :shape :template :box :lasso} (get-in state [:gesture :mode]))
     (assoc :selection (get-in state [:gesture :before-selection]))))
@@ -836,16 +838,16 @@
   (let [state (cancel state)
         base (document state)]
     (if-let [sides (seq (arrange/branch-sides base id))]
-      (assoc state :branch-edit {:base base :sides (vec sides) :side (first sides) :angle 0}
+      (assoc state :branch-edit {:base base :operation :rotate :sides (vec sides) :side (first sides) :angle 0}
              :tool :select :hover nil :message nil)
       (assoc state :message "Choose a single bond that can pivot"))))
 
-(defn begin-alkene-flip [state]
+(defn begin-branch-preview [state operation]
   (let [state (cancel state)]
-    (assoc state :branch-edit {:base (document state) :flip-alkene? true :request (js-obj)}
+    (assoc state :branch-edit {:base (document state) :operation operation :request (js-obj)}
            :tool :select :hover nil :message nil)))
 
-(defn finish-alkene-preview [state request sides error]
+(defn finish-branch-preview [state request sides error]
   (let [draft (:branch-edit state)]
     (cond
       (not (identical? request (:request draft))) state
@@ -877,10 +879,10 @@
   (update state :branch-edit #(branch-motion (:base %) % requested)))
 
 (defn- preview-branch [state point {:keys [alt]}]
-  (let [{:keys [base side flip-alkene?]} (:branch-edit state)
+  (let [{:keys [base side operation]} (:branch-edit state)
         {:keys [fixed moving]} side
         pivot (get-in base [:nodes fixed :pos])
-        offset (when (and point (not flip-alkene?)) (v/displacement pivot point))]
+        offset (when (and point (= operation :rotate)) (v/displacement pivot point))]
     (if (and offset (> (v/len offset) (/ 4 (get-in state [:view :zoom]))))
       (let [initial (v/displacement pivot (get-in base [:nodes moving :pos]))
             delta (v/signed-angle (- (v/angle offset) (v/angle initial)))]
@@ -893,13 +895,16 @@
     (set-branch-angle (update state :branch-edit dissoc :pointing?) (+ angle delta))))
 
 (defn place-branch [state]
-  (let [{:keys [base preview angle flip-alkene?]} (:branch-edit state)]
+  (let [{:keys [base preview angle operation]} (:branch-edit state)]
     (cond
       (not= base (get-in state [:history :present]))
       (assoc (cancel state) :message "The drawing changed. Start the geometry edit again.")
-      flip-alkene? (if preview (assoc (commit state preview) :message "Alkene geometry flipped") state)
-      (zero? angle) (dissoc state :branch-edit)
-      :else (assoc (commit state preview) :message "Branch rotated"))))
+      (and (= operation :rotate) (zero? angle)) (dissoc state :branch-edit)
+      preview (assoc (commit state preview) :message
+                     (case operation :flip-alkene "Alkene geometry flipped"
+                                     :reflect "Branch reflected"
+                                     "Branch rotated"))
+      :else state)))
 
 (defn ring-target [state point]
   (let [doc (document state)

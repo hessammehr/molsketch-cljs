@@ -259,18 +259,22 @@
                              (when-not result (throw (ex-info "Changing the hydrogens would alter the chemistry or stereochemistry" {})))
                              {:document result :count total})))))))))))
 
+(defn- geometry-stereo-table [graph]
+  (with-molecule (molfile/write-v3000 graph)
+    (fn [^js molecule]
+      (select-keys (get-in (js->clj (js/JSON.parse (.get_json molecule)) :keywordize-keys true) [:molecules 0])
+                   [:atoms :bonds :stereoGroups]))))
+
 (defn- alkene-signature [document selection ends]
   (let [graph (require-chemical-graph (m/selected-document document selection))
         ;; V3000 numbering is stable for both layouts. Compare each atom and bond in place.
         indices (zipmap (sort (keys (:nodes graph))) (range))
         target (set (map indices ends))]
-    (with-molecule (molfile/write-v3000 graph)
-      (fn [^js molecule]
-        (let [table (get-in (js->clj (js/JSON.parse (.get_json molecule)) :keywordize-keys true) [:molecules 0])
-              index (first (keep-indexed (fn [i b] (when (= target (set (:atoms b))) i)) (:bonds table)))]
-          {:stereo (get-in table [:bonds index :stereo])
-           :table (-> (select-keys table [:atoms :bonds :stereoGroups])
-                      (update :bonds #(if (some? index) (update % index dissoc :stereo) %)))})))))
+    (-> (geometry-stereo-table graph)
+        (.then (fn [table]
+                 (let [index (first (keep-indexed (fn [i b] (when (= target (set (:atoms b))) i)) (:bonds table)))]
+                   {:stereo (get-in table [:bonds index :stereo])
+                    :table (cond-> table (some? index) (update-in [:bonds index] dissoc :stereo))}))))))
 
 (defn alkene-flips [document id]
   (let [sides (arrange/alkene-sides document id)
@@ -294,6 +298,24 @@
         (.then (fn [verified]
                  (or (not-empty (filterv some? (array-seq verified)))
                      (throw (ex-info "The flip would change neighbouring stereochemistry" {}))))))))
+
+(defn branch-reflections [document id]
+  (let [sides (arrange/branch-reflection-sides document id)]
+    (when-not (seq sides)
+      (throw (ex-info "Choose a non-ring single bond with a branch off its axis" {})))
+    (let [selection (into #{} (map #(vector :nodes %))
+                          (m/component document (:fixed (first sides))))
+          signature #(geometry-stereo-table (require-chemical-graph (m/selected-document % selection)))]
+      (-> (signature document)
+          (.then (fn [expected]
+                   (let [verify (fn [side]
+                                  (let [reflected (arrange/reflect-branch-side document id side)
+                                        preview (reaction-geometry/follow-edited-participants document reflected)]
+                                    (.then (signature preview) #(when (= expected %) (assoc side :preview preview)))))]
+                     (js/Promise.all (into-array (map verify sides))))))
+          (.then (fn [verified]
+                   (or (not-empty (filterv some? (array-seq verified)))
+                       (throw (ex-info "Reflecting this branch would change its stereochemistry" {})))))))))
 
 (defn- tetrahedral-signature [document selection id]
   (let [graph (require-chemical-graph (m/selected-document document selection))

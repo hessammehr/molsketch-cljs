@@ -128,7 +128,7 @@
                :on-click #(choose! session #{target} edit! true)}
       "Edit arrow…"]]))
 
-(defn- atom-bond-actions [{:keys [app-state] :as session} target multiple? order-actions options previews edit! clean! flip! stereo! cip! properties!]
+(defn- atom-bond-actions [{:keys [app-state] :as session} target multiple? order-actions options previews edit! clean! branch-preview! stereo! cip! properties!]
   (let [state @app-state
         document (editor/document state)
         atom? (= :nodes (first target))
@@ -248,6 +248,10 @@
        [:button {:type "button" :role "menuitem"
                  :on-click #(choose (fn [] (swap! app-state editor/begin-branch-edit (second target))) false)}
         "Rotate branch…"])
+     (when (and (not atom?) (seq (arrange/branch-reflection-sides document (second target))))
+       [:button {:type "button" :role "menuitem"
+                 :on-click #(choose (fn [] (branch-preview! (second target) :reflect)) false)}
+        "Reflect branch…"])
      (when branch
        [:button {:type "button" :role "menuitem"
                  :on-click #(choose (fn [] (swap! app-state editor/arm-branch-placement (second target) branch false)) false)}
@@ -257,7 +261,8 @@
                  :on-click #(choose (fn [] (swap! app-state editor/arm-branch-placement (second target) branch true)) false)}
         "Move branch to atom…"])
      (when (and (not atom?) (seq (arrange/alkene-sides document (second target))))
-       [:button {:type "button" :role "menuitem" :on-click #(choose (fn [] (flip! (second target))) false)}
+       [:button {:type "button" :role "menuitem"
+                 :on-click #(choose (fn [] (branch-preview! (second target) :flip-alkene)) false)}
         "Flip alkene geometry…"])
      (when-not (or multiple? abbreviation) inspect)]))
 
@@ -351,7 +356,7 @@
       "Toggle transition-state double dagger"]]))
 
 (defn panel [{:keys [app-state] :as session} {:keys [target targets style ring crossings] :as menu}
-             options previews edit! clean! flip! stereo! aromatic! cip! properties!]
+             options previews edit! clean! branch-preview! stereo! aromatic! cip! properties!]
   (let [document (editor/document @app-state)
         kind (if ring :ring (item-kind document target))
         [_ id] target
@@ -367,7 +372,7 @@
      (when multiple? [target-choices app-state document menu])
      (case kind
        (:atom :bond) [atom-bond-actions session target multiple? (when (= :bond kind) (crossing-actions session document target crossings))
-                      options previews edit! clean! flip! stereo! cip! properties!]
+                      options previews edit! clean! branch-preview! stereo! cip! properties!]
        :arrow [arrow-actions session target (not multiple?) edit!]
        :ring [:button {:type "button" :role "menuitem" :title "M" :auto-focus true
                        :on-click #(do (close! session) (aromatic! ring))}

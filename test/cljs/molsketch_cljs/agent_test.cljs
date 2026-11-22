@@ -572,6 +572,33 @@
     (is (= [nil 1] (properties (set-atom negative {:charge nil}))))
     (is (= [-1 1] (properties (set-atom context {:charge -1 :hydrogen-count 1}))))))
 
+(deftest reflect-branch-matches-the-pointer-and-the-native-resaves
+  (async done
+    (let [input "test/fixtures/transfer/"
+          name "reflected-stereochemical-branch"
+          read-xml #(cdxml/read (fs/readFileSync (str % ".cdxml") "utf8"))
+          before (read-xml (str input "before-reflecting-stereochemical-branch"))
+          expected (read-xml (str input name))
+          native (read-xml (str "test/fixtures/native/" name))
+          binary (-> (fs/readFileSync (str "test/fixtures/native/" name ".cdx")) cdx/read chemdraw/read)
+          [bond attachment] (first (sort-by key (:bonds before)))
+          [root fixed] (m/ends attachment)
+          command {:op "reflect-branch" :bond bond :fixed fixed}
+          pos #(get-in %1 [:nodes %2 :pos])]
+      (-> (agent/apply-plan before #{} (plan before #{} [command]))
+          (.then (fn [{edited :document}]
+                   (is (= (pos before root) (pos edited root)))
+                   (is (= (pos before fixed) (pos edited fixed)))
+                   (is (= :hash (get-in edited [:bonds bond :display])))
+                   (doseq [[document tolerance] [[edited 1e-8] [native 0.004] [binary 0.004]]
+                           id (keys (:nodes expected))]
+                     (is (< (v/distance (pos expected id) (pos document id)) tolerance)))
+                   (js/Promise.all (into-array (map chemistry/write-smiles [before edited native binary])))))
+          (.then (fn [values]
+                   (is (= (repeat 4 "O[C@@H](/C=C/Br)[C@H](F)Cl") (seq values)))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
 (deftest ecdysteroid-branch-and-charge-work-in-one-atomic-plan
   (async done
     (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/standalone-ecdysteroid.cdxml" "utf8"))
