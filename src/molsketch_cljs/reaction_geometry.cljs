@@ -645,7 +645,7 @@
         :else {:document (follow-step-arrow document (assoc-in document path step) id arrow
                                             (condition-rows document #{id} #{}))}))))
 
-(defn prepare-intermediate [document id]
+(defn prepare-step-edit [document id]
   (let [target (reaction-end document id :from)
         uses (frequencies (mapcat :arrows (mapcat val (:schemes document))))]
     (when-not (and target (= 1 (uses id)))
@@ -662,6 +662,36 @@
                   (update lanes (if (reactants molecule) :reactants :products) conj id)
                   (reduced nil))))
             {:reactants [] :products []} (:pluses step))))
+
+(defn removable-participants [step]
+  (into {} (for [role m/reaction-molecule-roles
+                 :let [molecules (step role)] :when (next molecules)
+                 atoms molecules]
+             [(set atoms) role])))
+
+(defn unlink-participant [document {:keys [arrow step path layout] :as target} molecule]
+  (let [{:keys [boxes ends]} @layout
+        box (boxes molecule)
+        role ((removable-participants step) molecule)]
+    (if-not (and box role)
+      {:molecule-box box :error "Choose a side with another reactant or product to keep"}
+      (let [detached (into {} (keep (fn [id]
+                                      (when (reactions/plus-sign? (get-in document [:objects id]))
+                                        (let [box (drawing/bounds document [] [id])
+                                              [pair] (separator-pair boxes step arrow (v/box-center box))]
+                                          (when (some #{molecule} pair) [id box]))))) (:pluses step))
+            revised (-> step (update role #(filterv (fn [atoms] (not= molecule (set atoms))) %))
+                        (update :pluses #(filterv (complement detached) %)))
+            roles (reactions/atom-roles revised)
+            revised (reactions/update-maps revised #(filterv (partial reactions/valid-pair? roles) %))
+            next-ends (end-molecules boxes revised arrow)
+            refit (when (and (:follow-participants? step) (not= next-ends ends))
+                    (fit-reaction-step document (assoc target :step revised) boxes next-ends))
+            manual? (boolean (:error refit))]
+        {:document (or (:document refit)
+                       (assoc-in document path (cond-> revised manual? (dissoc :follow-participants?))))
+         :role role :molecule-box box :detached-boxes detached :manual? manual?
+         :selection #{[:objects (:id target)]}}))))
 
 (defn insert-intermediate [document {:keys [id arrow step path layout] :as target} molecule]
   (let [{:keys [boxes ends]} @layout

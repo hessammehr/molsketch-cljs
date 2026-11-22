@@ -19408,6 +19408,121 @@ test("place a plus sign to add a co-reactant to an existing two-step route", asy
   }
 });
 
+test("unlink an extra participant directly from a reaction arrow", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  for (const [name, x] of [["5-ring", 125], ["Ring", 303], ["Benzene", 625], ["5-ring", 948]]) {
+    await tool(name);
+    await click(x, 271);
+  }
+  await countBonds(22);
+  const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  const shaftMidpoint = () => shafts.first().evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await arrowStyle(tools, "Straight arrow");
+  await drag([303, 271], [625, 271]);
+  await drag([625, 271], [948, 271]);
+  await shafts.nth(1).waitFor({ state: "attached" });
+  await page.getByRole("button", { name: "Plus sign", exact: true }).click();
+  await page.mouse.move(...await point([214, 269]));
+  await canvas.locator('[data-plus-link="reactants"]').waitFor();
+  await click(214, 269);
+  await tool("Text");
+  await page.mouse.click(...await shaftMidpoint());
+  const condition = page.getByRole("dialog", { name: "Add reaction condition" });
+  await condition.getByRole("textbox", { name: "Reaction condition" }).fill("Heat");
+  await condition.getByRole("button", { name: "Place", exact: true }).click();
+  await condition.waitFor({ state: "detached" });
+  const status = page.getByRole("status");
+  const heat = canvas.getByText("Heat", { exact: true });
+  const geometry = async () => ({
+    bonds: await lineGeometry(canvas),
+    arrows: await shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d"))),
+    caption: await heat.boundingBox(),
+  });
+  const before = await geometry();
+  const save = format => saveChainFixture(page, tools, "unlinked-co-reactant", format);
+  const readSteps = data => Array.from(new DOMParser().parseFromString(data.buffer.toString(), "application/xml")
+    .getElementsByTagName("step"));
+  const identity = async () => (await save("smiles")).buffer.toString().trim().split(/\n/);
+  const initial = await identity();
+  assert.equal(initial.length, 2);
+  assert.deepEqual(initial[0].split(">>")[0].split(".").sort(), ["C1CCCCC1", "C1CCCC1"].sort());
+  const linkedSnapshot = await saveChainFixture(page, tools, "unlinked-co-reactant-before", "cdxml");
+  const [first] = readSteps(linkedSnapshot);
+  assert.ok(first.getAttribute("ReactionStepPlusses"));
+  const panel = page.getByRole("region", { name: "Unlink reaction participant" });
+  const start = async () => {
+    await tool("Select");
+    await page.mouse.click(...await shaftMidpoint(), { button: "right" });
+    await page.getByRole("menuitem", { name: "Unlink participant…", exact: true }).click();
+    await panel.waitFor();
+    assert.equal(await canvas.locator("[data-removable-participant]").count(), 2);
+  };
+  const ready = canvas.locator('[data-reaction-placement="ready"]');
+  await start();
+  await page.mouse.move(...await point([625, 271]));
+  await canvas.locator('[data-reaction-placement="blocked"]').waitFor();
+  assert.equal(await panel.getByRole("button", { name: "Unlink participant" }).isDisabled(), true);
+  await page.mouse.move(...await point([125, 271]));
+  await ready.waitFor();
+  await canvas.locator("[data-detached-separator]").waitFor();
+  await screenshot(page, "unlink-participant-preview.png");
+  await page.keyboard.press("Escape");
+  await panel.waitFor({ state: "detached" });
+  assert.deepEqual(await identity(), initial);
+  assert.deepEqual(await geometry(), before);
+
+  await start();
+  await page.mouse.move(...await point([303, 271]));
+  await status.getByText(/Arrow will stay in place/).waitFor();
+  await click(303, 271);
+  await status.getByText("Reactant unlinked · Arrow stays in place", { exact: true }).waitFor();
+  assert.deepEqual(await identity(), ["C1CCCC1>>c1ccccc1", initial[1], "C1CCCCC1"]);
+  assert.deepEqual(await geometry(), before);
+  await page.getByRole("button", { name: "Follow molecules", exact: true, pressed: false }).waitFor();
+  await canvas.press("ControlOrMeta+z");
+  assert.deepEqual(await identity(), initial);
+
+  await start();
+  await page.mouse.move(...await point([125, 271]));
+  await ready.waitFor();
+  await page.keyboard.press("Enter");
+  await panel.waitFor({ state: "detached" });
+  const expected = ["C1CCCCC1>>c1ccccc1", initial[1], "C1CCCC1"];
+  assert.deepEqual(await identity(), expected);
+  assert.deepEqual(await geometry(), before);
+  await page.getByRole("button", { name: "Follow molecules", exact: true, pressed: true }).waitFor();
+  await canvas.press("ControlOrMeta+z");
+  assert.deepEqual(await identity(), initial);
+  await canvas.press("ControlOrMeta+Shift+z");
+  assert.deepEqual(await identity(), expected);
+  await click(1060, 428);
+  await screenshot(page, "unlinked-co-reactant.png");
+
+  const files = [];
+  for (const format of ["cdxml", "cdx", "svg"]) files.push(await save(format));
+  const [newFirst, newSecond] = readSteps(files[0]);
+  assert.equal(Array.from(newFirst.ownerDocument.getElementsByTagName("t"))
+    .filter(caption => caption.textContent === "+").length, 1);
+  assert.equal(newFirst.hasAttribute("ReactionStepPlusses"), false);
+  assert.equal(newFirst.getAttribute("ReactionStepObjectsAboveArrow"), first.getAttribute("ReactionStepObjectsAboveArrow"));
+  assert.equal(newSecond.getAttribute("ReactionStepReactants"), readSteps(linkedSnapshot)[1].getAttribute("ReactionStepReactants"));
+  files.push({ name: "unlinked-co-reactant-native.cdx", mimeType: "application/octet-stream",
+    buffer: await readFile(new URL("../fixtures/native/unlinked-co-reactant.cdx", import.meta.url)) });
+  for (const file of files) {
+    await tools.getByText("File", { exact: true }).click();
+    await tool("New drawing");
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await countBonds(22);
+    assert.deepEqual(await identity(), expected);
+    await heat.waitFor();
+  }
+});
+
 test("place and drag plus signs on the two sides of a curved reaction route", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   for (const [name, x] of [["5-ring", 95], ["Ring", 260], ["Benzene", 515], ["5-ring", 785], ["Ring", 955]]) {

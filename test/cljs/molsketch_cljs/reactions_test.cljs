@@ -599,13 +599,13 @@
                              :above [{:object 14}] :pluses [12 13] :atom-map [[1 3] [2 4]]}
                             {:arrows [11] :reactants [[4]] :products [[6]] :atom-map [[4 6]]}])
           [before later] (get-in base [:schemes scheme])
-          target (geometry/prepare-intermediate base 10)
+          target (geometry/prepare-step-edit base 10)
           {updated :document new-arrow :arrow error :error} (geometry/insert-intermediate base target #{5})
           [first-step inserted final-step] (get-in updated [:schemes scheme])
           obstructed (assoc-in base [:nodes 7] {:elem :Cl :pos [194 95]})
-          blocked (geometry/insert-intermediate obstructed (geometry/prepare-intermediate obstructed 10) #{5})
+          blocked (geometry/insert-intermediate obstructed (geometry/prepare-step-edit obstructed 10) #{5})
           ambiguous (assoc-in base [:objects 12 :pos] [162 60])
-          unplaced (geometry/insert-intermediate ambiguous (geometry/prepare-intermediate ambiguous 10) #{5})]
+          unplaced (geometry/insert-intermediate ambiguous (geometry/prepare-step-edit ambiguous 10) #{5})]
       (is (nil? error))
       (is (= (:id before) (:id first-step)))
       (is (= [[1] [2]] (:reactants first-step)))
@@ -626,6 +626,45 @@
       (is (nil? (:document blocked)))
       (is (re-find #"each linked plus sign" (:error unplaced)))
       (is (nil? (:document unplaced))))))
+
+(deftest unlinking-a-participant-keeps-artwork-and-other-steps
+  (let [document (assoc m/blank
+                        :nodes {1 {:pos [20 60]} 2 {:pos [82 60]} 3 {:pos [238 60]}
+                                4 {:pos [310 60]} 5 {:pos [400 60]}}
+                        :objects {10 {:kind :arrow :from [99 60] :to [221 60]}
+                                  11 {:kind :arrow :from [327 60] :to [383 60]}
+                                  12 (m/plus-mark m/blank [51 60])
+                                  13 (m/plus-mark m/blank [274 60])
+                                  14 {:kind :text :text "Heat" :pos [160 46]}})
+        [base scheme] (reactions/save-scheme document nil
+                         [{:arrows [10] :reactants [[1] [2]] :products [[3] [4]]
+                           :above [{:object 14}] :pluses [12 13]
+                           :manual-map [[1 4]] :auto-map [[2 3]] :follow-participants? true}
+                          {:arrows [11] :reactants [[4]] :products [[5]] :atom-map [[4 5]]}])
+        unlink (fn [id atom] (geometry/unlink-participant base (geometry/prepare-step-edit base id) #{atom}))
+        path [:schemes scheme]
+        cases [[1 :reactants 2 12 13 [2 3] false]
+               [2 :reactants 1 12 13 [1 4] true]
+               [4 :products 3 13 12 [2 3] false]
+               [3 :products 4 13 12 [1 4] true]]]
+    (doseq [[removed lane kept detached attached pair manual?] cases]
+      (let [{:keys [document role detached-boxes] manual :manual?} (unlink 10 removed)
+            [step later] (get-in document path)]
+        (is (= lane role))
+        (is (= [[kept]] (step lane)))
+        (is (= [detached] (keys detached-boxes)))
+        (is (= [attached] (:pluses step)))
+        (is (= [pair] (reactions/mapped-pairs step)))
+        (is (= manual? manual))
+        (is (= (not manual?) (boolean (:follow-participants? step))))
+        (is (= [{:object 14}] (:above step)))
+        (is (= (get-in base (conj path 1)) later))
+        (is (= (:nodes base) (:nodes document)))
+        (is (= (:objects base) (:objects document)))))
+    (doseq [[id atom] [[10 5] [11 4] [11 5]]]
+      (let [{:keys [document error]} (unlink id atom)]
+        (is (nil? document))
+        (is (re-find #"another reactant or product" error))))))
 
 (deftest reconnecting-a-shared-intermediate-keeps-other-maps-and-is-atomic
   (let [drawing (assoc m/blank

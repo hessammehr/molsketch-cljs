@@ -315,6 +315,7 @@
    "infer-reaction" [:id :items] "layout-reaction" [:scheme] "map-reaction" [:scheme :step]
    "extend-reaction" [:id :items :at :arrow :atoms :bonds :side :allow-overlap]
    "insert-intermediate" [:id :arrow :atom]
+   "unlink-reaction-participant" [:arrow :atom]
    "repeat-unit" [:items :shape :label :connectivity]
    "aromatic" [:mode :items] "restore-aromatic-orders" [:items]
    "template" [:name :at :atom :bond :anchor :edge :side :angle :atoms :bonds :attachment :share-atom :allow-overlap]
@@ -737,13 +738,19 @@
                               (bind-id (:arrow command) :objects arrow)
                               (bind-ids (:atoms command) :nodes copy)
                               (bind-ids (:bonds command) :bonds bonds)))
-      "insert-intermediate" (let [target (reaction-geometry/prepare-intermediate document
+      "insert-intermediate" (let [target (reaction-geometry/prepare-step-edit document
                                                                             (reference context :objects (:arrow command)))
                                   molecule (m/component document (reference context :nodes (:atom command)))
                                   {:keys [document arrow error]}
                                   (reaction-geometry/insert-intermediate document target molecule)]
                               (require! (nil? error) error)
                               (-> context (assoc :document document) (bind-id id :objects arrow)))
+      "unlink-reaction-participant" (let [arrow (reference context :objects (:arrow command))
+                                           target (reaction-geometry/prepare-step-edit document arrow)
+                                           molecule (m/component document (reference context :nodes (:atom command)))
+                                           {:keys [document error]} (reaction-geometry/unlink-participant document target molecule)]
+                                       (require! (nil? error) error)
+                                       (assoc context :document document))
       "map-reaction" (let [id (reference context :schemes (:scheme command))
                            steps (get-in document [:schemes id])
                            step (:step command)]

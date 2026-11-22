@@ -348,13 +348,14 @@
 (declare reaction-target)
 
 (defn preview-extension [state point modifiers]
-  (let [{:keys [base target preview] :as plan} (:reaction-extension state)
+  (let [{:keys [base target preview operation] :as plan} (:reaction-extension state)
+        edit (if (= :unlink-participant operation) reaction-geometry/unlink-participant reaction-geometry/insert-intermediate)
         preview (if-not target
                   (extension/preview plan point (:shift modifiers) (:alt modifiers))
                   (when-let [molecule (some->> (when point (reaction-target base point (get-in state [:view :zoom])))
                                                (reaction-geometry/participant base))]
                     (if (= molecule (:molecule preview)) preview
-                      (assoc (reaction-geometry/insert-intermediate base target molecule) :molecule molecule))))]
+                      (assoc (edit base target molecule) :molecule molecule))))]
     (-> state (assoc :cursor point)
         (update :reaction-extension assoc :point point :error nil :preview preview))))
 
@@ -375,12 +376,16 @@
         selection (or (seq (:selection state)) (when-let [item (:hover state)] [item]))]
     (prepare-extension state (set selection) nil)))
 
-(defn begin-intermediate [state id]
+(defn begin-step-placement [state id operation]
   (let [state (cancel state)
         base (document state)]
     (try
-      (assoc state :reaction-extension {:base base :target (reaction-geometry/prepare-intermediate base id)}
-             :tool :select :hover nil :message nil)
+      (let [target (reaction-geometry/prepare-step-edit base id)
+            candidates (when (= :unlink-participant operation)
+                         (select-keys (:boxes @(:layout target))
+                                      (keys (reaction-geometry/removable-participants (:step target)))))]
+        (assoc state :reaction-extension {:base base :target target :operation operation :candidates candidates}
+               :tool :select :hover nil :message nil))
       (catch :default error
         (assoc state :message (.-message error))))))
 
@@ -390,9 +395,14 @@
 (defn extension-ready? [{:keys [target preview error]}]
   (and (not error) (if target (:document preview) (extension/placeable? preview))))
 
-(defn extension-status [{:keys [target side preview error]}]
+(defn extension-status [{:keys [target side preview error operation]}]
   (or error (:error preview)
       (cond
+        (= :unlink-participant operation)
+        (if preview
+          (if (:manual? preview) "Arrow will stay in place · Enter unlinks · Esc cancels"
+            "Click or press Enter to unlink · Esc cancels")
+          "Point at an extra reactant or product · Esc cancels")
         target (if preview "Click or press Enter to insert this intermediate · Esc cancels"
                  "Point at a molecule to preview the two steps · Esc cancels")
         (:blocked? preview) "Leave room for the molecule and arrow · Alt places freely"
@@ -400,7 +410,7 @@
         :else (str "Move the pointer to choose a position for the " (name side) " · Esc cancels"))))
 
 (defn place-extension [state]
-  (let [{:keys [base target preview] :as plan} (:reaction-extension state)]
+  (let [{:keys [base target preview operation] :as plan} (:reaction-extension state)]
     (cond
       (not= base (get-in state [:history :present]))
       (assoc (cancel state) :message "The drawing changed. Start the reaction step again.")
@@ -408,7 +418,11 @@
       (let [{:keys [document selection]} (if target preview (extension/place plan preview))]
         (-> state (commit document)
             (assoc :selection selection :hover nil
-                   :message (if target "Reaction intermediate inserted" "Reaction step placed"))))
+                   :message (case operation
+                              :insert-intermediate "Reaction intermediate inserted"
+                              :unlink-participant (str (if (= :reactants (:role preview)) "Reactant" "Product") " unlinked"
+                                                       (when (:manual? preview) " · Arrow stays in place"))
+                              "Reaction step placed"))))
       :else state)))
 
 (defn finish-reaction [state apply?]
