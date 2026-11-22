@@ -130,7 +130,7 @@
         mapped (reactions/retain-compatible-atom-maps document previous)
         removed-maps? (not= (:schemes document) (:schemes mapped))
         document (if (identical? (:bonds mapped) (:bonds previous)) mapped
-                    (-> mapped m/retain-brackets m/synchronize-groups m/reconcile-schemes ring-fills/retain))
+                    (-> mapped m/retain-brackets m/synchronize-groups m/reconcile-schemes (ring-fills/reconcile previous)))
         {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants previous (reflow-annotations previous document))
         document (cip/discard-cold-values previous document)
         document (if (seq (:aromatic document)) (m/retain-aromatic document) document)
@@ -1047,7 +1047,8 @@
                    :flip? (not= (boolean (:bridge-flip? state)) (boolean (:shift modifiers)))}]
       (if (and (identical? base (:base previous)) (= options (:options previous))
                (= (:drawing-colour state) (:drawing-colour previous))) previous
-        (assoc (try (update (bridges/bridge base options) :document #(colour-new-items state base %))
+        (assoc (try (update (bridges/bridge base options) :document
+                            #(-> (colour-new-items state base %) (ring-fills/reconcile base)))
                     (catch :default error {:error (.-message error)}))
                :base base :options options :drawing-colour (:drawing-colour state))))))
 
@@ -2158,6 +2159,7 @@
     (let [{:keys [document selection attachment fusion shared-atom connect-to replaced-hydrogens]} (build)
           {:keys [mode base error]} (:gesture state)
           document (if (#{:bond :chain :ring} mode) (colour-new-items state base document) document)
+          document (cond-> document connect-to (ring-fills/reconcile base))
           document (mechanism-arrows/reflow-edited-ink base document)
           {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base document)]
       (cond-> (update state :gesture #(-> % (assoc :preview document :reaction-spacing-message (reaction-spacing-message reflow))

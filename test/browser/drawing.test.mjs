@@ -6785,6 +6785,106 @@ test("preview a ring’s replacement fill and clearing beneath its bonds", async
   }
 });
 
+test("keep ring colours while drawing and removing an internal link", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const fillSelector = "polygon[data-ring-fill]";
+  const fills = canvas.locator(fillSelector);
+  const blue = "#e1ecf3", sage = "#e7eee1";
+  const check = async (bonds, colours) => {
+    await countBonds(bonds);
+    await page.waitForFunction(({ fillSelector, colours }) =>
+      [...document.querySelectorAll("svg.canvas " + fillSelector)]
+        .map(p => p.getAttribute("fill").toLowerCase()).sort().join() === colours.join(), { fillSelector, colours });
+  };
+  const save = format => saveChainFixture(page, tools, "painted-norbornane", format);
+  const centre = [365, 250], left = [329, 250], right = [401, 250];
+  await tool("Ring");
+  await click(...centre);
+  await countBonds(6);
+  await tool("Ring fill");
+  await click(...centre);
+  await check(6, [blue]);
+  await tool("Bond");
+
+  await page.mouse.move(...await point(left));
+  await page.mouse.down();
+  await page.mouse.move(...await point(right), { steps: 5 });
+  await check(7, [blue, blue]);
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await check(6, [blue]);
+  await drag(left, right);
+  await check(7, [blue, blue]);
+
+  await tool("Eraser");
+  await click(...centre);
+  await check(6, [blue]);
+  await canvas.press("ControlOrMeta+z");
+  await check(7, [blue, blue]);
+
+  await fillColour(tools, sage.toUpperCase());
+  await click(365, 232);
+  await tool("Eraser");
+  await check(7, [blue, sage]);
+  await page.mouse.move(...await point(centre));
+  await page.mouse.down();
+  await check(6, []);
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await check(7, [blue, sage]);
+  await click(...centre);
+  await check(6, []);
+  await canvas.press("ControlOrMeta+z");
+  await check(7, [blue, sage]);
+  await canvas.press("ControlOrMeta+z");
+  await check(7, [blue, blue]);
+  await canvas.press("ControlOrMeta+z");
+  await check(6, [blue]);
+
+  await tool("Ring");
+  await page.getByRole("button", { name: "Build bridge", exact: true }).click();
+  await click(...left);
+  await page.mouse.move(...await point(right));
+  const preview = canvas.locator("[data-bridge-preview]");
+  await preview.waitFor();
+  await check(8, [blue, blue]);
+  await click(...right);
+  await page.getByRole("button", { name: "Place bridge", exact: true }).click();
+  await preview.waitFor({ state: "detached" });
+  await check(8, [blue, blue]);
+  await canvas.press("ControlOrMeta+z");
+  await check(6, [blue]);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await check(8, [blue, blue]);
+
+  const interior = await fills.first().evaluate(polygon => {
+    const points = [...polygon.points];
+    const centre = new DOMPoint(
+      points.reduce((sum, p) => sum + p.x, 0) / points.length,
+      points.reduce((sum, p) => sum + p.y, 0) / points.length,
+    ).matrixTransform(polygon.getScreenCTM());
+    return [centre.x, centre.y];
+  });
+  await fillColour(tools, sage.toUpperCase());
+  await page.mouse.click(...interior);
+  await tool("Select");
+  await click(610, 330);
+  await check(8, [blue, sage]);
+  const chemistry = "C1CC2CCC1C2";
+  assert.equal((await save("smiles")).buffer.toString().trim(), chemistry);
+  await screenshot(page, "painted-norbornane.png");
+  for (const format of ["cdx", "cdxml", "svg"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tool("New drawing");
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await check(8, [blue, sage]);
+    assert.equal((await save("smiles")).buffer.toString().trim(), chemistry);
+  }
+});
+
 test("select and move a filled fused molecule from its painted interior", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const benzene = [400, 350], pentagon = [400, 293], plain = [755, 365];

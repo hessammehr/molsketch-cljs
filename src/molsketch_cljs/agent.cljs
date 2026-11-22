@@ -842,7 +842,8 @@
                                                              document (reactions/retain-compatible-atom-maps (:document result) previous)
                                                              bonds-changed? (not (identical? (:bonds previous) (:bonds document)))
                                                              document (cond-> document bonds-changed?
-                                                                        (-> m/retain-brackets m/synchronize-groups m/reconcile-schemes ring-fills/retain))
+                                                                        (-> m/retain-brackets m/synchronize-groups m/reconcile-schemes
+                                                                            (ring-fills/reconcile previous)))
                                                              document (->> (annotations/retain-lone-pairs previous document)
                                                                            m/retain-arrow-anchors
                                                                            (mechanism-arrows/reflow-edited-ink previous))

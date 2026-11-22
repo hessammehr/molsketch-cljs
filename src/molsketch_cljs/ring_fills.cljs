@@ -1,5 +1,6 @@
 (ns molsketch-cljs.ring-fills
-  (:require [molsketch-cljs.aromatic :as aromatic]
+  (:require [clojure.string :as str]
+            [molsketch-cljs.aromatic :as aromatic]
             [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.util :as v]))
@@ -122,16 +123,73 @@
                           (every? edges (aromatic/edges face)))) fills)))
     true))
 
+(defn- directed-boundary [{:keys [face points]}]
+  (let [ordered (if (pos? (aromatic/signed-area-twice points)) face (rseq face))]
+    (vec (aromatic/paired ordered))))
+
+(defn- face-index [shapes]
+  (let [outlines (into {} (map (juxt :face directed-boundary)) shapes)]
+    {:outlines outlines
+     :owners (into {} (for [[face edges] outlines edge edges] [edge face]))}))
+
+(defn- partition-faces [{:keys [outlines owners]} outline]
+  (when (every? owners outline)
+    (let [boundary (set outline)]
+      (loop [pending [(owners (first outline))] seen #{} outside #{}]
+        (if-let [face (peek pending)]
+          (if (seen face)
+            (recur (pop pending) seen outside)
+            (let [edges (outlines face)
+                  across (fn [[a b :as edge]] (when-not (boundary edge) (owners [b a])))]
+              (recur (into (pop pending) (keep across) edges)
+                     (conj seen face)
+                     (into outside (remove across) edges))))
+          ;; Walking the interior must recover the entire original outline.
+          (when (and (> (count seen) 1) (= boundary outside))
+            seen))))))
+
+(defn- outline-in [document face]
+  (when (every? (:nodes document) face)
+    (some-> (face-shape document face) directed-boundary)))
+
+(defn- with-fills [document fills]
+  (if (seq fills) (assoc document :ring-fills fills) (dissoc document :ring-fills)))
+
+(defn reconcile [document before]
+  (if (or (identical? (:bonds document) (:bonds before))
+          (not (or (seq (:ring-fills document)) (seq (:ring-fills before)))))
+    document
+    (let [available (faces document)
+          current (select-keys (:ring-fills document) available)
+          old (:ring-fills before)
+          lost (apply dissoc old available)]
+      (if (empty? lost)
+        (with-fills document current)
+        (let [after-index (face-index (hit-shapes document))
+              before-index (face-index (hit-shapes before))
+              split (into {} (for [[face colour] lost
+                                   :let [outline (outline-in document face)]
+                                   :when outline
+                                   part (partition-faces after-index outline)]
+                               [part colour]))
+              joined (into {} (for [face available
+                                    :when (and (not (get (:outlines before-index) face))
+                                               (not (contains? split face)))
+                                    :let [outline (outline-in before face)
+                                          parts (when outline (partition-faces before-index outline))
+                                          colours (map old (sort parts))
+                                          colour (first colours)]
+                                    :when (and colour (every? some? colours) (apply = (map str/lower-case colours)))]
+                                [face colour]))]
+          (with-fills document (merge joined split current)))))))
+
 (defn retain [document]
   (if (seq (:ring-fills document))
-    (if-let [fills (not-empty (select-keys (:ring-fills document) (faces document)))]
-      (assoc document :ring-fills fills)
-      (dissoc document :ring-fills))
+    (with-fills document (select-keys (:ring-fills document) (faces document)))
     document))
 
 (defn set-fill [document face colour]
-  (let [fills (if colour (assoc (:ring-fills document) face colour) (dissoc (:ring-fills document) face))]
-    (if (seq fills) (assoc document :ring-fills fills) (dissoc document :ring-fills))))
+  (with-fills document (if colour (assoc (:ring-fills document) face colour) (dissoc (:ring-fills document) face))))
 
 (defn remap [fills node-id]
   (into {} (keep (fn [[face colour]]

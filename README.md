@@ -32,7 +32,7 @@ Build the full editor as a local React package with `npm run build:react`. The [
 
 In a narrow pane the drawing buttons use symbols. Hover for the full tool name and shortcut, or press **?** to open the shortcut list.
 
-Click **Ring fill**, then click or drag through ring interiors. The chevron opens fill swatches, a custom colour picker and hex field, and **Clear fill**. A drag previews each ring it reaches, then applies the stroke as one undoable edit. Fused rings can be filled individually. **Esc** cancels an active stroke or returns to selection. Fills move with their rings and are retained in molsketch, editable SVG, EMF, and vector PDF. CDX and CDXML place separate closed curves behind the artwork. Molsketch restores the editable fill when the curve still matches its ring.
+Click **Ring fill**, then click or drag through ring interiors. The chevron opens fill swatches, a custom colour picker and hex field, and **Clear fill**. A drag previews each ring it reaches, then applies the stroke as one undoable edit. Fused rings can be filled individually. A bond or bridge across a painted ring divides the fill between the new faces. Erasing a dividing bond keeps the fill when the faces share a colour. If their fills differ, the merged face is clear. **Esc** cancels an active stroke or returns to selection. Fills move with their rings and are retained in molsketch, editable SVG, EMF, and vector PDF. CDX and CDXML place separate closed curves behind the artwork. Molsketch restores the editable fill when the curve still matches its ring.
 
 With **Select**, click a painted ring interior to select the whole molecule or drag it to move the molecule. **Shift-click** toggles its selection and **Option/Alt-drag** makes a copy.
 

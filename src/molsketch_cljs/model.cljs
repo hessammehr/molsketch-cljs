@@ -681,7 +681,8 @@
         (update :objects #(apply dissoc % (map second (:objects selected))))
         (cond-> (and (seq ids) (drawing-records document))
           (assoc :records (records-for-nodes document (into #{} (remove ids) (keys (:nodes document))))))
-        retain-tetrahedral-orders retain-alternative-definitions retain-arrow-anchors retain-brackets retain-groups retain-warnings retain-aromatic ring-fills/retain
+        retain-tetrahedral-orders retain-alternative-definitions retain-arrow-anchors retain-brackets retain-groups retain-warnings retain-aromatic
+        (ring-fills/reconcile document)
         (reconcile-schemes document))))
 
 (defn- skeletal-carbon? [{:keys [elem charge radical label-visibility] :as node}]
