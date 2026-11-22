@@ -102,6 +102,7 @@
         on-change (.-onChange props)
         on-replace (.-onReplace props)
         on-move-text (.-onMoveText props)
+        on-range-drag (.-onRangeDrag props)
         on-selection (.-onSelection props)
         on-navigate (.-onNavigate props)
         restore-range (.-restoreRange props)
@@ -176,16 +177,20 @@
                              (when-let [selected (seq (captions/selected-runs runs range))]
                                (set! (.-current dragged) {:range range :runs runs})
                                (set! (.-effectAllowed data) "copyMove")
-                               (clipboard/write! (.-ownerDocument input) data style selected)))))
+                               (clipboard/write! (.-ownerDocument input) data style selected)
+                               (on-range-drag range)))))
           :onDrop (fn [event]
                     (when-let [{:keys [range] start-runs :runs} (.-current dragged)]
                       ;; Move the styled runs in one edit instead of accepting separate native edits.
                       (.preventDefault event)
+                      (.stopPropagation event)
                       (set! (.-current dragged) nil)
                       (when (= start-runs runs)
                         (when-let [target (offset-at (.-currentTarget event) (.-clientX event) (.-clientY event))]
                           (on-move-text range target (= "copy" (.. event -dataTransfer -dropEffect)))))))
-          :onDragEnd #(set! (.-current dragged) nil)
+          :onDragEnd (fn [_]
+                       (set! (.-current dragged) nil)
+                       (on-range-drag nil))
           :onCopy #(copy! % false)
           :onCut #(copy! % true)
           :onPaste (fn [event]

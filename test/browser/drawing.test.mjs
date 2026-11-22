@@ -5754,6 +5754,49 @@ test("copy, cut and paste styled caption text with editable chemical scripts", a
   }
 });
 
+async function dragCaptionText(page, field, start, end, destination, { cancel = false, copy = false, preview } = {}) {
+  const [from, to] = await field.evaluate((input, [start, end, destination]) => {
+    const point = target => {
+      let node;
+      const walker = document.createTreeWalker(input, NodeFilter.SHOW_TEXT);
+      while ((node = walker.nextNode())) {
+        if (target <= node.length) return [node, target];
+        target -= node.length;
+      }
+      throw new Error("No caption text at selection offset");
+    };
+    const caret = n => {
+      const range = document.createRange();
+      range.setStart(...point(n));
+      range.collapse(true);
+      return range.getBoundingClientRect();
+    };
+    const selection = document.getSelection();
+    selection.setBaseAndExtent(...point(start), ...point(end));
+    const letter = Math.min(end - 1, start + selection.toString().match(/^\s*/)[0].length);
+    const first = caret(letter), next = caret(letter + 1);
+    const target = typeof destination === "number" ? caret(destination) : null;
+    window.captionDragStarted = false;
+    input.addEventListener("dragstart", () => window.captionDragStarted = true, { once: true });
+    return [[(first.left + next.left) / 2, first.top + first.height / 2],
+      target ? [target.left - (destination === 0 ? 1 : 0), target.top + target.height / 2] : destination];
+  }, [start, end, destination]);
+  const copyKey = process.platform === "darwin" ? "Alt" : "Control";
+  if (copy === "before") await page.keyboard.down(copyKey);
+  await page.mouse.move(...from);
+  await page.mouse.down();
+  // A held press inside selected text starts a drag on macOS.
+  await new Promise(resolve => setTimeout(resolve, 200));
+  await page.mouse.move(...to, { steps: 8 });
+  await page.waitForFunction(() => window.captionDragStarted);
+  if (copy === "during") await page.keyboard.down(copyKey);
+  await page.mouse.move(...to);
+  if (preview) await preview();
+  if (cancel) await page.keyboard.press("Escape");
+  await page.mouse.up();
+  if (copy) await page.keyboard.up(copyKey);
+}
+
 test("drag a formatted formula within a caption as one edit", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   await tool("Ring");
@@ -5784,44 +5827,7 @@ test("drag a formatted formula within a caption as one edit", async t => {
   await italic.waitFor();
 
   const waitForText = text => page.waitForFunction(text => document.querySelector(".caption-input")?.innerText === text, text);
-  const dragText = async (start, end, destination, { cancel = false, copy = false } = {}) => {
-    const [from, to] = await field.evaluate((input, [start, end, destination]) => {
-      const point = target => {
-        let node;
-        const walker = document.createTreeWalker(input, NodeFilter.SHOW_TEXT);
-        while ((node = walker.nextNode())) {
-          if (target <= node.length) return [node, target];
-          target -= node.length;
-        }
-        throw new Error("No caption text at selection offset");
-      };
-      const caret = n => {
-        const range = document.createRange();
-        range.setStart(...point(n));
-        range.collapse(true);
-        return range.getBoundingClientRect();
-      };
-      document.getSelection().setBaseAndExtent(...point(start), ...point(end));
-      const first = caret(start), next = caret(start + 1), target = caret(destination);
-      window.captionDragStarted = false;
-      input.addEventListener("dragstart", () => window.captionDragStarted = true, { once: true });
-      return [[(first.left + next.left) / 2, first.top + first.height / 2],
-        [target.left - (destination === 0 ? 1 : 0), target.top + target.height / 2]];
-    }, [start, end, destination]);
-    const copyKey = process.platform === "darwin" ? "Alt" : "Control";
-    if (copy === "before") await page.keyboard.down(copyKey);
-    await page.mouse.move(...from);
-    await page.mouse.down();
-    // A held press inside selected text starts a drag on macOS.
-    await new Promise(resolve => setTimeout(resolve, 200));
-    await page.mouse.move(...to, { steps: 8 });
-    await page.waitForFunction(() => window.captionDragStarted);
-    if (copy === "during") await page.keyboard.down(copyKey);
-    await page.mouse.move(...to);
-    if (cancel) await page.keyboard.press("Escape");
-    await page.mouse.up();
-    if (copy) await page.keyboard.up(copyKey);
-  };
+  const dragText = (...args) => dragCaptionText(page, field, ...args);
 
   await dragText(5, 9, 0, { cancel: true });
   await waitForText(original);
@@ -5878,6 +5884,154 @@ test("drag a formatted formula within a caption as one edit", async t => {
     assert.equal(Number(runs[0].getAttribute("face")) & 2, 2);
     assert.equal(runs[1].textContent, "2");
     assert.equal(Number(runs[1].getAttribute("face")) & 96, 32);
+  }
+});
+
+test("drag styled text between conditions on different reaction steps", async t => {
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(218, 350);
+  await tool("Benzene");
+  await click(535, 350);
+  await click(850, 350);
+  await countBonds(18);
+  await tool("Arrow");
+  await drag([218, 350], [535, 350]);
+  await drag([535, 350], [850, 350]);
+  await tool("Text");
+  const field = page.getByRole("textbox", { name: /^(Caption|Reaction condition)$/ });
+  const source = "MeOH H2O";
+  const destination = "10 min";
+  const movedSource = "EtOH";
+  const movedDestination = "10 H2O min";
+  const caption = text => canvas.getByText(text, { exact: true });
+  const original = caption(source);
+  const condition = caption(destination);
+  const moved = caption(movedDestination);
+  const marker = canvas.locator("[data-caption-drop-caret]");
+  const italic = moved.locator('tspan[font-style="italic"]').filter({ hasText: /^H$/ });
+  const subscript = moved.locator('tspan[font-size="10.5"]').filter({ hasText: /^2$/ });
+  const textCaret = (caption, offset) => caption.evaluate((node, index) => {
+    const text = node.closest("text");
+    const box = text.getBBox();
+    const point = text.getStartPositionOfChar(index);
+    point.y = box.y + box.height / 2;
+    const client = point.matrixTransform(text.getScreenCTM());
+    return [client.x, client.y];
+  }, offset);
+  const save = format => saveChainFixture(page, tools, "transferred-condition-text", format);
+  const file = tools.getByText("File", { exact: true });
+  const inspect = buffer => {
+    const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+    return [...xml.getElementsByTagName("step")].map(step => {
+      const captionIds = (step.getAttribute("ReactionStepObjectsAboveArrow") || "").split(" ");
+      const caption = [...xml.getElementsByTagName("t")].find(text => captionIds.includes(text.getAttribute("id")));
+      const runs = caption ? [...caption.getElementsByTagName("s")].map(run => ({
+        text: run.textContent, face: Number(run.getAttribute("face"))
+      })) : [];
+      const elements = ["id", "ReactionStepArrows", "ReactionStepReactants", "ReactionStepProducts"];
+      return { step: elements.map(attribute => step.getAttribute(attribute)),
+        text: caption?.textContent, runs };
+    });
+  };
+  for (const [x, text] of [[376, source], [692, destination]]) {
+    await click(x, 350);
+    await field.fill(text);
+    if (text === source) {
+      await field.locator('[data-text-face="32"]').getByText("2", { exact: true }).waitFor();
+      await field.press("Home");
+      for (let i = 0; i < 5; i++) await field.press("ArrowRight");
+      await field.press("Shift+ArrowRight");
+      await field.press("ControlOrMeta+i");
+      await field.locator('[data-text-face="2"]').getByText("H", { exact: true }).waitFor();
+      await textSettings(page);
+      await page.getByRole("spinbutton", { name: "Caption size in points" }).fill("14");
+    } else {
+      await page.getByRole("button", { name: "Format chemical formulas" }).click();
+    }
+    await field.press("Enter");
+    await field.waitFor({ state: "detached" });
+  }
+  const before = inspect((await save("cdxml")).buffer);
+  assert.deepEqual(before.map(condition => condition.text), [source, destination]);
+  const target = await textCaret(condition, 2);
+  const begin = async () => {
+    await tool("Text");
+    await original.click();
+    await field.locator('[data-text-face="32"]').getByText("2", { exact: true }).waitFor();
+  };
+  const waitForDraft = value => page.waitForFunction(
+    text => document.querySelector(".caption-input")?.innerText === text, value
+  );
+  await begin();
+  await dragCaptionText(page, field, 4, 8, target, { cancel: true, preview: async () => {
+    await marker.waitFor({ state: "attached" });
+    const box = await marker.boundingBox();
+    assert.ok(box.height > 5 && Math.abs(box.x - target[0]) < 2, "The marker sits at the intended character boundary");
+    await screenshot(page, "caption-transfer-preview.png");
+  } });
+  await marker.waitFor({ state: "detached" });
+  await waitForDraft(source);
+  await dragCaptionText(page, field, 4, 8, await point([690, 485]));
+  await waitForDraft(source);
+  await dragCaptionText(page, field, 4, 8, target, { copy: "during" });
+  await field.waitFor({ state: "detached" });
+  await original.waitFor();
+  await moved.waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await condition.waitFor();
+
+  await begin();
+  const { width } = await field.boundingBox();
+  await field.press("Home");
+  await field.press("Shift+ArrowRight");
+  await field.press("Shift+ArrowRight");
+  await page.keyboard.insertText("Et");
+  await waitForDraft("EtOH H2O");
+  await page.waitForFunction(width => document.querySelector(".caption-input")?.getBoundingClientRect().width < width, width);
+  await dragCaptionText(page, field, 4, 8, target, { preview: () => marker.waitFor({ state: "attached" }) });
+  await field.waitFor({ state: "detached" });
+  await caption(movedSource).waitFor();
+  await italic.waitFor();
+  await subscript.waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await original.waitFor();
+  await condition.waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await moved.waitFor();
+  await caption(movedSource).waitFor();
+
+  // Moving the last text out of a condition removes only that condition's link.
+  await tool("Text");
+  await caption(movedSource).click();
+  await field.press("End");
+  await page.keyboard.insertText(" ");
+  await waitForDraft(`${movedSource} `);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await dragCaptionText(page, field, 0, 5, await textCaret(moved, 3));
+  await caption("10 EtOH H2O min").waitFor();
+  const emptied = inspect((await save("cdxml")).buffer);
+  assert.deepEqual(emptied.map(condition => condition.text), [undefined, "10 EtOH H2O min"]);
+  await canvas.press("ControlOrMeta+z");
+  await caption(movedSource).waitFor();
+  await moved.waitFor();
+  await tool("Select");
+  await click(925, 495);
+  await screenshot(page, "transferred-condition-text.png");
+  for (const input of [await save("cdx"), await save("cdxml"), await save("svg")]) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await page.getByRole("status").getByText(`Opened ${input.name}`, { exact: false }).waitFor();
+    await caption(movedSource).waitFor();
+    await italic.waitFor();
+    await subscript.waitFor();
+    assert.equal(await italic.getAttribute("font-size"), "14");
+    await countBonds(18);
+    const transferred = inspect((await save("cdxml")).buffer);
+    assert.deepEqual(transferred.map(condition => condition.step), before.map(condition => condition.step));
+    assert.deepEqual(transferred.map(condition => condition.text), [movedSource, movedDestination]);
+    assert.ok(transferred[1].runs.some(run => run.text === "H" && (run.face & 2) === 2));
+    assert.ok(transferred[1].runs.some(run => run.text === "2" && (run.face & 96) === 32));
   }
 });
 

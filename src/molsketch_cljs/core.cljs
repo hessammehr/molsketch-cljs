@@ -269,14 +269,50 @@
   (receive-import! session (transfer/read-clipboard (:style (current session)))
                    {:pos (insert-position session true) :preview? true :from-clipboard? true} "Could not paste: "))
 
-(defn drop! [{:keys [svg-element] :as session} event]
+(defn drop! [{:keys [app-state svg-element] :as session} event]
   (.preventDefault event)
-  (when-let [source (transfer/read-data (.-dataTransfer event) (:style (current session)))]
-    (some-> @svg-element .focus)
-    (let [{:keys [shift] :as event-modifiers} (modifiers session event)]
-      (receive-import! session source (cond-> {:pos (point session event) :preview? shift}
-                                        shift (assoc :drop-modifiers (select-keys event-modifiers [:alt :align :client])))
-                       "Could not drop drawing: "))))
+  (when-not (get-in @app-state [:text-edit :drag])
+    (when-let [source (transfer/read-data (.-dataTransfer event) (:style (current session)))]
+      (some-> @svg-element .focus)
+      (let [{:keys [shift] :as event-modifiers} (modifiers session event)]
+        (receive-import! session source (cond-> {:pos (point session event) :preview? shift}
+                                          shift (assoc :drop-modifiers (select-keys event-modifiers [:alt :align :client])))
+                         "Could not drop drawing: ")))))
+
+(defn- caption-drop [{:keys [app-state svg-element] :as session} event]
+  (let [target (.-target event)
+        area? (or (identical? target (.-currentTarget event)) (.contains @svg-element target))
+        copy? (or (.-altKey event) (.-ctrlKey event))]
+    (when area?
+      (some-> (editor/caption-drop-target @app-state (point session event) copy?) (assoc :copy? copy?)))))
+
+(defn- hover-caption-drop! [{:keys [app-state] :as session} event]
+  (when (get-in @app-state [:text-edit :drag])
+    (let [destination (caption-drop session event)]
+      (swap! app-state assoc-in [:text-edit :drag :destination] destination)
+      (when destination
+        (.preventDefault event)
+        (set! (.. event -dataTransfer -dropEffect) (if (:copy? destination) "copy" "move"))))))
+
+(defn- leave-caption-drop! [{:keys [app-state]} event]
+  (when (and (get-in @app-state [:text-edit :drag :destination])
+             (not (and (some-> (.-relatedTarget event) .-nodeType)
+                       (.contains (.-currentTarget event) (.-relatedTarget event)))))
+    (swap! app-state update-in [:text-edit :drag] dissoc :destination)))
+
+(defn- drop-caption! [{:keys [app-state svg-element] :as session} event]
+  (when (get-in @app-state [:text-edit :drag])
+    (.preventDefault event)
+    (if-let [{:keys [id offset copy?]} (caption-drop session event)]
+      (do (swap! app-state editor/drop-caption-range id offset copy?)
+          (some-> @svg-element .focus))
+      (swap! app-state editor/track-caption-drag nil))))
+
+(defn- caption-drop-caret [[[x1 y1] [x2 y2]]]
+  (let [line {:x1 x1 :y1 y1 :x2 x2 :y2 y2 :vector-effect "non-scaling-stroke"}]
+    [:g {:data-caption-drop-caret true :pointer-events "none"}
+     [:line (assoc line :stroke "white" :stroke-width 4)]
+     [:line (assoc line :stroke "#205f61" :stroke-width 2)]]))
 
 (defn submit-structure! [{:keys [app-state svg-element] :as session} {:keys [value position link-steps?]} preview?]
   (swap! app-state dissoc :structure-input)
@@ -1702,7 +1738,7 @@
 
 (defn caption-editor [{:keys [app-state caption-element] :as session}
                       {:keys [runs anchor existing? positioned condition size-input error base id remove?
-                              formula? range restore-range typing-face settings?] :as draft}
+                              formula? range restore-range typing-face settings? drag] :as draft}
                       {:keys [entry controls value display-runs run-size style text-zoom]}]
   (let [atom-size (:font-size (drawing/style base {}))
         definition (m/alternative-definition base [:objects id])
@@ -1727,9 +1763,10 @@
                             :onChange #(swap! app-state editor/change-caption-text %1 %2)
                             :onReplace #(swap! app-state editor/replace-caption-range %1 %2)
                             :onMoveText #(swap! app-state editor/drag-caption-range %1 %2 %3)
+                            :onRangeDrag #(swap! app-state editor/track-caption-drag %)
                             :onNavigate (fn [_] (swap! app-state editor/reset-caption-typing))
                             :onSelection #(swap! app-state editor/change-caption-range %)})
-     [:div.inline-text-tools.caption-tools {:style controls}
+     [:div.inline-text-tools.caption-tools {:style (cond-> controls drag (assoc :visibility "hidden"))}
       [:div.caption-controls {:role "group" :aria-label "Text formatting"}
        (for [[face label shortcut example] [[1 "Bold" "⌘/Ctrl+B" [:strong "B"]] [2 "Italic" "⌘/Ctrl+I" [:em "I"]]
                                            [32 "Subscript" "⌘/Ctrl+=" [:<> "x" [:sub "2"]]]
@@ -3243,7 +3280,9 @@
                     :disabled (not (editor/extension-ready? placement))}
            (case operation :insert-intermediate "Insert" :unlink-participant "Unlink" "Place")]]]]
        :else [toolbox session state document (or inspector? alignment branch)])
-     [:div.canvas-wrap
+     [:div.canvas-wrap {:on-drag-over #(hover-caption-drop! session %)
+                        :on-drag-leave #(leave-caption-drop! session %)
+                        :on-drop #(drop-caption! session %)}
       [:svg.canvas {:ref attach-canvas :role "application" :aria-label (or label "Chemical structure editor")
                     :class (cond (get-in state [:gesture :drag-pan]) "panning"
                                  (= :transform (get-in state [:gesture :mode])) "transforming"
@@ -3297,6 +3336,8 @@
                (when (or ring-document fill-document) document))
            (str id-prefix "-canvas") {:editing-label (:editing-label atom-input)
                                       :editing-caption (:editing-caption caption-input)}]
+          (when-let [caret (get-in caption-draft [:drag :destination :caret])]
+            [caption-drop-caret caret])
           (when (and (= :template (:tool state)) (:template-point state) (nil? (:gesture state)) (nil? preview)
                      (editor/template-free-placement? state))
             (let [{:keys [fragment angle import-source drawn-ring?]} (:template state)

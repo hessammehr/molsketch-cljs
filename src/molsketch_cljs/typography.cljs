@@ -151,20 +151,25 @@
   (case anchor "end" (- (get-in layout [:line-widths line]))
                "middle" (/ (get-in layout [:line-widths line]) -2) 0))
 
-(defn caret-offset [style anchor runs [x y] [px py]]
+(defn caret-at [style anchor runs [x y] [px py]]
   (let [layout (layout style runs)
         lines (str/split (apply str (map :text runs)) #"\n" -1)
         mids (map (fn [[a b]] (/ (+ a b) 2)) (partition 2 1 (:baselines layout)))
         row (min (dec (count lines)) (count (take-while #(>= (+ (- py y) (* 0.3 (:font-size style))) %) mids)))
         start (reduce + (map (comp inc count) (take row lines)))
-        target (- px x (anchor-offset layout anchor row))
+        left-margin (+ x (anchor-offset layout anchor row))
+        target (- px left-margin)
+        width (get-in layout [:line-widths row])
         positions (for [{:keys [line glyphs] run-x :x} (:runs layout) :when (= line row)
                         {glyph-x :x code :character} glyphs]
                     [(+ run-x glyph-x) code])]
     (loop [offset start, [[left code] & more] positions]
-      (if (and code (>= target (/ (+ left (or (ffirst more) (get-in layout [:line-widths row]))) 2)))
+      (if (and code (>= target (/ (+ left (or (ffirst more) width)) 2)))
         (recur (+ offset (if (> code 0xffff) 2 1)) more)
-        offset))))
+        {:offset offset :baseline [(+ left-margin (or left width)) (+ y (get (:baselines layout) row))]}))))
+
+(defn caret-offset [style anchor runs pos point]
+  (:offset (caret-at style anchor runs pos point)))
 
 (defn glyph-ink
   ([style entity runs pos] (glyph-ink style entity runs pos nil))

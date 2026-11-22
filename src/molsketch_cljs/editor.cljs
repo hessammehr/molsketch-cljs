@@ -3452,6 +3452,64 @@
             result (captions/replace-range remaining [destination destination] selected)]
         (apply-caption-runs state result range [destination (+ destination length)])))))
 
+(defn track-caption-drag [state range]
+  (if-let [draft (:text-edit state)]
+    (assoc state :text-edit (if range
+                              (assoc draft :drag {:range range :runs (:runs draft)})
+                              (dissoc draft :drag)))
+    state))
+
+(defn caption-drop-target [state point copy?]
+  (let [{:keys [id runs base drag error]} (:text-edit state)
+        doc (document state)
+        destination (when (and point drag (not error) (= runs (:runs drag))
+                               (= base (get-in state [:history :present])))
+                      (caption-id doc (target state point)))
+        caption (get-in doc [:objects destination])]
+    (when (and destination (not= id destination) (not (:overall-charge? caption))
+               (not (reactions/plus-sign? caption))
+               (or copy? (not (m/alternative-definition base [:objects id]))
+                   (not (str/blank? (captions/text (captions/replace-range runs (:range drag) []))))))
+      (let [{:keys [pos rotation text-anchor] :or {rotation 0 text-anchor "start"}} caption
+            style (drawing/style doc caption)
+            {:keys [offset baseline]} (typography/caret-at style text-anchor (captions/editing-runs caption) pos
+                                                          (typography/caption-point pos (- rotation) point))
+            size (:font-size style)
+            caret (mapv (fn [dy] (typography/caption-point pos rotation (v/translate baseline [0 (* size dy)])))
+                        [-0.85 0.25])]
+        {:id destination :offset offset :caret caret}))))
+
+(defn- keep-run-style [source-style target-style run]
+  (reduce (fn [run [run-key style-key]]
+            (let [value (get source-style style-key)]
+              (if (and value (not (contains? run run-key)) (not= value (get target-style style-key)))
+                (assoc run run-key value)
+                run)))
+          (dissoc (captions/chemical-charge-glyph run) :auto-script?)
+          [[:font :font] [:size :font-size] [:color :color]]))
+
+(defn drop-caption-range [state destination offset copy?]
+  (let [{:keys [base runs anchor positioned drag formula?]} (:text-edit state)
+        range (:range drag)
+        selected (captions/selected-runs (captions/editing-runs positioned) range)
+        remaining (if copy? runs
+                      (cond-> (captions/replace-range runs range [])
+                        formula? formula-text/format-runs))
+        edited (preview-caption state remaining anchor)
+        doc (document edited)
+        caption (get-in doc [:objects destination])
+        inserted (map (partial keep-run-style (drawing/style base positioned) (drawing/style doc caption)) selected)
+        in-range (captions/replace-range (captions/editing-runs caption) [offset offset] inserted)
+        updated (captions/with-runs caption in-range)
+        condition (reaction-geometry/editable-condition doc destination)
+        updated (position-caption doc destination updated condition)
+        definition (m/alternative-definition doc [:objects destination])
+        doc (if definition (alternatives/update-title doc definition updated)
+                (reactions/replace-caption doc destination updated))]
+    (-> state (commit doc)
+        (assoc :selection (m/expand-selection doc #{[:objects destination]}) :hover nil
+               :message (if copy? "Text copied between captions" "Text moved between captions")))))
+
 (defn reset-caption-typing [state]
   (update state :text-edit dissoc :typing-face))
 
