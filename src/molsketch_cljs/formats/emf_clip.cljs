@@ -79,7 +79,7 @@
 
 (defn- path-ink-bounds [{:keys [matrix segments style]}]
   (when-let [box (svg/path-bounds matrix segments)]
-    (let [radius (if (or (:stroke style) (:stroke-gradient style))
+    (let [radius (if (some style [:stroke :stroke-gradient :stroke-pattern])
                  (* (scale-bound matrix) (:stroke-width style) 0.5
                     (case (:stroke-linejoin style)
                       "round" (if (= "square" (:stroke-linecap style)) (js/Math.sqrt 2) 1)
@@ -267,6 +267,33 @@
   (let [gradient (update gradient :matrix #(svg/multiply matrix %))]
     (if (:circles gradient) (radial-region polygons gradient) (linear-region polygons gradient))))
 
+(def ^:private pattern-tile-limit 4096)
+
+(defn- transform-item [matrix {:keys [kind] :as item}]
+  (if (= kind :clip)
+    (-> item (update :paths #(mapv (partial transform-item matrix) %))
+        (update :items #(mapv (partial transform-item matrix) %)))
+    (update item :matrix #(svg/multiply matrix %))))
+
+(defn- pattern-tiles [polygons {:keys [size items] :as pattern} parent budget]
+  (when (and (seq polygons) (seq items))
+    (let [matrix (svg/multiply parent (:matrix pattern))
+          inverse (or (svg/inverse matrix) (throw (ex-info "singular SVG pattern transforms" {})))
+          [w h] size
+          [l t r b] (v/points-box (map #(svg/project inverse %) (v/box-corners (:bounds (region polygons)))))
+          [i j] (mapv js/Math.floor [(/ l w) (/ t h)])
+          [end-i end-j] (mapv js/Math.ceil [(/ r w) (/ b h)])
+          tiles (* (- end-i i) (- end-j j))]
+      (when (or (not (every? js/Number.isSafeInteger [i j end-i end-j])) (> tiles @budget))
+        (throw (ex-info "SVG patterns exceeding the vector tile limit" {})))
+      (vswap! budget - tiles)
+      (vec (for [row (range j end-j) col (range i end-i)
+                 :let [local (svg/multiply matrix (svg/translation (* col w) (* row h)))
+                       boundary (integer-path (map #(svg/project local %) (v/box-corners [0 0 w h])))
+                       visible (intersection polygons #js [boundary] nil)]
+                 :when (seq visible)]
+             [local visible])))))
+
 (defn- stroke-region [{:keys [matrix segments style]}]
   (let [error (/ tolerance (scale-bound matrix))
         dashes (stroke/dashed-contours (contours segments error) style)
@@ -274,14 +301,41 @@
     (into-array (map #(integer-path (map (comp (partial svg/project matrix) point) (array-seq %)))
                      (array-seq polygons)))))
 
-(defn- fill-items [{:keys [style matrix] :as item} clip warn!]
-  (let [{:keys [fill fill-gradient fill-rule]} style]
+(declare clip-items)
+
+(defn- join-layer-ink [items]
+  (let [colour (get-in (first items) [:style :fill])]
+    ;; One fill across abutting tiles prevents translucent antialias seams.
+    (if (and colour (next items)
+             (every? #(and (= :path (:kind %)) (= colour (get-in % [:style :fill]))
+                           (nil? (get-in % [:style :stroke]))) items))
+      (let [polygons (into-array (mapcat #(array-seq (region-paths (assoc % :rule (get-in % [:style :fill-rule])))) items))
+            joined (combine (.. clipper -ClipType -ctUnion) polygons nil nil)]
+        (when-let [ink (polygon-ink joined colour)] [ink]))
+      items)))
+
+(defn- pattern-ink [polygons pattern matrix options]
+  (let [tiles (mapv (fn [[local visible]] [local (region visible)])
+                    (pattern-tiles polygons pattern matrix (:pattern-budget options)))]
+    ;; Tiles don't overlap. Retain each source layer's order and join its opaque ink.
+    (into [] (mapcat (fn [item]
+                       (join-layer-ink (into [] (mapcat (fn [[local clip]]
+                                                        (clip-items [(transform-item local item)] clip options))) tiles))))
+          (:items pattern))))
+
+(defn- paint-items [polygons matrix colour gradient pattern options]
+  (cond
+    pattern (pattern-ink polygons pattern matrix options)
+    gradient (gradient-ink polygons gradient matrix)
+    :else (when-let [ink (polygon-ink polygons colour)] [ink])))
+
+(defn- fill-items [{:keys [style matrix] :as item} clip {:keys [warn!] :as options}]
+  (let [{:keys [fill fill-gradient fill-pattern fill-rule]} style]
     (cond
-      (or fill-gradient (and fill clip))
+      (or fill-gradient fill-pattern (and fill clip))
       (try
         (let [polygons (clipped-region (region-paths (assoc item :rule fill-rule)) clip)]
-          (if fill-gradient (gradient-ink polygons fill-gradient matrix)
-              (when-let [ink (polygon-ink polygons fill)] [ink])))
+          (paint-items polygons matrix fill fill-gradient fill-pattern options))
         (catch cljs.core.ExceptionInfo error
           (warn! (ex-message error))
           nil))
@@ -291,32 +345,29 @@
   (and (seq stroke-dasharray) (or (some? stroke-path-length) (not (zero? stroke-dashoffset))
                                  (some zero? stroke-dasharray))))
 
-(defn- stroke-items [{:keys [style matrix] :as item} clip vector-dashes? warn!]
-  (let [{:keys [stroke stroke-gradient]} style]
+(defn- stroke-items [{:keys [style matrix] :as item} clip vector-dashes? {:keys [warn!] :as options}]
+  (let [{:keys [stroke stroke-gradient stroke-pattern]} style]
     (try
       (cond
-        stroke-gradient (gradient-ink (clipped-region (stroke-region item) clip) stroke-gradient matrix)
-        (and stroke (or clip vector-dashes?))
-        (when-let [ink (polygon-ink (clipped-region (stroke-region item) clip) stroke)] [ink])
-        stroke [(update item :style dissoc :fill :fill-gradient)])
+        (or stroke-gradient stroke-pattern (and stroke (or clip vector-dashes?)))
+        (paint-items (clipped-region (stroke-region item) clip) matrix stroke stroke-gradient stroke-pattern options)
+        stroke [(update item :style dissoc :fill :fill-gradient :fill-pattern)])
       (catch cljs.core.ExceptionInfo error
         (warn! (ex-message error))
         nil))))
 
-(defn- path-items [{:keys [style] :as item} clip warn!]
+(defn- path-items [{:keys [style] :as item} clip options]
   (when-let [bounds (path-ink-bounds item)]
     (when (or (nil? clip) (v/boxes-intersect? (:bounds clip) bounds))
       (let [clip (when (and clip (not (covers? clip bounds))) clip)
             vector-dashes? (vector-dashes? style)]
-        (if (or clip (:fill-gradient style) (:stroke-gradient style) vector-dashes? (:stroke-first? style))
-          (let [fills (fill-items item clip warn!)
-                strokes (stroke-items item clip vector-dashes? warn!)]
+        (if (or clip vector-dashes? (some style [:fill-gradient :stroke-gradient :fill-pattern :stroke-pattern :stroke-first?]))
+          (let [fills (fill-items item clip options)
+                strokes (stroke-items item clip vector-dashes? options)]
             (if (:stroke-first? style) (concat strokes fills) (concat fills strokes)))
           [item])))))
 
-(declare clip-items)
-
-(defn- clip-item [{:keys [kind paths items matrix style text] :as item} clip warn! measure-text]
+(defn- clip-item [{:keys [kind paths items matrix style text] :as item} clip {:keys [warn! measure-text] :as options}]
   (case kind
     :clip (let [local (clip-region paths)
                 effective (if clip (intersection local (:paths clip) nil) local)]
@@ -325,8 +376,8 @@
               ;; clip record as in the paths already clipped for other readers.
               (let [contours (if (and (= 1 (count paths)) (= :path (:kind (first paths)))) paths
                                [{:matrix svg/identity-matrix :segments (polygon-segments local)}])]
-                [(assoc item :paths contours :items (clip-items items (region effective) warn! measure-text))])))
-    :path (path-items item clip warn!)
+                [(assoc item :paths contours :items (clip-items items (region effective) options))])))
+    :path (path-items item clip options)
     :image [(assoc item :clip clip)]
     :text (let [ink (:box (measure-text style text))]
             (when ink
@@ -337,26 +388,33 @@
                   (or (nil? clip) (covers? clip bounds)) [item]
                   (v/boxes-intersect? (:bounds clip) bounds) (warn! "SVG text intersecting a clip")))))))
 
-(defn- clip-items [items clip warn! measure-text]
+(defn- clip-items [items clip {:keys [warn!] :as options}]
   (into [] (mapcat (fn [item]
                     (try
-                      (clip-item item clip warn! measure-text)
+                      (clip-item item clip options)
                       (catch cljs.core.ExceptionInfo error
                         (warn! (ex-message error))))))
         items))
 
 (defn prepare [items warn! measure-text]
-  (clip-items items nil warn! measure-text))
+  (clip-items items nil {:warn! warn! :measure-text measure-text :pattern-budget (volatile! pattern-tile-limit)}))
 
 (declare painted-region)
 
-(defn- painted-item-paths [{:keys [kind paths items matrix style ink-box size] :as item}]
+(defn- painted-item-paths [{:keys [kind paths items matrix style ink-box size] :as item} pattern-budget]
   (case kind
-    :clip (array-seq (intersection (painted-region items) (clip-region paths) nil))
-    :path (concat (when (or (:fill style) (:fill-gradient style))
-                    (array-seq (region-paths (assoc item :rule (:fill-rule style)))))
-                  (when (or (:stroke style) (:stroke-gradient style))
-                    (array-seq (combine (.. clipper -ClipType -ctUnion) (stroke-region item) nil nil))))
+    :clip (array-seq (intersection (painted-region items pattern-budget) (clip-region paths) nil))
+    :path (let [paint (fn [polygons pattern]
+                        (if pattern
+                          (into [] (mapcat (fn [[local visible]]
+                                           (let [tile (mapv (partial transform-item local) (:items pattern))]
+                                             (array-seq (intersection (painted-region tile pattern-budget) visible nil)))))
+                                (pattern-tiles polygons pattern matrix pattern-budget))
+                          (array-seq polygons)))]
+            (concat (when (some style [:fill :fill-gradient :fill-pattern])
+                      (paint (region-paths (assoc item :rule (:fill-rule style))) (:fill-pattern style)))
+                    (when (some style [:stroke :stroke-gradient :stroke-pattern])
+                      (paint (combine (.. clipper -ClipType -ctUnion) (stroke-region item) nil nil) (:stroke-pattern style)))))
     :image (let [[width height] size]
              [(integer-path (map #(svg/project matrix %) (v/box-corners [0 0 width height])))])
     :text (when-let [[a b] ink-box]
@@ -365,10 +423,10 @@
               [(integer-path (map #(svg/project matrix (v/translate position %)) corners))]))
     nil))
 
-(defn- painted-region [items]
-  (combine (.. clipper -ClipType -ctUnion) (into-array (mapcat painted-item-paths items)) nil nil))
+(defn- painted-region [items pattern-budget]
+  (combine (.. clipper -ClipType -ctUnion) (into-array (mapcat #(painted-item-paths % pattern-budget) items)) nil nil))
 
 (defn painted-polygons
   "Return outlines of the painted region after clipping, with separate contours for holes."
   [items]
-  (mapv #(mapv point (array-seq %)) (array-seq (painted-region items))))
+  (mapv #(mapv point (array-seq %)) (array-seq (painted-region items (volatile! pattern-tile-limit)))))

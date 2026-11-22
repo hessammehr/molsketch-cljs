@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="244" height="153" viewBox="0 0 244 153">
+  <defs>
+    <path id="stripe" d="M-3 3L3 -3 M-3 11L11 -3 M5 11L11 5"/>
+    <pattern id="hatch" patternUnits="userSpaceOnUse" width="8" height="8" x="3" y="2">
+      <rect width="8" height="8" fill="#e9f3ef"/>
+      <use href="#stripe" stroke="#407d88" stroke-width="1.5"/>
+    </pattern>
+    <pattern id="skewed-hatch" href="#hatch" patternTransform="rotate(15)"/>
+    <pattern id="matrix" width=".2" height=".25" x=".1" y=".05" viewBox="0 0 12 12">
+      <rect x="1" y="1" width="10" height="10" rx="2" fill="#eee8f1"/>
+      <circle cx="6" cy="6" r="1.9" fill="#69517e"/>
+    </pattern>
+    <pattern id="edge" patternUnits="userSpaceOnUse" width="11" height="9" patternContentUnits="objectBoundingBox">
+      <path d="M0 0H.026V.6H0Z" fill="#ae8351"/>
+    </pattern>
+    <clipPath id="frame">
+      <rect x="9" y="10" width="101" height="86" rx="10"/>
+    </clipPath>
+  </defs>
+  <g transform="rotate(-5 60 50)" clip-path="url(#frame)">
+    <path d="M4 5H116V101H4Z M40 35H81V67H40Z" fill-rule="evenodd" fill="url(#skewed-hatch)"/>
+  </g>
+  <rect x="133" y="10" width="101" height="86" fill="url(#matrix)"/>
+  <path d="M17 130 Q66 100 112 126 T233 122" fill="none" stroke="url(#edge)" stroke-width="7" stroke-linecap="round"/>
+  <circle cx="238" cy="145" r="3" fill="#407d88"/>
+</svg>

@@ -1,0 +1,26 @@
+<svg height="126.75pt" viewBox="-6 -6 195 126.75" width="195pt" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><g shape-rendering="geometricPrecision"><g data-svg-artwork="1" transform="matrix(0.75 0 0 0.75 0 0)"><svg height="153" viewBox="0 0 244 153" width="244" x="0" y="0">
+  <defs>
+    <path d="M-3 3L3 -3 M-3 11L11 -3 M5 11L11 5" id="svg-artwork--1-0"></path>
+    <pattern height="8" id="svg-artwork--1-1" patternUnits="userSpaceOnUse" width="8" x="3" y="2">
+      <rect fill="#e9f3ef" height="8" width="8"></rect>
+      <use href="#svg-artwork--1-0" stroke="#407d88" stroke-width="1.5"></use>
+    </pattern>
+    <pattern href="#svg-artwork--1-1" id="svg-artwork--1-2" patternTransform="rotate(15)"></pattern>
+    <pattern height=".25" id="svg-artwork--1-3" viewBox="0 0 12 12" width=".2" x=".1" y=".05">
+      <rect fill="#eee8f1" height="10" rx="2" width="10" x="1" y="1"></rect>
+      <circle cx="6" cy="6" fill="#69517e" r="1.9"></circle>
+    </pattern>
+    <pattern height="9" id="svg-artwork--1-4" patternContentUnits="objectBoundingBox" patternUnits="userSpaceOnUse" width="11">
+      <path d="M0 0H.026V.6H0Z" fill="#ae8351"></path>
+    </pattern>
+    <clipPath id="svg-artwork--1-5">
+      <rect height="86" rx="10" width="101" x="9" y="10"></rect>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#svg-artwork--1-5)" transform="rotate(-5 60 50)">
+    <path d="M4 5H116V101H4Z M40 35H81V67H40Z" fill="url(#svg-artwork--1-2)" fill-rule="evenodd"></path>
+  </g>
+  <rect fill="url(#svg-artwork--1-3)" height="86" width="101" x="133" y="10"></rect>
+  <path d="M17 130 Q66 100 112 126 T233 122" fill="none" stroke="url(#svg-artwork--1-4)" stroke-linecap="round" stroke-width="7"></path>
+  <circle cx="238" cy="145" fill="#407d88" r="3"></circle>
+</svg></g></g></svg>

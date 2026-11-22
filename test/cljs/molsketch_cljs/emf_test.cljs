@@ -158,15 +158,68 @@
     (is (not-any? #{(emf/record-types :fill-path)} types))))
 
 (defn- shade-at [shapes point]
-  (some (fn [{:keys [segments style]}]
+  (some (fn [{:keys [segments style matrix]}]
           (let [contours (remove #(= :close (ffirst %)) (partition-by (comp #{:close} first) segments))
                 edges (mapcat (fn [contour]
-                                (let [points (map second contour)]
+                                (let [points (map #(emf-svg/project matrix (second %)) contour)]
                                   (map vector points (concat (rest points) [(first points)])))) contours)]
             (when (v/inside-polygon? edges point)
               (let [hex (:fill style)]
                 (mapv #(js/parseInt (subs hex % (+ % 2)) 16) [1 3 5])))))
         (rseq shapes)))
+
+(deftest svg-patterns-repeat-in-their-own-space-and-retain-transparent-gaps
+  (let [source [:svg {:width 270 :height 100 :viewBox "0 0 270 100" :overflow "visible"}
+                [:defs
+                 [:pattern {:id "blocks" :patternUnits "userSpaceOnUse" :x 5 :y 7 :width 20 :height 15 :fill "#407d88"}
+                  [:rect {:x 2 :y 3 :width 3 :height 4}]]
+                 [:pattern {:id "shift" :href "#blocks" :patternTransform "translate(1,2)"}]
+                 [:pattern {:id "mapped" :x 0.1 :y 0.1 :width 0.2 :height 0.25 :viewBox "0 0 20 20"}
+                  [:rect {:width 5 :height 5 :fill "#69517e"}]]
+                 [:pattern {:id "nested" :patternUnits "userSpaceOnUse" :width 40 :height 15}
+                  [:rect {:width 40 :height 15 :fill "url(#shift)"}]]]
+                [:path {:d "M20 20H120V80H20Z M45 24H58V33H45Z" :fill-rule "evenodd" :fill "url(#shift)"}]
+                [:rect {:x 150 :y 20 :width 100 :height 60 :fill "url(#mapped)"}]
+                [:path {:d "M17 83H110V96H17Z" :fill "url(#nested)"}]]
+        warn! (fn [message] (throw (js/Error. message)))
+        scene (emf-svg/scene source warn! (constantly {}))
+        paint (partial shade-at (emf-clip/prepare scene warn! (constantly {})))
+        edges (mapcat v/polygon-edges (emf-clip/painted-polygons scene))]
+    (is (= [64 125 136] (paint [29 28]) (paint [69 43]) (paint [29 89])))
+    (is (nil? (paint [49 28])) "The compound aperture clips the hatch")
+    (is (nil? (paint [26 28])) "Ink covers only the marks within each tile")
+    (is (= [105 81 126] (paint [164 28])) "ViewBox centres within the physical tile aspect ratio")
+    (is (nil? (paint [161 28])))
+    (is (v/inside-polygon? edges [29 28]))
+    (is (not (v/inside-polygon? edges [26 28])))
+    (is (not (v/inside-polygon? edges [49 28])))))
+
+(deftest unsupported-patterns-report-omitted-paint-and-keep-the-stroke
+  (let [source (str "<svg xmlns='http://www.w3.org/2000/svg' width='60' height='60'>"
+                    "<defs><pattern id='dense' patternUnits='userSpaceOnUse' width='.01' height='.01'><rect width='1' height='1'/></pattern>"
+                    "<pattern id='cycle' href='#cycle'/></defs>"
+                    "<rect x='5' y='5' width='30' height='30' fill='url(#dense)' stroke='#407d88'/>"
+                    "<rect x='10' y='40' width='12' height='12' fill='url(#cycle)' stroke='#69517e'/></svg>")
+        {:keys [bytes warnings]} (emf/export (svg/read source))
+        strokes (filter #(= (emf/record-types :stroke-path) (first %)) (records bytes))]
+    (is (some #(str/includes? % "exceeding the vector tile limit") warnings))
+    (is (some #(str/includes? % "circular SVG pattern references") warnings))
+    (is (= 2 (count strokes)))))
+
+(deftest abutting-pattern-tiles-have-one-continuous-fill-per-colour-layer
+  (let [source [:svg {:width 50 :height 40 :overflow "visible"}
+                [:defs
+                 [:pattern {:id "horizontal" :patternUnits "userSpaceOnUse" :width 10 :height 10}
+                  [:rect {:width 10 :height 10 :fill "#e9f3ef"}]
+                  [:path {:d "M-1 5H11" :stroke "#407d88" :stroke-width 2}]]]
+                [:rect {:width 50 :height 40 :fill "url(#horizontal)"}]]
+        warn! (fn [warning] (throw (js/Error. warning)))
+        paths (emf-clip/prepare (emf-svg/scene source warn! (constantly {})) warn! (constantly {}))]
+    (is (= ["#e9f3ef" "#407d88"] (mapv #(get-in % [:style :fill]) paths)))
+    (is (= [1 4] (mapv #(count (filter (comp #{:close} first) (:segments %))) paths)))
+    (doseq [x [9.999 10 10.001 29.999 30 30.001]]
+      (is (= [64 125 136] (shade-at paths [x 5])))
+      (is (= [233 243 239] (shade-at paths [x 10]))))))
 
 (deftest fitted-svg-dashes-respect-phase-and-closed-seams
   (let [line {:points [[0 0] [40 0]]}

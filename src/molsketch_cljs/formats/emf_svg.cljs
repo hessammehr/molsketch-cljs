@@ -143,6 +143,9 @@
    :stroke-dasharray :stroke-dashoffset :stroke-linecap :stroke-linejoin :stroke-miterlimit :paint-order
    :font-family :font-size :font-weight :font-style :text-anchor :text-decoration :visibility :xml-space])
 
+(def ^:private default-style
+  {:color "#000000" :fill "#000000" :stroke-width 1 :font-size 16 :font-family "Arial, sans-serif"})
+
 (defn- inherit [style attrs]
   (merge style (into {} (remove (fn [[_ value]] (= value "inherit"))) (select-keys attrs inherited-style))))
 
@@ -212,7 +215,7 @@
   (let [{:keys [tag attrs stops interpolation]} (gradient-definition ids id #{})
         spread (:spreadMethod attrs "pad")]
     (when-not (and tag (#{"pad" "repeat" "reflect"} spread) (#{"sRGB" "auto"} interpolation))
-      (throw (ex-info "SVG patterns or unsupported gradient settings" {})))
+      (throw (ex-info "unsupported SVG gradient settings" {})))
     (when (< (alpha (style ({:fill :fill-opacity :stroke :stroke-opacity} key))) 1)
       (throw (ex-info (str "transparent SVG gradient " (name key) "s") {})))
     (let [object-space? (not= "userSpaceOnUse" (:gradientUnits attrs))
@@ -232,13 +235,66 @@
           (assoc geometry :matrix context :spread spread :stops (gradient-stops stops))
           (throw (ex-info "singular SVG gradient transforms" {})))))))
 
-(defn- path-paint [{:keys [style warn!] :as context} segments key]
+(declare child-items with-clip)
+
+(def ^:private pattern-attributes
+  [:x :y :width :height :viewBox :preserveAspectRatio :patternUnits :patternContentUnits :patternTransform
+   :overflow :clip-path :opacity])
+
+(defn- pattern-definition [ids id visiting]
+  (when (visiting id) (throw (ex-info "circular SVG pattern references" {})))
+  (let [{:keys [node style]} (ids id)
+        [tag attrs children] (node-parts node)]
+    (when-not (= tag :pattern) (throw (ex-info "missing SVG pattern definitions" {})))
+    (let [parent (some-> (or (:href attrs) (:xlink-href attrs)) (subs 1))
+          template (when parent (pattern-definition ids parent (conj visiting id)))
+          own-content (filterv vector? children)]
+      (assoc (if (seq own-content) {:items own-content :style style} template)
+             :attrs (merge (:attrs template) (select-keys attrs pattern-attributes))))))
+
+(defn- view-box [attrs]
+  (when-let [box (numbers (:viewBox attrs))]
+    (when-not (and (= 4 (count box)) (every? js/Number.isFinite box) (every? pos? (drop 2 box)))
+      (throw (ex-info "invalid SVG viewports" {})))
+    box))
+
+(defn- pattern-paint [{:keys [ids viewport pattern-stack warn!] :as context} id segments opacity]
+  (when (pattern-stack id) (throw (ex-info "circular SVG pattern references" {})))
+  (let [{:keys [attrs items style]} (pattern-definition ids id #{})
+        relative-tile? (not= "userSpaceOnUse" (:patternUnits attrs))
+        box (view-box attrs)
+        relative-content? (and (nil? box) (= "objectBoundingBox" (:patternContentUnits attrs)))
+        [l t r b] (when (or relative-tile? relative-content?) (path-bounds identity-matrix segments))
+        [bw bh] (when l [(- r l) (- b t)])
+        dimensions (if relative-tile? [1 1] viewport)
+        [width height :as size] (mapv length-in ((juxt :width :height) attrs) dimensions)
+        [x y] (mapv length-in ((juxt :x :y) attrs) dimensions)]
+    (when (and (pos? width) (pos? height) (seq items) (pos? (alpha (:opacity attrs)))
+               (or (not (or relative-tile? relative-content?)) (and bw (pos? bw) (pos? bh))))
+      (when (or (< opacity 1) (< (alpha (:opacity attrs)) 1)) (warn! "partial SVG pattern opacity"))
+      (when (= "visible" (:overflow attrs)) (warn! "SVG patterns with visible overflow"))
+      (let [[sx sy] (if relative-tile? [bw bh] [1 1])
+            to-user (if relative-tile? [sx 0 0 sy l t] identity-matrix)
+            matrix (multiply (multiply to-user (transform (:patternTransform attrs))) (translation x y))
+            content-scale (cond box (viewport-map [(* width sx) (* height sy)] box (:preserveAspectRatio attrs))
+                                relative-content? [bw 0 0 bh 0 0]
+                                :else identity-matrix)
+            content (assoc context :style (merge default-style style) :pattern-stack (conj pattern-stack id)
+                           :matrix (multiply [(/ 1 sx) 0 0 (/ 1 sy) 0 0] content-scale)
+                           :viewport (cond box (subvec box 2) relative-content? [1 1] :else viewport))]
+        (when-not (inverse matrix) (throw (ex-info "singular SVG pattern transforms" {})))
+        {:matrix matrix :size size :items (with-clip content (:clip-path attrs) #(child-items % items))}))))
+
+(defn- path-paint [{:keys [style warn! ids] :as context} segments key]
   (let [[_ id] (some->> (style key) (re-matches #"url\(#([^)]+)\)"))
         opacity (alpha (style ({:fill :fill-opacity :stroke :stroke-opacity} key)))]
     (if (and id (pos? opacity))
       (try
-        (when-let [gradient (gradient-paint context id segments key)]
-          {(keyword (str (name key) "-gradient")) gradient})
+        (if (= :pattern (first (get-in ids [id :node])))
+          (when-let [pattern (pattern-paint context id segments opacity)]
+            {(keyword (str (name key) "-pattern")) pattern})
+          (when-let [gradient (gradient-paint context id segments key)]
+            {(keyword (str (name key) "-gradient")) gradient}))
         (catch cljs.core.ExceptionInfo error
           (warn! (ex-message error))
           nil))
@@ -343,10 +399,8 @@
 (defn- svg-viewport [{[pw ph] :viewport :keys [matrix measure?] :as context} attrs children]
   (let [x (length-in (:x attrs) pw) y (length-in (:y attrs) ph)
         w (length-in (:width attrs pw) pw) h (length-in (:height attrs ph) ph)
-        box (numbers (:viewBox attrs))
+        box (view-box attrs)
         local (multiply matrix (translation x y))]
-    (when (and box (not (and (= 4 (count box)) (every? js/Number.isFinite box) (every? pos? (drop 2 box)))))
-      (throw (ex-info "invalid SVG viewports" {})))
     (when (and (pos? w) (pos? h))
       (let [view-context (if box
                            (assoc context :viewport (subvec box 2)
@@ -436,7 +490,7 @@
     (= :image tag) (image-item context attrs)
     :else (when-let [segments (seq (geometry tag attrs viewport))]
             (let [style (when-not (or measure? clip-shape?) (path-style context attrs segments))]
-              (when (or measure? clip-shape? (:fill style) (:fill-gradient style) (:stroke style) (:stroke-gradient style))
+              (when (or measure? clip-shape? (some style [:fill :fill-gradient :fill-pattern :stroke :stroke-gradient :stroke-pattern]))
                 (when (and style
                            (some #(let [value (attrs %)] (and value (not= value "none")))
                                  [:marker-start :marker-mid :marker-end]))
@@ -466,12 +520,12 @@
 (defn- references [style node]
   (when (vector? node)
     (let [[tag attrs children] (node-parts node)
-          style (gradient-style (inherit style (select-keys attrs [:clip-rule :visibility])) attrs)]
+          style (gradient-style (inherit style attrs) attrs)]
       (concat (when-let [id (:id attrs)] [[id {:node node :style style}]])
               (mapcat #(references style %) children)))))
 
 (defn scene [node warn! measure-text]
   (walk {:matrix identity-matrix :viewport [300 150] :ids (into {} (references {} node)) :visiting #{} :clip-stack #{}
+         :pattern-stack #{}
          :warn! warn! :measure-text measure-text
-         :style {:color "#000000" :fill "#000000" :stroke-width 1
-                 :font-size 16 :font-family "Arial, sans-serif"}} node))
+         :style default-style} node))

@@ -878,6 +878,42 @@ test("export repeating and reflected SVG gradients as vectors", t => checkVector
   fillColours: [0x887d40, 0xddd3a4, 0xa06876], minimumColours: 90,
 }));
 
+test("export hatched SVG figures as vector tiles beside editable chemistry", t => checkVectorClipExport(t, {
+  fixture: "pattern-artwork.svg", filename: "Benzene with a hatched vector figure",
+  sourceSelector: "pattern[href]", clipCount: 2,
+  fillColours: [0x887d40, 0xeff3e9, 0x7e5169, 0x5183ae], minimumColours: 5,
+}));
+
+test("pick chemistry through a transparent gap in embedded SVG hatching", async t => {
+  const { page, canvas, tool, drag, countBonds } = await drawing(t);
+  await tool("Bond");
+  await drag([382, 332], [418, 332]);
+  await countBonds(1);
+  await tool("Select");
+  const bond = canvas.locator("[data-bond] line");
+  const at = fraction => bond.evaluate((line, t) => {
+    const xy = line.getPointAtLength(t * line.getTotalLength()).matrixTransform(line.getScreenCTM());
+    return [xy.x, xy.y];
+  }, fraction);
+  const source = '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="40" viewBox="0 0 64 40">' +
+    '<defs><pattern id="hatch" width="32" height="40" patternUnits="userSpaceOnUse">' +
+    '<rect width="6" height="40" fill="#407d88"/></pattern></defs><rect width="64" height="40" fill="url(#hatch)"/></svg>';
+  const [clientX, clientY] = await at(0.5);
+  const dataTransfer = await page.evaluateHandle(source => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([source], "sparse-hatch.svg", { type: "image/svg+xml" }));
+    return transfer;
+  }, source);
+  await canvas.dispatchEvent("drop", { dataTransfer, clientX, clientY });
+  await canvas.locator("[data-svg-artwork] pattern").waitFor({ state: "attached" });
+  await page.mouse.click(...await at(0.57), { button: "right" });
+  await page.getByRole("menu", { name: "Drawing object options", exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.mouse.click(...await at(0.42), { button: "right" });
+  await page.getByRole("menu", { name: "Bond options", exact: true })
+    .getByRole("menuitem", { name: "Edit bond…", exact: true }).waitFor();
+});
+
 test("export clipped and dashed SVG gradient strokes as vectors", t => checkVectorClipExport(t, {
   fixture: "gradient-stroke-artwork.svg", filename: "Benzene with gradient strokes",
   sourceSelector: "path[pathLength][stroke-dashoffset]", clipCount: 2, fillColours: [0xadaea4, 0x887e3b],
