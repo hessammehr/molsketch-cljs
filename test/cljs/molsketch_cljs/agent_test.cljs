@@ -169,7 +169,7 @@
     (is (= (map #(point base %) [1 2 3]) (map #(point document %) [1 2 3])))
     (doseq [[atom expected] [[4 [-30 -10]] [5 [-36 -20]] [6 [-36 0]]]]
       (is (< (v/distance (point document atom) expected) 1e-8)))
-    (is (thrown-with-msg? js/Error #"stationary part"
+    (is (thrown-with-msg? js/Error #"stationary atom"
                           (agent/execute context (assoc command :atom 5))))
     (is (thrown-with-msg? js/Error #"overlap nearby artwork"
                           (agent/execute context (assoc command :angle (v/angle [6 10])))))

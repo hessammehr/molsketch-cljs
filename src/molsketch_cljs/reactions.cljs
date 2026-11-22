@@ -153,6 +153,28 @@
 (defn update-maps [step f]
   (reduce #(update %1 %2 f) step m/reaction-map-roles))
 
+(defn reconcile-branch-transfer
+  "Keep participant roles with their stationary molecules after moving a branch."
+  [document fixed transferred]
+  (let [residue (fn [ids]
+                  (if (some transferred ids)
+                    (or (not-empty (filterv (complement transferred) ids)) [fixed])
+                    ids))
+        trim-step (fn [step]
+                    (let [step (reduce #(update %1 %2 (partial mapv residue)) step m/reaction-molecule-roles)]
+                      (reduce (fn [step role]
+                                (update step role #(mapv (fn [entry]
+                                                           (cond-> entry (:atoms entry) (update :atoms residue))) %)))
+                              step m/reaction-condition-roles)))
+        reconciled (-> document (m/map-scheme-steps trim-step) m/reconcile-schemes)
+        updated (m/map-scheme-steps
+                 reconciled
+                 (fn [step]
+                   (let [roles (atom-roles step)]
+                     (update-maps step #(filterv (fn [pair]
+                                                   (or (not-any? transferred pair) (valid-pair? roles pair))) %)))))]
+    {:document updated :removed-maps? (not= (:schemes reconciled) (:schemes updated))}))
+
 (defn reverse-step [{:keys [reactants products] :as step}]
   (-> step (assoc :reactants products :products reactants)
       (update-maps #(mapv (fn [[a b]] [b a]) %))))

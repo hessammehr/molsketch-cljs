@@ -2903,7 +2903,7 @@
       (str " · Replaces " replaced (if (= 1 replaced) " hydrogen" " hydrogens")))))
 
 (defn- template-status [{:keys [gesture template-preview template template-point template-modifiers]}]
-  (let [{:keys [attachment fusion shared-atom error replaced-hydrogens condition-drop]} (or gesture template-preview)
+  (let [{:keys [attachment fusion shared-atom error replaced-hydrogens condition-drop removed-maps?]} (or gesture template-preview)
         action (if gesture "Release to " "Click or press Enter to ")
         free-hint (when (:snap-after-drop? template) " · Alt places freely")]
     (cond
@@ -2912,7 +2912,8 @@
       attachment (str action (cond (:relocate template) "move the branch here"
                                    (:branch template) "copy the branch here"
                                    :else "attach")
-                      (hydrogen-replacement-note replaced-hydrogens) free-hint)
+                      (hydrogen-replacement-note replaced-hydrogens)
+                      (when removed-maps? " · Clears incompatible atom maps") free-hint)
       fusion (str action "fuse · [ / ] switch side · X reverses fusion" free-hint)
       shared-atom (str action "share the atom" (hydrogen-replacement-note replaced-hydrogens) free-hint)
       (and template-point (:alt template-modifiers) (not (:branch template))) (str action "place freely"))))

@@ -34,6 +34,31 @@
 (defn connected [document start edges]
   (update document :bonds into (map-indexed (fn [i [a b order]] [(+ start i) {:nodes #{a b} :order (or order 1)}]) edges)))
 
+(deftest moving-a-branch-between-participants-keeps-roles-with-their-residue
+  (let [post-transfer (-> m/blank
+                          (assoc :nodes (into {} (map (fn [id] [id {:pos [id 0]}]) (range 1 8)))
+                                 :objects {20 {:kind :arrow} 21 {:kind :arrow} 22 {:kind :arrow}
+                                           23 {:kind :text :text "Heat"}})
+                          (connected 10 [[1 2] [4 5] [4 3] [6 7]])
+                          (assoc :schemes
+                                 {30 [{:id 31 :arrows [20] :reactants [[1 2 3] [4 5]] :products [[6 7]]
+                                       :atom-map [[3 7]] :manual-map [[3 7]]}
+                                      {:id 32 :arrows [21] :reactants [[4 5]] :products [[6 7]]
+                                       :above [{:atoms [1 2 3]} {:object 23}]}
+                                      {:id 33 :arrows [22] :reactants [[1 2 3]] :products [[4 5]]
+                                       :atom-map [[3 4] [2 5]] :manual-map [[3 4]] :auto-map [[2 5]]}]}))
+        {:keys [document removed-maps?]} (reactions/reconcile-branch-transfer post-transfer 1 #{3})
+        [same-side reagent across] (get-in document [:schemes 30])]
+    (is removed-maps?)
+    (is (= [[1 2] [3 4 5]] (:reactants same-side)))
+    (is (= [[3 7]] (:manual-map same-side)))
+    (is (= [[3 4 5]] (:reactants reagent)))
+    (is (= [{:atoms [1 2]} {:object 23}] (:above reagent)))
+    (is (= [[1 2]] (:reactants across)))
+    (is (= [[3 4 5]] (:products across)))
+    (is (= [[2 5]] (:atom-map across) (:auto-map across)))
+    (is (empty? (:manual-map across)))))
+
 (deftest mapped-bond-review-compares-only-this-steps-unambiguous-pairs
   (let [drawing (-> m/blank
                     (connected 10 [[1 2] [2 3] [1 7]])

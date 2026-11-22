@@ -1002,14 +1002,17 @@
         (check-arrow-fit document boxes source product updated))
       (arrow-between document boxes source product arrow (mapv v/box-center current-boxes)))))
 
-(defn reflow-edited-participants [before document]
+(defn reflow-edited-participants [before document & [transferred-atoms]]
   (if (and (seq (:schemes before))
            (not (every? #(identical? (before %) (document %)) [:nodes :bonds :style])))
     (let [previous-boxes (delay (participant-boxes before))
           boxes (delay (participant-boxes document))
           membership (delay (into {} (for [molecule (keys @boxes) atom molecule] [atom molecule])))
           pieces (fn [atoms] (into #{} (keep @membership) atoms))
-          components-in (fn [lane] (into #{} (mapcat pieces) lane))
+          old-pieces (if (seq transferred-atoms)
+                       #(pieces (remove transferred-atoms %))
+                       pieces)
+          components-in (fn [parts lane] (into #{} (mapcat parts) lane))
           changes (for [[scheme steps] (:schemes document)
                         step steps :when (:follow-participants? step)
                         :let [id (reactions/single-participant-arrow document step)
@@ -1020,8 +1023,8 @@
                                    (= arrow (get-in document [:objects id])))
                         :let [old-lanes (lane-molecules old arrow)
                               old-molecules (mapcat identity old-lanes)
-                              lanes (mapv components-in (lane-molecules step arrow))
-                              current (fn [atoms point] (nearest-molecule @boxes (pieces atoms) point))
+                              lanes (mapv (partial components-in pieces) (lane-molecules step arrow))
+                              current (fn [atoms point] (nearest-molecule @boxes (old-pieces atoms) point))
                               [old-source old-product] (end-molecules @previous-boxes old arrow)
                               source (or (current old-source (:from arrow))
                                          (nearest-molecule @boxes (first lanes) (:from arrow)))
@@ -1031,9 +1034,9 @@
                               b (@boxes product)
                               old-boxes [(@previous-boxes old-source) (@previous-boxes old-product)]]
                         :when (and old-source old-product a b (not= source product)
-                                   (= lanes (mapv components-in old-lanes))
+                                   (= lanes (mapv (partial components-in old-pieces) old-lanes))
                                    (some (fn [molecule]
-                                           (let [parts (pieces molecule)]
+                                           (let [parts (old-pieces molecule)]
                                              (or (not= 1 (count parts))
                                                  (not= (@previous-boxes molecule) (@boxes (first parts))))))
                                          old-molecules))
@@ -1059,8 +1062,8 @@
               {:document document} changes))
     {:document document}))
 
-(defn follow-edited-participants [before document]
-  (:document (reflow-edited-participants before document)))
+(defn follow-edited-participants [before document & [transferred-atoms]]
+  (:document (reflow-edited-participants before document transferred-atoms)))
 
 (defn update-arrow [document id updated follow?]
   (let [arrow (get-in document [:objects id])

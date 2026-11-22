@@ -598,8 +598,8 @@
                (let [{:keys [bond root]} relocate
                      result (templates/move-branch document bond root id {:angle direction :turn turn})]
                  (update result :document
-                         #(->> % (mechanism-arrows/reflow-edited-ink document)
-                               (reaction-geometry/follow-edited-participants document))))
+                         #(reaction-geometry/follow-edited-participants
+                           document (mechanism-arrows/reflow-edited-ink document %) (:transferred-atoms result))))
                (let [place (if share-atom? templates/share-atom templates/attach)]
                  (place document fragment id {:anchor anchor :angle direction :turn turn
                                               :branch branch :allow-overlap? align})))
@@ -619,7 +619,7 @@
     (cond-> (template-placement base template position target direction modifiers)
       (:drawn-ring? template) (update :document #(colour-new-items state base %)))))
 
-(defn commit-template [state {:keys [document selection attachment fusion shared-atom position condition-drop]} {:keys [shift]}]
+(defn commit-template [state {:keys [document selection attachment fusion shared-atom position condition-drop removed-maps?]} {:keys [shift]}]
   (let [{:keys [name import-source branch relocate]} (:template state)
         repeat? (and shift (repeatable-template? (:template state)))
         selection (if-let [bond (and import-source (get-in document [:bonds (or attachment fusion)]))]
@@ -629,7 +629,8 @@
                   (dissoc :template-point :template-preview :template-modifiers)
                   (assoc :selection selection :hover nil))]
     (cond
-      relocate (assoc (dissoc state :template) :tool :select :message "Branch moved")
+      relocate (assoc (dissoc state :template) :tool :select
+                      :message (str "Branch moved" (when removed-maps? " · Removed incompatible atom maps")))
       branch (assoc state :message "Branch copied · click another atom or press Esc")
       :else
       (cond-> (assoc state :message (import-message
@@ -2592,7 +2593,7 @@
 
 (defn preview-construction [state build]
   (try
-    (let [{:keys [document selection attachment fusion shared-atom connect-to replaced-hydrogens condition-drop]} (build)
+    (let [{:keys [document selection attachment fusion shared-atom connect-to replaced-hydrogens condition-drop removed-maps?]} (build)
           {:keys [mode base error]} (:gesture state)
           document (if (#{:bond :chain :ring} mode) (colour-new-items state base document) document)
           document (cond-> document connect-to (ring-fills/reconcile base))
@@ -2600,7 +2601,7 @@
           {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base document)]
       (cond-> (update state :gesture #(-> % (assoc :preview document :reaction-spacing-message (reaction-spacing-message reflow))
                                          (dissoc :error :chain-collision :ring-collision :attachment :fusion :shared-atom
-                                                 :connect-to :replaced-hydrogens :condition-drop)))
+                                                 :connect-to :replaced-hydrogens :condition-drop :removed-maps?)))
         (and error (= error (:message state))) (dissoc :message)
         selection (assoc-in [:gesture :selection] selection)
         attachment (assoc-in [:gesture :attachment] attachment)
@@ -2608,12 +2609,13 @@
         fusion (assoc-in [:gesture :fusion] fusion)
         shared-atom (assoc-in [:gesture :shared-atom] shared-atom)
         condition-drop (assoc-in [:gesture :condition-drop] condition-drop)
+        removed-maps? (assoc-in [:gesture :removed-maps?] true)
         (seq replaced-hydrogens) (assoc-in [:gesture :replaced-hydrogens] replaced-hydrogens)))
     (catch :default error
       (let [failure (construction-error error)]
         (-> state
             (update :gesture #(merge (dissoc % :preview :chain-collision :ring-collision :attachment :fusion :shared-atom :connect-to
-                                              :reaction-spacing-message :replaced-hydrogens :condition-drop) failure))
+                                              :reaction-spacing-message :replaced-hydrogens :condition-drop :removed-maps?) failure))
             (assoc :message (:error failure)))))))
 
 (defn template-drag [state gesture point modifiers]

@@ -30006,7 +30006,7 @@ test("move a formyl branch to another site on a hand-drawn benzene", async t => 
   }
   await startMove();
   await page.mouse.move(...await point(root));
-  await status.getByText("Choose another atom on the stationary part of this molecule").waitFor();
+  await status.getByText("Choose a stationary atom other than the original attachment").waitFor();
   assert.equal(await preview.count(), 0);
   await page.mouse.move(...await point(target));
   await preview.waitFor();
@@ -31035,4 +31035,158 @@ test("review mapped bond changes and round-trip a reacting-centre annotation", a
   }
   assert.equal((await saveChainFixture(page, tools, "mapped-centres", "smiles")).buffer.toString().trim(),
     "[CH3:1][OH:2]>>[CH2:1]=[O:2]");
+});
+
+test("transfer a branch across a two-step reaction without breaking its links", async t => {
+  const { page, tools, canvas, tool, click, drag, point, countBonds } = await drawing(t);
+  const centres = [[220, 350], [535, 350], [850, 350]];
+  const vertex = ([x, y], degrees, distance = 36) => [
+    x + distance * Math.cos(degrees * Math.PI / 180),
+    y + distance * Math.sin(degrees * Math.PI / 180)
+  ];
+  await tool("Ring");
+  await drag(centres[0], vertex(centres[0], 30));
+  await tool("Benzene");
+  for (const centre of centres.slice(1)) await drag(centre, vertex(centre, 30));
+  await countBonds(18);
+  const source = vertex(centres[0], -30);
+  const root = vertex(centres[0], -30, 72);
+  const oxygen = vertex(root, 30);
+  const stem = vertex(centres[0], -30, 54);
+  const target = vertex(centres[1], -30);
+  await tool("Bond");
+  await drag(source, root);
+  await tool("Double bond");
+  await drag(root, oxygen);
+  await tool("Oxygen (O)");
+  await click(...oxygen);
+  await countBonds(20);
+  await tool("Arrow");
+  await drag(centres[0], centres[1]);
+  await drag(centres[1], centres[2]);
+
+  await tool("Text");
+  await click(409, 350);
+  const field = page.getByRole("textbox", { name: "Reaction condition" });
+  await field.fill("Heat");
+  await field.press("Enter");
+  await field.waitFor({ state: "detached" });
+  await tool("Select");
+  await click(409, 350);
+  await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  await scheme.getByRole("button", { name: "Atom maps", exact: true }).click();
+  for (const at of [root, target, vertex(centres[0], 150), vertex(centres[1], 150)]) {
+    await click(...at);
+  }
+  await scheme.getByRole("button", { name: "Apply scheme", exact: true }).click();
+  await scheme.waitFor({ state: "detached" });
+
+  const drawer = page.getByRole("dialog", { name: "Drawing commands" });
+  async function snapshot() {
+    await canvas.press("ControlOrMeta+Shift+k");
+    const current = JSON.parse(await drawer.getByLabel("Drawing snapshot").inputValue());
+    await drawer.getByRole("button", { name: "Close drawing commands" }).click();
+    return current;
+  }
+  const steps = snapshot => snapshot.schemes.flatMap(scheme => scheme.steps);
+  const initial = await snapshot();
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) {
+    await saveChainFixture(page, tools, "before-formyl-transfer", "cdx");
+  }
+  const carbonylO = initial.nodes.find(n => n.elem === "O").id;
+  const carbonylC = initial.bonds.find(b => b.order === 2 && b.ends.includes(carbonylO)).ends.find(id => id !== carbonylO);
+  const attachment = initial.bonds.find(b => b.order === 1 && b.ends.includes(carbonylC));
+  const beforeSteps = steps(initial);
+  assert.equal(beforeSteps.length, 2);
+  assert.equal(beforeSteps[0]["manual-map"].length, 2);
+  const movedPair = beforeSteps[0]["manual-map"].find(([from]) => from === carbonylC);
+  const destination = movedPair[1];
+  const keptPair = beforeSteps[0]["manual-map"].find(([from]) => from !== carbonylC);
+  const participant = members => members.filter(id => id !== carbonylO && id !== carbonylC);
+  const before = await lineGeometry(canvas);
+  const preview = canvas.locator("[data-branch-move-preview]");
+  const status = page.getByRole("status");
+  const start = async () => {
+    await canvas.click({ position: { x: stem[0], y: stem[1] }, button: "right" });
+    await page.getByRole("menuitem", { name: "Move branch to atom…", exact: true }).click();
+  };
+  await start();
+  await page.mouse.move(...await point(target));
+  await preview.waitFor();
+  await status.getByText(/Clears incompatible atom maps/).waitFor();
+  const movedInk = await lineGeometry(canvas);
+  assert.notDeepEqual(movedInk, before);
+  await screenshot(page, "transfer-formyl-preview.png");
+  await canvas.press("Escape");
+  await preview.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), before);
+
+  await start();
+  await click(...target);
+  await status.getByText(/Branch moved.*Removed incompatible atom maps/).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), movedInk);
+  const moved = await snapshot();
+  assert.deepEqual(moved.nodes.map(a => a.id), initial.nodes.map(a => a.id));
+  assert.deepEqual(moved.bonds.map(b => b.id), initial.bonds.map(b => b.id));
+  assert.deepEqual(moved.nodes.filter(a => a.id !== carbonylO && a.id !== carbonylC),
+    initial.nodes.filter(a => a.id !== carbonylO && a.id !== carbonylC));
+  assert.deepEqual(moved.bonds.find(b => b.id === attachment.id).ends, [destination, carbonylC]);
+  const afterSteps = steps(moved);
+  assert.deepEqual(afterSteps.map(step => step.id), beforeSteps.map(step => step.id));
+  assert.deepEqual(afterSteps[0].above, beforeSteps[0].above);
+  assert.deepEqual(afterSteps[0]["manual-map"], [keptPair]);
+  assert.deepEqual(afterSteps[0]["atom-map"], [keptPair]);
+  assert.deepEqual(afterSteps[0].reactants[0], participant(beforeSteps[0].reactants[0]));
+  assert.deepEqual(afterSteps[0].products, afterSteps[1].reactants);
+  assert.deepEqual(participant(afterSteps[0].products[0]), beforeSteps[0].products[0]);
+  assert.ok(afterSteps[0].products[0].includes(carbonylO));
+  const arrows = snapshot => snapshot.objects.filter(obj => obj.kind === "arrow").map(obj => [obj.id, obj.from, obj.to]);
+  assert.notDeepEqual(arrows(moved), arrows(initial), "Linked shafts refit to the stationary participants");
+
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), before);
+  assert.deepEqual(steps(await snapshot()), beforeSteps);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), movedInk);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+
+  await canvas.press("ControlOrMeta+Shift+k");
+  const restored = JSON.parse(await drawer.getByLabel("Drawing snapshot").inputValue());
+  const plan = {
+    version: 1, base: restored.revision,
+    commands: [{ op: "move-branch", bond: attachment.id, root: carbonylC, atom: destination }]
+  };
+  await drawer.getByLabel("Command plan").fill(JSON.stringify(plan));
+  await drawer.getByRole("button", { name: "Preview commands" }).click();
+  await drawer.getByRole("img", { name: "After commands" }).waitFor();
+  await drawer.getByRole("button", { name: "Apply commands" }).click();
+  await drawer.getByRole("button", { name: "Close drawing commands" }).click();
+  assert.deepEqual(await lineGeometry(canvas), movedInk);
+  const replayed = await snapshot();
+  for (const key of ["bonds", "nodes", "objects", "schemes"]) assert.deepEqual(replayed[key], moved[key]);
+
+  const file = tools.getByText("File", { exact: true });
+  const save = format => saveChainFixture(page, tools, "transferred-formyl-branch", format);
+  await click(936, 483);
+  await screenshot(page, "transferred-formyl-branch.png");
+  const identity = (await save("smiles")).buffer.toString().trim();
+  assert.equal(identity, "C1CC[CH2:1]CC1>>O=Cc1cc[cH:1]cc1\nO=Cc1ccccc1>>c1ccccc1");
+  for (const input of [await save("cdx"), await save("cdxml"), await save("svg")]) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await status.getByText(`Opened ${input.name}`, { exact: false }).waitFor();
+    await countBonds(20);
+    const [first, second] = steps(await snapshot());
+    assert.deepEqual(first.products, second.reactants);
+    assert.equal(first.reactants[0].length, 6);
+    assert.equal(first.products[0].length, 8);
+    assert.equal(first["atom-map"].length, 1);
+    assert.equal(first.above.length, 1);
+    await canvas.getByText("Heat", { exact: true }).waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
 });

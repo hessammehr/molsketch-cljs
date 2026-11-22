@@ -10,6 +10,7 @@
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.glycoside-templates :as glycosides]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.util :as v]))
 
@@ -417,14 +418,14 @@
        :replaced-hydrogens replaced})))
 
 (defn move-branch
-  "Rotate and reattach a branch within its molecule, retaining all item IDs."
+  "Rotate and reattach a branch, retaining its atom and bond IDs."
   [document id root target {:keys [angle turn] :or {turn 0}}]
   (let [{:keys [fixed moving atoms] :as side} (arrange/branch-copy-side document id root)]
     (when-not (movable-branch? document id side)
       (throw (ex-info "Choose an eligible single attachment bond" {:bond id})))
     (let [cut (update document :bonds dissoc id)]
-      (when-not (and (not= fixed target) ((m/component cut fixed) target))
-        (throw (ex-info "Choose another atom on the stationary part of this molecule" {:atom target})))
+      (when-not (and (not= fixed target) (not (atoms target)) (get-in document [:nodes target]))
+        (throw (ex-info "Choose a stationary atom other than the original attachment" {:atom target})))
       (when-not (and (branch-junction? document target) (attachment-site? document target))
         (throw (ex-info "Choose an atom with room for the branch and no assigned stereochemistry" {:atom target})))
       (let [position #(get-in document [:nodes % :pos])
@@ -449,8 +450,11 @@
               restored (construction/restore-hydrogens document moved fixed -1)
               joined (drawing/reflow-imported-labels document restored [fixed moving target])]
           (require-visible-attachment! joined id target)
-          {:document joined :selection (conj selection [:bonds id]) :attachment id :atom target
-           :replaced-hydrogens replacements})))))
+          (let [placement {:document joined :selection (conj selection [:bonds id]) :attachment id :atom target
+                           :replaced-hydrogens replacements}]
+            (if ((m/component cut fixed) target) placement
+                (merge placement {:transferred-atoms atoms}
+                       (reactions/reconcile-branch-transfer joined fixed atoms)))))))))
 
 (defn sharing-site? [document id]
   (let [node (get-in document [:nodes id])
