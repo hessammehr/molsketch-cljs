@@ -101,19 +101,6 @@
         (.set bond-brush-cache document outlines)
         outlines)))
 
-(defn swept-bonds
-  "Find the visible bond strokes touched by a straight pointer segment, leaving the atom junctions clear."
-  [document from to]
-  (let [span [from to]
-        box (v/segment-box span 0)]
-    (into #{}
-          (keep (fn [{:keys [id edges] bounds :box}]
-                  (when (and (v/boxes-intersect? box bounds)
-                             (or (v/inside-polygon? edges from) (v/inside-polygon? edges to)
-                                 (some #(crossings/crossing-point [span %]) edges)))
-                    id)))
-          (bond-brush-outlines document))))
-
 (defn bond-hits
   "Return nearby [distance id] pairs. With crossing-gaps?, respect the gaps in lower bonds."
   ([document point radius] (bond-hits document point radius false))
@@ -158,7 +145,7 @@
       (catch cljs.core.ExceptionInfo _ [contour]))
     [contour]))
 
-(defn- arrow-polygons [{:keys [points closed? dash-length attrs]}]
+(defn- path-polygons [{:keys [points closed? dash-length attrs]}]
   (let [{:keys [fill stroke stroke-width stroke-linejoin]} attrs]
     (concat (when (and (>= (count points) 3) fill (not= fill "none")) [points])
             (when (and (pos? stroke-width) stroke (not= stroke "none"))
@@ -169,7 +156,7 @@
                       (arrow-dashes {:points points :closed? closed?} dash-length))))))
 
 (defn- arrow-ink [parts]
-  (let [polygons (into [] (comp (mapcat arrow-polygons) (map outline)) parts)]
+  (let [polygons (into [] (comp (mapcat path-polygons) (map outline)) parts)]
     (when (seq polygons)
       {:polygons polygons
        :box (v/points-box (mapcat (fn [{[l t r b] :box}] [[l t] [r b]]) polygons))})))
@@ -275,6 +262,88 @@
                        :let [distance (object-distance document point radius entry)]
                        :when (and distance (< distance radius))]
                    [distance id])))
+
+(defn- polygon-intervals [from to {:keys [box edges]}]
+  (when-let [[enter exit] (v/segment-box-interval from to box)]
+    (let [axis (v/displacement from to)
+          length-squared (v/len-squared axis)
+          edge-cut (fn [[a b]]
+                     (let [a (v/displacement from a) b (v/displacement from b)
+                           da (crossings/cross axis a) db (crossings/cross axis b)
+                           parameter #(/ (v/inner-product axis %) length-squared)]
+                       (cond
+                         (and (zero? da) (zero? db)) [(parameter a) (parameter b)]
+                         (<= (min da db) 0 (max da db))
+                         [(parameter (curves/interpolate a b (/ da (- da db))))])))
+          cuts (if (pos? length-squared)
+                 (sort (into #{enter exit} (comp (mapcat edge-cut) (filter #(<= enter % exit))) edges))
+                 [enter exit])
+          boundary (bound-segments edges boundary-slop)]
+      ;; Between edge cuts the pointer stays on the same side of the outline.
+      (for [[a b] (partition 2 1 cuts)
+            :when (inside-edges? boundary (curves/interpolate from to (* 0.5 (+ a b))))]
+        [a b]))))
+
+(defn- path-sweep-outlines [{:keys [points]} closed? attrs dash-length]
+  (let [points (vec (dedupe points))
+        points (if (and closed? (seq points) (= (first points) (peek points))) (pop points) points)]
+    (when (> (count points) 1)
+      (map outline (path-polygons {:points points :closed? closed? :attrs attrs :dash-length dash-length})))))
+
+(defonce ^:private sweep-artwork-cache (js/WeakMap.))
+
+(defn- object-sweep-outlines [document id {:keys [kind] :as object} {:keys [paths label-boxes ink]}]
+  (let [style (drawing/style document object)]
+    (case kind
+      :arrow (:polygons @ink)
+      :shape (let [[_ attrs] (shapes/artwork object style)]
+               (path-sweep-outlines (first paths) true attrs (when (:dashed? object) (:hash-spacing style))))
+      :bracket (let [stroke {:stroke (:color style) :stroke-width (:line-width style)}]
+                 (concat (map (comp outline v/box-corners) label-boxes)
+                         (mapcat #(path-sweep-outlines % false stroke nil) paths)))
+      (:text :plus :svg-artwork :raster-artwork :math-formula)
+      (if-let [path (first paths)]
+        [(outline (:points path))]
+        [(outline (v/box-corners (object-box document id)))])
+      nil)))
+
+(defn- sweep-artwork [document]
+  (or (.get sweep-artwork-cache document)
+      (let [layout (object-picking document)
+            artwork (vec (for [[id object] (front-objects document)
+                               :when (not (:bracket-members object))
+                               outline (object-sweep-outlines document id object (get layout id))]
+                           [id outline]))]
+        (.set sweep-artwork-cache document artwork)
+        artwork)))
+
+(defn sweep-visibility
+  "Return a predicate for whether any part of an item's contact interval is exposed."
+  [document from to]
+  (let [slop (/ boundary-slop (max 1 (v/distance from to)))
+        covers (delay (sort-by (comp first second)
+                               (for [[id polygon] (sweep-artwork document)
+                                     interval (polygon-intervals from to polygon)]
+                                 [id interval])))]
+    (fn [item interval]
+      (when-let [[enter exit] interval]
+        (loop [remaining (seq @covers) exposed enter]
+          (if-let [[id [a b]] (first remaining)]
+            (cond
+              (> a (+ exposed slop)) true
+              (or (< b exposed) (not (drawing/object-above? document id item))) (recur (next remaining) exposed)
+              (>= (+ b slop) exit) false
+              :else (recur (next remaining) b))
+            true))))))
+
+(defn swept-bonds
+  "Find exposed portions of bond strokes touched by a straight pointer segment."
+  [document from to]
+  (let [exposed? (sweep-visibility document from to)]
+    (into #{}
+          (keep (fn [{:keys [id] :as outline}]
+                  (when (some #(exposed? [:bonds id] %) (polygon-intervals from to outline)) id)))
+          (bond-brush-outlines document))))
 
 (defn alternative-at [document point radius]
   (second (reduce (fn [[nearest _ :as best] definition]

@@ -1467,16 +1467,18 @@
 
 (defn- swept-atoms [document from to radius]
   (let [span [from to]
-        broad (v/segment-box span radius)]
+        broad (v/segment-box span radius)
+        exposed? (selection/sweep-visibility document from to)]
     (into (into #{}
                 (keep (fn [[id {:keys [pos]}]]
                         (when (and (selection/inside-box? broad pos)
-                                   (< (v/distance-line-section from to pos)
-                                      (atom-pick-radius document id pos radius)))
+                                   (exposed? [:nodes id]
+                                             (v/segment-circle-interval from to pos
+                                                                        (atom-pick-radius document id pos radius))))
                           id)))
                 (:nodes document))
           (keep (fn [[id _ box]]
-                  (when (v/segment-intersects-box? from to box) id)))
+                  (when (exposed? [:nodes id] (v/segment-box-interval from to box)) id)))
           (label-pick-boxes document))))
 
 (def formal-charge-tools
@@ -2433,9 +2435,8 @@
           :template (hover-template state point modifiers)
           :bridge (preview-bridge state point modifiers)
           :ring-fill (assoc state :cursor point :hover nil)
-          :element (assoc state :cursor point
-                          :hover (when-let [id (atom-at (document state) point (pointer-radius (:view state)) :pick)]
-                                   [:nodes id]))
+          :element (let [[kind :as item] (target state point)]
+                     (assoc state :cursor point :hover (when (= :nodes kind) item)))
           :erase (let [target (erase-target (document state) point (:view state))]
                    (assoc state :cursor point
                           :symbol-hover (when (map? target) target)

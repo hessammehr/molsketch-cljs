@@ -60,6 +60,29 @@
     (is (= [:bonds 3] (e/hit wedge [24 4] 1)))
     (is (= [:bonds 3] (e/hit dashed [7 0] 1)))))
 
+(deftest brush-strokes-respect-the-union-of-foreground-ink
+  (let [base (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [30 0]}})
+                 (m/connect 1 2))
+        frame (fn [left right] (shapes/from-corners :rectangle [left -2] [right 2]))
+        panel (fn [left right] (assoc (frame left right) :filled? true))
+        swept #(selection/swept-bonds % [8 0] [22 0])
+        covered (assoc base :objects {4 (panel 6 15) 5 (panel 15 24)})
+        arrow (assoc base :objects {4 {:kind :arrow :from [5 0] :to [25 0]}})]
+    (is (= #{3} (swept base)))
+    (is (empty? (swept covered)))
+    (doseq [angle [17 43 68 129 217 311]
+            :let [rotate #(v/rotate-degrees % angle)
+                  turned (m/transform-selection covered #{} rotate)]]
+      (is (empty? (selection/swept-bonds turned (rotate [8 0]) (rotate [22 0])))))
+    (is (= #{3} (swept (assoc-in covered [:objects 5] (panel 15.025 24)))))
+    (is (= #{3} (swept (assoc-in covered [:objects 5 :layer] -1))))
+    (is (= #{3} (swept (assoc base :objects {4 (frame 6 24)}))))
+    (is (empty? (swept arrow)))
+    (is (= #{3} (swept (-> covered
+                           (assoc-in [:bonds 3 :z-order] 50)
+                           (assoc-in [:objects 4 :z-order] 10)
+                           (assoc-in [:objects 5 :z-order] 11)))))))
+
 (deftest visual-depth-applies-to-visible-chemistry-and-artwork-together
   (let [panel (assoc (shapes/from-corners :rectangle [-15 -16] [55 16]) :filled? true)
         base (-> (assoc m/blank :nodes {1 {:elem :O :pos [0 0] :z-order 50}

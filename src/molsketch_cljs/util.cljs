@@ -93,6 +93,20 @@
 (defn distance [p1 p2]
   (Math/sqrt (distance-squared p1 p2)))
 
+(defn segment-circle-interval [from to centre radius]
+  (let [axis (displacement from to)
+        offset (displacement from centre)
+        length-squared (len-squared axis)]
+    (if (zero? length-squared)
+      (when (< (distance-squared from centre) (* radius radius)) [0 1])
+      (let [t (/ (inner-product axis offset) length-squared)
+            chord (- (* radius radius) (distance-squared offset (scale axis t)))]
+        (when (pos? chord)
+          (let [half (Math/sqrt (/ chord length-squared))
+                enter (max 0 (- t half))
+                exit (min 1 (+ t half))]
+            (when (< enter exit) [enter exit])))))))
+
 (defn invert [v]
   (mapv - v))
 

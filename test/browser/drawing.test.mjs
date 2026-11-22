@@ -14492,6 +14492,77 @@ test("sweep the bond brush through three alcohols to draw ketones", async t => {
   }
 });
 
+test("protect covered chemistry during fast element and bond brush strokes", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  await tool("Ring");
+  for (const x of [260, 530, 800]) await click(x, 240);
+  await countBonds(18);
+  const strokes = () => canvas.locator("[data-bond] line").evaluateAll(lines => lines.map(line => {
+    const matrix = line.getScreenCTM();
+    return [1, 2].map(end => {
+      const p = new DOMPoint(line[`x${end}`].baseVal.value, line[`y${end}`].baseVal.value).matrixTransform(matrix);
+      return [p.x, p.y];
+    });
+  }));
+  const rings = await strokes();
+  await tool("Bond");
+  for (const start of [0, 6, 12]) {
+    const point = rings.slice(start, start + 6).flat()
+      .sort(([x, y], [a, b]) => Math.abs(y - b) < 0.01 ? x - a : b - y)[0];
+    await page.mouse.click(...point);
+  }
+  await countBonds(21);
+  const branches = (await strokes()).slice(-3).map(pair => pair.sort(([, y], [, b]) => y - b));
+  const along = fraction => branches.map(([[x, y], [a, b]]) => [x + fraction * (a - x), y + fraction * (b - y)]);
+  const panelPoint = along(0.7)[1];
+  const panel = await dropTemplatePanel(page, canvas, panelPoint, 25, 27);
+  const transform = await panel.getAttribute("transform");
+  const hydroxyl = canvas.locator("text").filter({ hasText: /^(OH|HO)$/ });
+  const elementCount = expected => page.waitForFunction(n =>
+    Array.from(document.querySelectorAll("svg.canvas text")).filter(t => /^(OH|HO)$/.test(t.textContent)).length === n, expected);
+  const doubleCount = expected => page.waitForFunction(n =>
+    document.querySelectorAll("svg.canvas [data-bond]:has(line:nth-of-type(2))").length === n, expected);
+  const sweep = async (fraction, lead) => {
+    const [[x, y], , [a, b]] = along(fraction);
+    await page.mouse.move(x - lead, y);
+    await page.mouse.down();
+    await page.mouse.move(a + 13, b, { steps: 1 });
+  };
+  await tool("Oxygen (O)");
+  await sweep(1, 15);
+  await hydroxyl.nth(1).waitFor({ state: "attached" });
+  await screenshot(page, "element-sweep-past-foreground.png");
+  assert.equal(await hydroxyl.count(), 2);
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await elementCount(0);
+  await sweep(1, 15);
+  await elementCount(2);
+  await page.mouse.up();
+
+  await tool("Double bond");
+  await sweep(0.48, 0);
+  await doubleCount(2);
+  await screenshot(page, "bond-sweep-past-foreground.png");
+  await page.mouse.up();
+  assert.equal(await panel.getAttribute("transform"), transform);
+  await canvas.press("ControlOrMeta+z");
+  await doubleCount(0);
+  await elementCount(2);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await doubleCount(2);
+  const identity = "CC1CCCCC1.O=C1CCCCC1.O=C1CCCCC1";
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await saveChainFixture(page, tools, "sweep-past-foreground", format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(21);
+    await doubleCount(2);
+    assert.equal((await saveChainFixture(page, tools, "sweep-past-foreground", "smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("sweep an element brush across a zigzag in one undoable edit", async t => {
   const { page, canvas, tool, tools, click, drag, countBonds } = await drawing(t);
   await tool("Benzene");
