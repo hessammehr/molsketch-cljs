@@ -103,6 +103,67 @@
       (is (= (first original) (first display)))
       (is (= shifted (:pos (drawing/label-layout custom id)))))))
 
+(deftest stacked-formulas-anchor-the-atom-and-pack-the-script-rows
+  (doseq [fixture ["stacked-helvetica-10" "stacked-arial-15"]
+          :let [source (fs/readFileSync (str "test/fixtures/native/" fixture ".cdxml") "utf8")
+                saved (cdxml/read source)
+                draft (cdxml/read (fs/readFileSync (str "test/fixtures/transfer/" fixture ".cdxml") "utf8"))
+                svg (xml/parse (fs/readFileSync (str "test/fixtures/native/" fixture ".svg") "utf8"))
+                children (:children (xml/element-tree (.-documentElement svg)))
+                shift-y (->> (get-in (first (filter #(= "path" (:name %)) children)) [:attrs "transform"])
+                             (re-seq #"-?[0-9.]+") last js/parseFloat)
+                neutral (take 4 (map native-svg-text (filter #(= "text" (:name %)) children)))
+                labels #(into {} (map (juxt (comp :text :run) identity))
+                              (:runs (typography/layout (:style %) (:runs %))))]]
+    (is (= source (cdxml/write saved)))
+    (doseq [document [draft saved]
+            [id name-order] [[102 ["N" "H"]] [108 ["H" "N"]]
+                             [114 ["N" "H" "2" "+"]] [120 ["+" "H" "2" "N"]]
+                             [126 ["15" "N" "H"]] [132 ["H" "15" "N"]]
+                             [138 ["15" "N" "H" "2" "+"]] [144 ["+" "H" "2" "15" "N"]]]
+            :let [{:keys [style runs pos] :as label} (drawing/label-layout document id)
+                  layout (typography/layout style runs)
+                  [x y] (get-in document [:nodes id :pos])
+                  principal (typography/attachment style layout "N" false)
+                  by-text (labels label)
+                  rows (map #(reduce typography/union-box nil (map :box %))
+                            (partition-by :line (:runs layout)))]]
+      (is (= name-order (mapv (comp :text :run) (:runs layout))))
+      (is (< (abs (- (+ (first pos) (:x principal)) x)) 0.012))
+      (is (< (abs (- (+ (second pos) (:y principal)) y (/ (:ascent principal) 2))) 0.02))
+      (is (= (:x (by-text "N")) (:x (by-text "H"))))
+      (when-let [charge (by-text "+")]
+        (is (= (:x (by-text "N")) (:x charge))))
+      (is (every? (fn [[upper lower]] (< (get-in upper [1 1]) (get-in lower [0 1]))) (partition 2 1 rows))))
+    (doseq [[id target] (map vector [102 108] (partition 2 neutral))
+            :let [{:keys [style runs pos]} (drawing/label-layout saved id)
+                  actual (:runs (typography/layout style runs))]]
+      (doseq [[run reference] (map vector actual target)]
+        (is (< (abs (- (+ (second pos) (:y run) shift-y) (:y reference))) 0.055))))
+    (let [offset [0 -2]
+          id 120
+          shifted (-> saved (update-in [:nodes id :label-pos] v/translate offset)
+                      (update-in [:nodes id :label-box] #(mapv (fn [point] (v/translate point offset)) %)))]
+      (is (= (get-in shifted [:nodes id :label-pos]) (:pos (drawing/label-layout shifted id)))))))
+
+(deftest native-resaves-restore-a-stack-only-for-the-saved-formula-and-bond-directions
+  (let [tree (cdx/read (fs/readFileSync "test/fixtures/native/stacked-ring-labels-resaved.cdx"))
+        restored (chemdraw/read tree)
+        xml (cdxml/read (fs/readFileSync "test/fixtures/native/stacked-ring-labels-resaved.cdxml" "utf8"))
+        id 5
+        neighbour (first (sort (m/neighbours restored id)))
+        path (get-in restored [:nodes neighbour :cdx-path])
+        moved (assoc-in tree (conj path :properties 0x200)
+                        (cdx/point (v/translate (get-in restored [:nodes neighbour :pos]) [1 -1])))
+        atom-path (get-in restored [:nodes id :cdx-path])
+        changed (assoc-in tree (conj atom-path :properties 0x421) (cdx/bytes 2 1))
+        alignments #(mapv (fn [id] (:alignment (drawing/label-layout % id))) [5 15])]
+    (is (= [:above :below] (alignments restored) (alignments xml)))
+    (is (= [:left :below] (alignments (chemdraw/read moved))))
+    (is (= [:left :below] (alignments (chemdraw/read changed))))
+    (is (some #(str/includes? % "ChemDraw can reflow stacked atom labels") (chemdraw/export-warnings restored)))
+    (is (some #(str/includes? % "ChemDraw can reflow stacked atom labels") (cdxml/export-warnings xml)))))
+
 (deftest imported-script-labels-use-the-ink-for-picking-and-cropping
   (let [source (fs/readFileSync "test/fixtures/native/isolated-formulas.cdxml" "utf8")
         document (cdxml/read source)

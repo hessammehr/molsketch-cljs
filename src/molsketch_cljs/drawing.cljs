@@ -108,6 +108,50 @@
           groups (if above? (reverse groups) groups)]
       (join-runs (mapcat identity (interpose [{:text "\n"}] groups)))) runs))
 
+(defn- stacked-label [style node runs alignment]
+  (when (and (#{:above :below} alignment) (contains? #{nil :start} (:label-anchor node))
+             (some #(pos? (bit-and 96 (:face % 0))) runs)
+             (not (or (:abbreviation node) (:element-list node))))
+    (let [{:keys [groups charge radical]} (formula-groups runs)
+          principal (first groups)
+          element (name (:elem node :C))
+          attachment (typography/attachment style (typography/layout style (join-runs principal)) element false)
+          origin (:glyph-start attachment)]
+      (when (and (next groups) (some? origin))
+        (let [main (cond-> principal radical (conj radical))
+              outward (cond-> (into [main] (next groups)) charge (conj [charge]))
+              above? (= :above alignment)
+              rows (if above? (vec (reverse outward)) outward)
+              lines (mapv join-runs rows)
+              boxes (mapv #(-> (typography/layout style %) :box) lines)
+              ;; At the reference 10 pt size, neutral NH baselines are 8.342 pt apart.
+              line-height (or (when-not (:cdx-path node) (:line-height style)) (/ 1001 1200))
+              gap (max 0 (- (* line-height (:font-size style)) (:ascent attachment)))
+              advances (map (fn [[upper lower]] (+ gap (- (get-in upper [1 1]) (get-in lower [0 1]))))
+                            (partition 2 1 boxes))
+              main-row (if above? (dec (count lines)) 0)
+              origins (mapv (fn [row y] [(if (= row main-row) 0 origin) y])
+                            (range) (reductions + 0 advances))]
+          {:runs (vec (mapcat identity (interpose [{:text "\n"}] lines)))
+           :style (assoc style :line-origins origins)
+           :principal-box (boxes main-row) :ascent (:ascent attachment)})))))
+
+(defn- automatic-stack-cache? [node {:keys [style principal-box ascent]} alignment [x y]]
+  (let [[cx cy] (:label-pos node)
+        atom-y (second (:pos node))
+        [top bottom] (map second principal-box)]
+    (and (:cdx-path node) (:label-box node) cx cy
+         (< (abs (- cx x)) 0.016)
+         (or (< (abs (- cy y)) 0.016)
+             (if (= :below alignment)
+               ;; Below, the cached origin belongs to the principal row. The native
+               ;; cache can include an isotope in its measure of that row's ascent.
+               (< (abs (- cy atom-y (/ (max ascent (- top)) 2))) 0.06)
+               ;; Above, the cached box ends at the principal row even when its
+               ;; stored origin belongs to the outer charge or hydrogen row.
+               (< (abs (- (get-in node [:label-box 1 1]) atom-y (/ ascent 2) bottom))
+                  (* 0.05 (:font-size style))))))))
+
 (defn automatic-label-alignment [document id]
   (let [{:keys [pos elem label isotope charge radical hide-hydrogens?]} (get-in document [:nodes id])
         vectors (map #(v/displacement pos (get-in document [:nodes % :pos])) (m/neighbours document id))
@@ -157,13 +201,16 @@
                       (when (:label-reverse? node) :right)
                       (if (:label-anchor node) :left (automatic-label-alignment document id)))
         s (style document node)
+        stacked (stacked-label s node canonical-runs alignment)
         s (if (and (#{:above :below} alignment) (nil? (get-in node [:style :line-height])))
             (assoc s :line-height (* (/ 7 6) (/ (- (get-in (typography/measure-run s {:text "N"}) [:box 0 1])) (:font-size s)))) s)
+        s (or (:style stacked) s)
         right? (= alignment :right)
-        runs (case alignment
-               :above (stack-formula-runs canonical-runs true)
-               :below (stack-formula-runs canonical-runs false)
-               (if right? (reverse-formula-runs canonical-runs) canonical-runs))
+        runs (or (:runs stacked)
+                 (case alignment
+                   :above (stack-formula-runs canonical-runs true)
+                   :below (stack-formula-runs canonical-runs false)
+                   (if right? (reverse-formula-runs canonical-runs) canonical-runs)))
         anchor (if centered? "middle"
                    (case (:label-anchor node) :end "end" :middle "middle" :start "start" (if right? "end" "start")))
         layout (typography/layout s runs)
@@ -188,12 +235,16 @@
                             (> (- (get-in layout [:box 0 1] 0)) (:ascent attachment))
                             (not (:abbreviation node))
                             (or (:isotope node) (not (zero? (:charge node 0))) (= 2 (:radical node))))
-        pos (if inline-script? (inline-script-position node s layout default-pos) (or (:label-pos node) default-pos))
+        cached (:label-pos node)
+        native-stack? (and stacked cached (automatic-stack-cache? node stacked alignment default-pos))
+        pos (cond native-stack? [(first cached) (second default-pos)]
+                  inline-script? (inline-script-position node s layout default-pos)
+                  :else (or cached default-pos))
         ink (typography/placed-bounds layout anchor pos)
         native-box (or (:label-box node) ink [[x y] [x y]])]
     {:runs runs :pos pos :anchor anchor :alignment alignment :style s
      ;; Native formula boxes can include extra leading above their scripts.
-     :box (if measured-scripts? (or ink native-box) native-box)
+     :box (if (or stacked measured-scripts?) (or ink native-box) native-box)
      :native-box native-box}))
 
 (defonce ^:private label-layout-cache (js/WeakMap.))

@@ -15,6 +15,7 @@
             [molsketch-cljs.formats.cdx-bond-display :as bond-display]
             [molsketch-cljs.formats.cdx-brackets :as bracket-format]
             [molsketch-cljs.formats.cdx-groups :as layout]
+            [molsketch-cljs.formats.cdx-label-alignment :as labels]
             [molsketch-cljs.formats.cdx-reaction-chords :as chords]
             [molsketch-cljs.formats.cdx-reactions :as reactions]
             [molsketch-cljs.formats.cdx-ring-fills :as fills]
@@ -726,6 +727,7 @@
             groups (layout/read-groups tree document)
             document (cond-> document (seq groups) (assoc :groups groups))
             document (anchors/restore tree (attach-brackets document tree fonts) symbol-attachments)
+            document (labels/restore-stacks tree document)
             document (alternatives/read-definitions tree document)
             free-arrows (reactions/read-free-arrows tree document)
             {:keys [schemes corrected-arrows restored-captions free-captions reoriented-maps? merged-routes?
@@ -1362,7 +1364,7 @@
     (cond-> (vec (concat (arrow-warnings document) (reaction-warnings document) (cdx-radical-warnings document)
                          (cdx-caption-warnings document) (bond-warnings document tree)
                          (stereo-warnings document tree) (bracket-warnings document tree) (ring-fill-warnings document)
-                         (mol-annotation-warnings document) (drawing/artwork-placeholder-notice document)))
+                         (mol-annotation-warnings document) (labels/warnings document) (drawing/artwork-placeholder-notice document)))
       (some #(seq (get-in % [:cdx-source :tree :xml-losses]))
             (tree-seq #(seq (:cdx-imports %)) #(map :document (:cdx-imports %)) document))
       (conj "CDX conversion omits some CDXML-only properties or objects. Save CDXML or the drawing to retain them."))))
@@ -1887,6 +1889,7 @@
                 (update :children conj (bracket-format/annotation-tag bracket-id mark)))))
         (write-automatic-double-positions document)
         (spacing/write-bonds document)
+        (labels/write-stacks document)
         (decorations/write-marks document previous-symbols #(color-id resources %))
         (anchors/write-tags document baseline)
         (fills/write-fills document baseline #(color-id resources (str/lower-case %)) ring-fill-graphics))))

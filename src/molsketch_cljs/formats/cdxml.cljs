@@ -9,6 +9,7 @@
             [molsketch-cljs.formats.cdx-aromatic :as aromatic]
             [molsketch-cljs.formats.cdx-bond-display :as bond-display]
             [molsketch-cljs.formats.cdx-brackets :as bracket-format]
+            [molsketch-cljs.formats.cdx-label-alignment :as labels]
             [molsketch-cljs.formats.cdx-reaction-chords :as chords]
             [molsketch-cljs.formats.cdx-reactions :as reactions]
             [molsketch-cljs.formats.cdx-spacing :as spacing]
@@ -116,6 +117,7 @@
                                                                       (aromatic/tag-name? value)
                                                                       (bond-display/tag-name? value)
                                                                       (bracket-format/tag-name? value)
+                                                                      (labels/tag-name? value)
                                                                       (spacing/tag-name? value)
                                                                       (chords/tag-name? value)
                                                                       (reactions/tag-name? value)))
@@ -232,6 +234,7 @@
                                                          (aromatic/tag-bytes? data)
                                                          (bond-display/tag-bytes? data)
                                                          (bracket-format/tag-bytes? data)
+                                                         (labels/tag-bytes? data)
                                                          (spacing/tag-bytes? data)
                                                          (chords/tag-bytes? data)
                                                          (reactions/tag-bytes? data)))
@@ -302,7 +305,8 @@
     (cond-> (vec (concat (chemdraw/arrow-warnings document) (chemdraw/reaction-warnings document) (chemdraw/radical-warnings document)
                          (chemdraw/bond-warnings document tree) (chemdraw/stereo-warnings document tree)
                          (chemdraw/bracket-warnings document tree) (chemdraw/ring-fill-warnings document)
-                         (chemdraw/mol-annotation-warnings document) (drawing/artwork-placeholder-notice document)))
+                         (chemdraw/mol-annotation-warnings document) (labels/warnings document)
+                         (drawing/artwork-placeholder-notice document)))
       (some changed-run-metadata? objects)
       (conj "Reformatting this text omits unsupported inline CDXML metadata. The original remains in the saved drawing.")
       (or (seq unknown) (seq unknown-objects))

@@ -54,15 +54,17 @@
       (if-let [run (first parts)]
         (if (re-matches #"\r\n|[\r\n]" (:text run))
           (recur (rest parts) 0 (inc line) result box (assoc widths line x))
-          (let [script (bit-and 96 (:face run 0))
-                y (+ (* line line-height)
+          (let [[line-x line-y] (get (:line-origins style) line [0 (* line line-height)])
+                script (bit-and 96 (:face run 0))
+                y (+ line-y
                      (case script 32 (* (if (= "Arial" (:family (font style run))) 0.2119140625 0.23)
                                         (or (:size run) (:font-size style)))
                                   64 (/ (cap-height style run) -2) 0))
                 measured (measure-run style run)
-                ink (translate-box (:box measured) [x y])]
+                run-x (+ x line-x)
+                ink (translate-box (:box measured) [run-x y])]
             (recur (rest parts) (+ x (:width measured)) line
-                   (conj result {:run run :x x :y y :line line :size (run-size style run)
+                   (conj result {:run run :x run-x :y y :line line :size (run-size style run)
                                  :glyphs (:glyphs measured) :box ink})
                    (union-box box ink) widths)))
         (let [widths (assoc widths line x)]
@@ -80,6 +82,7 @@
                                     prefix (subs (:text run) 0 (inc attachment-index))
                                     width (:width (measure-run style (assoc run :text prefix)))]
                                 {:x (+ x width (/ character-width -2)) :y y
+                                 :glyph-start (+ x width (- character-width))
                                  :ascent (- (get-in element-metrics [:box 0 1] 0))}))))) (:runs layout))]
     (or ((if right? last first) matches)
         {:x (/ (:width layout) 2) :y 0 :ascent (* 0.72 (:font-size style))})))

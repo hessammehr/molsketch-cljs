@@ -4888,6 +4888,78 @@ test("keep drawn isotope and charge labels on the same chemical baseline after r
   }
 });
 
+test("stack charged ring labels around their bond junctions", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(285, 285);
+  await click(645, 285);
+  await countBonds(12);
+  const input = page.getByRole("textbox", { name: "Atom or label" });
+  const type = async (x, y, value) => {
+    await tool("Text");
+    await click(x, y);
+    await input.fill(value);
+    await input.press("Enter");
+    await input.waitFor({ state: "detached" });
+  };
+  await type(303, 254, "NH₂⁺");
+  await type(663, 316, "¹⁵NH₂⁺");
+  await tool("Select");
+  const formulas = [/^\+H2N$/, /^15NH2\+$/];
+  const label = pattern => canvas.locator("text").filter({ hasText: pattern });
+  const placements = async () => {
+    const results = [];
+    for (const formula of formulas) {
+      await label(formula).waitFor();
+      results.push(await label(formula).locator("tspan").evaluateAll(nodes => nodes.map(node => ({
+        text: node.textContent, x: Number(node.getAttribute("x")), y: Number(node.getAttribute("y")),
+      }))));
+    }
+    return results;
+  };
+  const initial = await placements();
+  assert.deepEqual(initial.map(runs => runs.map(run => run.text)), [["+", "H", "2", "N"], ["15", "N", "H", "2", "+"]]);
+  const save = format => saveChainFixture(page, tools, "stacked-ring-labels", format);
+  const chemistry = async () => (await save("smiles")).buffer.toString().trim();
+  const identity = await chemistry();
+  assert.deepEqual(new Set(identity.split(".")), new Set(["C1CC[NH2+]CC1", "C1CC[15NH2+]CC1"]));
+  const xml = await save("cdxml");
+  const doc = new DOMParser().parseFromString(xml.buffer.toString(), "application/xml");
+  const atoms = Array.from(doc.getElementsByTagName("n")).filter(node => node.getAttribute("Element") === "7");
+  const axes = atoms.map(atom => atom.getAttribute("p").split(/\s+/).map(Number));
+  const measure = async () => {
+    const results = await placements();
+    for (const [index, runs] of results.entries()) {
+      const byText = Object.fromEntries(runs.map(run => [run.text, run]));
+      const [x, y] = axes[index];
+      near(byText.N.x + 3.61083984375, x, 0.012);
+      near(byText.N.y, y + 3.58642578125, 0.012);
+      near(byText.H.x, byText.N.x, 0.001);
+      near(byText["+"].x, byText.N.x, 0.001);
+      const direction = index === 0 ? -1 : 1;
+      assert.ok(direction * (byText.H.y - byText.N.y) > 7);
+      assert.ok(direction * (byText["+"].y - byText.H.y) > 5);
+    }
+  };
+  await measure();
+  await click(980, 480);
+  await screenshot(page, "stacked-ring-labels.png");
+  const files = [xml, await save("cdx"), await save("svg")];
+  files.push(...["cdx", "cdxml"].map(format =>
+    resolve(import.meta.dirname, `../fixtures/native/stacked-ring-labels-resaved.${format}`)));
+  const file = tools.getByText("File", { exact: true });
+  for (const art of files) {
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(art);
+    await countBonds(12);
+    assert.equal(await chemistry(), identity);
+    await measure();
+  }
+});
+
 test("pick and export a native charged atom by its visible label", async t => {
   const { page, canvas, tools } = await drawing(t);
   const buffer = await readFile(new URL("../fixtures/native/isolated-formulas.cdxml", import.meta.url));
