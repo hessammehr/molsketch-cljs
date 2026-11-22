@@ -253,6 +253,50 @@
           (agent/execute (assoc-in context [:document :schemes 100]
                                    [{:id 101 :arrows [arrow] :reactants [fixed-atoms] :products [moving-atoms]}]) operation)))))
 
+(deftest alternating-six-ring-fusion-keeps-either-kekule-seam
+  (async done
+    (let [{fixed :document fixed-atoms :atoms fixed-edges :bonds}
+          (construction/ring m/blank {:at [25 40] :size 6 :alternating? true})
+          {moving :document moving-edges :bonds}
+          (construction/ring fixed {:at [105 40] :size 6 :alternating? true})
+          context {:document moving :selection #{} :ids {}}
+          expected "c1ccc2ccccc2c1"
+          results (vec (for [to (take 2 fixed-edges)
+                             from (take 2 moving-edges)
+                             :let [{merged :document} (agent/execute context {:op "fuse-rings" :from from :to to})]]
+                         (do
+                           (is (= (select-keys (:nodes fixed) fixed-atoms)
+                                  (select-keys (:nodes merged) fixed-atoms)))
+                           (is (= (select-keys (:bonds fixed) fixed-edges)
+                                  (select-keys (:bonds merged) fixed-edges)))
+                           (is (= 10 (count (:nodes merged))))
+                           (is (= 11 (count (:bonds merged))))
+                           (is (= 5 (count (filter #(= 2 (:order %)) (vals (:bonds merged))))))
+                           merged)))
+          {fragment :document incoming :bonds}
+          (construction/ring m/blank {:at [105 40] :size 6 :alternating? true})
+          target (first (filter #(= 1 (get-in fixed [:bonds % :order] 1)) fixed-edges))
+          template (:document (templates/fuse fixed fragment target {:edge (first incoming)}))]
+      (is (= #{1 2} (set (map #(get-in moving [:bonds % :order] 1) (take 2 moving-edges)))))
+      (is (= #{1 2} (set (map #(get-in fixed [:bonds % :order] 1) (take 2 fixed-edges)))))
+      (-> (js/Promise.all (into-array (map chemistry/validate-molecule (conj results template))))
+          (.then (fn [structures]
+                   (is (= (repeat 5 expected) (map :smiles (array-seq structures))))))
+          (.catch #(is false (str %)))
+          (.finally done)))))
+
+(deftest fusion-keeps-rejecting-incompatible-nonaromatic-rings
+  (let [{fixed :document fixed-edges :bonds}
+        (construction/ring m/blank {:at [25 40] :size 8 :alternating? true})
+        {moving :document moving-edges :bonds}
+        (construction/ring fixed {:at [105 40] :size 8 :alternating? true})
+        single (fn [edges] (first (filter #(= 1 (get-in moving [:bonds % :order] 1)) edges)))
+        from (single moving-edges)
+        to (single fixed-edges)]
+    (is (thrown-with-msg? js/Error #"These edges cannot be fused"
+          (agent/execute {:document moving :selection #{} :ids {}}
+                         {:op "fuse-rings" :from from :to to})))))
+
 (deftest template-fusion-fits-the-whole-template-around-neighbouring-bonds
   (let [{host :document [seam] :bonds} (construction/ring m/blank {:at [80 90]})
         [with-start a] (m/add-atom host [24 115])

@@ -30,7 +30,7 @@ Pass `--properties` to the headless CLI to add `molecular-properties` to the sna
 | `add-atom` | `pos`, optional `id` alias and `properties` |
 | `add-bond` | `ends:[atom,atom]`, optional `id` alias and `properties` |
 | `join` | `from` and `to` atom IDs or aliases, optional `id` alias for the surviving atom |
-| `fuse-rings` | `from` and `to` outside ring bond IDs or aliases, optional `id` alias for the shared bond. Moves the `from` molecule onto `to` without reflecting it. Edges need matching atoms, bond order and length. Aliases on the matched edge refer to its surviving items. |
+| `fuse-rings` | `from` and `to` outside ring bond IDs or aliases, optional `id` alias for the shared bond. Moves the `from` molecule onto `to` without reflecting it. Use matching atoms and edge lengths. On two six-membered rings with alternating bonds, the moving ring adjusts its bond orders to fit the fixed edge. Aliases on the matched edge refer to its surviving items. |
 | `copy-branch` | `bond` attachment and destination `atom`. Optional `root` picks which endpoint to copy, `angle` gives the direction of the new bond, and `id` names that bond. By default the smaller side copies to a clear angle at the destination. |
 | `move-branch` | Same fields as `copy-branch`. Move the branch to a different attachment atom on the stationary part of its molecule. The atoms, attachment bond and internal bonds keep their IDs. Choose junctions without assigned stereochemistry. |
 | `chain` | `bonds` (1–128), exactly one of `at:[x,y]` or `atom` numeric/alias, optional `join` numeric/alias for the existing endpoint. Supports `angle` (default 0), `flip` boolean, and `id` alias for the last atom. Selects the chain. |

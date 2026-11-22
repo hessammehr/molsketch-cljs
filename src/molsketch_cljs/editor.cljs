@@ -1746,9 +1746,11 @@
                              "Rotating branch · Shift snaps · Alt duplicates")))))
 
 (defn join-status [state]
-  (when-let [{:keys [error kind]} (get-in state [:gesture :join-preview])]
+  (when-let [{:keys [error kind rephased?]} (get-in state [:gesture :join-preview])]
     (if (= kind :bonds)
-      (if error (str error " · Shift moves without fusing") "Release to fuse rings · Esc cancels")
+      (cond error (str error " · Shift moves without fusing")
+            rephased? "Release to fuse rings · Alternating bonds adjust · Esc cancels"
+            :else "Release to fuse rings · Esc cancels")
       (or error "Release to join atoms · Alt for free placement"))))
 
 (defn- snapped-end [document start atom point free?]

@@ -2185,6 +2185,142 @@ test("drag a painted pyrrolidine onto a cyclohexane edge to fuse the two rings",
   }
 });
 
+
+test("fuse independently drawn aromatic rings from their single strokes", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  await tool("Benzene");
+  await click(254, 263);
+  await click(565, 263);
+  await countBonds(12);
+  const edges = await canvas.locator("[data-bond]").evaluateAll(bonds => bonds.map(bond => {
+    const lines = [...bond.querySelectorAll("line")];
+    const [line] = lines;
+    const [a, b] = [[line.x1.baseVal.value, line.y1.baseVal.value], [line.x2.baseVal.value, line.y2.baseVal.value]]
+      .map(pos => new DOMPoint(...pos).matrixTransform(line.getScreenCTM()));
+    return { id: Number(bond.dataset.bond), order: lines.length, ends: [[a.x, a.y], [b.x, b.y]],
+      center: [(a.x + b.x) / 2, (a.y + b.y) / 2] };
+  }));
+  const fixed = edges.slice(0, 6);
+  const moving = edges.slice(6);
+  const byX = (a, b) => a.center[0] - b.center[0];
+  const target = fixed.filter(edge => edge.order === 1).sort(byX).at(-1);
+  const source = moving.filter(edge => edge.order === 1).sort(byX)[0];
+  const nitrogen = moving.flatMap(edge => edge.ends).sort((a, b) => b[0] - a[0])[0];
+  await tool("Select");
+  await page.mouse.move(...nitrogen);
+  await canvas.press("n");
+  await canvas.getByText("N", { exact: true }).waitFor();
+  await tool("Ring fill");
+  await fillColour(tools, "#E1ECF3");
+  await click(565, 263);
+  await fillColour(tools, "#E7EEE1");
+  await click(254, 263);
+  await canvas.locator("[data-ring-fill]").nth(1).waitFor();
+  await tool("Select");
+  await page.mouse.dblclick(...source.center);
+  await canvas.locator("[data-transform-frame]").waitFor();
+
+  const seam = canvas.locator('[data-ring-join="ready"]');
+  const moveToTarget = async () => {
+    await page.mouse.move(...source.center);
+    await page.mouse.down();
+    await page.mouse.move(...target.center, { steps: 7 });
+  };
+  await moveToTarget();
+  await screenshot(page, "aromatic-seam-preview.png");
+  await seam.waitFor();
+  await countBonds(11);
+  await page.getByRole("status").getByText(/Alternating bonds adjust/).waitFor();
+  await page.keyboard.down("Shift");
+  await seam.waitFor({ state: "detached" });
+  await countBonds(12);
+  await page.keyboard.up("Shift");
+  await seam.waitFor();
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await countBonds(12);
+  await seam.waitFor({ state: "detached" });
+  const before = await lineGeometry(canvas);
+  const fills = () => canvas.locator("[data-ring-fill]").evaluateAll(polygons =>
+    polygons.map(polygon => polygon.getAttribute("fill").toLowerCase()).sort());
+  const colours = await fills();
+
+  await moveToTarget();
+  await seam.waitFor();
+  await page.mouse.up();
+  await page.getByText("Rings fused", { exact: true }).waitFor();
+  await countBonds(11);
+  assert.equal(await canvas.locator("[data-bond] line").count(), 16);
+  assert.deepEqual(await fills(), colours);
+  const save = format => saveChainFixture(page, tools, "aromatic-seam-fusion", format);
+  const identity = "c1ccc2cnccc2c1";
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  await click(780, 415);
+  await screenshot(page, "aromatic-seam-fusion.png");
+
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(12);
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(11);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(12);
+  await click(780, 415);
+  await page.mouse.move(...await point([565, 263]));
+  await canvas.press("m");
+  const circles = canvas.locator("circle[data-delocalized], [data-delocalized] circle");
+  await circles.first().waitFor();
+  assert.equal(await circles.count(), 1);
+  await page.mouse.dblclick(...source.center);
+  await moveToTarget();
+  await seam.waitFor();
+  await circles.nth(1).waitFor();
+  await page.mouse.up();
+  await page.getByText("Rings fused", { exact: true }).waitFor();
+  assert.equal(await canvas.locator("[data-bond] line").count(), 11);
+  const circular = await lineGeometry(canvas);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(12);
+  assert.equal(await circles.count(), 1);
+
+  await tools.getByText("Tools", { exact: true }).click();
+  await tool("Commands…");
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const current = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  await commands.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: current.revision,
+    commands: [{ op: "fuse-rings", from: source.id, to: target.id }],
+  }));
+  await commands.getByRole("button", { name: "Preview commands" }).click();
+  await commands.getByRole("img", { name: "After commands" }).waitFor();
+  await countBonds(12);
+  await commands.getByRole("button", { name: "Apply commands" }).click();
+  await countBonds(11);
+  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  assert.deepEqual(await lineGeometry(canvas), circular);
+  await click(780, 415);
+  await canvas.locator("[data-transform-frame]").waitFor({ state: "detached" });
+  await screenshot(page, "aromatic-seam-circles.png");
+
+  const files = [];
+  for (const format of ["cdx", "cdxml", "svg"]) files.push(await save(format));
+  files.push(resolve(import.meta.dirname, "../fixtures/native/aromatic-seam-fusion-resaved.cdx"));
+  const file = tools.getByText("File", { exact: true });
+  for (const input of files) {
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await countBonds(11);
+    await circles.nth(1).waitFor();
+    assert.equal(await circles.count(), 2);
+    assert.deepEqual(await fills(), colours);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
+
 test("insert an ether oxygen into a branch and keep its reaction step editable", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   await tool("Ring");
