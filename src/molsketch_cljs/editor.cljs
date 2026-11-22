@@ -2869,6 +2869,11 @@
       (assoc (commit state (reactions/unlink-plus doc id)) :message "Plus sign unlinked")
       state)))
 
+(defn unlink-reaction-step [state arrow]
+  (if-let [updated (reactions/unlink-step (document state) arrow)]
+    (assoc (commit state updated) :message "Reaction step unlinked")
+    state))
+
 (defn- position-caption [base id caption {:keys [arrow side original-side] :as condition}]
   (cond
     (nil? condition) caption

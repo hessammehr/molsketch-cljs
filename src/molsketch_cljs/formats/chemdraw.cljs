@@ -727,11 +727,18 @@
             document (cond-> document (seq groups) (assoc :groups groups))
             document (anchors/restore tree (attach-brackets document tree fonts) symbol-attachments)
             document (alternatives/read-definitions tree document)
+            free-arrows (reactions/read-free-arrows tree document)
             {:keys [schemes corrected-arrows restored-captions free-captions reoriented-maps? merged-routes?
-                    legacy-retro-roles? ignored-mechanism-steps]}
-            (reactions/read-schemes tree document)
-            document (cond-> document
+                    legacy-retro-roles? ignored-reaction-steps kept-free-arrows]}
+            (reactions/read-schemes tree document free-arrows)
+            unlinked (remove (into #{} (mapcat :arrows) (mapcat val schemes)) free-arrows)
+            document (cond-> (reduce #(assoc-in %1 [:objects %2 :free-reaction-arrow?] true) document unlinked)
                        (seq schemes) (assoc :schemes schemes)
+                       (seq kept-free-arrows)
+                       (update :warnings (fnil conj [])
+                               {:kind :restored-free-reaction-arrows
+                                :items (into #{} (map #(vector :objects %)) kept-free-arrows)
+                                :message "Kept unlinked arrows separate after ChemDraw assigned them to reactions."})
                        (seq corrected-arrows)
                        (update :warnings (fnil conj [])
                                {:kind :restored-reaction-roles
@@ -751,7 +758,7 @@
                                       (or merged-routes? legacy-retro-roles? (seq corrected-arrows) (seq restored-captions) (seq free-captions))
                                       (assoc :restored-reaction-roles? true)
                                       reoriented-maps? (assoc :reoriented-reaction-maps? true)
-                                      (seq ignored-mechanism-steps) (assoc :ignored-mechanism-steps ignored-mechanism-steps)
+                                      (seq ignored-reaction-steps) (assoc :ignored-reaction-steps ignored-reaction-steps)
                                       (seq graphics) (assoc :aromatic-graphics graphics)
                                       (seq fill-graphics) (assoc :ring-fill-graphics fill-graphics)))))))
 
@@ -1886,14 +1893,14 @@
 
 (defn write [document]
   (let [document (drawing/with-artwork-placeholders document)
-        {:keys [tree baseline ring-fill-graphics reoriented-reaction-maps? ignored-mechanism-steps]} (:cdx-source document)
+        {:keys [tree baseline ring-fill-graphics reoriented-reaction-maps? ignored-reaction-steps ignored-mechanism-steps]} (:cdx-source document)
         output (if (and tree (not-any? (:cdx-source document) [:partial? :restored-reaction-roles?])
                         (not (fills/legacy-depth? tree ring-fill-graphics))
                         (= baseline (dissoc document :cdx-source)))
                  (cond-> (stereo/normalize-tree tree)
                    reoriented-reaction-maps? (reactions/write-map-order document))
                  (write-edited document))]
-    (reactions/without-inferred-mechanism-steps output ignored-mechanism-steps)))
+    (reactions/without-inferred-steps output (into (or ignored-reaction-steps #{}) ignored-mechanism-steps))))
 
 (defn- project-arrow-curves [tree document]
   (let [curves (transferable-arrow-curves document)

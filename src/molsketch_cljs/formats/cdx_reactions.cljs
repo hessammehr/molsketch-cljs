@@ -19,11 +19,13 @@
 (def follow-participants-tag "/molsketch/reaction-follow-participants")
 (def participant-tag-prefix "/molsketch/reaction-participant/")
 (def unassigned-tag-prefix "/molsketch/reaction-unassigned/")
+(def free-arrow-tag-prefix "/molsketch/reaction-free-arrow/")
 (def condition-tag-prefix "/molsketch/reaction-condition/")
 (def retro-roles-tag "/molsketch/reaction-retro-native-roles")
 (def tag-prefix-bytes (into {} (map #(vector % (text/utf8 %)))
                             [separator-tag-prefix step-order-tag-prefix follow-participants-tag
-                             participant-tag-prefix unassigned-tag-prefix condition-tag-prefix retro-roles-tag]))
+                             participant-tag-prefix unassigned-tag-prefix condition-tag-prefix retro-roles-tag
+                             free-arrow-tag-prefix]))
 
 (defn tag-name? [name]
   (some #(str/starts-with? name %) (keys tag-prefix-bytes)))
@@ -64,6 +66,24 @@
 (defn- matching-coordinates? [recorded current]
   (and (seq current) (= (count recorded) (count current))
        (every? #(<= % 1) (map #(abs (- %1 %2)) recorded current))))
+
+(defn- free-arrow-tags [document]
+  (for [[id {:keys [free-reaction-arrow? from to]}] (:objects document)
+        :when (and free-reaction-arrow? from to)]
+    [id (str free-arrow-tag-prefix (str/join "/" (coordinate-mark [from to])))]))
+
+(defn read-free-arrows [tree document]
+  (into #{}
+        (keep (fn [[id {:keys [kind cdx-path from to]}]]
+                (when (and (= :arrow kind) from to)
+                  (let [[suffix & others] (keep #(tag-suffix % free-arrow-tag-prefix)
+                                               (:children (get-in tree cdx-path)))]
+                    (when (and (empty? others) suffix
+                               (re-matches #"-?[0-9]{1,9}(?:/-?[0-9]{1,9}){3}" suffix)
+                               (matching-coordinates? (mapv js/Number (str/split suffix #"/"))
+                                                      (coordinate-mark [from to])))
+                      id)))))
+        (:objects document)))
 
 (defn- molecule-mark [document atoms]
   (let [points (map #(get-in document [:nodes % :pos]) atoms)
@@ -147,7 +167,7 @@
                                            (contains? free-caption-steps (:id step)) step)]
                   entry)
         tags (reduce (fn [index [id name]] (update index id (fnil conj []) name)) {}
-                     (concat entries (when (seq free-caption-steps) free-captions)
+                     (concat entries (free-arrow-tags document) (when (seq free-caption-steps) free-captions)
                              (when (seq participant-steps) (unassigned-tags document schemes))))]
     (letfn [(visit [{:keys [id tag] :as object}]
               (update object :children (fn [children]
@@ -570,7 +590,7 @@
                               (and (= 1 (count anchors)) (anchors/same-standalone-placement? source arrow))))))
                    occupied)))))
 
-(defn without-inferred-mechanism-steps [tree ids]
+(defn without-inferred-steps [tree ids]
   (if (empty? ids) tree
     (letfn [(visit [{:keys [id tag children] :as object}]
               (when-not (and (= 0x800e tag) (ids id))
@@ -590,7 +610,12 @@
          (and (every? (comp pos? projection) (mapcat identity reactants))
               (every? (comp neg? projection) (mapcat identity products))))))
 
-(defn read-schemes [tree document]
+(defn- inferred-free-step? [free-arrows {:keys [arrows] :as step}]
+  ;; ChemDraw can infer a step from unchanged free arrows. An atom map signals an authored assignment.
+  (and (seq arrows) (every? free-arrows arrows)
+       (empty? (reactions/mapped-pairs step))))
+
+(defn read-schemes [tree document free-arrows]
   (when-let [schemes (seq (filter #(= 0x800d (:tag %)) (source/objects tree)))]
     (let [index (project tree document)
           native-retros (into #{} (keep (fn [{:keys [id children]}]
@@ -606,8 +631,9 @@
                                                             (do (vreset! legacy? true) step)
                                                             (native-step document step))))) children)]
                                     (when (and (seq steps) (every? some? steps)) [id steps])))) schemes)
-          ignored (into #{} (comp (filter (partial inferred-mechanism-step? tree document)) (map :id))
-                        (mapcat val models))
+          free-steps (filter (partial inferred-free-step? free-arrows) (mapcat val models))
+          ignored (into (set (map :id free-steps))
+                        (comp (filter (partial inferred-mechanism-step? tree document)) (map :id)) (mapcat val models))
           retained (:schemes (m/map-scheme-steps (assoc document :schemes models)
                                                  #(when-not (ignored (:id %)) %)))
           separated (restore-separators tree document index retained)
@@ -621,7 +647,8 @@
           oriented (update-vals restored #(mapv orient-maps %))]
       {:schemes oriented :corrected-arrows corrected :restored-captions restored-captions :free-captions free-captions
        :merged-routes? merged-routes? :legacy-retro-roles? @legacy?
-       :reoriented-maps? (or maps-moved? (not= oriented restored)) :ignored-mechanism-steps ignored})))
+       :reoriented-maps? (or maps-moved? (not= oriented restored)) :ignored-reaction-steps ignored
+       :kept-free-arrows (into #{} (mapcat :arrows) free-steps)})))
 
 (defn- id-bytes [ids]
   (into [] (mapcat #(cdx/bytes % 4)) ids))
@@ -693,7 +720,9 @@
 
 (defn write-schemes [tree document old-schemes arrange]
   (let [schemes (:schemes (m/retain-schemes document))]
-    (if-not (or (seq schemes) (seq old-schemes)) (arrange tree)
+    (if-not (or (seq schemes) (seq old-schemes))
+      (let [arranged (arrange tree)]
+        (if (seq (free-arrow-tags document)) (write-tags arranged document schemes nil) arranged))
       (let [previous-steps (into {} (map (juxt :id identity)) (mapcat val old-schemes))
             originals (into {} (keep #(when (and (= 0x800d (:tag %))
                                                 (or (contains? old-schemes (:id %))

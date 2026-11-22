@@ -28,11 +28,17 @@
 
 (defn normalize-step [step] (merge (zipmap roles (repeat [])) step))
 
-(defn linked-step [document arrow]
-  (first (for [[scheme steps] (sort-by key (:schemes document))
-               [index step] (map-indexed vector steps)
-               :when (some #{arrow} (:arrows step))]
-           {:scheme scheme :steps steps :active index})))
+(defn- linked-steps [document arrow]
+  (for [[scheme steps] (sort-by key (:schemes document))
+        [index step] (map-indexed vector steps)
+        :when (some #{arrow} (:arrows step))]
+    {:scheme scheme :steps steps :active index}))
+
+(defn linked-step [document arrow] (first (linked-steps document arrow)))
+
+(defn unlinkable-step [document arrow]
+  (let [[linked other] (linked-steps document arrow)]
+    (when-not other linked)))
 
 (defn step-arrow? [document id]
   (let [{:keys [kind arrow-type]} (get-in document [:objects id])]
@@ -79,8 +85,12 @@
         scheme-id (or id next-id)
         previous (into {} (map (juxt :arrows :id)) (get-in document [:schemes id]))
         fresh-id (atom (if id (dec next-id) next-id))]
-    [(assoc-in document [:schemes scheme-id]
-               (mapv #(assoc (normalize-step %) :id (or (:id %) (previous (:arrows %)) (swap! fresh-id inc))) steps))
+    [(-> (reduce (fn [doc arrow]
+                   (cond-> doc (get-in doc [:objects arrow :free-reaction-arrow?])
+                     (update-in [:objects arrow] dissoc :free-reaction-arrow?)))
+                 document (mapcat :arrows steps))
+         (assoc-in [:schemes scheme-id]
+                   (mapv #(assoc (normalize-step %) :id (or (:id %) (previous (:arrows %)) (swap! fresh-id inc))) steps)))
      scheme-id]))
 
 (defn atom-roles [step]
@@ -150,7 +160,7 @@
         (update :atom-map conj pair)
         (update :manual-map conj pair))))
 
-(defn apply-draft [document scheme steps]
+(defn- replace-scheme [document scheme steps]
   (if (seq steps)
     (let [[document id] (save-scheme document scheme steps)
           moved (set (keep :id steps))]
@@ -163,6 +173,21 @@
       (let [schemes (dissoc (:schemes document) scheme)]
         (if (seq schemes) (assoc document :schemes schemes) (dissoc document :schemes)))
       document)))
+
+(defn apply-draft [document scheme steps]
+  (let [updated (replace-scheme document scheme steps)]
+    (if-let [previous (seq (mapcat :arrows (get-in document [:schemes scheme])))]
+      (let [retained (into #{} (mapcat :arrows) (mapcat val (:schemes updated)))]
+        (reduce (fn [doc id]
+                  (if (= :arrow (get-in doc [:objects id :kind]))
+                    (assoc-in doc [:objects id :free-reaction-arrow?] true)
+                    doc))
+                updated (remove retained previous)))
+      updated)))
+
+(defn unlink-step [document arrow]
+  (when-let [{:keys [scheme steps active]} (unlinkable-step document arrow)]
+    (apply-draft document scheme (into (subvec steps 0 active) (subvec steps (inc active))))))
 
 (defn selection-step [document selection]
   (let [selection (m/expand-selection document selection)

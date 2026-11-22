@@ -130,6 +130,10 @@
        [:button {:type "button" :role "menuitem"
                  :on-click #(choose! session #{target} (fn [] (swap! app-state editor/begin-intermediate id)) false)}
         "Insert intermediate…"])
+     (when (and linked (reactions/unlinkable-step document id))
+       [:button {:type "button" :role "menuitem" :title "Keep the arrow, molecules, and captions on the canvas"
+                 :on-click #(choose! session #{target} (fn [] (swap! app-state editor/unlink-reaction-step id)) false)}
+        "Unlink reaction step"])
      [:button {:type "button" :role "menuitem" :title "Enter" :auto-focus (and autofocus? (not linked))
                :on-click #(choose! session #{target} edit! true)}
       "Edit arrow…"]]))

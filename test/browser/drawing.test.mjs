@@ -18844,6 +18844,93 @@ test("insert an existing intermediate into a linked step", async t => {
   }
 });
 
+test("unlink a reaction step without moving or deleting its drawing", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  const status = page.getByRole("status");
+  const input = tools.locator("input[type=file]");
+  const save = format => saveChainFixture(page, tools, "unlinked-reaction-step", format);
+  const identity = async () => (await save("smiles")).buffer.toString().trim();
+  const allLinked = "C1CCCCC1>>C1CCCC1\nC1CCCC1>>c1ccccc1";
+  const oneUnlinked = "C1CCCCC1>>C1CCCC1\nc1ccccc1";
+  const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  const caption = canvas.getByText("Heat", { exact: true });
+  const open = async art => {
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await input.setInputFiles(art);
+    await countBonds(17);
+    await shafts.nth(1).waitFor({ state: "attached" });
+    await caption.waitFor();
+  };
+  await open(resolve(import.meta.dirname, "../fixtures/transfer/link-existing-arrow.cdxml"));
+  const paths = () => shafts.evaluateAll(lines => lines.map(line => line.getAttribute("d")));
+  const original = await paths();
+  const bonds = await lineGeometry(canvas);
+  const position = () => caption.evaluate(text => [text.getAttribute("x"), text.getAttribute("y")]);
+  const authoredCaption = await position();
+  const onShaft = index => shafts.nth(index).evaluate(path => {
+    const at = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [at.x, at.y];
+  });
+  const arrowMenu = async index => page.mouse.click(...await onShaft(index), { button: "right" });
+  const unlink = page.getByRole("menuitem", { name: "Unlink reaction step", exact: true });
+  assert.equal(await identity(), allLinked);
+  await arrowMenu(1);
+  await unlink.click();
+  await status.getByText("Reaction step unlinked", { exact: true }).waitFor();
+  assert.equal(await identity(), oneUnlinked);
+  assert.deepEqual(await paths(), original);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  assert.deepEqual(await position(), authoredCaption);
+  await canvas.press("ControlOrMeta+z");
+  assert.equal(await identity(), allLinked);
+  await canvas.press("ControlOrMeta+Shift+z");
+  assert.equal(await identity(), oneUnlinked);
+  await arrowMenu(1);
+  await page.getByRole("menuitem", { name: "Edit arrow…", exact: true }).waitFor();
+  assert.equal(await unlink.count(), 0);
+  await canvas.press("Escape");
+  await click(1100, 575);
+  await screenshot(page, "unlinked-reaction-step.png");
+  const files = [];
+  for (const format of ["cdx", "cdxml", "svg"]) files.push(await save(format));
+  files.push(...["cdx", "cdxml"].map(format =>
+    resolve(import.meta.dirname, `../fixtures/native/unlinked-reaction-step-resaved.${format}`)));
+  for (const art of files) {
+    await open(art);
+    if (typeof art === "string") await status.getByText("Kept unlinked arrows separate", { exact: false }).waitFor();
+    assert.equal(await identity(), oneUnlinked);
+  }
+
+  await tools.getByText("Tools", { exact: true }).click();
+  await tool("Commands…");
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const current = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  await commands.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: current.revision,
+    commands: [{ op: "unlink-reaction-step", arrow: current.schemes[0].steps[0].arrows[0] }],
+  }));
+  await commands.getByRole("button", { name: "Preview commands" }).click();
+  await commands.getByRole("img", { name: "After commands" }).waitFor();
+  await commands.getByRole("button", { name: "Apply commands" }).click();
+  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  const allFree = await identity();
+  assert.deepEqual(new Set(allFree.split(".")), new Set(["c1ccccc1", "C1CCCC1", "C1CCCCC1"]));
+  const separate = await saveChainFixture(page, tools, "all-reaction-steps-unlinked", "cdxml");
+  const doc = new DOMParser().parseFromString(separate.buffer.toString(), "application/xml");
+  assert.equal(doc.getElementsByTagName("step").length, 0);
+  assert.equal(Array.from(doc.getElementsByTagName("objecttag")).filter(tag =>
+    tag.getAttribute("Name").includes("/reaction-free-arrow/")).length, 2);
+  await open(separate);
+  assert.equal(await identity(), allFree);
+  await open(resolve(import.meta.dirname, "../fixtures/native/all-reaction-steps-unlinked-resaved.cdx"));
+  await status.getByText("Kept unlinked arrows separate", { exact: false }).waitFor();
+  assert.equal(await identity(), allFree);
+});
+
 test("replace a shared intermediate from either reaction arrow", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');

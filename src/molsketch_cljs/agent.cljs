@@ -300,6 +300,7 @@
    "set-arrow-handle" [:id :handle :at :follow-conditions]
    "attach-arrow" [:id :end :atom :bond :pair :fraction]
    "link-arrow" [:arrow :reactant :product]
+   "unlink-reaction-step" [:arrow]
    "retarget-reaction-end" [:id :end :atom :scope] "move-reaction-condition" [:id :atom :arrow :side]
    "set-equilibrium" [:id :equilibrium-ratio :shaft-spacing]
    "translate" [:items :delta :follow-conditions] "rotate" [:items :center :angle] "scale" [:items :center :factor]
@@ -626,6 +627,10 @@
                                                                       id tail head)]
                      (require! (nil? (:error proposal)) (:error proposal))
                      (assoc context :document (:document (reaction-edit/apply-direct-link document id proposal))))
+      "unlink-reaction-step" (let [arrow (reference context :objects (:arrow command))
+                                   updated (reactions/unlink-step document arrow)]
+                               (require! updated "Choose an arrow linked to exactly one reaction step")
+                               (assoc context :document updated))
       "retarget-reaction-end" (let [id (reference context :objects id)
                                     end (choice (:end command) #{:from :to} "arrow end")
                                     atom (reference context :nodes (:atom command))

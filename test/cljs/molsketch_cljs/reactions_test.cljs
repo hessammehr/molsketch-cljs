@@ -1823,6 +1823,51 @@
     (doseq [edited [moved-note moved-arrow edited-note unmarked]]
       (is (= [{:object 4}] (above (read edited)))))))
 
+(deftest unlinked-reaction-step-retains-artwork-and-other-maps
+  (let [document (assoc m/blank :nodes {1 {:pos [18 70]} 2 {:pos [118 70]} 3 {:pos [215 70]}}
+                        :objects {4 {:kind :arrow :from [28 70] :to [108 70]}
+                                  5 {:kind :arrow :from [128 70] :to [205 70]}
+                                  6 {:kind :text :pos [160 54] :text "Heat"}})
+        [linked scheme] (reactions/save-scheme document nil
+                          [{:reactants [[1]] :products [[2]] :arrows [4] :atom-map [[1 2]] :manual-map [[1 2]]}
+                           {:reactants [[2]] :products [[3]] :arrows [5] :above [{:object 6}] :atom-map [[2 3]]}])
+        [first-step second-step] (get-in linked [:schemes scheme])
+        unlinked (reactions/unlink-step linked 5)
+        [restored] (reactions/save-scheme unlinked scheme [first-step second-step])
+        reopened (cdxml/read (cdxml/write unlinked))]
+    (is (= (:nodes linked) (:nodes unlinked)))
+    (is (= (:objects linked) (update-in (:objects unlinked) [5] dissoc :free-reaction-arrow?)))
+    (is (= [first-step] (get-in unlinked [:schemes scheme])))
+    (is (= [first-step] (reaction-smiles/steps reopened)))
+    (is (get-in reopened [:objects 5 :free-reaction-arrow?]))
+    (is (nil? (reactions/unlink-step unlinked 5)))
+    (is (= linked restored))
+    (is (nil? (reactions/unlink-step (assoc-in linked [:schemes scheme 1 :arrows] [4 5]) 4)))))
+
+(deftest restore-a-saved-unlink-without-suppressing-a-native-edit
+  (let [tree (cdx/read (fs/readFileSync "test/fixtures/native/unlinked-reaction-step-resaved.cdx"))
+        document (chemdraw/read tree)
+        [[id {:keys [to cdx-path]}]] (filter (comp :free-reaction-arrow? val) (:objects document))
+        [current] (reaction-smiles/steps document)
+        projection (:objects (native-reactions/project tree document))
+        added (some #(when (some #{id} (map projection (native-reactions/native-ids % :arrows))) %)
+                    (native-steps tree))
+        moved (assoc-in tree (conj cdx-path :properties 0x207) (chemdraw/point3 (v/translate to [2 0])))
+        apply-map (fn apply-map [object]
+                    (cond-> (update object :children #(mapv apply-map %))
+                      (= (:id added) (:id object))
+                      (assoc-in [:properties (native-reactions/role-tags :atom-map)]
+                                (into (cdx/bytes (ffirst (:products current)) 4)
+                                      (cdx/bytes (last (sort (keys (:nodes document)))) 4)))))]
+    (is added)
+    (is (= 2 (count (native-steps tree))))
+    (is (= 1 (count (native-steps (chemdraw/write document)))))
+    (is (nil? (reactions/linked-step document id)))
+    (doseq [edited [moved (apply-map tree)]]
+      (let [reopened (chemdraw/read edited)]
+        (is (reactions/linked-step reopened id))
+        (is (nil? (get-in reopened [:objects id :free-reaction-arrow?])))))))
+
 (deftest linked-reaction-round-trips-and-follows-the-artwork
   (async done
     (-> (fixtures/load-document (first (filter #(= "linked-reaction-scheme" (:id %)) (fixtures/cases))))
