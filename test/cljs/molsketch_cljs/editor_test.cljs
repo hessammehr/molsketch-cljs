@@ -872,10 +872,10 @@
         rerouted (draw foreground 28)
         blocked (draw blocked-doc 28)]
     (is (= preferred (arrow (draw background 28) 4)))
-    (is (get-in rerouted [:gesture :curve-rerouted?]))
+    (is (= "foreground artwork" (get-in rerouted [:gesture :curve-rerouted-around])))
     (is (= opposite (arrow rerouted 4)))
     (is (= {:from {:item [:nodes 1]} :to {:item [:nodes 2]}} (:anchors opposite)))
-    (is (= #{3} (get-in blocked [:gesture :curve-artwork])))
+    (is (= #{[:objects 3]} (get-in blocked [:gesture :curve-obstacles])))
     (is (nil? (arrow blocked 5)))
     (is (= blocked-doc (e/document (e/pointer-up blocked to {}))))))
 

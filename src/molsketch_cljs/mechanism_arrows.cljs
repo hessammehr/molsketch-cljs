@@ -191,9 +191,13 @@
                        (:anchors arrow))]
     (fit-contact-heads document arrow contacts)))
 
-(defn crossed-artwork [document arrow]
-  (when (and (get-in arrow [:anchors :from]) (get-in arrow [:anchors :to]))
-    (drawing/foreground-artwork-contact document (lazy-seq (drawing/arrow-paint-regions document arrow)))))
+(defn obstructions [document {:keys [anchors] :as arrow}]
+  (when (and (:from anchors) (:to anchors))
+    (let [paint (lazy-seq (drawing/arrow-paint-regions document arrow))
+          ;; Each attached atom's own label is handled when fitting the end.
+          attached (into #{} (keep (fn [{[kind id] :item}] (when (= kind :nodes) id))) (vals anchors))]
+      (into (into #{} (map #(vector :objects %)) (drawing/foreground-artwork-contact document paint))
+            (map #(vector :nodes %)) (drawing/atom-label-contact document paint attached)))))
 
 (defn- atom-label-box [document atom]
   (when atom
@@ -306,8 +310,8 @@
         (let [layout (arrows/layout fitted (drawing/style document fitted))]
           (when (or (new-label-overlap? document original fitted (vals contacts))
                     (some (fn [[end ink]] (head-overlap? layout (head-index fitted end) ink)) head-obstacles)
-                    (seq (set/difference (crossed-artwork document fitted) (crossed-artwork document original))))
-            (throw (ex-info "The arrow would cover its attachment or nearby artwork. Choose a smaller head or stroke."
+                    (seq (set/difference (obstructions document fitted) (obstructions document original))))
+            (throw (ex-info "The arrow would cover its attachment, a nearby label, or artwork. Choose a smaller head or stroke."
                             {:feature :mechanism-clearance :arrow id})))
           fitted))
       arrow)))

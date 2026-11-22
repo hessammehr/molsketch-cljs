@@ -20963,13 +20963,20 @@ test("draw a two-arrow mechanism from atoms and bonds without covering chemical 
   }
 });
 
-test("fit an attached mechanism arrow around foreground artwork", async t => {
-  const { page, canvas, tools, tool, point, drag, click, countBonds } = await drawing(t);
+test("fit an attached mechanism arrow around foreground artwork", t => checkMechanismBend(t, "artwork"));
+test("keep an attached mechanism arrow clear of a nearby atom label", t => checkMechanismBend(t, "label"));
+
+async function checkMechanismBend(t, obstacle) {
+  const context = await drawing(t);
+  const { page, canvas, tools, tool, point, drag, click, countBonds } = context;
   const status = page.getByRole("status");
   const donor = [350, 325], carbon = [535, 325], oxygen = [535, 289];
   const shaft = canvas.locator('path[fill="none"][stroke-width]:not([data-shape])');
   const contacts = canvas.locator("[data-curve-contact]");
-  const obstruction = canvas.locator("[data-arrow-artwork]");
+  const labelObstacle = obstacle === "label";
+  const description = labelObstacle ? "an atom label" : "foreground artwork";
+  const fixture = labelObstacle ? "mechanism-neighbour-label" : "mechanism-foreground";
+  const obstruction = canvas.locator(labelObstacle ? "[data-curve-label]" : "[data-arrow-artwork]");
   const midpoint = () => shaft.evaluate(path => {
     const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
     return [p.x, p.y];
@@ -21008,13 +21015,20 @@ test("fit an attached mechanism arrow around foreground artwork", async t => {
   await page.mouse.up();
   await shaft.waitFor({ state: "detached" });
 
-  await tool("Select");
-  await dropTemplatePanel(page, canvas, originalSide, 11, 7, false);
+  if (labelObstacle) {
+    const [left, top] = await point([0, 0]);
+    const water = await drawLargeWater(context, [originalSide[0] - left, originalSide[1] - top]);
+    const label = await water.boundingBox();
+    assert.ok(originalSide[1] >= label.y && originalSide[1] <= label.y + label.height);
+  } else {
+    await tool("Select");
+    await dropTemplatePanel(page, canvas, originalSide, 11, 7, false);
+  }
   await arrowStyle(tools, "Curved arrow");
   await start();
   const clearSide = await midpoint();
-  assert.ok((clearSide[1] - y) * (originalSide[1] - y) < 0, "the arrow should bend away from the graphic");
-  await status.getByText(/Bent away from foreground artwork/).waitFor();
+  assert.ok((clearSide[1] - y) * (originalSide[1] - y) < 0, `the arrow should bend away from ${description}`);
+  await status.getByText(`Bent away from ${description}`).waitFor();
   await page.mouse.up();
   await contacts.first().waitFor({ state: "detached" });
   const clear = await shaft.getAttribute("d");
@@ -21029,9 +21043,9 @@ test("fit an attached mechanism arrow around foreground artwork", async t => {
   await page.mouse.down();
   await page.mouse.move(...originalSide, { steps: 7 });
   await obstruction.waitFor();
-  await status.getByText(/Arrow would cross foreground artwork/).waitFor();
+  await status.getByText(`Arrow would cross ${description}`).waitFor();
   assert.equal(await shaft.getAttribute("d"), clear);
-  await screenshot(page, "mechanism-foreground-blocked.png");
+  await screenshot(page, `${fixture}-blocked.png`);
   await page.keyboard.down("Control");
   await obstruction.waitFor({ state: "detached" });
   assert.notEqual(await shaft.getAttribute("d"), clear);
@@ -21049,11 +21063,11 @@ test("fit an attached mechanism arrow around foreground artwork", async t => {
   assert.equal(await shaft.getAttribute("d"), clear);
   await tool("Select");
   await click(810, 445);
-  await screenshot(page, "mechanism-foreground-clear.png");
-  const save = format => saveChainFixture(page, tools, "mechanism-foreground", format);
+  await screenshot(page, `${fixture}-clear.png`);
+  const save = format => saveChainFixture(page, tools, fixture, format);
   const file = tools.getByText("File", { exact: true });
   const identity = (await save("smiles")).buffer.toString().trim();
-  assert.equal(identity, "CC(C)=O.C[O-]");
+  assert.equal(identity, labelObstacle ? "CC(C)=O.C[O-].O" : "CC(C)=O.C[O-]");
   const shape = payload => {
     const xml = new DOMParser().parseFromString(payload.buffer.toString(), "application/xml");
     const [arrow, ...others] = Array.from(xml.getElementsByTagName("arrow"));
@@ -21075,7 +21089,7 @@ test("fit an attached mechanism arrow around foreground artwork", async t => {
     assert.equal((await save("smiles")).buffer.toString().trim(), identity);
     near(shape(await save("cdxml")), sweep, 0.11);
   }
-});
+}
 
 test("move a steep equilibrium arrow by its shaft and bend it by its handle", async t => {
   const { page, canvas, tools, tool, click, drag } = await drawing(t);

@@ -12,6 +12,8 @@ The SVG vertex-marker sheet combines clipped arrowheads, tangent ticks and fixed
 
 The carbonyl addition fixture comes from the standalone pointer walkthrough. ChemDraw 18 re-saved its CDX and CDXML, renumbering both arrows and adding legacy graphics. The reimport tests check all four attachments, the bond contact fraction, and motion of the attacking arrow when the methoxide moves.
 
+The neighbouring-label fixture keeps a pointer-drawn mechanism curve clear of a separate H₂O label. Its expected render records the chosen bend and the circled methoxide charge. The walkthrough checks both attachments after reopening CDX, CDXML and editable SVG in Molsketch.
+
 The exact bond length fixture comes from a blank-canvas walkthrough. Extending the alkene to 27 pt moves its fluorinated branch and refits the linked arrow. The checks compare the hand and command edits, keep the E/Z and tetrahedral configuration through both ChemDraw 18 re-saves, and measure the double-stroke gap in the native SVG.
 
 The explicit-hydrogen fixture comes from a blank-canvas chiral alcohol with nearby deuterated methane. Both ChemDraw 18 re-saves retain the bonded hydrogen and absolute configuration. The test collapses the hydrogen after each native save and checks that the deuterium and original configuration survive.

@@ -469,6 +469,31 @@
       (is (= from (:from arrow)))
       (is (= to (:to arrow))))))
 
+(deftest thickening-an-attached-curve-keeps-clear-of-other-atom-labels
+  (let [arrow (arrows/set-handle {:kind :arrow :from [7 40] :to [103 40]
+                                 :anchors {:from {:item [:nodes 1]} :to {:item [:nodes 2]}}}
+                                :bend [55 62])
+        base (assoc m/blank :nodes {1 {:pos [0 40]} 2 {:pos [110 40]} 3 {:pos [64 0] :elem :O}}
+                            :objects {4 arrow})
+        top (get-in (drawing/label-layout base 3) [:box 0 1])
+        water-below #(assoc-in base [:nodes 3 :pos 1] (- % top))
+        near-label (water-below 62.9)
+        existing-overlap (water-below 61.75)
+        edit (fn [document width]
+               (-> (editor/create document)
+                   (assoc :selection #{[:objects 4]})
+                   editor/begin-arrow-edit
+                   (editor/preview-arrow :line-width width)))
+        blocked (edit near-label "3")
+        clear (edit near-label "0.65")]
+    (is (empty? (mechanism-arrows/obstructions near-label arrow)))
+    (is (= #{[:nodes 3]} (mechanism-arrows/obstructions existing-overlap arrow)))
+    (is (re-find #"nearby label" (get-in blocked [:arrow-edit :error] "")))
+    (is (= near-label (editor/document (editor/apply-arrow blocked))))
+    (is (= 0.65 (get-in (editor/document (editor/apply-arrow clear)) [:objects 4 :style :line-width]))
+        (get-in clear [:arrow-edit :error]))
+    (is (= 3 (get-in (editor/document (editor/apply-arrow (edit existing-overlap "3"))) [:objects 4 :style :line-width])))))
+
 (deftest an-equilibrium-arrow-without-a-tail-head-retains-both-shafts
   (let [object {:kind :arrow :arrow-type :equilibrium :from [0 0] :to [50 0] :shaft-spacing 4}
         document (assoc m/blank :objects {1 (arrows/edit-appearance object m/default-style {:tail :none})})]

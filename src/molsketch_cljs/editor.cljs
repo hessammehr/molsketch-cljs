@@ -2336,7 +2336,12 @@
     (if shape (shape-curve arrow 20 (= :bezier shape)) arrow)))
 
 (def ^:private crowded-curve "Leave more space between the arrow ends")
-(def ^:private obstructed-curve "Arrow would cross foreground artwork")
+
+(defn- curve-obstacle-description [items]
+  (case (set (map first items))
+    #{:nodes} "an atom label"
+    #{:objects} "foreground artwork"
+    "an atom label and foreground artwork"))
 
 (defn- fit-snapped-curve [document arrow {:keys [from to] :as contacts} bend bezier?]
   (let [source (:point from (:from arrow))
@@ -2361,11 +2366,12 @@
         (assoc
          (if-not preferred
            {:error crowded-curve}
-           (if-let [artwork (not-empty (mechanism-arrows/crossed-artwork document preferred))]
-             (let [opposite (when-not (zero? bend) (fit (- bend)))]
-               (if (and opposite (empty? (mechanism-arrows/crossed-artwork document opposite)))
-                 {:arrow opposite :rerouted? true}
-                 {:error obstructed-curve :artwork artwork}))
+           (if-let [obstacles (not-empty (mechanism-arrows/obstructions document preferred))]
+             (let [opposite (when-not (zero? bend) (fit (- bend)))
+                   description (curve-obstacle-description obstacles)]
+               (if (and opposite (empty? (mechanism-arrows/obstructions document opposite)))
+                 {:arrow opposite :rerouted-around description}
+                 {:error (str "Arrow would cross " description) :obstacles obstacles}))
              {:arrow preferred}))
          :contacts contacts)))))
 
@@ -2424,7 +2430,7 @@
         error (:error snapped)
         preview (if (or error (:error link)) base (assoc-in base [:objects id] (:arrow link arrow)))]
     (update state :gesture assoc :preview preview :curve-contacts (:contacts snapped)
-            :curve-error error :curve-artwork (:artwork snapped) :curve-rerouted? (:rerouted? snapped)
+            :curve-error error :curve-obstacles (:obstacles snapped) :curve-rerouted-around (:rerouted-around snapped)
             :reaction-link link)))
 
 (defn- snap-rise [rise zoom]
@@ -2495,11 +2501,11 @@
         updated (if (and (seq (:anchors updated)) (not (or (#{:from :to} end) (:align modifiers))))
                   (mechanism-arrows/fit-attached-heads base updated)
                   updated)
-        artwork (when-not (:align modifiers)
-                  (when-let [hits (not-empty (mechanism-arrows/crossed-artwork base updated))]
-                    (not-empty (set/difference hits (mechanism-arrows/crossed-artwork base arrow)))))
+        obstacles (when-not (:align modifiers)
+                    (when-let [hits (not-empty (mechanism-arrows/obstructions base updated))]
+                      (not-empty (set/difference hits (mechanism-arrows/obstructions base arrow)))))
         curve-error (cond (and contact (nil? attached)) crowded-curve
-                          artwork obstructed-curve)
+                          obstacles (str "Arrow would cross " (curve-obstacle-description obstacles)))
         linking? (and reaction-context (:align modifiers) (not (:alt modifiers))
                       (> (* (:zoom view) (v/len delta)) 3))
         new-link (when linking?
@@ -2510,7 +2516,7 @@
                   new-link (assoc-in base [:objects id] (:arrow new-link))
                   :else (or (:document linked) (reaction-geometry/update-arrow base id updated (not (:alt modifiers)))))]
     (update state :gesture assoc :preview preview :curve-contacts (when contact [(:point contact)])
-            :curve-error curve-error :curve-artwork artwork :reaction-link linked
+            :curve-error curve-error :curve-obstacles obstacles :reaction-link linked
             :drag-hint (cond (and (:alt modifiers) carries-conditions?) "Conditions stay in place · Release Alt to carry them"
                              (and (:alt modifiers) reaction-end) "Free endpoint · Release Alt to reconnect"
                              (:error linked) (str (:error linked)
@@ -2528,7 +2534,7 @@
                                          (if shared? " · ⌘/Ctrl reconnects the route" " · Alt places the endpoint freely"))
                              reaction-end (str "Drag onto a molecule to reconnect"
                                                (if shared? " · ⌘/Ctrl reconnects the route" " · Alt places the endpoint freely"))
-                             curve-error (str curve-error (if artwork " · ⌘/Ctrl allows overlap" " · ⌘/Ctrl moves freely"))
+                             curve-error (str curve-error (if obstacles " · ⌘/Ctrl allows overlap" " · ⌘/Ctrl moves freely"))
                              (and (not (#{:from :to} end)) (:align modifiers)) "Free bend · Release ⌘/Ctrl to restore snap"
                              (and (= end :bend) (nil? (:arc updated))) "Straight · ⌘/Ctrl frees the bend"
                              attached "Release to attach this arrow end · ⌘/Ctrl moves freely"

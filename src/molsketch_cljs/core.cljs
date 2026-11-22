@@ -1270,10 +1270,14 @@
                :data-arrow-separator (when (= :separator kind) item)
                :data-arrow-condition (when (#{:above :below} kind) (name kind))
                :stroke (when error "#A86B00") :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))}]))
-   (for [id (or (get-in state [:gesture :curve-artwork])
-                (get-in state [:gesture :reaction-link :artwork]))
-         :let [shape (item-highlight document [:objects id] zoom false true)] :when shape]
-     ^{:key id} [:g {:data-arrow-artwork id} (assoc-in shape [1 :stroke] "#A86B00")])
+   (for [[kind id :as item] (or (get-in state [:gesture :curve-obstacles])
+                               (map #(vector :objects %) (get-in state [:gesture :reaction-link :artwork])))]
+     (case kind
+       :nodes (let [[a b] (:box (drawing/label-layout document id))]
+                ^{:key item} [:g {:data-curve-label id :stroke "#A86B00"}
+                              (text-highlight (into a b) zoom nil "#A86B00")])
+       :objects (when-let [shape (item-highlight document item zoom false true)]
+                  ^{:key item} [:g {:data-arrow-artwork id} (assoc-in shape [1 :stroke] "#A86B00")])))
    (when-let [{[x y] :contact :keys [role]} condition-drop]
      [:circle {:cx x :cy y :r (/ 5 zoom) :data-condition-drop (name role)}])
    (when-let [id (get-in state [:gesture :connect-to])]
@@ -2931,10 +2935,10 @@
                    (if (pos? rings)
                      (str rings (if (= rings 1) " ring" " rings") " · Release to apply · Esc cancels")
                      "Drag through ring interiors · Esc cancels")))
-    :arrow (let [{:keys [reaction-source reaction-context reaction-link curve-error curve-rerouted?]} (:gesture state)]
+    :arrow (let [{:keys [reaction-source reaction-context reaction-link curve-error curve-rerouted-around]} (:gesture state)]
              (cond
                curve-error (str curve-error " · ⌘/Ctrl draws freely")
-               curve-rerouted? "Bent away from foreground artwork · Release to place the arrow"
+               curve-rerouted-around (str "Bent away from " curve-rerouted-around " · Release to place the arrow")
                (seq (get-in state [:gesture :curve-contacts])) "Release to place the arrow · ⌘/Ctrl frees the ends"
                (:curve-start state) (str "Drag from this " (cond (get-in state [:curve-start :pair]) "lone pair"
                                                                 (get-in state [:curve-start :atom]) "atom"
