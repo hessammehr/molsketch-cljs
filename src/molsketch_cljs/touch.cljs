@@ -36,8 +36,18 @@
                                  :history (:history state) :tool (:tool state) :view (:view state)
                                  :modifiers modifiers}))))
 
-(defn- begin-edit [state {:keys [history tool view start modifiers]}]
-  (when (and (identical? history (:history state)) (= tool (:tool state)) (= view (:view state)))
+(defn- current-contact? [state {:keys [history tool view]}]
+  (and (identical? history (:history state)) (= tool (:tool state)) (= view (:view state))))
+
+(defn held-point [state id start]
+  (let [{:keys [mode points] :as touch} (:touch state)]
+    ;; Each press gets its own start vector even if the browser reuses the ID.
+    (when (and (= :pending mode) (contains? points id) (identical? start (:start touch))
+               (current-contact? state touch))
+      (editor/view-point (:view state) start))))
+
+(defn- begin-edit [state {:keys [view start modifiers] :as touch}]
+  (when (current-contact? state touch)
     (if (and (:structure-preview state) (not (:pan modifiers)))
       (editor/finish-structure-preview state false)
       (editor/pointer-down state (editor/view-point view start) modifiers))))

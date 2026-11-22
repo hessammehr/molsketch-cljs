@@ -1,4 +1,5 @@
 [
+  {"id":"touch-ring-insertion","cdxml":"native/touch-ring-insertion.cdxml","identity":"C1CCC2OCCCC2C1","covers":["oxygen inserted into a fused ring from the touchscreen bond menu","fixed fusion edge and editable ChemDraw re-save"]},
   {"id":"attached-arrow-style","cdx":"native/attached-arrow-style-resaved.cdx","identity":"C=[18O]","covers":["thickened curved mechanism stroke and wider head","refitted endpoint at the carbonyl carbon","visible isotope and identical free tail through native re-save"]},
   {"id":"shift-drop-attachment","cdx":"native/shift-drop-attachment-resaved.cdx","identity":"C1CCC2CCCC2C1.COc1ccccc1","covers":["methanol attached through oxygen after a Shift-drop","SMILES ring fused at the highlighted bond","both structures retained in a ChemDraw CDX re-save"]},
   {"id":"protecting-group-labels","cdxml":"transfer/protecting-group-labels.cdxml","identity":"CC(C)(C)OC(=O)Nc1ccccc1.CC(C)(C)[Si](C)(C)Oc1ccccc1.CC1(C)OB(c2ccccc2)OC1(C)C.Cc1ccc(S(=O)(=O)Oc2ccccc2)cc1","covers":["inline NHBoc, left-facing TBSO, OTs and Bpin","attachment O next to the bond","all four hidden graphs retained"]},

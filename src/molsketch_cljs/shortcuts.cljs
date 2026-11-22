@@ -35,7 +35,7 @@
    ["Selection and view"
     [["Select / lasso" "V / U"]
      ["Select molecule" "Double-click / Space"]
-     ["Options for items at the pointer" "Right-click / Shift + F10"]
+     ["Options for an atom, bond, ring or object" "Right-click / Shift + F10 / Touch and hold"]
      ["Edit item under pointer" "Enter"]
      ["Find structure" "⌘/Ctrl + F"]
      ["Delete selected or pointed item / eraser" "Delete / Shift + Delete"]

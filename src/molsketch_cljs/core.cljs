@@ -2846,6 +2846,32 @@
 (defn- canvas-point [state canvas event]
   (some->> (events/svg-point canvas event) (editor/view-point (:view state))))
 
+(defn- dismiss-on-pointer-down! [{:keys [app-state svg-element]} event]
+  (let [target (.-target event)]
+    (dismiss-menus! (.-currentTarget event) target)
+    (when (and (:item-menu @app-state) (not (.closest target ".item-menu")))
+      (swap! app-state dissoc :item-menu)
+      (when (and (touch-event? event) (some-> @svg-element (.contains target)))
+        (.preventDefault event)
+        (.stopPropagation event)))
+    (when (:nudge @app-state) (swap! app-state editor/finish-nudge))))
+
+(defn- open-item-menu! [app-state canvas point client-point]
+  (when (some @app-state [:molecular-properties :sdf-edit])
+    (swap! app-state dissoc :molecular-properties :sdf-edit))
+  (item-menu/open! app-state canvas (editor/targets-at @app-state point) client-point point))
+
+(defn- schedule-touch-menu! [{:keys [app-state svg-element]} canvas id [x y :as start]]
+  (js/setTimeout
+   (fn []
+     (when (and (identical? canvas @svg-element) (not (:structure-search @app-state)))
+       (when-let [point (touch/held-point @app-state id start)]
+         (when-let [matrix (.getScreenCTM canvas)]
+           (let [client (.matrixTransform (js/DOMPoint. x y) matrix)]
+             (when (open-item-menu! app-state canvas point [(.-x client) (.-y client)])
+               (swap! app-state assoc-in [:touch :mode] :menu)))))))
+   500))
+
 (defn canvas-pointer-down! [{:keys [app-state] :as session} event]
   (when (#{0 1} (.-button event))
     (.preventDefault event)
@@ -2860,7 +2886,9 @@
         (touch-event? event)
         (when-let [position (events/svg-point canvas event)]
           (.setPointerCapture canvas id)
-          (swap! app-state touch/press id position modifiers))
+          (let [pressed (swap! app-state touch/press id position modifiers)]
+            (when (and (not (:touch state)) (= :pending (get-in pressed [:touch :mode])))
+              (schedule-touch-menu! session canvas id position))))
         (or (:touch state) (:gesture state)) nil
         (and (:structure-preview state) (not (:pan modifiers)))
         (finish-structure-preview! session false)
@@ -2888,15 +2916,12 @@
                 :move (swap! app-state editor/pointer-move position (modifiers session event))
                 :up (when owner? (swap! app-state editor/pointer-up position (modifiers session event)))))))))))
 
-(defn canvas-context-menu! [{:keys [app-state] :as session} event]
+(defn canvas-context-menu! [{:keys [app-state] :as session} ^js event]
   (.preventDefault event)
-  (when (some @app-state [:molecular-properties :sdf-edit])
-    (swap! app-state dissoc :molecular-properties :sdf-edit))
-  (when-not (= :navigate (get-in @app-state [:touch :mode]))
-    (let [at (point session event)
-          targets (editor/targets-at @app-state at)]
-      (when (item-menu/open! app-state (.-currentTarget event) targets [(.-clientX event) (.-clientY event)] at)
-        (swap! app-state touch/clear)))))
+  (let [native (.-nativeEvent event)]
+    (when-not (or (:touch @app-state) (touch-event? native) (some-> native .-sourceCapabilities .-firesTouchEvents))
+      (when-let [at (point session event)]
+        (open-item-menu! app-state (.-currentTarget event) at [(.-clientX event) (.-clientY event)])))))
 
 (defn canvas-double-click! [{:keys [app-state] :as session} event]
   (let [state @app-state]
@@ -2985,10 +3010,7 @@
                                                       (.contains (.-currentTarget %) (.-relatedTarget %)))
                                        (when (.-relatedTarget %) (dismiss-menus! (.-currentTarget %) nil))
                                        (leave-editor! app-state))
-                           :on-pointer-down-capture #(do (dismiss-menus! (.-currentTarget %) (.-target %))
-                                                        (when (and (:item-menu @app-state) (not (.closest (.-target %) ".item-menu")))
-                                                          (swap! app-state dissoc :item-menu))
-                                                        (when (:nudge @app-state) (swap! app-state editor/finish-nudge)))}
+                           :on-pointer-down-capture #(dismiss-on-pointer-down! session %)}
      (cond
        (:alternative-edit state) [alternative-controls session (:alternative-edit state)]
        (:structure-search state) [search-panel/panel session (:structure-search state)]

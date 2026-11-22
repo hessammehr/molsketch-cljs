@@ -189,6 +189,107 @@ const bondLength = ([x1, y1, x2, y2]) => Math.hypot(x2 - x1, y2 - y1);
 const near = (actual, expected, tolerance = 1e-5) =>
   assert.ok(Math.abs(actual - expected) <= tolerance, `expected ${actual} within ${tolerance} of ${expected}`);
 
+test("hold a touch on an atom or bond to edit a fused ring in place", async t => {
+  const { page, canvas, tools, point, countBonds } = await drawing(t, {
+    hasTouch: true, isMobile: true, viewport: { width: 360, height: 740 },
+  });
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type, ...positions) => cdp.send("Input.dispatchTouchEvent", {
+    type, touchPoints: positions.map(([x, y], id) => ({ x, y, id })),
+  });
+  const tapTool = name => tools.getByRole("button", { name, exact: true }).tap();
+  const midpoint = index => canvas.locator("[data-bond] line").nth(index).evaluate(line => {
+    const p = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await tapTool("Ring");
+  await page.touchscreen.tap(...await point([145, 272]));
+  await countBonds(6);
+  await tapTool("5-ring");
+  await page.touchscreen.tap(...await midpoint(0));
+  await countBonds(10);
+  const original = await lineGeometry(canvas);
+  const atom = await lineEnd(canvas, 8, 1);
+  const atomMenu = page.getByRole("menu", { name: "Atom options" });
+  const bondMenu = page.getByRole("menu", { name: "Bond options" });
+  const bond = await midpoint(9);
+  await tapTool("Bond");
+  await page.clock.install();
+  await touch("touchStart", atom);
+  await touch("touchCancel");
+  await page.clock.runFor(550);
+  assert.equal(await atomMenu.count(), 0);
+  const secondFinger = await point([278, 330]);
+  await touch("touchStart", atom);
+  await touch("touchStart", atom, secondFinger);
+  await page.clock.runFor(550);
+  await touch("touchEnd");
+  assert.equal(await atomMenu.count(), 0);
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  await touch("touchStart", atom);
+  await atomMenu.waitFor();
+  await touch("touchEnd");
+  await atomMenu.waitFor();
+  const menuBounds = await atomMenu.boundingBox();
+  assert.ok(menuBounds.x >= 0 && menuBounds.x + menuBounds.width <= 360);
+  await page.touchscreen.tap(...await point([300, 160]));
+  await atomMenu.waitFor({ state: "detached" });
+  await canvas.evaluate((svg, [clientX, clientY]) => svg.dispatchEvent(new PointerEvent("contextmenu", {
+    pointerType: "touch", clientX, clientY, button: 2, bubbles: true, cancelable: true,
+  })), atom);
+  assert.equal(await atomMenu.count(), 0);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await touch("touchStart", atom);
+  await atomMenu.waitFor();
+  await touch("touchEnd");
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await atomMenu.getByRole("menuitem", { name: "Oxygen", exact: true }).tap();
+  await canvas.getByText("O", { exact: true }).waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await canvas.getByText("O", { exact: true }).waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  await tapTool("Double bond");
+  await touch("touchStart", bond);
+  await touch("touchMove", [bond[0] + 1, bond[1] + 1]);
+  await bondMenu.waitFor();
+  await touch("touchEnd");
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await bondMenu.getByRole("menuitem", { name: "Insert atom…", exact: true }).tap();
+  const preview = page.getByRole("region", { name: "Insert atom preview" });
+  await preview.getByRole("button", { name: "O", exact: true }).tap();
+  await preview.getByRole("button", { name: "Insert", exact: true }).tap();
+  await preview.waitFor({ state: "detached" });
+  await countBonds(11);
+  await canvas.getByText("O", { exact: true }).waitFor();
+
+  await screenshot(page, "touch-ring-insertion.png");
+  const save = format => saveChainFixture(page, tools, "touch-ring-insertion", format);
+  const smiles = (await save("smiles")).buffer.toString().trim();
+  assert.equal(smiles, "C1CCC2OCCCC2C1");
+  const files = [];
+  for (const format of ["cdxml", "cdx", "svg"]) files.push(await save(format));
+  for (const format of ["cdxml", "cdx"]) {
+    const name = `touch-ring-insertion.${format}`;
+    const buffer = await readFile(resolve(import.meta.dirname, "../fixtures/native", name));
+    files.push({ name, mimeType: "application/octet-stream", buffer });
+  }
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(10);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(11);
+  for (const saved of files) {
+    await tools.getByText("File", { exact: true }).tap();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(11);
+    await canvas.getByText("O", { exact: true }).waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(), smiles);
+  }
+});
+
 test("pinch and pan a drawing on touch without committing either finger as an edit", async t => {
   const { page, canvas, tools, point, countBonds } = await drawing(t, {
     hasTouch: true, isMobile: true, viewport: { width: 480, height: 740 },
