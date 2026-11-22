@@ -86,6 +86,11 @@
 (defn panel [{:keys [app-state] :as session} {:keys [text pending? error result index]}]
   (let [{:keys [matches limited? skipped]} result
         n (count matches)
+        submit-query! (fn [event]
+                        (.preventDefault event)
+                        ;; The controlled field can still be displaying the previous value.
+                        (when-not (str/blank? (get-in @app-state [:structure-search :text]))
+                          (submit! app-state)))
         status (cond
                  pending? "Finding matches…"
                  error error
@@ -94,19 +99,12 @@
                              (when (pos? skipped) (str " · " skipped " unresolved"))))]
     [:section.reaction-panel.structure-search {:role "search" :aria-label "Find structure"
                                                :on-key-down #(key! session %)}
-     [:form.reaction-row
-      {:on-submit #(do (.preventDefault %)
-                       (when-not (str/blank? (get-in @app-state [:structure-search :text]))
-                         (submit! app-state)))}
+     [:form.reaction-row {:on-submit submit-query!}
       [:input {:type "text" :aria-label "Find structure by SMILES" :placeholder "Find structure by SMILES"
                :spell-check false :auto-complete "off" :auto-focus true :value text
                :on-key-down (fn [event]
                               (when (and (= "Enter" (.-key event)) (not (or (.-metaKey event) (.-ctrlKey event))))
-                                (.preventDefault event)
-                                (let [value (.. event -currentTarget -value)]
-                                  (when-not (str/blank? value)
-                                    (swap! app-state assoc-in [:structure-search :text] value)
-                                    (submit! app-state)))))
+                                (submit-query! event)))
                :on-change #(swap! app-state update :structure-search
                                  (fn [search]
                                    (-> search (assoc :text (.. % -target -value))

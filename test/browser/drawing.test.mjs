@@ -2744,6 +2744,46 @@ test("find repeated fragments on the canvas and edit the selected occurrences", 
   }
 });
 
+test("submit the latest structure query before the input has redrawn", async t => {
+  const { page, canvas, tool, click, point, drag, countBonds } = await drawing(t);
+  await tool("Double bond");
+  await drag([350, 260], [386, 260]);
+  await countBonds(1);
+  await page.mouse.move(...await point([386, 260]));
+  await canvas.press("o");
+  await canvas.getByText("O", { exact: true }).waitFor();
+  await tool("Select");
+  await click(645, 375);
+  await canvas.press("ControlOrMeta+f");
+  const search = page.getByRole("search", { name: "Find structure" });
+  const input = search.getByRole("textbox", { name: "Find structure by SMILES" });
+  const submitBeforeRedraw = previous => input.evaluate((field, previous) => {
+    // The controlled field can briefly expose its previously rendered value.
+    const property = Object.getOwnPropertyDescriptor(field, "value");
+    Object.defineProperty(field, "value", { configurable: true, get: () => previous });
+    try {
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    } finally {
+      if (property) Object.defineProperty(field, "value", property);
+      else delete field.value;
+    }
+  }, previous);
+
+  await input.fill("C=O");
+  await submitBeforeRedraw("");
+  await search.getByText("1 of 1 matches", { exact: true }).waitFor();
+  await input.fill("I");
+  await submitBeforeRedraw("C=O");
+  await search.getByText("No matches", { exact: true }).waitFor();
+  assert.equal(await canvas.locator("[data-structure-match]").count(), 0);
+  await input.fill("C=O");
+  await search.getByRole("button", { name: "Find", exact: true }).click();
+  await search.getByText("1 of 1 matches", { exact: true }).waitFor();
+  await input.press("ControlOrMeta+Enter");
+  await search.waitFor({ state: "detached" });
+  await page.getByRole("status").getByText("Matching fragment selected", { exact: true }).waitFor();
+});
+
 test("expand a filled cyclohexanone to a substituted lactone from a ring bond", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   await tool("Ring");
