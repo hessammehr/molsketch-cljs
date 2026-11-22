@@ -1048,7 +1048,7 @@
         menu-target (when (next (:targets menu)) (or (:preview menu) (:target menu)))
         selected (when-not (or bridge? erase? painting-element? painting-bond? menu-target (#{:ring :ring-fill} (:tool state)))
                    (or (get-in state [:gesture :selection-preview]) (:selection state)))
-        following? (:following? (editor/selected-following-step state))
+        linked-arrow (:id (editor/selected-following-step state))
         frame (editor/selection-frame state)
         [active-arrow active-grip] (when-not frame (editor/active-arrow-handle state))
         zoom (get-in state [:view :zoom])
@@ -1209,17 +1209,22 @@
          :let [object (get-in document [:objects id])] :when (= :arrow (:kind object))
          {:keys [key point]} (arrows/handles object)
          :let [bend? (not (#{:from :to} key))
-               active? (and (= id active-arrow) (= key active-grip))]]
+               active? (and (= id active-arrow) (= key active-grip))
+               role (when (= id linked-arrow)
+                      (get (reactions/endpoint-roles object) ({:from 0 :to 1} key)))]]
      ^{:key (str "handle" id key)}
      [:circle {:cx (first point) :cy (second point) :r (/ (if bend? 5 4) zoom)
                :fill (cond active? "#255d5f" bend? "#367d80" :else "white")
                :stroke (when (or bend? active?) "white") :class "arrow-handle"
                :data-active-arrow-handle (when active? true)
                :data-arrow-id id :data-arrow-handle (pr-str key)}
-      [:title (case key
-                :from (if following? "Drag onto a molecule to replace the reactant" "Drag to move the tail")
-                :to (if following? "Drag onto a molecule to replace the product" "Drag to move the head")
-                "Drag to change the bend · Hold ⌘/Ctrl to bypass snap")]])
+      [:title (case role
+                :reactants "Drag onto a molecule to replace the reactant · ⌘/Ctrl for a shared molecule"
+                :products "Drag onto a molecule to replace the product · ⌘/Ctrl for a shared molecule"
+                (case key
+                  :from "Drag to move the tail"
+                  :to "Drag to move the head"
+                  "Drag to change the bend · Hold ⌘/Ctrl to bypass snap"))]])
    (when (= :box (get-in state [:gesture :mode]))
      (let [[x1 y1] (get-in state [:gesture :start]) [x2 y2] (get-in state [:gesture :last])]
        [:rect {:x (min x1 x2) :y (min y1 y2) :width (abs (- x2 x1)) :height (abs (- y2 y1))

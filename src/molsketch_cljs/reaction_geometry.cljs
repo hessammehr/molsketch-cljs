@@ -612,15 +612,25 @@
                 (assoc result :separator-blocked? true)))
             result shifts)))
 
+(defn- participant-step-paths [document scheme molecule]
+  (when molecule
+    (into [] (keep-indexed (fn [index step]
+                            (when (some #(contains? (reactions/molecule-sets step %) molecule)
+                                        m/reaction-molecule-roles)
+                              [:schemes scheme index])))
+          (get-in document [:schemes scheme]))))
+
 (defn reaction-end [document id end]
   (when-let [index ({:from 0 :to 1} end)]
     (when-let [{:keys [scheme steps active]} (reactions/linked-step document id)]
       (let [step (steps active)
             arrow (get-in document [:objects id])]
         (when (= id (reactions/single-participant-arrow document step))
-          {:id id :index index :arrow arrow :step step :path [:schemes scheme active]
-           :layout (delay (let [boxes (participant-boxes document)]
-                            {:boxes boxes :ends (end-molecules boxes step arrow)}))})))))
+          (let [layout (delay (let [boxes (participant-boxes document)]
+                                {:boxes boxes :ends (end-molecules boxes step arrow)}))]
+            {:id id :index index :arrow arrow :step step :path [:schemes scheme active]
+             :layout layout
+             :participant-steps (delay (participant-step-paths document scheme (get (:ends @layout) index)))}))))))
 
 (defn- fit-reaction-step [document {:keys [id arrow step path]} boxes [source product :as ends]]
   (if-not (every? boxes ends)
@@ -639,15 +649,63 @@
     (let [{:keys [boxes ends]} @layout]
       (fit-reaction-step document target boxes ends))))
 
-(defn retarget-end [document {:keys [index arrow step layout] :as target} replacement]
+(defn- participant-highlights [boxes arrow ends]
+  (into [] (keep (fn [[role atoms]]
+                  (when-let [box (boxes atoms)]
+                    {:kind ({:reactants :reactant :products :product} role) :item atoms :box box})))
+        (map vector (reactions/endpoint-roles arrow) ends)))
+
+(defn- replace-step-participant [step previous replacement]
+  (let [replace (fn [atoms] (if (= previous (set atoms)) (vec (sort replacement)) atoms))
+        step (reduce #(update %1 %2 (partial mapv replace)) step m/reaction-molecule-roles)
+        roles (reactions/atom-roles step)]
+    (reactions/update-maps step #(filterv (partial reactions/valid-pair? roles) %))))
+
+(defn- reconnect-step [document {:keys [arrow step path] :as target} boxes ends previous replacement]
+  (if (some replacement (m/step-atoms step))
+    {:error "This molecule already has a role in the step"}
+    (let [replace #(if (= previous %) replacement %)
+          next-step (replace-step-participant step previous replacement)
+          ;; A co-reactant can become the nearest participant to this arrow.
+          next-ends (if (some #{previous} ends) (mapv replace ends)
+                        (end-molecules boxes next-step arrow))
+          {updated :document error :error}
+          (cond
+            (not= ends next-ends) (fit-reaction-step document (assoc target :step next-step) boxes next-ends)
+            (arrow-obstructed? document (select-keys boxes [replacement]) (first ends) (second ends) arrow)
+            {:error "The replacement would cross a reaction arrow"}
+            :else {:document (assoc-in document path next-step)})]
+      (if error
+        {:error error}
+        (let [shifted (when (seq (:pluses step))
+                        (follow-separators document {:document updated} step arrow boxes boxes (fn [atoms _] (replace atoms)) #{}))]
+          (if (:separator-blocked? shifted)
+            {:error "Leave more space for the linked plus sign"}
+            {:document (:document shifted updated)
+             :highlights (participant-highlights boxes arrow next-ends)}))))))
+
+(defn- reconnect-route [document paths boxes previous replacement]
+  (let [arrow-uses (frequencies (mapcat :arrows (mapcat val (:schemes document))))]
+    (reduce (fn [{current :document highlights :highlights} path]
+              (let [step (get-in current path)
+                    id (reactions/single-participant-arrow current step)
+                    arrow (get-in current [:objects id])
+                    boxes (if (identical? (:nodes document) (:nodes current)) boxes (participant-boxes current))
+                    target {:path path :step step :id id :arrow arrow}
+                    result (if (= 1 (arrow-uses id))
+                             (reconnect-step current target boxes (end-molecules boxes step arrow) previous replacement)
+                             {:error "Each affected step needs its own reaction arrow"})]
+                (if (:error result)
+                  (reduced (select-keys result [:error]))
+                  (update result :highlights #(into highlights %)))))
+            {:document document :highlights []} paths)))
+
+(defn retarget-end [document {:keys [index arrow step layout participant-steps] :as target} replacement & [scope]]
   (let [{:keys [boxes ends]} @layout
         previous (ends index)
         next-ends (assoc ends index replacement)
-        roles (reactions/endpoint-roles arrow)
-        highlights (into [] (keep (fn [[kind atoms]]
-                                    (when-let [box (boxes atoms)] {:kind kind :item atoms :box box})))
-                         (map vector (map {:reactants :reactant :products :product} roles) next-ends))
-        result {:document document :highlights highlights}]
+        paths (when (= scope :route) @participant-steps)
+        result {:document document :highlights (participant-highlights boxes arrow next-ends)}]
     (cond
       (not (every? boxes (conj ends replacement)))
       (assoc result :error "Choose a molecule to reconnect the arrow")
@@ -657,23 +715,14 @@
         (assoc result :unchanged? true)
         (merge result (fit-reaction-step document target boxes ends) {:rejoining? true}))
 
-      (some replacement (m/step-atoms step))
-      (assoc result :error "This molecule already has a role in the step")
+      (next paths)
+      (let [updated (reconnect-route document paths boxes previous replacement)]
+        (if-let [error (:error updated)]
+          (assoc result :error (str "Could not reconnect the route. " error))
+          (assoc updated :route-count (count paths)
+                 :highlights (vec (vals (into {} (map (juxt :item identity)) (:highlights updated)))))))
 
-      :else
-      (let [role (roles index)
-            replace #(if (= previous %) replacement %)
-            next-step (update step role #(mapv (fn [atoms] (if (= previous (set atoms)) (vec (sort replacement)) atoms)) %))
-            roles (reactions/atom-roles next-step)
-            next-step (reactions/update-maps next-step #(filterv (partial reactions/valid-pair? roles) %))
-            {updated :document error :error} (fit-reaction-step document (assoc target :step next-step) boxes next-ends)]
-        (if error
-          (assoc result :error error)
-          (let [shifted (when (seq (:pluses step))
-                          (follow-separators document {:document updated} step arrow boxes boxes (fn [atoms _] (replace atoms)) #{}))]
-            (if (:separator-blocked? shifted)
-              (assoc result :error "Leave more space for the linked plus sign")
-              (assoc result :document (:document shifted updated)))))))))
+      :else (merge result (reconnect-step document target boxes ends previous replacement)))))
 
 (defn- arrow-for-moved-participants [document boxes arrow source product offsets]
   (if (apply = offsets)

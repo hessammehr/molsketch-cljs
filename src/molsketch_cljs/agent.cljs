@@ -299,7 +299,7 @@
    "set-arrow" [:id :properties]
    "set-arrow-handle" [:id :handle :at :follow-conditions]
    "attach-arrow" [:id :end :atom :bond :pair :fraction]
-   "retarget-reaction-end" [:id :end :atom] "move-reaction-condition" [:id :atom :arrow :side]
+   "retarget-reaction-end" [:id :end :atom :scope] "move-reaction-condition" [:id :atom :arrow :side]
    "set-equilibrium" [:id :equilibrium-ratio :shaft-spacing]
    "translate" [:items :delta :follow-conditions] "rotate" [:items :center :angle] "scale" [:items :center :factor]
    "rotate-branch" [:bond :fixed :angle]
@@ -620,7 +620,9 @@
                                     atom (reference context :nodes (:atom command))
                                     target (reaction-geometry/reaction-end document id end)
                                     _ (require! target "Choose a step with one reaction arrow")
-                                    {:keys [document error]} (reaction-geometry/retarget-end document target (m/component document atom))]
+                                    scope (choice (:scope command "step") #{:step :route} "reaction replacement scope")
+                                    {:keys [document error]}
+                                    (reaction-geometry/retarget-end document target (m/component document atom) scope)]
                                 (require! (nil? error) error)
                                 (assoc context :document document))
       "move-reaction-condition" (let [atom (:atom command)

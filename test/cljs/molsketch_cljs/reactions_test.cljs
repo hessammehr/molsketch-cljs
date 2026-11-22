@@ -582,6 +582,71 @@
     (is (= :retrosynthetic (:arrow-type reopened-arrow)))
     (is (not (zero? (get-in reopened-arrow [:arc :angle]))))))
 
+(deftest reconnecting-a-shared-intermediate-keeps-other-maps-and-is-atomic
+  (let [drawing (assoc m/blank
+                       :nodes {1 {:pos [20 60]} 2 {:pos [100 60]} 3 {:pos [190 60]}
+                               4 {:pos [100 150]} 5 {:pos [280 60]}}
+                       :objects {10 {:kind :arrow :from [36 60] :to [85 60]}
+                                 11 {:kind :arrow :arrow-type :retrosynthetic :from [174 60] :to [116 60]}
+                                 12 {:kind :arrow :from [207 60] :to [265 60]}
+                                 13 {:kind :text :text "Heat" :pos [55 48]}
+                                 14 {:kind :text :text "Cool" :pos [142 48]}})
+        [base scheme] (reactions/save-scheme drawing nil
+                         [{:arrows [10] :reactants [[1]] :products [[2]]
+                           :above [{:object 13}] :atom-map [[1 2]] :manual-map [[1 2]]}
+                          {:arrows [11] :reactants [[2]] :products [[3]]
+                           :above [{:object 14}] :atom-map [[2 3]] :auto-map [[2 3]]}
+                          {:arrows [12] :reactants [[3]] :products [[5]]
+                           :atom-map [[3 5]] :manual-map [[3 5]]}])
+        path [:schemes scheme]
+        target (geometry/reaction-end base 10 :to)
+        {changed :document :keys [route-count error]} (geometry/retarget-end base target #{4} :route)
+        [first-step second-step third-step] (get-in changed path)
+        blocked (assoc-in base [:nodes 6] {:elem :Cl :pos [143 107]})
+        failed (geometry/retarget-end blocked (geometry/reaction-end blocked 10 :to) #{4} :route)
+        single (geometry/retarget-end blocked (geometry/reaction-end blocked 10 :to) #{4})]
+    (is (nil? error))
+    (is (= 2 route-count))
+    (is (= (:nodes base) (:nodes changed)))
+    (is (= (get-in base (conj path 2)) third-step))
+    (is (= [[4]] (:products first-step) (:reactants second-step)))
+    (is (= [[1]] (:reactants first-step)))
+    (is (= [[3]] (:products second-step)))
+    (is (= (:id (get-in base (conj path 1))) (:id second-step)))
+    (is (empty? (mapcat reactions/mapped-pairs [first-step second-step])))
+    (is (= [[3 5]] (reactions/mapped-pairs third-step)))
+    (is (= :retrosynthetic (get-in changed [:objects 11 :arrow-type])))
+    (is (= (get-in base [:objects 12]) (get-in changed [:objects 12])))
+    (doseq [id [10 11 13 14]] (is (not= (get-in base [:objects id]) (get-in changed [:objects id]))))
+    (is (= (get-in base (conj path 0 :above)) (:above first-step)))
+    (is (= (get-in base (conj path 1 :above)) (:above second-step)))
+    (is (nil? (:error single)))
+    (is (re-find #"Another molecule is between" (:error failed)))
+    (is (identical? blocked (:document failed)))))
+
+(deftest reconnecting-an-outer-role-respaces-its-plus-sign
+  (let [drawing (assoc m/blank
+                       :nodes {1 {:pos [20 62]} 2 {:pos [98 62]} 3 {:pos [230 62]}
+                               4 {:pos [98 142]} 5 {:pos [151 62]}}
+                       :objects {10 {:kind :arrow :from [36 62] :to [83 62]}
+                                 11 {:kind :arrow :from [166 62] :to [215 62]}
+                                 12 (m/plus-mark m/blank [124.5 62])
+                                 13 {:kind :text :text "Cool" :pos [187 54]}})
+        [base scheme] (reactions/save-scheme drawing nil
+                         [{:arrows [10] :reactants [[1]] :products [[2]]}
+                          {:arrows [11] :reactants [[2] [5]] :products [[3]]
+                           :above [{:object 13}] :pluses [12] :atom-map [[5 3]]}])
+        {changed :document :keys [route-count error]} (geometry/retarget-end base (geometry/reaction-end base 10 :to) #{4} :route)
+        second-step (get-in changed [:schemes scheme 1])]
+    (is (nil? error))
+    (is (= 2 route-count))
+    (is (= [[4] [5]] (:reactants second-step)))
+    (is (= [[5 3]] (:atom-map second-step)))
+    (is (= [12] (:pluses second-step)))
+    (is (= (get-in base [:objects 11]) (get-in changed [:objects 11])))
+    (is (= (get-in base [:objects 13]) (get-in changed [:objects 13])))
+    (is (> (get-in changed [:objects 12 :pos 1]) 90))))
+
 (deftest native-resaves-keep-the-chemical-order-of-a-retrosynthetic-route
   (async done
     (let [root "test/fixtures/"

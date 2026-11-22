@@ -2108,9 +2108,13 @@
         point (v/translate grip delta)
         replacement (when (and reaction-end (not (:alt modifiers)))
                       (reaction-geometry/participant base (reaction-target base point (:zoom view))))
+        shared? (and reaction-end (next @(:participant-steps reaction-end)))
+        scope (if (and shared? (:align modifiers)) :route :step)
         linked (when replacement
-                 (if (= replacement (:replacement reaction-link)) reaction-link
-                   (assoc (reaction-geometry/retarget-end base reaction-end replacement) :replacement replacement)))
+                 (if (and (= replacement (:replacement reaction-link)) (= scope (:scope reaction-link)))
+                   reaction-link
+                   (assoc (reaction-geometry/retarget-end base reaction-end replacement scope)
+                          :replacement replacement :scope scope)))
         snap (if (:align modifiers) identity #(snap-rise % (:zoom view)))
         curve-end? (and (not reaction-end) (#{:from :to} end)
                         (or (:anchors arrow) (:arc arrow) (:beziers arrow) (:control arrow))
@@ -2131,11 +2135,19 @@
             :curve-error curve-error :reaction-link linked
             :drag-hint (cond (and (:alt modifiers) carries-conditions?) "Conditions stay in place · Release Alt to carry them"
                              (and (:alt modifiers) reaction-end) "Free endpoint · Release Alt to reconnect"
-                             (:error linked) (str (:error linked) " · Alt places the endpoint freely")
+                             (:error linked) (str (:error linked)
+                                                  (if (= scope :route) " · Release ⌘/Ctrl for this step"
+                                                    " · Alt places the endpoint freely"))
                              (:unchanged? linked) "Release to keep this link · Alt places the endpoint freely"
                              (:rejoining? linked) "Release to refit the arrow · Alt places the endpoint freely"
-                             linked (str "Release to replace the " (if (= end :from) "reactant" "product") " · Alt places the endpoint freely")
-                             reaction-end "Drag onto a molecule to reconnect · Alt places the endpoint freely"
+                             (:route-count linked) (str "Release to replace the molecule in " (:route-count linked)
+                                                        " steps · Release ⌘/Ctrl for this step")
+                             linked (str "Release to replace the "
+                                         (if (= :reactants (get (reactions/endpoint-roles arrow) (:index reaction-end)))
+                                           "reactant" "product")
+                                         (if shared? " · ⌘/Ctrl reconnects the route" " · Alt places the endpoint freely"))
+                             reaction-end (str "Drag onto a molecule to reconnect"
+                                               (if shared? " · ⌘/Ctrl reconnects the route" " · Alt places the endpoint freely"))
                              (and (not (#{:from :to} end)) (:align modifiers)) "Free bend · Release ⌘/Ctrl to restore snap"
                              (and (= end :bend) (nil? (:arc updated))) "Straight · ⌘/Ctrl frees the bend"
                              curve-error (str curve-error " · ⌘/Ctrl moves freely")
@@ -2515,7 +2527,10 @@
                       (cond
                         error (assoc (cancel state) :message error)
                         (and moved? link (not (:unchanged? link)))
-                        (assoc (commit state doc) :message "Reaction endpoint reconnected")
+                        (assoc (commit state doc) :message
+                               (if-let [steps (:route-count link)]
+                                 (str "Molecule replaced in " steps " reaction steps")
+                                 "Reaction endpoint reconnected"))
                         (and (or moved? fine-bend?)
                              (or (not endpoint?) (> (v/distance from to) (:line-width (drawing/style doc arrow)))))
                         (commit state doc)

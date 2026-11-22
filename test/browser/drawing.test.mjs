@@ -18571,6 +18571,153 @@ test("restore a manually moved arrow and reconnect its product in a two-step rou
   assert.equal(await identity(), before);
 });
 
+test("replace a shared intermediate from either reaction arrow", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  const paths = () => shafts.evaluateAll(lines => lines.map(line => line.getAttribute("d")));
+  const onShaft = index => shafts.nth(index).evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await tool("Ring");
+  await click(160, 265);
+  await click(800, 265);
+  await tool("Benzene");
+  await click(480, 265);
+  await tool("5-ring");
+  await click(480, 465);
+  await countBonds(23);
+  await arrowStyle(tools, "Straight arrow");
+  await drag([160, 265], [480, 265]);
+  await drag([480, 265], [800, 265]);
+  await shafts.nth(1).waitFor({ state: "attached" });
+  const geometry = await lineGeometry(canvas);
+  const before = await paths();
+  for (const [index, label] of [[0, "Heat"], [1, "Cool"]]) {
+    await tool("Text");
+    await page.mouse.click(...await onShaft(index));
+    const dialog = page.getByRole("dialog", { name: "Add reaction condition" });
+    await dialog.getByRole("textbox", { name: "Reaction condition" }).fill(label);
+    await dialog.getByRole("button", { name: "Place", exact: true }).click();
+    await dialog.waitFor({ state: "detached" });
+  }
+  const captions = () => canvas.getByText(/^(Heat|Cool)$/).evaluateAll(labels => labels.map(label => ({
+    text: label.textContent,
+    y: label.getBoundingClientRect().y,
+  })));
+  const originalCaptions = await captions();
+  const save = format => saveChainFixture(page, tools, "replace-reaction-intermediate", format);
+  const identity = async () => (await save("smiles")).buffer.toString().trim();
+  const originalIdentity = "C1CCCCC1>>c1ccccc1\nc1ccccc1>>C1CCCCC1\nC1CCCC1";
+  const newIdentity = "C1CCCCC1>>C1CCCC1\nC1CCCC1>>C1CCCCC1\nc1ccccc1";
+  assert.equal(await identity(), originalIdentity);
+
+  await tool("Select");
+  const beginDrag = async (index, endpoint) => {
+    await click(971, 583);
+    await canvas.locator("[data-arrow-handle]").first().waitFor({ state: "detached" });
+    await page.mouse.click(...await onShaft(index));
+    const grip = canvas.locator(`[data-arrow-handle=":${endpoint}"]`);
+    assert.match(await grip.locator("title").textContent(), /⌘\/Ctrl for a shared molecule/);
+    const at = await grip.evaluate(circle => {
+      const p = new DOMPoint(circle.cx.baseVal.value, circle.cy.baseVal.value).matrixTransform(circle.getScreenCTM());
+      return [p.x, p.y];
+    });
+    await page.mouse.move(...at);
+    await page.mouse.down();
+    await page.mouse.move(...await point([480, 465]), { steps: 5 });
+  };
+  const status = page.getByRole("status");
+  const scopeReady = status.getByText(/Release to replace the molecule in 2 steps/);
+  await beginDrag(0, "to");
+  await status.getByText(/Release to replace the product/).waitFor();
+  const single = await paths();
+  assert.notEqual(single[0], before[0]);
+  assert.equal(single[1], before[1]);
+  await page.keyboard.down("Control");
+  await scopeReady.waitFor();
+  const both = await paths();
+  assert.equal(both[0], single[0]);
+  assert.notEqual(both[1], before[1]);
+  assert.equal(await canvas.locator("[data-arrow-participant]").count(), 3);
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+  (await captions()).forEach(({y}, i) => assert.ok(y > originalCaptions[i].y + 70));
+  await screenshot(page, "replace-reaction-intermediate-preview.png");
+
+  await page.keyboard.up("Control");
+  await status.getByText(/Release to replace the product/).waitFor();
+  assert.deepEqual(await paths(), single);
+  await page.keyboard.down("Meta");
+  await scopeReady.waitFor();
+  assert.deepEqual(await paths(), both);
+  await page.keyboard.press("Escape");
+  await canvas.locator("[data-arrow-participant]").first().waitFor({ state: "detached" });
+  await page.mouse.up();
+  await page.keyboard.up("Meta");
+  assert.deepEqual(await paths(), before);
+  assert.deepEqual(await captions(), originalCaptions);
+  assert.equal(await identity(), originalIdentity);
+
+  await beginDrag(1, "from");
+  await status.getByText(/Release to replace the reactant/).waitFor();
+  await page.keyboard.down("Control");
+  await scopeReady.waitFor();
+  assert.deepEqual(await paths(), both);
+  await page.mouse.up();
+  await page.keyboard.up("Control");
+  await status.getByText("Molecule replaced in 2 reaction steps", { exact: true }).waitFor();
+  assert.equal(await identity(), newIdentity);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.equal(await identity(), originalIdentity);
+  assert.deepEqual(await paths(), before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await paths(), both);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  await saveChainFixture(page, tools, "replace-reaction-intermediate-before", "cdxml");
+
+  await tools.getByText("Tools", { exact: true }).click();
+  await tool("Commands…");
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const current = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  const arrow = current.objects.find(object => object.kind === "arrow");
+  const replacement = current.nodes.reduce((a, b) => b.pos[1] > a.pos[1] ? b : a);
+  await commands.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: current.revision,
+    commands: [{ op: "retarget-reaction-end", id: arrow.id, end: "to", atom: replacement.id, scope: "route" }],
+  }));
+  await commands.getByRole("button", { name: "Preview commands" }).click();
+  await commands.getByRole("img", { name: "After commands" }).waitFor();
+  assert.deepEqual(await paths(), before);
+  await commands.getByRole("button", { name: "Apply commands" }).click();
+  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  assert.deepEqual(await paths(), both);
+  assert.equal(await identity(), newIdentity);
+  await click(971, 583);
+  await canvas.locator("[data-arrow-handle]").first().waitFor({ state: "detached" });
+  await screenshot(page, "replace-reaction-intermediate.png");
+
+  const files = [];
+  for (const format of ["cdx", "cdxml", "svg"]) files.push(await save(format));
+  files.push(resolve(import.meta.dirname, "../fixtures/native/replace-reaction-intermediate-resaved.cdx"));
+  const file = tools.getByText("File", { exact: true });
+  for (const input of files) {
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await countBonds(23);
+    await shafts.nth(1).waitFor({ state: "attached" });
+    assert.equal(await identity(), newIdentity);
+    assert.equal(await canvas.getByText("Heat", { exact: true }).count(), 1);
+    assert.equal(await canvas.getByText("Cool", { exact: true }).count(), 1);
+  }
+});
+
+
 test("place a plus sign to add a co-reactant to an existing two-step route", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   for (const [name, x] of [["5-ring", 108], ["Ring", 300], ["Benzene", 620], ["5-ring", 940]]) {
