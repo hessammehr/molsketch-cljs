@@ -15254,6 +15254,96 @@ test("type and expand an asymmetric counted linker between two existing bonds", 
   }
 });
 
+test("edit the chemistry of a reflected counted linker and rename its label separately", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  const status = page.getByRole("status");
+  const input = page.getByRole("textbox", { name: "Linker formula", exact: true });
+  const name = page.getByRole("textbox", { name: "Abbreviation name", exact: true });
+  const menu = page.getByRole("menu");
+  const before = canvas.locator("text").filter({ hasText: /^HN\[CH2\]2O$/ });
+  const after = canvas.locator("text").filter({ hasText: /^HN\[CH2\]3O$/ });
+  const open = async saved => {
+    await file.click();
+    await tools.locator('input[type="file"]').setInputFiles(saved);
+    const filename = typeof saved === "string" ? saved.split("/").at(-1) : saved.name;
+    await status.getByText(`Opened ${filename}`, { exact: false }).waitFor();
+    await countBonds(3);
+  };
+  const save = format => saveChainFixture(page, tools, "edited-counted-linker", format);
+  const identity = async () => (await save("smiles")).buffer.toString().trim();
+  const source = resolve(import.meta.dirname, "../fixtures/transfer/typed-counted-linker-reflected.cdxml");
+  const anchors = buffer => {
+    const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+    return Array.from(xml.getElementsByTagName("n"))
+      .filter(node => node.parentNode.parentNode.nodeName === "page")
+      .map(node => node.getAttribute("p").split(/\s+/).map(Number));
+  };
+  await open(source);
+  const scaffold = anchors(await readFile(source));
+  assert.equal(scaffold.length, 4);
+  const baseline = await lineGeometry(canvas);
+  assert.equal(await identity(), "CCNCCOC");
+
+  await before.click({ button: "right" });
+  await menu.getByRole("menuitem", { name: "Rename abbreviation…", exact: true }).waitFor();
+  await menu.getByRole("menuitem", { name: "Edit counted linker…", exact: true }).click();
+  assert.equal(await input.inputValue(), "HN[CH2]2O");
+  await input.fill("HN[CH2]");
+  await page.getByRole("alert").getByText("Enter a counted linker formula", { exact: false }).waitFor();
+  assert.ok(await page.getByRole("button", { name: "Apply", exact: true }).isDisabled());
+  await page.mouse.click(...await point([925, 520]));
+  await input.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), baseline);
+
+  await before.hover();
+  await canvas.press("t");
+  await input.fill("HN[CH₂]₃O");
+  await after.waitFor();
+  await input.press("Escape");
+  await before.waitFor();
+  await before.hover();
+  await canvas.press("t");
+  await input.fill("HN[CH₂]₃O");
+  await after.waitFor();
+  await page.mouse.click(...await point([925, 520]));
+  await input.waitFor({ state: "detached" });
+  await status.getByText("Linker updated", { exact: true }).waitFor();
+  await tool("Select");
+  const expected = "CCNCCCOC";
+  assert.equal(await identity(), expected);
+  assert.deepEqual(anchors((await save("cdxml")).buffer), scaffold);
+  await canvas.press("ControlOrMeta+z");
+  await before.waitFor();
+  assert.equal(await identity(), "CCNCCOC");
+  await canvas.press("ControlOrMeta+Shift+z");
+  await after.waitFor();
+  assert.equal(await identity(), expected);
+  await screenshot(page, "edited-counted-linker.png");
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await open(saved);
+    await after.waitFor();
+    assert.equal(await identity(), expected);
+    await after.click({ button: "right" });
+    await menu.getByRole("menuitem", { name: "Expand abbreviation", exact: true }).click();
+    await countBonds(7);
+    await click(925, 520);
+    assert.equal(await identity(), expected);
+    await canvas.press("ControlOrMeta+z");
+    await after.waitFor();
+  }
+
+  await after.click({ button: "right" });
+  await menu.getByRole("menuitem", { name: "Rename abbreviation…", exact: true }).click();
+  await name.fill("Spacer");
+  await name.press("Enter");
+  await click(925, 520);
+  await canvas.getByText("Spacer", { exact: true }).waitFor();
+  assert.equal(await identity(), expected);
+});
+
 test("draw a Boc-protected chiral bromopyrrolidine with a labelled nitrogen", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   await page.setViewportSize({ width: 1204, height: 850 });

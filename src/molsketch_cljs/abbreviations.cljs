@@ -232,27 +232,40 @@
     (let [{:keys [elements] :as chain} (read-chain label true)]
       (when (<= 2 (count elements)) chain))))
 
+(defn- linker-element [{:keys [elem charge isotope radical hydrogen-count] :or {elem :C} :as node}]
+  (let [expected ({:C 2 :N 1 :O 0 :S 0} elem)]
+    (when (and (some? expected) (or (nil? hydrogen-count) (= expected hydrogen-count))
+               (zero? (or charge 0)) (zero? (or radical 0)) (nil? isotope)
+               (not-any? node [:label :abbreviation :generic-nickname :mol-alias :valence :mass-difference
+                               :element-list :chemical-symbols :mol-parity :tetrahedral-order :stereo-group
+                               :atom-map :attachment-point]))
+      elem)))
+
 (defn- linker-path [{:keys [nodes bonds] :as graph} a b]
   (when (and (= (dec (count nodes)) (count bonds))
              (every? m/plain-single-bond? (vals bonds)))
     (loop [current a previous nil elements []]
-      (when-let [{:keys [elem charge isotope radical]} (get nodes current)]
-        (when (and (zero? (or charge 0)) (zero? (or radical 0)) (nil? isotope)
-                   (< (count elements) (count nodes)))
-          (let [elements (conj elements (or elem :C))
+      (when-let [element (some-> (get nodes current) linker-element)]
+        (when (< (count elements) (count nodes))
+          (let [elements (conj elements element)
                 next (disj (m/neighbours graph current) previous)]
             (if (= current b)
               (when (= (count nodes) (count elements)) elements)
               (when (= 1 (count next))
                 (recur (first next) current elements)))))))))
 
+(defn- matching-linker [{:keys [label abbreviation]} [a b]]
+  (when-let [{:keys [elements mirrored]} (linker-formula label)]
+    (let [path (linker-path abbreviation (:atom a) (:atom b))]
+      (cond
+        (= elements path) {:label label :elements path}
+        (= (reverse elements) path) {:label mirrored :elements path}))))
+
 (defn oriented-linker-label [{:keys [label abbreviation abbreviation-axis] :as node}]
   (when (and abbreviation-axis (= 2 (count (:ports abbreviation))))
-    (when-let [{:keys [elements mirrored]} (linker-formula label)]
-      (when (not= elements (reverse elements))
-        (let [[a b] (sort-by #(m/abbreviation-port-point node (:pos %)) (:ports abbreviation))]
-          (when (= (reverse elements) (linker-path abbreviation (:atom a) (:atom b)))
-            mirrored))))))
+    (let [ports (sort-by #(m/abbreviation-port-point node (:pos %)) (:ports abbreviation))
+          facing (:label (matching-linker node ports))]
+      (when (not= label facing) facing))))
 
 (defn known-label? [label]
   (or (contains? standard label) (some? (read-chain label))))
@@ -333,7 +346,7 @@
                     (v/displacement (:outside (first cuts)) (:outside (peek cuts))))]
     [origin (if (< (v/len direction) 1e-8) [1 0] direction)]))
 
-(defn- rename-fragment [node label]
+(defn rename-fragment [node label]
   (if (= label (:label node)) node
     (let [{:keys [font size color face]} (first (:label-runs node))
           style (cond-> {} font (assoc :font font) size (assoc :font-size size) color (assoc :color color))]
@@ -380,6 +393,22 @@
 
 (defn external-bonds [document id]
   (sort-by key (filter (fn [[_ bond]] (contains? (:nodes bond) id)) (:bonds document))))
+
+(defn linker-attachments [document id]
+  (let [external (external-bonds document id)]
+    (when (and (= 2 (count external)) (every? (comp m/plain-single-bond? val) external))
+      (->> external
+           (map (fn [[bond-id bond]]
+                  {:id bond-id :peer (first (remove #{id} (m/ends bond))) :port (m/bond-port bond id)}))
+           (sort-by #(get-in document [:nodes (:peer %) :pos]))))))
+
+(defn counted-linker [document id]
+  (let [{:keys [abbreviation abbreviation-axis] :as node} (get-in document [:nodes id])
+        ports (:ports abbreviation)]
+    (when (and abbreviation-axis (= 2 (count ports)))
+      (let [order (mapv :port (linker-attachments document id))]
+        (when (= #{0 1} (set order))
+          (matching-linker node (mapv ports order)))))))
 
 (defn replaceable? [document id]
   (let [abbreviation (get-in document [:nodes id :abbreviation])

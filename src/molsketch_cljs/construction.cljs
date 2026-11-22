@@ -632,19 +632,17 @@
 (defn typed-linker
   "Put a counted chain behind a label and bind its ends to the existing plain bonds."
   [document id node {:keys [label elements]}]
-  (let [external (abbreviations/external-bonds document id)
+  (let [external (abbreviations/linker-attachments document id)
         old (get-in document [:nodes id])]
-    (when-not (and (= 2 (count external)) (every? (comp m/plain-single-bond? val) external))
+    (when-not external
       (throw (ex-info "A counted linker needs two plain single attachment bonds" {:atom id})))
     (when (or (abbreviations/linked-hidden-atoms document #{id})
               (some old [:tetrahedral-order :stereo-group :mol-parity :chemical-symbols]))
       (throw (ex-info "Keep atoms with maps, stereochemistry or electron marks explicit" {:atom id})))
-    (let [peer #(first (remove #{id} (m/ends (val %))))
-          external (sort-by #(get-in document [:nodes (peer %) :pos]) external)
-          [a b :as ends] (mapv peer external)
+    (let [[a b :as ends] (mapv :peer external)
           before (m/delete-selection document #{[:nodes id]})
-          with-ports (reduce (fn [doc [index [bond _]]]
-                               (update-in doc [:bonds bond] m/set-bond-port id index))
+          with-ports (reduce (fn [doc [index {bond-id :id}]]
+                               (update-in doc [:bonds bond-id] m/set-bond-port id index))
                              document (map-indexed vector external))
           [from to] (mapv #(get-in document [:nodes % :pos]) ends)
           [[dx dy] [ax ay]] [(v/displacement from to) (v/displacement from (:pos node))]

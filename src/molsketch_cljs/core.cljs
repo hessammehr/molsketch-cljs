@@ -1436,7 +1436,7 @@
 
 (defn atom-editor [{:keys [app-state] :as session}]
   (let [state @app-state
-        {:keys [error fields id position base abbreviation? replacement? edited-fields settings?]} (:atom-edit state)
+        {:keys [error fields id position base abbreviation? replacement? counted-linker? edited-fields settings?]} (:atom-edit state)
         layout (when id (drawing/label-layout base id))
         [x y] (or (get-in base [:nodes id :pos]) position)
         style (or (:style layout) (drawing/style base {}))
@@ -1447,17 +1447,21 @@
                                                       false (if settings? 235 40) (cond settings? 336 alias? 128 :else 98))
         settings-label (if abbreviation? "Label typography" "Atom properties")
         apply-label (if id "Apply" "Place")]
-    [:form.inline-text-editor {:role "dialog" :aria-label (cond replacement? "Replace group" abbreviation? "Edit abbreviation"
+    [:form.inline-text-editor {:role "dialog" :aria-label (cond counted-linker? "Edit counted linker"
+                                                               replacement? "Replace group" abbreviation? "Edit abbreviation"
                                                                id "Edit atom" :else "Place atom")
                         :on-submit #(do (.preventDefault %) (finish-atom-edit! session true))
                         :on-key-down #(do (.stopPropagation %)
                                           (when (= "Escape" (.-key %)) (.preventDefault %) (finish-atom-edit! session false)))}
-     [:input.inline-entry {:type "text" :aria-label (cond replacement? "New group" abbreviation? "Abbreviation name"
+     [:input.inline-entry {:type "text" :aria-label (cond counted-linker? "Linker formula"
+                                                        replacement? "New group" abbreviation? "Abbreviation name"
                                                         alias? "Atom alias" :else "Atom or label") :style entry
                            :value (label-field fields) :auto-focus true :on-focus #(.select (.-target %))
-                           :title (cond alias? "Delete the alias text to show the source atom."
+                           :title (cond counted-linker? "Counted chain such as (CH₂)₄ or O[CH₂]₂NH"
+                                        alias? "Delete the alias text to show the source atom."
                                         (not (or abbreviation? replacement?)) "Element, formula, or atom list such as [F,Cl] or NOT [F,Cl]")
-                           :placeholder (cond abbreviation? "Abbreviation" alias? "Atom alias" :else "Atom label")
+                           :placeholder (cond counted-linker? "Linker formula" abbreviation? "Abbreviation"
+                                              alias? "Atom alias" :else "Atom label")
                            :on-key-down (fn [^js event]
                                           (when (and (= "Enter" (.-key event)) (not (.. event -nativeEvent -isComposing)))
                                             (.preventDefault event)

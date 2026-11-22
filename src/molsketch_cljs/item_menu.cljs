@@ -153,6 +153,7 @@
         atom? (= :nodes (first target))
         entity (get-in document target)
         abbreviation (when atom? (:abbreviation entity))
+        counted (when abbreviation (abbreviations/counted-linker document (second target)))
         selection (:selection state)
         branch (when-not atom?
                  (let [id (second target)
@@ -169,7 +170,8 @@
         choose #(choose! session #{target} %1 %2)
         inspect [:button {:type "button" :role "menuitem" :title (if abbreviation "T" "Enter")
                            :on-click #(choose edit! true)}
-                 (cond abbreviation "Rename abbreviation…"
+                 (cond counted "Edit counted linker…"
+                       abbreviation "Rename abbreviation…"
                        (:element-list entity) "Edit atom list…"
                        atom? "Edit atom…"
                        :else "Edit bond…")]]
@@ -233,6 +235,10 @@
                   :on-click #(choose (fn [] (swap! app-state editor/expand-abbreviations)) false)}
          "Expand abbreviation"]
         (when-not multiple? inspect)
+        (when (and counted (not multiple?))
+          [:button {:type "button" :role "menuitem"
+                    :on-click #(choose (fn [] (swap! app-state editor/begin-atom-edit (:pos entity) true)) true)}
+           "Rename abbreviation…"])
         (when (abbreviations/replaceable? document (second target))
           [:button {:type "button" :role "menuitem"
                     :on-click #(choose (fn [] (swap! app-state editor/begin-group-replacement (second target))) true)}

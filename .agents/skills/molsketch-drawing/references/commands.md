@@ -133,7 +133,7 @@ Use `{"op":"flip-alkene","bond":59,"fixed":54}` to reflect the branch opposite a
 
 Use `set-atom` with `properties.label` to write a terminal group such as `CN`, `NC`, `NO2`, `N3`, `CONH2`, `CF3`, `CO2Et`, `SO2Me`, or `Cbz`. Condensed chains such as `O(CH2)3OH` and `O[CH2CH2O]2Me` also expand. Write them from the attachment outward. Pasted Unicode subscripts are accepted. To change an existing abbreviation's chemistry, use `{"op":"replace-group","id":"end","label":"N3"}`. Use `condense` for a literal rename.
 
-Use `{"op":"set-atom","id":"link","properties":{"label":"O[CH2]2NH"}}` at an ordinary atom between two plain single bonds to make a two-ended counted linker. The formula runs from the left attachment to the right, or top to bottom for a vertical span. Leave room for the label and both bond strokes.
+Use `{"op":"set-atom","id":"link","properties":{"label":"O[CH2]2NH"}}` at an ordinary atom between two plain single bonds to make a two-ended counted linker. Use `{"op":"replace-group","id":"link","label":"O[CH2]3NH"}` to update its chemistry, or `condense` to rename it. The formula runs from the left attachment to the right, or top to bottom for a vertical span. Leave room for the label and both bond strokes.
 
 Use `NHBoc`, `NHCbz`, `NHFmoc` and `NHAlloc` for N-linked carbamates. `OTBS`, `OTIPS`, `OAc`, `OBn`, `OMs`, `OTs` and `OTf` attach at oxygen. `Bpin` attaches at boron. All expand to atom and bond graphs.
 

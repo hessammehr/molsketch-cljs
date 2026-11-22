@@ -142,6 +142,28 @@
     (is (thrown-with-msg? js/Error #"Keep atoms with maps"
           (edit (assoc-in base [:nodes 2 :stereo-group] [:absolute]))))))
 
+(deftest replace-counted-linker-from-a-native-resave
+  (let [source (cdxml/read (fs/readFileSync "test/fixtures/native/typed-counted-linker.cdxml" "utf8"))
+        edit #(editor/replace-group source 2 {:label %})
+        original "O[CH2]2NH"
+        group (get-in source [:nodes 2 :abbreviation])
+        reformatted (edit "O(CH₂)₂NH")
+        longer (edit "O[CH₂]₃NH")
+        expanded (abbreviations/expand longer 2)
+        hidden-atom (get-in group [:ports 0 :atom])]
+    (is (= original (:label (abbreviations/counted-linker source 2))))
+    (is (= group (get-in reformatted [:nodes 2 :abbreviation])))
+    (is (= :below (get-in longer [:nodes 2 :label-alignment])))
+    (is (= [:O :C :C :C :N] (:elements (abbreviations/counted-linker longer 2))))
+    (is (= 7 (count (:bonds expanded))))
+    (is (= (dissoc (:nodes source) 2) (select-keys (:nodes expanded) [1 4 6])))
+    (is (= (:bonds source) (:bonds longer)))
+    (is (thrown-with-msg? js/Error #"Enter a counted linker formula" (edit "O[CH2]NH")))
+    (doseq [decorated [(assoc-in source [:nodes 2 :abbreviation :nodes hidden-atom :isotope] 18)
+                       (assoc-in source [:nodes 2 :abbreviation :nodes hidden-atom :hydrogen-count] 1)
+                       (assoc-in source [:nodes 2 :label] "O[CH2]3NH")]]
+      (is (nil? (abbreviations/counted-linker decorated 2))))))
+
 (deftest native-counted-linker-preserves-chemistry-when-chemdraw-reflows-its-text
   (async done
     (let [open #(cdxml/read (fs/readFileSync % "utf8"))

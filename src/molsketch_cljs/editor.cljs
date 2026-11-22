@@ -2088,11 +2088,31 @@
       (check-abbreviation-clearance updated id)
       (reflow-atom-label updated id properties))))
 
+(defn- replace-counted-linker [document id current properties]
+  (let [{:keys [label elements] :as formula} (some-> (:label properties) str/trim atoms/linker-formula)
+        typography (select-keys properties [:style :label-face])
+        font (get-in document [:style :font])]
+    (when-not formula
+      (throw (ex-info "Enter a counted linker formula such as (CH2)4 or O[CH2]2NH" {:atom id})))
+    (check-abbreviation-clearance
+     (if (= elements (:elements current))
+       (update-in document [:nodes id]
+                  #(atoms/update-node (abbreviations/rename-fragment % label) typography font))
+       (let [shell (get-in document [:nodes id])
+             node (-> (atoms/update-node shell (assoc typography :label label) font)
+                      (dissoc :label-pos :label-box))
+             base (update-in document [:nodes id] dissoc :abbreviation :abbreviation-axis)]
+         (construction/typed-linker base id node formula)))
+     id)))
+
 (defn replace-group [document id properties]
-  (when-not (abbreviations/replaceable? document id)
-    (throw (ex-info "Choose an abbreviation with a single attachment" {:atom id})))
-  (let [node (atoms/replace-abbreviation (get-in document [:nodes id]) properties (get-in document [:style :font]))]
-    (edit-atom-label document id node properties)))
+  (if-let [current (abbreviations/counted-linker document id)]
+    (replace-counted-linker document id current properties)
+    (do
+      (when-not (abbreviations/replaceable? document id)
+        (throw (ex-info "Choose a counted linker or an abbreviation with a single attachment" {:atom id})))
+      (let [node (atoms/replace-abbreviation (get-in document [:nodes id]) properties (get-in document [:style :font]))]
+        (edit-atom-label document id node properties)))))
 
 (defn extend-bond [document a endpoint properties space?]
   (let [[extended b] (m/add-atom document endpoint)
@@ -3549,16 +3569,18 @@
                          (fn [doc id]
                            (m/edit-atom doc id (atoms/cycle-radical doc id)))))
 
-(defn begin-atom-edit [state position]
+(defn begin-atom-edit [state position & [rename?]]
   (let [base (document state) ids (m/selection-nodes base (active-selection state))
         id (when (= 1 (count ids)) (first ids))
         node (get-in base [:nodes id] {:elem :C})
         abbreviation? (boolean (:abbreviation node))
-        fields (cond-> (atoms/fields node) abbreviation? (assoc :label (:label node)))
+        counted (when (and abbreviation? (not rename?)) (abbreviations/counted-linker base id))
+        fields (cond-> (atoms/fields node) abbreviation? (assoc :label (or (:label counted) (:label node))))
         [preview result-id] (if id [base id] (m/add-atom base position (with-drawing-colour state {:elem :C})))]
     (if (> (count ids) 1) (assoc state :message "Select one atom to edit its label; +/− edits selected charges")
       (assoc (cancel state) :atom-edit {:base base :id id :position position :fields fields :initial fields
-                                      :preview preview :result-id result-id :abbreviation? abbreviation?}))))
+                                      :preview preview :result-id result-id :abbreviation? abbreviation?
+                                      :counted-linker? (boolean counted)}))))
 
 (defn begin-group-replacement [state id]
   (let [base (document state)]
@@ -3621,7 +3643,7 @@
       properties)))
 
 (defn change-atom-field [state field value]
-  (let [{:keys [base id position fields abbreviation? replacement? edited-fields] :as draft} (:atom-edit state)
+  (let [{:keys [base id position fields abbreviation? replacement? counted-linker? edited-fields] :as draft} (:atom-edit state)
         fields (cond-> (assoc fields field value) (= field :label) (dissoc :mol-alias))
         edited-fields (cond-> (conj (or edited-fields #{}) field)
                         (= field :label) (disj :charge :radical :hydrogens))
@@ -3633,13 +3655,14 @@
             properties (merge properties (atoms/typography-properties fields))
             current (get-in base [:nodes id] {})
             font (get-in base [:style :font])
-            node (when-not replacement? (atoms/update-node current properties font))
-            [preview id] (cond replacement? [(replace-group base id properties) id]
+            node (when-not (or replacement? counted-linker?) (atoms/update-node current properties font))
+            [preview id] (cond counted-linker? [(replace-group base id (assoc properties :label (:label fields))) id]
+                               replacement? [(replace-group base id properties) id]
                                id [(edit-atom-label base id node properties) id]
                                :else (let [[doc id] (m/add-atom base position (with-drawing-colour state node))]
                                        (when (:abbreviation node) (abbreviations/placement doc id))
                                        [(reflow-atom-label doc id properties) id]))
-            preview (if abbreviation?
+            preview (if (and abbreviation? (not counted-linker?))
                       (first (condense-selection preview #{[:nodes id]} (:label fields) id))
                       preview)
             preview (reflow-annotations base preview)
@@ -3662,12 +3685,12 @@
       (catch :default error (assoc-in state [:atom-edit :error] (.-message error))))))
 
 (defn apply-atom-edit [state]
-  (let [{:keys [base preview error result-id id abbreviation? replacement? edited-fields]} (:atom-edit state)]
+  (let [{:keys [base preview error result-id id abbreviation? replacement? counted-linker? edited-fields]} (:atom-edit state)]
     (cond
       error state
       (and replacement? (not (contains? edited-fields :label))) (dissoc state :atom-edit)
       :else (-> state (dissoc :atom-edit)
-                (assoc :message (cond replacement? "Group replaced" abbreviation? "Abbreviation updated"
+                (assoc :message (cond replacement? "Group replaced" counted-linker? "Linker updated" abbreviation? "Abbreviation updated"
                                       id "Atom updated" :else "Atom placed"))
                 (commit (or preview base))
                 (assoc :selection (if-let [id (or result-id id)] #{[:nodes id]} #{}) :hover nil
