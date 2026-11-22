@@ -22088,6 +22088,117 @@ test("place long reaction conditions clear of the neighbouring molecules", async
   }
 });
 
+test("edit a linked condition inside an SVG opening and move clear of its painted rim", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  await tool("Benzene");
+  await click(210, 310);
+  await tool("Ring");
+  await click(860, 310);
+  await countBonds(12);
+  await tool("Arrow");
+  await drag([210, 310], [860, 310]);
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  const chemistry = await lineGeometry(canvas);
+  const shaft = canvas.locator('path[fill="none"][stroke-width]').first();
+  const originalShaft = await shaft.getAttribute("d");
+  const shaftPoint = await shaft.evaluate(path => {
+    const point = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [point.x, point.y];
+  });
+  const short = canvas.getByText("Heat", { exact: true });
+  const addShort = async () => {
+    await tool("Text");
+    await page.mouse.click(...shaftPoint);
+    const dialog = page.getByRole("dialog", { name: "Add reaction condition", exact: true });
+    await dialog.getByRole("textbox", { name: "Reaction condition" }).fill("Heat");
+    await dialog.getByRole("button", { name: "Place", exact: true }).click();
+    await dialog.waitFor({ state: "detached" });
+    await short.waitFor();
+  };
+  await addShort();
+  const baseline = await short.boundingBox();
+  const zoom = await canvas.locator("[data-canvas-layer]").evaluate(layer => layer.getScreenCTM().a);
+  await canvas.press("ControlOrMeta+z");
+  await short.waitFor({ state: "detached" });
+  const width = (baseline.width + 50) / zoom, height = (baseline.height + 28) / zoom;
+  const transfer = await page.evaluateHandle(({ width, height }) => {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}pt" height="${height}pt" viewBox="0 0 ${width} ${height}">` +
+      `<path d="M1 ${height - 1}V1H${width - 1}V${height - 1}" stroke="#61745E" fill="none"/></svg>`;
+    const data = new DataTransfer();
+    data.items.add(new File([svg], "caption-opening.svg", { type: "image/svg+xml" }));
+    return data;
+  }, { width, height });
+  await canvas.dispatchEvent("drop", {
+    dataTransfer: transfer, clientX: baseline.x + baseline.width / 2, clientY: baseline.y + baseline.height / 2 - 9,
+  });
+  await transfer.dispose();
+  const panel = canvas.locator("[data-svg-artwork]");
+  await panel.waitFor();
+  const panelPosition = await panel.getAttribute("transform");
+  await addShort();
+  near((await short.boundingBox()).y, baseline.y, 0.05);
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await saveChainFixture(page, tools, "condition-under-svg-rim", "svg");
+
+  await tool("Select");
+  await short.hover();
+  await canvas.press("t");
+  const edit = page.getByRole("dialog", { name: "Edit caption", exact: true });
+  const field = edit.getByRole("textbox", { name: "Caption", exact: true });
+  const condition = "Pd/C, EtOH, gentle heat";
+  const expanded = canvas.getByText(condition, { exact: true });
+  await field.fill(condition);
+  await expanded.waitFor();
+  const rim = await panel.locator("path").boundingBox();
+  const cleared = await expanded.boundingBox();
+  assert.ok(cleared.y + cleared.height < rim.y - 5, "the longer text should move above the painted rim");
+  near(cleared.x + cleared.width / 2, baseline.x + baseline.width / 2, 1);
+  await screenshot(page, "condition-clearing-svg-rim.png");
+  await edit.getByRole("button", { name: "Apply", exact: true }).click();
+  await edit.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), chemistry);
+  assert.equal(await shaft.getAttribute("d"), originalShaft);
+  assert.equal(await panel.getAttribute("transform"), panelPosition);
+  await canvas.press("ControlOrMeta+z");
+  await short.waitFor();
+  near((await short.boundingBox()).y, baseline.y, 0.05);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await expanded.waitFor();
+  near((await expanded.boundingBox()).y, cleared.y, 0.05);
+
+  await canvas.press("ControlOrMeta+z");
+  await short.waitFor();
+  await tools.getByText("Tools", { exact: true }).click();
+  await tool("Commands…");
+  const commands = page.getByRole("dialog", { name: "Drawing commands", exact: true });
+  const snapshot = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  const captionId = snapshot.objects.find(object => object.kind === "text" && object.text === "Heat").id;
+  await commands.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: snapshot.revision, commands: [{ op: "set-caption", id: captionId, text: condition }],
+  }));
+  await commands.getByRole("button", { name: "Preview commands" }).click();
+  await commands.getByRole("img", { name: "After commands" }).waitFor();
+  await commands.getByRole("button", { name: "Apply commands" }).click();
+  await expanded.waitFor();
+  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  near((await expanded.boundingBox()).y, cleared.y, 0.05);
+
+  const save = format => saveChainFixture(page, tools, "condition-clearing-svg", format);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(12);
+    await expanded.waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1>>C1CCCCC1");
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const id = xml.getElementsByTagName("step")[0].getAttribute("ReactionStepObjectsAboveArrow");
+    assert.ok(Array.from(xml.getElementsByTagName("t")).some(text => text.getAttribute("id") === id &&
+      text.textContent === condition));
+  }
+});
+
 test("edit a linked reaction condition in place and keep long text clear", async t => {
   const { page, canvas, tools, tool, countBonds, click, drag } = await drawing(t);
   await tool("Benzene");

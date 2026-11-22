@@ -5,6 +5,7 @@
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.polygon-clip :as polygon]
             [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.typography :as typography]
             [molsketch-cljs.util :as v]))
@@ -176,34 +177,44 @@
 
 (defn- condition-obstacles [document excluded & [moving-atoms]]
   (let [molecules (vals (dissoc (participant-boxes document) moving-atoms))
-        objects (for [[id {:keys [kind]}] (:objects document)
-                      :when (and (not (excluded id)) (#{:text :plus :arrow} kind))]
-                  (drawing/bounds document [] [id]))]
-    (concat molecules objects)))
+        objects (for [[id {:keys [kind]}] (:objects document) :when (not (excluded id))]
+                  (cond
+                    (#{:text :plus :arrow} kind) [{:box (drawing/bounds document [] [id])}]
+                    (and (#{:shape :svg-artwork :raster-artwork :math-formula} kind)
+                         (not (m/background-artwork? document id)))
+                    (if (= :svg-artwork kind)
+                      (drawing/object-ink-regions document id)
+                      (map #(hash-map :box %) (drawing/object-ink-boxes document id)))))]
+    (concat (map #(hash-map :box %) molecules) (mapcat identity objects))))
 
-(defn- open-condition-row [minimum radius gap obstacles]
+(defn- open-condition-row [minimum obstacles]
   ;; Each obstacle forbids an interval of possible caption centres.
-  (let [pad (+ radius gap)]
-    (reduce (fn [position [near far]]
-              (if (< (- near pad) position (+ far pad)) (+ far pad) position))
-            minimum (sort-by first obstacles))))
+  (reduce (fn [position [near far]]
+            (if (< near position far) far position))
+          minimum (sort-by first obstacles)))
 
 (defn- caption-box [style caption position]
   (v/points-box (or (typography/caption-corners style caption (:runs caption [{:text (:text caption)}]) position)
                     (typography/caption-corners style caption [{:text "Ag"}] position))))
 
-(defn- condition-offset [{:keys [origin axis normal] :as frame} side boxes box center gap]
+(defn- condition-offset [{:keys [origin axis normal] :as frame} side regions box center gap]
   (let [outward (v/scale normal side)
         height (v/inner-product outward (v/displacement origin center))
         along-radius (box-radius box axis)
         across-radius (box-radius box outward)
-        obstacles (for [bounds boxes
-                        :let [offset (v/displacement center (v/box-center bounds))]
-                        :when (< (abs (v/inner-product axis offset)) (+ along-radius (box-radius bounds axis) gap))
-                        :let [across (+ height (v/inner-product outward offset)) radius (box-radius bounds outward)]]
-                    [(- across radius) (+ across radius)])
+        footprint (v/offset-box (padded-box box gap) (v/invert (v/box-center box)))
+        obstacles (for [{bounds :box :keys [contours]} regions
+                        :let [offset (v/displacement center (v/box-center bounds))
+                              paint-gap (if contours (box-radius footprint axis) (+ along-radius gap))]
+                        :when (< (abs (v/inner-product axis offset)) (+ paint-gap (box-radius bounds axis)))]
+                    (if contours
+                      (map #(mapv + [height height] %) (polygon/offset-ranges-along contours footprint center outward))
+                      (let [across (+ height (v/inner-product outward offset))
+                            radius (box-radius bounds outward)
+                            pad (+ across-radius gap)]
+                        [[(- across radius pad) (+ across radius pad)]])))
         minimum (max height (+ (shaft-edge frame side) gap across-radius))
-        distance (open-condition-row minimum across-radius gap obstacles)]
+        distance (open-condition-row minimum (mapcat identity obstacles))]
     (v/scale outward (- distance height))))
 
 (defn- place-condition-offset [document arrow-id role box style excluded moving-atoms]
@@ -543,8 +554,8 @@
                          gap (condition-gap (drawing/style document (get-in document item)))
                          offset (avoid-added-overlap (layout old-frame old previous) (layout frame box current) gap)
                          document (cond-> document offset (update-in (conj item :pos) v/translate offset))]
-                     {:document document :previous (conj previous old)
-                      :current (conj current (if offset (drawing/bounds document [] [caption]) box))}))
+                     {:document document :previous (conj previous {:box old})
+                      :current (conj current {:box (if offset (drawing/bounds document [] [caption]) box)})}))
                  {:document moved
                   :previous (vec (condition-obstacles before excluded))
                   :current (vec (condition-obstacles moved excluded))}

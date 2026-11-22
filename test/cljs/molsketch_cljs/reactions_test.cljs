@@ -1168,6 +1168,19 @@
     (is (= [7 8] (polygon/nearest-clear-offset [[4 7 7 10]] [window])))
     (is (< (v/distance [-6.5 6.5] (polygon/nearest-clear-offset [] [[[triangle] moving]])) 1e-4))))
 
+(deftest a-caption-can-stay-in-an-oblique-slice-through-an-svg-opening
+  (let [outer (v/box-corners [-4 -4 4 4])
+        hole (vec (reverse (v/box-corners [-3 -3 3 3])))
+        ranges (polygon/offset-ranges-along [outer hole] [-2 -2 2 2] [0 0] [0.6 -0.8])]
+    (is (= 2 (count ranges)))
+    (is (every? #(< % 1e-4) (map v/distance ranges [[-7.5 -1.25] [1.25 7.5]])))))
+
+(deftest an-outline-remains-occupied-when-it-fits-entirely-inside-the-moving-box
+  (let [contours [(v/box-corners [-3 -2 3 2])]
+        box [-5 -4 5 4]]
+    (is (= [[-6 6]] (mapv vec (polygon/offset-ranges-along contours box [0 0] [0 -1]))))
+    (is (= 6 (v/len (polygon/nearest-clear-offset [] [[contours box]]))))))
+
 (deftest a-route-can-use-the-empty-corner-of-a-rotated-graphic
   (let [steps (get-in layout-document [:schemes 16])
         items (into #{} (mapcat reactions/step-items) steps)

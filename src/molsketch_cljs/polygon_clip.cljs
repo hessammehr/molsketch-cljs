@@ -37,11 +37,34 @@
   (empty? (combine (.. clipper -ClipType -ctDifference)
                    (into-array (map integer-path contours)) #js [(integer-path lasso)] nil "evenodd")))
 
+(defn- swept-box [corners [a b]]
+  (let [[start end] (if (<= (first a) (first b)) [a b] [b a])
+        [tl tr br bl] (map #(v/translate start %) corners)
+        [end-tl end-tr end-br end-bl] (map #(v/translate end %) corners)]
+    (integer-path (if (<= (second start) (second end))
+                    [tl tr end-tr end-br end-bl bl]
+                    [tl end-tl end-tr end-br br bl]))))
+
 (defn- expanded-contours [[contours box]]
-  ;; Expand the filled region as a whole. The inner contours shrink around
-  ;; transparent holes, including where two sides of a hole meet.
-  (array-seq (clipper/Clipper.MinkowskiSum (integer-path (v/box-corners box))
-                                          (into-array (map integer-path contours)) true)))
+  ;; One translated fill preserves the original winding. Solid sweeps of
+  ;; its edges grow the paint and shrink transparent holes.
+  (let [corners (v/box-corners box)
+        translated (map #(integer-path (map (partial v/translate (first corners)) %)) contours)
+        boundaries (mapcat v/polygon-edges contours)
+        sweeps (map (partial swept-box corners) boundaries)]
+    (array-seq (combine (.. clipper -ClipType -ctUnion) (into-array (concat translated sweeps)) nil nil))))
+
+(defn offset-ranges-along
+  "Find the occupied intervals along a unit direction after expanding painted contours by a box."
+  [contours box origin [dx dy :as direction]]
+  (let [project (fn [coordinate]
+                  (let [offset (v/displacement origin (point coordinate))]
+                    [(v/inner-product [(- dy) dx] offset) (v/inner-product direction offset)]))
+        cuts (for [contour (expanded-contours [contours box])
+                   [[ax ay] [bx by]] (v/polygon-edges (mapv project (array-seq contour)))
+                   :when (not= (pos? ax) (pos? bx))]
+               (+ ay (* (- by ay) (/ (- ax) (- bx ax)))))]
+    (partition 2 (sort cuts))))
 
 (defn nearest-clear-offset
   "Find the shortest offset outside forbidden rectangles and box-expanded outlines."
