@@ -19041,6 +19041,106 @@ test("reopen a long shallow bend from CDX and CDXML", async t => {
   }
 });
 
+test("inline atom input replaces plain ink and leaves a formatted isotope preview visible", async t => {
+  const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
+  await page.setViewportSize({ width: 760, height: 560 });
+  await tool("Bond");
+  await drag([300, 238], [336, 238]);
+  await drag([336, 238], [372, 238]);
+  await countBonds(2);
+  await tool("Select");
+  await page.mouse.move(...await point([336, 238]));
+  await canvas.press("t");
+  const editor = page.getByRole("dialog", { name: "Edit atom", exact: true });
+  const field = editor.getByRole("textbox", { name: "Atom or label" });
+  await field.fill("O");
+  await editor.getByRole("button", { name: "Atom properties" }).click();
+  await editor.getByText("Label typography", { exact: true }).click();
+  const size = editor.getByRole("textbox", { name: "Label size (pt)" });
+  await size.fill("18");
+  const plain = canvas.locator('text[font-size="18"]').filter({ hasText: /^O$/ });
+  await plain.waitFor();
+  const scale = await plain.evaluate(text => text.getScreenCTM().a);
+  near(await field.evaluate(input => parseFloat(getComputedStyle(input).fontSize)), 18 * scale, 0.05);
+  assert.equal(await plain.evaluate(text => getComputedStyle(text).opacity), "0");
+  const originalField = await field.boundingBox();
+  const oxygen = await plain.boundingBox();
+  assert.ok(originalField.x < oxygen.x && originalField.x + originalField.width > oxygen.x + oxygen.width);
+  const rightBond = await canvas.locator("[data-bond] line").last().boundingBox();
+  near(originalField.y + originalField.height / 2, rightBond.y, 2);
+  assert.ok(originalField.x + originalField.width < rightBond.x + rightBond.width);
+  const apply = editor.getByRole("button", { name: "Apply", exact: true });
+  assert.ok(await apply.evaluate(button => {
+    const { x, y, width, height } = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  }));
+  await screenshot(page, "inline-enlarged-oxygen.png");
+  const typeface = editor.getByRole("combobox", { name: "Typeface" });
+  await typeface.selectOption("1");
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('input[aria-label="Atom or label"]')).fontWeight === "700");
+  await typeface.selectOption("");
+
+  await field.fill("¹⁸O");
+  const isotope = canvas.locator("text").filter({ hasText: /^18O$/ });
+  await isotope.waitFor();
+  assert.equal(await isotope.evaluate(text => getComputedStyle(text).opacity), "1");
+  const ink = await isotope.boundingBox();
+  const input = await field.boundingBox();
+  assert.ok(input.y >= ink.y + ink.height || input.y + input.height <= ink.y,
+    `expected separately readable formula and input, got ${JSON.stringify({ink, input})}`);
+  await screenshot(page, "inline-isotope-preview.png");
+  await page.setViewportSize({ width: 760, height: 379 });
+  await page.waitForFunction(() => {
+    const field = document.querySelector('input[aria-label="Atom or label"]');
+    const label = [...document.querySelectorAll("svg.canvas text")].find(text => text.textContent === "18O");
+    return field && label && field.getBoundingClientRect().bottom < label.getBoundingClientRect().top;
+  });
+  await screenshot(page, "inline-isotope-near-edge.png");
+  await page.setViewportSize({ width: 760, height: 560 });
+  await field.press("Escape");
+  await editor.waitFor({ state: "detached" });
+  await isotope.waitFor({ state: "detached" });
+  await countBonds(2);
+
+  await page.mouse.move(...await point([336, 238]));
+  await canvas.press("t");
+  await field.fill("¹⁸O");
+  await field.press("Enter");
+  await isotope.waitFor();
+  const save = format => saveChainFixture(page, tools, "inline-isotope", format);
+  assert.equal((await save("smiles")).buffer.toString().trim(), "C[18O]C");
+  await canvas.press("ControlOrMeta+z");
+  await isotope.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await isotope.waitFor();
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const downloaded = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(downloaded);
+    await page.getByRole("status").getByText(`Opened ${downloaded.name}`, { exact: false }).waitFor();
+    await countBonds(2);
+    await isotope.waitFor();
+    assert.equal(await isotope.evaluate(text => getComputedStyle(text).opacity), "1");
+  }
+
+  const isotopeCentre = async () => {
+    const { x, y, width, height } = await isotope.boundingBox();
+    return [x + width / 2, y + height / 2];
+  };
+  await page.mouse.move(...await isotopeCentre());
+  await page.mouse.wheel(0, 1750);
+  await page.waitForFunction(() => document.querySelector("[data-canvas-layer]").getScreenCTM().a < 1);
+  await page.mouse.move(...await isotopeCentre());
+  await canvas.press("t");
+  await field.fill("O");
+  const smallOxygen = canvas.getByText("O", { exact: true });
+  await smallOxygen.waitFor();
+  near(await field.evaluate(input => parseFloat(getComputedStyle(input).fontSize)), 14, 0.05);
+  assert.equal(await smallOxygen.evaluate(text => getComputedStyle(text.closest("text")).opacity), "1");
+  await field.press("Escape");
+  await isotope.waitFor();
+});
+
 test("an attached mechanism arrow clears a label added after drawing", async t => {
   const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
   const target = [570, 249];

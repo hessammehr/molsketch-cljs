@@ -1401,8 +1401,20 @@
     [:div [:button {:type "button" :on-click #(do (swap! app-state dissoc :condense-edit) (some-> @svg-element .focus))} "Cancel"]
      [:button {:type "submit" :disabled (or (nil? preview) (str/blank? label))} "Condense"]]]])
 
-(defn inline-text-layout [{:keys [view size]} [anchor-x top] style content alignment min-width
-                          & [prefer-above? control-height control-width rotated-caption]]
+(defn- entry-beside-ink [[canvas-width canvas-height] [left top] [width height]
+                         [ink-left ink-top ink-right ink-bottom :as ink]]
+  (let [gap 12
+        candidates [[left (+ ink-bottom gap) :below] [left (- ink-top height gap) :above]
+                    [(+ ink-right gap) top] [(- ink-left width gap) top]]
+        fits? (fn [[x y]]
+                (and (<= 6 x (- canvas-width width 6))
+                     (<= 6 y (- canvas-height height 6))))]
+    (if (v/boxes-intersect? [left top (+ left width) (+ top height)] ink)
+      (or (first (filter fits? candidates)) [left top])
+      [left top])))
+
+(defn inline-text-layout [{:keys [view size]} [anchor-x anchor-y] style content alignment min-width
+                          {:keys [prefer-above? control-height control-width rotated-caption avoid-ink compact?]}]
   (let [[canvas-width canvas-height] size
         zoom (:zoom view)
         font-size (* zoom (:font-size style))
@@ -1421,12 +1433,14 @@
         text-width (* zoom (+ (:width layout) (max 0 (- ink-left)) (max 0 (- ink-right (:width layout)))))
         text-height (max (+ (* line-height line-count) extra-top (- full-bottom normal-bottom))
                          (+ (* zoom (- ink-bottom ink-top)) (* 0.4 font-size)))
-        width (min (max 26 (- canvas-width 12)) (max min-width (+ 18 text-width)))
-        height (min (max 26 (- canvas-height 12)) (+ 10 text-height))
-        [screen-x screen-y] (v/scale (v/displacement [(:x view) (:y view)] [anchor-x top]) zoom)
+        width (min (max 26 (- canvas-width 12)) (max min-width (+ (if compact? 10 18) text-width)))
+        height (min (max 26 (- canvas-height 12))
+                    (if compact? (max 30 (+ 10 (* zoom (- ink-bottom ink-top)))) (+ 10 text-height)))
+        screen-point #(v/scale (v/displacement [(:x view) (:y view)] %) zoom)
+        [screen-x screen-y] (screen-point [anchor-x anchor-y])
         align-offset (case alignment :center (/ width 2) :right (- width 5) 5)
         left (- screen-x align-offset)
-        top (- screen-y 4 extra-top)
+        top (- screen-y (if compact? (/ height 2) (+ 4 extra-top)))
         box [left top (+ left width) (+ top height)]
         angle (:rotation rotated-caption)
         pivot (when angle (v/scale (v/displacement [(:x view) (:y view)] (:pos rotated-caption)) zoom))
@@ -1436,11 +1450,18 @@
         visible-height (- box-bottom box-top)
         visible-left (max 6 (min box-left (- canvas-width visible-width 6)))
         visible-top (max 6 (min box-top (- canvas-height visible-height 6)))
+        [visible-left visible-top dock] (if avoid-ink
+                                         (entry-beside-ink size [visible-left visible-top] [width height]
+                                                           (into [] (mapcat screen-point) avoid-ink))
+                                         [visible-left visible-top])
         below (- canvas-height visible-top visible-height 14)
         above (- visible-top 14)
         control-height (or control-height 165)
-        below? (and (not (and prefer-above? (>= above control-height)))
-                    (or (>= below control-height) (>= below above)))]
+        below? (cond
+                 (and (= :below dock) (>= below 46)) true
+                 (and (= :above dock) (>= above 46)) false
+                 :else (and (not (and prefer-above? (>= above control-height)))
+                            (or (>= below control-height) (>= below above))))]
     {:entry {:left (+ left (- visible-left box-left)) :top (+ top (- visible-top box-top))
              :width width :height height :line-height (str line-height "px")
              :font-size font-size :font-family (str (:font style) ", Arial, sans-serif")
@@ -1452,17 +1473,44 @@
                 :bottom (when-not below? (+ (- canvas-height visible-top) 6))
                 :max-height (max 46 (if below? below above))}}))
 
-(defn atom-editor [{:keys [app-state] :as session}]
-  (let [state @app-state
-        {:keys [error fields id position base abbreviation? replacement? counted-linker? edited-fields settings?]} (:atom-edit state)
-        layout (when id (drawing/label-layout base id))
-        [x y] (or (get-in base [:nodes id :pos]) position)
-        style (or (:style layout) (drawing/style base {}))
-        anchor (if (seq (:runs layout)) (first (:box layout)) [x (- y (/ (:font-size style) 2))])
+(defn- atom-input-layout [state]
+  (let [{:keys [id result-id position base preview fields settings?]} (:atom-edit state)
+        document (or preview base)
+        atom (if preview result-id id)
+        {:keys [runs box style anchor pos]} (when atom (drawing/label-layout document atom))
+        [run] runs
+        [x y] (or (get-in document [:nodes atom :pos]) position)
+        style (or style (drawing/style document {}))
+        value (if (contains? fields :mol-alias) (:mol-alias fields) (:label fields))
+        minimum-size (/ 14 (get-in state [:view :zoom]))
+        in-place? (and (= 1 (count runs)) (= value (:text run)) (not (#{32 64} (bit-and 96 (:face run 0))))
+                       (>= (typography/run-size style run) minimum-size))
+        font (when in-place? (typography/font style run))
+        box (when (seq runs) (or (typography/bounds style {:text-anchor anchor} runs pos) box))
+        entry-style (if in-place?
+                      (assoc (dissoc style :line-height) :font (:family font) :font-size (typography/run-size style run))
+                      (update (drawing/style document {}) :font-size max minimum-size))
+        anchor (if (seq runs)
+                 (let [[[left top] [_ bottom]] box]
+                   [left (if in-place? (* 0.5 (+ top bottom)) top)])
+                 [x (- y (/ (:font-size style) 2))])
+        content (if in-place? runs value)
+        layout (inline-text-layout state anchor entry-style content :left (if in-place? 30 65)
+                                   {:compact? in-place?
+                                    :control-height (if settings? 235 40)
+                                    :control-width (cond settings? 336 (contains? fields :mol-alias) 128 :else 98)
+                                    :avoid-ink (when-not in-place? box)})]
+    (cond-> layout
+      in-place? (assoc :editing-label atom)
+      in-place? (update :entry merge {:font-weight (if (:bold? font) "bold" "normal")
+                                      :font-style (if (:italic? font) "italic" "normal")
+                                      :text-decoration (when (pos? (bit-and 4 (:face run 0))) "underline")
+                                      :color (or (:color run) (:color style))}))))
+
+(defn atom-editor [{:keys [app-state] :as session} {:keys [entry controls]}]
+  (let [{:keys [error fields id abbreviation? replacement? counted-linker? edited-fields settings?]} (:atom-edit @app-state)
         alias? (contains? fields :mol-alias)
         label-field (if alias? :mol-alias :label)
-        {:keys [entry controls]} (inline-text-layout state anchor style (label-field fields) :left 65
-                                                      false (if settings? 235 40) (cond settings? 336 alias? 128 :else 98))
         settings-label (if abbreviation? "Label typography" "Atom properties")
         apply-label (if id "Apply" "Place")]
     [:form.inline-text-editor {:role "dialog" :aria-label (cond counted-linker? "Edit counted linker"
@@ -1599,8 +1647,10 @@
               :else (- y (:font-size style)))
         alignment ({"start" :left "middle" :center "end" :right} anchor :left)
         {:keys [entry controls]} (inline-text-layout @app-state [x top] style (if (empty? value) "Text" display-runs) alignment 44
-                                                       (= :above (:side condition)) (if settings? 112 40) (if settings? 336 218)
-                                                       rotated-caption)
+                                                       {:prefer-above? (= :above (:side condition))
+                                                        :control-height (if settings? 112 40)
+                                                        :control-width (if settings? 336 218)
+                                                        :rotated-caption rotated-caption})
         face-bits (:face typing-face (apply captions/face-at runs (sort range)))
         entry-style #js {:left (:left entry) :top (:top entry) :width (:width entry) :height (:height entry)
                          :lineHeight (:line-height entry) :fontSize (:font-size entry) :paddingTop (:padding-top entry)
@@ -3046,6 +3096,7 @@
         state (assoc state :ring-preview (editor/ring-preview state) :curve-start (editor/curve-start-contact state)
                      :plus-preview (editor/plus-preview state) :bond-hover-preview (editor/bond-hover-preview state))
         document (editor/document state)
+        atom-input (when (:atom-edit state) (atom-input-layout state))
         ring-document (get-in state [:ring-preview :document])
         fill-target (editor/ring-fill-target state)
         fill-document (when-let [face (:face fill-target)]
@@ -3153,7 +3204,7 @@
                (get-in state [:gesture :base])
                (when (get-in state [:template :branch]) (:base preview))
                (when (or ring-document fill-document) document))
-           (str id-prefix "-canvas")]
+           (str id-prefix "-canvas") {:editing-label (:editing-label atom-input)}]
           (when (and (= :template (:tool state)) (:template-point state) (nil? (:gesture state)) (nil? preview)
                      (editor/template-free-placement? state))
             (let [{:keys [fragment angle import-source]} (:template state)
@@ -3229,7 +3280,7 @@
                     fill-target]
                    (when-let [pivot (get-in state [:gesture :branch-preview])]
                      [branch-overlay document pivot zoom])])])]
-      (when (:atom-edit state) [atom-editor session])
+      (when atom-input [atom-editor session atom-input])
       (when-let [draft (:number-edit state)] [number-editor session draft])
       (when-let [edit (:bond-edit state)] [bond-editor session edit])
       (when-let [edit (:style-edit state)] [drawing-style-editor session edit])

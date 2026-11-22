@@ -1364,7 +1364,7 @@
 (defn- z-order [document [_ id :as item]]
   [(get-in document (conj item :z-order) id) id])
 
-(defn- painted-shapes [document base prefix layers fills & [index-items?]]
+(defn- painted-shapes [document base prefix layers fills & [{:keys [index-items? editing-label]}]]
   (let [annotations (stereo-label-layouts document)
         {:keys [aromatic atoms bonds]} (bond-layout document base)
         shapes (concat
@@ -1374,7 +1374,8 @@
                 (for [[bonds shape] aromatic :let [id (apply min bonds)]]
                   [[:bonds id] (with-meta shape {:key (str "aromatic" id)})])
                 (for [[id [_ label]] atoms :when label]
-                  [[:nodes id] (with-meta label {:key (str "n" id)})])
+                  [[:nodes id] (with-meta (cond-> label (= id editing-label) (update 1 assoc :opacity 0 :aria-hidden true))
+                                 {:key (str "n" id)})])
                 (for [[id [_ _ & marks]] atoms
                       [index mark] (map-indexed vector marks)]
                   [[:nodes id] (with-meta mark {:key (str "symbol" id "-" index)})])
@@ -1428,7 +1429,7 @@
                         (into {} (map (fn [id] (let [owner [:groups id]] [owner [(fill-marker owner)]])))
                               (keys (:groups document)))
                         {})
-          shapes (painted-shapes document nil nil layers group-fills true)]
+          shapes (painted-shapes document nil nil layers group-fills {:index-items? true})]
       (vec (mapcat items (with-ring-fills shapes [(fill-marker nil)]))))))
 
 (defn- paint-order [document]
@@ -1475,10 +1476,10 @@
                         {:key (str "fill" face)})))
             {} (ring-fills/layers document))))
 
-(defn structure [document & [base prefix]]
+(defn structure [document & [base prefix options]]
   (let [layers (m/artwork-layers document)
         fills (ring-fill-shapes document layers)
-        shapes (painted-shapes document base prefix layers fills)
+        shapes (painted-shapes document base prefix layers fills options)
         loose-fills (seq (fills nil))
         background? (some neg? (vals layers))]
     [:g {:shape-rendering "geometricPrecision"}
