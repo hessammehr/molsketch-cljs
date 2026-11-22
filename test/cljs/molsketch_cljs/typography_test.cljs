@@ -70,6 +70,39 @@
                 remainder))
             native-runs ids)))
 
+(deftest inline-script-baselines-match-the-rendered-native-artwork
+  (let [read-xml #(cdxml/read (fs/readFileSync % "utf8"))
+        draft (read-xml "test/fixtures/transfer/inline-label-baselines.cdxml")
+        recorded (read-xml "test/fixtures/native/inline-label-baselines.cdxml")
+        svg (xml/parse (fs/readFileSync "test/fixtures/native/inline-label-baselines.svg" "utf8"))
+        children (:children (xml/element-tree (.-documentElement svg)))
+        matrix (get-in (first (filter #(= "path" (:name %)) children)) [:attrs "transform"])
+        shift-y (js/parseFloat (last (re-seq #"-?[0-9.]+" matrix)))
+        native-runs (map native-svg-text (filter #(= "text" (:name %)) children))
+        ids (sort (keep (fn [[id node]] (when (seq (:label-runs node)) id)) (:nodes recorded)))]
+    (is (= 16 (count ids)))
+    (doseq [document [draft recorded]]
+      (is (empty?
+           (reduce (fn [remaining id]
+                     (let [{:keys [style runs pos]} (drawing/label-layout document id)
+                           actual (map #(assoc % :text (get-in % [:run :text])) (:runs (typography/layout style runs)))
+                           length (last (text-offsets actual))
+                           [target remainder] (split-at (count (take-while #(< % length) (text-offsets remaining))) remaining)
+                           at-offset (zipmap (text-offsets actual) actual)]
+                       (is (= (apply str (map :text target)) (apply str (map :text actual))) (str "Atom " id))
+                       (doseq [[run offset] (map vector target (text-offsets target))]
+                         (is (< (abs (- (+ (second pos) (:y (at-offset offset)) shift-y) (:y run))) 0.002)
+                             (str "Atom " id ", baseline at " offset)))
+                       remainder)) native-runs ids))))
+    (let [id (first ids)
+          original (get-in recorded [:nodes id :label-pos])
+          display (:pos (drawing/label-layout recorded id))
+          shifted (v/translate original [0 -2])
+          custom (assoc-in recorded [:nodes id :label-pos] shifted)]
+      (is (< 0.8 (- (second original) (second display))))
+      (is (= (first original) (first display)))
+      (is (= shifted (:pos (drawing/label-layout custom id)))))))
+
 (deftest imported-script-labels-use-the-ink-for-picking-and-cropping
   (let [source (fs/readFileSync "test/fixtures/native/isolated-formulas.cdxml" "utf8")
         document (cdxml/read source)

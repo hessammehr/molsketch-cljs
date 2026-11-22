@@ -42,6 +42,9 @@
                  (conj glyphs {:character character :x (* scale x)})))
         {:width (* scale x) :box box :glyphs glyphs}))))
 
+(defn cap-height [style run]
+  (- (get-in (measure-run style (assoc run :text "H" :face (bit-and (:face run 0) 31))) [:box 0 1])))
+
 (defn layout [style runs]
   (let [parts (mapcat (fn [run]
                         (let [run (captions/chemical-charge-glyph run)]
@@ -55,7 +58,7 @@
                 y (+ (* line line-height)
                      (case script 32 (* (if (= "Arial" (:family (font style run))) 0.2119140625 0.23)
                                         (or (:size run) (:font-size style)))
-                                  64 (/ (get-in (measure-run style (assoc run :text "H" :face (bit-and (:face run 0) 31))) [:box 0 1]) 2) 0))
+                                  64 (/ (cap-height style run) -2) 0))
                 measured (measure-run style run)
                 ink (translate-box (:box measured) [x y])]
             (recur (rest parts) (+ x (:width measured)) line

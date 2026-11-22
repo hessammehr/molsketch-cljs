@@ -76,6 +76,8 @@ Charged formula runs retain ChemDraw's formula face while the renderer expands s
 
 The isolated-formula SVG from ChemDraw checks the visible text of 24 formulas. Generated atomic negative charges use its short hyphen. Relative run positions and type sizes agree within 0.002pt. Whole-label origins still differ horizontally by up to 0.90pt in this control. Imported Helvetica and Arial superscript labels use measured glyph bounds for picking and SVG cropping, while CDX and CDXML retain their recorded boxes. A standalone edit from hydronium to hydroxide retained `[OH-]` after ChemDraw reopened and saved both exports.
 
+Sixteen bonded isotope and charge controls check the absolute vertical positions of the base text and its scripts. ChemDraw saves an isotope baseline 4.42 pt below the atom in CDXML and draws it 3.586 pt below the atom in SVG. For inline formulas whose superscript extends above the main glyph, Molsketch uses half the font’s cap height for new labels and recognises the automatic cached origin in older files. Explicit label positions and the source XML are retained. The generated and imported controls agree with the native SVG within 0.002 pt vertically. Stacked labels use their own layout.
+
 Native testing exposed an isotope-wrap failure when a label crossed the physical page edge. The same source, translated inside the page, exported its isotope on one line. New/selected CDX/CDXML file exports now place all artwork inside a 36pt margin. This was verified with the actual browser export in ChemDraw. Imported source layouts remain unchanged. Remaining native anchor, line-height, glyph-position and bond-join differences still require calibration.
 
 ## Native vector benchmark

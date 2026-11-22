@@ -4838,6 +4838,56 @@ test("draw and edit hydrogen-first formulas as atoms", async t => {
   }
 });
 
+test("keep drawn isotope and charge labels on the same chemical baseline after reopening", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  await tool("Bond");
+  await drag([270, 290], [306, 290]);
+  await drag([565, 290], [601, 290]);
+  await countBonds(2);
+  const formulas = [[306, "¹⁸OH", /^18OH$/], [601, "NH3+", /^NH3\+$/]];
+  const input = page.getByRole("textbox", { name: "Atom or label" });
+  const label = name => canvas.locator("text").filter({ hasText: name });
+  for (const [x, raw, expected] of formulas) {
+    await tool("Text");
+    await click(x, 290);
+    await input.fill(raw);
+    await input.press("Enter");
+    await label(expected).waitFor();
+  }
+  await tool("Select");
+  const save = format => saveChainFixture(page, tools, "drawn-inline-labels", format);
+  const chemical = async () => (await save("smiles")).buffer.toString().trim();
+  const identity = await chemical();
+  assert.deepEqual(new Set(identity.split(".")), new Set(["C[18OH]", "C[NH3+]"]));
+  const xml = await save("cdxml");
+  const doc = new DOMParser().parseFromString(xml.buffer.toString(), "application/xml");
+  const atoms = [...Array.from(doc.getElementsByTagName("n"))].filter(n => n.hasAttribute("Isotope") || n.hasAttribute("Charge"));
+  assert.equal(atoms.length, 2);
+  const axisY = atoms.map(n => Number(n.getAttribute("p").split(/\s+/)[1]));
+  const baseline = async () => Promise.all(formulas.map(([, , expected]) =>
+    label(expected).evaluate(text => Number(text.getAttribute("y")))));
+  const measure = async () => {
+    for (const [i, base] of (await baseline()).entries()) near(base - axisY[i], 3.58642578125, 0.012);
+  };
+  await measure();
+  await screenshot(page, "drawn-inline-labels.png");
+  const files = [xml, await save("cdx"), await save("svg")];
+  files.push(...["cdx", "cdxml"].map(format =>
+    resolve(import.meta.dirname, `../fixtures/native/drawn-inline-labels-resaved.${format}`)));
+  const file = tools.getByText("File", { exact: true });
+  for (const art of files) {
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(art);
+    await countBonds(2);
+    for (const [, , expected] of formulas) await label(expected).waitFor();
+    assert.equal(await chemical(), identity);
+    await measure();
+  }
+});
+
 test("pick and export a native charged atom by its visible label", async t => {
   const { page, canvas, tools } = await drawing(t);
   const buffer = await readFile(new URL("../fixtures/native/isolated-formulas.cdxml", import.meta.url));

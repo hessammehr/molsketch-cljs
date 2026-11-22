@@ -129,6 +129,22 @@
               (update-in document [:nodes id] dissoc :label-pos :label-box :label-anchor :label-reverse? :label-alignment)
               document)) after ids))
 
+(defn- inline-script-position [node style layout [x _ :as default-pos]]
+  (let [y (second (:pos node))
+        cached (:label-pos node)
+        base-run (some (fn [{:keys [run]}] (when (zero? (bit-and 96 (:face run 0))) run)) (:runs layout))
+        top (get-in layout [:box 0 1])]
+    ;; ChemDraw draws the base line at half the cap height. Some native saves cache
+    ;; an origin based on the taller formula ink instead. Match both cached axes
+    ;; before adjusting a saved origin so explicitly placed labels keep their pose.
+    ;; Allow for rounding the text and atom coordinates to hundredths of a point.
+    (or (when (and base-run
+                   (or (nil? cached)
+                       (and (:label-box node) top
+                            (< (v/distance cached [x (- y (/ top 2))]) 0.016))))
+          [(if cached (first cached) x) (+ y (/ (typography/cap-height style base-run) 2))])
+        cached default-pos)))
+
 (defn- layout-label [document id canonical-runs]
   (let [node (get-in document [:nodes id])
         centered? (and (nil? (:label-pos node))
@@ -163,15 +179,20 @@
         center-offset (when centered?
                         (when-let [[[left _] [right _]] (typography/placed-bounds layout "middle" [0 0])]
                           (* 0.5 (+ left right))))
-        pos (or (:label-pos node) [(if centered? (- x (or center-offset 0))
-                                      (+ x (- (:x attachment)) (if right? width 0)))
-                                  (+ y (/ (:ascent attachment) 2) (- (:y attachment)))])
+        default-pos [(if centered? (- x (or center-offset 0)) (+ x (- (:x attachment)) (if right? width 0)))
+                     (+ y (/ (:ascent attachment) 2) (- (:y attachment)))]
+        measured-scripts? (and (some #(= 64 (bit-and 96 (:face % 0))) runs)
+                               (every? #(#{"Helvetica" "Arial"} (:family (typography/font s %))) runs))
+        inline-script? (and measured-scripts? (#{:left :right} alignment) (= 1 (count (:line-widths layout)))
+                            ;; A short superscript already fits above the atom's baseline.
+                            (> (- (get-in layout [:box 0 1] 0)) (:ascent attachment))
+                            (not (:abbreviation node))
+                            (or (:isotope node) (not (zero? (:charge node 0))) (= 2 (:radical node))))
+        pos (if inline-script? (inline-script-position node s layout default-pos) (or (:label-pos node) default-pos))
         ink (typography/placed-bounds layout anchor pos)
-        native-box (or (:label-box node) ink [[x y] [x y]])
-        ;; Native formula boxes can include extra leading above their scripts.
-        measured-scripts? (and (:label-box node) (some #(= 64 (bit-and 96 (:face % 0))) runs)
-                               (every? #(#{"Helvetica" "Arial"} (:family (typography/font s %))) runs))]
+        native-box (or (:label-box node) ink [[x y] [x y]])]
     {:runs runs :pos pos :anchor anchor :alignment alignment :style s
+     ;; Native formula boxes can include extra leading above their scripts.
      :box (if measured-scripts? (or ink native-box) native-box)
      :native-box native-box}))
 
