@@ -242,6 +242,21 @@
     (is (nil? (editor/hit document [40 0] 2)))
     (is (> (nth (drawing/bounds document) 3) 39))))
 
+(deftest dashed-arrow-picking-respects-butt-caps-and-curve-length
+  (let [arrow {:kind :arrow :from [0 0] :to [80 0] :arrow-type :none :line-type :dash
+               :style {:hash-spacing 4 :line-width 3}}
+        hit (fn [shape point] (editor/hit (assoc m/blank :objects {1 shape}) point 0.1))
+        curved (assoc arrow :control [40 55])
+        path (arrows/path curved)
+        lengths (curves/cumulative-lengths path)
+        at #(curves/point path (curves/length-parameter lengths %))]
+    (is (= [:objects 1] (hit arrow [3.95 0])))
+    (is (nil? (hit arrow [4.25 0])) "The shaft ends at the dash's butt cap")
+    (is (nil? (hit arrow [7.75 0])))
+    (is (= [:objects 1] (hit arrow [8.05 0])))
+    (is (= [:objects 1] (hit curved (at 10))))
+    (is (nil? (hit curved (at 14))))))
+
 (deftest arrowheads-and-equilibrium-shafts-have-real-bounds
   (let [object {:kind :arrow :from [0 0] :to [50 0] :arrow-type :equilibrium
                 :head :half-left :tail :half-left :shaft-spacing 3 :equilibrium-ratio 3}

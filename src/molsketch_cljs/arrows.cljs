@@ -607,24 +607,33 @@
               ;; Trace the flat edge through to the tip and meet the other shaft edge on the barb's curve.
               [(curves/line flat tip) leading curved-base (curves/line join outer)])))))))
 
-(defn render [object style]
+(defn ink-paths
+  "Paths and paint shared by the renderer and pointer hit testing."
+  [object style]
   (let [{:keys [shafts heads decoration] :as geometry} (layout object style)
         outline (straight-barb-outline object geometry style)
         attrs {:fill "none" :stroke (:color style) :stroke-width (:line-width style)
                :stroke-linecap "butt" :stroke-linejoin "miter"}]
-    [:g
-     (when outline
-       [:path {:d (str (curves/data outline) " Z") :fill (:color style) :stroke "none"}])
-     (for [[i {:keys [path line-type stroke-width]}] (when-not outline (map-indexed vector shafts))]
-       ^{:key (str "s" i)} [:path (cond-> (assoc attrs :d (curves/data path))
-                                  (= line-type :bold) (assoc :stroke-width (:bold-width style))
-                                  stroke-width (assoc :stroke-width stroke-width)
-                                  (= line-type :dash) (assoc :stroke-dasharray (str (:hash-spacing style) " " (:hash-spacing style))))])
-     (for [[i {:keys [contour type joined?]}] (when-not outline (map-indexed vector heads))
-           :let [outline? (#{:hollow :open} type)]]
-       ^{:key (str "h" i)} [:path (cond-> (assoc attrs :d (str (curves/data contour) " Z")
-                                          :fill (case type :hollow "white" :open "none" (:color style))
-                                          :stroke-width (if outline? (:line-width style) 0.05))
-                                  (and (or joined? (:outer-controls object)) (not outline?)) (assoc :stroke "none"))])
+    (concat
+     (if outline
+       [{:key "outline" :path outline :closed? true :attrs {:fill (:color style) :stroke "none"}}]
+       (concat
+        (for [[i {:keys [path line-type stroke-width]}] (map-indexed vector shafts)
+              :let [dash-length (when (= line-type :dash) (:hash-spacing style))]]
+          {:key (str "s" i) :path path :dash-length dash-length
+           :attrs (cond-> attrs
+                    (= line-type :bold) (assoc :stroke-width (:bold-width style))
+                    stroke-width (assoc :stroke-width stroke-width)
+                    dash-length (assoc :stroke-dasharray (str dash-length " " dash-length)))})
+        (for [[i {:keys [contour type joined?]}] (map-indexed vector heads)
+              :let [outline? (#{:hollow :open} type)]]
+          {:key (str "h" i) :path contour :closed? true
+           :attrs (cond-> (assoc attrs :fill (case type :hollow "white" :open "none" (:color style))
+                                      :stroke-width (if outline? (:line-width style) 0.05))
+                    (and (or joined? (:outer-controls object)) (not outline?)) (assoc :stroke "none"))})))
      (for [[i path] (map-indexed vector decoration)]
-       ^{:key (str "d" i)} [:path (assoc attrs :d (curves/data path))])]))
+       {:key (str "d" i) :path path :attrs attrs}))))
+
+(defn render [object style]
+  [:g (for [{:keys [key path closed? attrs]} (ink-paths object style)]
+        ^{:key key} [:path (assoc attrs :d (str (curves/data path) (when closed? " Z")))])])

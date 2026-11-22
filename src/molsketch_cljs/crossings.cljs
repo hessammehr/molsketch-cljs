@@ -106,7 +106,7 @@
 (defn coordinates [text]
   (mapv vec (partition 2 (map js/parseFloat (str/split text #"[ ,]+")))))
 
-(defn- polygon-stroke [vertices width linejoin]
+(defn polygon-stroke [vertices width linejoin]
   (let [half (/ width 2)
         edges (mapv vector vertices (concat (rest vertices) [(first vertices)]))
         normals (mapv #(apply normal %) edges)

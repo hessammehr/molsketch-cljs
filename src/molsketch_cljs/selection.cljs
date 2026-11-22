@@ -6,6 +6,7 @@
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.shapes :as shapes]
+            [molsketch-cljs.stroke :as stroke]
             [molsketch-cljs.util :as v]))
 
 (defn inside-box? [[left top right bottom] [x y]]
@@ -13,6 +14,9 @@
 
 (defn- polygon-edges [polygon]
   (mapv vector polygon (concat (rest polygon) [(first polygon)])))
+
+(defn- outline [vertices]
+  {:box (v/points-box vertices) :edges (polygon-edges vertices)})
 
 (def ^:private boundary-slop 1e-8)
 
@@ -47,10 +51,8 @@
                                   ;; Bridge the dashes for pointing. Use complete strokes for
                                   ;; the menu, where the user can choose the bond under a crossing.
                                   [paint vertices] (crossings/ink primitive false)
-                                  :when (and paint (not= "none" paint) (seq vertices))
-                                  :let [xs (map first vertices) ys (map second vertices)]]
-                              {:id id :box [(apply min xs) (apply min ys) (apply max xs) (apply max ys)]
-                               :edges (mapv vector vertices (concat (rest vertices) [(first vertices)]))}))]
+                                  :when (and paint (not= "none" paint) (seq vertices))]
+                              (assoc (outline vertices) :id id)))]
           (.set cache document outlines)
           outlines))))
 
@@ -143,6 +145,43 @@
     {:points points :box (v/points-box points)
      :segments (bound-segments (partition 2 1 points) 0)}))
 
+(defn- arrow-dashes [contour dash-length]
+  (if (and (pos? dash-length) (js/Number.isFinite dash-length))
+    (try
+      (stroke/dashed-contours [contour] {:stroke-dasharray [dash-length dash-length] :stroke-dashoffset 0})
+      ;; Extremely fine, imported dashes are effectively one stroke for picking.
+      (catch cljs.core.ExceptionInfo _ [contour]))
+    [contour]))
+
+(defn- arrow-polygons [{:keys [points closed? dash-length attrs]}]
+  (let [{:keys [fill stroke stroke-width stroke-linejoin]} attrs]
+    (concat (when (and (>= (count points) 3) fill (not= fill "none")) [points])
+            (when (and (pos? stroke-width) stroke (not= stroke "none"))
+              (mapcat (fn [{:keys [points closed?]}]
+                        (when (> (count points) 1)
+                          (if closed? (crossings/polygon-stroke points stroke-width stroke-linejoin)
+                            [(crossings/stroke-outline points stroke-width)])))
+                      (arrow-dashes {:points points :closed? closed?} dash-length))))))
+
+(defn- arrow-ink [parts]
+  (let [polygons (into [] (comp (mapcat arrow-polygons) (map outline)) parts)]
+    (when (seq polygons)
+      {:polygons polygons
+       :box (v/points-box (mapcat (fn [{[l t r b] :box}] [[l t] [r b]]) polygons))})))
+
+(defn- arrow-picking [object style]
+  (let [parts (into []
+                    (keep (fn [{:keys [path closed?] :as part}]
+                            (when (seq path)
+                              (let [points (vec (dedupe (curves/samples path)))]
+                                (when (> (count points) 1)
+                                  (assoc part :points (if (and closed? (= (first points) (peek points)))
+                                                        (pop points) points)))))))
+                    (arrows/ink-paths object style))]
+    {:paths (mapv (fn [{:keys [points closed?]}]
+                    (sampled-path (cond-> points closed? (conj (first points))))) parts)
+     :ink (delay (arrow-ink parts))}))
+
 (defn- object-picking [document]
   ;; Pointer and lasso hit tests reuse the sampled ink of each immutable drawing.
   (or (.get object-picking-cache document)
@@ -153,24 +192,33 @@
                                                   :text (when-not (zero? (:rotation object 0))
                                                           (let [corners (drawing/caption-corners document object)]
                                                             [(conj corners (first corners))]))
-                                                  :arrow (map curves/samples (arrows/painted-paths object style))
                                                   :shape [(curves/samples (shapes/path object style))]
                                                   :bracket (let [{:keys [polyline curves]} (brackets/geometry object)]
                                                              [(or polyline (curves/samples curves))])
                                                   (:svg-artwork :raster-artwork :math-formula)
                                                   (let [corners (shapes/corners object)] [(conj corners (first corners))])
                                                   nil)]
-                                 :when outlines
+                                 :when (or outlines (= :arrow kind))
                                  :let [labels (when (= :bracket kind)
                                                 (keep :box [(drawing/bracket-label document id object style)
                                                             (drawing/bracket-annotation document object)]))]]
-                             [id {:paths (into [] (keep sampled-path) outlines)
-                                  :label-boxes (mapv (fn [[a b]] (into a b)) labels)}]))]
+                             [id (if (= :arrow kind) (arrow-picking object style)
+                                   {:paths (into [] (keep sampled-path) outlines)
+                                    :label-boxes (mapv (fn [[a b]] (into a b)) labels)})]))]
         (.set object-picking-cache document paths)
         paths)))
 
 (defn- box-distance [[left top right bottom] [x y]]
   (v/len [(max 0 (- left x) (- x right)) (max 0 (- top y) (- y bottom))]))
+
+(defn- arrow-distance [ink point limit]
+  (let [{:keys [box polygons]} @ink]
+    (when (and box (< (box-distance box point) limit))
+      (reduce (fn [nearest polygon]
+                (if-let [distance (outline-distance polygon point nearest)]
+                  (if (zero? distance) (reduced 0) (min nearest distance))
+                  nearest))
+              limit polygons))))
 
 (defn- path-distance [paths point limit half-width filled?]
   (let [distance (reduce min js/Infinity
@@ -192,9 +240,7 @@
                    width (:line-width (drawing/style document object))
                    stroke (path-distance paths point limit (/ width 2) false)]
                (reduce min stroke (map #(box-distance % point) label-boxes)))
-    :arrow (let [style (drawing/style document object)
-                 width ((if (= :bold (:line-type object)) :bold-width :line-width) style)]
-             (path-distance (get-in (object-picking document) [id :paths]) point limit (/ width 2) false))
+    :arrow (arrow-distance (get-in (object-picking document) [id :ink]) point limit)
     :shape (let [width (shapes/stroke-width object (drawing/style document object))]
              (path-distance (get-in (object-picking document) [id :paths]) point limit (/ width 2) (:filled? object)))
     nil))

@@ -1,4 +1,5 @@
-(ns molsketch-cljs.formats.emf-stroke
+(ns molsketch-cljs.stroke
+  "Dash placement along measured polygonal contours."
   (:require [molsketch-cljs.curves :as curves]
             [molsketch-cljs.util :as v]))
 
@@ -38,7 +39,7 @@
   (let [period (reduce + dashes)
         count-pattern (count dashes)]
     (when-not (and (js/Number.isFinite period) (pos? period) (js/Number.isFinite offset))
-      (throw (ex-info "SVG dashes outside the EMF coordinate range" {})))
+      (throw (ex-info "SVG dashes outside the supported coordinate range" {})))
     (when (> (* count-pattern (inc (/ length period))) 100000)
       (throw (ex-info "SVG strokes with too many dashes to encode as vector outlines" {})))
     (loop [index 0 start (- (mod offset period)) spans []]

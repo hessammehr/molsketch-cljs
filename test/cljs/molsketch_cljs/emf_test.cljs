@@ -5,7 +5,7 @@
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.formats.emf :as emf]
             [molsketch-cljs.formats.emf-clip :as emf-clip]
-            [molsketch-cljs.formats.emf-stroke :as emf-stroke]
+            [molsketch-cljs.stroke :as stroke]
             [molsketch-cljs.formats.emf-svg :as emf-svg]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdxml :as cdxml]
@@ -171,7 +171,7 @@
 (deftest fitted-svg-dashes-respect-phase-and-closed-seams
   (let [line {:points [[0 0] [40 0]]}
         style {:stroke-dasharray [8 4] :stroke-dashoffset 3}
-        pieces #(mapv :points (emf-stroke/dashed-contours [%1] %2))]
+        pieces #(mapv :points (stroke/dashed-contours [%1] %2))]
     (is (= [[[0 0] [5 0]] [[9 0] [17 0]] [[21 0] [29 0]] [[33 0] [40 0]]]
            (pieces line style)))
     (is (= [[[10 0] [26 0]]]

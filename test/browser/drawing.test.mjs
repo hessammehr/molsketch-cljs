@@ -17775,6 +17775,113 @@ test("erase a fast stroke without picking nearby bonds or arrow ink", async t =>
   }
 });
 
+test("pick arrowhead fill and target a bond through a dashed shaft", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(730, 380);
+  await drag([721, 348], [718, 327]);
+  await countBonds(11);
+  await tool("Bond");
+  await page.keyboard.down("Alt");
+  await drag([632, 244], [632, 288]);
+  await page.keyboard.up("Alt");
+  await countBonds(12);
+  await tool("Arrow");
+  await page.keyboard.down("Alt");
+  await drag([440, 268], [654, 268]);
+  await page.keyboard.up("Alt");
+  const ink = "path:not([data-erase-target] *)";
+  const head = canvas.locator(`${ink}[d$=" Z"]`);
+  const shaft = canvas.locator(`${ink}[fill="none"]:not([d$=" Z"])[stroke-width]`);
+  await head.waitFor();
+  const editArrow = async change => {
+    await tool("Select");
+    await page.mouse.move(...await point([470, 268]));
+    await canvas.press("Enter");
+    const editor = page.getByRole("dialog", { name: "Edit arrow" });
+    await editor.waitFor();
+    await change(editor);
+    await editor.getByRole("button", { name: "Apply", exact: true }).click();
+    await editor.waitFor({ state: "detached" });
+  };
+  await editArrow(async editor => {
+    await editor.getByText("Arrowhead dimensions", { exact: true }).click();
+    await editor.getByLabel("Head length (pt)", { exact: true }).fill("16");
+    await editor.getByLabel("Head inset (pt)", { exact: true }).fill("12");
+    await editor.getByLabel("Head half-width (pt)", { exact: true }).fill("13");
+  });
+  const headHit = await point([632, 261]);
+  assert.equal(await head.evaluate((path, [x, y]) =>
+    path.isPointInFill(new DOMPoint(x, y).matrixTransform(path.getScreenCTM().inverse())), headHit), true);
+  await page.mouse.click(...headHit, { button: "right" });
+  const arrowMenu = page.getByRole("menu", { name: "Arrow options" });
+  await arrowMenu.getByRole("menuitem", { name: "Edit arrow…", exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await arrowMenu.waitFor({ state: "detached" });
+  const eraserTarget = kind => canvas.locator(`[data-erase-target="${kind}"]`);
+  const eraseAt = async (location, kind) => {
+    await tool("Eraser");
+    await page.mouse.move(...location);
+    await eraserTarget(kind).waitFor({ state: "attached" });
+    await page.mouse.click(...location);
+  };
+  const original = await lineGeometry(canvas);
+  await eraseAt(headHit, "objects");
+  await head.waitFor({ state: "detached" });
+  await countBonds(12);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("ControlOrMeta+z");
+  await head.waitFor();
+
+  await editArrow(editor => editor.getByLabel("Arrowhead fill", { exact: true }).selectOption({ label: "Hollow" }));
+  await eraseAt(headHit, "objects");
+  await head.waitFor({ state: "detached" });
+  await countBonds(12);
+  await canvas.press("ControlOrMeta+z");
+  await head.waitFor();
+  await editArrow(editor => editor.getByLabel("Arrowhead fill", { exact: true }).selectOption({ label: "Open" }));
+  await eraseAt(headHit, "bonds");
+  await countBonds(11);
+  assert.equal(await head.getAttribute("fill"), "none");
+
+  await editArrow(editor => editor.getByLabel("Shaft", { exact: true }).selectOption({ label: "Dashed" }));
+  const [x, y] = await shaft.evaluate(path => {
+    const gapCentre = parseFloat(path.getAttribute("stroke-dasharray")) * 15.5;
+    const at = path.getPointAtLength(gapCentre).matrixTransform(path.getScreenCTM());
+    return [at.x, at.y];
+  });
+  await tool("Bond");
+  await page.keyboard.down("Alt");
+  await page.mouse.move(x, y - 21);
+  await page.mouse.down();
+  await page.mouse.move(x, y + 21);
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  await countBonds(12);
+  const dash = await shaft.getAttribute("stroke-dasharray");
+  await eraseAt([x, y], "bonds");
+  await countBonds(11);
+  assert.equal(await shaft.getAttribute("stroke-dasharray"), dash);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(12);
+  await tool("Select");
+  await click(945, 550);
+  await screenshot(page, "arrow-ink-picking.png");
+
+  const identity = async () => (await saveChainFixture(page, tools, "arrow-ink-picking", "smiles")).buffer.toString().trim();
+  assert.equal(await identity(), "C1CCC2CCCCC2C1.CC");
+  for (const format of ["cdx", "cdxml", "svg"]) {
+    const file = await saveChainFixture(page, tools, "arrow-ink-picking", format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(12);
+    assert.equal(await head.getAttribute("fill"), "none");
+    assert.equal(await shaft.getAttribute("stroke-dasharray"), dash);
+    assert.equal(await identity(), "C1CCC2CCCCC2C1.CC");
+  }
+});
+
 test("clean a distorted branch while keeping its fused scaffold and attachment fixed", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Ring");

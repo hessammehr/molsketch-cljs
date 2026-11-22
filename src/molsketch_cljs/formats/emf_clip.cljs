@@ -2,7 +2,7 @@
   "Apply SVG clips to vector ink for readers that ignore EMF clip records."
   (:require ["clipper-lib" :as clipper]
             [molsketch-cljs.curves :as curves]
-            [molsketch-cljs.formats.emf-stroke :as stroke]
+            [molsketch-cljs.stroke :as stroke]
             [molsketch-cljs.formats.emf-svg :as svg]
             [molsketch-cljs.util :as v]))
 
