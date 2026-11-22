@@ -166,6 +166,27 @@
     (doseq [side [:left :right]]
       (is (= 7 (count (get-in (construction/ring base {:bond bond :side side}) [:document :bonds])))))))
 
+(deftest fused-rings-avoid-an-atom-in-their-face-or-on-a-new-edge
+  (let [base (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [14.4 0]}}) (m/connect 1 2))
+        seam (construction/edge-id base 1 2)
+        options {:bond seam :side :left}
+        points (construction/fused-points base seam 6 :left)
+        midpoint (fn [a b] (v/scale (v/translate a b) 0.5))]
+    (doseq [[position obstruction] [[(midpoint (points 0) (points 4)) :enclosed-atoms]
+                                    [(midpoint (points 3) (points 4)) :colliding-atoms]]
+            :let [[crowded oxygen] (m/add-atom base position {:elem :O})]]
+      (is (= :right (construction/preferred-side crowded seam 6)))
+      (is (= (construction/fused-points base seam 6 :right)
+             (:points (construction/ring-layout crowded {:bond seam}))))
+      (try
+        (construction/ring-layout crowded options)
+        (is false "The explicitly aimed ring should report its obstruction")
+        (catch :default error
+          (is (= #{oxygen} (get-in (ex-data error) [:ring-collision obstruction])))))
+      (let [overlaid (:document (construction/ring crowded (assoc options :allow-overlap? true)))]
+        (is (= position (get-in overlaid [:nodes oxygen :pos])))
+        (is (= 6 (count (:bonds overlaid))))))))
+
 (deftest automatic-atom-ring-placement-avoids-nearby-bonds
   (let [{base :document [junction] :atoms}
         (construction/ring (assoc-in m/blank [:style :bond-length] 36) {:at [0 0] :angle 180})

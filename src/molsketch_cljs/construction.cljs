@@ -93,6 +93,44 @@
 (defn- ring-artwork-crossings [document edges]
   (drawing/foreground-artwork-across document edges (/ (:line-width (drawing/style document nil)) 2)))
 
+(defn- atoms-on-edges [document edges attachments radius & [check-labels?]]
+  (let [bounded (mapv (fn [edge] [edge (v/segment-box edge radius)]) edges)]
+    (into #{}
+          (for [[id {:keys [pos]}] (:nodes document)
+                :when (not (attachments id))
+                :let [label (when (and check-labels? (seq (drawing/atom-runs document id)))
+                              (vec (mapcat identity (:box (drawing/label-layout document id)))))
+                      boxes (cond-> [(v/segment-box [pos pos] 0)] label (conj label))]
+                :when (some (fn [[edge bounds]]
+                              (some #(and (v/boxes-intersect? bounds %)
+                                          (v/stroke-intersects-box? edge radius %)) boxes)) bounded)]
+            id))))
+
+(defn- enclosed-atoms [document points attachments]
+  (let [edges (partition 2 1 (conj points (first points)))
+        [left top right bottom] (v/points-box points)]
+    (into #{}
+          (for [[id {[x y :as point] :pos}] (:nodes document)
+                :when (and (not (attachments id)) (<= left x right) (<= top y bottom)
+                           (v/inside-polygon? edges point))]
+            id))))
+
+(defn- ring-atom-obstacles [document points edges bond attachments]
+  (let [radius (/ (:line-width (drawing/style document nil)) 2)
+        enclosed (enclosed-atoms document points attachments)
+        seam (when (and bond (seq enclosed)) (subvec points 0 2))
+        ;; A molecule that already crosses the retained seam can stay in place.
+        ;; Its atoms still have to clear the new edges.
+        spanning (when seam
+                   (reduce (fn [atoms crossing]
+                             (into atoms (m/component document (first (m/ends (get-in document [:bonds crossing]))))))
+                           #{} (crossing-bonds document [seam] bond)))
+        enclosed (set/difference enclosed spanning)
+        touching (atoms-on-edges document edges attachments radius true)]
+    (cond-> {}
+      (seq enclosed) (assoc :enclosed-atoms enclosed)
+      (seq touching) (assoc :colliding-atoms touching))))
+
 (defn preferred-side [document bond size]
   (let [ends (m/ends (get-in document [:bonds bond]))
         faces (ring-fills/edge-faces document ends)
@@ -100,9 +138,11 @@
         others (map :pos (vals (apply dissoc (:nodes document) ends)))
         rank (fn [side]
                (let [points (fused-points document bond size side)
-                     edges (new-ring-edges {:points points} bond)]
+                     edges (new-ring-edges {:points points} bond)
+                     atom-obstacles (ring-atom-obstacles document points edges bond (set ends))]
                  [(if (contains? faces side) 1 0)
-                  (+ (count (crossing-bonds document edges bond)) (count (ring-artwork-crossings document edges)))
+                  (+ (count (crossing-bonds document edges bond)) (count (ring-artwork-crossings document edges))
+                     (count (into (:enclosed-atoms atom-obstacles #{}) (:colliding-atoms atom-obstacles))))
                   (reduce + 0 (for [p (drop 2 points) q others]
                                 (/ 1 (+ 0.01 (/ (v/distance-squared p q) (* length length))))))]))]
     (if (neg? (compare (rank :right) (rank :left))) :right :left)))
@@ -377,17 +417,6 @@
     (cond-> {:points (ring-points anchor size length angle)}
       link? (assoc :link [origin anchor]))))
 
-(defn- enclosed-atoms [document points shared-atom]
-  (let [edges (partition 2 1 (conj points (first points)))
-        xs (map first points) ys (map second points)
-        l (apply min xs) r (apply max xs) t (apply min ys) b (apply max ys)]
-    (into #{}
-          (keep (fn [[id {[x y :as pos] :pos}]]
-                  (when (and (not= id shared-atom) (<= l x r) (<= t y b)
-                             (v/inside-polygon? edges pos))
-                    id)))
-          (:nodes document))))
-
 (defn- alternative-ring-angles [document atom origin size direction link?]
   (let [incident (map #(v/angle (v/displacement origin (get-in document [:nodes % :pos])))
                       (m/neighbours document atom))
@@ -432,7 +461,8 @@
           (throw (ex-info "This side of the bond already bounds a ring"
                           {:ring-collision (assoc layout :occupied-face (:points face))}))))
       (let [automatic? (and anchor-atom (nil? angle))
-            check-enclosure? (and automatic? (not allow-overlap?))
+            check-atoms? (and (or bond anchor-atom) (not allow-overlap?))
+            attachment-ids (set (keys attachments))
             obstruction (fn [candidate]
                           (let [edges (new-ring-edges candidate bond)]
                             (or (when-not allow-crossings?
@@ -441,9 +471,8 @@
                                 (when (and (or bond anchor-atom) (not allow-overlap?))
                                   (when-let [crossed (not-empty (ring-artwork-crossings document edges))]
                                     {:overlapping-artwork crossed}))
-                                (when check-enclosure?
-                                  (when-let [inside (not-empty (enclosed-atoms document (:points candidate) anchor-atom))]
-                                    {:enclosed-atoms inside})))))
+                                (when check-atoms?
+                                  (not-empty (ring-atom-obstacles document (:points candidate) edges bond attachment-ids))))))
             blocked (obstruction layout)
             adjusted (when (and blocked automatic?)
                        (some (fn [direction]
@@ -455,7 +484,8 @@
           (throw (ex-info (cond
                             (:crossing-bonds blocked) "Ring would cross existing bonds"
                             (:overlapping-artwork blocked) "Ring would overlap foreground artwork"
-                            :else "Ring would enclose existing atoms")
+                            (:enclosed-atoms blocked) "Ring would enclose existing atoms"
+                            :else "Ring would touch an atom or its label")
                           {:ring-collision (merge layout blocked)})))
         (cond-> (or adjusted layout)
           (seq replaced) (assoc :replaced-hydrogens replaced)
@@ -574,10 +604,7 @@
         radius (/ width 2)
         anchors (into #{} (filter (:nodes before)) [(first atoms) (peek atoms)])
         new-atoms (map position (remove anchors atoms))
-        colliding-atoms (into #{} (for [[id {:keys [pos]}] (:nodes before)
-                                        :when (and (not (anchors id))
-                                                   (some #(v/stroke-intersects-box? % radius (v/segment-box [pos pos] 0)) edges))]
-                                    id))
+        colliding-atoms (atoms-on-edges before edges anchors radius)
         artwork (drawing/foreground-artwork-across
                   before
                   (for [id bonds

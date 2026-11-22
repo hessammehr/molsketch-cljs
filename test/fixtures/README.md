@@ -86,6 +86,8 @@ The rich reaction caption sheet checks centred multiline conditions with formula
 
 The `caption-leading` sheets pair controlled CDXML input with SVGs exported by ChemDraw 18. Baseline comparisons cover 79 Helvetica and Arial captions with mixed sizes, weights, accents, scripts and blank rows. The sheets also retain Times New Roman samples for future font measurements.
 
+`ring-around-spectator.cdxml` is the standalone result after aiming a five-membered ring away from an isolated water label. Its regression render keeps the 60° attachment, both regular rings and the original label position.
+
 The tilted arrow sheet checks upright conditions above and below a reshaped shaft, with clearance that accounts for the horizontal text widths.
 
 The formatted atom label sheet lays out pasted isotopes, hydrogen counts, charges and a condensed acid with the same scripts as typed formulas. Its SMILES check covers the two charged atoms and the expanded acid.

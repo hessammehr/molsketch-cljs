@@ -1199,11 +1199,13 @@
           ^{:key id}
           [:g {(if chain-edges :data-chain-artwork :data-ring-artwork) id}
            (text-highlight (picking/object-box document id) zoom id colour)])
-        (for [id (or colliding-atoms enclosed-atoms)
+        (for [id (into (or enclosed-atoms #{}) colliding-atoms)
               :let [[x y] (get-in document [:nodes id :pos])
                     {:keys [runs box]} (drawing/label-layout document id)]]
           ^{:key id}
-          [:g {(if chain-edges :data-chain-collision :data-ring-enclosure) id}
+          [:g {:data-chain-collision (when chain-edges id)
+               :data-ring-contact (when (and (not chain-edges) (contains? colliding-atoms id)) id)
+               :data-ring-enclosure (when (contains? enclosed-atoms id) id)}
            (if (seq runs)
              (text-highlight (into (first box) (second box)) zoom id colour)
              [:circle {:cx x :cy y :r (/ 5 zoom)}])])]))

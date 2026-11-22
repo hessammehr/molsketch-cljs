@@ -13687,6 +13687,99 @@ test("click a crowded junction to place a ring at the first clear angle", async 
   }
 });
 
+test("steer an attached ring around an isolated atom during the same drag", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const blocked = canvas.locator('[data-ring-preview="blocked"]');
+  const status = page.getByRole("status");
+  const junction = await point([336, 230]);
+  const centre = await point([405, 230]);
+  await tool("Ring");
+  await click(300, 230);
+  await countBonds(6);
+  const original = await lineGeometry(canvas);
+  await tool("Oxygen (O)");
+  await click(397, 230);
+  const oxygen = canvas.getByText("O", { exact: true });
+  await oxygen.waitFor();
+  const oxygenPosition = () => oxygen.evaluate(node => [node.getAttribute("x"), node.getAttribute("y")]);
+  const spectator = await oxygenPosition();
+  await tool("5-ring");
+  await page.getByLabel("On an atom", { exact: true }).selectOption("link");
+
+  const startDrag = async () => {
+    await page.mouse.move(...junction);
+    await page.mouse.down();
+    await page.mouse.move(...centre, { steps: 4 });
+    await status.getByText(/Ring would enclose existing atoms/).waitFor();
+    await blocked.locator("[data-ring-enclosure]").waitFor({ state: "attached" });
+    await countBonds(6);
+  };
+  await startDrag();
+  await screenshot(page, "ring-drag-isolated-atom-blocked.png");
+  await page.mouse.up();
+  await countBonds(6);
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  await startDrag();
+  await page.keyboard.down("Alt");
+  await blocked.waitFor({ state: "detached" });
+  await countBonds(12);
+  await page.keyboard.up("Alt");
+  await blocked.waitFor();
+  await countBonds(6);
+  // This angle clears the oxygen's centre while still crossing the printed label.
+  await page.mouse.move(...await point([406, 190]), { steps: 5 });
+  await status.getByText(/Ring would touch an atom or its label/).waitFor();
+  await blocked.locator("[data-ring-contact]").waitFor({ state: "attached" });
+  await countBonds(6);
+  await page.mouse.move(...await point([375, 160]), { steps: 5 });
+  await blocked.waitFor({ state: "detached" });
+  await countBonds(12);
+  await screenshot(page, "ring-drag-isolated-atom-clear.png");
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await countBonds(6);
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  await startDrag();
+  await page.keyboard.down("Alt");
+  await countBonds(12);
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  await countBonds(12);
+  assert.deepEqual(await oxygenPosition(), spectator);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(6);
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  await startDrag();
+  await page.mouse.move(...await point([375, 160]), { steps: 5 });
+  await page.mouse.up();
+  await countBonds(12);
+  assert.deepEqual(await oxygenPosition(), spectator);
+  const geometry = await lineGeometry(canvas);
+  assert.deepEqual(geometry.slice(0, 6), original);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(6);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(12);
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+
+  const save = format => saveChainFixture(page, tools, "ring-around-spectator", format);
+  const identity = "C1CCC(C2CCCC2)CC1.O";
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(12);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+    await oxygen.waitFor();
+  }
+});
+
 test("keep one ring at an occupied outline and fuse on the clear side", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");
@@ -16900,10 +16993,12 @@ test("recreate the reference ecdysteroid from a blank drawing and reopen both Ch
   await tool("Select");
   await key(onBond(2, 1), "2");
   await key(onBond(3, 4), "2");
+  await page.waitForFunction(() => Array.from(document.querySelectorAll("svg.canvas [data-bond]"))
+    .filter(bond => bond.querySelectorAll("line").length === 2).length === 2);
 
   const stereo = [[8,9,"w"], [10,11,"w"], [13,12,"h"], [6,14,"w"], [5,15,"w"],
     [18,19,"h"], [22,21,"w"], [23,24,"w"], [23,25,"h"], [26,27,"w"], [17,34,"w"]];
-  const edges = await canvas.locator("[data-bond] line").evaluateAll(lines => lines.map(line => {
+  const edges = await canvas.evaluate(svg => Array.from(svg.querySelectorAll("[data-bond] line"), line => {
     const ends = [1, 2].map(i => {
       const p = new DOMPoint(line[`x${i}`].baseVal.value, line[`y${i}`].baseVal.value)
         .matrixTransform(line.getScreenCTM());
