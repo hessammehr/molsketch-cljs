@@ -79,6 +79,7 @@
       (get-in state [:repeat-edit :preview])
       (get-in state [:transform-edit :preview]) (get-in state [:reaction-edit :layout-preview])
       (get-in state [:alternative-edit :preview :document])
+      (get-in state [:reaction-extension :preview :document])
       (get-in state [:gesture :preview]) (get-in state [:nudge :preview]) (get-in state [:history :present])))
 
 (defn drawing-colour [state]
@@ -344,11 +345,18 @@
 
 (defn begin-reaction [state & [infer?]] (open-reaction state infer?))
 
+(declare reaction-target)
+
 (defn preview-extension [state point modifiers]
-  (let [plan (:reaction-extension state)]
+  (let [{:keys [base target preview] :as plan} (:reaction-extension state)
+        preview (if-not target
+                  (extension/preview plan point (:shift modifiers) (:alt modifiers))
+                  (when-let [molecule (some->> (when point (reaction-target base point (get-in state [:view :zoom])))
+                                               (reaction-geometry/participant base))]
+                    (if (= molecule (:molecule preview)) preview
+                      (assoc (reaction-geometry/insert-intermediate base target molecule) :molecule molecule))))]
     (-> state (assoc :cursor point)
-        (update :reaction-extension assoc :point point :error nil
-                :preview (extension/preview plan point (:shift modifiers) (:alt modifiers))))))
+        (update :reaction-extension assoc :point point :error nil :preview preview))))
 
 (defn- prepare-extension [state selection side]
   (try
@@ -367,23 +375,40 @@
         selection (or (seq (:selection state)) (when-let [item (:hover state)] [item]))]
     (prepare-extension state (set selection) nil)))
 
+(defn begin-intermediate [state id]
+  (let [state (cancel state)
+        base (document state)]
+    (try
+      (assoc state :reaction-extension {:base base :target (reaction-geometry/prepare-intermediate base id)}
+             :tool :select :hover nil :message nil)
+      (catch :default error
+        (assoc state :message (.-message error))))))
+
 (defn choose-extension-side [state side]
   (prepare-extension state (get-in state [:reaction-extension :selection]) side))
 
-(defn extension-status [{:keys [side preview error]}]
-  (or error
-      (cond (:blocked? preview) "Leave room for the molecule and arrow · Alt places freely"
-            preview (str "Click or press Enter to place the " (name side) " · Shift snaps the arrow · Esc cancels")
-            :else (str "Move the pointer to choose a position for the " (name side) " · Esc cancels"))))
+(defn extension-ready? [{:keys [target preview error]}]
+  (and (not error) (if target (:document preview) (extension/placeable? preview))))
+
+(defn extension-status [{:keys [target side preview error]}]
+  (or error (:error preview)
+      (cond
+        target (if preview "Click or press Enter to insert this intermediate · Esc cancels"
+                 "Point at a molecule to preview the two steps · Esc cancels")
+        (:blocked? preview) "Leave room for the molecule and arrow · Alt places freely"
+        preview (str "Click or press Enter to place the " (name side) " · Shift snaps the arrow · Esc cancels")
+        :else (str "Move the pointer to choose a position for the " (name side) " · Esc cancels"))))
 
 (defn place-extension [state]
-  (let [{:keys [base error preview] :as plan} (:reaction-extension state)]
+  (let [{:keys [base target preview] :as plan} (:reaction-extension state)]
     (cond
       (not= base (get-in state [:history :present]))
       (assoc (cancel state) :message "The drawing changed. Start the reaction step again.")
-      (and (not error) (extension/placeable? preview))
-      (let [{:keys [document selection]} (extension/place plan preview)]
-        (-> state (commit document) (assoc :selection selection :hover nil :message "Reaction step placed")))
+      (extension-ready? plan)
+      (let [{:keys [document selection]} (if target preview (extension/place plan preview))]
+        (-> state (commit document)
+            (assoc :selection selection :hover nil
+                   :message (if target "Reaction intermediate inserted" "Reaction step placed"))))
       :else state)))
 
 (defn finish-reaction [state apply?]

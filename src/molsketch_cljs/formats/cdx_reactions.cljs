@@ -462,7 +462,7 @@
                 steps)))
           steps m/reaction-map-roles))
 
-(defn- restore-misplaced-maps [tree document index schemes by-arrow]
+(defn- stable-tagged-routes [tree document index schemes by-arrow]
   (let [order (order-tags-by-arrow tree index)
         steps (mapcat val schemes)
         entries (for [{[id] :arrows :as step} steps
@@ -473,14 +473,18 @@
                                  (covered-roles? expected step)
                                  (same-arrow-placement? document id (:coordinates expected)))})
         groups (group-by #(tagged-route [%]) entries)
-        route-claims (frequencies (for [{:keys [tags]} entries tag tags] (pop tag)))
+        route-claims (frequencies (for [{:keys [tags]} entries tag tags] (pop tag)))]
+    (keep (fn [[route entries]]
+            (when (and route (= (count entries) (route-claims route)) (every? :stable? entries)
+                       (connected-route? (map :expected entries)))
+              (ordered-entries entries)))
+          groups)))
+
+(defn- restore-misplaced-maps [document schemes routes]
+  (let [steps (mapcat val schemes)
         ;; ChemDraw may move a map to another step when an arrow is placed manually.
         ;; Only reassign an invalid pair within an unchanged, completely tagged route.
-        moves (for [[route entries] groups
-                    :when (and route (= (count entries) (route-claims route)) (ordered-entries entries)
-                               (every? :stable? entries) (connected-route? (map :expected entries)))
-                    move (route-map-moves document entries)]
-                move)
+        moves (mapcat #(route-map-moves document %) routes)
         target-claims (frequencies (for [{:keys [to atoms]} moves atom atoms] [to atom]))
         moves (filter (fn [{:keys [to atoms]}] (every? #(= 1 (target-claims [to %])) atoms)) moves)]
     (if (seq moves)
@@ -489,6 +493,15 @@
          :maps-moved? true
          :inferred (reduce (fn [seen {:keys [from inferred]}] (update seen from (fnil into #{}) inferred)) {} moves)})
       {:schemes schemes :inferred {}})))
+
+(defn- recorded-route-atoms [routes]
+  (into {}
+        (mapcat (fn [entries]
+                  (let [atoms (into #{} (mapcat (fn [{:keys [expected]}] (apply set/union (reactions/atom-roles expected)))) entries)]
+                    ;; A newly assigned separator can indicate an explicit native edit.
+                    (for [{:keys [step]} entries :when (empty? (:pluses step))]
+                      [(:id step) atoms]))))
+        routes))
 
 (defn- restore-participants [tree document index schemes]
   (let [marks (vals (group-by :key (participant-marks tree document index)))
@@ -502,8 +515,10 @@
                          :when (and reactants products (not-any? (set reactants) products))]
                      {:arrow arrow :reactants reactants :products products :coordinates coordinates})
         by-arrow (group-by :arrow candidates)
+        routes (stable-tagged-routes tree document index schemes by-arrow)
+        route-atoms (recorded-route-atoms routes)
         {restored :schemes inferred :inferred :keys [maps-moved?]}
-        (restore-misplaced-maps tree document index schemes by-arrow)]
+        (restore-misplaced-maps document schemes routes)]
     {:maps-moved? maps-moved?
      :schemes (update-vals restored
                            (fn [steps]
@@ -515,7 +530,10 @@
                                        (if (and (= 1 (count (:arrows step)) (count matches))
                                                 (or (covered-roles? step roles)
                                                     (and (same-arrow-placement? document id coordinates)
-                                                         (inferred-additions? step roles (into @unassigned (inferred (:id step)))))))
+                                                         (inferred-additions? step roles
+                                                                              (set/union @unassigned
+                                                                                         (inferred (:id step))
+                                                                                         (route-atoms (:id step)))))))
                                          (merge step roles)
                                          step)))
                                    steps)))}))

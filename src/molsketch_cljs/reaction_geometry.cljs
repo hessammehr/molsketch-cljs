@@ -644,6 +644,66 @@
         :else {:document (follow-step-arrow document (assoc-in document path step) id arrow
                                             (condition-rows document #{id} #{}))}))))
 
+(defn prepare-intermediate [document id]
+  (let [target (reaction-end document id :from)
+        uses (frequencies (mapcat :arrows (mapcat val (:schemes document))))]
+    (when-not (and target (= 1 (uses id)))
+      (throw (ex-info "Choose a linked step with its own reaction arrow" {})))
+    target))
+
+(defn- separate-step-pluses [document boxes step arrow]
+  (let [reactants (reactions/molecule-sets step :reactants)]
+    (reduce (fn [lanes id]
+              (let [plus (get-in document [:objects id])
+                    point (when (reactions/plus-sign? plus) (v/box-center (drawing/bounds document [] [id])))
+                    [[molecule]] (when point (separator-pair boxes step arrow point))]
+                (if molecule
+                  (update lanes (if (reactants molecule) :reactants :products) conj id)
+                  (reduced nil))))
+            {:reactants [] :products []} (:pluses step))))
+
+(defn insert-intermediate [document {:keys [id arrow step path layout] :as target} molecule]
+  (let [{:keys [boxes ends]} @layout
+        box (boxes molecule)
+        pluses (when box (separate-step-pluses document boxes step arrow))]
+    (merge {:molecule-box box}
+           (cond
+             (not (every? boxes (conj ends molecule)))
+             {:error "Choose a molecule and a step with a reactant and product"}
+             (some molecule (m/step-atoms step))
+             {:error "This molecule already has a role in the step"}
+             (nil? pluses)
+             {:error "Place each linked plus sign between molecules on the same side first"}
+             :else
+             (let [[scheme index] (subvec path 1)
+                   steps (get-in document [:schemes scheme])
+                   retro? (reactions/retrosynthetic? arrow)
+                   first-ends (assoc ends (if retro? 0 1) molecule)
+                   next-ends (assoc ends (if retro? 1 0) molecule)
+                   intermediate [(vec (sort molecule))]
+                   new-id (m/next-id document)
+                   new-arrow (select-keys arrow [:kind :from :to :arrow-type :head :tail :head-type :line-type
+                                                :no-go :shaft-spacing :equilibrium-ratio :style])
+                   upstream (-> step (assoc :products intermediate :pluses (:reactants pluses))
+                                (reactions/update-maps (constantly [])))
+                   downstream {:arrows [new-id] :reactants intermediate :products (:products step)
+                               :pluses (:products pluses) :follow-participants? true}
+                   revised (into (conj (subvec steps 0 index) upstream downstream) (subvec steps (inc index)))
+                   [planned _] (reactions/save-scheme (assoc-in document [:objects new-id] new-arrow) scheme revised)
+                   next-path [:schemes scheme (inc index)]
+                   next-target {:id new-id :arrow new-arrow :path next-path :step (get-in planned next-path)}
+                   {next-doc :document next-error :error} (fit-reaction-step planned next-target boxes next-ends)]
+               (if next-error {:error next-error}
+                 (let [{first-doc :document first-error :error}
+                       (fit-reaction-step next-doc (assoc target :step upstream) boxes first-ends)]
+                   (cond
+                     first-error {:error first-error}
+                     (and (not (identical? (:nodes document) (:nodes first-doc)))
+                          (arrow-obstructed? first-doc (participant-boxes first-doc)
+                                             (first next-ends) (second next-ends) (get-in first-doc [:objects new-id])))
+                     {:error "A linked reagent would cross the new arrow"}
+                     :else {:document first-doc :arrow new-id :selection #{[:objects id] [:objects new-id]}}))))))))
+
 (defn refit-reaction-arrow [document id]
   (when-let [{:keys [layout] :as target} (reaction-end document id :from)]
     (let [{:keys [boxes ends]} @layout]

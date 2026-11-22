@@ -582,6 +582,51 @@
     (is (= :retrosynthetic (:arrow-type reopened-arrow)))
     (is (not (zero? (get-in reopened-arrow [:arc :angle]))))))
 
+(deftest inserting-an-intermediate-keeps-separators-roles-and-later-steps
+  (doseq [type [:normal :retrosynthetic]]
+    (let [[from to] (if (= type :retrosynthetic) [[221 60] [99 60]] [[99 60] [221 60]])
+          style {:line-width 1.05 :color "#784F86"}
+          drawing (assoc m/blank
+                         :nodes {1 {:pos [20 60]} 2 {:pos [82 60]} 3 {:pos [238 60]}
+                                 4 {:pos [310 60]} 5 {:pos [149 130]} 6 {:pos [400 60]}}
+                         :objects {10 {:kind :arrow :arrow-type type :from from :to to :style style}
+                                   11 {:kind :arrow :from [327 60] :to [383 60]}
+                                   12 (m/plus-mark m/blank [51 60])
+                                   13 (m/plus-mark m/blank [274 60])
+                                   14 {:kind :text :text "First stage" :pos [159 48]}})
+          [base scheme] (reactions/save-scheme drawing nil
+                           [{:arrows [10] :reactants [[1] [2]] :products [[3] [4]]
+                             :above [{:object 14}] :pluses [12 13] :atom-map [[1 3] [2 4]]}
+                            {:arrows [11] :reactants [[4]] :products [[6]] :atom-map [[4 6]]}])
+          [before later] (get-in base [:schemes scheme])
+          target (geometry/prepare-intermediate base 10)
+          {updated :document new-arrow :arrow error :error} (geometry/insert-intermediate base target #{5})
+          [first-step inserted final-step] (get-in updated [:schemes scheme])
+          obstructed (assoc-in base [:nodes 7] {:elem :Cl :pos [194 95]})
+          blocked (geometry/insert-intermediate obstructed (geometry/prepare-intermediate obstructed 10) #{5})
+          ambiguous (assoc-in base [:objects 12 :pos] [162 60])
+          unplaced (geometry/insert-intermediate ambiguous (geometry/prepare-intermediate ambiguous 10) #{5})]
+      (is (nil? error))
+      (is (= (:id before) (:id first-step)))
+      (is (= [[1] [2]] (:reactants first-step)))
+      (is (= [[5]] (:products first-step) (:reactants inserted)))
+      (is (= [[3] [4]] (:products inserted)))
+      (is (= [12] (:pluses first-step)))
+      (is (= [13] (:pluses inserted)))
+      (is (= [{:object 14}] (:above first-step)))
+      (is (empty? (:above inserted)))
+      (is (empty? (mapcat reactions/mapped-pairs [first-step inserted])))
+      (is (= later final-step))
+      (is (= (:nodes base) (:nodes updated)))
+      (doseq [id [11 12 13]]
+        (is (= (get-in base [:objects id]) (get-in updated [:objects id]))))
+      (is (= type (get-in updated [:objects new-arrow :arrow-type])))
+      (is (= style (get-in updated [:objects new-arrow :style])))
+      (is (re-find #"Another molecule" (:error blocked)))
+      (is (nil? (:document blocked)))
+      (is (re-find #"each linked plus sign" (:error unplaced)))
+      (is (nil? (:document unplaced))))))
+
 (deftest reconnecting-a-shared-intermediate-keeps-other-maps-and-is-atomic
   (let [drawing (assoc m/blank
                        :nodes {1 {:pos [20 60]} 2 {:pos [100 60]} 3 {:pos [190 60]}
@@ -1427,6 +1472,34 @@
 
 (defn native-steps [tree]
   (filter #(= 0x800e (:tag %)) (source/objects tree)))
+
+(deftest chem-draw-resave-recovers-the-roles-of-an-inserted-intermediate
+  (let [transfer "test/fixtures/transfer/insert-reaction-intermediate.cdxml"
+        native "test/fixtures/native/insert-reaction-intermediate-resaved.cdx"
+        authored (cdxml/read (fs/readFileSync transfer "utf8"))
+        tree (cdx/read (fs/readFileSync native))
+        recovered (chemdraw/read tree)
+        steps reaction-smiles/steps
+        [raw] (native-steps tree)
+        steps-roles #(mapv (fn [step] (select-keys step [:reactants :products :above])) (steps %))
+        final-arrow (first (:arrows (last (steps recovered))))
+        edit-native (fn [tag id props]
+                      (letfn [(visit [object]
+                                (if (and (= tag (:tag object)) (= id (:id object)))
+                                  (update object :properties merge props)
+                                  (update object :children #(mapv visit %))))]
+                        (chemdraw/read (visit tree))))
+        moved (edit-native 0x8021 final-arrow {0x207 (chemdraw/point3 [375 85])})
+        pair [1 25]
+        map-bytes (vec (mapcat #(cdx/bytes % 4) pair))
+        mapped (edit-native 0x800e (:id raw) {0xc00 map-bytes 0xc07 map-bytes})]
+    (is (= 2 (count (native-reactions/native-ids raw :reactants))))
+    (is (= (steps-roles authored) (steps-roles recovered)))
+    (is (= 1 (count (:schemes recovered))))
+    (is (= 1 (count (:reactants (last (steps recovered))))))
+    (is (= 2 (count (:reactants (last (steps moved))))))
+    (is (= 2 (count (:reactants (last (steps mapped))))))
+    (is (= [pair] (:manual-map (last (steps mapped)))))))
 
 (deftest native-retarget-resave-keeps-the-assigned-products
   (async done

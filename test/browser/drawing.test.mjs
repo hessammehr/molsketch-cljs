@@ -18571,6 +18571,141 @@ test("restore a manually moved arrow and reconnect its product in a two-step rou
   assert.equal(await identity(), before);
 });
 
+test("insert an existing intermediate into a linked step", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  await tool("Ring");
+  for (const [x, y] of [[160, 263], [590, 263], [1000, 263], [370, 429]]) await click(x, y);
+  await countBonds(24);
+  const first = await Promise.all([lineEnd(canvas, 0, 1), lineEnd(canvas, 0, 2)]);
+  await page.mouse.move(...first[0].map((n, axis) => (n + first[1][axis]) / 2));
+  await canvas.press("2");
+  await tool("Double bond");
+  await drag([626, 263], [662, 263]);
+  await tool("Bond");
+  await drag([406, 429], [442, 429]);
+  await countBonds(26);
+  await tool("Oxygen (O)");
+  await click(662, 263);
+  await click(442, 429);
+  await arrowStyle(tools, "Straight arrow");
+  await drag([160, 263], [590, 263]);
+  await drag([590, 263], [1000, 263]);
+
+  const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  const onShaft = index => shafts.nth(index).evaluate(shaft => {
+    const point = shaft.getPointAtLength(shaft.getTotalLength() / 2).matrixTransform(shaft.getScreenCTM());
+    return [point.x, point.y];
+  });
+  await shafts.nth(1).waitFor({ state: "attached" });
+  for (const [index, label] of [[0, "Stage 1"], [1, "Stage 3"]]) {
+    await tool("Text");
+    await page.mouse.click(...await onShaft(index));
+    const dialog = page.getByRole("dialog", { name: "Add reaction condition" });
+    await dialog.getByRole("textbox", { name: "Reaction condition" }).fill(label);
+    await dialog.getByRole("button", { name: "Place", exact: true }).click();
+    await dialog.waitFor({ state: "detached" });
+  }
+  const save = format => saveChainFixture(page, tools, "insert-reaction-intermediate", format);
+  const identity = async () => (await save("smiles")).buffer.toString().trim();
+  const original = "C1=CCCCC1>>O=C1CCCCC1\nO=C1CCCCC1>>C1CCCCC1\nOC1CCCCC1";
+  const revised = "C1=CCCCC1>>OC1CCCCC1\nOC1CCCCC1>>O=C1CCCCC1\nO=C1CCCCC1>>C1CCCCC1";
+  assert.equal(await identity(), original);
+  const paths = () => shafts.evaluateAll(lines => lines.map(shaft => shaft.getAttribute("d")));
+  const before = await paths();
+  const positions = await lineGeometry(canvas);
+  const stageY = async label => (await canvas.getByText(label, { exact: true }).boundingBox()).y -
+    (await canvas.boundingBox()).y;
+  const originalY = await stageY("Stage 1");
+  const lastY = await stageY("Stage 3");
+  const panel = page.getByRole("region", { name: "Insert reaction intermediate" });
+  const insert = panel.getByRole("button", { name: "Insert intermediate", exact: true });
+  const marker = canvas.locator("[data-reaction-placement]");
+  const status = page.getByRole("status");
+  const begin = async () => {
+    await tool("Select");
+    await page.mouse.click(...await onShaft(0), { button: "right" });
+    await page.getByRole("menuitem", { name: "Insert intermediate…", exact: true }).click();
+    await panel.waitFor();
+  };
+  const aim = async position => page.mouse.move(...await point(position));
+  await begin();
+  assert.equal(await insert.isDisabled(), true);
+  await aim([590, 263]);
+  await status.getByText("This molecule already has a role in the step", { exact: true }).waitFor();
+  assert.equal(await marker.getAttribute("data-reaction-placement"), "blocked");
+  assert.deepEqual(await paths(), before);
+  assert.equal(await insert.isDisabled(), true);
+  await aim([370, 429]);
+  await canvas.locator('[data-reaction-placement="ready"]').waitFor();
+  assert.equal(await insert.isEnabled(), true);
+  assert.equal(await shafts.count(), 3);
+  const preview = await paths();
+  assert.notEqual(preview[0], before[0]);
+  assert.equal(preview[1], before[1]);
+  assert.deepEqual(await lineGeometry(canvas), positions);
+  assert.ok(await stageY("Stage 1") > originalY + 35);
+  near(await stageY("Stage 3"), lastY);
+  await screenshot(page, "insert-reaction-intermediate-preview.png");
+
+  await page.keyboard.press("Escape");
+  await panel.waitFor({ state: "detached" });
+  assert.deepEqual(await paths(), before);
+  assert.equal(await identity(), original);
+  await begin();
+  await aim([370, 429]);
+  await canvas.locator('[data-reaction-placement="ready"]').waitFor();
+  await click(370, 429);
+  await panel.waitFor({ state: "detached" });
+  assert.deepEqual(await paths(), preview);
+  assert.equal(await identity(), revised);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await paths(), before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await paths(), preview);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  await saveChainFixture(page, tools, "insert-reaction-intermediate-before", "cdxml");
+
+  await tools.getByText("Tools", { exact: true }).click();
+  await tool("Commands…");
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const current = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  const arrow = current.objects.find(object => object.kind === "arrow");
+  const intermediate = current.nodes.reduce((a, b) => b.pos[1] > a.pos[1] ? b : a);
+  await commands.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: current.revision,
+    commands: [{ op: "insert-intermediate", arrow: arrow.id, atom: intermediate.id }],
+  }));
+  await commands.getByRole("button", { name: "Preview commands" }).click();
+  await commands.getByRole("img", { name: "After commands" }).waitFor();
+  assert.deepEqual(await paths(), before);
+  await commands.getByRole("button", { name: "Apply commands" }).click();
+  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  assert.deepEqual(await paths(), preview);
+  assert.equal(await identity(), revised);
+  await click(1170, 585);
+  await screenshot(page, "insert-reaction-intermediate.png");
+
+  const exports = [];
+  for (const format of ["cdx", "cdxml", "svg"]) exports.push(await save(format));
+  exports.push(resolve(import.meta.dirname, "../fixtures/native/insert-reaction-intermediate-resaved.cdx"));
+  const file = tools.getByText("File", { exact: true });
+  for (const art of exports) {
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(art);
+    await countBonds(26);
+    await shafts.nth(2).waitFor({ state: "attached" });
+    assert.equal(await identity(), revised);
+    assert.equal(await canvas.getByText("Stage 1", { exact: true }).count(), 1);
+    assert.equal(await canvas.getByText("Stage 3", { exact: true }).count(), 1);
+  }
+});
+
 test("replace a shared intermediate from either reaction arrow", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');

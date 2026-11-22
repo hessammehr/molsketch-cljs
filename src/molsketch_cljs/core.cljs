@@ -2828,6 +2828,7 @@
         aligned (:preview alignment)
         branch (:branch-edit state)
         placement (:reaction-extension state)
+        inserting? (boolean (:target placement))
         spacing (when (= :spacing (get-in state [:transform-edit :kind])) (:transform-edit state))
         inspector? (or (:style-edit state) (:repeat-edit state) (:transform-edit state))
         {:keys [x y zoom]} (:view state)]
@@ -2851,7 +2852,7 @@
         (fn [f & args] (apply swap! app-state update :reaction-edit reaction-edit/change f args))
         #(finish-reaction! session %) #(fit! session)]
        placement
-       [:section.reaction-panel {:aria-label "Extend reaction"}
+       [:section.reaction-panel {:aria-label (if inserting? "Insert reaction intermediate" "Extend reaction")}
         [:div.reaction-row
          (when (> (count (:sides placement)) 1)
            [:div.reaction-roles {:role "group" :aria-label "Add to route"}
@@ -2863,8 +2864,10 @@
                ({:product "Product" :precursor "Precursor"} side)])])
          [:div.reaction-actions
           [:button {:type "button" :on-click #(finish-extension! session false)} "Cancel"]
-          [:button {:type "button" :on-click #(finish-extension! session true) :title "Enter" :aria-label "Place step"
-                    :disabled (or (:error placement) (not (extension/placeable? (:preview placement))))} "Place"]]]]
+          [:button {:type "button" :on-click #(finish-extension! session true) :title "Enter"
+                    :aria-label (if inserting? "Insert intermediate" "Place step")
+                    :disabled (not (editor/extension-ready? placement))}
+           (if inserting? "Insert" "Place")]]]]
        :else [toolbox session state document (or inspector? alignment branch)])
      [:div.canvas-wrap
       [:svg.canvas {:ref attach-canvas :role "application" :aria-label (or label "Chemical structure editor")
@@ -2913,7 +2916,8 @@
               :data-branch-move-preview (when (and (:attachment branch-placement) relocating?) true)
               :transform (str "scale(" zoom ") translate(" (- x) " " (- y) ")")}
           [drawing/structure (or (:document aligned) (:document preview) ring-document fill-document document)
-           (or (:base alignment) (:base branch) (:base spacing) (get-in state [:gesture :base])
+           (or (:base alignment) (:base branch) (:base spacing) (when inserting? (:base placement))
+               (get-in state [:gesture :base])
                (when (get-in state [:template :branch]) (:base preview))
                (when (or ring-document fill-document) document))
            (str id-prefix "-canvas")]
@@ -2929,15 +2933,18 @@
             alignment (when aligned [alignment-overlay aligned zoom])
             branch (when (:side branch) [branch-overlay document branch zoom])
             (:reaction-edit state) [reaction-panel/overlay document (:reaction-edit state) zoom]
-            (:reaction-extension state)
-            (when-let [{:keys [artwork blocked? molecule-box]} (get-in state [:reaction-extension :preview])]
-              [:g {:opacity 0.55 :pointer-events "none" :data-reaction-placement (if blocked? "blocked" "ready")}
-               (drawing/structure artwork)
-               (when blocked?
-                 (let [[l t r b] molecule-box pad (/ 6 zoom)]
-                   [:rect {:x (- l pad) :y (- t pad) :width (+ (- r l) (* 2 pad))
-                           :height (+ (- b t) (* 2 pad)) :rx pad :fill "none" :stroke "#a86b00"
-                           :stroke-width (/ 2 zoom) :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))}]))])
+            placement
+            (when-let [{:keys [artwork blocked? error molecule-box]} (:preview placement)]
+              (let [blocked? (or blocked? error)]
+                [:g {:pointer-events "none" :opacity (if artwork 0.55 1)
+                     :data-reaction-placement (if blocked? "blocked" "ready")}
+                 (when artwork (drawing/structure artwork))
+                 (when (and molecule-box (or blocked? inserting?))
+                   (let [[l t r b] molecule-box pad (/ 6 zoom)]
+                     [:rect {:x (- l pad) :y (- t pad) :width (+ (- r l) (* 2 pad))
+                             :height (+ (- b t) (* 2 pad)) :rx pad :fill "none"
+                             :stroke (if blocked? "#a86b00" "#367d80")
+                             :stroke-width (/ 2 zoom) :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))}]))]))
             (:bond-edit state) [bond-end-labels document (get-in state [:bond-edit :id])
                                 (get-in state [:bond-edit :fields :fixed]) zoom]
             :else [:<>

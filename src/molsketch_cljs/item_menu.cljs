@@ -110,7 +110,9 @@
 
 (defn- arrow-actions [{:keys [app-state] :as session} target autofocus? edit!]
   (let [id (second target)
-        linked (reactions/linked-step (editor/document @app-state) id)
+        document (editor/document @app-state)
+        {:keys [steps active] :as linked} (reactions/linked-step document id)
+        step (get steps active)
         pick! (fn [scope]
                 (choose! session #{target}
                          #(swap! app-state (fn [state] (or (editor/select-reaction-artwork state id scope false) state)))
@@ -124,6 +126,10 @@
        [:button {:type "button" :role "menuitem" :title "Shift+Space over the arrow"
                  :on-click #(pick! :route)}
         "Select reaction route"])
+     (when (= id (reactions/single-participant-arrow document step))
+       [:button {:type "button" :role "menuitem"
+                 :on-click #(choose! session #{target} (fn [] (swap! app-state editor/begin-intermediate id)) false)}
+        "Insert intermediate…"])
      [:button {:type "button" :role "menuitem" :title "Enter" :auto-focus (and autofocus? (not linked))
                :on-click #(choose! session #{target} edit! true)}
       "Edit arrow…"]]))
