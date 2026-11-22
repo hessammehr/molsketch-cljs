@@ -4858,6 +4858,89 @@ test("keep the controls and caret reachable when editing a long caption in a nar
   }
 });
 
+test("edit an imported variable-spacing caption at its painted baseline", async t => {
+  const { page, canvas, tools } = await drawing(t);
+  const source = Buffer.from(`<CDXML CaptionFont="3" CaptionSize="18">
+    <fonttable><font id="3" charset="macintosh" name="Helvetica"/></fonttable>
+    <page id="1"><t id="2" p="120 120" CaptionLineHeight="variable" InterpretChemically="no">
+    <s font="3" size="18">Hg\nWg\nyp\nAb</s></t></page></CDXML>`);
+  const open = async file => {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+  };
+  await open({ name: "native-variable-caption.cdxml", mimeType: "application/xml", buffer: source });
+  const original = canvas.locator("text").filter({ hasText: "HgWgypAb" });
+  await original.waitFor();
+  const drawnRows = () => canvas.locator("text").filter({ hasText: /HgWgyp!?Ab/ }).locator("tspan")
+    .evaluateAll(rows => rows.map(row => new DOMPoint(0, Number(row.getAttribute("y"))).matrixTransform(row.getScreenCTM()).y));
+  const spacing = baselines => baselines.slice(1).map((baseline, i) => baseline - baselines[i]);
+  const baselines = await drawnRows();
+  assert.equal(baselines.length, 4);
+  const gaps = spacing(baselines);
+  assert.ok(gaps[0] - gaps[1] > 2 && gaps[2] - gaps[1] > 2);
+  const target = original.getByText("yp", { exact: true });
+  const [x, y] = await target.evaluate(line => {
+    const end = line.getEndPositionOfChar(1);
+    const tip = new DOMPoint(end.x, end.y - 4).matrixTransform(line.getScreenCTM());
+    return [tip.x, tip.y];
+  });
+  await page.mouse.move(x, y);
+  await page.keyboard.press("t");
+  const field = page.getByRole("textbox", { name: "Caption", exact: true });
+  await field.waitFor();
+  const textBeforeCaret = () => field.evaluate(node => {
+    const selection = node.ownerDocument.getSelection();
+    const range = node.ownerDocument.createRange();
+    range.selectNodeContents(node);
+    range.setEnd(selection.focusNode, selection.focusOffset);
+    return range.toString();
+  });
+  assert.equal(await textBeforeCaret(), "Hg\nWg\nyp");
+  const fieldRows = await field.locator("[data-text-face]")
+    .evaluateAll(rows => rows.map(row => row.getBoundingClientRect().top));
+  assert.equal(fieldRows.length, 4);
+  for (const [i, gap] of spacing(fieldRows).entries()) near(gap, gaps[i], 0.07);
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("End");
+  assert.equal(await textBeforeCaret(), "Hg\nWg");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("End");
+  assert.equal(await textBeforeCaret(), "Hg\nWg\nyp");
+  await screenshot(page, "variable-caption-inline.png");
+  await page.keyboard.type("!");
+  const edited = canvas.getByText("yp!", { exact: true });
+  await edited.waitFor();
+  await page.getByRole("dialog", { name: "Edit caption" }).getByRole("button", { name: "Apply", exact: true }).click();
+  await field.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await original.waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await edited.waitFor();
+  const authored = spacing(await drawnRows());
+  assert.equal(authored.length, 3);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    await open(await saveChainFixture(page, tools, "native-variable-caption", format));
+    await edited.waitFor();
+    const reopened = spacing(await drawnRows());
+    assert.equal(reopened.length, authored.length);
+    for (const [i, gap] of reopened.entries()) near(gap, authored[i], 0.03);
+  }
+  const end = canvas.getByText("Ab", { exact: true });
+  await end.hover();
+  await page.keyboard.press("t");
+  await field.waitFor();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Shift+Enter");
+  await page.keyboard.press("Shift+Enter");
+  await page.keyboard.type("After a blank row");
+  assert.equal(await textBeforeCaret(), "Hg\nWg\nyp!\nAb\n\nAfter a blank row");
+  await canvas.getByText("After a blank row", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await field.waitFor({ state: "detached" });
+  await canvas.getByText("After a blank row", { exact: true }).waitFor({ state: "detached" });
+});
+
 test("edit a rotated ChemDraw caption in place and reopen the exported drawing", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t);
   const source = await readFile(new URL("../fixtures/native/expanded-condensed-radical-marks.cdxml", import.meta.url));

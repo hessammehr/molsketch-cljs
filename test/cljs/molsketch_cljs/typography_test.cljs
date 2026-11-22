@@ -298,6 +298,31 @@
     (is (every? #(near? 14.4 %) (spacings authored)))
     (is (every? #(< % 0.051) (map #(abs (- %1 %2)) (spacings authored) (spacings native))))))
 
+(deftest native-caption-modes-follow-font-and-ink-metrics
+  (doseq [[fixture count-tested] [["caption-leading" 30]
+                                  ["caption-leading-scripts" 26]
+                                  ["caption-leading-script-modes" 23]]]
+    (let [path (str "test/fixtures/native/" fixture)
+          document (cdxml/read (fs/readFileSync (str path ".cdxml") "utf8"))
+          svg (xml/parse (fs/readFileSync (str path ".svg") "utf8"))
+          texts (filter #(= "text" (:name %)) (:children (xml/element-tree (.-documentElement svg))))
+          by-color (group-by #(get-in % [:attrs "fill"]) texts)
+          ;; Only compare glyphs from fonts for which we have measured metrics.
+          captions (remove (fn [[_ caption]] (some #(= "Times New Roman" (:font %)) (:runs caption)))
+                           (:objects document))]
+      (is (= count-tested (count captions)) fixture)
+      (doseq [[id caption] captions]
+        (let [style (drawing/style document caption)
+              runs (:runs (typography/layout style (:runs caption)))
+              native (remove (comp str/blank? :text)
+                             (map native-svg-text (get by-color (some :color (:runs caption)))))
+              placed (remove #(str/blank? (get-in % [:run :text])) runs)
+              relative (fn [ys] (map #(- % (first ys)) ys))]
+          (is (= (map :text native) (map #(get-in % [:run :text]) placed)) (str fixture " " id))
+          (is (every? #(< (abs %) 0.31)
+                      (map - (relative (map :y native)) (relative (map :y placed))))
+              (str fixture " " id)))))))
+
 (deftest native-binary-reaction-captions-keep-the-subscript-baselines
   (let [document (chemdraw/read (cdx/read (fs/readFileSync "test/fixtures/native/styled-reaction-captions.cdx")))
         svg (xml/parse (fs/readFileSync "test/fixtures/native/styled-reaction-captions.svg" "utf8"))

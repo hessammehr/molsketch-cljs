@@ -57,7 +57,7 @@ for family, faces in families.items():
         chosen = {cp: cmap[cp] for cp in sorted(characters) if cp in cmap}
         hhea = font['hhea']
         lines.append(f'  :{face} {{:units {font["head"].unitsPerEm} '
-                     f':ascent {hhea.ascent} :descent {hhea.descent} :glyphs {{')
+                     f':ascent {hhea.ascent} :descent {hhea.descent} :line-gap {hhea.lineGap} :glyphs {{')
         for cp, name in chosen.items():
             pen = BoundsPen(glyphs)
             glyphs[name].draw(pen)

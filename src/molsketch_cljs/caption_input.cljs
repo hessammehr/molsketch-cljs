@@ -67,10 +67,29 @@
 
 (defn- paint! [input runs style zoom range]
   (let [document (.-ownerDocument input)
-        content (.createDocumentFragment document)]
-    (doseq [run runs] (.appendChild content (span document style zoom run)))
+        content (.createDocumentFragment document)
+        variable? (= :variable (:line-spacing style))]
+    (if variable?
+      (let [{:keys [baselines line-height]} (typography/layout style runs)
+            ;; Keep native editable text and its line breaks. Move each row's ink
+            ;; and caret together by the difference from its uniform CSS baseline.
+            append! (fn [run line]
+                      (let [node (span document style zoom run)
+                            offset (* zoom (- (baselines line) (* line line-height)))]
+                        (when-not (zero? offset)
+                          (set! (.. node -style -position) "relative")
+                          (set! (.. node -style -top) (str offset "px")))
+                        (.appendChild content node)))]
+        (reduce (fn [line run]
+                  (if (typography/line-break? run)
+                    (do (.appendChild content (.createTextNode document (:text run))) (inc line))
+                    (do (append! run line) line)))
+                0 (typography/split-lines runs))
+        (when (.endsWith (captions/text runs) "\n")
+          (append! {:text empty-line} (dec (count baselines)))))
+      (doseq [run runs] (.appendChild content (span document style zoom run))))
     ;; A caret at the start of a trailing blank line needs an in-flow glyph.
-    (when (.endsWith (captions/text runs) "\n")
+    (when (and (not variable?) (.endsWith (captions/text runs) "\n"))
       (.appendChild content (.createTextNode document empty-line)))
     (.replaceChildren input content)
     (when range (select! input range))))

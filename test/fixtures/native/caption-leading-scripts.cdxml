@@ -1,0 +1,287 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE CDXML SYSTEM "http://www.cambridgesoft.com/xml/cdxml.dtd">
+<CDXML BoundingBox="0 0 612 792" LabelFont="3" CaptionFont="3" CaptionSize="10">
+  <fonttable id="0">
+    <font id="3" charset="macintosh" name="Helvetica" />
+    <font id="4" charset="macintosh" name="Arial" />
+    <font id="5" charset="macintosh" name="Times New Roman" />
+  </fonttable>
+  <colortable>
+    <color r="1" g="1" b="1" />
+    <color r="0" g="0" b="0" />
+    <color r="0.12549019607843137" g="0.12156862745098039" b="0.13333333333333333" />
+    <color r="0.23921568627450981" g="0.3058823529411765" b="0.4117647058823529" />
+    <color r="0.35294117647058826" g="0.49019607843137253" b="0.6901960784313725" />
+    <color r="0.4666666666666667" g="0.6745098039215687" b="0.3411764705882353" />
+    <color r="0.5803921568627451" g="0.23137254901960785" b="0.6196078431372549" />
+    <color r="0.6941176470588235" g="0.41568627450980394" b="0.27058823529411763" />
+    <color r="0.1803921568627451" g="0.6" b="0.5490196078431373" />
+    <color r="0.29411764705882354" g="0.1568627450980392" b="0.2" />
+    <color r="0.40784313725490196" g="0.3411764705882353" b="0.47843137254901963" />
+    <color r="0.5215686274509804" g="0.5254901960784314" b="0.7568627450980392" />
+    <color r="0.6352941176470588" g="0.7098039215686275" b="0.40784313725490196" />
+    <color r="0.7490196078431373" g="0.26666666666666666" b="0.6862745098039216" />
+    <color r="0.23529411764705882" g="0.45098039215686275" b="0.33725490196078434" />
+    <color r="0.34901960784313724" g="0.6352941176470588" b="0.615686274509804" />
+    <color r="0.4627450980392157" g="0.19215686274509805" b="0.26666666666666666" />
+    <color r="0.5764705882352941" g="0.3764705882352941" b="0.5450980392156862" />
+    <color r="0.6901960784313725" g="0.5607843137254902" b="0.19607843137254902" />
+    <color r="0.17647058823529413" g="0.7450980392156863" b="0.4745098039215686" />
+    <color r="0.2901960784313726" g="0.30196078431372547" b="0.7529411764705882" />
+    <color r="0.403921568627451" g="0.48627450980392156" b="0.403921568627451" />
+    <color r="0.5176470588235295" g="0.6705882352941176" b="0.6823529411764706" />
+    <color r="0.6313725490196078" g="0.22745098039215686" b="0.3333333333333333" />
+    <color r="0.7450980392156863" g="0.4117647058823529" b="0.611764705882353" />
+    <color r="0.23137254901960785" g="0.596078431372549" b="0.2627450980392157" />
+    <color r="0.34509803921568627" g="0.15294117647058825" b="0.5411764705882353" />
+    <color r="0.4588235294117647" g="0.33725490196078434" b="0.19215686274509805" />
+  </colortable>
+  <page id="1" BoundingBox="0 0 612 792" WidthPages="1" HeightPages="1">
+    <t id="100" p="30 38" Justification="Left" CaptionLineHeight="auto" InterpretChemically="no">
+      <s font="3" size="8" face="0" color="4">Hg</s>
+      <s font="3" size="8" face="32" color="4">
+bg</s>
+      <s font="3" size="8" face="64" color="4">
+Ay</s>
+      <s font="3" size="8" face="0" color="4">
+Ab</s>
+    </t>
+    <t id="101" p="143 38" Justification="Left" CaptionLineHeight="auto" InterpretChemically="no">
+      <s font="3" size="10" face="0" color="5">Hg</s>
+      <s font="3" size="10" face="32" color="5">
+bg</s>
+      <s font="3" size="10" face="64" color="5">
+Ay</s>
+      <s font="3" size="10" face="0" color="5">
+Ab</s>
+    </t>
+    <t id="102" p="256 38" Justification="Left" CaptionLineHeight="auto" InterpretChemically="no">
+      <s font="3" size="12" face="0" color="6">Hg</s>
+      <s font="3" size="12" face="32" color="6">
+bg</s>
+      <s font="3" size="12" face="64" color="6">
+Ay</s>
+      <s font="3" size="12" face="0" color="6">
+Ab</s>
+    </t>
+    <t id="103" p="369 38" Justification="Left" CaptionLineHeight="auto" InterpretChemically="no">
+      <s font="3" size="18" face="0" color="7">Hg</s>
+      <s font="3" size="18" face="32" color="7">
+bg</s>
+      <s font="3" size="18" face="64" color="7">
+Ay</s>
+      <s font="3" size="18" face="0" color="7">
+Ab</s>
+    </t>
+    <t id="104" p="482 38" Justification="Left" CaptionLineHeight="auto" InterpretChemically="no">
+      <s font="3" size="24" face="0" color="8">Hg</s>
+      <s font="3" size="24" face="32" color="8">
+bg</s>
+      <s font="3" size="24" face="64" color="8">
+Ay</s>
+      <s font="3" size="24" face="0" color="8">
+Ab</s>
+    </t>
+    <t id="105" p="30 132" Justification="Left" CaptionLineHeight="auto" InterpretChemically="no">
+      <s font="3" size="10" face="0" color="9">Hg</s>
+      <s font="3" size="10" face="32" color="9">
+28</s>
+      <s font="3" size="10" face="64" color="9">
+13</s>
+      <s font="3" size="10" face="0" color="9">
+Ab</s>
+    </t>
+    <t id="106" p="143 132" Justification="Left" CaptionLineHeight="auto" InterpretChemically="no">
+      <s font="3" size="12" face="0" color="10">Hg</s>
+      <s font="3" size="12" face="32" color="10">
+28</s>
+      <s font="3" size="12" face="64" color="10">
+13</s>
+      <s font="3" size="12" face="0" color="10">
+Ab</s>
+    </t>
+    <t id="107" p="256 132" Justification="Left" CaptionLineHeight="auto" InterpretChemically="no">
+      <s font="3" size="18" face="0" color="11">Hg</s>
+      <s font="3" size="18" face="32" color="11">
+28</s>
+      <s font="3" size="18" face="64" color="11">
+13</s>
+      <s font="3" size="18" face="0" color="11">
+Ab</s>
+    </t>
+    <t id="108" p="369 132" Justification="Left" CaptionLineHeight="auto" InterpretChemically="no">
+      <s font="3" size="10" face="0" color="12">Hg</s>
+      <s font="3" size="10" face="0" color="12">
+H</s>
+      <s font="3" size="10" face="32" color="12">2</s>
+      <s font="3" size="10" face="64" color="12">
+18</s>
+      <s font="3" size="10" face="0" color="12">O</s>
+      <s font="3" size="10" face="0" color="12">
+Ab</s>
+    </t>
+    <t id="109" p="482 132" Justification="Left" CaptionLineHeight="auto" InterpretChemically="no">
+      <s font="3" size="12" face="0" color="13">Hg</s>
+      <s font="3" size="12" face="0" color="13">
+H</s>
+      <s font="3" size="12" face="32" color="13">2</s>
+      <s font="3" size="12" face="64" color="13">
+18</s>
+      <s font="3" size="12" face="0" color="13">O</s>
+      <s font="3" size="12" face="0" color="13">
+Ab</s>
+    </t>
+    <t id="110" p="30 226" Justification="Left" CaptionLineHeight="auto" InterpretChemically="no">
+      <s font="3" size="18" face="0" color="14">Hg</s>
+      <s font="3" size="18" face="0" color="14">
+H</s>
+      <s font="3" size="18" face="32" color="14">2</s>
+      <s font="3" size="18" face="64" color="14">
+18</s>
+      <s font="3" size="18" face="0" color="14">O</s>
+      <s font="3" size="18" face="0" color="14">
+Ab</s>
+    </t>
+    <t id="111" p="143 226" Justification="Left" CaptionLineHeight="auto" InterpretChemically="no">
+      <s font="3" size="12" face="0" color="15">Hg</s>
+      <s font="3" size="12" face="0" color="15">
+  </s>
+      <s font="3" size="12" face="0" color="15">
+yp</s>
+      <s font="3" size="12" face="0" color="15">
+Ab</s>
+    </t>
+    <t id="112" p="256 226" Justification="Left" CaptionLineHeight="auto" InterpretChemically="no">
+      <s font="3" size="12" face="0" color="16">12</s>
+      <s font="3" size="12" face="0" color="16">
+23</s>
+      <s font="3" size="12" face="0" color="16">
+89</s>
+      <s font="3" size="12" face="0" color="16">
+47</s>
+    </t>
+    <t id="113" p="369 226" Justification="Left" CaptionLineHeight="variable" InterpretChemically="no">
+      <s font="3" size="8" face="0" color="17">Hg</s>
+      <s font="3" size="8" face="32" color="17">
+bg</s>
+      <s font="3" size="8" face="64" color="17">
+Ay</s>
+      <s font="3" size="8" face="0" color="17">
+Ab</s>
+    </t>
+    <t id="114" p="482 226" Justification="Left" CaptionLineHeight="variable" InterpretChemically="no">
+      <s font="3" size="10" face="0" color="18">Hg</s>
+      <s font="3" size="10" face="32" color="18">
+bg</s>
+      <s font="3" size="10" face="64" color="18">
+Ay</s>
+      <s font="3" size="10" face="0" color="18">
+Ab</s>
+    </t>
+    <t id="115" p="30 320" Justification="Left" CaptionLineHeight="variable" InterpretChemically="no">
+      <s font="3" size="12" face="0" color="19">Hg</s>
+      <s font="3" size="12" face="32" color="19">
+bg</s>
+      <s font="3" size="12" face="64" color="19">
+Ay</s>
+      <s font="3" size="12" face="0" color="19">
+Ab</s>
+    </t>
+    <t id="116" p="143 320" Justification="Left" CaptionLineHeight="variable" InterpretChemically="no">
+      <s font="3" size="18" face="0" color="20">Hg</s>
+      <s font="3" size="18" face="32" color="20">
+bg</s>
+      <s font="3" size="18" face="64" color="20">
+Ay</s>
+      <s font="3" size="18" face="0" color="20">
+Ab</s>
+    </t>
+    <t id="117" p="256 320" Justification="Left" CaptionLineHeight="variable" InterpretChemically="no">
+      <s font="3" size="24" face="0" color="21">Hg</s>
+      <s font="3" size="24" face="32" color="21">
+bg</s>
+      <s font="3" size="24" face="64" color="21">
+Ay</s>
+      <s font="3" size="24" face="0" color="21">
+Ab</s>
+    </t>
+    <t id="118" p="369 320" Justification="Left" CaptionLineHeight="variable" InterpretChemically="no">
+      <s font="3" size="10" face="0" color="22">Hg</s>
+      <s font="3" size="10" face="32" color="22">
+28</s>
+      <s font="3" size="10" face="64" color="22">
+13</s>
+      <s font="3" size="10" face="0" color="22">
+Ab</s>
+    </t>
+    <t id="119" p="482 320" Justification="Left" CaptionLineHeight="variable" InterpretChemically="no">
+      <s font="3" size="12" face="0" color="23">Hg</s>
+      <s font="3" size="12" face="32" color="23">
+28</s>
+      <s font="3" size="12" face="64" color="23">
+13</s>
+      <s font="3" size="12" face="0" color="23">
+Ab</s>
+    </t>
+    <t id="120" p="30 414" Justification="Left" CaptionLineHeight="variable" InterpretChemically="no">
+      <s font="3" size="18" face="0" color="24">Hg</s>
+      <s font="3" size="18" face="32" color="24">
+28</s>
+      <s font="3" size="18" face="64" color="24">
+13</s>
+      <s font="3" size="18" face="0" color="24">
+Ab</s>
+    </t>
+    <t id="121" p="143 414" Justification="Left" CaptionLineHeight="variable" InterpretChemically="no">
+      <s font="3" size="10" face="0" color="25">Hg</s>
+      <s font="3" size="10" face="0" color="25">
+H</s>
+      <s font="3" size="10" face="32" color="25">2</s>
+      <s font="3" size="10" face="64" color="25">
+18</s>
+      <s font="3" size="10" face="0" color="25">O</s>
+      <s font="3" size="10" face="0" color="25">
+Ab</s>
+    </t>
+    <t id="122" p="256 414" Justification="Left" CaptionLineHeight="variable" InterpretChemically="no">
+      <s font="3" size="12" face="0" color="26">Hg</s>
+      <s font="3" size="12" face="0" color="26">
+H</s>
+      <s font="3" size="12" face="32" color="26">2</s>
+      <s font="3" size="12" face="64" color="26">
+18</s>
+      <s font="3" size="12" face="0" color="26">O</s>
+      <s font="3" size="12" face="0" color="26">
+Ab</s>
+    </t>
+    <t id="123" p="369 414" Justification="Left" CaptionLineHeight="variable" InterpretChemically="no">
+      <s font="3" size="18" face="0" color="27">Hg</s>
+      <s font="3" size="18" face="0" color="27">
+H</s>
+      <s font="3" size="18" face="32" color="27">2</s>
+      <s font="3" size="18" face="64" color="27">
+18</s>
+      <s font="3" size="18" face="0" color="27">O</s>
+      <s font="3" size="18" face="0" color="27">
+Ab</s>
+    </t>
+    <t id="124" p="482 414" Justification="Left" CaptionLineHeight="variable" InterpretChemically="no">
+      <s font="3" size="12" face="0" color="28">Hg</s>
+      <s font="3" size="12" face="0" color="28">
+  </s>
+      <s font="3" size="12" face="0" color="28">
+yp</s>
+      <s font="3" size="12" face="0" color="28">
+Ab</s>
+    </t>
+    <t id="125" p="30 508" Justification="Left" CaptionLineHeight="variable" InterpretChemically="no">
+      <s font="3" size="12" face="0" color="29">12</s>
+      <s font="3" size="12" face="0" color="29">
+23</s>
+      <s font="3" size="12" face="0" color="29">
+89</s>
+      <s font="3" size="12" face="0" color="29">
+47</s>
+    </t>
+  </page>
+</CDXML>

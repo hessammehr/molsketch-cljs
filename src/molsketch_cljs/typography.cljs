@@ -48,30 +48,87 @@
 (defn line-spacing [{:keys [font-size line-height line-spacing] :or {line-height 1.2}}]
   (if (number? line-spacing) line-spacing (* font-size line-height)))
 
-(defn layout [style runs]
-  (let [parts (mapcat (fn [run]
-                        (let [run (captions/chemical-charge-glyph run)]
-                          (map #(assoc run :text %) (re-seq #"[^\r\n]+|\r\n|[\r\n]" (:text run))))) runs)
-        line-height (line-spacing style)]
-    (loop [parts parts x 0 line 0 result [] box nil widths {}]
+(defn- script-offset [style run]
+  (case (bit-and 96 (:face run 0))
+    32 (* (if (= "Arial" (:family (font style run))) 0.2119140625 0.23)
+          (or (:size run) (:font-size style)))
+    64 (/ (cap-height style run) -2)
+    0))
+
+(defn split-lines [runs]
+  (mapcat (fn [run] (map #(assoc run :text %) (re-seq #"[^\r\n]+|\r\n|[\r\n]" (:text run)))) runs))
+
+(defn line-break? [run]
+  (boolean (re-matches #"\r\n|[\r\n]" (:text run))))
+
+(defn- measure-lines [style runs]
+  (let [parts (split-lines (map captions/chemical-charge-glyph runs))]
+    (loop [parts parts x 0 line 0 result [] widths {}]
       (if-let [run (first parts)]
-        (if (re-matches #"\r\n|[\r\n]" (:text run))
-          (recur (rest parts) 0 (inc line) result box (assoc widths line x))
-          (let [[line-x line-y] (get (:line-origins style) line [0 (* line line-height)])
-                script (bit-and 96 (:face run 0))
-                y (+ line-y
-                     (case script 32 (* (if (= "Arial" (:family (font style run))) 0.2119140625 0.23)
-                                        (or (:size run) (:font-size style)))
-                                  64 (/ (cap-height style run) -2) 0))
-                measured (measure-run style run)
-                run-x (+ x line-x)
-                ink (translate-box (:box measured) [run-x y])]
+        (if (line-break? run)
+          (recur (rest parts) 0 (inc line) result (assoc widths line x))
+          (let [measured (measure-run style run)]
             (recur (rest parts) (+ x (:width measured)) line
-                   (conj result {:run run :x run-x :y y :line line :size (run-size style run)
-                                 :glyphs (:glyphs measured) :box ink})
-                   (union-box box ink) widths)))
-        (let [widths (assoc widths line x)]
-          {:runs result :box box :line-widths widths :width (reduce max 0 (vals widths))})))))
+                   (conj result (assoc (dissoc measured :width) :run run :x x :y (script-offset style run)
+                                       :line line :size (run-size style run)))
+                   widths)))
+        {:runs result :line-widths (assoc widths line x)}))))
+
+(defn- automatic-font-height [style run]
+  (let [{:keys [family metrics]} (font style run)
+        {:keys [ascent descent line-gap units]} metrics
+        size (or (:size run) (:font-size style))
+        arial? (= "Arial" family)]
+    (* size (case (bit-and (:face run 0) 96)
+              ;; ChemDraw uses a separate minimum for the two script styles.
+              32 (if arial? 1.309 1.175)
+              64 (if arial? 1.369 1.256)
+              (/ (+ (- ascent descent) line-gap) units)))))
+
+(defn- ink-heights [{:keys [run y box]}]
+  (if-let [[[_ top] [_ bottom]] box]
+    [(case (bit-and (:face run 0) 96)
+       ;; ChemDraw reserves more room above a superscript than its painted rise.
+       64 (* (- top) (/ 8 5 0.75))
+       (* (/ 7 6) (max 0 (- (+ top y)))))
+     (max 0 (+ bottom y))]
+    [0 0]))
+
+(defn- max-heights [runs]
+  (reduce (fn [[ascent descent] run]
+            (let [[above below] (ink-heights run)]
+              [(max ascent above) (max descent below)]))
+          [0 0] runs))
+
+(defn- automatic-line-height [style runs]
+  (let [ordinary (filter #(zero? (bit-and 96 (get-in % [:run :face] 0))) runs)
+        tallest (reduce max 0 (map #(automatic-font-height style (:run %)) runs))
+        ink (reduce + (max-heights ordinary))]
+    (if (seq runs) (max tallest ink) (automatic-font-height style {}))))
+
+(defn- variable-baselines [runs line-count]
+  (let [by-line (group-by :line runs)
+        heights (map #(max-heights (get by-line %)) (range line-count))]
+    (vec (reductions + 0 (map (fn [[[_ descent] [ascent]]] (+ descent ascent))
+                              (partition 2 1 heights))))))
+
+(defn layout [style runs]
+  (let [{measured :runs widths :line-widths} (measure-lines style runs)
+        line-count (count widths)
+        spacing (:line-spacing style)
+        line-height (if (and (= spacing :auto) (> line-count 1))
+                      (automatic-line-height style measured)
+                      (line-spacing style))
+        baselines (if (= spacing :variable)
+                    (variable-baselines measured line-count)
+                    (mapv #(* % line-height) (range line-count)))
+        origins (mapv #(get (:line-origins style) % [0 (baselines %)]) (range line-count))
+        placed (mapv (fn [{:keys [line x y box] :as run}]
+                       (let [[line-x line-y] (origins line)
+                             x (+ x line-x) y (+ y line-y)]
+                         (assoc run :x x :y y :box (translate-box box [x y])))) measured)]
+    {:runs placed :box (reduce union-box nil (map :box placed)) :line-widths widths
+     :baselines (mapv second origins) :line-height line-height :width (reduce max 0 (vals widths))}))
 
 (defn attachment [style layout element right?]
   (let [matches (keep (fn [{:keys [run x y]}]
@@ -97,8 +154,8 @@
 (defn caret-offset [style anchor runs [x y] [px py]]
   (let [layout (layout style runs)
         lines (str/split (apply str (map :text runs)) #"\n" -1)
-        height (line-spacing style)
-        row (max 0 (min (dec (count lines)) (js/Math.round (/ (+ (- py y) (* 0.3 (:font-size style))) height))))
+        mids (map (fn [[a b]] (/ (+ a b) 2)) (partition 2 1 (:baselines layout)))
+        row (min (dec (count lines)) (count (take-while #(>= (+ (- py y) (* 0.3 (:font-size style))) %) mids)))
         start (reduce + (map (comp inc count) (take row lines)))
         target (- px x (anchor-offset layout anchor row))
         positions (for [{:keys [line glyphs] run-x :x} (:runs layout) :when (= line row)
