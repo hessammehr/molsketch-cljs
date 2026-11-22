@@ -751,12 +751,13 @@
       (when-not (= :centre mode)
         (second (first (sort (atom-label-hits document point)))))))
 
-(defn hit [document point radius]
+(defn hit [document point radius & [include-unpainted?]]
   (let [atom (atom-at document point radius :pick)
         [bond-distance bond] (when-not atom (selection/bond-hit document point radius))
         chemistry (cond atom [:nodes atom] bond [:bonds bond])
         ink (selection/object-ink-hit document point (if atom 1e-8 radius))
-        [distance object] (if (or chemistry (second ink)) ink (selection/object-hit document point radius))]
+        [distance object] (if (or chemistry (second ink)) ink
+                            (selection/object-hit document point radius include-unpainted?))]
     (if (and object (or (nil? chemistry)
                         (and (if atom (zero? distance) (<= distance bond-distance))
                              (drawing/object-above? document object chemistry))))
@@ -821,7 +822,7 @@
                           (drawing/cip-label-layouts doc))))]
     (or (when label (or (covering-object doc point label) label))
         (when (curved-arrow-tool? state) (curve-target doc point (:zoom view)))
-        (hit doc point radius)
+        (hit doc point radius (when (= :lasso (:tool state)) (complement selection/painted-svg-outline)))
         (when picking? (selection/alternative-at doc point (/ radius 2))))))
 
 (defn- bracket-hit [state point]

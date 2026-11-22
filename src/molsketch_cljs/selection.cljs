@@ -5,6 +5,7 @@
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.polygon-clip :as polygon]
             [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.stroke :as stroke]
             [molsketch-cljs.svg-artwork :as svg-artwork]
@@ -122,6 +123,11 @@
 (defn object-box [document id]
   (drawing/bounds document [] [id]))
 
+(defn painted-svg-outline [object]
+  (when (= :svg-artwork (:kind object))
+    (let [outline (svg-artwork/painted-outline object)]
+      (when (:box outline) outline))))
+
 (def box-corners v/box-corners)
 
 (defn enclosed-items [document point-inside? object-inside?]
@@ -133,7 +139,9 @@
 (defn rectangle [document [x1 y1] [x2 y2]]
   (let [box [(min x1 x2) (min y1 y2) (max x1 x2) (max y1 y2)]
         inside? (partial inside-box? box)]
-    (enclosed-items document inside? (fn [id _] (every? inside? (box-corners (object-box document id)))))))
+    (enclosed-items document inside?
+      (fn [id object]
+        (every? inside? (box-corners (or (:box (painted-svg-outline object)) (object-box document id))))))))
 
 (defonce ^:private object-picking-cache (js/WeakMap.))
 
@@ -402,6 +410,12 @@
       (and (inside-box? bounds point)
            (inside-edges? (index (band y)) point)))))
 
+(defn- painted-outline-inside? [{:keys [box contours]} trace bounds inside? boundary]
+  (and (every? #(inside-box? bounds %) (box-corners box))
+       (if (some #(v/boxes-intersect? box (second %)) boundary)
+         (polygon/covered-by-lasso? contours trace)
+         (inside? (ffirst contours)))))
+
 (defn lasso [document polygon]
   (if (< (count polygon) 3) #{}
     (let [prepared (bound-segments (v/polygon-edges polygon) boundary-slop)
@@ -410,8 +424,10 @@
           layout (object-picking document)]
       (enclosed-items document inside?
                       (fn [id object]
-                        (if (or (#{:arrow :shape :svg-artwork :raster-artwork :math-formula} (:kind object))
-                                (and (= :text (:kind object)) (not (zero? (:rotation object 0)))))
-                          (let [paths (get-in layout [id :paths])]
-                            (and (seq paths) (every? #(path-inside? inside? prepared %) paths)))
-                          (every? inside? (box-corners (object-box document id)))))))))
+                        (if-let [outline (painted-svg-outline object)]
+                          (painted-outline-inside? outline polygon bounds inside? prepared)
+                          (if (or (#{:arrow :shape :svg-artwork :raster-artwork :math-formula} (:kind object))
+                                  (and (= :text (:kind object)) (not (zero? (:rotation object 0)))))
+                            (let [paths (get-in layout [id :paths])]
+                              (and (seq paths) (every? #(path-inside? inside? prepared %) paths)))
+                            (every? inside? (box-corners (object-box document id))))))))))

@@ -1004,7 +1004,7 @@
           (text-highlight (into (first box) (second box)) zoom id colour)
           [:circle {:cx x :cy y :r (/ 6 zoom)}])])]))
 
-(defn item-highlight [document [kind id] zoom erase?]
+(defn item-highlight [document [kind id] zoom erase? & [painted?]]
   (let [colour (if erase? "#B53D36" "#367d80")]
     (case kind
       :nodes (when-let [[x y] (get-in document [:nodes id :pos])]
@@ -1029,8 +1029,10 @@
                    :arrow (when erase? (arrows/render object (assoc (drawing/style document object) :color colour)))
                    :bracket (text-highlight (picking/object-box document id) zoom id colour)
                    (:svg-artwork :raster-artwork :math-formula)
-                   [:polygon {:points (drawing/points (shapes/corners object))
-                              :stroke colour :stroke-opacity 0.7 :data-artwork-highlight id}]
+                   (let [attrs {:stroke colour :stroke-opacity 0.7 :data-artwork-highlight id}]
+                     (if-let [contours (when painted? (:contours (picking/painted-svg-outline object)))]
+                       [:path (assoc attrs :d (str/join " " (map #(str "M" (drawing/points %) "Z") contours)))]
+                       [:polygon (assoc attrs :points (drawing/points (shapes/corners object)))]))
                    :shape (let [[tag attrs] (drawing/object document id)]
                             [tag (-> attrs (dissoc :data-shape :stroke-dasharray)
                                      (assoc :fill "none" :stroke colour :stroke-width (/ 2 zoom)
@@ -1054,6 +1056,7 @@
         painting-bond? (get-in state [:gesture :painted-bonds])
         menu (:item-menu state)
         menu-target (when (next (:targets menu)) (or (:preview menu) (:target menu)))
+        selecting-area? (#{:box :lasso} (get-in state [:gesture :mode]))
         selected (when-not (or bridge? erase? painting-element? painting-bond? menu-target (#{:ring :ring-fill} (:tool state)))
                    (or (get-in state [:gesture :selection-preview]) (:selection state)))
         linked-arrow (:id (editor/selected-following-step state))
@@ -1156,7 +1159,7 @@
      (when-let [shape (item-highlight document hover zoom true)]
        [:g {:stroke "#B53D36" :data-erase-target (name (first hover))} shape])
      (for [[kind id :as item] (when-not editing? (conj roots hover)) :when kind
-           :let [shape (item-highlight document item zoom false)] :when shape]
+           :let [shape (item-highlight document item zoom false selecting-area?)] :when shape]
        (with-meta shape {:key (str (name kind) id)})))
    (when frame [transform-overlay frame (get-in state [:view :zoom])])
    (when bridge? [bridge-overlay document state zoom])

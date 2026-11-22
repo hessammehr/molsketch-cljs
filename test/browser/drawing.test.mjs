@@ -8748,6 +8748,95 @@ test("lasso a mechanism arrow closely, add a molecule with Shift and move them t
   assert.equal(await shaft.getAttribute("d"), movedPath);
 });
 
+test("lasso a sparse SVG diagram without selecting the chemistry in its transparent space", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  await tool("Benzene");
+  await click(505, 372);
+  await tool("Ring");
+  await click(775, 372);
+  await countBonds(12);
+  await tool("Arrow");
+  await drag([561, 372], [716, 372]);
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  const chemistry = await lineGeometry(canvas);
+  const shaft = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]').first();
+  const originalShaft = await shaft.getAttribute("d");
+  await tool("Select");
+  const [clientX, clientY] = await point([580, 350]);
+  const transfer = await page.evaluateHandle(() => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="320pt" height="160pt" viewBox="0 0 320 160">' +
+      '<path fill="#8CB2A9" d="M76 18H160V44H102V130H76Z"/></svg>';
+    const data = new DataTransfer();
+    data.items.add(new File([svg], "padded-diagram.svg", { type: "image/svg+xml" }));
+    return data;
+  });
+  await canvas.dispatchEvent("drop", { dataTransfer: transfer, clientX, clientY });
+  await transfer.dispose();
+  const art = canvas.locator("[data-svg-artwork]");
+  await art.waitFor();
+  const origin = await art.getAttribute("transform");
+  await click(1120, 610);
+  await tool("Lasso");
+
+  const frame = canvas.locator("[data-transform-frame]");
+  const trace = async left => {
+    const outline = [[left, 180], [595, 180], [595, 275], [447, 275], [447, 487], [left, 487], [left, 180]];
+    await page.mouse.move(...await point(outline[0]));
+    await page.mouse.down();
+    for (const corner of outline.slice(1)) await page.mouse.move(...await point(corner));
+  };
+  await trace(155);
+  await page.mouse.up();
+  await frame.waitFor();
+  assert.equal(await canvas.locator("[data-atom-highlight]").count(), 0);
+  assert.equal(await art.getAttribute("transform"), origin);
+  await click(1120, 610);
+  await frame.waitFor({ state: "detached" });
+  await trace(355);
+  const highlight = canvas.locator("path[data-artwork-highlight]");
+  await highlight.waitFor();
+  const bounds = path => path.evaluate(el => {
+    const { x, y, width, height } = el.getBBox();
+    const matrix = el.getScreenCTM();
+    return [new DOMPoint(x, y), new DOMPoint(x + width, y + height)]
+      .flatMap(point => {
+        const transformed = point.matrixTransform(matrix);
+        return [transformed.x, transformed.y];
+      });
+  });
+  const [paintedBounds, highlightBounds] = await Promise.all([bounds(art.locator("path")), bounds(highlight)]);
+  highlightBounds.forEach((value, index) => near(value, paintedBounds[index], 0.05));
+  await screenshot(page, "lasso-painted-svg-preview.png");
+  await page.mouse.up();
+  await frame.waitFor();
+  assert.equal(await canvas.locator("[data-atom-highlight]").count(), 0);
+  assert.equal(await art.getAttribute("transform"), origin);
+
+  const displaced = () => page.waitForFunction(before =>
+    document.querySelector("[data-svg-artwork]")?.getAttribute("transform") !== before, origin);
+  const originalPosition = () => page.waitForFunction(before =>
+    document.querySelector("[data-svg-artwork]")?.getAttribute("transform") === before, origin);
+  await drag([401, 314], [446, 355]);
+  await displaced();
+  const moved = await art.getAttribute("transform");
+  assert.deepEqual(await lineGeometry(canvas), chemistry);
+  assert.equal(await shaft.getAttribute("d"), originalShaft);
+  await canvas.press("ControlOrMeta+z");
+  await originalPosition();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await displaced();
+  assert.equal(await art.getAttribute("transform"), moved);
+  const saved = await saveChainFixture(page, tools, "lasso-painted-svg", "svg");
+  await tools.getByText("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles(saved);
+  await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+  await countBonds(12);
+  assert.equal(await art.getAttribute("transform"), moved);
+  assert.equal((await saveChainFixture(page, tools, "lasso-painted-svg", "smiles")).buffer.toString().trim(),
+    "c1ccccc1>>C1CCCCC1");
+});
+
 test("align a caption to stationary artwork with a canvas preview", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   await tool("Benzene");

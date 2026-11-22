@@ -17,18 +17,25 @@
 (defn point [^js coordinate]
   [(/ (.-X coordinate) precision) (/ (.-Y coordinate) precision)])
 
-(defn combine [operation subject clip rule]
-  (let [engine (clipper/Clipper.)
-        result #js []]
-    (.AddPaths engine subject (.. clipper -PolyType -ptSubject) true)
-    (when (seq clip) (.AddPaths engine clip (.. clipper -PolyType -ptClip) true))
-    (.Execute engine operation result
-              (if (= "evenodd" rule) (.. clipper -PolyFillType -pftEvenOdd) (.. clipper -PolyFillType -pftNonZero))
-              (.. clipper -PolyFillType -pftNonZero))
-    result))
+(defn- fill-type [rule]
+  (if (= "evenodd" rule) (.. clipper -PolyFillType -pftEvenOdd) (.. clipper -PolyFillType -pftNonZero)))
+
+(defn combine
+  ([operation subject clip rule] (combine operation subject clip rule nil))
+  ([operation subject clip rule clip-rule]
+   (let [engine (clipper/Clipper.)
+         result #js []]
+     (.AddPaths engine subject (.. clipper -PolyType -ptSubject) true)
+     (when (seq clip) (.AddPaths engine clip (.. clipper -PolyType -ptClip) true))
+     (.Execute engine operation result (fill-type rule) (fill-type clip-rule))
+     result)))
 
 (defn intersection [subject clip rule]
   (combine (.. clipper -ClipType -ctIntersection) subject clip rule))
+
+(defn covered-by-lasso? [contours lasso]
+  (empty? (combine (.. clipper -ClipType -ctDifference)
+                   (into-array (map integer-path contours)) #js [(integer-path lasso)] nil "evenodd")))
 
 (defn- expanded-contours [[contours box]]
   ;; Expand the filled region as a whole. The inner contours shrink around
