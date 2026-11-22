@@ -279,7 +279,7 @@
    "copy-branch" [:bond :root :atom :angle :id]
    "move-branch" [:bond :root :atom :angle :id]
    "chain" [:id :at :atom :bonds :angle :flip :join]
-   "bridge" [:ends :length :elements :side :atoms :bonds]
+   "bridge" [:ends :length :elements :side :allow-overlap :atoms :bonds]
    "ring" [:at :atom :bond :attach-to :size :angle :side :alternating :allow-crossings :allow-overlap :atoms :bonds :attachment]
    "fill-ring" [:at :color]
    "set-atom" [:id :properties] "adjust-charge" [:id :delta :circled] "set-bond" [:id :properties]
@@ -378,12 +378,14 @@
                (-> context (assoc :document result :selection selection)
                    (bind-ids (:atoms command) :nodes atoms) (bind-ids (:bonds command) :bonds bonds)
                    (bind-id (:attachment command) :bonds attachment)))
-      "bridge" (let [{:keys [ends elements side]} command
+      "bridge" (let [{:keys [ends elements side allow-overlap]} command
                      _ (require! (and (vector? ends) (= 2 (count ends))) "Choose two atom IDs to connect")
                      _ (when (contains? command :elements)
                          (require! (vector? elements) "Bridge elements must be an array"))
+                     _ (when (contains? command :allow-overlap)
+                         (require! (boolean? allow-overlap) "allow-overlap must be true or false"))
                      options (cond-> {:ends (mapv #(reference context :nodes %) ends)
-                                      :length (:length command 1)}
+                                      :length (:length command 1) :allow-overlap? allow-overlap}
                                elements (assoc :elements (mapv #(choice % atoms/atomic-numbers "bridge element") elements))
                                side (assoc :side (choice side #{:left :right} "bridge side")))
                      {result :document selection :selection atoms :atoms bonds :bonds} (bridges/bridge document options)]

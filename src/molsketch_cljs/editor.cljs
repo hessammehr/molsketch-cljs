@@ -1142,12 +1142,16 @@
     (let [length (:bridge-length state 1)
           options {:ends [from to] :length length
                    :elements (vec (repeat length (:bridge-element state :C)))
+                   :allow-overlap? (boolean (:alt modifiers))
                    :flip? (not= (boolean (:bridge-flip? state)) (boolean (:shift modifiers)))}]
       (if (and (identical? base (:base previous)) (= options (:options previous))
                (= (:drawing-colour state) (:drawing-colour previous))) previous
         (assoc (try (update (bridges/bridge base options) :document
                             #(-> (colour-new-items state base %) (ring-fills/reconcile base)))
-                    (catch :default error {:error (.-message error)}))
+                    (catch :default error
+                      (if-let [collision (:bridge-collision (ex-data error))]
+                        {:error (str (.-message error) " · Hold Alt to allow overlap") :bridge-collision collision}
+                        {:error (.-message error)})))
                :base base :options options :drawing-colour (:drawing-colour state))))))
 
 (defn preview-bridge [state point modifiers]

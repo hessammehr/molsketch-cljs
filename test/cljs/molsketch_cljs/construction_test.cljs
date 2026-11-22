@@ -11,6 +11,7 @@
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.shapes :as shapes]
+            [molsketch-cljs.svg-artwork :as svg-artwork]
             [molsketch-cljs.util :as v]
             ["fs" :as fs]))
 
@@ -622,6 +623,23 @@
     (is (= [:O :N] (mapv #(get-in (:document chain) [:nodes % :elem]) (:atoms chain))))
     (is (< (- (apply max chain-lengths) (apply min chain-lengths)) 1e-8))
     (is (thrown-with-msg? js/Error #"No clear path" (bridges/bridge wall options)))))
+
+(deftest a-bridge-uses-svg-ink-and-allows-an-explicit-overlap
+  (let [{:keys [document atoms]} (construction/ring m/blank {:at [50 65] :size 6})
+        options {:ends [(atoms 0) (atoms 3)] :elements [:O] :side :left}
+        graphic (fn [fill]
+                  (first (svg-artwork/from-source
+                          (str "<svg xmlns='http://www.w3.org/2000/svg' width='100pt' height='100pt' viewBox='0 0 100 100'>"
+                               "<rect x='2' y='2' width='96' height='96' stroke='#61745E' fill='" fill "'/></svg>"))))
+        frame (assoc-in document [:objects 100] (graphic "none"))
+        solid (assoc-in document [:objects 100] (graphic "#61745E"))
+        bridge-positions (fn [{:keys [document atoms]}]
+                           (mapv #(get-in document [:nodes % :pos]) atoms))
+        geometry (bridge-positions (bridges/bridge document options))]
+    (is (= geometry (bridge-positions (bridges/bridge frame options))))
+    (is (thrown-with-msg? js/Error #"Bridge would overlap foreground artwork" (bridges/bridge solid options)))
+    (is (thrown-with-msg? js/Error #"Bridge would overlap foreground artwork" (bridges/bridge solid (dissoc options :side))))
+    (is (= geometry (bridge-positions (bridges/bridge solid (assoc options :allow-overlap? true)))))))
 
 (deftest fitted-aryl-links-retain-their-chemistry-in-native-saves
   (let [source (cdxml/read (fs/readFileSync "test/fixtures/transfer/aryl-ether-links.cdxml" "utf8"))

@@ -327,9 +327,61 @@
       (m/edit-atom document id (atoms/update-node node {:label nil}))
       document)))
 
+(defn- build-path [document [a b :as ends] elements {:keys [points side]} link?]
+  (let [replaced (construction/hydrogen-replacements document (zipmap ends [1 1]))
+        [document ids] (reduce (fn [[doc ids] [point element]]
+                                 (let [[doc id] (m/add-atom doc point {:elem element})]
+                                   [doc (conj ids id)]))
+                               [document []] (map vector (subvec points 1 (dec (count points))) elements))
+        [document bonds] (reduce (fn [[doc bonds] [a b]]
+                                   [(m/connect doc a b) (conj bonds (m/next-id doc))])
+                                 [document []] (segments (into [a] (conj ids b))))]
+    {:document (reduce refresh-bridgehead (reduce-kv construction/consume-hydrogens document replaced) ends)
+     :atoms ids :bonds bonds :side side :link? link? :replaced-hydrogens replaced
+     :selection (into (set (map #(vector :nodes %) ids)) (map #(vector :bonds %)) bonds)}))
+
+(defn- bridge-ink [{:keys [document bonds atoms]}]
+  (concat (for [id bonds
+                [tag {:keys [x1 y1 x2 y2 stroke-width]}] (drawing/bond-primitives (drawing/bond document id))
+                :when (= :line tag)
+                :let [axis [[x1 y1] [x2 y2]] radius (/ stroke-width 2)]]
+            {:axis axis :radius radius :box (v/segment-box axis radius)})
+          (for [id atoms :let [{[a b] :box :keys [runs]} (drawing/label-layout document id)]
+                :when (seq runs)]
+            {:box (into a b)})))
+
+(defn- choose-path [paths build document length flip? allow-overlap?]
+  (let [paths (map (fn [path]
+                     (assoc path :placement
+                            (delay (let [result (build path)
+                                         marks (bridge-ink result)]
+                                     {:result result :marks marks
+                                      :artwork (drawing/foreground-artwork-contact document marks)}))))
+                   paths)
+        pitch-error (fn [{:keys [points]}] (abs (- (v/distance (first points) (second points)) length)))
+        preferred (fn [paths]
+                    (when-let [first-path (first paths)]
+                      ;; Reroute around artwork within the same crossing count and near the fitted
+                      ;; bond length. A large detour would turn a bridge into a different projection.
+                      (let [crossings (first (:rank first-path))
+                            pitch-limit (+ (pitch-error first-path) (* 0.25 length))
+                            comparable (filter #(<= (pitch-error %) pitch-limit)
+                                               (take-while #(= crossings (first (:rank %))) paths))]
+                        (or (first (remove #(seq (:artwork @(:placement %))) comparable)) first-path))))
+        base (if (and allow-overlap? (not flip?)) (first paths) (preferred paths))
+        choice (if (and flip? base)
+                 (preferred (filter #(= (opposite-side (:side base)) (:side %)) paths))
+                 base)]
+    (when choice
+      (let [{:keys [result marks artwork]} @(:placement choice)]
+        (when (and (not allow-overlap?) (seq artwork))
+          (throw (ex-info "Bridge would overlap foreground artwork"
+                          {:bridge-collision {:marks marks :artwork artwork}})))
+        result))))
+
 (defn bridge
   "Fit one to six new atoms between two existing atoms, with both ends fixed."
-  [document {:keys [ends length elements side flip?] :or {length 1}}]
+  [document {:keys [ends length elements side flip? allow-overlap?] :or {length 1}}]
   (when-not (and (js/Number.isInteger length) (<= 1 length max-atoms))
     (throw (ex-info "A bridge needs between 1 and 6 new atoms" {})))
   (when-not (and (= 2 (count ends)) (= 2 (count (distinct ends))) (every? (:nodes document) ends))
@@ -354,23 +406,9 @@
           sides (if side [side] [:left :right])
           candidates (if link?
                        (link-paths document ends from to elements style obstructions sides)
-                       (fitted-paths from to elements style obstructions sides))
-          best (first candidates)
-          {:keys [points side]} (if (and flip? best)
-                                  (first (filter #(= (opposite-side (:side best)) (:side %)) candidates))
-                                  best)]
-      (when-not points
-        (throw (ex-info (if link?
-                         "No clear path. Try the other side, a different length or moving one molecule."
-                         "There is no clear space for this bridge. Try fewer atoms or the other side.") {})))
-      (let [replaced (construction/hydrogen-replacements document (zipmap ends [1 1]))
-            [document ids] (reduce (fn [[doc ids] [point element]]
-                                     (let [[doc id] (m/add-atom doc point {:elem element})]
-                                       [doc (conj ids id)]))
-                                   [document []] (map vector (subvec points 1 (dec (count points))) elements))
-            [document bonds] (reduce (fn [[doc bonds] [a b]]
-                                       [(m/connect doc a b) (conj bonds (m/next-id doc))])
-                                     [document []] (segments (into [a] (conj ids b))))]
-        {:document (reduce refresh-bridgehead (reduce-kv construction/consume-hydrogens document replaced) ends)
-         :atoms ids :bonds bonds :side side :link? link? :replaced-hydrogens replaced
-         :selection (into (set (map #(vector :nodes %) ids)) (map #(vector :bonds %)) bonds)}))))
+                       (fitted-paths from to elements style obstructions sides))]
+      (or (choose-path candidates #(build-path document ends elements % link?) document
+                       (:bond-length style) flip? allow-overlap?)
+          (throw (ex-info (if link?
+                           "No clear path. Try the other side, a different length or moving one molecule."
+                           "There is no clear space for this bridge. Try fewer atoms or the other side.") {}))))))

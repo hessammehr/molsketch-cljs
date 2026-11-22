@@ -11598,6 +11598,85 @@ test("build, adjust, export and reopen a bridged alcohol with the pointer", asyn
   }
 });
 
+test("fit a bridge on the clear side of an imported foreground panel", async t => {
+  const { page, canvas, tools, tool, point, click, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(365, 250);
+  await countBonds(6);
+  const original = await lineGeometry(canvas);
+  const start = await point([329, 250]), end = await point([401, 250]);
+  const status = page.getByRole("status");
+  const preview = canvas.locator("[data-bridge-preview]");
+  const blocked = canvas.locator("[data-bridge-artwork]");
+  const arm = async () => {
+    await tool("Ring");
+    await page.getByRole("button", { name: "Build bridge", exact: true }).click();
+  };
+  const begin = async () => {
+    await page.mouse.move(...start);
+    await page.mouse.down();
+    await page.mouse.move(...end, { steps: 4 });
+  };
+  const bridgeSide = async expected => {
+    await preview.waitFor();
+    await countBonds(8);
+    const axis = original[0][1];
+    const points = (await lineGeometry(canvas)).slice(6).flatMap(line => [line[1], line[3]]);
+    assert.ok(points.some(y => expected * (y - axis) > 2), "the preview should use the expected side");
+    assert.ok(points.every(y => expected * (y - axis) >= -0.001), "all new bonds should stay on that side");
+  };
+
+  await arm();
+  await begin();
+  await bridgeSide(-1);
+  const baseline = await lineGeometry(canvas);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await countBonds(6);
+
+  const panel = await dropTemplatePanel(page, canvas, await point([365, 224]), 16, 20);
+  const panelPosition = await panel.getAttribute("transform");
+  await arm();
+  await begin();
+  await bridgeSide(1);
+  const clear = await lineGeometry(canvas);
+  assert.deepEqual(clear.slice(0, 6), original);
+
+  await page.keyboard.down("Shift");
+  await blocked.waitFor();
+  await countBonds(6);
+  await status.getByText(/Bridge would overlap foreground artwork/).waitFor();
+  await screenshot(page, "bridge-artwork-blocked.png");
+  await page.keyboard.down("Alt");
+  await bridgeSide(-1);
+  assert.deepEqual(await lineGeometry(canvas), baseline);
+  await page.keyboard.up("Alt");
+  await blocked.waitFor();
+  await page.keyboard.up("Shift");
+  await bridgeSide(1);
+  await screenshot(page, "bridge-artwork-clear.png");
+  await page.mouse.up();
+  await status.getByText("Bridge added", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), clear);
+  assert.equal(await panel.getAttribute("transform"), panelPosition);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(6);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(8);
+  assert.deepEqual(await lineGeometry(canvas), clear);
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await saveChainFixture(page, tools, "bridge-clear-of-artwork", format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(8);
+    assert.equal((await saveChainFixture(page, tools, "bridge-clear-of-artwork", "smiles")).buffer.toString().trim(),
+      "C1CC2CCC1C2");
+  }
+});
+
 test("bridge two explicit NH labels and retain both nitrogen bridgeheads", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   await tool("Ring");

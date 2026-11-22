@@ -987,7 +987,7 @@
 (defn bridge-overlay [document state zoom]
   (let [{:keys [start end]} (:bridge state)
         start (or (get-in state [:gesture :bridge-start]) start)
-        {preview :document {:keys [ends]} :options :keys [bonds]} (editor/bridge-preview state)
+        {preview :document {:keys [ends]} :options :keys [bonds bridge-collision]} (editor/bridge-preview state)
         document (or preview document)
         colour "#367d80"]
     [:g {:aria-hidden true}
@@ -995,6 +995,20 @@
        [:g {:data-bridge-preview true}
         (for [id bonds]
           (with-meta (bond-highlight preview id colour) {:key id}))])
+     (when-let [{:keys [marks artwork]} bridge-collision]
+       (let [amber "#A86B00"
+             dash (str (/ 4 zoom) " " (/ 3 zoom))]
+         [:g {:data-bridge-preview "blocked" :stroke amber}
+          (for [[i {:keys [axis box]}] (map-indexed vector marks)]
+            ^{:key i}
+            (if-let [[from to] axis]
+              (drawing/line from to {:stroke-dasharray dash})
+              (text-highlight box zoom nil amber)))
+          (for [id artwork
+                :let [box (or (:box (picking/painted-svg-outline (get-in document [:objects id])))
+                              (picking/object-box document id))]]
+            ^{:key id}
+            [:g {:data-bridge-artwork id} (text-highlight box zoom id amber)])]))
      (for [[label id] [["start" start] ["end" (or end (second ends))]]
            :let [[x y] (get-in document [:nodes id :pos])] :when x
            :let [{:keys [runs box]} (drawing/label-layout document id)]]

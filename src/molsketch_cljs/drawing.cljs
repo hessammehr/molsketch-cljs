@@ -1411,17 +1411,20 @@
         (.set foreground-ink-cache document ink)
         ink)))
 
+(defn foreground-artwork-contact [document marks]
+  (when-let [ink (not-empty (foreground-ink document))]
+    (into #{}
+          (keep (fn [[id regions]]
+                  (when (some (fn [mark] (some #(ink-contact? mark %) regions)) marks)
+                    id)))
+          ink)))
+
 (defn foreground-artwork-across
   ([document axes radius]
    (foreground-artwork-across document (map #(vector % radius) axes)))
   ([document strokes]
-   (when-let [ink (not-empty (foreground-ink document))]
-     (let [strokes (mapv (fn [[axis radius]] {:axis axis :radius radius :box (v/segment-box axis radius)}) strokes)]
-       (into #{}
-             (keep (fn [[id regions]]
-                     (when (some (fn [stroke] (some #(ink-contact? stroke %) regions)) strokes)
-                       id)))
-             ink)))))
+   (foreground-artwork-contact document
+     (map (fn [[axis radius]] {:axis axis :radius radius :box (v/segment-box axis radius)}) strokes))))
 
 (defonce ^:private bond-ink-boxes (js/WeakMap.))
 
