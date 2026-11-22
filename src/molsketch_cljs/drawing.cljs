@@ -662,9 +662,8 @@
           :else display)))
 
 (defn bond-separation [document bond]
-  (let [[a b] (m/ends bond) s (style document bond)
-        length (v/distance (get-in document [:nodes a :pos]) (get-in document [:nodes b :pos]))
-        base (or (:bond-spacing-abs s) (* length (:bond-spacing s)))
+  (let [s (style document bond)
+        base (m/stroke-gap s (m/bond-length document bond))
         widths (for [i [0 1]] (if (= :bold (stroke-display bond i)) (:bold-width s) (:line-width s)))]
     (max 0 (+ base (if (#{2 1.5} (:order bond)) (/ (apply - widths) 2) 0)))))
 
@@ -1612,7 +1611,7 @@
 
 (defonce ^:private bond-ink-boxes (js/WeakMap.))
 
-(defn- bond-ink-box [shape]
+(defn bond-ink-box [shape]
   (when shape
     (if (.has bond-ink-boxes shape)
       (.get bond-ink-boxes shape)

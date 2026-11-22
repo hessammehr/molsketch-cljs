@@ -47,6 +47,26 @@
           :font "Helvetica" :font-size 10 :color "#000000"}
          (:style m/blank))))
 
+(deftest sampling-a-bond-copies-stroke-settings-and-keeps-chemical-attributes
+  (let [target {:nodes #{1 2} :ends [2 1] :order 2 :display :dash :display2 :solid
+                :double-side -1 :style {:line-width 0.75 :bond-spacing-abs 1.8 :font "Helvetica"}}
+        sample {:nodes #{2 3} :ends [2 3] :order 3
+                :style {:color "#3B7E88" :bold-width 2.5 :margin 2 :hash-spacing 2.25 :bond-spacing 0.2}}
+        doc (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [15 0]} 3 {:pos [15 20]}}
+                           :bonds {4 target 5 sample})
+        matched (m/match-bond-style doc 4 5)
+        bond (get-in matched [:bonds 4])
+        style (:style bond)]
+    (is (= (dissoc target :style) (dissoc bond :style)))
+    (is (= (:nodes doc) (:nodes matched)))
+    (is (= sample (get-in matched [:bonds 5])))
+    (is (= {:color "#3B7E88" :bold-width 2.5 :margin 2 :hash-spacing 2.25
+            :font "Helvetica" :bond-spacing-abs 4} style))
+    (is (identical? matched (m/match-bond-style matched 4 5)))
+    (is (= 1.8 (get-in (m/match-bond-style (assoc-in doc [:bonds 5 :order] 1) 4 5)
+                        [:bonds 4 :style :bond-spacing-abs])))
+    (is (thrown-with-msg? js/Error #"Choose another bond" (m/match-bond-style doc 4 4)))))
+
 (deftest lone-pair-directions-follow-the-atom-transform
   (let [pair {:symbol :lone-pair :offset [0 -6] :separation [3 0]}
         doc (assoc-in ethanol [:nodes 3 :chemical-symbols] [pair])

@@ -523,6 +523,40 @@
       (restyle-aromatic document styled selection (:color properties))
       styled)))
 
+(defn bond-length [document bond]
+  (apply v/distance (map #(get-in document [:nodes % :pos]) (ends bond))))
+
+(defn stroke-gap [style length]
+  (or (:bond-spacing-abs style) (* length (:bond-spacing style))))
+
+(defn match-bond-style [document id reference-id]
+  (let [target (get-in document [:bonds id])
+        reference (get-in document [:bonds reference-id])]
+    (when-not (and target reference (not= id reference-id))
+      (throw (ex-info "Choose another bond to sample its stroke settings" {})))
+    (let [before (:style target)
+          source (:style reference)
+          fields [:color :line-width :bold-width :margin :hash-spacing]
+          after (merge (apply dissoc before fields) (select-keys source fields))
+          after (if (and (> (:order target 1) 1) (> (:order reference 1) 1))
+                  (let [spacing [:bond-spacing :bond-spacing-abs]
+                        sampled (inherit-style (inherit-style reference-style (:style document)) source)
+                        length (bond-length document reference)]
+                    (merge (apply dissoc after spacing)
+                           (if (or (:bond-spacing-abs sampled)
+                                   (< (abs (- length (bond-length document target))) 1e-8))
+                             (select-keys source spacing)
+                             {:bond-spacing-abs (stroke-gap sampled length)})))
+                  after)]
+      (if (= (not-empty before) (not-empty after))
+        document
+        (let [item [:bonds id]
+              ;; Reuse the bond colour operation so partial ring recolouring
+              ;; keeps the existing delocalisation circle colour.
+              document (if (= (:color before) (:color after)) document
+                           (style-items document [item] {:color (:color after)}))]
+          (update-in document item #(if (seq after) (assoc % :style after) (dissoc % :style))))))))
+
 (defn retain-groups [document]
   (if-let [groups (not-empty (groups/retain (:groups document) (all-items document)))]
     (assoc document :groups groups) (dissoc document :groups)))
@@ -857,16 +891,15 @@
 (defn preserve-multiple-bond-spacing
   "Keep the stroke gap of surviving multiple bonds when their axes change length."
   [before after ids]
-  (let [defaults (inherit-style reference-style (:style before))
-        length (fn [doc bond] (apply v/distance (map #(get-in doc [:nodes % :pos]) (ends bond))))]
+  (let [defaults (inherit-style reference-style (:style before))]
     (reduce-kv (fn [doc id bond]
                  (let [style (when (and (> (:order bond 1) 1) (some ids (:nodes bond)))
                                (inherit-style defaults (:style bond)))]
                    (if (and style (nil? (:bond-spacing-abs style)))
-                     (let [previous (length before bond)
-                           current (length after bond)]
+                     (let [previous (bond-length before bond)
+                           current (bond-length after bond)]
                        (if (< (abs (- previous current)) 1e-8) doc
-                         (let [gap (* previous (:bond-spacing style))
+                         (let [gap (stroke-gap style previous)
                                relative (when (> current 1e-8) (/ gap current))]
                            ;; Keep the existing gap in points. A bond-level percentage
                            ;; also gives ChemDraw the same gap at the new bond length.

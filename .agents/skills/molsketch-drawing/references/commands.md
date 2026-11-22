@@ -96,6 +96,7 @@ Pass `--properties` to the headless CLI to add `molecular-properties` to the sna
 | `align` | `mode:left|center|right|top|middle|bottom`, optional `items` and stationary reference `to:[kind,idOrAlias]`; moves selected fragments and drawing objects rigidly |
 | `orient-bond` | `bond` ID or alias and `mode:horizontal|vertical|parallel`. For `parallel`, supply a stationary bond ID or alias in `to`. Rotates the complete molecule and its grouped artwork about the bond midpoint. |
 | `match-bond-length` | `bond` ID or alias and stationary bond ID or alias in `to`. Scales the complete source molecule and its grouped artwork around the source bond midpoint. Keeps the source direction and the reference geometry. |
+| `match-bond-style` | Apply colour, widths, label margin, and hash spacing from the bond in `to` to `bond`. Use IDs or aliases. Matches spacing in points when both bonds have multiple strokes. Keeps coordinates, bond order, and stereo depiction. |
 | `distribute` | `axis:x|y`, optional `items` and nonnegative `gap` in points. Space at least two rigid molecules, groups, or objects from the first item's edge. Without a gap, use the selected span if it fits. |
 | `style` | `properties`, optional `items`; `scope:"document"` changes document defaults instead |
 | `delete` | optional `items`; deleting atoms also removes incident bonds |

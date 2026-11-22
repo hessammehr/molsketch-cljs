@@ -166,7 +166,8 @@
     (:alternative-edit state) (assoc :message "R-group cancelled")
     (:stereocentre-edit state) (assoc :message "Stereocentre edit cancelled")
     (:nudge state) (assoc :message "Move cancelled")
-    (:alignment state) (assoc :message "Alignment cancelled")
+    (:alignment state) (assoc :message (if (= :stroke-style (get-in state [:alignment :mode]))
+                                        "Stroke match cancelled" "Alignment cancelled"))
     (:branch-edit state) (assoc :message (case (get-in state [:branch-edit :operation])
                                            :flip-alkene "Alkene flip cancelled"
                                            :reflect "Branch reflection cancelled"
@@ -929,11 +930,21 @@
     (assoc state :alignment {:base (document state) :selection (:selection state) :mode :center}
            :tool :select :hover nil :message nil)))
 
+(def bond-match-modes #{:length :stroke-style})
+
+(defn- preview-stroke-match [document bond reference]
+  (let [styled (m/match-bond-style document bond reference)
+        edited (reflow-annotations document styled)]
+    {:document (reaction-geometry/follow-edited-participants document edited)
+     :selection (m/expand-selection document #{[:bonds bond]})
+     :reference-box (drawing/bond-ink-box (get (drawing/bond-artwork document) reference))
+     :stroke-style? true}))
+
 (defn- preview-alignment [state point]
   (let [{:keys [base selection mode target bond] :as draft} (:alignment state)
         radius (pointer-radius (:view state))
         pointed (cond
-                  (and bond (not (arrange/bond-reference-modes mode))) :axis
+                  (and bond (#{:horizontal :vertical} mode)) :axis
                   (and bond point) (when-let [id (visible-bond-at base point radius)] [:bonds id])
                   point (hit base point radius (complement selection/painted-svg-outline)))]
     (if (= pointed target) state
@@ -942,9 +953,10 @@
                (if pointed
                  (try
                    (assoc draft :preview
-                          (if bond
-                            (arrange/bond-alignment base bond mode (when (vector? pointed) (second pointed)))
-                            (arrange/alignment base selection mode #{pointed})))
+                          (cond
+                            (= mode :stroke-style) (preview-stroke-match base bond (second pointed))
+                            bond (arrange/bond-alignment base bond mode (when (vector? pointed) (second pointed)))
+                            :else (arrange/alignment base selection mode #{pointed})))
                    (catch :default error (assoc draft :error (.-message error))))
                  draft))))))
 
@@ -962,9 +974,10 @@
   (let [{:keys [base preview bond mode]} (:alignment state)]
     (cond
       (not= base (get-in state [:history :present]))
-      (assoc (cancel state) :message "The drawing changed. Start alignment again.")
+      (assoc (cancel state) :message "The drawing changed. Start the edit again.")
       preview (assoc (commit state (:document preview)) :selection (:selection preview)
-                     :message (cond (= :length mode) "Molecule scaled to match bond length"
+                     :message (cond (= :stroke-style mode) "Bond stroke settings matched"
+                                    (= :length mode) "Molecule scaled to match bond length"
                                     bond "Molecule oriented"
                                     :else "Selection aligned"))
       :else state)))

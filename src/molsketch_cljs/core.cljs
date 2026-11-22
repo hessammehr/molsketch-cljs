@@ -778,7 +778,7 @@
             (:reaction-extension state) (placement-key session event key lower command finish-extension!)
             (:alignment state)
             (if-let [orientation (when (and (not command) (get-in state [:alignment :bond])
-                                           (not= :length (get-in state [:alignment :mode])))
+                                           (not (editor/bond-match-modes (get-in state [:alignment :mode]))))
                                    ({"h" :horizontal "v" :vertical "p" :parallel} lower))]
               (do (swap! app-state editor/set-alignment-mode orientation) true)
               (placement-key session event key lower command finish-alignment!))
@@ -972,17 +972,19 @@
                                    caption? "Resize text · Alt from centre · Shift for 10% steps"
                                    :else "Drag to resize · Alt from centre · Shift for 10% steps")]]))])]))
 
-(defn alignment-overlay [{:keys [reference-box reference-bond lengths] {[a b] :ends} :guide} zoom]
+(defn alignment-overlay [{:keys [reference-box reference-bond lengths stroke-style?] {[a b] :ends} :guide} zoom]
   (let [pad (/ 3 zoom)]
     [:g {:pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.25 zoom) :fill "none"}
      (when-let [[left top right bottom] reference-box]
        [:rect {:x (- left pad) :y (- top pad) :width (+ (- right left) (* 2 pad))
-               :height (+ (- bottom top) (* 2 pad)) :rx pad :data-alignment-target true}])
+               :height (+ (- bottom top) (* 2 pad)) :rx pad :data-alignment-target true
+               :data-bond-style-reference (when stroke-style? true)}])
      (when-let [[from to] reference-bond]
        (drawing/line from to {:stroke-width (/ 5 zoom) :stroke-linecap "round" :opacity 0.45
                               :data-orientation-reference (when-not lengths true)
                               :data-bond-length-reference (when lengths true)}))
-     (drawing/line a b {:stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom)) :data-alignment-guide true})]))
+     (when (and a b)
+       (drawing/line a b {:stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom)) :data-alignment-guide true}))]))
 
 (defn spacing-overlay [{:keys [axis guides]} zoom]
   (let [tick (assoc [0 0] (if (= :x axis) 1 0) (/ 4 zoom))]
@@ -2491,10 +2493,12 @@
      [shortcuts-menu]]]])
 
 (defn alignment-controls [{:keys [app-state svg-element] :as session} {:keys [mode bond preview]}]
-  [:div.tool-controls {:role "group" :aria-label (cond (= mode :length) "Match bond length"
+  [:div.tool-controls {:role "group" :aria-label (cond (= mode :stroke-style) "Match bond stroke"
+                                                      (= mode :length) "Match bond length"
                                                       bond "Orient by bond"
                                                       :else "Align to artwork")}
    (cond
+     (= mode :stroke-style) nil
      (= mode :length)
      (when-let [[before after] (:lengths preview)]
        [:span (str (.toFixed before 2) " → " (.toFixed after 2) " pt")])
@@ -2508,7 +2512,7 @@
       [["center" "Horizontal centres"] ["left" "Left edges"] ["right" "Right edges"]
        ["middle" "Vertical centres"] ["top" "Top edges"] ["bottom" "Bottom edges"]]
       #(swap! app-state editor/set-alignment-mode (keyword %))])
-   (when (and bond (not (arrange/bond-reference-modes mode)))
+   (when (#{:horizontal :vertical} mode)
      [:button {:type "button" :title "Enter" :disabled (nil? preview)
                :on-click #(finish-alignment! session true)} "Apply"])
    [:button {:type "button" :title "Esc" :on-click #(finish-alignment! session false)} "Cancel"]])
@@ -3139,7 +3143,16 @@
           (cond
             (:alternative-edit state) [alternative-overlay document (:alternative-edit state) zoom]
             spacing [spacing-overlay spacing zoom]
-            alignment (when aligned [alignment-overlay aligned zoom])
+            alignment
+            [:<>
+             (when (= :stroke-style (:mode alignment))
+               (let [bond (get-in document [:bonds (:bond alignment)])]
+                 [:g {:pointer-events "none" :fill "none" :stroke "#367d80" :stroke-width (/ 1.2 zoom)
+                      :data-bond-style-target (:bond alignment)}
+                  (for [id (m/ends bond)
+                        :let [[x y] (get-in document [:nodes id :pos])]]
+                    ^{:key id} [:circle {:cx x :cy y :r (/ 3.5 zoom)}])]))
+             (when aligned [alignment-overlay aligned zoom])]
             branch (when (:side branch) [branch-overlay document branch zoom])
             (:reaction-edit state) [reaction-panel/overlay document (:reaction-edit state) zoom (editor/map-gesture state)]
             (:structure-search state)
@@ -3246,10 +3259,13 @@
              (:error alignment)
              (when alignment
                (cond
+                 (= :stroke-style (:mode alignment))
+                 (if aligned "Click or press Enter to match strokes · Esc cancels"
+                     "Point at another bond to preview its stroke settings")
                  (= :length (:mode alignment))
                  (if aligned "Click or press Enter to match bond length · Esc cancels"
                      "Point at a stationary bond to preview matching its length")
-                 (and (:bond alignment) (not (arrange/bond-reference-modes (:mode alignment)))) "Apply or press Enter to orient the molecule"
+                 (#{:horizontal :vertical} (:mode alignment)) "Apply or press Enter to orient the molecule"
                  aligned "Click or press Enter to align · Esc cancels"
                  (:bond alignment) "Point at a stationary bond to preview matching its angle"
                  :else "Point at stationary artwork to preview alignment"))

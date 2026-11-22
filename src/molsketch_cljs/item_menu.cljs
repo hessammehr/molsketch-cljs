@@ -268,7 +268,11 @@
         [:button {:type "button" :role "menuitem"
                   :on-click #(do (swap! app-state editor/begin-bond-alignment (second target) :length)
                                  (close! session))}
-         "Match bond length…"]])
+         "Match bond length…"]
+        [:button {:type "button" :role "menuitem"
+                  :on-click #(do (swap! app-state editor/begin-bond-alignment (second target) :stroke-style)
+                                 (close! session))}
+         "Match bond stroke…"]])
      (when (and (not atom?) (arrange/insertion-site document (second target)))
        [:button {:type "button" :role "menuitem"
                  :on-click #(choose (fn [] (swap! app-state editor/begin-bond-insertion (second target))) false)}

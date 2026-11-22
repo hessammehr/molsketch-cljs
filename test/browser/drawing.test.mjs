@@ -9861,6 +9861,158 @@ test("match a fused reactant to a stationary bond without rotating it", async t 
   }
 });
 
+test("sample another bond's stroke settings and keep the drawn alkene editable", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const bonds = canvas.locator("[data-bond]");
+  const status = page.getByRole("status");
+  const file = tools.getByText("File", { exact: true });
+  const save = format => saveChainFixture(page, tools, "matched-bond-stroke", format);
+  const controls = page.getByRole("group", { name: "Match bond stroke" });
+  const markedSample = canvas.locator("[data-bond-style-reference]");
+  const middle = bond => bond.locator("line").first().evaluate(line => {
+    const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const measure = () => bonds.evaluateAll(items => items.map(bond => [...bond.querySelectorAll("line")].map(line => ({
+    ends: ["x1", "y1", "x2", "y2"].map(k => line[k].baseVal.value),
+    width: Number(line.getAttribute("stroke-width")), colour: line.getAttribute("stroke"),
+  }))));
+  const gap = strokes => Math.abs(strokes[1].ends[1] - strokes[0].ends[1]);
+
+  await tool("Double bond");
+  await page.keyboard.down("Alt");
+  await drag([265, 422], [375, 422]);
+  await drag([630, 322], [765, 322]);
+  await page.keyboard.up("Alt");
+  await countBonds(2);
+  await tool("Bond");
+  await drag([265, 422], [233, 405]);
+  await drag([375, 422], [406, 439]);
+  await countBonds(4);
+  await tool("Select");
+
+  const target = bonds.nth(0), sample = bonds.nth(1);
+  for (const bond of [target, sample]) {
+    await page.mouse.move(...await middle(bond));
+    await canvas.press("c");
+  }
+  await page.mouse.move(...await middle(sample));
+  await canvas.press("Enter");
+  const inspector = page.getByRole("dialog", { name: "Edit bond" });
+  await inspector.getByText("Dimensions", { exact: true }).click();
+  for (const [label, value] of [["Line width (pt)", "1.6"], ["Bold width (pt)", "3.2"],
+    ["Label margin (pt)", "2.75"], ["Stroke spacing (pt or %)", "9%"]]) {
+    await inspector.getByLabel(label, { exact: true }).fill(value);
+  }
+  await inspector.getByRole("button", { name: "Apply", exact: true }).click();
+  const sampleColour = "#355CAB";
+  await page.mouse.click(...await middle(sample));
+  const colour = await openColours(tools, "Selection colour");
+  await colour.getByRole("button", { name: sampleColour, exact: true }).click();
+  await click(910, 520);
+  const initial = await measure();
+  const coordinate = await middle(target);
+  const reference = await middle(sample);
+  assert.notEqual(gap(initial[0]), gap(initial[1]));
+  const identity = (await save("smiles")).buffer.toString().trim();
+  assert.match(identity, /C\/C=C\/C/);
+  const open = async () => {
+    await page.mouse.click(...coordinate, { button: "right" });
+    await page.getByRole("menuitem", { name: "Match bond stroke…", exact: true }).click();
+    await controls.waitFor();
+    await canvas.locator("[data-bond-style-target]").waitFor({ state: "attached" });
+  };
+
+  await open();
+  await page.mouse.move(...reference);
+  await markedSample.waitFor({ state: "attached" });
+  const preview = await measure();
+  assert.deepEqual(preview.slice(1), initial.slice(1));
+  near(gap(preview[0]), gap(preview[1]));
+  assert.deepEqual(preview[0].map(({ width, colour }) => [width, colour]), [[1.6, sampleColour], [1.6, sampleColour]]);
+  await screenshot(page, "bond-stroke-match-preview.png");
+  await page.mouse.move(...await middle(target));
+  await markedSample.waitFor({ state: "detached" });
+  assert.deepEqual(await measure(), initial);
+  await page.mouse.move(...reference);
+  await markedSample.waitFor({ state: "attached" });
+  await canvas.press("Escape");
+  await controls.waitFor({ state: "detached" });
+  assert.deepEqual(await measure(), initial);
+
+  await open();
+  await page.mouse.click(...reference);
+  await status.getByText("Bond stroke settings matched", { exact: true }).waitFor();
+  assert.deepEqual(await measure(), preview);
+  await screenshot(page, "matched-bond-stroke.png");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await measure(), initial);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await measure(), preview);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  await open();
+  await page.mouse.move(...reference);
+  await markedSample.waitFor({ state: "attached" });
+  await canvas.press("Enter");
+  await status.getByText("Bond stroke settings matched", { exact: true }).waitFor();
+  assert.deepEqual(await measure(), preview);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  await click(910, 520);
+  await saveChainFixture(page, tools, "before-bond-stroke-match", "cdx");
+
+  await tools.getByText("Tools", { exact: true }).click();
+  await tool("Commands…");
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = async () => JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  const before = await snapshot();
+  const bond = Number(await target.getAttribute("data-bond")), to = Number(await sample.getAttribute("data-bond"));
+  await commands.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: before.revision, commands: [{ op: "match-bond-style", bond, to }],
+  }));
+  await commands.getByRole("button", { name: "Preview commands" }).click();
+  await commands.getByRole("img", { name: "After commands" }).waitFor();
+  assert.deepEqual(await measure(), initial);
+  await commands.getByRole("button", { name: "Apply commands" }).click();
+  await status.getByText("Applied 1 commands · one undo step", { exact: true }).waitFor();
+  const after = await snapshot();
+  const find = (state, id) => state.bonds.find(item => item.id === id);
+  const { style, ...chemistry } = find(after, bond);
+  const { style: oldStyle, ...beforeChemistry } = find(before, bond);
+  assert.deepEqual(chemistry, beforeChemistry);
+  assert.deepEqual(after.nodes, before.nodes);
+  assert.notDeepEqual(style, oldStyle);
+  assert.equal(style.margin, 2.75);
+  assert.equal(style["bold-width"], 3.2);
+  near(style["bond-spacing-abs"], gap(preview[1]));
+  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  assert.deepEqual(await measure(), preview);
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const download = await save(format);
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(download);
+    await countBonds(4);
+    const reopened = await measure();
+    for (const strokes of reopened.slice(0, 2)) {
+      near(gap(strokes), gap(preview[1]), 0.015);
+      for (const stroke of strokes) {
+        near(stroke.width, 1.6, 0.002);
+        assert.equal(stroke.colour.toUpperCase(), sampleColour);
+      }
+    }
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("orient a chiral reactant by a bond while its product stays fixed", async t => {
   const { page, canvas, tools, tool, drag, countBonds, point } = await drawing(t);
   const file = tools.getByText("File", { exact: true });
