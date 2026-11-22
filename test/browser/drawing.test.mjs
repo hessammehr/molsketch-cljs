@@ -12976,7 +12976,9 @@ test("draw, reverse and bend retrosynthesis arrows and reopen the native files",
   await click(735, 265);
   await countBonds(12);
   await arrowStyle(tools, "Retrosynthesis arrow");
+  await page.keyboard.down("Alt");
   await drag([245, 265], [640, 265]);
+  await page.keyboard.up("Alt");
   await drag([280, 480], [670, 480]);
   const strokeSelector = 'g[shape-rendering] path[fill="none"][stroke-width]';
   const strokes = canvas.locator(strokeSelector);
@@ -17180,6 +17182,94 @@ test("draw, link and reopen a two-step route with a fused ring and a mechanism a
   await chooser.selectOption("1");
   assert.equal(await chooser.locator("option").count(), 2);
   await products.waitFor();
+});
+
+test("draw, move, arrange and reopen a linked retrosynthetic route", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const shafts = canvas.locator('g[shape-rendering] path[fill="none"][stroke-width]');
+  const status = page.getByRole("status");
+  const save = format => saveChainFixture(page, tools, "linked-retrosynthetic-route", format);
+  const paths = () => shafts.evaluateAll(items => items.map(path => path.getAttribute("d")));
+  for (const [name, x] of [["Benzene", 190], ["Ring", 572], ["5-ring", 950]]) {
+    await tool(name);
+    await click(x, 350);
+  }
+  await countBonds(17);
+  await arrowStyle(tools, "Retrosynthesis arrow");
+  await page.getByText("Drag from target to precursor", { exact: false }).waitFor();
+  for (const [from, to] of [[255, 508], [636, 884]]) {
+    await page.mouse.move(...await point([from, 350]));
+    await page.mouse.down();
+    await page.mouse.move(...await point([to, 350]), { steps: 5 });
+    const product = canvas.locator('[data-arrow-participant="product"]');
+    const reactant = canvas.locator('[data-arrow-participant="reactant"]');
+    await product.waitFor();
+    await reactant.waitFor();
+    assert.ok((await product.boundingBox()).x < (await reactant.boundingBox()).x);
+    await page.mouse.up();
+    await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  }
+  await shafts.nth(5).waitFor({ state: "attached" });
+  const initial = await paths();
+  const identity = "C1CCCC1>>C1CCCCC1\nC1CCCCC1>>c1ccccc1";
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+
+  await tool("Select");
+  const ends = await Promise.all([lineEnd(canvas, 10, 1), lineEnd(canvas, 10, 2)]);
+  const middle = ends[0].map((value, axis) => (value + ends[1][axis]) / 2);
+  await page.mouse.dblclick(...middle);
+  await page.mouse.move(...middle);
+  await page.mouse.down();
+  await page.mouse.move(middle[0], middle[1] + 42, { steps: 5 });
+  await page.mouse.up();
+  const moved = await paths();
+  assert.equal(moved.length, 6);
+  assert.ok(moved.every((path, i) => path !== initial[i]), "both arrows follow the shared intermediate");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await paths(), initial);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await paths(), moved);
+
+  await page.mouse.click(...await shafts.first().evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  }));
+  await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  await scheme.getByRole("button", { name: "Arrange reaction", exact: true }).click();
+  await scheme.getByRole("button", { name: "Arrange reaction", exact: true, pressed: true }).waitFor();
+  const arranged = await paths();
+  assert.notDeepEqual(arranged, moved, await scheme.getByRole("status").textContent());
+  await scheme.getByRole("button", { name: "Apply scheme", exact: true }).click();
+  await scheme.waitFor({ state: "detached" });
+  assert.deepEqual(await paths(), arranged);
+
+  const xml = await save("cdxml");
+  const native = new DOMParser().parseFromString(xml.buffer.toString(), "application/xml");
+  const steps = [...native.getElementsByTagName("step")];
+  assert.equal(steps.length, 2);
+  assert.equal(steps[0].getAttribute("ReactionStepReactants"), steps[1].getAttribute("ReactionStepProducts"));
+  const arrows = [...native.getElementsByTagName("arrow")];
+  const x = (arrow, key) => Number(arrow.getAttribute(key).split(" ")[0]);
+  assert.equal(arrows.length, 2);
+  for (const arrow of arrows) assert.ok(x(arrow, "Tail3D") < x(arrow, "Head3D"));
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  await save("svg");
+  const binary = await save("cdx");
+  for (const file of [xml, binary]) {
+    await tools.getByText("File", { exact: true }).click();
+    await tool("New drawing");
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await countBonds(17);
+    await shafts.nth(5).waitFor({ state: "attached" });
+    assert.equal(await shafts.count(), 6);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+  await screenshot(page, "linked-retrosynthetic-route.png");
 });
 
 test("draw both reaction arrows in the gaps of a three-molecule route", async t => {

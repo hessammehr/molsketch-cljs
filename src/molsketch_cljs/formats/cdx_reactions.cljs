@@ -7,7 +7,8 @@
             [molsketch-cljs.formats.cdx-source :as source]
             [molsketch-cljs.formats.cdx-text :as text]
             [molsketch-cljs.model :as m]
-            [molsketch-cljs.reactions :as reactions]))
+            [molsketch-cljs.reactions :as reactions]
+            [molsketch-cljs.util :as v]))
 
 (def role-tags
   {:reactants 0xc01 :products 0xc02 :pluses 0xc03 :arrows 0xc04
@@ -19,9 +20,10 @@
 (def participant-tag-prefix "/molsketch/reaction-participant/")
 (def unassigned-tag-prefix "/molsketch/reaction-unassigned/")
 (def condition-tag-prefix "/molsketch/reaction-condition/")
+(def retro-roles-tag "/molsketch/reaction-retro-native-roles")
 (def tag-prefix-bytes (into {} (map #(vector % (text/utf8 %)))
                             [separator-tag-prefix step-order-tag-prefix follow-participants-tag
-                             participant-tag-prefix unassigned-tag-prefix condition-tag-prefix]))
+                             participant-tag-prefix unassigned-tag-prefix condition-tag-prefix retro-roles-tag]))
 
 (defn tag-name? [name]
   (some #(str/starts-with? name %) (keys tag-prefix-bytes)))
@@ -103,11 +105,19 @@
         (concat (when (seq entries) (cons [arrow (str prefix "a/" coordinates)] entries))
                 (when free-captions? [[arrow (str prefix "f/" coordinates)]]))))))
 
+(defn- retro-step? [document {:keys [arrows]}]
+  (and (seq arrows) (every? #(reactions/retrosynthetic? (get-in document [:objects %])) arrows)))
+
+(defn- native-step [document step]
+  ;; ChemDraw lists the tail participant first even on a retrosynthesis arrow.
+  (cond-> step (retro-step? document step) reactions/reverse-step))
+
 (defn- tags-for-step [document scheme rank ordered? tag-participants? free-captions?
                       {:keys [id arrows pluses follow-participants?] :as step}]
   (let [separator (str separator-tag-prefix id)
         arrow (reactions/single-participant-arrow document step)]
     (concat (when ordered? (map #(vector % (str step-order-tag-prefix scheme "/" rank)) arrows))
+            (when (retro-step? document step) (map #(vector % retro-roles-tag) arrows))
             (when (and arrow follow-participants?) [[arrow follow-participants-tag]])
             (when (and arrow tag-participants?) (participant-tags document arrow step))
             (condition-tags document free-captions? step)
@@ -526,7 +536,7 @@
   (when (= 1 (count arrows))
     (let [{:keys [cdx-path anchors] :as arrow} (get-in document [:objects (first arrows)])
           source (get-in tree cdx-path)
-          occupied (filter (comp seq step second) [[:from :reactants] [:to :products]])
+          occupied (filter (comp seq step second) (map vector [:from :to] (reactions/endpoint-roles arrow)))
           attached? (fn [[end _]] (contains? anchors end))]
       (and (anchors/standalone-marked? source)
            (not-any? (comp seq step) (concat m/reaction-condition-roles m/reaction-map-roles [:pluses]))
@@ -551,11 +561,32 @@
                     (assoc object :children remaining)))))]
       (visit tree))))
 
+(defn- legacy-retro-roles? [document {:keys [arrows reactants products]} native-retros]
+  (and (not-any? native-retros arrows) (seq reactants) (seq products)
+       (let [{:keys [from to]} (get-in document [:objects (first arrows)])
+             midpoint (v/scale (v/translate from to) 0.5)
+             axis (v/displacement from to)
+             projection #(v/inner-product axis (v/displacement midpoint (get-in document [:nodes % :pos])))]
+         ;; Older Molsketch exports wrote chemical roles directly. Keep those assignments
+         ;; when both sets of participants are clearly opposite the native convention.
+         (and (every? (comp pos? projection) (mapcat identity reactants))
+              (every? (comp neg? projection) (mapcat identity products))))))
+
 (defn read-schemes [tree document]
   (when-let [schemes (seq (filter #(= 0x800d (:tag %)) (source/objects tree)))]
     (let [index (project tree document)
+          native-retros (into #{} (keep (fn [{:keys [id children]}]
+                                          (when (some #(= "" (tag-suffix % retro-roles-tag)) children)
+                                            (get-in index [:objects id])))) (source/objects tree))
+          legacy? (volatile! false)
           models (into {} (keep (fn [{:keys [id children]}]
-                                  (let [steps (mapv #(when (= 0x800e (:tag %)) (read-step index %)) children)]
+                                  (let [steps (mapv (fn [child]
+                                                      (when (= 0x800e (:tag child))
+                                                        (when-let [step (read-step index child)]
+                                                          (if (and (retro-step? document step)
+                                                                   (legacy-retro-roles? document step native-retros))
+                                                            (do (vreset! legacy? true) step)
+                                                            (native-step document step))))) children)]
                                     (when (and (seq steps) (every? some? steps)) [id steps])))) schemes)
           ignored (into #{} (comp (filter (partial inferred-mechanism-step? tree document)) (map :id))
                         (mapcat val models))
@@ -571,7 +602,7 @@
                           (mapcat val restored))
           oriented (update-vals restored #(mapv orient-maps %))]
       {:schemes oriented :corrected-arrows corrected :restored-captions restored-captions :free-captions free-captions
-       :merged-routes? merged-routes?
+       :merged-routes? merged-routes? :legacy-retro-roles? @legacy?
        :reoriented-maps? (or maps-moved? (not= oriented restored)) :ignored-mechanism-steps ignored})))
 
 (defn- id-bytes [ids]
@@ -601,8 +632,9 @@
                   :when (get-in document [:objects id :arc])]
               id)))
 
-(defn write-map-order [tree schemes]
-  (let [steps (into {} (map (juxt :id identity)) (mapcat val schemes))]
+(defn write-map-order [tree document]
+  (let [steps (into {} (map (fn [step] [(:id step) (native-step document step)]))
+                    (mapcat val (:schemes document)))]
     (letfn [(visit [{:keys [id tag children] :as object}]
               (if-let [step (when (= 0x800e tag) (steps id))]
                 (reduce (fn [object role]
@@ -675,7 +707,8 @@
                          :let [original (originals id)
                                slots (vec (sort (keep :xml-index (:children original))))
                                children (mapv (fn [i step]
-                                                (let [child (dissoc (step-tree index step (templates (:id step))) :xml-index)]
+                                                (let [child (dissoc (step-tree index (native-step document step)
+                                                                              (templates (:id step))) :xml-index)]
                                                   (if-let [slot (get slots i)] (assoc child :xml-index slot) child)))
                                               (range) steps)
                                pages (set (map (:pages index) (mapcat source/references children)))]]

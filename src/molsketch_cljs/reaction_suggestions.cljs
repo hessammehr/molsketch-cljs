@@ -7,12 +7,12 @@
             [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.util :as v]))
 
-(defn- reaction-span [{:keys [kind from to arrow-type line-type head no-go]}]
+(defn- reaction-span [{:keys [kind from to arrow-type line-type head no-go] :as arrow}]
   (when (and (= kind :arrow) from to
-             (#{:normal :equilibrium} (or arrow-type :normal))
+             (reactions/participant-arrow-types (or arrow-type :normal))
              (not= :wavy line-type) (not= :none head)
              (not= :cross no-go) (> (v/distance from to) 1e-8))
-    [from to]))
+    {:endpoints [from to] :roles (reactions/endpoint-roles arrow)}))
 
 (defn shaft [{:keys [control control2 arc beziers] :as arrow}]
   (when-not (or control control2 arc (seq beziers))
@@ -75,16 +75,20 @@
               (recur (conj molecules next) (conj pluses (:object plus)) remaining))
             {:molecules molecules :pluses pluses}))))))
 
-(defn read-arrow [step shafts entries unit & [separated?]]
-  (when-let [endpoints (some shafts (:arrows step))]
+(defn- read-arrow [step shafts entries unit & [separated?]]
+  (when-let [{:keys [endpoints roles]} (some shafts (:arrows step))]
     (let [[along across length] (coordinates endpoints)
-          barriers (for [[id [from to]] (sort-by key shafts)
+          [tail-role head-role] roles
+          above-side (reactions/above-side (apply v/displacement endpoints))
+          barriers (for [[id {[from to] :endpoints}] (sort-by key shafts)
                          :when (and (not (some #{id} (:arrows step)))
                                     (every? #(<= (abs (across %)) (* 1.3 unit)) [from to]))]
                      {:kind :arrow :object id :point (v/scale (v/translate from to) 0.5) :outline [from to]})
           entries (mapv #(projected % along across) (concat entries barriers))]
-      {:reactants (read-side (side-entries entries 0 -1 unit) unit separated?)
-       :products (read-side (side-entries entries length 1 unit) unit separated?)
+      {tail-role (read-side (side-entries entries 0 -1 unit) unit separated?)
+       head-role (read-side (side-entries entries length 1 unit) unit separated?)
+       :tail-role tail-role
+       :above-side above-side
        :conditions (filter (fn [{:keys [kind along across]}]
                              (and (#{:caption :molecule} kind) (< 0 along length)
                                   (<= (* 0.45 unit) (abs across) (* 4.5 unit)))) entries)})))
@@ -102,15 +106,15 @@
                     (map (fn [[id box]] (positioned {:kind :plus :object id} box)))
                     pluses)}))
 
-(defn direct-roles [{:keys [shafts entries unit] :as context} id arrow source product]
+(defn direct-roles [{:keys [shafts entries unit plus-boxes]} id roles fitted tail head]
   ;; A clear lane can extend an explicit pick. It cannot replace the picked molecule.
-  (let [reading (when (and (seq (:plus-boxes context)) arrow)
-                  (read-arrow {:arrows [id]} (assoc shafts id (shaft arrow)) entries unit true))
-        sides (for [[role atoms] [[:reactants source] [:products product]]
+  (let [reading (when (and (seq plus-boxes) fitted)
+                  (read-arrow {:arrows [id]} (assoc shafts id (shaft fitted)) entries unit true))
+        sides (for [[role atoms] (map vector roles [tail head])
                     :let [chosen (vec (sort atoms))
                           {:keys [molecules pluses]} (get reading role)]]
                 (if (= chosen (:atoms (first molecules)))
-                  (let [ordered (if (= :reactants role) reverse identity)]
+                  (let [ordered (if (= (first roles) role) reverse identity)]
                     [role (vec (ordered (map :atoms molecules))) (ordered pluses)])
                   [role [chosen] []]))]
     (reduce (fn [roles [role atoms pluses]] (-> roles (assoc role atoms) (update :pluses into pluses))) {:pluses []} sides)))
@@ -166,10 +170,10 @@
           [key (:index (closest :cost unit claims))])))
 
 (defn condition-owners [readings unit participants]
-  (->> (for [[index reading] (map-indexed vector readings)
-             {:keys [atoms object across] :as entry} (:conditions reading)
+  (->> (for [[index {:keys [conditions above-side]}] (map-indexed vector readings)
+             {:keys [atoms object across] :as entry} conditions
              :when (not (participants atoms))]
-         (assoc entry :index index :role (if (neg? across) :above :below)
+         (assoc entry :index index :role (if (pos? (* across above-side)) :above :below)
                 :value (if atoms {:atoms atoms} {:object object})))
        (group-by :value) vals (keep (partial closest #(abs (:across %)) unit)) (group-by :index)))
 
@@ -186,7 +190,7 @@
                               :let [{:keys [molecules pluses]} (get reading role)
                                     atoms (mapv :atoms molecules)]
                               :when (and (seq atoms) (every? #(= index (owners [role %])) atoms))]
-                          [role (if (= role :reactants) (vec (reverse atoms)) atoms) pluses])]
+                          [role (if (= role (:tail-role reading)) (vec (reverse atoms)) atoms) pluses])]
               (when (= 2 (count sides))
                 (reduce (fn [result {:keys [role value]}] (update result role conj value))
                         (reduce (fn [result [role atoms pluses]]

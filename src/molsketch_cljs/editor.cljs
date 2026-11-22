@@ -1269,7 +1269,7 @@
         branch (when (and (= mode :move) (not atom) (not bond-only?))
                  (arrange/selected-branch doc moving))
         reaction-drag? (and (= :arrow mode) (not (curved-arrow-tool? state))
-                            (#{:normal :equilibrium} (:arrow-style state :normal)))
+                            (reactions/participant-arrow-types (:arrow-style state :normal)))
         reaction-source (when reaction-drag?
                           (reaction-geometry/participant doc (reaction-target doc point (get-in state [:view :zoom]))))
         reaction-end (when (= mode :arrow-handle)
@@ -2026,10 +2026,10 @@
       (let [arrow (assoc arrow :from start :to end)]
         (arrows/set-handle arrow :bend (arrows/bend-point arrow requested))))))
 
-(defn- reaction-link-preview [document {:keys [boxes reading conditions]} id arrow source product]
-  (let [link (reaction-geometry/arrow-between document boxes source product arrow)
+(defn- reaction-link-preview [document {:keys [boxes reading conditions]} id arrow tail head]
+  (let [link (reaction-geometry/arrow-between document boxes tail head arrow)
         reading @reading
-        roles (reaction-suggestions/direct-roles reading id (:arrow link) source product)
+        roles (reaction-suggestions/direct-roles reading id (reactions/endpoint-roles arrow) (:arrow link) tail head)
         participants (for [[kind role] [[:reactant :reactants] [:product :products]]
                            atoms (get roles role)]
                        {:kind kind :item atoms :box (boxes (set atoms))})

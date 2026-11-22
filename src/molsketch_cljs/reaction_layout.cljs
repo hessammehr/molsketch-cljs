@@ -75,10 +75,13 @@
       (into [] (mapcat (fn [[index mol]] (cond-> [mol] (at index) (conj (at index)))))
             (map-indexed vector molecules)))))
 
+(defn- points-backward? [step arrow]
+  (not= (:layout-left-role step :reactants) (first (reactions/endpoint-roles arrow))))
+
 (defn plus-lanes [document steps]
   (reduce (fn [lanes [index step]]
-            (let [{:keys [from to]} (get-in document [:objects (first (:arrows step))])
-                  axis (v/displacement from to)
+            (let [{:keys [from to] :as arrow} (get-in document [:objects (first (:arrows step))])
+                  axis (if (points-backward? step arrow) (v/displacement to from) (v/displacement from to))
                   center (v/scale (v/translate from to) 0.5)]
               (reduce (fn [lanes id]
                         (let [items (object-items id)
@@ -95,19 +98,24 @@
     (when-not (apply distinct? items)
       (throw (ex-info "Arrange a route where each molecule or drawing object has one position" {})))))
 
-(defn normalize-shaft [{:keys [from to] :as arrow} length height]
-  (let [[dx dy :as unit] (v/normalize (v/displacement from to) 1)
+(defn normalize-shaft [{:keys [from to] :as arrow} length height backward?]
+  (let [[start end] (if backward? [to from] [from to])
+        [dx dy :as unit] (v/normalize (v/displacement start end) 1)
         stretch (/ length (v/distance from to))
         local (fn [p]
-                (let [offset (v/displacement from p)]
+                (let [offset (v/displacement start p)]
                   [(* stretch (v/inner-product unit offset))
-                   (+ height (v/inner-product [(- dy) dx] offset))]))]
-    (assoc (m/transform-object arrow local) :from [0 height] :to [length height])))
+                   (+ height (v/inner-product [(- dy) dx] offset))]))
+        [tail head] (if backward? [length 0] [0 length])]
+    (assoc (m/transform-object arrow local) :from [tail height] :to [head height])))
 
-(defn parallel-shafts [document ids length gap]
-  (into {} (map-indexed (fn [index id]
-                         [id (normalize-shaft (get-in document [:objects id]) length
-                                              (* gap (- index (/ (dec (count ids)) 2))))])) ids))
+(defn parallel-shafts [document step length gap]
+  (let [ids (:arrows step)
+        middle (/ (dec (count ids)) 2)]
+    (into {} (map-indexed (fn [index id]
+                           (let [arrow (get-in document [:objects id])]
+                             [id (normalize-shaft arrow length (* gap (- index middle))
+                                                  (points-backward? step arrow))]))) ids)))
 
 (defn step-conditions [document step gap]
   (into {} (for [side [:above :below]]
@@ -118,7 +126,7 @@
         gap (* 0.55 unit)
         length (max (* 3 unit) (+ gap (max (:width above) (:width below))))
         items (into #{} (map #(vector :objects %)) ids)
-        local (update document :objects merge (parallel-shafts document ids length gap))
+        local (update document :objects merge (parallel-shafts document step length gap))
         [left top right bottom] (arrange/bounds local items)
         center (/ length 2)
         condition-width (max (:width above) (:width below))
@@ -274,7 +282,7 @@
   (let [length (v/distance from to)
         [cosine sine] (v/normalize (v/displacement from to) 1)
         gap (* 0.62 unit)
-        shafts (parallel-shafts document (:arrows step) length gap)
+        shafts (parallel-shafts document step length gap)
         items (into #{} (map #(vector :objects %)) (:arrows step))
         [_ top _ bottom] (arrange/bounds (update document :objects merge shafts) items)
         into-drawing (fn [[x y]] (v/translate from [(+ (* cosine x) (* (- sine) y)) (+ (* sine x) (* cosine y))]))
@@ -696,9 +704,14 @@
                             (and from to (> (v/distance from to) 1e-8)))) (:arrows step))
         (throw (ex-info "Give each arrow a tail and head before arranging the reaction" {}))))
     (let [unit (:bond-length (drawing/style document {}))
+          ;; Lay out a retrosynthetic route target-first while keeping the stored chemical roles.
+          layout-steps (if (every? #(reactions/retrosynthetic? (get-in document [:objects %])) (mapcat :arrows steps))
+                         (mapv #(assoc % :reactants (:products %) :products (:reactants %) :layout-left-role :products)
+                               (rseq steps))
+                         steps)
           route-arrows (into #{} (comp (mapcat :arrows) (map #(vector :objects %))) steps)
           {base :document with-attachments :restore} (mechanism-arrows/defer-anchored-arrows document route-arrows)
-          arranged (if (sequence? steps) (place-sequence base steps unit) (arrange-route base steps unit))
+          arranged (if (sequence? layout-steps) (place-sequence base layout-steps unit) (arrange-route base layout-steps unit))
           items (into #{} (mapcat reactions/step-items) steps)
           items (into items (m/attached-bracket-items arranged (m/selection-nodes arranged items)))
           positioned (with-attachments arranged)

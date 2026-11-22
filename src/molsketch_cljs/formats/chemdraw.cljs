@@ -25,6 +25,7 @@
             [molsketch-cljs.formats.cdx-symbols :as decorations]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.groups :as groups]
+            [molsketch-cljs.reactions :as reaction]
             [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.symbols :as symbols]
             [molsketch-cljs.typography :as typography]
@@ -697,7 +698,8 @@
             document (cond-> document (seq groups) (assoc :groups groups))
             document (anchors/restore tree (attach-brackets document tree fonts) symbol-attachments)
             document (alternatives/read-definitions tree document)
-            {:keys [schemes corrected-arrows restored-captions free-captions reoriented-maps? merged-routes? ignored-mechanism-steps]}
+            {:keys [schemes corrected-arrows restored-captions free-captions reoriented-maps? merged-routes?
+                    legacy-retro-roles? ignored-mechanism-steps]}
             (reactions/read-schemes tree document)
             document (cond-> document
                        (seq schemes) (assoc :schemes schemes)
@@ -717,7 +719,7 @@
                                 :items (into #{} (map #(vector :objects %)) free-captions)
                                 :message "Kept saved captions separate after ChemDraw added them to a reaction step."}))]
         (assoc document :cdx-source (cond-> {:tree tree :baseline document}
-                                      (or merged-routes? (seq corrected-arrows) (seq restored-captions) (seq free-captions))
+                                      (or merged-routes? legacy-retro-roles? (seq corrected-arrows) (seq restored-captions) (seq free-captions))
                                       (assoc :restored-reaction-roles? true)
                                       reoriented-maps? (assoc :reoriented-reaction-maps? true)
                                       (seq ignored-mechanism-steps) (assoc :ignored-mechanism-steps ignored-mechanism-steps)
@@ -1858,7 +1860,7 @@
                         (not (fills/legacy-depth? tree ring-fill-graphics))
                         (= baseline (dissoc document :cdx-source)))
                  (cond-> (stereo/normalize-tree tree)
-                   reoriented-reaction-maps? (reactions/write-map-order (:schemes document)))
+                   reoriented-reaction-maps? (reactions/write-map-order document))
                  (write-edited document))]
     (reactions/without-inferred-mechanism-steps output ignored-mechanism-steps)))
 
@@ -1878,9 +1880,11 @@
                     (cond
                       (not (linked owner)) (update group :children #(filterv (complement arrow-curves/carrier?) %))
                       (seq (arrow-curves/carrier-ids group)) group
-                      :else (arrow-curves/attach-carrier
-                             group (object-tree document resources (fresh-id)
-                                                (select-keys (objects owner) [:kind :from :to]))))))
+                      :else (let [arrow (objects owner)
+                                  carrier (select-keys arrow (if (reaction/retrosynthetic? arrow)
+                                                               [:kind :from :to :arrow-type :shaft-spacing :style]
+                                                               [:kind :from :to]))]
+                              (arrow-curves/attach-carrier group (object-tree document resources (fresh-id) carrier))))))
                 (visit [object]
                   (when-not (superseded (:id object))
                     (let [arrow (curves (:id object))]

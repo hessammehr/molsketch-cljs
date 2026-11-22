@@ -136,8 +136,8 @@
         length (v/len chord)]
     (when (> length 1e-8)
       (let [axis (v/scale chord (/ 1 length))
-            [nx ny :as normal] (arrows/normal axis)
-            above-side (if (or (neg? ny) (and (zero? ny) (neg? nx))) 1 -1)
+            normal (arrows/normal axis)
+            above-side (reactions/above-side axis)
             local (fn [p] (let [offset (v/displacement from p)]
                             [(v/inner-product axis offset) (v/inner-product normal offset)]))
             style (drawing/style document arrow)
@@ -547,8 +547,8 @@
                  (sort-by (juxt distance identity) captions))))
       moved)))
 
-(defn- lane-molecules [step]
-  (mapv #(mapv set (% step)) m/reaction-molecule-roles))
+(defn- lane-molecules [step arrow]
+  (mapv #(mapv set (% step)) (reactions/endpoint-roles arrow)))
 
 (defn- distance-to-box [[x y :as point] [l t r b]]
   (v/distance-squared point [(max l (min x r)) (max t (min y b))]))
@@ -557,7 +557,7 @@
   (first (sort-by (juxt #(distance-to-box point (boxes %)) #(apply min %)) (filter boxes molecules))))
 
 (defn- end-molecules [boxes step arrow]
-  (mapv (partial nearest-molecule boxes) (lane-molecules step) [(:from arrow) (:to arrow)]))
+  (mapv (partial nearest-molecule boxes) (lane-molecules step arrow) [(:from arrow) (:to arrow)]))
 
 (defn gap-center [a b]
   (when (and a b)
@@ -573,7 +573,7 @@
         along #(v/inner-product axis (v/displacement (:from arrow) %))
         here (along position)
         center #(along (v/box-center (boxes %)))
-        matches (for [lane (lane-molecules step)
+        matches (for [lane (lane-molecules step arrow)
                       [a b] (partition 2 1 (sort-by center (filter boxes lane)))
                       :when (< (center a) here (center b))
                       :let [gap (gap-center (boxes a) (boxes b))]
@@ -642,10 +642,11 @@
 (defn retarget-end [document {:keys [index arrow step layout] :as target} replacement]
   (let [{:keys [boxes ends]} @layout
         previous (ends index)
-        [source product :as next-ends] (assoc ends index replacement)
+        next-ends (assoc ends index replacement)
+        roles (reactions/endpoint-roles arrow)
         highlights (into [] (keep (fn [[kind atoms]]
                                     (when-let [box (boxes atoms)] {:kind kind :item atoms :box box})))
-                         (map vector [:reactant :product] next-ends))
+                         (map vector (map {:reactants :reactant :products :product} roles) next-ends))
         result {:document document :highlights highlights}]
     (cond
       (not (every? boxes (conj ends replacement)))
@@ -660,7 +661,7 @@
       (assoc result :error "This molecule already has a role in the step")
 
       :else
-      (let [role (m/reaction-molecule-roles index)
+      (let [role (roles index)
             replace #(if (= previous %) replacement %)
             next-step (update step role #(mapv (fn [atoms] (if (= previous (set atoms)) (vec (sort replacement)) atoms)) %))
             roles (reactions/atom-roles next-step)
@@ -774,9 +775,9 @@
                         :when (and id (:follow-participants? old)
                                    (= id (reactions/single-participant-arrow before old))
                                    (= arrow (get-in document [:objects id])))
-                        :let [old-lanes (lane-molecules old)
+                        :let [old-lanes (lane-molecules old arrow)
                               old-molecules (mapcat identity old-lanes)
-                              lanes (mapv components-in (lane-molecules step))
+                              lanes (mapv components-in (lane-molecules step arrow))
                               current (fn [atoms point] (nearest-molecule @boxes (pieces atoms) point))
                               [old-source old-product] (end-molecules @previous-boxes old arrow)
                               source (or (current old-source (:from arrow))

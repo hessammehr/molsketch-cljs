@@ -43,11 +43,21 @@
     (m/expand-selection document
                         (into #{} (mapcat step-items) (if (= scope :route) steps [(steps active)])))))
 
+(def participant-arrow-types #{:normal :equilibrium :retrosynthetic})
+
+(defn retrosynthetic? [arrow] (= :retrosynthetic (:arrow-type arrow)))
+
+(defn endpoint-roles [arrow]
+  (if (retrosynthetic? arrow) [:products :reactants] m/reaction-molecule-roles))
+
+(defn above-side [[x y]]
+  (if (or (neg? x) (and (zero? x) (pos? y))) 1 -1))
+
 (defn single-participant-arrow [document {:keys [reactants products arrows]}]
   (let [[id] arrows
         arrow (get-in document [:objects id])]
     (when (and (= 1 (count arrows)) (seq reactants) (seq products)
-               (= :arrow (:kind arrow)) (#{:normal :equilibrium} (:arrow-type arrow :normal))
+               (= :arrow (:kind arrow)) (participant-arrow-types (:arrow-type arrow :normal))
                (not (:anchors arrow)))
       id)))
 
@@ -151,14 +161,15 @@
         ids (m/selection-nodes document selection)
         object-ids (sort (keep (fn [[kind id]] (when (= :objects kind) id)) selection))
         arrows (filterv #(= :arrow (get-in document [:objects % :kind])) object-ids)
-        {:keys [from to arrow-type]} (get-in document [:objects (first arrows)])]
-    (when-not (and (= 1 (count arrows)) (#{:normal :equilibrium} (or arrow-type :normal))
+        {:keys [from to arrow-type] :as arrow} (get-in document [:objects (first arrows)])]
+    (when-not (and (= 1 (count arrows)) (participant-arrow-types (or arrow-type :normal))
                    (> (v/distance from to) 1e-8))
-      (throw (ex-info "Select one reaction or equilibrium arrow with its participants" {})))
-    (let [axis (v/displacement from to) length2 (v/len-squared axis)
+      (throw (ex-info "Select one reaction arrow with its participants" {})))
+    (let [[tail-role head-role] (endpoint-roles arrow)
+          axis (v/displacement from to) length2 (v/len-squared axis)
           along #(/ (v/inner-product axis (v/displacement from %)) length2)
           side (fn [point] (let [[dx dy] axis [x y] (v/displacement from point)]
-                             (if (neg? (- (* dx y) (* dy x))) :above :below)))
+                             (if (pos? (* (above-side axis) (- (* dx y) (* dy x)))) :above :below)))
           molecules (for [component (m/components document) :when (some ids component)
                           :let [atoms (vec (sort component))
                                 center (v/scale (reduce v/translate [0 0] (map #(get-in document [:nodes % :pos]) atoms))
@@ -167,8 +178,8 @@
           step (reduce (fn [step [atoms center]]
                          (let [fraction (along center)]
                            (cond
-                             (<= fraction 0) (update step :reactants conj atoms)
-                             (>= fraction 1) (update step :products conj atoms)
+                             (<= fraction 0) (update step tail-role conj atoms)
+                             (>= fraction 1) (update step head-role conj atoms)
                              :else (update step (side center) conj {:atoms atoms}))))
                        {:reactants [] :products [] :arrows arrows :above [] :below [] :pluses []}
                        (sort-by (comp along second) molecules))]

@@ -515,7 +515,7 @@
         read (fn [document source product]
                (let [document (update document :objects dissoc 8)
                      context (suggestions/direct-context document (geometry/participant-boxes document))]
-                 (suggestions/direct-roles context 8 arrow source product)))
+                 (suggestions/direct-roles context 8 (reactions/endpoint-roles arrow) arrow source product)))
         three (-> suggestion-document
                   (assoc-in [:nodes 13] {:pos [-34 90] :elem :Cl})
                   (assoc-in [:objects 14] (m/plus-mark m/blank [-5 90])))
@@ -528,6 +528,83 @@
     (is (= direct (read (assoc-in suggestion-document [:objects 9 :pos] [63 90]) #{2} #{3})))
     (is (= direct (read (assoc-in suggestion-document [:objects 9 :pos] [43 119]) #{2} #{3})))
     (is (= direct (read (assoc-in suggestion-document [:objects 13] {:kind :arrow :from [46 90] :to [60 90]}) #{2} #{3})))))
+
+(deftest retrosynthetic-roles-follow-the-chevron-through-linking-and-layout
+  (let [document (assoc-in suggestion-document [:objects 8 :arrow-type] :retrosynthetic)
+        arrow (get-in document [:objects 8])
+        step {:arrows [8] :reactants [[3]] :products [[1] [2]] :pluses [9] :above [{:object 10}] :below [{:atoms [6]}]}
+        reading (first (suggestions/propose document (m/all-items document) [{:arrows [8]}]))
+        direct (suggestions/direct-context (update document :objects dissoc 8) (geometry/participant-boxes document))
+        linked (first (reactions/save-scheme document 15 [(assoc step :follow-participants? true)]))
+        arranged (layout/arrange-reaction linked (get-in linked [:schemes 15]))
+        poses (fn [doc id] (mapv first ((juxt :from :to) (get-in doc [:objects id]))))
+        extension (extension/prepare linked #{[:objects 8]} :precursor)
+        preview (extension/preview extension nil false)
+        extended (extension/place extension preview)]
+    (is (= (dissoc step :arrows) reading))
+    (is (= (select-keys step [:reactants :products :pluses])
+           (suggestions/direct-roles direct 8 (reactions/endpoint-roles arrow) arrow #{2} #{3})))
+    (is (= step (reactions/selection-step document #{[:objects 8] [:objects 9] [:objects 10]
+                                                    [:nodes 1] [:nodes 2] [:nodes 3] [:nodes 6]})))
+    (is (apply < (poses arranged 8)))
+    (is (= (:schemes linked) (:schemes arranged)))
+    (is (< (first (get-in arranged [:nodes 2 :pos])) (first (poses arranged 8))))
+    (is (> (first (get-in arranged [:nodes 3 :pos])) (second (poses arranged 8))))
+    (is (= :retrosynthetic (get-in preview [:arrow :arrow-type])))
+    (is (= [[3]] (get-in extended [:document :schemes 15 0 :products])))
+    (is (= [(:copy extended)] (get-in extended [:document :schemes 15 0 :reactants])))
+    (let [mixed (layout/arrange-reaction linked [{:arrows [7] :reactants [[4]] :products [[3]]}
+                                                step])]
+      (is (apply < (poses mixed 7)))
+      (is (apply > (poses mixed 8)))
+      (is (< (first (get-in mixed [:nodes 3 :pos])) (second (poses mixed 8))))
+      (is (> (first (get-in mixed [:nodes 2 :pos])) (first (poses mixed 8)))))))
+
+(deftest editing-the-chevron-end-replaces-the-precursor-and-retains-the-bend
+  (let [arrow (arrows/set-handle {:kind :arrow :arrow-type :retrosynthetic :from [35 48] :to [117 48]}
+                                 :bend [75 32])
+        document (assoc m/blank :nodes {1 {:pos [10 48] :elem :O}
+                                       2 {:pos [140 48] :elem :N}
+                                       3 {:pos [140 135] :elem :S}}
+                                :objects {4 arrow})
+        [document id] (reactions/save-scheme document nil [{:arrows [4] :reactants [[2]] :products [[1]]
+                                                           :follow-participants? true}])
+        {:keys [document highlights error]} (geometry/retarget-end document (geometry/reaction-end document 4 :to) #{3})
+        step #(first (get-in % [:schemes id]))
+        reopened (cdxml/read (cdxml/write document))
+        reopened-arrow (get-in reopened [:objects (first (:arrows (step reopened)))])]
+    (is (nil? error))
+    (is (= [[1]] (:products (step document))))
+    (is (= [[3]] (:reactants (step document))))
+    (is (= [:product :reactant] (mapv :kind highlights)))
+    (is (= (select-keys (step document) [:reactants :products :follow-participants?])
+           (select-keys (step reopened) [:reactants :products :follow-participants?])))
+    (is (= :retrosynthetic (:arrow-type reopened-arrow)))
+    (is (not (zero? (get-in reopened-arrow [:arc :angle]))))))
+
+(deftest native-resaves-keep-the-chemical-order-of-a-retrosynthetic-route
+  (async done
+    (let [root "test/fixtures/"
+          name "linked-retrosynthetic-route"
+          filename (fn [folder extension] (str root folder "/" name "." extension))
+          read-xml #(cdxml/read (fs/readFileSync (filename % "cdxml") "utf8"))
+          [original & restored :as documents]
+          [(read-xml "transfer") (read-xml "native")
+           (-> (fs/readFileSync (filename "native" "cdx")) cdx/read chemdraw/read)]
+          roles (fn [document] (mapv #(select-keys % [:reactants :products :follow-participants?])
+                                    (reaction-smiles/steps document)))
+          shafts (fn [document] (mapv #(get-in document [:objects (first (:arrows %))])
+                                      (reaction-smiles/steps document)))
+          chemistry "C1CCCC1>>C1CCCCC1\nC1CCCCC1>>c1ccccc1"]
+      (doseq [document restored]
+        (is (= (roles original) (roles document)))
+        (doseq [[before after] (map vector (shafts original) (shafts document))]
+          (is (= :retrosynthetic (:arrow-type after)))
+          (doseq [end [:from :to]]
+            (is (< (v/distance (end before) (end after)) 0.005)))))
+      (-> (js/Promise.all (into-array (map reaction-smiles/write documents)))
+          (.then (fn [results] (is (= (repeat 3 chemistry) (seq results))) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
 
 (deftest gap-ends-pick-nearby-unambiguous-molecules-along-the-shaft
   (let [boxes {#{1} [10 10 24 24] #{2} [60 10 74 24]}

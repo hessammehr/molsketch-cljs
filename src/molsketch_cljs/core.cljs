@@ -20,6 +20,7 @@
             [molsketch-cljs.reaction-extension :as extension]
             [molsketch-cljs.reaction-panel :as reaction-panel]
             [molsketch-cljs.reaction-smiles :as reaction-smiles]
+            [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.raster-artwork :as raster-artwork]
@@ -2661,9 +2662,11 @@
                (seq (get-in reaction-link [:roles :pluses])) "Release to link the molecules and plus signs · Alt draws freely"
                reaction-link "Release to link this reaction step · Alt draws freely"
                (and reaction-context (get-in state [:pointer-modifiers :alt])) "Drawing freely · Release Alt to link molecules"
+               (and (not (editor/curved-arrow-tool? state)) (= :retrosynthetic (:arrow-style state)))
+               "Drag from target to precursor · Alt draws freely"
                reaction-source "Drag to another molecule to link a step · Alt draws freely"
                (editor/curved-arrow-tool? state) "Drag from tail to head · Point at an atom or bond to snap"
-               (#{:normal :equilibrium} (:arrow-style state :normal))
+               (reactions/participant-arrow-types (:arrow-style state :normal))
                "Drag from molecule to molecule or in their gap · Alt draws freely"
                :else "Drag an arrow from tail to head"))
     :plus (if-let [{:keys [role molecule]} (get-in state [:plus-preview :link])]

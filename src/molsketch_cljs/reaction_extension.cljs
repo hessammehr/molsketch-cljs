@@ -72,24 +72,28 @@
          fragment (m/separate-stereo-groups document (m/selected-document document (m/molecular-items document source)))
          [l t r b :as box] (arrange/bounds fragment (m/all-items fragment))
          arrow (get-in document [:objects (first (:arrows step))])
+         retro? (reactions/retrosynthetic? arrow)
          unit (get-in document [:style :bond-length])
-         forward (if (and (:from arrow) (:to arrow) (> (v/distance (:from arrow) (:to arrow)) 1e-8))
-                   (v/normalize (v/displacement (:from arrow) (:to arrow)) 1) [1 0])]
+         direction (if (and (:from arrow) (:to arrow) (> (v/distance (:from arrow) (:to arrow)) 1e-8))
+                     (v/normalize (v/displacement (:from arrow) (:to arrow)) 1) [1 0])
+         copy-at-tail? (not= retro? (= :precursor side))]
      {:base document :scheme scheme :source (vec (sort source)) :fragment fragment
       :selection selection :side side :sides sides :center (arrange/center box)
       :box box :radius [(/ (- r l) 2) (/ (- b t) 2)]
-      :unit unit :direction (if (= :precursor side) (v/invert forward) forward)
-      :style (:style arrow) :obstacles (delay (obstacles document unit))})))
+      :unit unit :direction (if copy-at-tail? (v/invert direction) direction)
+      :copy-at-tail? copy-at-tail?
+      :appearance (cond-> (select-keys arrow [:style])
+                    retro? (merge (select-keys arrow [:arrow-type :head :head-type :tail :shaft-spacing])))
+      :obstacles (delay (obstacles document unit))})))
 
-(defn- geometry [{:keys [center radius unit style side]} axis length extra]
+(defn- geometry [{:keys [center radius unit appearance copy-at-tail?]} axis length extra]
   (let [clearance (+ (v/inner-product radius (mapv abs axis)) (* 0.85 unit))
         length (+ (max length (+ (* 2 clearance) (* 3 unit))) extra)
         at #(v/translate center (v/scale axis %))
         near (at clearance)
         far (at (- length clearance))
-        [from to] (if (= :precursor side) [far near] [near far])
-        arrow (cond-> {:kind :arrow :from from :to to}
-                (seq style) (assoc :style style))]
+        [from to] (if copy-at-tail? [far near] [near far])
+        arrow (assoc appearance :kind :arrow :from from :to to)]
     {:offset (v/scale axis length) :arrow arrow}))
 
 (defn- clear-placement? [box obstacles {:keys [offset arrow]}]
