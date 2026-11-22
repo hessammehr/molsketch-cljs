@@ -1155,6 +1155,26 @@
                        base placements)]
     (mechanism-arrows/refit-translated-anchors document (restore placed))))
 
+(defn atom-alignment [document atom axis reference]
+  (let [source [:nodes atom]
+        anchor [:nodes reference]
+        from (get-in document (conj source :pos))
+        to (get-in document (conj anchor :pos))
+        moving (first (units document #{source}))
+        stationary (first (units document #{anchor}))
+        index (case axis :x 0 :y 1)]
+    (when (or (nil? from) (nil? to) (some moving stationary))
+      (throw (ex-info "Choose an atom in stationary artwork outside the moving molecule" {})))
+    (let [[moving] (include-linked-conditions document [moving] stationary)
+          coordinate (nth to index)
+          offset (assoc [0 0] index (- coordinate (nth from index)))
+          moved (translate-parts document [[moving offset]])
+          aligned (reaction-geometry/follow-participants document moved (into moving stationary))]
+      (when (some #(not= (get-in document %) (get-in aligned %)) stationary)
+        (throw (ex-info "Choose an atom in artwork that stays fixed during alignment" {})))
+      {:document aligned :selection moving :reference-atom reference
+       :guide {:ends [(assoc from index coordinate) to]}})))
+
 (defn alignment [document selection mode reference]
   (let [anchor (first (units document reference))
         parts (include-linked-conditions document (units document selection) anchor)

@@ -941,11 +941,12 @@
      :stroke-style? true}))
 
 (defn- preview-alignment [state point]
-  (let [{:keys [base selection mode target bond] :as draft} (:alignment state)
+  (let [{:keys [base selection mode target bond atom] :as draft} (:alignment state)
         radius (pointer-radius (:view state))
         pointed (cond
                   (and bond (#{:horizontal :vertical} mode)) :axis
                   (and bond point) (when-let [id (visible-bond-at base point radius)] [:bonds id])
+                  (and atom point) (when-let [id (visible-atom-at base point radius :pick)] [:nodes id])
                   point (hit base point radius (complement selection/painted-svg-outline)))]
     (if (= pointed target) state
       (let [draft (assoc (dissoc draft :preview :error) :target pointed)]
@@ -956,6 +957,7 @@
                           (cond
                             (= mode :stroke-style) (preview-stroke-match base bond (second pointed))
                             bond (arrange/bond-alignment base bond mode (when (vector? pointed) (second pointed)))
+                            atom (arrange/atom-alignment base atom mode (second pointed))
                             :else (arrange/alignment base selection mode #{pointed})))
                    (catch :default error (assoc draft :error (.-message error))))
                  draft))))))
@@ -966,12 +968,17 @@
              :tool :select :hover nil :message nil)
       (preview-alignment nil)))
 
+(defn begin-atom-alignment [state atom]
+  (-> (cancel state)
+      (assoc :alignment {:base (document state) :atom atom :mode :y}
+             :tool :select :hover nil :message nil)))
+
 (defn set-alignment-mode [state mode]
   (-> state (update :alignment #(assoc (dissoc % :target :preview :error) :mode mode))
       (preview-alignment (pointer-position state))))
 
 (defn place-alignment [state]
-  (let [{:keys [base preview bond mode]} (:alignment state)]
+  (let [{:keys [base preview bond atom mode]} (:alignment state)]
     (cond
       (not= base (get-in state [:history :present]))
       (assoc (cancel state) :message "The drawing changed. Start the edit again.")
@@ -979,6 +986,7 @@
                      :message (cond (= :stroke-style mode) "Bond stroke settings matched"
                                     (= :length mode) "Molecule scaled to match bond length"
                                     bond "Molecule oriented"
+                                    atom "Molecule aligned by atom"
                                     :else "Selection aligned"))
       :else state)))
 

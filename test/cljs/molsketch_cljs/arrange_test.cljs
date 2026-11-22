@@ -24,6 +24,24 @@
 
 (defn close? [a b] (< (abs (- a b)) 1e-6))
 
+(deftest atom-alignment-moves-the-entire-group-on-one-axis
+  (let [document (-> ethanol
+                     (assoc-in [:nodes 6] {:elem :N :pos [90 23]})
+                     (assoc-in [:objects 7] {:kind :text :text "Reactant" :pos [10 16]}))
+        [document _ group] (m/group-items document #{[:nodes 2] [:objects 7]})
+        points #(mapv (fn [id] (get-in % [:nodes id :pos])) [1 2 3 6])
+        result (arrange/atom-alignment document 2 :y 6)
+        aligned (:document result)
+        column (:document (arrange/atom-alignment document 2 :x 6))]
+    (is (= [[0 30] [12 23] [24 30] [90 23]] (points aligned)))
+    (is (= [[78 0] [90 -7] [102 0] [90 23]] (points column)))
+    (is (= [10 46] (get-in aligned [:objects 7 :pos])))
+    (is (= [88 16] (get-in column [:objects 7 :pos])))
+    (is (= (get-in document [:groups group]) (get-in aligned [:groups group])))
+    (is (= [[12 23] [90 23]] (get-in result [:guide :ends])))
+    (is (thrown-with-msg? js/Error #"outside the moving molecule"
+                          (arrange/atom-alignment document 2 :y 1)))))
+
 (deftest inserting-an-atom-keeps-angles-at-the-old-bond-ends
   (let [source (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [14 0]}
                                          3 {:pos [21 12] :elem :F} 4 {:pos [21 -12] :elem :Cl}})

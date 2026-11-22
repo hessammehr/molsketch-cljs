@@ -259,6 +259,11 @@
      (when (or (not atom?) (seq (m/incident-bonds document (second target))))
        [:button {:type "button" :role "menuitem" :on-click #(choose clean! false)}
         "Clean up molecule…"])
+     (when atom?
+       [:button {:type "button" :role "menuitem"
+                 :on-click #(do (swap! app-state editor/begin-atom-alignment (second target))
+                                (close! session))}
+        "Align by this atom…"])
      (when-not atom?
        [:<>
         [:button {:type "button" :role "menuitem"

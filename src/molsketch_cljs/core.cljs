@@ -785,9 +785,12 @@
             (:reaction-edit state) (reaction-key session event state key lower command)
             (:reaction-extension state) (placement-key session event key lower command finish-extension!)
             (:alignment state)
-            (if-let [orientation (when (and (not command) (get-in state [:alignment :bond])
-                                           (not (editor/bond-match-modes (get-in state [:alignment :mode]))))
-                                   ({"h" :horizontal "v" :vertical "p" :parallel} lower))]
+            (if-let [orientation (when-not command
+                                   (let [{:keys [atom bond mode]} (:alignment state)]
+                                     (cond
+                                       atom ({"h" :y "v" :x} lower)
+                                       (and bond (not (editor/bond-match-modes mode)))
+                                       ({"h" :horizontal "v" :vertical "p" :parallel} lower))))]
               (do (swap! app-state editor/set-alignment-mode orientation) true)
               (placement-key session event key lower command finish-alignment!))
             (:alternative-edit state) (placement-key session event key lower command finish-alternative-group!)
@@ -2505,22 +2508,26 @@
      [tools-menu session state document]
      [shortcuts-menu]]]])
 
-(defn alignment-controls [{:keys [app-state svg-element] :as session} {:keys [mode bond preview]}]
+(defn alignment-controls [{:keys [app-state svg-element] :as session} {:keys [mode bond atom preview]}]
   [:div.tool-controls {:role "group" :aria-label (cond (= mode :stroke-style) "Match bond stroke"
                                                       (= mode :length) "Match bond length"
                                                       bond "Orient by bond"
+                                                      atom "Align by atom"
                                                       :else "Align to artwork")}
    (cond
      (= mode :stroke-style) nil
      (= mode :length)
      (when-let [[before after] (:lengths preview)]
        [:span (str (.toFixed before 2) " → " (.toFixed after 2) " pt")])
-     bond
-     (for [[axis label key] [[:horizontal "Horizontal" "H"] [:vertical "Vertical" "V"] [:parallel "Parallel to bond" "P"]]]
+     (or atom bond)
+     (for [[axis icon label key] (if atom
+                                 [[:y :horizontal "Same row" "H"] [:x :vertical "Same column" "V"]]
+                                 [[:horizontal :horizontal "Horizontal" "H"] [:vertical :vertical "Vertical" "V"]
+                                  [:parallel :parallel "Parallel to bond" "P"]])]
        ^{:key axis}
        [:button {:type "button" :aria-label label :aria-pressed (= mode axis) :title (str label " (" key ")")
                  :on-click #(do (swap! app-state editor/set-alignment-mode axis) (some-> @svg-element .focus))}
-        [tool-icons/icon axis]])
+        [tool-icons/icon icon]])
      :else [menu-choice "Align by" (name mode)
       [["center" "Horizontal centres"] ["left" "Left edges"] ["right" "Right edges"]
        ["middle" "Vertical centres"] ["top" "Top edges"] ["bottom" "Bottom edges"]]
@@ -3165,7 +3172,14 @@
                   (for [id (m/ends bond)
                         :let [[x y] (get-in document [:nodes id :pos])]]
                     ^{:key id} [:circle {:cx x :cy y :r (/ 3.5 zoom)}])]))
-             (when aligned [alignment-overlay aligned zoom])]
+             (when aligned [alignment-overlay aligned zoom])
+             (when-let [atom (:atom alignment)]
+               [:g {:pointer-events "none" :fill "none" :stroke "#367d80" :stroke-width (/ 1.25 zoom)}
+                [:g {:data-atom-alignment-source atom}
+                 [item-highlight (or (:document aligned) document) [:nodes atom] zoom false]]
+                (when-let [reference (:reference-atom aligned)]
+                  [:g {:data-atom-alignment-reference reference}
+                   [item-highlight document [:nodes reference] zoom false]])])]
             branch (when (:side branch) [branch-overlay document branch zoom])
             (:reaction-edit state) [reaction-panel/overlay document (:reaction-edit state) zoom (editor/map-gesture state)]
             (:structure-search state)
@@ -3278,6 +3292,10 @@
                  (= :length (:mode alignment))
                  (if aligned "Click or press Enter to match bond length · Esc cancels"
                      "Point at a stationary bond to preview matching its length")
+                 (:atom alignment)
+                 (if aligned "Click or press Enter to align the atoms · Esc cancels"
+                     (if (= :y (:mode alignment)) "Point at a stationary atom to align to its row"
+                         "Point at a stationary atom to align to its column"))
                  (#{:horizontal :vertical} (:mode alignment)) "Apply or press Enter to orient the molecule"
                  aligned "Click or press Enter to align · Esc cancels"
                  (:bond alignment) "Point at a stationary bond to preview matching its angle"

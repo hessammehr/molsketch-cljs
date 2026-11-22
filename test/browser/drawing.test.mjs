@@ -9736,6 +9736,122 @@ test("space and align linked arrows with their own conditions", async t => {
   }
 });
 
+test("align specific atoms in a linked reaction while keeping both molecules rigid", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByText("File", { exact: true });
+  const controls = page.getByRole("group", { name: "Align by atom" });
+  const guide = canvas.locator("[data-alignment-guide]");
+  const source = canvas.locator("[data-atom-alignment-source]");
+  const reference = canvas.locator("[data-atom-alignment-reference]");
+  await tool("Ring");
+  await click(260, 250);
+  await tool("5-ring");
+  await drag([291, 268], [325, 272]);
+  await countBonds(10);
+  await click(810, 466);
+  await countBonds(15);
+  await tool("Arrow");
+  await drag([260, 250], [810, 466]);
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  await tool("Select");
+
+  const shaft = canvas.locator('path[fill="none"][stroke-width]').first();
+  const originalPath = await shaft.getAttribute("d");
+  const initial = await lineGeometry(canvas);
+  const [start, end] = await Promise.all([lineEnd(canvas, 2, 1), lineEnd(canvas, 10, 2)]);
+  const open = async () => {
+    await page.mouse.click(...start, { button: "right" });
+    await page.getByRole("menuitem", { name: "Align by this atom…", exact: true }).click();
+    await controls.waitFor();
+    await source.waitFor({ state: "attached" });
+    assert.equal(await controls.getByRole("button", { name: "Same row" }).getAttribute("aria-pressed"), "true");
+  };
+  const checkAxis = async axis => {
+    const lines = await lineGeometry(canvas);
+    const delta = initial[10][2 + axis] - initial[2][axis];
+    assert.ok(Math.abs(delta) > 5);
+    for (let i = 0; i < 10; i++) {
+      lines[i].forEach((value, j) => near(value, initial[i][j] + (j % 2 === axis ? delta : 0), 0.0002));
+    }
+    assert.deepEqual(lines.slice(10), initial.slice(10));
+    near(lines[2][axis], lines[10][2 + axis], 0.0002);
+    await guide.waitFor({ state: "attached" });
+    const dimension = axis === 0 ? "x" : "y";
+    near(Number(await guide.getAttribute(dimension + "1")), Number(await guide.getAttribute(dimension + "2")));
+  };
+  await open();
+  await page.mouse.move(...await lineEnd(canvas, 3, 2));
+  await status.getByText("Choose an atom in stationary artwork outside the moving molecule").waitFor();
+  assert.deepEqual(await lineGeometry(canvas), initial);
+  await page.mouse.move(...end);
+  await reference.waitFor({ state: "attached" });
+  await checkAxis(1);
+  assert.notEqual(await shaft.getAttribute("d"), originalPath);
+  const atom = Number(await source.getAttribute("data-atom-alignment-source"));
+  const to = Number(await reference.getAttribute("data-atom-alignment-reference"));
+  const row = await lineGeometry(canvas);
+  await screenshot(page, "reaction-atom-alignment-preview.png");
+  await canvas.press("v");
+  await controls.getByRole("button", { name: "Same column", pressed: true }).waitFor();
+  await checkAxis(0);
+  await canvas.press("h");
+  await controls.getByRole("button", { name: "Same row", pressed: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), row);
+  await canvas.press("Escape");
+  await controls.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), initial);
+  assert.equal(await shaft.getAttribute("d"), originalPath);
+
+  await open();
+  await page.mouse.click(...end);
+  await status.getByText("Molecule aligned by atom", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), row);
+  const alignedPath = await shaft.getAttribute("d");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), initial);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), row);
+  assert.equal(await shaft.getAttribute("d"), alignedPath);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  const save = format => saveChainFixture(page, tools, "reaction-aligned-by-atom", format);
+  await saveChainFixture(page, tools, "reaction-before-atom-alignment", "cdx");
+
+  await tools.getByText("Tools", { exact: true }).click();
+  await tool("Commands…");
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  await commands.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: snapshot.revision, commands: [{ op: "align-by-atom", atom, to, axis: "y" }],
+  }));
+  await commands.getByRole("button", { name: "Preview commands" }).click();
+  await commands.getByRole("img", { name: "After commands" }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), initial);
+  await commands.getByRole("button", { name: "Apply commands" }).click();
+  await status.getByText("Applied 1 commands · one undo step", { exact: true }).waitFor();
+  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  assert.deepEqual(await lineGeometry(canvas), row);
+  assert.equal(await shaft.getAttribute("d"), alignedPath);
+
+  const identity = "C1CCC2CCCC2C1>>C1CCCC1";
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const data = await save(format);
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(data);
+    await countBonds(15);
+    const reopened = await lineGeometry(canvas);
+    near(reopened[2][1], reopened[10][3], 0.015);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("match a fused reactant to a stationary bond without rotating it", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   await tool("Ring");
