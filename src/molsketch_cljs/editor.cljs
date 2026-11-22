@@ -183,10 +183,11 @@
                         :structure-input :structure-preview :alternative-edit :number-edit :sdf-edit :structure-search])))
 
 (defn editing? [state]
-  (some state [:gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit
-               :text-edit :math-edit :repeat-edit :transform-edit :alignment :branch-edit :reaction-extension :reaction-edit
-               :template-panel :template-preview :bridge :condense-edit :structure-input :structure-preview :alternative-edit :number-edit
-               :sdf-edit :structure-search]))
+  (boolean
+   (some state [:gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit
+                :text-edit :math-edit :repeat-edit :transform-edit :alignment :branch-edit :reaction-extension :reaction-edit
+                :template-panel :template-preview :bridge :condense-edit :structure-input :structure-preview :alternative-edit :number-edit
+                :sdf-edit :structure-search])))
 
 (defn begin-sdf-edit [state [kind id]]
   (let [base (document state)

@@ -15414,6 +15414,8 @@ test("drag an open alkyl chain clear of a foreground figure", async t => {
   const blocked = canvas.locator('[data-chain-preview="blocked"]');
   const status = page.getByRole("status");
   const keys = page.keyboard;
+  const editActions = ["Find structure…", "Molecular properties…"].map(name =>
+    tools.getByRole("button", { name, exact: true, includeHidden: true }));
   await tool("Benzene");
   await click(420, 270);
   await countBonds(6);
@@ -15429,12 +15431,14 @@ test("drag an open alkyl chain clear of a foreground figure", async t => {
   }
 
   await start();
+  for (const action of editActions) assert.equal(await action.isDisabled(), true);
   const ordinary = (await lineGeometry(canvas)).slice(original.length);
   assert.equal(ordinary.length, 4);
   const panelCentre = await lineEnd(canvas, -2, 1);
   await keys.press("Escape");
   await page.mouse.up();
   await countBonds(6);
+  for (const action of editActions) assert.equal(await action.isEnabled(), true);
 
   await tool("Select");
   const panel = await dropTemplatePanel(page, canvas, panelCentre, 7, 7, false);

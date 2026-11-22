@@ -1962,7 +1962,7 @@
       (set! (.-open menu) false))))
 
 (defn menu-action [{:keys [svg-element]} label run & [{:keys [disabled title dialog? pressed aria-label shortcut]}]]
-  [:button {:type "button" :disabled disabled :title title :aria-label aria-label :aria-pressed pressed
+  [:button {:type "button" :disabled (boolean disabled) :title title :aria-label aria-label :aria-pressed pressed
             :on-click (fn [event]
                         (close-menu! (.closest (.-currentTarget event) "details.toolbox-menu"))
                         (run)
@@ -2694,7 +2694,7 @@
      (when (get-in state [:bridge :start])
        [toolbar-button session "Reset ends" nil false #(assoc % :bridge {} :hover nil :message nil)])
      [:button {:type "button" :title "Enter"
-               :disabled (or (:gesture state) (nil? (get-in state [:bridge :result :document])))
+               :disabled (or (some? (:gesture state)) (nil? (get-in state [:bridge :result :document])))
                :on-click #(do (swap! app-state editor/place-bridge) (some-> @svg-element .focus))}
       "Place bridge"]]
     (:arrow :plus)

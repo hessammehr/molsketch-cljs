@@ -563,6 +563,14 @@
     (is (= (e/document continued) (e/document committed)))
     (is (= m/blank (e/document (e/undo committed))))))
 
+(deftest editing-status-is-a-boolean-even-during-a-drawing-preview
+  (let [initial (assoc (e/create ethanol) :tool :chain)
+        preview (-> initial (e/pointer-down [110 100] {}) (e/pointer-move [160 100] {}))]
+    (is (false? (e/editing? initial)))
+    (is (some? (get-in preview [:gesture :preview])))
+    (is (true? (e/editing? preview)))
+    (is (false? (e/editing? (e/cancel preview))))))
+
 (deftest number-keys-arm-the-tool-and-change-an-existing-bond
   (let [state (e/create ethanol)
         properties {:order 2 :display :solid}
