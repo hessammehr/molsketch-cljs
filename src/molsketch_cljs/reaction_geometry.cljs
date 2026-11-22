@@ -82,6 +82,20 @@
               boxes))
       (obstructed? boxes source product from to margin))))
 
+(defn- check-arrow-fit [document boxes source product arrow]
+  (cond
+    (nil? arrow) {:arrow nil :error "Leave more space between the molecules"}
+    (arrow-obstructed? document boxes source product arrow)
+    {:arrow nil :error (if (curved-path? arrow) "The curved arrow would cross a molecule"
+                           "Another molecule is between the arrow ends")}
+    :else
+    (let [artwork (drawing/foreground-artwork-contact document
+                    (lazy-seq (drawing/arrow-paint-regions document arrow))
+                    #(not= :text (:kind %)))]
+      (if (seq artwork)
+        {:arrow nil :error "The arrow would cross foreground artwork" :artwork artwork}
+        {:arrow arrow :error nil}))))
+
 (defn arrow-between
   ([document boxes source product arrow]
    (arrow-between document boxes source product arrow [(:from arrow) (:to arrow)]))
@@ -92,12 +106,8 @@
                 (let [start (or (second (v/segment-box-interval from to (padded-box source-box gap))) 0)
                       end (or (first (v/segment-box-interval from to (padded-box product-box gap))) 1)]
                   [(curves/interpolate from to start) (curves/interpolate from to end)]))
-         updated (some->> (fit-ends document arrow axis clip) (fit-arrow arrow))
-         error (cond (nil? updated) "Leave more space between the molecules"
-                     (arrow-obstructed? document boxes source product updated)
-                     (if (curved-path? arrow) "The curved arrow would cross a molecule"
-                         "Another molecule is between the arrow ends"))]
-     {:error error :arrow (when-not error updated)})))
+         updated (some->> (fit-ends document arrow axis clip) (fit-arrow arrow))]
+     (check-arrow-fit document boxes source product updated))))
 
 (defn- claims [step]
   (let [atoms (concat (mapcat identity (mapcat step m/reaction-molecule-roles))
@@ -651,10 +661,10 @@
   (if-not (every? boxes ends)
     {:error "Assign a reactant and product before fitting the arrow"}
     (let [step (assoc step :follow-participants? true)
-          {:keys [arrow error]} (arrow-between document boxes source product arrow
-                                               (mapv #(v/box-center (boxes %)) ends))]
+          {:keys [arrow error] :as fit} (arrow-between document boxes source product arrow
+                                                       (mapv #(v/box-center (boxes %)) ends))]
       (cond
-        error {:error error}
+        error (select-keys fit [:error :artwork])
         (not= ends (end-molecules boxes step arrow)) {:error "Leave more space from the other molecules in the step"}
         :else {:document (follow-step-arrow document (assoc-in document path step) id arrow
                                             (condition-rows document #{id} #{}))}))))
@@ -774,14 +784,14 @@
           ;; A co-reactant can become the nearest participant to this arrow.
           next-ends (if (some #{previous} ends) (mapv replace ends)
                         (end-molecules boxes next-step arrow))
-          {updated :document error :error}
+          {updated :document error :error :as fit}
           (cond
             (not= ends next-ends) (fit-reaction-step document (assoc target :step next-step) boxes next-ends)
             (arrow-obstructed? document (select-keys boxes [replacement]) (first ends) (second ends) arrow)
             {:error "The replacement would cross a reaction arrow"}
             :else {:document (assoc-in document path next-step)})]
       (if error
-        {:error error}
+        fit
         (let [shifted (when (seq (:pluses step))
                         (follow-separators document {:document updated} step arrow boxes boxes (fn [atoms _] (replace atoms)) #{}))]
           (if (:separator-blocked? shifted)
@@ -801,7 +811,7 @@
                              (reconnect-step current target boxes (end-molecules boxes step arrow) previous replacement)
                              {:error "Each affected step needs its own reaction arrow"})]
                 (if (:error result)
-                  (reduced (select-keys result [:error]))
+                  (reduced (select-keys result [:error :artwork]))
                   (update result :highlights #(into highlights %)))))
             {:document document :highlights []} paths)))
 
@@ -823,7 +833,7 @@
       (next paths)
       (let [updated (reconnect-route document paths boxes previous replacement)]
         (if-let [error (:error updated)]
-          (assoc result :error (str "Could not reconnect the route. " error))
+          (merge result updated {:error (str "Could not reconnect the route. " error)})
           (assoc updated :route-count (count paths)
                  :highlights (vec (vals (into {} (map (juxt :item identity)) (:highlights updated)))))))
 
@@ -832,11 +842,10 @@
 (defn- arrow-for-moved-participants [document boxes arrow source product offsets]
   (if (apply = offsets)
     (let [updated (m/transform-object arrow #(v/translate % (first offsets)))]
-      (when-not (arrow-obstructed? document @boxes source product updated)
-        updated))
+      (check-arrow-fit document @boxes source product updated))
     (when (and (@boxes source) (@boxes product))
-      (:arrow (arrow-between document @boxes source product arrow
-                              (mapv #(v/box-center (@boxes %)) [source product]))))))
+      (arrow-between document @boxes source product arrow
+                     (mapv #(v/box-center (@boxes %)) [source product])))))
 
 (defn reflow-participants [before document selection]
   (let [steps (for [[scheme steps] (:schemes before)
@@ -865,10 +874,12 @@
                       (let [[source product] (end-molecules @before-boxes step arrow)
                             offsets (mapv moved (set/union source product))
                             result (if (or (selected path) (not (and source product))) result
-                                     (let [updated (arrow-for-moved-participants document boxes arrow source product offsets)]
+                                     (let [{updated :arrow :keys [artwork]}
+                                           (arrow-for-moved-participants document boxes arrow source product offsets)]
                                        (cond-> (assoc result :document (follow-step-arrow before doc id (or updated arrow)
                                                                                     (condition-rows before #{id} selected)))
-                                         (nil? updated) (assoc :blocked? true))))]
+                                         (nil? updated) (assoc :blocked? true)
+                                         (seq artwork) (assoc :covered-arrow? true))))]
                         (if (seq (:pluses step))
                           (follow-separators before result step arrow @before-boxes @boxes (fn [atoms _] atoms) selected)
                           result))
@@ -909,9 +920,8 @@
                             (>= (shaft-length axis relative) (- unit 1e-8)))
             ends (if preferred? relative (fit-ends document arrow axis #(clip current-boxes %)))
             updated (when ends (fit-arrow arrow ends))]
-        (when (and updated (not (arrow-obstructed? document boxes source product updated)))
-          updated))
-      (:arrow (arrow-between document boxes source product arrow (mapv v/box-center current-boxes))))))
+        (check-arrow-fit document boxes source product updated))
+      (arrow-between document boxes source product arrow (mapv v/box-center current-boxes)))))
 
 (defn reflow-edited-participants [before document]
   (if (and (seq (:schemes before))
@@ -948,20 +958,22 @@
                                              (or (not= 1 (count parts))
                                                  (not= (@previous-boxes molecule) (@boxes (first parts))))))
                                          old-molecules))
-                        :let [resized (if (not= [a b] old-boxes)
-                                        (resized-arrow document @boxes source product old-boxes arrow)
-                                        (when-not (arrow-obstructed? document @boxes source product arrow)
-                                          arrow))
+                        :let [{resized :arrow :keys [artwork]}
+                              (if (not= [a b] old-boxes)
+                                (resized-arrow document @boxes source product old-boxes arrow)
+                                (when-not (arrow-obstructed? document @boxes source product arrow)
+                                  {:arrow arrow}))
                               updated (when resized
                                         (reduce (fn [result end]
                                                   (if (< (v/distance-squared (arrow end) (result end)) 1e-16)
                                                     (assoc result end (arrow end)) result))
                                                 resized [:from :to]))]]
-                    [id old arrow updated current])]
-      (reduce (fn [{drawing :document :as result} [id step arrow updated current]]
+                    [id old arrow updated current artwork])]
+      (reduce (fn [{drawing :document :as result} [id step arrow updated current artwork]]
                 (let [result (cond-> (assoc result :document (follow-step-arrow before drawing id (or updated arrow)
                                                                                 (condition-rows before #{id} #{})))
-                               (nil? updated) (assoc :blocked? true))]
+                               (nil? updated) (assoc :blocked? true)
+                               (seq artwork) (assoc :covered-arrow? true))]
                   (if (seq (:pluses step))
                     (follow-separators before result step arrow @previous-boxes @boxes current #{})
                     result)))

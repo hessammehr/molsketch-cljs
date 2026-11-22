@@ -33,6 +33,34 @@
 (defn connected [document start edges]
   (update document :bonds into (map-indexed (fn [i [a b order]] [(+ start i) {:nodes #{a b} :order (or order 1)}]) edges)))
 
+(deftest reaction-link-fits-painted-heads-dashes-and-equilibrium-shafts
+  (let [boxes {#{1} [0 0 0 0] #{2} [100 0 100 0]}
+        arrow {:kind :arrow :from [0 0] :to [100 0]}
+        dashed (assoc arrow :line-type :dash)
+        equilibrium (assoc arrow :arrow-type :equilibrium)
+        fit #(geometry/arrow-between %1 boxes #{1} #{2} %2)
+        fitted (:arrow (fit m/blank dashed))
+        [x y] (:from fitted)
+        style (drawing/style m/blank arrow)
+        {:keys [head-length head-width]} (arrows/head-style style)
+        [tip] (:to (:arrow (fit m/blank arrow)))
+        spacing (:hash-spacing style)
+        equilibrium-y (-> (fit m/blank equilibrium) :arrow (arrows/layout style) :shafts first :path ffirst second)
+        graphic (fn [x y]
+                  (assoc (shapes/from-corners :rectangle [(- x 0.12) (- y 0.12)] [(+ x 0.12) (+ y 0.12)])
+                         :filled? true))
+        dash (assoc-in m/blank [:objects 3] (graphic (+ x (* 0.5 spacing)) y))
+        gap (assoc-in m/blank [:objects 3] (graphic (+ x (* 1.5 spacing)) y))
+        wing (assoc-in m/blank [:objects 3] (graphic (- tip (* 0.85 head-length)) (* 0.45 head-width)))
+        shaft (assoc-in m/blank [:objects 3] (graphic 50 equilibrium-y))
+        chord (assoc-in m/blank [:objects 3] (graphic 50 0))]
+    (is (= #{3} (:artwork (fit wing arrow))))
+    (is (= #{3} (:artwork (fit dash dashed))))
+    (is (= fitted (:arrow (fit gap dashed))))
+    (is (= fitted (:arrow (fit (assoc-in dash [:objects 3 :layer] -1) dashed))))
+    (is (= #{3} (:artwork (fit shaft equilibrium))))
+    (is (= (:arrow (fit m/blank equilibrium)) (:arrow (fit chord equilibrium))))))
+
 (deftest directly-linked-arrow-clears-visible-labels-and-keeps-its-axis
   (let [document (assoc m/blank :nodes {1 {:pos [20 30] :elem :N :charge 1 :isotope 15}
                                        2 {:pos [120 75] :elem :Cl}})

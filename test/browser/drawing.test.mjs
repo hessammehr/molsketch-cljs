@@ -19871,6 +19871,107 @@ test("link a reaction arrow only to exposed participants", async t => {
   }
 });
 
+test("link a reaction through an SVG opening and show a painted obstruction", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  const participants = canvas.locator("[data-arrow-participant]");
+  for (const [name, x] of [["Benzene", 190], ["Ring", 552], ["5-ring", 950]]) {
+    await tool(name);
+    await click(x, 312);
+  }
+  await countBonds(17);
+  const rings = await lineGeometry(canvas);
+  await tool("Arrow");
+  await drag([190, 312], [552, 312]);
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  await tool("Select");
+  const [clientX, clientY] = await point([745, 324]);
+  const transfer = await page.evaluateHandle(() => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="44pt" height="20pt" viewBox="0 0 44 20">' +
+      '<rect width="44" height="6" fill="#61745E"/><rect y="14" width="44" height="6" fill="#61745E"/></svg>';
+    const data = new DataTransfer();
+    data.items.add(new File([svg], "reaction-window.svg", { type: "image/svg+xml" }));
+    return data;
+  });
+  await canvas.dispatchEvent("drop", { dataTransfer: transfer, clientX, clientY });
+  await transfer.dispose();
+  const panel = canvas.locator("[data-svg-artwork]");
+  await panel.waitFor();
+  const position = await panel.getAttribute("transform");
+  const begin = async () => {
+    await tool("Arrow");
+    await page.mouse.move(...await point([552, 312]));
+    await page.mouse.down();
+    await page.mouse.move(...await point([950, 312]), { steps: 6 });
+  };
+  const blocked = status.getByText(/The arrow would cross foreground artwork/);
+  const obstacle = canvas.locator("[data-arrow-artwork]");
+  await begin();
+  await blocked.waitFor();
+  await obstacle.waitFor();
+  assert.equal(await shafts.count(), 1);
+  await screenshot(page, "reaction-arrow-blocked-by-svg.png");
+  await page.mouse.up();
+  await blocked.waitFor();
+  assert.equal(await shafts.count(), 1);
+
+  await begin();
+  await blocked.waitFor();
+  await page.keyboard.down("Alt");
+  await obstacle.waitFor({ state: "detached" });
+  await shafts.nth(1).waitFor({ state: "attached" });
+  assert.equal(await participants.count(), 0);
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  const save = format => saveChainFixture(page, tools, "reaction-through-svg-opening", format);
+  const smiles = async () => (await save("smiles")).buffer.toString().trim();
+  assert.equal(await smiles(), "c1ccccc1>>C1CCCCC1\nC1CCCC1");
+  await canvas.press("ControlOrMeta+z");
+  await shafts.nth(1).waitFor({ state: "detached" });
+
+  await tool("Select");
+  await drag([745, 308], [745, 296]);
+  const moved = await panel.getAttribute("transform");
+  assert.notEqual(moved, position);
+  await begin();
+  await participants.nth(1).waitFor();
+  await shafts.nth(1).waitFor({ state: "attached" });
+  assert.equal(await obstacle.count(), 0);
+  await screenshot(page, "reaction-arrow-through-svg-opening.png");
+  await page.mouse.up();
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  const route = "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1";
+  assert.equal(await smiles(), route);
+  assert.equal(await panel.getAttribute("transform"), moved);
+  assert.deepEqual(await lineGeometry(canvas), rings);
+
+  const originalShaft = await shafts.nth(1).getAttribute("d");
+  await tool("Select");
+  const grip = await lineEnd(canvas, 12, 1);
+  await page.mouse.dblclick(...grip);
+  await page.mouse.move(...grip);
+  await page.mouse.down();
+  await page.mouse.move(grip[0], grip[1] + 32, { steps: 6 });
+  await status.getByText("Foreground artwork blocks the linked arrow", { exact: true }).waitFor();
+  assert.equal(await shafts.nth(1).getAttribute("d"), originalShaft);
+  assert.notDeepEqual((await lineGeometry(canvas)).slice(12), rings.slice(12));
+  await page.mouse.up();
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), rings);
+  assert.equal(await shafts.nth(1).getAttribute("d"), originalShaft);
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    assert.equal(await smiles(), route);
+  }
+});
+
 test("drag directly between molecules to create one linked route", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   await tool("Benzene");

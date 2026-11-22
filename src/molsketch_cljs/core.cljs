@@ -1200,6 +1200,9 @@
                :data-arrow-separator (when (= :separator kind) item)
                :data-arrow-condition (when (#{:above :below} kind) (name kind))
                :stroke (when error "#A86B00") :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))}]))
+   (for [id (get-in state [:gesture :reaction-link :artwork])
+         :let [shape (item-highlight document [:objects id] zoom false true)] :when shape]
+     ^{:key id} [:g {:data-arrow-artwork id} (assoc-in shape [1 :stroke] "#A86B00")])
    (when-let [{:keys [arrow role]} (get-in state [:gesture :condition-drop])]
      (let [[l t r b] (picking/object-box document arrow)
            pad (/ 5 zoom)]

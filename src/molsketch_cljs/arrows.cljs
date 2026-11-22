@@ -634,6 +634,16 @@
      (for [[i path] (map-indexed vector decoration)]
        {:key (str "d" i) :path path :attrs attrs}))))
 
+(defn sampled-ink-paths [object style]
+  (into []
+        (keep (fn [{:keys [path closed?] :as part}]
+                (when (seq path)
+                  (let [points (vec (dedupe (curves/samples path)))]
+                    (when (> (count points) 1)
+                      (assoc part :points (if (and closed? (= (first points) (peek points)))
+                                            (pop points) points)))))))
+        (ink-paths object style)))
+
 (defn render [object style]
   [:g (for [{:keys [key path closed? attrs]} (ink-paths object style)]
         ^{:key key} [:path (assoc attrs :d (str (curves/data path) (when closed? " Z")))])])

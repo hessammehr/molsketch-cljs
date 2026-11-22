@@ -98,8 +98,9 @@
       (m/style-items after items {:color colour}))
     after))
 
-(defn- reaction-spacing-message [{:keys [blocked? separator-blocked?]}]
-  (cond blocked? "Leave more space between the molecules for the linked arrow"
+(defn- reaction-spacing-message [{:keys [blocked? separator-blocked? covered-arrow?]}]
+  (cond covered-arrow? "Foreground artwork blocks the linked arrow"
+        blocked? "Leave more space between the molecules for the linked arrow"
         separator-blocked? "Leave more space between the molecules for the linked plus sign"))
 
 (defn- reflow-annotations [before after]

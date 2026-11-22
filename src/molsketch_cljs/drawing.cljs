@@ -17,6 +17,7 @@
             [molsketch-cljs.raster-artwork :as raster-artwork]
             [molsketch-cljs.svg-artwork :as svg-artwork]
             [molsketch-cljs.stereo-labels :as stereo-labels]
+            [molsketch-cljs.stroke :as stroke]
             [molsketch-cljs.typography :as typography]
             [molsketch-cljs.util :as v]))
 
@@ -1372,6 +1373,13 @@
       (when (:box outline) [outline])
       (mapv #(hash-map :box %) (object-ink-boxes document id)))))
 
+(defn arrow-paint-regions [document arrow]
+  (for [part (arrows/sampled-ink-paths arrow (style document arrow))
+        points (stroke/paint-polygons part)
+        :let [edges (v/polygon-edges points)]]
+    {:box (v/points-box points) :edges edges
+     :boundary (mapv #(vector % (v/segment-box % 0)) edges)}))
+
 (defn- axes-contact? [[a b :as axis] [c d :as other] reach]
   (or (crossings/crossing-point [axis other])
       (< (min (v/distance-line-section a b c) (v/distance-line-section a b d)
@@ -1388,13 +1396,28 @@
                        (v/segment-intersects-box? a b box))))
               boundary))))
 
+(defn- outlines-contact? [{:keys [box edges boundary]} other]
+  (let [contains-point? (fn [{:keys [box edges]} [point]]
+                          (and (v/boxes-intersect? (v/segment-box [point point] 0) box)
+                               (v/inside-polygon? edges point)))]
+    (or (some (partial contains-point? other) edges)
+        (some (partial contains-point? {:box box :edges edges}) (:edges other))
+        (some (fn [[edge box]]
+                (some (fn [[other-edge other-box]]
+                        (and (v/boxes-intersect? box other-box)
+                             (axes-contact? edge other-edge 1e-8)))
+                      (:boundary other)))
+              boundary))))
+
 (defn ink-contact?
-  "Test a stroke or label box against another stroke, a box, or a painted outline."
-  [{:keys [axis radius box] :as ink}
+  "Test for contact between strokes, boxes or filled outlines."
+  [{:keys [axis radius box edges] :as ink}
    {other-axis :axis other-radius :radius other-box :box :as obstacle}]
   (and box other-box (v/boxes-intersect? box other-box)
        (cond
+         (and edges (:edges obstacle)) (outlines-contact? ink obstacle)
          (:edges obstacle) (outline-contact? ink obstacle)
+         edges (outline-contact? obstacle ink)
          (and axis other-axis) (axes-contact? axis other-axis (+ radius other-radius))
          axis (v/stroke-intersects-box? axis radius other-box)
          other-axis (v/stroke-intersects-box? other-axis other-radius box)
@@ -1411,13 +1434,16 @@
         (.set foreground-ink-cache document ink)
         ink)))
 
-(defn foreground-artwork-contact [document marks]
-  (when-let [ink (not-empty (foreground-ink document))]
-    (into #{}
-          (keep (fn [[id regions]]
-                  (when (some (fn [mark] (some #(ink-contact? mark %) regions)) marks)
-                    id)))
-          ink)))
+(defn foreground-artwork-contact
+  ([document marks] (foreground-artwork-contact document marks (constantly true)))
+  ([document marks include?]
+   (when-let [ink (not-empty (foreground-ink document))]
+     (into #{}
+           (keep (fn [[id regions]]
+                   (when (and (include? (get-in document [:objects id]))
+                              (some (fn [mark] (some #(ink-contact? mark %) regions)) marks))
+                     id)))
+           ink))))
 
 (defn foreground-artwork-across
   ([document axes radius]

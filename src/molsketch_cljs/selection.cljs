@@ -150,39 +150,14 @@
     {:points points :box (v/points-box points)
      :segments (bound-segments (partition 2 1 points) 0)}))
 
-(defn- arrow-dashes [contour dash-length]
-  (if (and (pos? dash-length) (js/Number.isFinite dash-length))
-    (try
-      (stroke/dashed-contours [contour] {:stroke-dasharray [dash-length dash-length] :stroke-dashoffset 0})
-      ;; Extremely fine, imported dashes are effectively one stroke for picking.
-      (catch cljs.core.ExceptionInfo _ [contour]))
-    [contour]))
-
-(defn- path-polygons [{:keys [points closed? dash-length attrs]}]
-  (let [{:keys [fill stroke stroke-width stroke-linejoin]} attrs]
-    (concat (when (and (>= (count points) 3) fill (not= fill "none")) [points])
-            (when (and (pos? stroke-width) stroke (not= stroke "none"))
-              (mapcat (fn [{:keys [points closed?]}]
-                        (when (> (count points) 1)
-                          (if closed? (crossings/polygon-stroke points stroke-width stroke-linejoin)
-                            [(crossings/stroke-outline points stroke-width)])))
-                      (arrow-dashes {:points points :closed? closed?} dash-length))))))
-
 (defn- arrow-ink [parts]
-  (let [polygons (into [] (comp (mapcat path-polygons) (map outline)) parts)]
+  (let [polygons (into [] (comp (mapcat stroke/paint-polygons) (map outline)) parts)]
     (when (seq polygons)
       {:polygons polygons
        :box (v/points-box (mapcat (fn [{[l t r b] :box}] [[l t] [r b]]) polygons))})))
 
 (defn- arrow-picking [object style]
-  (let [parts (into []
-                    (keep (fn [{:keys [path closed?] :as part}]
-                            (when (seq path)
-                              (let [points (vec (dedupe (curves/samples path)))]
-                                (when (> (count points) 1)
-                                  (assoc part :points (if (and closed? (= (first points) (peek points)))
-                                                        (pop points) points)))))))
-                    (arrows/ink-paths object style))]
+  (let [parts (arrows/sampled-ink-paths object style)]
     {:paths (mapv (fn [{:keys [points closed?]}]
                     (sampled-path (cond-> points closed? (conj (first points))))) parts)
      :ink (delay (arrow-ink parts))}))
@@ -316,7 +291,7 @@
   (let [points (vec (dedupe points))
         points (if (and closed? (seq points) (= (first points) (peek points))) (pop points) points)]
     (when (> (count points) 1)
-      (map outline (path-polygons {:points points :closed? closed? :attrs attrs :dash-length dash-length})))))
+      (map outline (stroke/paint-polygons {:points points :closed? closed? :attrs attrs :dash-length dash-length})))))
 
 (defonce ^:private sweep-artwork-cache (js/WeakMap.))
 

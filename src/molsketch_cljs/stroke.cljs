@@ -1,6 +1,7 @@
 (ns molsketch-cljs.stroke
   "Dash placement along measured polygonal contours."
-  (:require [molsketch-cljs.curves :as curves]
+  (:require [molsketch-cljs.crossings :as crossings]
+            [molsketch-cljs.curves :as curves]
             [molsketch-cljs.util :as v]))
 
 (defn- measure [{:keys [points closed?]}]
@@ -72,3 +73,21 @@
           dashes (mapv #(* scale %) stroke-dasharray)
           offset (* scale stroke-dashoffset)]
       (into [] cat (map #(dashed-path %1 %2 dashes offset) contours paths)))))
+
+(defn- regular-dashes [contour dash-length]
+  (if (and (pos? dash-length) (js/Number.isFinite dash-length))
+    (try
+      (dashed-contours [contour] {:stroke-dasharray [dash-length dash-length] :stroke-dashoffset 0})
+      ;; Extremely fine imported dashes are effectively one stroke for hit testing.
+      (catch cljs.core.ExceptionInfo _ [contour]))
+    [contour]))
+
+(defn paint-polygons [{:keys [points closed? dash-length attrs]}]
+  (let [{:keys [fill stroke stroke-width stroke-linejoin]} attrs]
+    (concat (when (and (>= (count points) 3) fill (not= fill "none")) [points])
+            (when (and (pos? stroke-width) stroke (not= stroke "none"))
+              (mapcat (fn [{:keys [points closed?]}]
+                        (when (> (count points) 1)
+                          (if closed? (crossings/polygon-stroke points stroke-width stroke-linejoin)
+                            [(crossings/stroke-outline points stroke-width)])))
+                      (regular-dashes {:points points :closed? closed?} dash-length))))))
