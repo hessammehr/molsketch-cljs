@@ -16372,10 +16372,26 @@ test("attach a mechanism arrow to one lone pair and move it with the dots", asyn
   await upperPair.waitFor();
   await drag(donor, [donor[0], donor[1] + 44]);
   await pairs.nth(1).waitFor();
-  await arrowStyle(tools, "Curved arrow");
   const source = await pairPoint(upperPair, 1);
-  await page.mouse.move(...source);
   const ready = canvas.locator("[data-curve-start]");
+  const contacts = canvas.locator("[data-curve-contact]");
+  await tool("Select");
+  const covered = await dropTemplatePanel(page, canvas, source, 8, 6);
+  await arrowStyle(tools, "Curved arrow");
+  await page.mouse.move(...source);
+  await page.mouse.down();
+  await page.mouse.move(...await point(acceptor), { steps: 4 });
+  await contacts.first().waitFor();
+  assert.equal(await contacts.count(), 1, "only the exposed carbon should attach");
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await shaft.waitFor({ state: "detached" });
+  await tool("Select");
+  await page.mouse.click(...source);
+  await canvas.press("Backspace");
+  await covered.waitFor({ state: "detached" });
+  await arrowStyle(tools, "Curved arrow");
+  await page.mouse.move(...source);
   await ready.waitFor();
   assert.equal(await ready.getAttribute("data-curve-start"), "lone-pair");
   await move(source, await point(acceptor));
@@ -16839,6 +16855,24 @@ test("draw a two-arrow mechanism from atoms and bonds without covering chemical 
   await status.getByText(/Drag from this bond/).waitFor();
   await page.mouse.move(...await point([800, 470]));
   await ready.waitFor({ state: "detached" });
+
+  await tool("Select");
+  const covered = await dropTemplatePanel(page, canvas, await point(piBond), 5, 4);
+  await arrowStyle(tools, "Curved arrow");
+  await startCurve(piBond, oxygen);
+  await countShafts(2);
+  await contacts.first().waitFor();
+  assert.equal(await contacts.count(), 1, "only the exposed oxygen should attach");
+  await screenshot(page, "mechanism-covered-bond-preview.png");
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await countShafts(1);
+  await tool("Select");
+  await click(...piBond);
+  await canvas.press("Backspace");
+  await covered.waitFor({ state: "detached" });
+  await arrowStyle(tools, "Curved arrow");
+
   await startCurve(piBond, oxygen);
   await contacts.nth(1).waitFor();
   await countShafts(2);
@@ -19195,6 +19229,65 @@ test("draw both reaction arrows in the gaps of a three-molecule route", async t 
     await canvas.getByText("EtOH", { exact: true }).waitFor();
   }
   await screenshot(page, "arrows-in-gaps-reopened.png");
+});
+
+test("link a reaction arrow only to exposed participants", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const menu = tools.getByText("File", { exact: true });
+  const status = page.getByRole("status");
+  const partners = canvas.locator("[data-arrow-participant]");
+  const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  const save = format => saveChainFixture(page, tools, "covered-reaction-participant", format);
+  const identity = async () => (await save("smiles")).buffer.toString().trim();
+  for (const [name, x] of [["Benzene", 190], ["Ring", 572], ["5-ring", 950]]) {
+    await tool(name);
+    await click(x, 350);
+  }
+  await countBonds(17);
+  const rings = await lineGeometry(canvas);
+  await tool("Arrow");
+  await drag([255, 350], [508, 350]);
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  await tool("Select");
+  const site = await point([950, 350]);
+  const panel = await dropTemplatePanel(page, canvas, site, 44, 40);
+
+  const start = async x => {
+    await tool("Arrow");
+    await page.mouse.move(...await point([636, 350]));
+    await page.mouse.down();
+    await page.mouse.move(...await point([x, 350]), { steps: 5 });
+    await shafts.nth(1).waitFor({ state: "attached" });
+  };
+  for (const x of [950, 884]) {
+    await start(x);
+    assert.equal(await partners.count(), 0, `the covered ring at x=${x} must not link`);
+    if (x === 884) await screenshot(page, "reaction-link-covered-participant.png");
+    await page.mouse.up();
+    assert.equal(await identity(), "c1ccccc1>>C1CCCCC1\nC1CCCC1");
+    await canvas.press("ControlOrMeta+z");
+    await shafts.nth(1).waitFor({ state: "detached" });
+  }
+  await tool("Select");
+  await page.mouse.click(...site, { button: "right" });
+  await page.getByRole("menuitem", { name: "Send to back", exact: true }).click();
+  await panel.waitFor();
+  await start(884);
+  await partners.nth(1).waitFor();
+  await screenshot(page, "reaction-link-exposed-participant.png");
+  await page.mouse.up();
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  const route = "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1";
+  assert.equal(await identity(), route);
+  assert.deepEqual(await lineGeometry(canvas), rings);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await menu.click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    assert.equal(await identity(), route);
+  }
 });
 
 test("drag directly between molecules to create one linked route", async t => {

@@ -246,9 +246,9 @@
         (.set front-objects-cache document entries)
         entries)))
 
-(defn object-hit [document point radius]
+(defn object-hit [document point radius & [include?]]
   (reduce (fn [[nearest _ :as best] [id object :as entry]]
-            (let [distance (when-not (:bracket-members object)
+            (let [distance (when (and (not (:bracket-members object)) (or (nil? include?) (include? object)))
                              (object-distance document point nearest entry))]
               (cond
                 (= 0 distance) (reduced [0 id])

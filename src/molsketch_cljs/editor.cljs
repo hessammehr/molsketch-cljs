@@ -761,8 +761,8 @@
                              (drawing/object-above? document object chemistry))))
       [:objects object] chemistry)))
 
-(defn- covering-object [document point item]
-  (let [[distance id] (selection/object-hit document point 1e-8)]
+(defn- covering-object [document point item & [include?]]
+  (let [[distance id] (selection/object-hit document point 1e-8 include?)]
     (when (and id (zero? distance) (drawing/object-above? document id item)) [:objects id])))
 
 (defn- visible-join-atom [document point radius mode]
@@ -776,15 +776,28 @@
                          (and (seq runs) (selection/inside-box? (into a b) point))))))
         id))))
 
+(defn- visible-join-bond [document point radius]
+  (when-let [id (selection/bond-at document point radius)]
+    (when-not (covering-object document point [:bonds id]) id)))
+
 (defn pointer-radius [view] (/ 10 (:zoom view)))
 
 (defn- curve-target [document point zoom]
-  (or (when-let [id (atom-at document point (/ 7 zoom) :pick)] [:nodes id])
-      (when-let [id (selection/bond-at document point (/ 5 zoom))] [:bonds id])))
+  (or (when-let [id (visible-join-atom document point (/ 7 zoom) :pick)] [:nodes id])
+      (when-let [id (visible-join-bond document point (/ 5 zoom))] [:bonds id])))
 
 (defn- reaction-target [document point zoom]
   (or (curve-target document point zoom)
-      (when-let [id (first (ring-fills/at document point))] [:nodes id])))
+      (when-let [id (first (ring-fills/at document point))]
+        (let [item [:nodes id]]
+          (when-not (covering-object document point item) item)))))
+
+(defn- inferred-participant [document {:keys [boxes unit]} point opposite]
+  (reaction-geometry/participant-beyond boxes unit point opposite
+    (fn [atoms contact]
+      (let [item [:nodes (first atoms)]]
+        ;; Keep the arrow being drawn or edited out of the artwork hit test.
+        (not-any? #(covering-object document % item m/layerable-artwork?) [point contact])))))
 
 (defn stereo-label-at [document [x y]]
   (some (fn [[id {:keys [box]}]]
@@ -975,8 +988,7 @@
         radius (pointer-radius (:view state))
         atom-radius (min (* 0.6 radius) (* 0.22 (get-in doc [:style :bond-length])))]
     (or (when-let [id (visible-join-atom doc point atom-radius :pick)] [:nodes id])
-        (when-let [id (selection/bond-at doc point radius)]
-          (when-not (covering-object doc point [:bonds id]) [:bonds id])))))
+        (when-let [id (visible-join-bond doc point radius)] [:bonds id]))))
 
 (defn template-target [{:keys [import-source join-kind snap? branch share-atom?]} hit modifiers]
   (let [kind (first hit)]
@@ -2042,18 +2054,20 @@
   (:curve-bend state default-curve-bend))
 
 (defn- curve-contact [document point zoom]
-  (or (mechanism-arrows/pair-at document point zoom)
-      (let [[kind id :as item] (curve-target document point zoom)]
-        (case kind
-          :nodes (mechanism-arrows/atom-contact document item)
-          :bonds (let [[a b :as ends] (mechanism-arrows/bond-ends document id)
-                       axis (v/displacement a b)
-                       length (v/len-squared axis)]
-                   (when (> length 1e-8)
-                     (let [fraction (/ (v/inner-product axis (v/displacement a point)) length)]
-                       (when (< 0 fraction 1)
-                         (mechanism-arrows/bond-contact document item ends fraction point)))))
-          nil))))
+  (let [{site :point {:keys [item]} :anchor :as pair} (mechanism-arrows/pair-at document point zoom)]
+    (or (when (and pair (not-any? #(covering-object document % item m/layerable-artwork?) [point site])) pair)
+        (let [[kind id :as item] (curve-target document point zoom)]
+          (case kind
+            :nodes (mechanism-arrows/atom-contact document item)
+            :bonds (let [[a b :as ends] (mechanism-arrows/bond-ends document id)
+                         axis (v/displacement a b)
+                         length (v/len-squared axis)]
+                     (when (> length 1e-8)
+                       (let [fraction (/ (v/inner-product axis (v/displacement a point)) length)]
+                         (when (and (< 0 fraction 1)
+                                    (not (covering-object document (curves/interpolate a b fraction) item)))
+                           (mechanism-arrows/bond-contact document item ends fraction point)))))
+            nil)))))
 
 (defn- snap-curve-ends? [state {:keys [shift align]}]
   (and (curved-arrow-tool? state) (#{:normal :fishhook :both} (:arrow-style state :normal))
@@ -2147,11 +2161,11 @@
         arrow (or (:arrow snapped) (if curved? (shape-curve arrow bend bezier?) arrow))
         {:keys [reaction-source reaction-context]} (:gesture state)
         link (when (and reaction-context (not (:alt modifiers)) (> (v/distance start end) (/ 3 (:zoom view))))
-               (let [{:keys [boxes unit] :as context} @reaction-context
-                     source (or reaction-source (reaction-geometry/participant-beyond boxes unit start end))
+               (let [context @reaction-context
+                     source (or reaction-source (inferred-participant base context start end))
                      product (when source
                                (or (reaction-geometry/participant base (reaction-target base end (:zoom view)))
-                                   (reaction-geometry/participant-beyond boxes unit end start)))]
+                                   (inferred-participant base context end start)))]
                  (when (and product (not= source product))
                    (reaction-edit/preview-direct-link base context id arrow source product))))
         error (:error snapped)
@@ -2185,11 +2199,11 @@
         (v/translate point (v/scale normal (- (snap rise) rise))))
       point)))
 
-(defn- endpoint-participant [base {:keys [boxes unit]} arrow end zoom]
+(defn- endpoint-participant [base context arrow end zoom]
   (let [opposite ({:to :from :from :to} end)
         point (arrow end)]
     (or (reaction-geometry/participant base (reaction-target base point zoom))
-        (reaction-geometry/participant-beyond boxes unit point (arrow opposite)))))
+        (inferred-participant base context point (arrow opposite)))))
 
 (defn- preview-existing-link [base context id end proposed zoom previous]
   (let [arrow (get-in base [:objects id])
