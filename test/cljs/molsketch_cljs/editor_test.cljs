@@ -549,6 +549,20 @@
     (is (not= (get-in drawing [:nodes 7 :pos]) (get-in (e/document flipped) [:nodes 7 :pos])))
     (is (= base (e/document (e/cancel preview)) (e/document (e/undo committed))))))
 
+(deftest a-snapped-chain-preview-reuses-unchanged-geometry
+  (let [start (-> (e/create m/blank) (assoc :tool :chain) (e/pointer-down [0 0] {}))
+        preview (e/pointer-move start [44 0] {})
+        unchanged (e/pointer-move preview [45 0.5] {})
+        flipped (e/pointer-move unchanged [45 0.5] {:shift true})
+        continued (e/pointer-move flipped [70 1] {})
+        committed (e/pointer-up continued [70 1] {})]
+    (is (= 4 (count (:bonds (e/document preview)))))
+    (is (identical? (e/document preview) (e/document unchanged)))
+    (is (not= (e/document unchanged) (e/document flipped)))
+    (is (= 6 (count (:bonds (e/document continued)))))
+    (is (= (e/document continued) (e/document committed)))
+    (is (= m/blank (e/document (e/undo committed))))))
+
 (deftest number-keys-arm-the-tool-and-change-an-existing-bond
   (let [state (e/create ethanol)
         properties {:order 2 :display :solid}

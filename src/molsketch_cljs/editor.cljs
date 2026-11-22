@@ -2205,7 +2205,7 @@
   (update (construction/chain document options) :document
           #(drawing/reflow-imported-labels document % (keep options [:atom :join]))))
 
-(defn chain-preview [gesture point modifiers]
+(defn- chain-options [gesture point modifiers]
   (let [{:keys [base target start view]} gesture
         atom (when (= :nodes (first target)) (second target))
         start (if atom (get-in base [:nodes atom :pos]) start)
@@ -2221,13 +2221,11 @@
         endpoint (peek (construction/chain-points start bonds length angle flip?))
         near (or pointed (when-not (:alt modifiers) (snapped-join-atom base point endpoint view)))
         join (when-not (= near atom) near)
-        layout (if (:alt modifiers) aimed parameters)
-        options (cond-> (assoc layout :at start :atom atom :join join
-                                      :alternate? (:shift modifiers) :auto-flip? (not (:alt modifiers))
-                                      :allow-crossings? (:alt modifiers) :allow-overlap? (:alt modifiers))
-                  join (assoc :flip? nil))
-        result (build-chain base options)]
-    (cond-> result (and join (not= base (:document result))) (assoc :connect-to join))))
+        layout (if (:alt modifiers) aimed parameters)]
+    (cond-> (assoc layout :at start :atom atom :join join
+                          :alternate? (:shift modifiers) :auto-flip? (not (:alt modifiers))
+                          :allow-crossings? (:alt modifiers) :allow-overlap? (:alt modifiers))
+      join (assoc :flip? nil))))
 
 (defn- ring-atom-option [state document atom]
   (case (:ring-atom-mode state :auto)
@@ -2664,6 +2662,14 @@
         (let [state (update state :gesture assoc :painted-bonds painted :swept? sweep? :bond-preview-key key)]
           (preview-construction state #(bond-preview (:gesture state) point modifiers)))))))
 
+(defn- preview-chain-drag [state {:keys [base chain-preview-key] :as gesture} point modifiers]
+  (let [{:keys [join] :as options} (chain-options gesture point modifiers)
+        key [options (:drawing-colour state)]]
+    (if (= chain-preview-key key) state
+      (preview-construction (assoc-in state [:gesture :chain-preview-key] key)
+                            #(let [result (build-chain base options)]
+                               (cond-> result (and join (not= base (:document result))) (assoc :connect-to join)))))))
+
 (defn- preview-mark-move [state edit]
   (try
     (update state :gesture assoc :preview (edit) :clearance-error nil :drag-hint nil)
@@ -2700,7 +2706,7 @@
         :box (preview-region-selection state gesture (selection/rectangle base start point) modifiers)
         :arrow-handle (preview-arrow-handle state gesture delta modifiers)
         :bond (preview-bond-drag state gesture point modifiers)
-        :chain (preview-construction state #(chain-preview gesture point modifiers))
+        :chain (preview-chain-drag state gesture point modifiers)
         :ring (preview-construction state #(construction/ring base (ring-options state gesture point modifiers)))
         :shape (preview-shape state gesture point modifiers)
         :symbol-move (preview-mark-move state
