@@ -25,6 +25,8 @@ export function DrawingPane({drawing, saveDrawing}) {
 
 Give the containing element a height and place it outside any enclosing HTML form. Use a bundler that serves assets referenced through `new URL(…, import.meta.url)` so the browser can fetch the packaged RDKit WebAssembly file.
 
+PDF import loads its worker and WebAssembly on demand. Serve the packaged `pdf/` directory alongside the editor entry, including its `runtime/` subtree. If your bundler serves it at a separate path, import `configurePdfWorker` from `molsketch-cljs` and call it with the same-origin worker URL, such as `/assets/molsketch-pdf/worker.mjs`.
+
 - **`initialDocument`** accepts text from a `.molsketch` file or a previous `onChange`. The component reads it on mount. Change the React `key` to open a different drawing.
 - **`onChange`** receives `.molsketch` text after a document change, including Undo and Redo. Selection, navigation, and previews leave the saved document alone.
 - **`storageKey`** optionally saves the drawing and custom templates in the browser. Use a distinct key for each document. When supplied, `initialDocument` takes precedence over saved browser state at mount. Without a key, state lasts for the lifetime of the component.

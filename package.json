@@ -21,6 +21,7 @@
     "clipper-lib": "6.4.2",
     "colord": "2.14.0",
     "image-size": "2.1.0",
+    "pdf-into-svg": "1.0.1",
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "svgpath": "2.6.0"

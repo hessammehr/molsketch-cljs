@@ -29,7 +29,7 @@
           "clip-path" "mask" "marker-start" "marker-mid" "marker-end" "display" "visibility" "vector-effect"
           "shape-rendering" "text-rendering" "paint-order" "font-family" "font-weight" "font-style" "font-stretch" "font-variant" "font-kerning"
           "text-anchor" "text-decoration" "dominant-baseline" "alignment-baseline" "baseline-shift"
-          "overflow" "transform"}
+          "overflow" "transform" "white-space"}
         (remove #{"viewBox" "pathLength" "refX" "refY" "markerWidth" "markerHeight"}) numeric-attributes))
 
 (def ^:private reference-attributes #{"fill" "stroke" "clip-path" "mask" "marker-start" "marker-mid" "marker-end"})
@@ -54,6 +54,7 @@
     (= key "id") (re-matches fragment-id value)
     (#{"href" "xlink:href"} key) (local-ref value)
     (= key "xml:space") (#{"preserve" "default"} value)
+    (= key "white-space") (#{"pre" "normal"} value)
     (reference-attributes key) (or (paint-ref value)
                                    (re-matches #"[#A-Za-z0-9.,%+ /-]+" value)
                                    (and (#{"fill" "stroke"} key) (re-matches functional-colour value)))
@@ -153,7 +154,7 @@
               rules (stylesheet-rules source-tree omitted!)
               tree (static-tree source-tree rules nil omitted!)]
           (when-not (some #(and (map? %) (drawing-elements (:name %))) (tree-seq map? :children tree))
-            (throw (ex-info "This SVG has no supported vector artwork." {})))
+            (throw (ex-info "This SVG has no supported vector artwork." {:feature :empty-svg :omitted? @omitted})))
           (let [result {:tree tree :size (viewport (:attrs tree)) :omitted? @omitted}]
             (.set parsed-cache artwork result)
             result)))))
@@ -182,6 +183,7 @@
                                    (cond
                                      (= key "id") [:id (str prefix (ids value))]
                                      (= key "xml:space") [:xml-space value]
+                                     (= key "white-space") nil
                                      (= key "font-kerning") [:style {:font-kerning value}]
                                      (and (= name "image") (= key "xlink:href")) [:xlink-href value]
                                      (#{"href" "xlink:href"} key) (when-let [id (ids (local-ref value))]
@@ -191,6 +193,9 @@
                                        [(keyword key) (str "url(#" prefix id ")")])
                                      :else [(keyword key) value])))
                            attrs)
+          attributes (cond-> attributes
+                       (attrs "white-space")
+                       (assoc :xml-space (if (= "pre" (attrs "white-space")) "preserve" "default")))
           attributes (if (= "marker" name)
                        (try (svg-geometry/resolve-marker-reference attributes)
                             (catch cljs.core.ExceptionInfo _ attributes))

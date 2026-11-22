@@ -8,6 +8,7 @@
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.native :as native]
             [molsketch-cljs.formats.molfile :as molfile]
+            [molsketch-cljs.formats.pdf :as pdf]
             [molsketch-cljs.formats.rxn :as rxn]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reaction-smiles :as reaction-smiles]
@@ -64,6 +65,18 @@
       (.then raster-artwork/from-bytes)
       (.then raster-document)))
 
+(defn read-pdf [bytes]
+  (-> (pdf/read-pages bytes)
+      (.then (fn [pages]
+               (when-not (seq pages) (throw (ex-info "The PDF has no pages." {})))
+               (let [page (fn [[object omitted?]]
+                            (cond-> (assoc m/blank :objects {1 object})
+                              omitted?
+                              (assoc :warnings [{:kind :svg-import :items #{[:objects 1]}
+                                                 :message "Some PDF page artwork could not be represented in SVG."}])))]
+                 (m/with-import-notice (chemistry/combine-records (mapv page pages))
+                                       "PDF pages imported as artwork. Text uses available fonts."))))))
+
 (defn- cdxml-text? [text] (re-find #"<CDXML\b" text))
 (defn- rxn-text? [text] (re-find #"^\uFEFF?\$RXN\b" text))
 
@@ -92,10 +105,14 @@
 (defn- svg-file? [file]
   (or (= "image/svg+xml" (.-type file)) (str/ends-with? (str/lower-case (.-name file)) ".svg")))
 
+(defn- pdf-file? [file]
+  (or (pdf/filename? (.-name file)) (pdf/mime? (.-type file))))
+
 (defn read-file [file & [style]]
   (let [filename (.-name file)]
     (cond
       (str/ends-with? (str/lower-case filename) ".cdx") (.then (.arrayBuffer file) read-binary)
+      (pdf-file? file) (.then (.arrayBuffer file) read-pdf)
       (raster-file? file) (.then (.arrayBuffer file) read-raster)
       (svg-file? file) (.then (.text file) #(read-text % "artwork.svg" style))
       :else (.then (.text file) #(read-text % filename style)))))
@@ -146,8 +163,8 @@
                           (when (svg/data-url? source) source)))
                       (array-seq (.querySelectorAll content "img[src]")))))))))
 
-(defn- read-clipboard-format [{:keys [source filename format]} style fallback]
-  (let [read (-> (read-text source filename style)
+(defn- read-clipboard-format [{:keys [source filename files format]} style fallback]
+  (let [read (-> (if files (read-files files style) (read-text source filename style))
                  (.then (fn [fragment]
                           (if (seq (m/all-items fragment)) fragment
                             (throw (ex-info (str "The clipboard’s " format " drawing is empty.") {}))))))]
@@ -167,14 +184,18 @@
                          (keep (fn [item] (when (= "file" (.-kind item)) (.getAsFile item)))
                                (array-seq (.-items data)))))
           text (.getData data "text/plain")
+          pdf-preview? (and clipboard? (= 2 (count files)) (some pdf-file? files) (some raster-file? files))
           formats (when clipboard?
                     (into [] (keep identity)
-                          [(when (every? (some-fn raster-file? svg-file?) files)
+                          [(when (every? (some-fn raster-file? svg-file? pdf-file?) files)
                              (clipboard-chemical-text text))
-                           (when (every? raster-file? files)
+                           (when (every? (some-fn raster-file? pdf-file?) files)
                              (when-let [source (clipboard-svg data text)]
-                               {:source source :filename "clipboard.svg" :format "SVG"}))]))
+                               {:source source :filename "clipboard.svg" :format "SVG"}))
+                           (when pdf-preview?
+                             {:files (filterv pdf-file? files) :format "PDF"})]))
           ordinary (cond
+                     pdf-preview? #(read-files (filter raster-file? files) style)
                      (seq files) #(read-files files style)
                      (and (not (str/blank? text))
                           (not-any? (fn [entry] (= (str/trim text) (str/trim (:source entry)))) formats))
@@ -210,7 +231,7 @@
                    (when items
                      (let [entries (for [item (array-seq items)
                                          type (array-seq (.-types item))
-                                         :when (or (clipboard-text-types type) (raster-artwork/mime? type))]
+                                         :when (or (clipboard-text-types type) (raster-artwork/mime? type) (pdf/mime? type))]
                                      (read-clipboard-entry item type))]
                        (-> (js/Promise.all (into-array entries))
                            (.then #(or (read-data (clipboard-transfer %) style true)

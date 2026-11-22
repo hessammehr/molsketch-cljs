@@ -8,7 +8,8 @@ import { DOMParser, XMLSerializer } from "@xmldom/xmldom";
 import { chromium } from "playwright";
 
 const publicRoot = resolve(import.meta.dirname, "../../resources/public");
-const mime = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm" };
+const mime = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript",
+  ".json": "application/json", ".css": "text/css", ".wasm": "application/wasm" };
 let server, browser, url;
 
 before(async () => {
@@ -1216,6 +1217,116 @@ test("preserve a sliced image crop when saving and copying an editable SVG", asy
   }, copied);
   await countBonds(6);
   await nested.locator("image[clip-path]").waitFor();
+});
+
+test("place PDF pages as vector artwork beside editable chemistry", async t => {
+  const { page, canvas, tools, tool, point, click, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByText("File", { exact: true });
+  const artwork = canvas.locator("[data-svg-artwork] svg");
+  const buffer = await readFile(new URL("../fixtures/transfer/vector-pages.pdf", import.meta.url));
+  const pdf = { name: "vector-pages.pdf", mimeType: "application/pdf", buffer };
+  const dimensions = () => artwork.evaluateAll(pages => pages.map(page => {
+    const layer = page.closest("[data-canvas-layer]");
+    const matrix = layer.getScreenCTM().inverse().multiply(page.getScreenCTM());
+    const { width, height } = page.viewBox.baseVal;
+    return [width * matrix.a, height * matrix.d];
+  }));
+  const waitForPages = count => page.waitForFunction(count =>
+    document.querySelectorAll("svg.canvas [data-svg-artwork] svg").length === count, count, { timeout: 12000 });
+  const check = async () => {
+    await waitForPages(3);
+    const expected = [[160, 100], [72, 112], [64, 40]];
+    (await dimensions()).forEach((size, i) => size.forEach((v, j) => near(v, expected[i][j])));
+    assert.equal(await artwork.locator("image").count(), 0);
+    assert.equal(await artwork.first().locator("text").textContent(), "Rate  A");
+    assert.equal(await artwork.first().locator("text").getAttribute("xml:space"), "preserve");
+    assert.equal(await artwork.first().locator("path[stroke]").getAttribute("stroke-width"), ".25");
+    assert.equal(await artwork.first().locator("clipPath").count(), 1);
+    assert.equal(await artwork.nth(1).locator("path[fill='#db6830']").count(), 1);
+    assert.equal(await artwork.nth(2).locator("rect[fill='none']").count(), 1);
+    await countBonds(6);
+  };
+  await tool("Benzene");
+  await click(183, 280);
+  await countBonds(6);
+  const bonds = await lineGeometry(canvas);
+  assert.equal(await page.evaluate(() => performance.getEntriesByType("resource")
+    .some(entry => entry.name.includes("/pdf/"))), false);
+  const preview = async () => {
+    await file.click();
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), tool("Import…")]);
+    await chooser.setFiles(pdf);
+    await status.getByText(/Click or press Enter to place.*PDF pages imported as artwork/).waitFor({ timeout: 12000 });
+    await waitForPages(3);
+  };
+  await preview();
+  await canvas.press("Escape");
+  await waitForPages(0);
+  await preview();
+  await click(762, 308);
+  await check();
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  await canvas.press("ControlOrMeta+z");
+  await waitForPages(0);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await check();
+  await screenshot(page, "placed-pdf-pages.png");
+
+  const exported = await saveChainFixture(page, tools, "placed-pdf-pages", "svg");
+  const svg = new DOMParser().parseFromString(exported.buffer.toString(), "application/xml");
+  assert.equal(svg.getElementsByTagName("image").length, 0);
+  assert.equal(svg.getElementsByTagName("text")[0].textContent, "Rate  A");
+  const selection = tools.getByRole("button", { name: "Save editable drawing", exact: true });
+  await file.click();
+  const [saved] = await Promise.all([page.waitForEvent("download"), selection.click()]);
+  const native = { name: "placed-pdf-pages.molsketch", mimeType: "application/octet-stream",
+    buffer: await readFile(await saved.path()) };
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) {
+    await saved.saveAs(resolve(process.env.MOLSKETCH_BROWSER_ARTIFACTS, native.name));
+  }
+  for (const input of [native, exported]) {
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await check();
+  }
+
+  const previewImage = await readFile(new URL("../fixtures/transfer/transparent-artwork.png", import.meta.url));
+  const asTransfer = (bytes, thumbnail) => page.evaluateHandle(({ bytes, thumbnail }) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([new Uint8Array(bytes)], "figure", { type: "application/pdf" }));
+    if (thumbnail) {
+      transfer.items.add(new File([new Uint8Array(thumbnail)], "preview.png", { type: "image/png" }));
+    }
+    return transfer;
+  }, { bytes: [...bytes], thumbnail: thumbnail && [...thumbnail] });
+  const drop = async bytes => {
+    const dataTransfer = await asTransfer(bytes);
+    const [clientX, clientY] = await point([740, 565]);
+    await canvas.dispatchEvent("drop", { dataTransfer, clientX, clientY });
+  };
+  await drop(Buffer.from("Not a PDF"));
+  await status.getByText(/Could not drop drawing/).waitFor({ timeout: 12000 });
+  await check();
+  await drop(buffer);
+  await waitForPages(6);
+  await canvas.press("ControlOrMeta+z");
+  await check();
+  const paste = async bytes => canvas.evaluate((element, clipboardData) =>
+    element.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true })),
+    await asTransfer(bytes, previewImage));
+  await paste(buffer);
+  await waitForPages(6);
+  assert.equal(await canvas.locator("[data-raster-artwork]").count(), 0);
+  await canvas.press("ControlOrMeta+z");
+  await check();
+  await paste(Buffer.from("Not a PDF"));
+  await status.getByText(/Could not read the PDF. Pasted another clipboard format/).waitFor({ timeout: 12000 });
+  await canvas.locator("[data-raster-artwork]").waitFor();
+  await check();
 });
 
 test("paste SVG clipboard representations and retain independent files in a drop", async t => {

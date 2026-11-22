@@ -2,6 +2,7 @@ import {copyFile, mkdir} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import {dirname, join} from 'node:path';
 import {prepareFormulas} from './prepare-formulas.mjs';
+import {preparePdf} from './prepare-pdf.mjs';
 
 const require = createRequire(import.meta.url);
 const source = dirname(require.resolve('@rdkit/rdkit'));
@@ -20,3 +21,4 @@ for (const name of ['@xmldom/xmldom', 'react', 'react-dom', 'svgpath', 'colord']
 await copyFile(join(dirname(require.resolve('image-size')), '..', '..', 'LICENSE'),
                new URL('image-size-LICENSE.txt', destination));
 await prepareFormulas(destination);
+await preparePdf(new URL('pdf/', destination));

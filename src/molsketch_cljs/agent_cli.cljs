@@ -39,6 +39,7 @@
   (let [extension (str/lower-case (path/extname filename))]
     (cond
       (= extension ".cdx") (transfer/read-binary (fs/readFileSync filename))
+      (= extension ".pdf") (transfer/read-pdf (fs/readFileSync filename))
       (= extension ".ket") (js/Promise.resolve (ket/read (fs/readFileSync filename "utf8")))
       (raster-artwork/filename? filename) (transfer/read-raster (fs/readFileSync filename))
       :else (transfer/read-text (fs/readFileSync filename "utf8") filename nil {:link-steps? link-steps?}))))

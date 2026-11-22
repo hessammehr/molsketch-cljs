@@ -15,6 +15,7 @@ From the repository, compile once with `npx shadow-cljs compile agent`. Then run
 - Create: inspect `--new`, then supply a JSON plan with that snapshot's revision.
 - Edit/render: `node target/agent.js --input drawing.cdxml --plan plan.json --write edited.molsketch --write preview.svg --write edited.cdxml --inspect result.json`.
 - WordCraft artwork: `node target/agent.js --input drawing.molsketch --write figure.emf`. Use Insert → Pictures in WordCraft.
+- Import PDF pages as SVG artwork with `node target/agent.js --input figure.pdf --write figure.molsketch --write preview.svg`. Use File → Import or drop the PDF in the live editor.
 - `--plan -` reads JSON from stdin; repeat `--write` for multiple exports.
 
 The CLI starts each invocation with an empty selection. Inspect the actual input file afresh before planning another invocation; selection and opaque source serialization can differ after a save/reload. Use `select` in the plan for subsequent operations. Read export warnings from the result. `.molsketch` and molsketch SVG retain editable drawing data. MOL and SDF retain supported repeating units. SMILES rejects bracketed chemistry.

@@ -21,6 +21,26 @@
             [molsketch-cljs.cdxml-test :refer [source]]
             ["fs" :as fs]))
 
+(deftest headless-pdf-import-keeps-physical-page-sizes-and-vector-content
+  (async done
+    (-> (transfer/read-pdf (fs/readFileSync "test/fixtures/transfer/vector-pages.pdf"))
+        (.then (fn [document]
+                 (let [artwork (map second (sort-by first (:objects document)))
+                       sizes (map (fn [{:keys [center major minor]}]
+                                    [(* 2 (v/distance center major)) (* 2 (v/distance center minor))])
+                                  artwork)
+                       source (svg/write document)
+                       root (xml/parse source)]
+                   (is (= 3 (count sizes)))
+                   (is (every? #(< % 1e-9) (map v/distance sizes [[160 100] [72 112] [64 40]])))
+                   (is (every? #(= :svg-artwork (:kind %)) artwork))
+                   (is (zero? (.-length (.getElementsByTagName root "image"))))
+                   (is (= "Rate  A" (.-textContent (.item (.getElementsByTagName root "text") 0))))
+                   (is (= (:objects document) (:objects (svg/read source))))
+                   (is (empty? (:warnings document))))
+                 (done)))
+        (.catch (fn [error] (is false (.-message error)) (done))))))
+
 (deftest plain-svg-places-vector-artwork-with-its-original-size
   (let [source (fs/readFileSync "test/fixtures/transfer/inkscape-stereo-artwork.svg" "utf8")
         fragment (svg/read source)

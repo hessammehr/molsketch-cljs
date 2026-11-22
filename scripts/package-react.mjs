@@ -2,6 +2,7 @@ import {copyFile, readFile, writeFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import {dirname, join} from 'node:path';
 import {prepareFormulas} from './prepare-formulas.mjs';
+import {preparePdf} from './prepare-pdf.mjs';
 
 const root = new URL('../', import.meta.url);
 const destination = new URL('target/react/', root);
@@ -19,15 +20,16 @@ await writeFile(new URL('RDKit_minimal.mjs', destination), [
   'export default initRDKitModule;',
   '',
 ].join('\n'));
-await writeFile(new URL('index.js', destination), `import {MolsketchEditor, importKet, renderSvg, configureToolkit, configureFormulas} from './editor.js';
+await writeFile(new URL('index.js', destination), `import {MolsketchEditor, importKet, renderSvg, configureToolkit, configureFormulas, configurePdfWorker} from './editor.js';
 import initRDKitModule from './RDKit_minimal.mjs';
 
 configureToolkit(() => initRDKitModule({
   locateFile: () => new URL('./RDKit_minimal.wasm', import.meta.url).href,
 }));
 configureFormulas(() => import('./formula-renderer.js').then(module => module.default));
+configurePdfWorker(new URL('./pdf/worker.mjs', import.meta.url).href);
 
-export {MolsketchEditor, importKet, renderSvg};
+export {MolsketchEditor, importKet, renderSvg, configurePdfWorker};
 `);
 await writeFile(new URL('index.d.ts', destination), `import type {ComponentType} from 'react';
 
@@ -39,6 +41,7 @@ export const MolsketchEditor: ComponentType<{
 }>;
 export function importKet(source: string): string;
 export function renderSvg(drawing: string): string;
+export function configurePdfWorker(url: string): void;
 `);
 await writeFile(new URL('package.json', destination), JSON.stringify({
   name: project.name,
@@ -70,4 +73,5 @@ await Promise.all([
     new URL('clipper-lib-LICENSE.txt', destination)),
   copyFile(new URL('docs/react.md', root), new URL('README.md', destination)),
   prepareFormulas(destination),
+  preparePdf(new URL('pdf/', destination)),
 ]);
