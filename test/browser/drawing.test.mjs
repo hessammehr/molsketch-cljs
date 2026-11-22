@@ -11434,6 +11434,93 @@ test("warn when a ring crosses existing bonds and recover in the same drag", asy
   }
 });
 
+test("fuse rings away from a foreground panel or draw over it as a backdrop", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  await tool("Bond");
+  await drag([400, 240], [436, 240]);
+  await countBonds(1);
+  const original = await lineGeometry(canvas);
+  await tool("Select");
+  const dataTransfer = await page.evaluateHandle(() => {
+    const source = '<svg xmlns="http://www.w3.org/2000/svg" width="24pt" height="8pt" viewBox="0 0 24 8">' +
+      '<rect width="24" height="8" rx="1" fill="#E7EEE1"/><text x="2" y="5.6" font-size="4.5">TLC</text></svg>';
+    const data = new DataTransfer();
+    data.items.add(new File([source], "tlc-panel.svg", { type: "image/svg+xml" }));
+    return data;
+  });
+  const panelPoint = await point([418, 178]);
+  await canvas.dispatchEvent("drop", { dataTransfer, clientX: panelPoint[0], clientY: panelPoint[1] });
+  const panel = canvas.locator("[data-svg-artwork]");
+  await panel.waitFor();
+  const transform = await panel.getAttribute("transform");
+  await click(808, 406);
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await saveChainFixture(page, tools, "foreground-ring-start", "svg");
+
+  await tool("Ring");
+  const seam = await point([418, 240]);
+  const above = await point([418, 216]);
+  await page.mouse.move(...seam);
+  const outline = canvas.locator("polygon[data-ring-preview]");
+  await outline.waitFor();
+  const ys = await outline.evaluate(polygon => Array.from(polygon.points, point => point.y));
+  const seamY = original[0][1];
+  assert.ok(Math.max(...ys) > seamY + 10 && Math.min(...ys) >= seamY - 0.001,
+    "The click preview should choose the side clear of the panel");
+  await page.mouse.down();
+  await page.mouse.move(...above, { steps: 4 });
+  const blocked = canvas.locator('[data-ring-preview="blocked"]');
+  const obstruction = blocked.locator("[data-ring-artwork]");
+  await obstruction.waitFor();
+  await status.getByText(/Ring would overlap foreground artwork/).waitFor();
+  await countBonds(1);
+  await screenshot(page, "fuse-ring-foreground-blocked.png");
+  await page.keyboard.down("Alt");
+  await blocked.waitFor({ state: "detached" });
+  await countBonds(6);
+  await page.keyboard.up("Alt");
+  await obstruction.waitFor();
+  await countBonds(1);
+  await page.mouse.up();
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  await page.mouse.click(...seam);
+  await countBonds(6);
+  const below = await lineGeometry(canvas);
+  assert.deepEqual(below[0], original[0]);
+  assert.ok(below.flatMap(line => [line[1], line[3]]).every(y => y >= seamY - 0.001));
+  assert.equal(await panel.getAttribute("transform"), transform);
+  await tool("Select");
+  await page.mouse.click(...panelPoint, { button: "right" });
+  await page.getByRole("menuitem", { name: "Send to back", exact: true }).click();
+  await tool("Ring");
+  await page.mouse.click(...seam);
+  await countBonds(11);
+  const fused = await lineGeometry(canvas);
+  assert.deepEqual(fused.slice(0, 6), below);
+  assert.ok(fused.slice(6).some(line => Math.min(line[1], line[3]) < seamY - 10));
+  assert.equal(await panel.getAttribute("transform"), transform);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(6);
+  assert.deepEqual(await lineGeometry(canvas), below);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(11);
+  assert.deepEqual(await lineGeometry(canvas), fused);
+  await tool("Select");
+  await click(808, 406);
+  await screenshot(page, "fused-rings-on-backdrop.png");
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await saveChainFixture(page, tools, "rings-on-backdrop", format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(11);
+    assert.equal((await saveChainFixture(page, tools, "rings-on-backdrop", "smiles")).buffer.toString().trim(),
+      "C1CCC2CCCCC2C1");
+  }
+});
+
 test("preview and sprout a bond into the clear terminal direction", async t => {
   const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
   await tool("Bond");

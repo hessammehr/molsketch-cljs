@@ -708,17 +708,12 @@
               (v/distance-line-section c d a) (v/distance-line-section c d b))
          (+ radius other-radius))))
 
-(defn- stroke-meets-box? [{[a b] :axis radius :radius} [l t r bottom :as box]]
-  (or (v/segment-intersects-box? a b box)
-      (some (fn [[x y]] (< (v/len [(max 0 (- l x) (- x r)) (max 0 (- t y) (- y bottom))]) radius)) [a b])
-      (some #(< (v/distance-line-section a b %) radius) (v/box-corners box))))
-
 (defn- ink-contact? [{:keys [axis box] :as a} {other-axis :axis other-box :box :as b}]
   (and box other-box (v/boxes-intersect? box other-box)
        (cond
          (and axis other-axis) (strokes-too-close? a b)
-         axis (stroke-meets-box? a other-box)
-         other-axis (stroke-meets-box? b box)
+         axis (v/stroke-intersects-box? axis (:radius a) other-box)
+         other-axis (v/stroke-intersects-box? other-axis (:radius b) box)
          :else true)))
 
 (defn- chemical-ink [document atoms bonds]

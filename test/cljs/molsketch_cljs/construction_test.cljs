@@ -10,6 +10,7 @@
             [molsketch-cljs.construction :as construction]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.util :as v]
             ["fs" :as fs]))
 
@@ -156,6 +157,36 @@
         (is (every? true? (map near? (:points explicit) (:points automatic))))
         (is (= (boolean (:link explicit)) (boolean (:link automatic))))))
     (is (thrown-with-msg? js/Error #"would cross" (construction/ring-layout blocked {:atom junction :size 5})))))
+
+(deftest attached-rings-keep-their-new-edges-clear-of-foreground-artwork
+  (let [base (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [14.4 0]}}) (m/connect 1 2))
+        bond (construction/edge-id base 1 2)
+        side (construction/preferred-side base bond 6)
+        other ({:left :right :right :left} side)
+        panel-at (fn [a b]
+                   (let [centre (v/scale (v/translate a b) 0.5)]
+                     (assoc (shapes/from-corners :rectangle (v/translate centre [-1 -1])
+                                                (v/translate centre [1 1])) :filled? true)))
+        points (construction/fused-points base bond 6 side)
+        panel (panel-at (points 3) (points 4))
+        foreground (assoc-in base [:objects 8] panel)
+        background (assoc-in foreground [:objects 8 :layer] -1)
+        seam-only (assoc-in base [:objects 8] (panel-at [0 0] [14.4 0]))
+        options {:bond bond}
+        explicit (assoc options :side side)
+        linked (construction/ring-layout base {:attach-to 2})
+        over-link (assoc-in base [:objects 8] (apply panel-at (:link linked)))
+        alternate (construction/ring-layout over-link {:attach-to 2})]
+    (is (= {:overlapping-artwork #{8}}
+           (try (construction/ring-layout foreground explicit)
+                (catch :default error (select-keys (:ring-collision (ex-data error)) [:overlapping-artwork])))))
+    (is (= (construction/fused-points base bond 6 other) (:points (construction/ring-layout foreground options))))
+    (is (= points (:points (construction/ring-layout foreground (assoc explicit :allow-overlap? true)))))
+    (is (= points (:points (construction/ring-layout background options))))
+    (is (= points (:points (construction/ring-layout seam-only options))))
+    (is (not= (:link linked) (:link alternate)))
+    (is (= (:link linked)
+           (:link (construction/ring-layout over-link {:attach-to 2 :allow-overlap? true}))))))
 
 (deftest alternating-rings-honour-explicit-hydrogens
   (let [before (assoc m/blank :nodes {1 {:elem :N :hydrogen-count 1 :pos [0 0]}})

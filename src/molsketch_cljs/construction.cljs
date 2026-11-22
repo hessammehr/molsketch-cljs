@@ -2,6 +2,7 @@
   (:require [clojure.set :as set]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.crossings :as crossings]
+            [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.util :as v]))
@@ -63,10 +64,13 @@
   (let [[a b] (m/ends (get-in document [:bonds bond]))]
     (polygon-from-edge (get-in document [:nodes a :pos]) (get-in document [:nodes b :pos]) size side)))
 
-(defn- ring-crossings [{:keys [nodes bonds]} {:keys [points link]} shared-bond]
+(defn- new-ring-edges [{:keys [points link]} shared-bond]
   (let [edges (partition 2 1 (conj points (first points)))
-        new-edges (cond->> (if shared-bond (rest edges) edges) link (cons link))
-        bounded-edges (mapv #(vector % (v/segment-box % 0)) new-edges)]
+        exposed (if shared-bond (rest edges) edges)]
+    (cond->> exposed link (cons link))))
+
+(defn- ring-crossings [{:keys [nodes bonds]} edges shared-bond]
+  (let [bounded-edges (mapv #(vector % (v/segment-box % 0)) edges)]
     (into #{}
           (keep (fn [[id bond]]
                   (when (not= id shared-bond)
@@ -79,15 +83,19 @@
                         id)))))
           bonds)))
 
+(defn- ring-artwork-crossings [document edges]
+  (drawing/foreground-artwork-across document edges (/ (:line-width (drawing/style document nil)) 2)))
+
 (defn preferred-side [document bond size]
   (let [ends (m/ends (get-in document [:bonds bond]))
         faces (ring-fills/edge-faces document ends)
         length (get-in document [:style :bond-length])
         others (map :pos (vals (apply dissoc (:nodes document) ends)))
         rank (fn [side]
-               (let [points (fused-points document bond size side)]
+               (let [points (fused-points document bond size side)
+                     edges (new-ring-edges {:points points} bond)]
                  [(if (contains? faces side) 1 0)
-                  (count (ring-crossings document {:points points} bond))
+                  (+ (count (ring-crossings document edges bond)) (count (ring-artwork-crossings document edges)))
                   (reduce + 0 (for [p (drop 2 points) q others]
                                 (/ 1 (+ 0.01 (/ (v/distance-squared p q) (* length length))))))]))]
     (if (neg? (compare (rank :right) (rank :left))) :right :left)))
@@ -402,10 +410,16 @@
       (let [automatic? (and anchor-atom (nil? angle))
             check-enclosure? (and automatic? (not allow-overlap?))
             obstruction (fn [candidate]
-                          (if-let [crossed (when-not allow-crossings? (not-empty (ring-crossings document candidate bond)))]
-                            {:crossing-bonds crossed}
-                            (when-let [inside (when check-enclosure? (not-empty (enclosed-atoms document (:points candidate) anchor-atom)))]
-                              {:enclosed-atoms inside})))
+                          (let [edges (new-ring-edges candidate bond)]
+                            (or (when-not allow-crossings?
+                                  (when-let [crossed (not-empty (ring-crossings document edges bond))]
+                                    {:crossing-bonds crossed}))
+                                (when (and (or bond anchor-atom) (not allow-overlap?))
+                                  (when-let [crossed (not-empty (ring-artwork-crossings document edges))]
+                                    {:overlapping-artwork crossed}))
+                                (when check-enclosure?
+                                  (when-let [inside (not-empty (enclosed-atoms document (:points candidate) anchor-atom))]
+                                    {:enclosed-atoms inside})))))
             blocked (obstruction layout)
             adjusted (when (and blocked automatic?)
                        (some (fn [direction]
@@ -414,7 +428,10 @@
                                    candidate)))
                              (alternative-ring-angles document anchor-atom origin size direction (some? attach-to))))]
         (when (and blocked (nil? adjusted))
-          (throw (ex-info (if (:crossing-bonds blocked) "Ring would cross existing bonds" "Ring would enclose existing atoms")
+          (throw (ex-info (cond
+                            (:crossing-bonds blocked) "Ring would cross existing bonds"
+                            (:overlapping-artwork blocked) "Ring would overlap foreground artwork"
+                            :else "Ring would enclose existing atoms")
                           {:ring-collision (merge layout blocked)})))
         (cond-> (or adjusted layout)
           (seq replaced) (assoc :replaced-hydrogens replaced)

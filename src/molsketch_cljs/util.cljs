@@ -109,6 +109,14 @@
           (and (>= p1 0) (< p2 0)) (distance [x2 y2] point)
           (and (< p1 0) (>= p2 0)) (distance [x1 y1] point))))
 
+(defn stroke-intersects-box? [[a b] radius [left top right bottom :as box]]
+  (or (segment-intersects-box? a b box)
+      (some (fn [[x y]] (< (len [(max 0 (- left x) (- x right))
+                                 (max 0 (- top y) (- y bottom))]) radius))
+            [a b])
+      (when (not= a b)
+        (some #(< (distance-line-section a b %) radius) (box-corners box)))))
+
 (defn distance-bond [state bond-id point]
   (let [node-ids (get-in state [:bonds bond-id :nodes])
         [p1 p2] (map #(get-in state [:nodes % :pos]) node-ids)]

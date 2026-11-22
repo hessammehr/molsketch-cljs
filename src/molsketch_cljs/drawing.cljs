@@ -1349,6 +1349,30 @@
       (path-ink-boxes (shapes/path object s) (/ (shapes/stroke-width object s) 2))
       (#{:shape :text :plus :bracket} kind) [(bounds document [] [id])])))
 
+(defonce ^:private foreground-ink-cache (js/WeakMap.))
+
+(defn- foreground-ink [document]
+  (or (.get foreground-ink-cache document)
+      (let [ink (into {}
+                      (for [[id object] (:objects document)
+                            :when (and (m/layerable-artwork? object) (not (m/background-artwork? document id)))]
+                        [id (vec (object-ink-boxes document id))]))]
+        (.set foreground-ink-cache document ink)
+        ink)))
+
+(defn foreground-artwork-across [document axes radius]
+  (when-let [ink (not-empty (foreground-ink document))]
+    (let [strokes (mapv #(vector % (v/segment-box % radius)) axes)]
+      (into #{}
+            (keep (fn [[id boxes]]
+                    (when (some (fn [[axis extent]]
+                                  (some #(and (v/boxes-intersect? extent %)
+                                              (v/stroke-intersects-box? axis radius %))
+                                        boxes))
+                                strokes)
+                      id)))
+            ink))))
+
 (defonce ^:private bond-ink-boxes (js/WeakMap.))
 
 (defn- bond-ink-box [shape]
