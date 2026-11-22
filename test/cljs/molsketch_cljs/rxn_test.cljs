@@ -109,9 +109,23 @@
                      (done))))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
-(deftest rxn-rejects-incomplete-records-and-reports-reaction-centre-flags
-  (let [source (fixture "transfer/mapped-rxn-step.rxn")
-        flags (str/replace-first source "  1  2  1  0  0  0  0" "  1  2  1  0  0  0  4")]
-    (is (thrown-with-msg? js/Error #"counts do not match"
-                          (rxn/read (str/replace-first source "  1  1  1" "  1  1  2") nil)))
-    (is (some #(= :rxn-annotation (:kind %)) (:warnings (rxn/read flags nil))))))
+(deftest rxn-rejects-incomplete-records-and-retains-reacting-centre-flags
+  (async done
+    (let [source (fixture "transfer/mapped-rxn-step.rxn")
+          flags (str/replace-first source "  1  2  1  0  0  0  0" "  1  2  1  0  0  0  9")
+          marked (fn [document] (mapv #(select-keys % [:reaction-center :reaction-center-explicit?])
+                                      (filter :reaction-center (vals (:bonds document)))))
+          expected [{:reaction-center :order-changed :reaction-center-explicit? true}]
+          document (rxn/read flags nil)
+          extended (m/map-scheme-steps document #(assoc % :rxn-version :v3000))]
+      (is (thrown-with-msg? js/Error #"counts do not match"
+                            (rxn/read (str/replace-first source "  1  1  1" "  1  1  2") nil)))
+      (is (= expected (marked document)))
+      (is (not-any? #(= :rxn-annotation (:kind %)) (:warnings document)))
+      (-> (js/Promise.all (into-array (map rxn/write [document extended])))
+          (.then (fn [[a b]]
+                   (is (str/includes? (:text a) "  1  2  1  0  0  0  9"))
+                   (is (str/includes? (:text b) "RXCTR=9"))
+                   (is (every? #(= expected (marked (rxn/read (:text %) nil))) [a b]))))
+          (.catch (fn [error] (is false (str error))))
+          (.finally done)))))

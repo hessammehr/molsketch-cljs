@@ -65,14 +65,12 @@
               "RXN participant counts or role blocks are unsupported or incomplete")
     groups))
 
-(defn- reaction-centre-data? [text]
-  (or (re-find #"\b(?:RXCTR|INVRET|EXACHG|STBOX|COMMENTS|NAME)=" text)
+(defn- unsupported-annotation-data? [text]
+  (or (re-find #"\b(?:INVRET|EXACHG|STBOX|COMMENTS|NAME)=" text)
       (let [[_ _ _ header & records] (str/split-lines text)]
         (when (str/includes? (or header "") "V2000")
-          (let [[atoms bonds] (map #(molfile/field header % (+ % 3)) [0 3])
-                entries (split-at atoms records)]
-            (or (some #(or (not= 0 (molfile/field % 63 66)) (not= 0 (molfile/field % 66 69))) (first entries))
-                (some #(not= 0 (molfile/field % 18 21)) (take bonds (second entries)))))))))
+          (let [atoms (molfile/field header 0 3)]
+            (some #(or (not= 0 (molfile/field % 63 66)) (not= 0 (molfile/field % 66 69))) (take atoms records)))))))
 
 (defn- read-tables [text]
   (let [[signature title _ comment & body] (str/split (str/replace (str/replace text #"^\uFEFF" "") #"\r\n?" "\n") #"\n" -1)
@@ -107,9 +105,9 @@
         [left right agents] (mapv #(role-drawing % scale) parts)
         document (smiles/reaction-drawing (mapv first [left agents right]) style (mapv second [left agents right]))]
     (cond-> (m/map-scheme-steps document #(assoc % :rxn-header header :rxn-version version :follow-participants? true))
-      (some reaction-centre-data? (mapcat identity tables))
+      (some unsupported-annotation-data? (mapcat identity tables))
       (update :warnings (fnil conj [])
-              {:kind :rxn-annotation :message "RXN reaction-centre flags and reagent annotations are not editable and are omitted on export."}))))
+              {:kind :rxn-annotation :message "Some RXN atom, stereo or participant annotations are omitted on export."}))))
 
 (defn- participants [document step]
   (let [[left right :as sides] (reactions/atom-roles step)

@@ -1165,25 +1165,34 @@
                                   :double-or-aromatic "D/A" :any "Any"})
 (def ^:private topology-labels {:ring "Rng" :chain "Chn" :ring-or-chain "R/C"})
 
+(defn- visible-reacting-centre? [bond]
+  (and (m/marked-reacting-centres (:reaction-center bond)) (not (:reaction-center-hidden? bond))))
+
 (defn- place-bond-query-labels [document]
-  (let [queries (sort-by key (filter (comp (some-fn :query-order :topology) val) (:bonds document)))]
+  (let [queries (for [[id bond] (:bonds document)
+                      :let [reacting? (visible-reacting-centre? bond)]
+                      :when (or (:query-order bond) (:topology bond) reacting?)
+                      :let [text (str/join " " (keep identity [(query-order-labels (:query-order bond))
+                                                               (topology-labels (:topology bond))
+                                                               (when reacting? "Rxn")]))]
+                      :when (seq text)]
+                  [id bond text reacting?])]
     (when (seq queries)
       (let [polygons (bond-ink document)
             occupied (concat (atom-label-boxes document)
                              (map :box (vals (stereo-label-layouts document)))
                              (map :box (vals (cip-label-layouts document))))]
         (second
-         (reduce (fn [[boxes layouts] [id bond]]
+         (reduce (fn [[boxes layouts] [id bond query-text reacting?]]
                    (let [ends (mapv #(get-in document [:nodes % :pos]) (m/ends bond))
                          [a b] (or (apply visible-bond-axis document (m/ends bond)) ends)
                          origin (v/scale (v/translate a b) 0.5)
                          s (update (style document bond) :font-size * 0.75)
-                         query-text (str/join " " (keep identity [(query-order-labels (:query-order bond))
-                                                                   (topology-labels (:topology bond))]))
-                         label (stereo-labels/place origin ends {:style s :run {:text query-text}}
-                                                    boxes polygons)]
+                         marker (cond-> {:style s :run {:text query-text}}
+                                  reacting? (assoc :preferred-direction [0 -1]))
+                         label (stereo-labels/place origin ends marker boxes polygons)]
                      [(conj boxes (:box label)) (assoc layouts id label)]))
-                 [(vec occupied) (sorted-map)] queries))))))
+                 [(vec occupied) (sorted-map)] (sort-by first queries)))))))
 
 (defn bond-query-layouts [document]
   (if (.has bond-query-layout-cache document)
@@ -1250,7 +1259,8 @@
                 (for [[id {:keys [style runs pos]}] (bond-query-layouts document)
                       :let [bond (get-in document [:bonds id])
                             data (cond-> {} (:query-order bond) (assoc :data-bond-query-order id)
-                                            (:topology bond) (assoc :data-bond-topology id))]]
+                                            (:topology bond) (assoc :data-bond-topology id)
+                                            (visible-reacting-centre? bond) (assoc :data-reaction-center id))]]
                   [[:bonds id] (with-meta (update (typography/text style {} runs pos) 1 merge data)
                                  {:key (str "bond-query" id)})])
                 (for [[id {:keys [style runs pos]}] (atom-number-layouts document)]

@@ -955,6 +955,8 @@
 (def bond-topologies #{:ring :chain :ring-or-chain})
 (def bond-order-queries #{:single-or-double :single-or-aromatic :double-or-aromatic :any})
 (def query-bond-displays #{:solid :bold :dash})
+(def marked-reacting-centres #{:centre :made-or-broken :order-changed :made-or-changed})
+(def reacting-centres (into marked-reacting-centres [:not-centre :unchanged :unmapped]))
 
 (defn- query-bond-appearance [bond]
   (if (:query-order bond)
@@ -989,6 +991,11 @@
                 (dissoc :query-order)))
         stereo-keys [:order :display :query-order]
         bond (cond-> bond
+               (and (contains? properties :reaction-center) (nil? (:reaction-center bond)))
+               (dissoc :reaction-center :reaction-center-hidden? :reaction-center-explicit?)
+               (and (not= (:reaction-center before) (:reaction-center bond))
+                    (not (contains? properties :reaction-center-explicit?)))
+               (dissoc :reaction-center-explicit?)
                (not= (select-keys before stereo-keys) (select-keys bond stereo-keys)) (dissoc :mol-stereo)
                (and (contains? properties :double-side) (nil? (:double-side properties))) (dissoc :double-side)
                (and (contains? properties :topology) (nil? (:topology properties))) (dissoc :topology)

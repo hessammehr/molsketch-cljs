@@ -242,6 +242,9 @@
 (def ^:private query-order-codes (set/map-invert query-orders))
 (def ^:private topology-by-code {1 :ring 2 :chain 3 :ring-or-chain})
 (def ^:private topology-codes (set/map-invert topology-by-code))
+(def ^:private reacting-centres {1 :centre 2 :made-or-broken 3 :order-changed 4 :made-or-changed
+                                5 :not-centre 6 :unchanged 7 :unmapped})
+(def ^:private reacting-centre-codes (set/map-invert reacting-centres))
 
 (defn object-style [object colors]
   (not-empty
@@ -253,18 +256,25 @@
 (defn bond-end-ids [object]
   [(number-prop object 0x604 0) (number-prop object 0x605 0)])
 
-(defn read-bond-data [object]
+(defn- show-reaction-centre? [object default]
+  (if-let [data (prop object 0x60f)] (or (empty? data) (pos? (cdx/integer data false))) default))
+
+(defn read-bond-data [object & [document-show-centre?]]
   (let [object (bond-display/restore object)
         [a b :as ends] (bond-end-ids object)
         order (number-prop object 0x600 1)
         query-order (query-orders order)
         display (if (= order 4096) :dative (get displays (number-prop object 0x601 0) :solid))
-        topology (topology-by-code (number-prop object 0x606 0))]
+        topology (topology-by-code (number-prop object 0x606 0))
+        centre (reacting-centres (number-prop object 0x607 0))]
     (cond-> {:nodes #{a b} :ends ends :order (get bond-orders order 1)
              :display (if (and query-order (not (m/query-bond-displays display))) :solid display)}
       query-order (assoc :query-order query-order)
       (prop object 0xa) (assoc :z-order (signed-prop object 0xa 0))
       topology (assoc :topology topology)
+      centre (assoc :reaction-center centre)
+      (and centre (not (show-reaction-centre? object (not= false document-show-centre?))))
+      (assoc :reaction-center-hidden? true)
       (and (not query-order) (prop object 0x602)) (assoc :display2 (if (= 1 (number-prop object 0x602 0)) :dash :solid))
       (and (not query-order) (prop object 0x603))
       (assoc :double-side (get {0 0 1 -1 2 1} (bit-and 255 (number-prop object 0x603 0)) 0)))))
@@ -580,7 +590,9 @@
                           (not ((some-fn bond-orders query-orders) (number-prop object 0x600 1)))
                           (conj [:bond-order "an unsupported bond order"])
                           (not (#{0 1 2 3} (number-prop object 0x606 0)))
-                          (conj [:bond-topology "an unsupported bond topology"]))
+                          (conj [:bond-topology "an unsupported bond topology"])
+                          (not (#{0 1 2 3 4 5 6 7} (number-prop object 0x607 0)))
+                          (conj [:reaction-center "an unsupported reacting-centre value"]))
                  0x8003 (when (or (pos? (number-prop object 0x500 0)) (pos? (number-prop object 0x502 0)))
                           [[:relative-stereo "relative or racemic stereochemistry"]])
                  nil)]
@@ -673,7 +685,7 @@
                         middle (when (and a b) (v/scale (v/translate a b) 0.5))]
                     (swap! result assoc-in [:bonds id]
                            (reduce-kv m/set-bond-port
-                                      (merge common (read-bond-data object)
+                                      (merge common (read-bond-data object (show-reaction-centre? tree true))
                                              (read-cip-label object tree :bonds middle fonts colors))
                                       (get attached id {}))))
                   0x8006
@@ -975,7 +987,8 @@
         [a b] (if dative? (m/dative-ends bond) (m/ends bond))
         order (or (query-order-codes (:query-order bond))
                   (if dative? 4096 (get {1 1 2 2 3 4 1.5 128} (:order bond 1) 1)))
-        topology (topology-codes (:topology bond))]
+        topology (topology-codes (:topology bond))
+        centre (reacting-centre-codes (:reaction-center bond))]
     {:tag 0x8005 :id id :children []
      :properties (cond-> (merge (geometry-style-properties (:style bond))
                                 {0x604 (cdx/bytes a 4) 0x605 (cdx/bytes b 4)
@@ -983,6 +996,7 @@
                                  0x601 (cdx/bytes (get display-codes (:display bond :solid) 0) 2)})
                    (some? (:z-order bond)) (assoc 0xa (cdx/bytes (:z-order bond) 2))
                    topology (assoc 0x606 (cdx/bytes topology 1))
+                   centre (assoc 0x607 [centre] 0x60f [(if (:reaction-center-hidden? bond) 0 1)])
                    (some? (:display2 bond)) (assoc 0x602 (cdx/bytes (get {:solid 0 :dash 1} (:display2 bond)) 2))
                    (some? (:double-side bond)) (assoc 0x603 (cdx/bytes (get {0 256 1 258 -1 257} (:double-side bond)) 2))
                    (get-in bond [:style :color]) (assoc 0x301 (cdx/bytes (color-id resources (get-in bond [:style :color])) 2)))}))
@@ -1082,7 +1096,8 @@
 (defn patch-bond [resources id original before after]
   (let [properties (:properties (bond-tree resources id after))
         managed {:ends [0x604 0x605] :nodes [0x604 0x605] :order [0x600] :query-order [0x600] :display [0x601]
-                 :display2 [0x602] :double-side [0x603] :topology [0x606] :z-order [0xa]}
+                 :display2 [0x602] :double-side [0x603] :topology [0x606]
+                 :reaction-center [0x607 0x60f] :reaction-center-hidden? [0x60f] :z-order [0xa]}
         changed (mapcat (fn [[key tags]] (when (not= (get before key) (get after key)) tags)) managed)
         changed (cond-> (set changed)
                   (:clear-source-stereo? after) (conj 0x60a)
@@ -1388,8 +1403,11 @@
         (< shapes (count (:ring-fills document))) (conj "Ring fills with invalid geometry were omitted.")))))
 
 (defn mol-annotation-warnings [document]
-  (when (some #(= :unsupported-mol (:kind %)) (:warnings document))
-    ["Some MOL annotations cannot be transferred into ChemDraw. The original file or editable drawing retains them."]))
+  (cond-> []
+    (some #(= :unsupported-mol (:kind %)) (:warnings document))
+    (conj "Some MOL annotations cannot be transferred into ChemDraw. The original file or editable drawing retains them.")
+    (some :reaction-center-explicit? (abbreviations/chemical-bonds document))
+    (conj "ChemDraw retains the reacting-centre type without the separate MDL centre bit.")))
 
 (defn export-warnings [document]
   (let [tree (when (or (:cdx-source document) (seq (:cdx-imports document))

@@ -114,6 +114,42 @@
 (defn mapped-pairs [step]
   (into [] (comp (mapcat step) (distinct)) m/reaction-map-roles))
 
+(defn bond-changes
+  "Compare bonds whose two ends have unambiguous atom correspondence in this step."
+  [document step {:keys [aromatic unchecked] :or {aromatic #{} unchecked #{}}}]
+  (let [roles (atom-roles step)
+        pairs (filterv #(valid-pair? roles %) (mapped-pairs step))
+        left-counts (frequencies (map first pairs))
+        right-counts (frequencies (map second pairs))
+        pairs (filterv (fn [[a b]] (= 1 (left-counts a) (right-counts b))) pairs)
+        left-index (into {} (map (fn [[a _]] [a a])) pairs)
+        right-index (into {} (map (fn [[a b]] [b a])) pairs)
+        index (fn [atoms]
+                (into {} (keep (fn [[id bond]]
+                                 (let [[a b] (map atoms (m/ends bond))]
+                                   (when (and (some? a) (some? b))
+                                     [(if (< a b) [a b] [b a]) {:id id :query? (boolean (:query-order bond))
+                                                   :order (cond
+                                                            (aromatic id) :aromatic
+                                                            (m/dative-bond? bond) [:dative (atoms (first (m/dative-ends bond)))]
+                                                            (= 1.5 (:order bond)) :aromatic
+                                                            :else (:order bond 1))}]))))
+                      (:bonds document)))
+        left (index left-index)
+        right (index right-index)
+        compared (set/union (set (keys left)) (set (keys right)))]
+    (reduce (fn [result key]
+              (let [{a :id a-order :order a-query? :query?} (left key)
+                    {b :id b-order :order b-query? :query?} (right key)]
+                (cond
+                  (nil? a) (update result :changes conj {:kind :formed :bonds [b]})
+                  (nil? b) (update result :changes conj {:kind :broken :bonds [a]})
+                  (or (unchecked a) (unchecked b) a-query? b-query?) (update result :unchecked inc)
+                  (not= a-order b-order) (update result :changes conj {:kind :order-changed :bonds [a b]})
+                  :else result)))
+            {:changes [] :compared (count compared) :unchecked 0}
+            (sort compared))))
+
 (defn update-maps [step f]
   (reduce #(update %1 %2 f) step m/reaction-map-roles))
 

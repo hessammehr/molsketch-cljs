@@ -3621,6 +3621,9 @@
       (nil? preview) (cancel state)
       :else (assoc (commit state preview) :message "Drawing style updated"))))
 
+(def ^:private edited-bond-keys
+  [:order :query-order :display :display2 :double-side :topology :reaction-center :reaction-center-hidden?])
+
 (defn begin-bond-edit [state id]
   (let [state (cancel state)
         base (document state)
@@ -3628,7 +3631,7 @@
         {:keys [length sides]} (arrange/bond-resize-options base id)
         fields (cond-> (merge {:order 1 :display :solid :display2 nil :double-side nil
                                :dimensions (dimension-fields bond-dimensions (:style bond))}
-                              (select-keys bond [:order :query-order :display :display2 :double-side :topology]))
+                              (select-keys bond edited-bond-keys))
                  length (assoc :length (str (js/Number (.toPrecision length 8))))
                  (seq sides) (assoc :fixed (:fixed (first sides))))]
     (assoc state :bond-edit {:id id :base base :initial fields :fields fields})))
@@ -3644,7 +3647,7 @@
                      (assoc :display :solid)))
                  (assoc fields field value))
         properties (into {} (remove (fn [[key value]] (= value (initial key))))
-                         (select-keys fields [:order :query-order :display :display2 :double-side :topology]))
+                         (select-keys fields edited-bond-keys))
         edit {:id id :base base :initial initial :fields fields}]
     (try
       (let [resized (if (= (:length fields) (:length initial)) base

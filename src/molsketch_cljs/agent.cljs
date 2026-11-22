@@ -64,7 +64,8 @@
                                                                              :stereo-label-hidden? :attachment-point :chemical-symbols]))
                                                     :id id)
                                             (:abbreviation node) (assoc :expandable? true))) (sort-by key (:nodes document)))
-         :bonds (mapv (fn [[id bond]] (assoc (select-keys bond [:order :query-order :display :display2 :double-side :topology :z-order :style])
+         :bonds (mapv (fn [[id bond]] (assoc (select-keys bond [:order :query-order :display :display2 :double-side :topology
+                                                              :reaction-center :reaction-center-hidden? :reaction-center-explicit? :z-order :style])
                                            :id id :ends (m/ends bond))) (sort-by key (:bonds document)))
          :crossings (drawing/bond-crossings document)
          :objects (mapv (fn [[id object]]
@@ -183,10 +184,13 @@
     props))
 
 (defn bond-properties [value]
-  (known-keys! value [:order :query-order :display :display2 :double-side :topology :z-order :style])
+  (known-keys! value [:order :query-order :display :display2 :double-side :topology
+                     :reaction-center :reaction-center-hidden? :z-order :style])
   (when (contains? value :order) (require! (#{1 1.5 2 3} (:order value)) "Bond order must be 1, 1.5, 2, or 3"))
   (when (contains? value :double-side)
     (require! (contains? #{nil -1 0 1} (:double-side value)) "double-side must be -1, 0, 1, or null"))
+  (when (contains? value :reaction-center-hidden?)
+    (require! (boolean? (:reaction-center-hidden? value)) "reaction-center-hidden? must be true or false"))
   (when-let [layer (:z-order value)]
     (require! (and (js/Number.isInteger layer) (<= -32768 layer 32767)) "Bond drawing order must be a signed 16-bit integer"))
   (cond-> value
@@ -195,6 +199,7 @@
     (some? (:display2 value)) (update :display2 #(choice % #{:solid :dash} "secondary bond display"))
     (some? (:topology value)) (update :topology #(choice % m/bond-topologies "bond query topology"))
     (some? (:query-order value)) (update :query-order #(choice % m/bond-order-queries "bond query order"))
+    (some? (:reaction-center value)) (update :reaction-center #(choice % m/reacting-centres "reacting-centre type"))
     (:style value) (update :style style)))
 
 (defn reference [context kind id]

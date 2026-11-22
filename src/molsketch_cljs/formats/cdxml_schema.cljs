@@ -60,6 +60,8 @@
    [0x603 "DoublePosition" :enum {0 "Center" 1 "Right" 2 "Left" 256 "Center" 257 "Right" 258 "Left"}]
    [0x604 "B" :u32] [0x605 "E" :u32]
    [0x606 "Topology" :enum8 {0 "Unspecified" 1 "Ring" 2 "Chain" 3 "RingOrChain"}]
+   [0x607 "RxnParticipation" :enum8 {0 "Unspecified" 1 "ReactionCenter" 2 "MakeOrBreak" 3 "ChangeType"
+                                     4 "MakeAndChange" 5 "NotReactionCenter" 6 "NoChange" 7 "Unmapped"}]
    [0x608 "BeginAttach" :u8] [0x609 "EndAttach" :u8]
    [0x60a "BS" :enum8 stereo/bond-descriptors] [0x60b "BondCircularOrdering" :ids]
    [0x60c "ShowBondQuery" :bool] [0x60d "ShowBondStereo" :bool] [0x60e "CrossingBonds" :ids] [0x60f "ShowBondRxn" :bool]

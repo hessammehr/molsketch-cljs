@@ -547,6 +547,24 @@
   (swap! app-state editor/finish-reaction apply?)
   (when-not (:reaction-edit @app-state) (some-> @svg-element .focus)))
 
+(defn review-reaction-bonds! [{:keys [app-state]}]
+  (let [{:keys [base bond-review] :as draft} (:reaction-edit @app-state)
+        step (reaction-edit/current-step draft)]
+    (if bond-review
+      (swap! app-state update :reaction-edit dissoc :bond-review)
+      (when step
+        (let [request (js-obj)
+              finish! (fn [result]
+                        (swap! app-state
+                               (fn [state]
+                                 (if (identical? request (get-in state [:reaction-edit :bond-review :request]))
+                                   (assoc-in state [:reaction-edit :bond-review] result)
+                                   state))))]
+          (swap! app-state assoc-in [:reaction-edit :bond-review] {:pending? true :request request})
+          (-> (chemistry/reaction-bond-changes base step)
+              (.then #(finish! {:result %}))
+              (.catch #(finish! {:error (str "Could not check mapped bonds. " (.-message %))}))))))))
+
 (defn finish-extension! [{:keys [app-state svg-element]} apply?]
   (swap! app-state (if apply? editor/place-extension editor/cancel))
   (some-> @svg-element .focus))
@@ -1747,7 +1765,8 @@
     [:button {:type "submit" :disabled (boolean error)} "Apply"]]])
 
 (defn bond-editor [{:keys [app-state id-prefix] :as session} {:keys [id base fields error error-field]}]
-  (let [{:keys [order query-order display display2 double-side topology dimensions length fixed]} fields
+  (let [{:keys [order query-order display display2 double-side topology reaction-center reaction-center-hidden?
+                dimensions length fixed]} fields
         {:keys [x zoom]} (:view @app-state)
         [a-id b-id] (m/ends (get-in base [:bonds id]))
         [a b] (map #(get-in base [:nodes % :pos]) [a-id b-id])
@@ -1776,6 +1795,15 @@
       [bond-choice session :display "Stroke" display displays]
       [bond-choice session :topology "Query topology" topology
        [[nil "Unspecified"] [:ring "Ring"] [:chain "Chain"] [:ring-or-chain "Ring or chain"]]]
+      [bond-choice session :reaction-center "Reacting centre" reaction-center
+       [[nil "Unmarked"] [:centre "Centre"] [:made-or-broken "Made or broken"] [:order-changed "Order changes"]
+        [:made-or-changed "Made, broken, or changes order"] [:not-centre "Outside centre"]
+        [:unchanged "Unchanged"] [:unmapped "Unmapped"]]]
+      (when (m/marked-reacting-centres reaction-center)
+        [:label
+         [:span "Show reacting-centre mark"]
+         [:input {:type "checkbox" :checked (not reaction-center-hidden?)
+                  :on-change #(swap! app-state editor/preview-bond :reaction-center-hidden? (not (.. % -target -checked)))}]])
       (when (and (#{1.5 2} order) (not crossed?))
         [bond-choice session :double-side "Second stroke position" double-side
          [[nil "Automatic"] [-1 "Left of 1 → 2"] [0 "Centred"] [1 "Right of 1 → 2"]]])
@@ -2933,7 +2961,7 @@
        (:reaction-edit state)
        [reaction-panel/panel (:reaction-edit state)
         (fn [f & args] (apply swap! app-state update :reaction-edit reaction-edit/change f args))
-        #(finish-reaction! session %) #(fit! session)]
+        #(finish-reaction! session %) #(fit! session) #(review-reaction-bonds! session)]
        placement
        [:section.reaction-panel {:aria-label (case operation
                                              :insert-intermediate "Insert reaction intermediate"

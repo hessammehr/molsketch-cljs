@@ -1,5 +1,8 @@
 (ns molsketch-cljs.reaction-panel
-  (:require [molsketch-cljs.arrange :as arrange]
+  (:require [clojure.string :as str]
+            [molsketch-cljs.arrange :as arrange]
+            [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.model :as m]
             [molsketch-cljs.reaction-edit :as edit]
             [molsketch-cljs.reactions :as reactions]))
 
@@ -23,11 +26,29 @@
   (let [{:keys [elem isotope] :or {elem :C}} (get-in document [:nodes id])]
     (str isotope (name elem))))
 
-(defn panel [{:keys [base steps active role error map-start scheme layout? layout-error layout-offset suggestion attachment-warning] :as draft} change! finish! fit!]
+(defn- bond-review-message [{:keys [pending? error result]}]
+  (cond
+    pending? "Checking mapped bond changes…"
+    error error
+    result (let [{:keys [changes compared unchecked]} result
+                 counts (frequencies (map :kind changes))
+                 descriptions (keep (fn [[kind label]]
+                                      (when-let [n (counts kind)] (str n " " (if (and (= kind :order-changed) (> n 1))
+                                                                                 "order changes" label))))
+                                    [[:formed "formed"] [:broken "broken"] [:order-changed "order change"]])]
+             (str (cond
+                    (seq descriptions) (str/join " · " descriptions)
+                    (zero? compared) "Map both ends of a bond to review it"
+                    (= compared unchecked) "Mapped bond orders need review"
+                    :else "No changes among the checked bonds")
+                  (when (pos? unchecked) (str " · " unchecked " unchecked"))))))
+
+(defn panel [{:keys [base steps active role error map-start scheme layout? layout-error layout-offset suggestion attachment-warning bond-review] :as draft} change! finish! fit! review!]
   (let [step (edit/current-step draft)
         pairs (when step (reactions/mapped-pairs step))
         prompt (cond
                  (or error layout-error) (or error layout-error)
+                 bond-review (bond-review-message bond-review)
                  attachment-warning attachment-warning
                  (= role :new-step) "Click an arrow to add a step"
                  map-start (if (some #(some #{map-start} %) (:reactants step))
@@ -92,6 +113,10 @@
                    :on-click #(change! edit/suggest-roles)}
           "Suggest roles"]])
       [:div.reaction-actions
+       (when step
+         [:button (merge (pressed (boolean bond-review))
+                         {:type "button" :title "Review bonds with both ends mapped"
+                          :disabled (< (count pairs) 2) :on-click review!}) "Bond changes"])
        (when (seq steps)
          [:button (merge (pressed (boolean layout?))
                          {:title "Preview an arrangement of the reaction (L)"
@@ -109,7 +134,9 @@
     (:arrows :pluses) (map #(vector [:objects %]) (get step role))
     []))
 
-(defn overlay [document {:keys [role map-start] :as draft} zoom]
+(def ^:private change-colours {:formed "#21773F" :broken "#784F86" :order-changed "#367d80"})
+
+(defn overlay [document {:keys [role map-start bond-review] :as draft} zoom]
   (let [step (edit/current-step draft)
         pad (/ 5 zoom)
         point #(get-in document [:nodes % :pos])
@@ -125,6 +152,15 @@
                :stroke color :stroke-dasharray (str (/ 3 zoom) " " (/ 2 zoom))
                :fill (if selected? color "none") :fill-opacity 0.048 :opacity (if selected? 0.95 0.55)
                :data-reaction-role (name slot)}])
+     (for [{:keys [kind bonds]} (get-in bond-review [:result :changes])
+           id bonds
+           :let [[a b] (m/ends (get-in document [:bonds id]))
+                 [[x y] [u v]] (or (drawing/visible-bond-axis document a b) [(point a) (point b)])]
+           :when (and x u)]
+       ^{:key [kind id]}
+       [:line {:x1 x :y1 y :x2 u :y2 v :stroke (change-colours kind) :stroke-width (/ 7 zoom)
+               :stroke-dasharray (when (= :broken kind) (str (/ 3 zoom) " " (/ 4 zoom)))
+               :stroke-opacity 0.48 :stroke-linecap "round" :data-reaction-bond-change (name kind)}])
      (when (= :atom-map role)
        [:g {:font-family "sans-serif" :font-size (/ 10 zoom) :text-anchor "middle"}
         (for [[i pair] (map-indexed vector (reactions/mapped-pairs step))

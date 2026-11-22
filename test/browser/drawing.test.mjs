@@ -26275,3 +26275,95 @@ test("edit alternative bond orders and find their matching structures", async t 
     for (const [, label] of alternatives) await marker.filter({ hasText: new RegExp(`^${label}$`) }).waitFor();
   }
 });
+
+test("review mapped bond changes and round-trip a reacting-centre annotation", async t => {
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  const y = 300;
+  await tool("Bond");
+  for (const x of [245, 760]) {
+    await drag([x, y], [x + 36, y]);
+    await page.mouse.move(...await point([x + 36, y]));
+    await canvas.press("o");
+  }
+  await tool("Double bond");
+  await click(777, y);
+  await countBonds(2);
+  await tool("Arrow");
+  await drag([311, y], [728, y]);
+  await tool("Select");
+  await click(520, y);
+  await canvas.press("r");
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  const role = scheme.getByLabel("Pick reaction role");
+  // The extra header changes screen coordinates, so use the canvas position.
+  await role.selectOption("reactants");
+  if ((await canvas.locator('[data-reaction-role="reactants"]').count()) === 0) await click(245, y);
+  await role.selectOption("products");
+  if ((await canvas.locator('[data-reaction-role="products"]').count()) === 0) await click(760, y);
+  await role.selectOption("atom-map");
+  await click(245, y);
+  await click(760, y);
+  await click(281, y);
+  await click(796, y);
+  const mapped = canvas.locator("[data-atom-map]");
+  await mapped.nth(3).waitFor();
+  await scheme.getByRole("button", { name: "Bond changes", exact: true }).click();
+  await scheme.getByText("1 order change", { exact: false }).waitFor();
+  const changes = canvas.locator('[data-reaction-bond-change="order-changed"]');
+  await changes.nth(1).waitFor({ state: "attached" });
+  assert.equal(await changes.count(), 2);
+  assert.ok((await changes.evaluateAll(lines => lines.map(line => line.getTotalLength()))).every(length => length > 0));
+  await screenshot(page, "mapped-centres-review.png");
+  await click(245, y);
+  await click(760, y);
+  await changes.first().waitFor({ state: "detached" });
+  await click(245, y);
+  await click(760, y);
+  await mapped.nth(3).waitFor();
+  await scheme.getByRole("button", { name: "Bond changes", exact: true }).click();
+  await changes.nth(1).waitFor({ state: "attached" });
+  await scheme.getByRole("button", { name: "Apply scheme" }).click();
+  await scheme.waitFor({ state: "detached" });
+  await changes.first().waitFor({ state: "detached" });
+
+  const midpoint = async index => canvas.locator("[data-bond]").nth(index).locator("line").first().evaluate(line => {
+    const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const inspector = page.getByRole("dialog", { name: "Edit bond" });
+  const marker = canvas.locator("[data-reaction-center]");
+  for (const i of [0, 1]) {
+    await page.mouse.click(...await midpoint(i));
+    await canvas.press("Enter");
+    await inspector.getByRole("combobox", { name: "Reacting centre" }).selectOption({ label: "Order changes" });
+    await marker.nth(i).waitFor();
+    if (i === 0) {
+      const visible = inspector.getByRole("checkbox", { name: "Show reacting-centre mark" });
+      await visible.click();
+      await marker.first().waitFor({ state: "detached" });
+      assert.equal(await visible.isChecked(), false);
+      await visible.click();
+      await marker.first().waitFor();
+      assert.equal(await visible.isChecked(), true);
+    }
+    await inspector.getByRole("button", { name: "Apply", exact: true }).click();
+    await inspector.waitFor({ state: "detached" });
+  }
+  const downloads = [];
+  for (const format of ["svg", "cdxml", "cdx", "rxn"]) {
+    await canvas.press("ControlOrMeta+a");
+    downloads.push(await saveChainFixture(page, tools, "mapped-centres", format));
+  }
+  downloads.push(resolve(import.meta.dirname, "../fixtures/native/mapped-centres-resaved.cdx"));
+  for (const file of downloads) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    const name = typeof file === "string" ? file.split(sep).at(-1) : file.name;
+    await page.getByRole("status").getByText("Opened " + name, { exact: false }).waitFor();
+    await countBonds(2);
+    assert.deepEqual(await marker.allTextContents(), ["Rxn","Rxn"]);
+  }
+  assert.equal((await saveChainFixture(page, tools, "mapped-centres", "smiles")).buffer.toString().trim(),
+    "[CH3:1][OH:2]>>[CH2:1]=[O:2]");
+});

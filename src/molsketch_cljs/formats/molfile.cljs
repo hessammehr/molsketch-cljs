@@ -17,6 +17,14 @@
 (def ^:private topology-code {:ring 1 :chain 2})
 (def ^:private query-orders {5 :single-or-double 6 :single-or-aromatic 7 :double-or-aromatic 8 :any})
 (def ^:private query-order-codes {:single-or-double 5 :single-or-aromatic 6 :double-or-aromatic 7 :any 8})
+(def ^:private reacting-centre-codes {:not-centre -1 :centre 1 :unchanged 2
+                                    :made-or-broken 4 :order-changed 8 :made-or-changed 12})
+(def ^:private reacting-centres {-1 :not-centre 1 :centre 2 :unchanged 4 :made-or-broken 5 :made-or-broken
+                                8 :order-changed 9 :order-changed 12 :made-or-changed 13 :made-or-changed})
+
+(defn- reacting-centre-code [bond]
+  (let [code (reacting-centre-codes (:reaction-center bond) 0)]
+    (if (and (#{4 8 12} code) (:reaction-center-explicit? bond)) (inc code) code)))
 
 (defn bond [a b order stereo]
   (let [query-order (query-orders order)]
@@ -27,13 +35,22 @@
              :mol-stereo stereo}
       query-order (assoc :order 1 :display :solid :mol-stereo 0 :query-order query-order))))
 
-(defn- read-bond [document id bond code]
-  (let [topology (topology-by-code code)]
-    (cond-> (assoc-in document [:bonds id] (cond-> bond topology (assoc :topology topology)))
+(defn- read-bond [document id bond code centre-code]
+  (let [topology (topology-by-code code)
+        centre (reacting-centres centre-code)
+        bond (cond-> bond
+               topology (assoc :topology topology)
+               centre (assoc :reaction-center centre)
+               (#{5 9 13} centre-code) (assoc :reaction-center-explicit? true))]
+    (cond-> (assoc-in document [:bonds id] bond)
       (not (or (zero? code) topology))
       (update :warnings (fnil conj [])
               {:kind :unsupported-mol :feature :bond-topology
-               :message "A bond has an unsupported MOL topology value. Its code is retained in the original file."}))))
+               :message "A bond has an unsupported MOL topology value. Its code is retained in the original file."})
+      (not (or (zero? centre-code) centre))
+      (update :warnings (fnil conj [])
+              {:kind :unsupported-mol :feature :reaction-center
+               :message "A bond has an unsupported reacting-centre value. Its code is retained in the original file."}))))
 
 (defn validate [document]
   (doseq [[id node] (:nodes document)]
@@ -96,7 +113,7 @@
                       (let [line (nth lines (+ 4 na i) "")]
                         (read-bond document (+ na i 1)
                                    (bond (field line 0 3) (field line 3 6) (field line 6 9) (field line 9 12))
-                                   (field line 15 18))))
+                                   (field line 15 18) (field line 18 21))))
                     doc (range nb))
         tail (drop (+ 4 na nb) lines)]
     (when-not (some #(str/starts-with? % "M  END") tail) (fail "The MOL file is incomplete" {}))
@@ -191,7 +208,7 @@
                       (recur (rest records) section
                              (read-bond doc (number-field id)
                                         (bond (number-field a) (number-field b) order stereo)
-                                        (get attributes "TOPO" 0))))
+                                        (get attributes "TOPO" 0) (get attributes "RXCTR" 0))))
                     :else (recur (rest records) section doc))) doc))
         offset (reduce max 0 (keys (:nodes doc)))
         bond-ids (into {} (map-indexed (fn [i id] [id (+ offset i 1)]) (sort (keys (:bonds doc)))))]
@@ -274,7 +291,8 @@
                              (pad (or mol-parity 0) 3) "  0  0" (pad (if (= valence 0) 15 (or valence 0)) 3)
                              "  0  0  0" (pad (or atom-map 0) 3) "  0  0"))
                       (for [[_ b] bonds] (str (apply str (map #(pad % 3) (bond-fields mapping b)))
-                                             "  0" (pad (topology-code (:topology b) 0) 3) "  0"))
+                                             "  0" (pad (topology-code (:topology b) 0) 3)
+                                             (pad (reacting-centre-code b) 3)))
                       (property-lines nodes mapping :charge "CHG")
                       (property-lines nodes mapping :isotope "ISO")
                       (property-lines nodes mapping :radical "RAD")
@@ -322,10 +340,12 @@
                                                   (str " " code "=" value))))))
                       ["M  V30 END ATOM" "M  V30 BEGIN BOND"]
                       (map-indexed (fn [i [_ b]]
-                                     (let [[a z order stereo] (bond-fields mapping b)]
+                                     (let [[a z order stereo] (bond-fields mapping b)
+                                           centre (reacting-centre-code b)]
                                        (str "M  V30 " (inc i) " " order " " a " " z
                                             (when (m/dative-bond? b) " DISP=DATIVE")
                                             (when-let [code (topology-code (:topology b))] (str " TOPO=" code))
+                                            (when-not (zero? centre) (str " RXCTR=" centre))
                                             (when (pos? stereo) (str " CFG=" (get {1 1 4 2 6 3 3 2} stereo 0)))))) bonds)
                       ["M  V30 END BOND"]
                       (sgroups/v3000-lines (:mol-sgroups document) mapping bond-ids)
@@ -346,7 +366,8 @@
                                 (map - (map #(/ % (scale-factor document)) (:pos node))
                                        (map #(/ % (scale-factor baseline)) (:pos before))))))) (:nodes document))
        (every? (fn [[id bond]]
-                 (let [properties [:nodes :ends :order :query-order :display :mol-stereo :topology]]
+                 (let [properties [:nodes :ends :order :query-order :display :mol-stereo :topology
+                                   :reaction-center :reaction-center-explicit?]]
                    (= (select-keys bond properties)
                       (select-keys (get-in baseline [:bonds id]) properties)))) (:bonds document))))
 

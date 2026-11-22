@@ -220,6 +220,8 @@
 
 (defn smiles-warnings [document]
   (cond-> (vec (m/native-aromatic-warnings document))
+    (some :reaction-center (abbreviations/chemical-bonds document))
+    (conj "SMILES omits reacting-centre annotations.")
     (some :atom-number (abbreviations/chemical-nodes document))
     (conj "SMILES omits drawing atom numbers.")
     (seq (cip/marked-items document))
@@ -509,6 +511,20 @@
               visible (filterv #(and (every? ids (:boundary %)) (every? (:bonds part) (:bonds %))) systems)
               ids (vec (sort ids))]
           (when (seq visible) {:atoms ids :signature (m/aromatic-signature document ids) :systems visible}))))))
+
+(defn reaction-bond-changes [document step]
+  (let [participants (distinct (map set (concat (:reactants step) (:products step))))
+        candidates (for [atoms participants
+                         :let [bonds (into #{} (keep (fn [[id bond]]
+                                                      (when (every? atoms (:nodes bond)) id))) (:bonds document))]
+                         :when (and (seq atoms) (>= (count bonds) (count atoms)))]
+                     (-> (js/Promise.resolve nil)
+                         (.then #(aromatic-component document atoms))
+                         (.then (fn [entry] {:aromatic (into #{} (mapcat :bonds) (:systems entry))}))
+                         (.catch (fn [_] {:unchecked bonds}))))]
+    (-> (js/Promise.all (into-array candidates))
+        (.then #(reactions/bond-changes document step
+                                        (reduce (partial merge-with set/union) {} (array-seq %)))))))
 
 (defn- select-aromatic-systems [entries match?]
   (keep (fn [entry]
@@ -912,6 +928,10 @@
       (conj "MOL/SDF store Ring or chain as unrestricted. CDX, CDXML and editable SVG retain the explicit query.")
       (some #(and (:query-order %) (not= :solid (:display % :solid))) (abbreviations/chemical-bonds document))
       (conj "MOL/SDF retain query orders and use a solid stroke for those bonds.")
+      (some #(= :unmapped (:reaction-center %)) (abbreviations/chemical-bonds document))
+      (conj "CTfiles store an Unmapped reacting centre as unmarked. CDX, CDXML and editable SVG retain the distinction.")
+      (some :reaction-center-hidden? (abbreviations/chemical-bonds document))
+      (conj "CTfiles retain reacting-centre types without the drawing's visibility settings.")
       (some #(not (mol-label-supported? document %)) ids)
       (conj "Some abbreviations were exported as expanded atoms and bonds. Their labels or attachment bonds could not be retained.")
       (and (some #(= :mol-sgroup-display (:kind %)) (:warnings document))

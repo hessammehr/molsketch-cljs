@@ -307,7 +307,8 @@
   (update draft :layout? not))
 
 (defn change [draft f & args]
-  (let [next (apply f draft args)]
+  (let [next (apply f draft args)
+        next (cond-> next (not= (current-step draft) (current-step next)) (dissoc :bond-review))]
     (if (and (= (:layout? draft) (:layout? next)) (= (:steps draft) (:steps next)))
       next
       (let [next (dissoc next :layout-preview :layout-error :layout-offset)]

@@ -16,6 +16,21 @@
             [molsketch-cljs.util :as v]
             ["fs" :as fs]))
 
+(deftest native-reacting-centre-annotations-retain-type-and-visibility
+  (let [source (-> (fs/readFileSync "test/fixtures/native/reacting-centres.cdx") cdx/read chemdraw/read)
+        expected [:centre :made-or-broken :order-changed :made-or-changed :not-centre :unchanged :unmapped]
+        centres #(mapv (comp :reaction-center val) (sort-by key (:bonds %)))
+        first-bond (first (sort (keys (:bonds source))))
+        hidden (m/edit-bond source first-bond {:reaction-center-hidden? true})
+        reopened (cdxml/read (cdxml/write hidden))
+        cleared (m/edit-bond reopened first-bond {:reaction-center nil})
+        round-trip (-> cleared chemdraw/write cdx/write cdx/read chemdraw/read)]
+    (is (= expected (centres source) (centres reopened)))
+    (is (= 4 (count (drawing/bond-query-layouts source))))
+    (is (= 3 (count (drawing/bond-query-layouts reopened))))
+    (is (true? (get-in reopened [:bonds first-bond :reaction-center-hidden?])))
+    (is (= (assoc expected 0 nil) (centres round-trip)))))
+
 (deftest bond-order-queries-use-chemdraw-masks-and-keep-their-meaning-when-edited
   (let [expected [:single-or-double :single-or-aromatic :double-or-aromatic :any nil]
         orders #(mapv (comp :query-order val) (sort-by key (:bonds %)))

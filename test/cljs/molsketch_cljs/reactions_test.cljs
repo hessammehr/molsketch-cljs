@@ -4,6 +4,7 @@
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.atom-mapping :as mapping]
+            [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.drawing :as drawing]
@@ -32,6 +33,37 @@
 
 (defn connected [document start edges]
   (update document :bonds into (map-indexed (fn [i [a b order]] [(+ start i) {:nodes #{a b} :order (or order 1)}]) edges)))
+
+(deftest mapped-bond-review-compares-only-this-steps-unambiguous-pairs
+  (let [drawing (-> m/blank
+                    (connected 10 [[1 2] [2 3] [1 7]])
+                    (connected 20 [[4 5 2] [4 6]]))
+        step {:reactants [[1 2 3 7]] :products [[4 5 6]] :atom-map [[1 4] [2 5] [3 6]]}
+        result (reactions/bond-changes drawing step {})
+        reverse (reactions/bond-changes drawing (reactions/reverse-step step) {})
+        ambiguous (reactions/bond-changes drawing (update step :atom-map conj [2 6]) {})]
+    (is (= {:compared 3 :unchecked 0
+            :changes [{:kind :order-changed :bonds [10 20]} {:kind :formed :bonds [21]} {:kind :broken :bonds [11]}]}
+           result))
+    (is (= #{[:formed [11]] [:broken [21]] [:order-changed [20 10]]}
+           (into #{} (map (juxt :kind :bonds)) (:changes reverse))))
+    (is (zero? (:compared ambiguous)))))
+
+(deftest bond-review-ignores-equivalent-kekule-placements
+  (async done
+    (let [nodes (into {} (for [i (range 12) :let [[x y] (v/rotate-degrees [14.4 0] (* 60 (mod i 6)))]]
+                           [(inc i) {:elem :C :pos [(+ x (if (< i 6) 30 120)) (+ y 30)]}]))
+          cycle (fn [ids order]
+                  (map (fn [i [a b]] [a b (if (even? i) order (- 3 order))])
+                       (range) (partition 2 1 (conj ids (first ids)))))
+          a [1 2 3 4 5 6] b [7 8 9 10 11 12]
+          drawing (-> (assoc m/blank :nodes nodes) (connected 13 (cycle a 1)) (connected 19 (cycle b 2)))
+          step {:reactants [a] :products [b] :atom-map (mapv vector a b)}]
+      (is (= 6 (count (:changes (reactions/bond-changes drawing step {})))))
+      (-> (chemistry/reaction-bond-changes drawing step)
+          (.then #(is (= {:changes [] :unchecked 0 :compared 6} %)))
+          (.catch (fn [error] (is false (str error))))
+          (.finally done)))))
 
 (deftest reaction-link-fits-painted-heads-dashes-and-equilibrium-shafts
   (let [boxes {#{1} [0 0 0 0] #{2} [100 0 100 0]}

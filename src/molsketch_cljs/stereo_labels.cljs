@@ -31,7 +31,7 @@
     (map #(v/rotate-degrees [1 0] %)
          (distinct (concat (map :angle (sort-by (comp - :width) gaps)) (range 270 -90 -30))))))
 
-(defn place [origin neighbours {:keys [style run offset]} boxes polygons]
+(defn place [origin neighbours {:keys [style run offset preferred-direction]} boxes polygons]
   (let [runs [run]
         box (typography/bounds style {} runs [0 0])
         centre (v/scale (apply v/translate box) 0.5)
@@ -40,9 +40,12 @@
                                     :style style :runs runs})
         cached (when offset (positioned (v/translate origin offset)))]
     (if (and cached (clear? (:box cached) 0 boxes polygons)) cached
-      (let [directions (vec (directions origin neighbours))]
-        (first (for [radius (iterate #(+ % (* size 0.18)) (* size 0.85))
-                     direction directions
+      (let [directions (vec (directions origin neighbours))
+            radii (iterate #(+ % (* size 0.18)) (* size 0.85))
+            positions (concat (when preferred-direction
+                                (map #(vector % preferred-direction) (take 2 radii)))
+                              (for [radius radii direction directions] [radius direction]))]
+        (first (for [[radius direction] positions
                      :let [point (v/translate origin (v/scale direction radius))
                            label (positioned (v/displacement centre point))]
                      :when (clear? (:box label) (* size 0.14) boxes polygons)]

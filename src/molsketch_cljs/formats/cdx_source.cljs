@@ -219,7 +219,10 @@
                             (and (= 0x8004 (:tag object)) (get-in object [:properties 0x439])
                                  (not (get-in object [:properties 0x43c])))
                             ;; The original document wrapper is dropped when fragments are combined.
-                            (assoc 0x43c (get-in tree [:properties 0x43c] [0])))
+                            (assoc 0x43c (get-in tree [:properties 0x43c] [0]))
+                            (and (= 0x8005 (:tag object)) (get-in object [:properties 0x607])
+                                 (not (get-in object [:properties 0x60f])))
+                            (assoc 0x60f (get-in tree [:properties 0x60f] [1])))
                     inherited (when (#{0x8003 0x8004 0x8005 0x8007 0x8008 0x8021 0x8027} (:tag object))
                                 (cond-> style
                                   (and (contains? local 0x804) (not (neg? (cdx/integer (local 0x804) true)))
