@@ -27,20 +27,24 @@
 (defn- owner? [object]
   (and (#{0x8021 0x8027} (:tag object)) (not (hidden? object)) (marker object)))
 
-(defn wrap [arrow group-id chord]
+(defn compatibility-target [object]
+  (when (source/superseded-graphic? object)
+    (cdx/integer (or (get-in object [:properties 0x13]) (get-in object [:properties 0x12])) false)))
+
+(defn wrap [arrow group-id chord graphics]
   (let [tag {:tag 0x8011 :id 0 :children []
              :properties {0x8 (text/utf8 (str tag-prefix (:id arrow))) 0xd00 [3 0] 0xd04 [1]}}
-        chord (-> chord (assoc-in [:properties 0x11] [0]) (update :children conj tag))]
+        chord (-> chord (assoc-in [:properties 0x11] [0]) (update :children conj tag))
+        arrow-child (-> arrow (dissoc :xml-index) (update :children conj tag))]
     ;; ChemDraw uses a straight arrow to separate the participants of successive steps.
-    ;; Group its hidden chord with the visible arc so both move together in the native file.
+    ;; Old graphics must be siblings of their modern replacement. ChemDraw
+    ;; otherwise renders the old arc with its own shaft and head.
     (cond-> {:tag 0x8002 :id group-id :properties (select-keys (:properties arrow) [0xa])
-             :children [(-> arrow (dissoc :xml-index) (update :children conj tag)) chord tag]}
+             :children (into (mapv #(dissoc % :xml-index) graphics) [arrow-child chord tag])}
       (some? (:xml-index arrow)) (assoc :xml-index (:xml-index arrow)))))
 
 (defn- compatibility-graphic? [object id]
-  (and (= 0x8007 (:tag object))
-       (when-let [target (or (get-in object [:properties 0x13]) (get-in object [:properties 0x12]))]
-         (= id (cdx/integer target false)))))
+  (= id (compatibility-target object)))
 
 (defn- unwrap-tree [tree]
   (let [aliases (volatile! {})]

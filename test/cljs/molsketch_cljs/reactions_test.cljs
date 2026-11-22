@@ -1803,6 +1803,31 @@
       (is (= (:arc original) (get-in result [:objects arrow-id :arc])))
       (is (empty? (:groups result))))))
 
+(deftest a-wrapped-native-arc-keeps-its-compatibility-graphic-in-the-same-group
+  (let [input (cdxml/read (fs/readFileSync "test/fixtures/native/curved-reaction-condition.cdxml" "utf8"))
+        [step] (reaction-smiles/steps input)
+        [arrow-id] (:arrows step)
+        companion? #(= arrow-id (chords/compatibility-target %))
+        [legacy] (filter companion? (source/objects (get-in input [:cdx-source :tree])))
+        tree (chemdraw/write-for-transfer input)
+        wrapper (some #(when (and (= 0x8002 (:tag %)) (some (comp #{arrow-id} :id) (:children %))) %)
+                      (source/objects tree))
+        moved (filter companion? (:children wrapper))]
+    (is (some? legacy))
+    (is (= [(:id legacy)] (mapv :id moved) (mapv :id (filter companion? (source/objects tree)))))
+    (is (= (:properties legacy) (:properties (first moved))))
+    (is (= 1 (count (filter chords/hidden? (:children wrapper)))))
+    (is (nil? (:xml-index (first moved))))
+    (is (= [arrow-id] (native-reactions/native-ids
+                        (first (filter #(= (:id step) (:id %)) (native-steps tree))) :arrows)))
+    (doseq [reopened [(chemdraw/read tree)
+                      (chemdraw/read (cdx/read (chemdraw/write-binary input)))
+                      (cdxml/read (cdxml/write-for-transfer input))]]
+      (is (= (:schemes input) (:schemes reopened)))
+      (is (= (set (keys (:objects input))) (set (keys (:objects reopened)))))
+      (is (= (get-in input [:objects arrow-id :arc]) (get-in reopened [:objects arrow-id :arc])))
+      (is (empty? (:groups reopened))))))
+
 (defn native-ink [path]
   (sort (filter #(or (str/starts-with? % "<path") (str/starts-with? % "<text"))
                 (str/split-lines (fs/readFileSync path "utf8")))))

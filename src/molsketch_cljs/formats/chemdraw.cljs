@@ -2021,18 +2021,24 @@
     (if (empty? linked) tree
       (let [last-id (volatile! (source/maximum-id tree))
             fresh-id #(vswap! last-id inc)
-            resources {:colors (color-table tree)}]
-        (letfn [(visit [object]
-                  (let [id (:id object)]
-                    (if (and (linked id) (#{0x8021 0x8027} (:tag object))
-                             (pos? (number-prop object 0x11 1)))
-                      (chords/wrap object (fresh-id)
-                                   (object-tree document resources (fresh-id)
-                                                (select-keys (get-in document [:objects id]) [:kind :from :to])))
-                      (if (seq (:children object))
-                        (update object :children #(mapv visit %))
-                        object))))]
-          (visit tree))))))
+            resources {:colors (color-table tree)}
+            objects (source/objects tree)
+            owners (into #{} (keep (fn [{:keys [tag id] :as object}]
+                                     (when (and (linked id) (#{0x8021 0x8027} tag)
+                                                (pos? (number-prop object 0x11 1))) id))) objects)
+            graphics (group-by chords/compatibility-target (filter #(owners (chords/compatibility-target %)) objects))
+            moved (into {} (map (juxt :id chords/compatibility-target)) (mapcat val graphics))]
+        (letfn [(visit [{:keys [id children] :as object}]
+                  (cond
+                    (moved id) nil
+                    (owners id)
+                    (chords/wrap object (fresh-id)
+                                 (object-tree document resources (fresh-id)
+                                              (select-keys (get-in document [:objects id]) [:kind :from :to]))
+                                 (graphics id))
+                    (seq children) (update object :children #(into [] (keep visit) %))
+                    :else object))]
+          (reactions/redirect-arrows (visit tree) moved))))))
 
 (defn write-for-transfer
   "Encode editable chemistry with the native drawing program's display conventions."
