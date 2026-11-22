@@ -36,7 +36,7 @@
   {:history (h/create document) :selection #{} :tool :select :hover nil
    :view {:x -20 :y -20 :zoom 2.5} :size [900 600]})
 
-(defn- centered-view [[x y] zoom [width height]]
+(defn centered-view [[x y] zoom [width height]]
   {:zoom zoom :x (- x (/ width (* 2 zoom))) :y (- y (/ height (* 2 zoom)))})
 
 (defn fitted-view [[left top right bottom] [width height :as size]]
@@ -120,7 +120,7 @@
         (assoc :reaction-spacing-message spacing-message)
         (dissoc :gesture :symbol-hover :painted-ring-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
                 :transform-edit :alignment :branch-edit :reaction-edit :reaction-extension :bridge :structure-preview
-                :stereocentre-edit :alternative-edit :math-edit :molecular-properties)
+                :stereocentre-edit :alternative-edit :math-edit :molecular-properties :structure-search)
         (update :selection #(m/expand-selection document (set/intersection % items)))
         (update :hover #(when (items %) %))
         (cond-> (and drawing-views (seq (:future history)) (not (identical? history updated)))
@@ -159,7 +159,7 @@
 (defn cancel [state]
   (cond-> (dissoc state :gesture :symbol-hover :painted-ring-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
                   :transform-edit :alignment :branch-edit :template-preview :reaction-extension :bridge :structure-preview
-                  :stereocentre-edit :alternative-edit :math-edit :molecular-properties)
+                  :stereocentre-edit :alternative-edit :math-edit :molecular-properties :structure-search)
     (:alternative-edit state) (assoc :message "R-group cancelled")
     (:stereocentre-edit state) (assoc :message "Stereocentre edit cancelled")
     (:nudge state) (assoc :message "Move cancelled")
@@ -176,12 +176,12 @@
   (and (seq (:selection state)) (#{:select :lasso} (:tool state))
        (not-any? state [:gesture :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :reaction-edit :reaction-extension :template-panel
                         :condense-edit :text-edit :math-edit :repeat-edit :transform-edit :alignment :branch-edit
-                        :structure-input :structure-preview :alternative-edit])))
+                        :structure-input :structure-preview :alternative-edit :structure-search])))
 
 (defn editing? [state]
   (some state [:gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit
                :text-edit :math-edit :repeat-edit :transform-edit :alignment :branch-edit :reaction-extension :reaction-edit
-               :template-panel :template-preview :bridge :condense-edit :structure-input :structure-preview :alternative-edit]))
+               :template-panel :template-preview :bridge :condense-edit :structure-input :structure-preview :alternative-edit :structure-search]))
 
 (defn preview-structure [state document summary]
   (let [{:keys [base]} (:structure-preview state)

@@ -2573,6 +2573,118 @@ test("insert an ether oxygen into a branch and keep its reaction step editable",
   }
 });
 
+test("find repeated fragments on the canvas and edit the selected occurrences", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  await tool("Ring");
+  for (const x of [160, 620, 1060]) await click(x, 250);
+  await tool("Double bond");
+  for (const x of [160, 620]) {
+    await drag([x + 36, 250], [x + 72, 250]);
+    await page.mouse.move(...await point([x + 72, 250]));
+    await canvas.press("o");
+  }
+  await countBonds(20);
+  const search = page.getByRole("search", { name: "Find structure" });
+  const input = search.getByRole("textbox", { name: "Find structure by SMILES" });
+  const next = search.getByRole("button", { name: "Next match" });
+  const activeMatch = canvas.locator('[data-active-match]');
+  const selectedBonds = () => canvas.locator("[data-bond-highlight]").evaluateAll(elements =>
+    elements.map(element => element.getAttribute("data-bond-highlight")).sort((a,b) => Number(a) - Number(b)));
+  const colour = "#3B7E88";
+  const colouredBonds = () => canvas.locator('[data-bond]').evaluateAll((elements, colour) => elements
+    .filter(element => element.matches(`[stroke="${colour}" i], [fill="${colour}" i]`) ||
+      element.querySelector(`[stroke="${colour}" i], [fill="${colour}" i]`))
+    .map(element => element.getAttribute("data-bond")).sort((a,b) => Number(a) - Number(b)), colour);
+  const paintedStroke = canvas.locator(`[data-bond] [stroke="${colour}" i]`).first();
+  const paint = async () => {
+    await (await openColours(tools, "Selection colour")).getByRole("button", { name: colour, exact: true }).click();
+    await paintedStroke.waitFor({ state: "attached" });
+  };
+  const transform = () => canvas.locator('[data-canvas-layer]').getAttribute("transform");
+
+  await tool("Select");
+  const carbonyl = await canvas.locator("[data-bond]").nth(18).locator("line").first().evaluate(line => {
+    const mid = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+    return [mid.x, mid.y];
+  });
+  await page.mouse.click(...carbonyl);
+  await canvas.locator("[data-bond-highlight]").waitFor();
+  await canvas.press("Shift+f");
+  await canvas.locator('[data-canvas-layer][transform^="scale(5)"]').waitFor();
+  const origin = await transform();
+  await canvas.press("ControlOrMeta+f");
+  await search.getByText("1 of 2 matches", { exact: true }).waitFor();
+  const first = await selectedBonds();
+  assert.equal(first.length, 1);
+  assert.equal(await input.inputValue(), "C=O");
+  await next.click();
+  await search.getByText("2 of 2 matches", { exact: true }).waitFor();
+  const second = await selectedBonds();
+  assert.equal(second.length, 1);
+  assert.notDeepEqual(second, first);
+  assert.notEqual(await transform(), origin);
+  await page.keyboard.press("Escape");
+  await search.waitFor({ state: "detached" });
+  assert.equal(await transform(), origin);
+
+  await tools.getByText("Edit", { exact: true }).click();
+  await tool("Find structure…");
+  await search.getByText("1 of 2 matches", { exact: true }).waitFor();
+  await input.fill("C1");
+  await input.press("Enter");
+  await search.getByText("The chemical structure could not be parsed", { exact: true }).waitFor();
+  await input.fill("I");
+  await input.press("Enter");
+  await search.getByText("No matches", { exact: true }).waitFor();
+  await input.fill("C=O");
+  await input.press("Enter");
+  await search.getByText("1 of 2 matches", { exact: true }).waitFor();
+  await input.press("ArrowUp");
+  await search.getByText("2 of 2 matches", { exact: true }).waitFor();
+  await activeMatch.click();
+  await search.waitFor({ state: "detached" });
+  await paint();
+  assert.deepEqual(await colouredBonds(), second);
+  await canvas.press("ControlOrMeta+z");
+  await paintedStroke.waitFor({ state: "detached" });
+  assert.deepEqual(await colouredBonds(), []);
+
+  await tools.getByText("Tools", { exact: true }).click();
+  await tool("Fit drawing");
+  await canvas.press("ControlOrMeta+f");
+  await input.fill("C=O");
+  await input.press("Enter");
+  await search.getByText("1 of 2 matches", { exact: true }).waitFor();
+  assert.equal(await canvas.locator('[data-structure-match]').count(), 2);
+  await screenshot(page, "find-carbonyls.png");
+  await search.getByRole("button", { name: "Select all matches" }).click();
+  await paint();
+  const expected = [...first, ...second].sort((a,b) => Number(a) - Number(b));
+  assert.deepEqual(await colouredBonds(), expected);
+  const save = format => saveChainFixture(page, tools, "found-carbonyls", format);
+  const identity = async () => (await save("smiles")).buffer.toString().trim();
+  assert.equal(await identity(), "C1CCCCC1.O=C1CCCCC1.O=C1CCCCC1");
+
+  for (const format of ["cdx", "cdxml", "svg"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tool("New drawing");
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await countBonds(20);
+    assert.equal((await colouredBonds()).length, 2);
+    await canvas.press("ControlOrMeta+f");
+    await input.fill("C=O");
+    await input.press("Enter");
+    await search.getByText("1 of 2 matches", { exact: true }).waitFor();
+    await input.press("ControlOrMeta+Enter");
+    await search.waitFor({ state: "detached" });
+    assert.equal(await canvas.locator("[data-bond]").count(), 20);
+  }
+});
+
 test("expand a filled cyclohexanone to a substituted lactone from a ring bond", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   await tool("Ring");

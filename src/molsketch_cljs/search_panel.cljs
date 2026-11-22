@@ -1,0 +1,139 @@
+(ns molsketch-cljs.search-panel
+  (:require [clojure.string :as str]
+            [molsketch-cljs.editor :as editor]
+            [molsketch-cljs.model :as m]
+            [molsketch-cljs.selection :as selection]
+            [molsketch-cljs.structure-search :as search]
+            [molsketch-cljs.util :as v]))
+
+(defn- canvas-bounds [{:keys [view size]}]
+  (into [(:x view) (:y view)] (editor/view-point view size)))
+
+(defn- reveal [{:keys [view size] :as state} bounds]
+  (if (and bounds (not (every? (partial selection/inside-box? (canvas-bounds state)) (v/box-corners bounds))))
+    (let [{:keys [zoom]} (editor/fitted-view bounds size)]
+      (editor/change-view state (editor/centered-view (v/box-center bounds) (min (:zoom view) zoom) size) size))
+    state))
+
+(defn- submit! [app-state]
+  (let [{:keys [base selection text]} (:structure-search @app-state)
+        token (js/Object.)
+        update-search (fn [state result]
+                        (if (and (identical? token (get-in state [:structure-search :token]))
+                                 (identical? base (editor/document state)))
+                          (update state :structure-search merge result) state))]
+    (swap! app-state update :structure-search assoc :token token :pending? true :result nil :error nil)
+    (-> (search/find-matches base selection text)
+        (.then (fn [{:keys [matches smiles] :as result}]
+                 (swap! app-state
+                        (fn [state]
+                          (let [updated (update-search state {:pending? false :result result :index 0
+                                                              :text (if (str/blank? text) smiles text)})]
+                            (if (identical? updated state) state
+                              (reveal updated (:bounds (first matches)))))))))
+        (.catch (fn [error]
+                  (swap! app-state update-search {:pending? false :error (.-message error)}))))))
+
+(defn open! [app-state]
+  (let [{:keys [selection view] :as state} @app-state
+        base (editor/document state)]
+    (when (and (seq (:nodes base)) (not (editor/editing? state)) (not (:agent-edit state)))
+      (swap! app-state assoc :item-menu nil :molecular-properties nil
+             :structure-search {:base base :selection selection :view view :text ""})
+      (when (seq (m/selection-nodes base selection)) (submit! app-state)))))
+
+(defn- move! [app-state direction]
+  (swap! app-state
+         (fn [state]
+           (let [{:keys [index result]} (:structure-search state)
+                 matches (:matches result)]
+             (if (seq matches)
+               (let [index (mod (+ index direction) (count matches))]
+                 (reveal (assoc-in state [:structure-search :index] index) (:bounds (matches index))))
+               state)))))
+
+(defn finish! [{:keys [app-state svg-element]} choice]
+  (swap! app-state
+         (fn [{:keys [size] :as state}]
+           (if-let [{:keys [base view result]} (:structure-search state)]
+             (let [matches (:matches result)
+                   items (if (= :all choice) (into #{} (mapcat :items) matches)
+                             (when (some? choice) (:items (get matches choice))))
+                   state (dissoc state :structure-search)]
+               (cond
+                 (not (identical? base (editor/document state))) state
+                 (seq items)
+                 (assoc state :selection items :symbol-selection nil :hover nil :tool :select
+                        :message (if (= :all choice) "Matching fragments selected" "Matching fragment selected"))
+                 :else (editor/change-view state view size)))
+             state)))
+  (some-> @svg-element .focus))
+
+(defn key! [{:keys [app-state] :as session} event]
+  (let [{:keys [index result]} (:structure-search @app-state)
+        command (or (.-metaKey event) (.-ctrlKey event))]
+    (when-let [action (case (.-key event)
+                       "Escape" #(finish! session nil)
+                       "ArrowDown" #(move! app-state 1)
+                       "ArrowUp" #(move! app-state -1)
+                       "Enter" (when (and command (seq (:matches result))) #(finish! session index))
+                       nil)]
+      (.preventDefault event)
+      (.stopPropagation event)
+      (action)
+      true)))
+
+(defn panel [{:keys [app-state] :as session} {:keys [text pending? error result index]}]
+  (let [{:keys [matches limited? skipped]} result
+        n (count matches)
+        status (cond
+                 pending? "Finding matches…"
+                 error error
+                 result (str (if (pos? n) (str (inc index) " of " n " matches") "No matches")
+                             (when limited? " · More possible matches")
+                             (when (pos? skipped) (str " · " skipped " unresolved"))))]
+    [:section.reaction-panel.structure-search {:role "search" :aria-label "Find structure"
+                                               :on-key-down #(key! session %)}
+     [:form.reaction-row
+      {:on-submit #(do (.preventDefault %)
+                       (when-not (str/blank? (get-in @app-state [:structure-search :text]))
+                         (submit! app-state)))}
+      [:input {:type "text" :aria-label "Find structure by SMILES" :placeholder "Find structure by SMILES"
+               :spell-check false :auto-complete "off" :auto-focus true :value text
+               :on-key-down (fn [event]
+                              (when (and (= "Enter" (.-key event)) (not (or (.-metaKey event) (.-ctrlKey event))))
+                                (.preventDefault event)
+                                (let [value (.. event -currentTarget -value)]
+                                  (when-not (str/blank? value)
+                                    (swap! app-state assoc-in [:structure-search :text] value)
+                                    (submit! app-state)))))
+               :on-change #(swap! app-state update :structure-search
+                                 (fn [search]
+                                   (-> search (assoc :text (.. % -target -value))
+                                       (dissoc :token :pending? :error :result))))}]
+      [:button {:type "submit" :disabled (str/blank? text)} "Find"]
+      [:div.reaction-actions
+       [:button {:type "button" :aria-label "Previous match" :title "Previous match (↑)" :disabled (< n 2)
+                 :on-click #(move! app-state -1)} "‹"]
+       [:button {:type "button" :aria-label "Next match" :title "Next match (↓)" :disabled (< n 2)
+                 :on-click #(move! app-state 1)} "›"]
+       [:button {:type "button" :disabled (zero? n) :title "Select match (⌘/Ctrl-Enter)"
+                 :on-click #(finish! session index)} "Select match"]
+       [:button {:type "button" :disabled (< n 2) :on-click #(finish! session :all)} "Select all matches"]
+       [:button {:type "button" :aria-label "Close structure search" :title "Close (Esc)"
+                 :on-click #(finish! session nil)} "×"]]]
+     (when status [:p {:aria-live "polite"} status])]))
+
+(defn overlay [session {:keys [view structure-search] :as state}]
+  (let [{:keys [index result]} structure-search
+        visible (canvas-bounds state)
+        pad (/ 6 (:zoom view))]
+    [:g {:class "structure-search-matches"}
+     (for [[i {[l t r b :as bounds] :bounds}] (map-indexed vector (:matches result))
+           :when (v/boxes-intersect? visible bounds)
+           :let [active? (= i index)]]
+       ^{:key i}
+       [:rect {:x (- l pad) :y (- t pad) :width (+ (- r l) (* 2 pad)) :height (+ (- b t) (* 2 pad))
+               :rx pad :stroke-width (/ (if active? 2 1) (:zoom view))
+               :data-structure-match i :data-active-match (when active? true)
+               :aria-hidden true :on-click #(finish! session i)}])]))

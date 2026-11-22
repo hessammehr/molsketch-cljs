@@ -1,0 +1,39 @@
+(ns molsketch-cljs.structure-search-test
+  (:require [cljs.test :refer-macros [deftest is async]]
+            [molsketch-cljs.abbreviations :as abbreviations]
+            [molsketch-cljs.agent :as agent]
+            [molsketch-cljs.chemistry :as chemistry]
+            [molsketch-cljs.model :as m]
+            [molsketch-cljs.structure-search :as search]))
+
+(deftest search-finds-visible-occurrences-with-chemical-constraints
+  (async done
+    (-> (chemistry/read-smiles "c1ccccc1-c1ccccc1.C[13C](=O)O.CC(=O)O.[NH4+].N.C[C@H](O)Cl.C[C@@H](O)Cl.CC(=O)OF")
+        (.then (fn [document]
+                 (let [query (m/molecular-items document #{1 2 3 4 5 6})
+                       [condensed anchor] (abbreviations/condense document (m/molecular-items document #{14 15 16}) "CO2H" 14)
+                       terminal (some (fn [[id atom]] (when (= :F (:elem atom)) id)) (:nodes document))
+                       drawing (-> condensed
+                                   (update-in [:nodes terminal] assoc :label "R" :generic-nickname "R" :elem :C :hydrogen-count 0)
+                                   (assoc-in [:nodes 100] {:elem :C :label "Unresolved" :pos [150 190]}))
+                       find #(search/find-matches drawing #{} %)]
+                   (-> (js/Promise.all
+                        #js [(search/find-matches drawing query "")
+                             (find "[13CH2]=O") (find "N") (find "[NH4+]")
+                             (find "C[C@H](O)Cl") (find "C=O") (find "P")
+                             (agent/apply-plan drawing #{} {:version 1 :base (agent/revision drawing #{})
+                                                             :commands [{:op "find-structure" :smiles "C=O" :match 2}]})])
+                       (.then (fn [[rings isotope neutral charged chiral carbonyls empty picked]]
+                                (let [items #(mapv :items (:matches %))]
+                                  (is (= 2 (count (items rings))))
+                                  (is (every? #(= {:bonds 6 :nodes 6} (frequencies (map first %))) (items rings)))
+                                  (is (= [#{[:nodes anchor]}] (items isotope)))
+                                  (is (= 1 (count (items neutral)) (count (items charged)) (count (items chiral))))
+                                  (is (not= (items neutral) (items charged)))
+                                  (is (= 3 (count (items carbonyls))))
+                                  (is (every? #(= 1 (:skipped %)) [rings isotope neutral charged chiral carbonyls empty]))
+                                  (is (empty? (items empty)))
+                                  (is (= (:selection picked) (second (items carbonyls))))
+                                  (is (= drawing (:document picked))))))))))
+        (.catch (fn [err] (is false (str err))))
+        (.finally done))))

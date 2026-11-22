@@ -26,6 +26,7 @@ Pass `--properties` to the headless CLI to add `molecular-properties` to the sna
 | Operation | Fields |
 | --- | --- |
 | `select` | `items` |
+| `find-structure` | Search the drawing with `smiles`, `items`, or the current selection. Set `match` to a 1-based occurrence in canvas reading order, or omit it to select all. Matches use a connected substructure and respect specified stereochemistry, isotopes and formal charge. Hidden abbreviation atoms select their visible label. Unresolved graphs are skipped. |
 | `select-reaction` | `arrow` ID or alias for a linked arrow. Set `scope` to `"step"` (default) or `"route"` to select participants, conditions, arrows and separators for the entire linked scheme. |
 | `add-atom` | `pos`, optional `id` alias and `properties` |
 | `add-bond` | `ends:[atom,atom]`, optional `id` alias and `properties` |

@@ -23,6 +23,7 @@
             [molsketch-cljs.reaction-edit :as reaction-edit]
             [molsketch-cljs.reaction-extension :as reaction-extension]
             [molsketch-cljs.reaction-geometry :as reaction-geometry]
+            [molsketch-cljs.structure-search :as structure-search]
             [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.reaction-layout :as reaction-layout]
             [molsketch-cljs.repeat-units :as repeat-units]
@@ -271,7 +272,7 @@
               {:item [:bonds id] :fraction fraction}))))
 
 (def command-keys
-  {"select" [:items] "select-reaction" [:arrow :scope]
+  {"select" [:items] "select-reaction" [:arrow :scope] "find-structure" [:smiles :items :match]
    "add-atom" [:id :pos :properties] "add-bond" [:id :ends :properties]
    "join" [:from :to :id]
    "fuse-rings" [:from :to :id :fit]
@@ -851,6 +852,20 @@
                               (let [fragment (if (:match-style command) (templates/match-import-style document fragment) fragment)
                                     [document selection] (m/append-document document fragment (point (:offset command [0 0])))]
                                 (placed context document selection command))))))
+      "find-structure"
+      (let [{:keys [smiles match]} command
+            selection (if (contains? command :items) (targets context command) (:selection context))]
+        (when (contains? command :smiles)
+          (require! (and (string? smiles) (not (str/blank? smiles))) "Enter nonempty SMILES")
+          (require! (not (contains? command :items)) "Supply SMILES or selected items"))
+        (when (contains? command :match)
+          (require! (and (int? match) (pos? match)) "Match number starts at 1"))
+        (-> (structure-search/find-matches document selection smiles)
+            (.then (fn [{:keys [matches]}]
+                     (require! (seq matches) "No matching fragments")
+                     (require! (or (nil? match) (<= match (count matches))) "Match number is out of range")
+                     (assoc context :selection
+                            (if match (:items (matches (dec match))) (into #{} (mapcat :items) matches)))))))
       "clean" (let [selection (if (contains? command :items) (targets context command) (:selection context))]
                 (-> (chemistry/clean-up document selection)
                     (.then #(assoc context :document %))))

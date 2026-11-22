@@ -24,6 +24,7 @@
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.raster-artwork :as raster-artwork]
+            [molsketch-cljs.search-panel :as search-panel]
             [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.symbols :as symbols]
             [molsketch-cljs.tool-icons :as tool-icons]
@@ -712,9 +713,11 @@
 
 (defn key-down! [{:keys [app-state] :as session} event]
   (update-gesture-modifiers! session event)
+  (when (and (:structure-search @app-state) (not (.-defaultPrevented event)))
+    (search-panel/key! session event))
   (when-not (or (.-defaultPrevented event) (editing-text? event)
                 (and (#{"Enter" " "} (.-key event)) (#{"BUTTON" "SUMMARY"} (.-tagName (.-target event))))
-                (:template-panel @app-state) (:condense-edit @app-state)
+                (:template-panel @app-state) (:condense-edit @app-state) (:structure-search @app-state)
                 (:atom-edit @app-state) (:bond-edit @app-state) (:style-edit @app-state) (:arrow-edit @app-state) (:stereo-edit @app-state)
                 (:text-edit @app-state) (:math-edit @app-state) (:repeat-edit @app-state) (:transform-edit @app-state))
     (let [key (.-key event) lower (str/lower-case key) command (or (.-metaKey event) (.-ctrlKey event))
@@ -793,6 +796,8 @@
             (and command (= lower "k")) (do (swap! app-state assoc :structure-input {:value "" :position (insert-position session)}) true)
             (and command (= lower "s")) (do (save! session :native) true)
             (and command (= lower "p")) (do (print! session true) true)
+            (and command (= lower "f") (not (or (.-shiftKey event) (.-altKey event))) (seq (:nodes (current session))))
+            (do (search-panel/open! app-state) true)
             (and command (= lower "d")) (do (swap! app-state editor/arrange-selection :duplicate nil) true)
             (and command (= lower "g")) (do (swap! app-state editor/arrange-selection (if (.-shiftKey event) :ungroup :group) nil) true)
             (and command (#{"+" "=" "-"} key))
@@ -1961,6 +1966,8 @@
       [menu-action session "Redo" #(history! session editor/redo) {:disabled (empty? (get-in state [:history :future])) :title "⌘/Ctrl-Shift-Z"}]
       [menu-action session (if selected? "Edit item…" "Place atom…") #(edit-item! session) {:dialog? true :title "Enter"}]
       [menu-action session "Select all" #(swap! app-state assoc :selection (m/all-items document)) {:title "⌘/Ctrl-A"}]
+      [menu-action session "Find structure…" #(search-panel/open! app-state)
+       {:dialog? true :title "⌘/Ctrl-F" :disabled (or (empty? (:nodes document)) (editor/editing? state))}]
       [menu-action session "Cut selection" #(cut! session) {:disabled (not (editor/cut-ready? state)) :title "⌘/Ctrl-X"}]
       [menu-action session "Delete selection" #(swap! app-state editor/delete-items (:selection state)) {:disabled (not selected?) :title "Delete"}]
       [menu-action session "Molecular properties…" #(show-molecular-properties! session (:selection state))
@@ -2283,6 +2290,7 @@
      ["Insert SMILES or MOL" "⌘/Ctrl + K"]]]
    ["Edit and navigate"
     [["Select / lasso" "V / U"] ["Select molecule" "Double-click / Space"] ["Edit item under pointer" "Enter"]
+     ["Find structure" "⌘/Ctrl + F"]
      ["Options for items at the pointer" "Right-click / Shift + F10"]
      ["Edit atom or type an atom list, e.g. [F,Cl]" "T"]
      ["Select step / route over an arrow" "Space / Shift + Space"]
@@ -2850,6 +2858,7 @@
                                                         (when (:nudge @app-state) (swap! app-state editor/finish-nudge)))}
      (cond
        (:alternative-edit state) [alternative-controls session (:alternative-edit state)]
+       (:structure-search state) [search-panel/panel session (:structure-search state)]
        spacing [spacing-controls session spacing]
        (:structure-preview state) [structure-preview-controls session (:structure-preview state)]
        (:reaction-edit state)
@@ -2904,14 +2913,15 @@
                     :style (when (some state [:style-edit :repeat-edit :atom-edit :bond-edit :arrow-edit :text-edit :math-edit])
                              {:pointer-events "none"})
                     :tab-index 0
-                    :on-context-menu #(canvas-context-menu! session %)
-                    :on-pointer-down #(canvas-pointer-down! session %)
-                    :on-pointer-move #(canvas-pointer-change! session % :move)
+                    :on-context-menu #(if (:structure-search @app-state) (.preventDefault %)
+                                        (canvas-context-menu! session %))
+                    :on-pointer-down #(when-not (:structure-search @app-state) (canvas-pointer-down! session %))
+                    :on-pointer-move #(when-not (:structure-search @app-state) (canvas-pointer-change! session % :move))
                     :on-pointer-leave #(when-not (:touch @app-state) (swap! app-state editor/pointer-leave))
                     :on-pointer-up #(canvas-pointer-change! session % :up)
                     :on-pointer-cancel #(canvas-pointer-change! session % :cancel)
                     :on-lost-pointer-capture #(canvas-pointer-change! session % :cancel)
-                    :on-double-click #(canvas-double-click! session %)
+                    :on-double-click #(when-not (:structure-search @app-state) (canvas-double-click! session %))
                     :on-drag-over #(.preventDefault %)
                     :on-drop #(drop! session %)}
        (let [preview (case (:tool state)
@@ -2942,6 +2952,13 @@
             alignment (when aligned [alignment-overlay aligned zoom])
             branch (when (:side branch) [branch-overlay document branch zoom])
             (:reaction-edit state) [reaction-panel/overlay document (:reaction-edit state) zoom]
+            (:structure-search state)
+            (let [{:keys [index result]} (:structure-search state)
+                  items (:items (get (:matches result) index))]
+              [:<> [search-panel/overlay session state]
+               [:g {:stroke "#367d80" :stroke-width (/ 1.5 zoom) :fill "none" :pointer-events "none"}
+                (for [item (sort items)]
+                  ^{:key (pr-str item)} [item-highlight document item zoom false])]])
             placement
             (if-let [{:keys [artwork blocked? error molecule-box detached-boxes]} (:preview placement)]
               (let [blocked? (or blocked? error)]
@@ -3026,7 +3043,7 @@
           [:button {:type "button" :disabled (str/blank? value)
                     :on-click #(submit-structure! session input true)} "Preview placement"]
           [:button {:type "submit" :disabled (str/blank? value)} "Insert"]]]])
-     (when-not (:reaction-edit state)
+     (when-not (or (:reaction-edit state) (:structure-search state))
        [:footer
         (when-not (or inspector? (:reaction-extension state) (:structure-preview state) (:alternative-edit state))
           (cond alignment [alignment-controls session alignment]

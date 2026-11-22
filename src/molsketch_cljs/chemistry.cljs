@@ -119,7 +119,7 @@
           (cond-> document
             (and (str/includes? text "@") (empty? (m/stereo-groups document))) (assoc :mol-chiral 1)))))))
 
-(defn geometry-r-group? [document id node]
+(defn terminal-r-group? [document id node]
   (and (abbreviations/r-group? node)
        (every? #(zero? (or (node %) 0)) [:charge :radical :hydrogen-count])
        (not-any? node [:isotope :valence :mass-difference :mol-parity])
@@ -136,8 +136,8 @@
                      :properties "Resolve the R-group before calculating molecular properties"
                      "Use CDX or CDXML to retain named R-groups and their attachment points")
                     {:kind :named-r-group})))
-  (let [symbols (when (= mode :geometry)
-                  (into #{} (keep (fn [[id node]] (when (geometry-r-group? document id node) id))) (:nodes document)))
+  (let [symbols (when (#{:geometry :search} mode)
+                  (into #{} (keep (fn [[id node]] (when (terminal-r-group? document id node) id))) (:nodes document)))
         queries (filter (comp :element-list val) (:nodes document))
         unexpanded (keep (fn [[id node]]
                            (when-not (or (contains? symbols id) (:element-list node) (atoms/simple-label? node))
