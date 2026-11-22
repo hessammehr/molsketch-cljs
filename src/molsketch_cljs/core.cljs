@@ -1172,7 +1172,7 @@
             [:line (assoc (dissoc attrs :stroke :stroke-width) :data-ring-double-preview true)])
           (when-let [[from to] link]
             (drawing/line from to {:stroke-dasharray dash :data-ring-link-preview true}))])))
-   (when-let [{:keys [points link crossing-bonds overlapping-artwork enclosed-atoms occupied-face template-edges
+   (when-let [{:keys [points link crossing-bonds overlapping-artwork overlapping-labels enclosed-atoms occupied-face template-edges
                      chain-edges colliding-atoms]}
               (or (get-in state [:gesture :chain-collision])
                   (get-in state [:gesture :ring-collision])
@@ -1199,7 +1199,7 @@
           ^{:key id}
           [:g {(if chain-edges :data-chain-artwork :data-ring-artwork) id}
            (text-highlight (picking/object-box document id) zoom id colour)])
-        (for [id (into (or enclosed-atoms #{}) colliding-atoms)
+        (for [id (into (into (or enclosed-atoms #{}) colliding-atoms) overlapping-labels)
               :let [[x y] (get-in document [:nodes id :pos])
                     {:keys [runs box]} (drawing/label-layout document id)]]
           ^{:key id}

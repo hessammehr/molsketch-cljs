@@ -12214,17 +12214,11 @@ test("aim a template attachment past a foreground panel in the same drag", async
   }
 });
 
-test("aim an attached template clear of a nearby atom label", async t => {
-  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
-  const status = page.getByRole("status");
-  await tool("Bond");
-  await drag([400, 240], [436, 240]);
-  await countBonds(1);
-  const target = await point([436, 240]);
+async function drawLargeWater({ page, canvas, tool, click, point }, position) {
   await tool("Oxygen (O)");
-  await click(517, 270);
+  await click(...position);
   await tool("Select");
-  await page.mouse.move(...await point([517, 270]));
+  await page.mouse.move(...await point(position));
   await canvas.press("t");
   const atom = page.getByRole("dialog", { name: "Edit atom", exact: true });
   await atom.getByRole("button", { name: "Atom properties" }).click();
@@ -12234,6 +12228,18 @@ test("aim an attached template clear of a nearby atom label", async t => {
   await atom.waitFor({ state: "detached" });
   const spectator = canvas.locator("text").filter({ hasText: /^H2O$/ });
   await spectator.waitFor();
+  return spectator;
+}
+
+test("aim an attached template clear of a nearby atom label", async t => {
+  const context = await drawing(t);
+  const { page, canvas, tools, tool, drag, point, countBonds } = context;
+  const status = page.getByRole("status");
+  await tool("Bond");
+  await drag([400, 240], [436, 240]);
+  await countBonds(1);
+  const target = await point([436, 240]);
+  const spectator = await drawLargeWater(context, [517, 270]);
   const original = await lineGeometry(canvas);
   const labelGeometry = async () => {
     const [[x, y]] = await lineGeometry(canvas);
@@ -14422,6 +14428,62 @@ test("sprout an ether clear of an adjacent figure without moving either drawing"
   }
 });
 
+test("sprout a bond clear of a printed atom label from the pointer or keyboard", async t => {
+  const context = await drawing(t);
+  const { page, canvas, tools, tool, drag, point, countBonds } = context;
+  await tool("Bond");
+  await drag([656, 270], [692, 270]);
+  await countBonds(1);
+  const height = (await lineGeometry(canvas))[0][3];
+  const oxygen = await point([692, 270]);
+  await page.mouse.move(...oxygen);
+  await canvas.press("o");
+  await canvas.getByText(/^(OH|HO)$/).waitFor();
+  const ghost = canvas.locator("[data-bond-hover-preview] line");
+  const preview = async () => {
+    await tool("Bond");
+    await page.mouse.move(...oxygen);
+    await ghost.waitFor();
+    return ghost.evaluate(line => ["x1", "y1", "x2", "y2"].map(key => line[key].baseVal.value));
+  };
+  const ordinary = await preview();
+  const spectator = await drawLargeWater(context, [758, 238]);
+  const labelPosition = await spectator.getAttribute("y");
+  const proposed = await preview();
+  assert.equal(Math.sign(proposed[3] - proposed[1]), -Math.sign(ordinary[3] - ordinary[1]));
+  near(proposed[2], ordinary[2], 0.002);
+  near(proposed[3] + ordinary[3], 2 * height, 0.002);
+  await screenshot(page, "bond-sprout-past-label-preview.png");
+  await page.mouse.click(...oxygen);
+  await countBonds(2);
+  const drawn = await lineGeometry(canvas);
+  assert.deepEqual(drawn.at(-1), proposed);
+  assert.equal(await spectator.getAttribute("y"), labelPosition);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(1);
+  await preview();
+  await canvas.press("1");
+  await countBonds(2);
+  assert.deepEqual(await lineGeometry(canvas), drawn);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(1);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(2);
+  const save = format => saveChainFixture(page, tools, "bond-sprout-past-label", format);
+  const status = page.getByRole("status");
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(2);
+    await spectator.waitFor();
+    const reread = await lineGeometry(canvas);
+    near(reread.at(-1)[3] - reread.at(-1)[1], proposed[3] - proposed[1], 0.015);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "COC.O");
+  }
+});
+
 test("resize a ring and change a bond brush during a drag without committing a second edit", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const keys = page.keyboard;
@@ -15855,6 +15917,73 @@ test("drag an open alkyl chain clear of a foreground figure", async t => {
     chain.forEach((line, i) => line.forEach((coordinate, j) => near(coordinate, routed.at(i - 4)[j], 0.015)));
     assert.equal((await save("smiles")).buffer.toString().trim(), identity);
     if (format === "svg") assert.equal(await panel.getAttribute("transform"), position);
+  }
+});
+
+test("route an attached chain past a printed atom label and keep its first bond", async t => {
+  const context = await drawing(t);
+  const { page, canvas, tools, tool, click, point, countBonds } = context;
+  const status = page.getByRole("status");
+  const blocked = canvas.locator('[data-chain-preview="blocked"]');
+  await tool("Benzene");
+  await click(420, 270);
+  await countBonds(6);
+  const original = await lineGeometry(canvas);
+  const tip = await point([456, 270]);
+  const cursor = await point([580, 270]);
+  async function start() {
+    await tool("Chain");
+    await page.mouse.move(...tip);
+    await page.mouse.down();
+    await page.mouse.move(...cursor, { steps: 5 });
+    await countBonds(10);
+  }
+  await start();
+  const ordinary = (await lineGeometry(canvas)).slice(-4);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await countBonds(6);
+  const spectator = await drawLargeWater(context, [570, 241]);
+  const labelPosition = await spectator.getAttribute("y");
+  await start();
+  const routed = await lineGeometry(canvas);
+  assert.deepEqual(routed.slice(0, original.length + 1), [...original, ordinary[0]]);
+  near(routed.at(-3)[3] - routed.at(-3)[1], ordinary[1][1] - ordinary[1][3]);
+  routed.slice(-4).forEach((line, i) => near(bondLength(line), bondLength(ordinary[i])));
+  await page.keyboard.down("Shift");
+  await blocked.locator("[data-chain-collision]").waitFor({ state: "attached" });
+  await status.getByText(/Chain would cross an existing atom label/).waitFor();
+  await countBonds(6);
+  await screenshot(page, "chain-label-blocked.png");
+  await page.keyboard.down("Alt");
+  await blocked.waitFor({ state: "detached" });
+  await countBonds(10);
+  await screenshot(page, "chain-label-override.png");
+  await page.keyboard.up("Alt");
+  await blocked.waitFor();
+  await page.keyboard.up("Shift");
+  await countBonds(10);
+  assert.deepEqual(await lineGeometry(canvas), routed);
+  await page.mouse.up();
+  assert.equal(await spectator.getAttribute("y"), labelPosition);
+  await page.keyboard.press("ControlOrMeta+z");
+  await countBonds(6);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await countBonds(10);
+  assert.deepEqual(await lineGeometry(canvas), routed);
+  await screenshot(page, "chain-label-clear.png");
+  const save = format => saveChainFixture(page, tools, "chain-beside-label", format);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(10);
+    await spectator.waitFor();
+    const reread = (await lineGeometry(canvas)).slice(-4);
+    reread.forEach((line, i) => near(bondLength(line), bondLength(routed.at(i - 4)), 0.015));
+    assert.equal((await save("smiles")).buffer.toString().trim(), "CCCCc1ccccc1.O");
   }
 });
 

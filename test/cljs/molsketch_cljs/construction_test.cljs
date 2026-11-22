@@ -506,6 +506,19 @@
     (is (thrown-with-msg? js/Error #"Chain would cross the existing structure"
                           (points (assoc-in crowded [:nodes 11 :pos] (peek mirrored)) options)))))
 
+(deftest a-chain-detects-a-label-with-its-atom-off-the-bond-axis
+  (let [[document water] (m/add-atom m/blank [45 -9.8] {:elem :O :style {:font-size 18}})
+        options {:at [0 0] :bonds 4 :flip? false}]
+    (doseq [placement [options (assoc options :allow-overlap? true)]]
+      (try
+        (construction/chain document placement)
+        (is false "The preferred zigzag passes through the water label")
+        (catch :default error
+          (let [collision (:chain-collision (ex-data error))]
+            (is (= #{water} (:overlapping-labels collision)))
+            (is (empty? (:colliding-atoms collision)))))))
+    (is (= 4 (count (:bonds (:document (construction/chain document (assoc options :allow-crossings? true)))))))))
+
 (deftest extending-a-terminal-chain-preserves-its-zigzag
   (let [{first-doc :document ids :atoms} (construction/chain m/blank {:at [0 0] :bonds 3})
         {extended :document more :atoms} (construction/chain first-doc {:atom (peek ids) :bonds 4})

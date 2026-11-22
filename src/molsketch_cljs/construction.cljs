@@ -245,9 +245,9 @@
                 (and (not (contains? (:nodes bond) atom))
                      (crossings/crossing-point [axis (mapv (comp :pos nodes) (m/ends bond))])))
               (vals bonds))
-        (seq (drawing/foreground-artwork-contact
-              document
-              (lazy-seq (drawing/bond-paint-regions candidate (edge-id candidate atom terminal))))))))
+        (let [paint (drawing/bond-paint-regions candidate (edge-id candidate atom terminal))]
+          (or (seq (drawing/atom-label-contact document paint #{atom}))
+              (seq (drawing/foreground-artwork-contact document paint)))))))
 
 (defn sprout-bond
   "Choose the clear terminal continuation after spacing the new bond from its label."
@@ -604,28 +604,30 @@
         anchors (into #{} (filter (:nodes before)) [(first atoms) (peek atoms)])
         new-atoms (map position (remove anchors atoms))
         colliding-atoms (atoms-on-edges before edges anchors radius)
-        artwork (drawing/foreground-artwork-across
-                  before
-                  (for [id bonds
-                        :let [[a b] (m/ends (get-in document [:bonds id]))
-                              axis (drawing/visible-bond-axis document a b width)]
-                        :when axis]
-                        [axis radius]))]
+        strokes (for [id bonds
+                      :let [[a b] (m/ends (get-in document [:bonds id]))
+                            axis (drawing/visible-bond-axis document a b width)]
+                      :when axis]
+                  [axis radius])]
     {:chain-edges edges :crossing-bonds (crossing-bonds before edges nil new-atoms radius)
-     :colliding-atoms colliding-atoms :overlapping-artwork artwork}))
+     :colliding-atoms colliding-atoms
+     :overlapping-labels (drawing/atom-labels-across before strokes anchors)
+     :overlapping-artwork (drawing/foreground-artwork-across before strokes)}))
 
 (defn- choose-chain [document {:keys [atom join alternate? allow-crossings? allow-overlap?]} paths]
   (let [candidate (fn [points]
                     (let [result (add-chain-path document atom join points)
-                          {:keys [crossing-bonds colliding-atoms overlapping-artwork] :as obstacles}
+                          {:keys [crossing-bonds colliding-atoms overlapping-labels overlapping-artwork] :as obstacles}
                           (chain-obstacles document result)
                           skeleton? (or (seq crossing-bonds) (seq colliding-atoms))
+                          labels? (seq overlapping-labels)
                           artwork? (seq overlapping-artwork)
                           error (cond
                                   (and skeleton? (not allow-crossings?)) "Chain would cross the existing structure"
+                                  (and labels? (not allow-crossings?)) "Chain would cross an existing atom label"
                                   (and artwork? (not allow-overlap?)) "Chain would overlap foreground artwork")]
                       {:result result :error error :obstacles obstacles
-                       :rank (cond error 2 (or skeleton? artwork?) 1 :else 0)}))
+                       :rank (cond error 2 (or skeleton? labels? artwork?) 1 :else 0)}))
         first-choice (candidate (first paths))
         second-choice (when (or alternate? (pos? (:rank first-choice)))
                         (when-let [path (second paths)] (candidate path)))
@@ -710,7 +712,7 @@
                       folded (m/edit-atom with-ports id shell)
                       [expanded members] (abbreviations/expand-with-members folded id)
                       obstacles (chain-obstacles before {:document expanded :atoms (conj (into [a] (sort members)) b)})]
-                  (when-not (some (comp seq obstacles) [:crossing-bonds :colliding-atoms :overlapping-artwork])
+                  (when-not (some (comp seq obstacles) [:crossing-bonds :colliding-atoms :overlapping-labels :overlapping-artwork])
                     (m/retain-aromatic folded))))]
       (or (fit flip?) (fit (not flip?))
           (throw (ex-info "The expanded linker would overlap nearby artwork" {:atom id}))))))

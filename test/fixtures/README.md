@@ -90,6 +90,8 @@ The `caption-leading` sheets pair controlled CDXML input with SVGs exported by C
 
 `template-label-clear.cdxml` records an oxane chair attached by dragging away from a larger water label. The render shows the original ethyl bond, 18 pt lettering with a 13.5 pt subscript and clear space under the template's bold edges.
 
+`bond-sprout-past-label.cdxml` and `chain-beside-label.cdxml` record two blank-canvas sketches where the proposed path crosses the lettering of an isolated water label. The terminal ether branch takes the clear 120° direction and the four-bond extension keeps its first bond while switching the rest of the zigzag.
+
 The tilted arrow sheet checks upright conditions above and below a reshaped shaft, with clearance that accounts for the horizontal text widths.
 
 The formatted atom label sheet lays out pasted isotopes, hydrogen counts, charges and a condensed acid with the same scripts as typed formulas. Its SMILES check covers the two charged atoms and the expanded acid.
