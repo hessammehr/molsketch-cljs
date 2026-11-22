@@ -2698,11 +2698,11 @@
                :on-click #(do (swap! app-state editor/switch-branch-end)
                               (some-> @svg-element .focus))}
       "Switch end"])
-   [:button {:type "button" :title "Enter" :disabled (if (= operation :rotate) (zero? angle) (nil? preview))
+   [:button {:type "button" :title "Enter" :disabled (or (nil? preview) (and (= operation :rotate) (zero? angle)))
              :on-click #(finish-branch! session true)} "Apply"]
    [:button {:type "button" :title "Esc" :on-click #(finish-branch! session false)} "Cancel"]])
 
-(defn branch-overlay [document {{:keys [fixed moving]} :side :keys [operation]} zoom]
+(defn branch-overlay [document {{:keys [fixed moving]} :side :keys [operation label-obstacles]} zoom]
   (let [[x y] (get-in document [:nodes fixed :pos])
         [end-x end-y] (get-in document [:nodes moving :pos])]
     [:g {:pointer-events "none" :fill "none" :stroke "#178478" :stroke-width (/ 1.4 zoom)}
@@ -2710,7 +2710,11 @@
      (when (= :reflect operation)
        [:line {:data-branch-reflection-axis true :x1 x :y1 y :x2 end-x :y2 end-y
                :stroke-dasharray (str (/ 3 zoom) " " (/ 2 zoom))}])
-     [:circle {:data-branch-moving moving :cx end-x :cy end-y :r (/ 5 zoom) :opacity 0.65}]]))
+     [:circle {:data-branch-moving moving :cx end-x :cy end-y :r (/ 5 zoom) :opacity 0.65}]
+     (for [id label-obstacles
+           :let [[a b] (:box (drawing/label-layout document id))
+                 colour "#A86B00"]]
+       ^{:key id} [:g {:data-branch-label id :stroke colour} (text-highlight (into a b) zoom nil colour)])]))
 
 (defn equilibrium-balance [{:keys [app-state svg-element]} state]
   (when-let [id (editor/selected-equilibrium state)]
@@ -3417,6 +3421,7 @@
                  (= :clean (:operation branch)) (or (get-in branch [:side :error])
                                                      (if (:preview branch) "Both attachment ends stay fixed · Enter applies · Esc cancels"
                                                        "Checking branch geometry…"))
+                 (:label-obstacles branch) editor/branch-label-warning
                  (:limited? branch) "Limited by stereochemistry · Click or press Enter to apply"
                  :else "Move pointer or use ← → · Alt/Option for fine adjustment · Click or Enter to apply"))
              (when-let [placement (:reaction-extension state)] (editor/extension-status placement))

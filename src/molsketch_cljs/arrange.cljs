@@ -977,6 +977,16 @@
           rotated (rotate document selection angle origin)]
       (drawing/reflow-imported-labels document rotated #{fixed}))))
 
+(defn branch-label-clearance [document {:keys [fixed atoms]}]
+  (let [bonds (into [] (keep (fn [[id bond]] (when (some atoms (:nodes bond)) id))) (:bonds document))
+        attached (conj atoms fixed)
+        contacts (fn [drawing]
+                   (drawing/atom-label-contact document (mapcat #(drawing/bond-paint-regions drawing %) bonds) attached))
+        existing (delay (contacts document))]
+    (fn [rotated]
+      (when-not (identical? rotated document)
+        (not-empty (set/difference (contacts rotated) @existing))))))
+
 (defn- scale-artwork [document selection factor origin stationary]
   (if (= 1 factor) document
     (let [origin (or origin (center (bounds document selection)))

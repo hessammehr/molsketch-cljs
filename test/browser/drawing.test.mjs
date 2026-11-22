@@ -4131,6 +4131,118 @@ test("reflect a branch across a wedge without changing either stereocentre or th
   }
 });
 
+test("preview branch rotation clear of a neighbouring atom label", async t => {
+  const context = await drawing(t);
+  const { page, canvas, tool, tools, click, point, drag, countBonds } = context;
+  await tool("Ring");
+  await click(365, 250);
+  await tool("Bond");
+  await drag([401, 250], [437, 250]);
+  await drag([437, 250], [468, 232]);
+  await countBonds(8);
+  await tool("Select");
+  const options = page.getByRole("menu", { name: "Bond options" });
+  const controls = page.getByRole("group", { name: "Rotate branch" });
+  const status = page.getByRole("status");
+  const open = async () => {
+    await canvas.click({ button: "right", position: { x: 419, y: 250 } });
+    await options.getByRole("menuitem", { name: "Rotate branch…" }).click();
+    await controls.waitFor();
+  };
+  const waitForAngle = (angle, tolerance = 0.002) => page.waitForFunction(([angle, tolerance]) => {
+    const line = document.querySelectorAll("svg.canvas [data-bond] line")[6];
+    const dx = line.x2.baseVal.value - line.x1.baseVal.value;
+    const dy = line.y2.baseVal.value - line.y1.baseVal.value;
+    return Math.abs(Math.atan2(dy, dx) * 180 / Math.PI - angle) < tolerance;
+  }, [angle, tolerance]);
+  const blocked = canvas.locator("[data-branch-label]");
+  const aim = await point([501, 423]);
+  const clearAim = await point([501, 192]);
+  const before = await lineGeometry(canvas);
+  await open();
+  await page.mouse.move(...aim);
+  await waitForAngle(60);
+  const [a, b] = await Promise.all([lineEnd(canvas, 7, 1), lineEnd(canvas, 7, 2)]);
+  const [left, top] = await point([0, 0]);
+  const obstruction = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  await page.keyboard.press("Escape");
+  const water = await drawLargeWater(context, [obstruction[0] - left + 47, obstruction[1] - top]);
+  const box = await water.boundingBox();
+  assert.ok(obstruction[0] > box.x && obstruction[0] < box.x + box.width);
+  assert.ok(obstruction[1] > box.y && obstruction[1] < box.y + box.height);
+
+  await open();
+  await page.mouse.move(...aim);
+  await blocked.waitFor();
+  await status.getByText(/Branch would cross an atom label/).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await canvas.press("Enter");
+  await controls.waitFor();
+  await page.keyboard.down("Control");
+  await blocked.waitFor({ state: "detached" });
+  await waitForAngle(60);
+  await page.keyboard.up("Control");
+  await blocked.waitFor();
+  await screenshot(page, "branch-pivot-label-blocked.png");
+  await page.mouse.move(...clearAim);
+  await blocked.waitFor({ state: "detached" });
+  await waitForAngle(-30);
+  await canvas.press("Enter");
+  await controls.waitFor({ state: "detached" });
+  const after = await lineGeometry(canvas);
+  assert.deepEqual(after.slice(0, 6), before.slice(0, 6));
+  after.forEach((line, index) => near(bondLength(line), bondLength(before[index])));
+  await canvas.press("ControlOrMeta+z");
+  await waitForAngle(0);
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitForAngle(-30);
+  assert.deepEqual(await lineGeometry(canvas), after);
+
+  await canvas.press("ControlOrMeta+z");
+  await waitForAngle(0);
+  await drag([421, 212], [492, 262]);
+  const grab = await lineEnd(canvas, 7, 2);
+  const pivot = await point([401, 250]);
+  const turn = angle => {
+    const radians = angle * Math.PI / 180;
+    const [x, y] = grab.map((coordinate, i) => coordinate - pivot[i]);
+    return [pivot[0] + x * Math.cos(radians) - y * Math.sin(radians),
+      pivot[1] + x * Math.sin(radians) + y * Math.cos(radians)];
+  };
+  await page.mouse.move(...grab);
+  await page.mouse.down();
+  await page.keyboard.down("Shift");
+  await page.mouse.move(...turn(60), { steps: 5 });
+  await blocked.waitFor();
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await page.keyboard.down("Control");
+  await waitForAngle(60);
+  await blocked.waitFor({ state: "detached" });
+  await page.keyboard.up("Control");
+  await blocked.waitFor();
+  await page.mouse.move(...turn(-30), { steps: 5 });
+  await waitForAngle(-30);
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  assert.deepEqual(await lineGeometry(canvas), after);
+
+  await canvas.press("Escape");
+  await screenshot(page, "branch-pivot-label-clear.png");
+  const save = format => saveChainFixture(page, tools, "branch-pivot-label-clear", format);
+  assert.equal((await save("smiles")).buffer.toString().trim(), "CCC1CCCCC1.O");
+  const file = tools.getByText("File", { exact: true });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const exported = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(exported);
+    await status.getByText(`Opened ${exported.name}`, { exact: false }).waitFor();
+    await countBonds(8);
+    await waitForAngle(-30, 0.1);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "CCC1CCCCC1.O");
+  }
+});
+
 test("rotate an ethyl branch without moving the ring or stretching a bond", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Ring");

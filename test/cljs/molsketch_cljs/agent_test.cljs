@@ -26,6 +26,26 @@
 (defn plan [document selection commands]
   {:version 1 :base (agent/revision document selection) :commands commands})
 
+(deftest branch-rotation-protects-new-label-overlaps
+  (let [document (assoc m/blank
+                        :nodes {1 {:pos [0 0]} 2 {:pos [14 0]} 3 {:pos [28 0]}
+                                4 {:pos [0 20] :elem :O :label-box [[-5 16] [5 24]]}}
+                        :bonds {5 {:nodes #{1 2} :ends [1 2]} 6 {:nodes #{2 3} :ends [2 3]}})
+        context {:document document :selection #{} :ids {}}
+        command {:op "rotate-branch" :bond 5 :fixed 1 :angle -90}
+        overlap (agent/execute context (assoc command :allow-overlap true))
+        nudge (agent/execute overlap (assoc command :angle 2))
+        clear (agent/execute context (assoc command :angle 90))]
+    (is (thrown-with-msg? js/Error #"Branch would cross an atom label"
+          (agent/execute context command)))
+    (is (thrown-with-msg? js/Error #"allow-overlap must be true or false"
+          (agent/execute context (assoc command :allow-overlap "true"))))
+    (is (< (v/distance [0 28] (get-in overlap [:document :nodes 3 :pos])) 1e-6))
+    (is (< (v/distance [0 -28] (get-in clear [:document :nodes 3 :pos])) 1e-6))
+    (is (< (v/distance (v/rotate-degrees [0 28] 2) (get-in nudge [:document :nodes 3 :pos])) 1e-6))
+    (is (= (select-keys (:nodes document) [1 4])
+           (select-keys (get-in clear [:document :nodes]) [1 4])))))
+
 (deftest edit-exact-mechanism-attachments-with-commands
   (let [commands (agent/parse (fs/readFileSync ".agents/skills/molsketch-drawing/references/mechanism.json" "utf8"))
         {:keys [ids] :as context} (reduce agent/execute {:document m/blank :selection #{} :ids {}} commands)

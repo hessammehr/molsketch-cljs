@@ -326,7 +326,7 @@
    "retarget-reaction-end" [:id :end :atom :scope] "move-reaction-condition" [:id :atom :atoms :arrow :side]
    "set-equilibrium" [:id :equilibrium-ratio :shaft-spacing]
    "translate" [:items :delta :follow-conditions] "rotate" [:items :center :angle] "scale" [:items :center :factor]
-   "rotate-branch" [:bond :fixed :angle]
+   "rotate-branch" [:bond :fixed :angle :allow-overlap]
    "reflect-branch" [:bond :fixed]
    "resize-bond" [:bond :fixed :length]
    "insert-bond-atom" [:bond :element :fixed :bend :id]
@@ -710,10 +710,15 @@
                             side (if fixed (some #(when (= fixed (:fixed %)) %) sides) (first sides))
                             _ (require! side "Choose an eligible fixed atom at one end of the bond")
                             angle (v/signed-angle (finite-number (:angle command) "Angle"))
-                            adjusted (arrange/branch-rotation-angle angle (:limits side))]
+                            adjusted (arrange/branch-rotation-angle angle (:limits side))
+                            allow-overlap? (:allow-overlap command false)]
+                        (require! (boolean? allow-overlap?) "allow-overlap must be true or false")
                         (require! (<= (abs (v/signed-angle (- adjusted angle))) 1e-6)
                                   "The rotation would cross a stereochemical limit at the fixed atom")
-                        (update context :document arrange/rotate-branch side adjusted))
+                        (let [rotated (arrange/rotate-branch document side adjusted)]
+                          (require! (or allow-overlap? (nil? ((arrange/branch-label-clearance document side) rotated)))
+                                    "Branch would cross an atom label. Choose another angle or set allow-overlap to true.")
+                          (assoc context :document rotated)))
       "resize-bond" (let [bond (reference context :bonds (:bond command))
                             length (finite-number (:length command) "Bond length")
                             fixed (when (contains? command :fixed) (reference context :nodes (:fixed command)))]

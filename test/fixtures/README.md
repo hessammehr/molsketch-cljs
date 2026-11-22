@@ -14,6 +14,8 @@ The carbonyl addition fixture comes from the standalone pointer walkthrough. Che
 
 The neighbouring-label fixture keeps a pointer-drawn mechanism curve clear of a separate H₂O label. Its expected render records the chosen bend and the circled methoxide charge. The walkthrough checks both attachments after reopening CDX, CDXML and editable SVG in Molsketch.
 
+The branch pivot fixture places a separate H₂O label beside a drawn ethylcyclohexane. The expected render records the clear angle. The live walkthrough checks both ways of pivoting the ethyl group and confirms that bond lengths, the ring and the label stay fixed.
+
 The pyrrole fusion fixtures come from two filled rings drawn separately in the browser and fused along single carbon edges. They record the four-double-bond isoindole and its two-circle depiction. The circular export retains the same measured circle centres, radii and fill colours after an Inkscape SVG re-export.
 
 The exact bond length fixture comes from a blank-canvas walkthrough. Extending the alkene to 27 pt moves its fluorinated branch and refits the linked arrow. The checks compare the hand and command edits, keep the E/Z and tetrahedral configuration through both ChemDraw 18 re-saves, and measure the double-stroke gap in the native SVG.

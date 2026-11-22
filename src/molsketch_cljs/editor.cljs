@@ -1020,23 +1020,29 @@
     (if (= 2 (count sides))
       (let [next-side (first (remove #(= (:moving side) (:moving %)) sides))]
         (update state :branch-edit #(-> % (assoc :side next-side :angle 0 :preview (:preview next-side))
-                                        (dissoc :pointing? :limited? :reaction-spacing-message))))
+                                        (dissoc :pointing? :limited? :reaction-spacing-message
+                                                :label-clearance :label-obstacles :allow-overlap?))))
       state)))
 
-(defn- branch-motion [base {:keys [side angle] :as draft} requested]
+(def branch-label-warning "Branch would cross an atom label · ⌘/Ctrl allows overlap")
+
+(defn- branch-motion [base {:keys [side angle label-clearance] :as draft} requested allow-overlap?]
   (let [adjusted (arrange/branch-rotation-angle requested (:limits side))
         limited? (> (abs (v/signed-angle (- adjusted requested))) 1e-6)]
-    (if (= angle adjusted)
+    (if (and (= angle adjusted) (= (boolean (:allow-overlap? draft)) (boolean allow-overlap?)))
       (assoc draft :limited? limited?)
       (let [rotated (arrange/rotate-branch base side adjusted)
-            {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base rotated)]
-        (assoc draft :angle adjusted :preview document :limited? limited?
+            clearance (or label-clearance (arrange/branch-label-clearance base side))
+            labels (when-not allow-overlap? (clearance rotated))
+            {:keys [document] :as reflow} (when-not labels (reaction-geometry/reflow-edited-participants base rotated))]
+        (assoc draft :angle adjusted :preview document :limited? limited? :allow-overlap? allow-overlap?
+               :label-clearance clearance :label-obstacles labels
                :reaction-spacing-message (reaction-spacing-message reflow))))))
 
-(defn- set-branch-angle [state requested]
-  (update state :branch-edit #(branch-motion (:base %) % requested)))
+(defn- set-branch-angle [state requested allow-overlap?]
+  (update state :branch-edit #(branch-motion (:base %) % requested allow-overlap?)))
 
-(defn- preview-branch [state point {:keys [alt]}]
+(defn- preview-branch [state point {:keys [alt align]}]
   (let [{:keys [base side operation]} (:branch-edit state)
         {:keys [fixed moving]} side
         pivot (get-in base [:nodes fixed :pos])
@@ -1045,12 +1051,12 @@
       (let [initial (v/displacement pivot (get-in base [:nodes moving :pos]))
             delta (v/signed-angle (- (v/angle offset) (v/angle initial)))]
         (set-branch-angle (assoc-in state [:branch-edit :pointing?] true)
-                          (if alt delta (* 30 (js/Math.round (/ delta 30))))))
+                          (if alt delta (* 30 (js/Math.round (/ delta 30)))) align))
       state)))
 
 (defn step-branch-angle [state delta]
   (let [angle (get-in state [:branch-edit :angle])]
-    (set-branch-angle (update state :branch-edit dissoc :pointing?) (+ angle delta))))
+    (set-branch-angle (update state :branch-edit dissoc :pointing?) (+ angle delta) false)))
 
 (defn place-branch [state]
   (let [{:keys [base preview angle operation]} (:branch-edit state)]
@@ -2047,7 +2053,7 @@
                                  duplicate "Moving artwork · Alt to duplicate"))
             :preview (when-not (or clearance-error (:ring-collision join)) (:document motion)))))
 
-(defn- preview-branch-drag [state {:keys [base start view branch-side branch-preview]} point {:keys [shift]}]
+(defn- preview-branch-drag [state {:keys [base start view branch-side branch-preview]} point {:keys [shift align]}]
   (let [pivot (get-in base [:nodes (:fixed branch-side) :pos])
         from (v/displacement pivot start)
         to (v/displacement pivot point)
@@ -2056,11 +2062,13 @@
                 (:delta branch-preview 0))
         requested (if shift (* 30 (js/Math.round (/ delta 30))) delta)
         draft (or branch-preview {:side branch-side :angle 0 :preview base})
-        {:keys [preview limited? reaction-spacing-message] :as motion} (branch-motion base draft requested)]
+        {:keys [preview limited? reaction-spacing-message label-obstacles] :as motion}
+        (branch-motion base draft requested align)]
     (update state :gesture assoc :guides nil :spacing nil :join-preview nil :selection-preview nil
-            :preview preview :clearance-error nil :branch-preview (assoc motion :delta delta)
+            :preview preview :clearance-error (when label-obstacles branch-label-warning)
+            :branch-preview (assoc motion :delta delta)
             :reaction-spacing-message reaction-spacing-message
-            :drag-hint (or reaction-spacing-message
+            :drag-hint (or (when label-obstacles branch-label-warning) reaction-spacing-message
                            (if limited? "Rotation limited by stereochemistry"
                              "Rotating branch · Shift snaps · Alt duplicates")))))
 
@@ -2876,7 +2884,7 @@
       mode state
       (:branch-edit state)
       (if (and (get-in state [:branch-edit :pointing?])
-               (not= (:alt modifiers) (get-in state [:pointer-modifiers :alt])))
+               (some #(not= (get modifiers %) (get-in state [:pointer-modifiers %])) [:alt :align]))
         (if-let [point (pointer-position state)] (pointer-move state point modifiers) state)
         state)
       (:reaction-extension state) (preview-extension state (get-in state [:reaction-extension :point]) modifiers)
