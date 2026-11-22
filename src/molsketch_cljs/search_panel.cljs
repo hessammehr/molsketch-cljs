@@ -31,7 +31,7 @@
                  (swap! app-state
                         (fn [state]
                           (let [updated (update-search state {:pending? false :result result :index 0
-                                                              :text (if (str/blank? text) smiles text)})]
+                                                              :text (if (str/blank? text) (or smiles "") text)})]
                             (if (identical? updated state) state
                               (reveal updated (:bounds (first matches)))))))))
         (.catch (fn [error]
@@ -88,7 +88,7 @@
       true)))
 
 (defn panel [{:keys [app-state] :as session} {:keys [text pending? error result index]}]
-  (let [{:keys [matches limited? skipped]} result
+  (let [{:keys [matches limited? skipped drawn-query?]} result
         n (count matches)
         submit-query! (fn [event]
                         (.preventDefault event)
@@ -104,7 +104,8 @@
     [:section.reaction-panel.structure-search {:role "search" :aria-label "Find structure"
                                                :on-key-down #(key! session %)}
      [:form.reaction-row {:on-submit submit-query!}
-      [:input {:type "text" :aria-label "Find structure by SMILES" :placeholder "Find structure by SMILES"
+      [:input {:type "text" :aria-label "Find structure by SMILES"
+               :placeholder (if drawn-query? "Using drawn query" "Find structure by SMILES")
                :spell-check false :auto-complete "off" :auto-focus true :value text
                :on-key-down (fn [event]
                               (when (and (= "Enter" (.-key event)) (not (or (.-metaKey event) (.-ctrlKey event))))

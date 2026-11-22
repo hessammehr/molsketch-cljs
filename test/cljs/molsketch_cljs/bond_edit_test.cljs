@@ -16,6 +16,47 @@
             [molsketch-cljs.util :as v]
             ["fs" :as fs]))
 
+(deftest bond-topology-retains-native-query-values-and-is-independent-of-order
+  (let [base (cdxml/read (str "<CDXML><page id='1'><fragment id='2'>"
+                             "<n id='3' p='40 40'/><n id='4' p='54.4 40'/>"
+                             "<b id='5' B='3' E='4' Order='2' Topology='Ring'/>"
+                             "</fragment></page></CDXML>"))
+        edited (m/edit-bond base 5 {:topology :chain})
+        either (m/edit-bond edited 5 {:topology :ring-or-chain})
+        cleared (m/edit-bond either 5 {:topology nil})
+        prop #(get-in % [:bonds 5 :topology])
+        native (-> either chemdraw/write cdx/write cdx/read)
+        bond (first (filter #(= 0x8005 (:tag %)) (tree-seq :children :children native)))]
+    (is (= :ring (prop base)))
+    (is (= [3] (get-in bond [:properties 0x606])))
+    (is (= :ring-or-chain (prop (chemdraw/read native))))
+    (is (= :chain (prop (cdxml/read (cdxml/write edited)))))
+    (is (not (str/includes? (cdxml/write cleared) "Topology=")))
+    (is (= 2 (m/bond-order edited 3) (m/bond-order either 4)))
+    (is (nil? (prop cleared)))
+    (is (thrown-with-msg? js/Error #"export bond topology queries" (chemistry/write-smiles edited)))
+    (is (thrown-with-msg? js/Error #"Resolve the bond topology queries" (chemistry/checked-graph edited :geometry)))
+    (is (some #(str/includes? % "Ring or chain as unrestricted") (chemistry/mol-warnings either :mol)))))
+
+(deftest mol-topology-survives-both-connection-table-versions-and-edits
+  (let [[document a] (m/add-atom m/blank [0 0] {:elem :C})
+        [document b] (m/add-atom document [15 0] {:elem :C})
+        document (m/connect document a b {:topology :ring})
+        topology #(-> % :bonds vals first :topology)]
+    (doseq [write [molfile/write-v2000 molfile/write-v3000]]
+      (let [source (write document)
+            parsed (molfile/read source)
+            chain (m/edit-bond parsed 3 {:topology :chain})
+            either (m/edit-bond parsed 3 {:topology :ring-or-chain})]
+        (if (= :v2000 (:mol-version parsed))
+          (is (= "  1" (subs (nth (str/split-lines source) 6) 15 18)))
+          (is (str/includes? source " TOPO=1")))
+        (is (= :ring (topology parsed)))
+        (is (= source (molfile/write parsed)))
+        (is (= :chain (topology (molfile/read (molfile/write chain)))))
+        (is (nil? (topology (molfile/read (write either)))))
+        (is (empty? (:warnings parsed)))))))
+
 (deftest carbonyl-edits-update-hydrogens-and-clear-only-the-new-planar-centre
   (let [source (str "<CDXML><page id='1'><fragment id='15'>"
                     "<n id='2' p='60 40' AS='R' ShowAtomStereo='yes' NumHydrogens='1' EnhancedStereoType='Absolute'/>"

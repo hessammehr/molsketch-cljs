@@ -226,6 +226,8 @@
       (prop object 0x42b) (assoc :hydrogen-count (number-prop object 0x42b 0)))))
 
 (def bond-orders {1 1 2 2 4 3 128 1.5 4096 1})
+(def ^:private topology-by-code {1 :ring 2 :chain 3 :ring-or-chain})
+(def ^:private topology-codes (set/map-invert topology-by-code))
 
 (defn object-style [object colors]
   (not-empty
@@ -240,10 +242,12 @@
 (defn read-bond-data [object]
   (let [object (bond-display/restore object)
         [a b :as ends] (bond-end-ids object)
-        order (number-prop object 0x600 1)]
+        order (number-prop object 0x600 1)
+        topology (topology-by-code (number-prop object 0x606 0))]
     (cond-> {:nodes #{a b} :ends ends :order (get bond-orders order 1)
              :display (if (= order 4096) :dative (get displays (number-prop object 0x601 0) :solid))}
       (prop object 0xa) (assoc :z-order (signed-prop object 0xa 0))
+      topology (assoc :topology topology)
       (prop object 0x602) (assoc :display2 (if (= 1 (number-prop object 0x602 0)) :dash :solid))
       (prop object 0x603)
       (assoc :double-side (get {0 0 1 -1 2 1} (bit-and 255 (number-prop object 0x603 0)) 0)))))
@@ -555,7 +559,11 @@
                           (unsupported-orders (:id object)) (conj [:ordered-stereo "an incomplete tetrahedral bond ordering"])
                           (and (< 1 (number-prop object 0x446 0)) (not (stereo-groups (:id object))))
                           (conj [:enhanced-stereo "enhanced stereochemistry without a supported tetrahedral bond configuration"]))
-                 0x8005 (when-not (bond-orders (number-prop object 0x600 1)) [[:bond-order "an unsupported bond order"]])
+                 0x8005 (cond-> []
+                          (not (bond-orders (number-prop object 0x600 1)))
+                          (conj [:bond-order "an unsupported bond order"])
+                          (not (#{0 1 2 3} (number-prop object 0x606 0)))
+                          (conj [:bond-topology "an unsupported bond topology"]))
                  0x8003 (when (or (pos? (number-prop object 0x500 0)) (pos? (number-prop object 0x502 0)))
                           [[:relative-stereo "relative or racemic stereochemistry"]])
                  nil)]
@@ -945,13 +953,15 @@
 (defn bond-tree [resources id bond]
   (let [dative? (m/dative-bond? bond)
         [a b] (if dative? (m/dative-ends bond) (m/ends bond))
-        order (if dative? 4096 (get {1 1 2 2 3 4 1.5 128} (:order bond 1) 1))]
+        order (if dative? 4096 (get {1 1 2 2 3 4 1.5 128} (:order bond 1) 1))
+        topology (topology-codes (:topology bond))]
     {:tag 0x8005 :id id :children []
      :properties (cond-> (merge (geometry-style-properties (:style bond))
                                 {0x604 (cdx/bytes a 4) 0x605 (cdx/bytes b 4)
                                  0x600 (cdx/bytes order 2)
                                  0x601 (cdx/bytes (get display-codes (:display bond :solid) 0) 2)})
                    (some? (:z-order bond)) (assoc 0xa (cdx/bytes (:z-order bond) 2))
+                   topology (assoc 0x606 (cdx/bytes topology 1))
                    (some? (:display2 bond)) (assoc 0x602 (cdx/bytes (get {:solid 0 :dash 1} (:display2 bond)) 2))
                    (some? (:double-side bond)) (assoc 0x603 (cdx/bytes (get {0 256 1 258 -1 257} (:double-side bond)) 2))
                    (get-in bond [:style :color]) (assoc 0x301 (cdx/bytes (color-id resources (get-in bond [:style :color])) 2)))}))
@@ -1051,7 +1061,7 @@
 (defn patch-bond [resources id original before after]
   (let [properties (:properties (bond-tree resources id after))
         managed {:ends [0x604 0x605] :nodes [0x604 0x605] :order [0x600] :display [0x601]
-                 :display2 [0x602] :double-side [0x603] :z-order [0xa]}
+                 :display2 [0x602] :double-side [0x603] :topology [0x606] :z-order [0xa]}
         changed (mapcat (fn [[key tags]] (when (not= (get before key) (get after key)) tags)) managed)
         changed (cond-> (set changed)
                   (:clear-source-stereo? after) (conj 0x60a)

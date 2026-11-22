@@ -829,7 +829,10 @@
                 (or (when-let [id (stereo-label-at doc point)] [:nodes id])
                     (some (fn [[item {:keys [box]}]]
                             (when (selection/inside-box? (apply into box) point) item))
-                          (drawing/cip-label-layouts doc))))]
+                          (drawing/cip-label-layouts doc))
+                    (some (fn [[id {:keys [box]}]]
+                            (when (selection/inside-box? (apply into box) point) [:bonds id]))
+                          (drawing/bond-topology-layouts doc))))]
     (or (when label (or (covering-object doc point label) label))
         (when (curved-arrow-tool? state) (curve-target doc point (:zoom view)))
         (hit doc point radius (when (= :lasso (:tool state)) (complement selection/painted-svg-outline)))
@@ -3583,7 +3586,7 @@
         {:keys [length sides]} (arrange/bond-resize-options base id)
         fields (cond-> (merge {:order 1 :display :solid :display2 nil :double-side nil
                                :dimensions (dimension-fields bond-dimensions (:style bond))}
-                              (select-keys bond [:order :display :display2 :double-side]))
+                              (select-keys bond [:order :display :display2 :double-side :topology]))
                  length (assoc :length (str (js/Number (.toPrecision length 8))))
                  (seq sides) (assoc :fixed (:fixed (first sides))))]
     (assoc state :bond-edit {:id id :base base :initial fields :fields fields})))
@@ -3594,7 +3597,7 @@
                  (and (= field :order) (not= value 1) (not ((multiple-bond-displays value) (:display fields))))
                  (assoc :display :solid))
         properties (into {} (remove (fn [[key value]] (= value (initial key))))
-                         (select-keys fields [:order :display :display2 :double-side]))
+                         (select-keys fields [:order :display :display2 :double-side :topology]))
         edit {:id id :base base :initial initial :fields fields}]
     (try
       (let [resized (if (= (:length fields) (:length initial)) base

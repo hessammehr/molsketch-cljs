@@ -150,6 +150,12 @@
                        :properties "Resolve the atom lists before calculating molecular properties"
                        "Use MOL, SDF, CDX or CDXML to export query atom lists")
                       {:kind :element-list :atoms (mapv key queries)})))
+    (when (and (not= :ctfile mode) (some :topology (vals (:bonds document))))
+      (throw (ex-info (case mode
+                        :geometry "Resolve the bond topology queries before geometry cleanup"
+                        :properties "Resolve the bond topology queries before calculating molecular properties"
+                        "Use MOL, SDF, CDX or CDXML to export bond topology queries")
+                      {:kind :bond-topology})))
     (when (some (comp :hydrogen-count val) queries)
       (throw (ex-info "Use CDX or CDXML to retain explicit hydrogen counts on query atoms"
                       {:kind :element-list})))
@@ -895,6 +901,8 @@
       (conj "MOL/SDF retain stereochemistry without its displayed descriptors. CDX, CDXML and editable SVG retain the labels.")
       (some #(#{:hollow :hollow-end} (:display %)) (abbreviations/chemical-bonds document))
       (conj "MOL/SDF retain hollow wedge stereochemistry using a solid wedge. CDX, CDXML, and editable SVG retain its hollow appearance.")
+      (some #(= :ring-or-chain (:topology %)) (abbreviations/chemical-bonds document))
+      (conj "MOL/SDF store Ring or chain as unrestricted. CDX, CDXML and editable SVG retain the explicit query.")
       (some #(not (mol-label-supported? document %)) ids)
       (conj "Some abbreviations were exported as expanded atoms and bonds. Their labels or attachment bonds could not be retained.")
       (and (some #(= :mol-sgroup-display (:kind %)) (:warnings document))

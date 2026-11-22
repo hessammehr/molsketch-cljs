@@ -952,13 +952,15 @@
   (when-let [group (get-in document [:nodes id :abbreviation])]
     (nil? (:ports group))))
 
+(def bond-topologies #{:ring :chain :ring-or-chain})
+
 (defn connect [document a b & [properties]]
   (if (or (= a b) (some (fn [[_ bond]] (= #{a b} (set (:nodes bond)))) (:bonds document)))
     document
     (let [ports [(nearest-free-port document a b) (nearest-free-port document b a)]
           bond (merge (cond-> {:nodes #{a b} :ends [a b] :order 1}
                         (some some? ports) (assoc :abbreviation-ports ports))
-                      properties)]
+                      (if (nil? (:topology properties)) (dissoc properties :topology) properties))]
       (check-dative-order bond)
       (when (or (and (nil? (first ports)) (get-in document [:nodes a :abbreviation :ports]))
                 (and (nil? (second ports)) (get-in document [:nodes b :abbreviation :ports]))
@@ -976,6 +978,7 @@
         bond (cond-> bond
                (not= (select-keys before stereo-keys) (select-keys bond stereo-keys)) (dissoc :mol-stereo)
                (and (contains? properties :double-side) (nil? (:double-side properties))) (dissoc :double-side)
+               (and (contains? properties :topology) (nil? (:topology properties))) (dissoc :topology)
                (and (contains? properties :display2) (nil? (:display2 properties))) (dissoc :display2))]
     (check-dative-order bond)
     (when (or (and (:abbreviation-ports bond) (not (plain-single-bond? bond)))

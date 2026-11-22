@@ -1719,7 +1719,7 @@
     [:button {:type "submit" :disabled (boolean error)} "Apply"]]])
 
 (defn bond-editor [{:keys [app-state id-prefix] :as session} {:keys [id base fields error error-field]}]
-  (let [{:keys [order display display2 double-side dimensions length fixed]} fields
+  (let [{:keys [order display display2 double-side topology dimensions length fixed]} fields
         {:keys [x zoom]} (:view @app-state)
         [a-id b-id] (m/ends (get-in base [:bonds id]))
         [a b] (map #(get-in base [:nodes % :pos]) [a-id b-id])
@@ -1742,6 +1742,8 @@
      [:div.atom-properties
       [bond-choice session :order "Order" order [[1 "Single"] [1.5 "Aromatic (1.5)"] [2 "Double"] [3 "Triple"]]]
       [bond-choice session :display "Stroke" display displays]
+      [bond-choice session :topology "Query topology" topology
+       [[nil "Unspecified"] [:ring "Ring"] [:chain "Chain"] [:ring-or-chain "Ring or chain"]]]
       (when (and (#{1.5 2} order) (not crossed?))
         [bond-choice session :double-side "Second stroke position" double-side
          [[nil "Automatic"] [-1 "Left of 1 → 2"] [0 "Centred"] [1 "Right of 1 → 2"]]])

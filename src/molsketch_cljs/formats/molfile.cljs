@@ -13,12 +13,23 @@
 (defn pad [value width] (.padStart (str value) width " "))
 (defn scale-factor [document] (:mol-scale document 20))
 
+(def ^:private topology-by-code {1 :ring 2 :chain})
+(def ^:private topology-code {:ring 1 :chain 2})
+
 (defn bond [a b order stereo]
   {:nodes #{a b} :ends [a b] :order (case order 4 1.5 9 1 order)
    :display (cond (= order 9) :dative
                   (and (= order 2) (= stereo 3)) :wavy
                   :else (get {1 :wedge 6 :hash 4 :wavy} stereo :solid))
    :mol-stereo stereo})
+
+(defn- read-bond [document id bond code]
+  (let [topology (topology-by-code code)]
+    (cond-> (assoc-in document [:bonds id] (cond-> bond topology (assoc :topology topology)))
+      (not (or (zero? code) topology))
+      (update :warnings (fnil conj [])
+              {:kind :unsupported-mol :feature :bond-topology
+               :message "A bond has an unsupported MOL topology value. Its code is retained in the original file."}))))
 
 (defn validate [document]
   (doseq [[id node] (:nodes document)]
@@ -76,9 +87,13 @@
                                                 (= 4 (field line 36 39)) (assoc :radical 2)
                                                 (pos? (field line 39 42)) (assoc :mol-parity (field line 39 42))
                                                 (pos? (field line 48 51)) (assoc :valence (if (= 15 (field line 48 51)) 0 (field line 48 51)))
-                                                (pos? (field line 60 63)) (assoc :atom-map (field line 60 63)))]))
-                   :bonds (into {} (for [i (range nb) :let [line (nth lines (+ 4 na i) "")]]
-                                     [(+ na i 1) (bond (field line 0 3) (field line 3 6) (field line 6 9) (field line 9 12))])))
+                                                (pos? (field line 60 63)) (assoc :atom-map (field line 60 63)))])))
+        doc (reduce (fn [document i]
+                      (let [line (nth lines (+ 4 na i) "")]
+                        (read-bond document (+ na i 1)
+                                   (bond (field line 0 3) (field line 3 6) (field line 6 9) (field line 9 12))
+                                   (field line 15 18))))
+                    doc (range nb))
         tail (drop (+ 4 na nb) lines)]
     (when-not (some #(str/starts-with? % "M  END") tail) (fail "The MOL file is incomplete" {}))
     (validate
@@ -166,11 +181,13 @@
                     (= section "BOND")
                     (let [[id order a b & attributes] tokens
                           order (number-field order)
-                          cfg (get (v3000-attributes attributes) "CFG" 0)
+                          attributes (v3000-attributes attributes)
+                          cfg (get attributes "CFG" 0)
                           stereo (get {1 1 2 (if (= order 2) 3 4) 3 6} cfg 0)]
                       (recur (rest records) section
-                             (assoc-in doc [:bonds (number-field id)]
-                                       (bond (number-field a) (number-field b) order stereo))))
+                             (read-bond doc (number-field id)
+                                        (bond (number-field a) (number-field b) order stereo)
+                                        (get attributes "TOPO" 0))))
                     :else (recur (rest records) section doc))) doc))
         offset (reduce max 0 (keys (:nodes doc)))
         bond-ids (into {} (map-indexed (fn [i id] [id (+ offset i 1)]) (sort (keys (:bonds doc)))))]
@@ -247,7 +264,8 @@
                              (.padEnd (name (if element-list :L (or elem :C))) 3 " ") (pad (or mass-difference 0) 2) "  0"
                              (pad (or mol-parity 0) 3) "  0  0" (pad (if (= valence 0) 15 (or valence 0)) 3)
                              "  0  0  0" (pad (or atom-map 0) 3) "  0  0"))
-                      (for [[_ b] bonds] (str (apply str (map #(pad % 3) (bond-fields mapping b))) "  0  0  0"))
+                      (for [[_ b] bonds] (str (apply str (map #(pad % 3) (bond-fields mapping b)))
+                                             "  0" (pad (topology-code (:topology b) 0) 3) "  0"))
                       (property-lines nodes mapping :charge "CHG")
                       (property-lines nodes mapping :isotope "ISO")
                       (property-lines nodes mapping :radical "RAD")
@@ -298,6 +316,7 @@
                                      (let [[a z order stereo] (bond-fields mapping b)]
                                        (str "M  V30 " (inc i) " " order " " a " " z
                                             (when (m/dative-bond? b) " DISP=DATIVE")
+                                            (when-let [code (topology-code (:topology b))] (str " TOPO=" code))
                                             (when (pos? stereo) (str " CFG=" (get {1 1 4 2 6 3 3 2} stereo 0)))))) bonds)
                       ["M  V30 END BOND"]
                       (sgroups/v3000-lines (:mol-sgroups document) mapping bond-ids)
@@ -318,8 +337,9 @@
                                 (map - (map #(/ % (scale-factor document)) (:pos node))
                                        (map #(/ % (scale-factor baseline)) (:pos before))))))) (:nodes document))
        (every? (fn [[id bond]]
-                 (= (select-keys bond [:nodes :ends :order :display :mol-stereo])
-                    (select-keys (get-in baseline [:bonds id]) [:nodes :ends :order :display :mol-stereo]))) (:bonds document))))
+                 (let [properties [:nodes :ends :order :display :mol-stereo :topology]]
+                   (= (select-keys bond properties)
+                      (select-keys (get-in baseline [:bonds id]) properties)))) (:bonds document))))
 
 (defn v3000-required? [document]
   (or (seq (m/stereo-groups document)) (> (count (:nodes document)) 999) (> (count (:bonds document)) 999)

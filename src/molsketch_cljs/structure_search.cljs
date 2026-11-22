@@ -25,26 +25,30 @@
 (defn- formal-charges [molecule]
   (mapv #(:chg % 0) (chemistry/molecule-atoms molecule)))
 
+(defn- topology-query? [graph]
+  (boolean (some :topology (vals (:bonds graph)))))
+
 (defn- match-component [toolkit document component query query-charges]
   (try
-    (let [{:keys [graph owners visible-bonds]} (expanded-component document component)
-          graph (chemistry/check-expanded-graph graph :search)
-          atom-ids (vec (sort (keys (:nodes graph))))
-          bond-ids (vec (sort (keys (:bonds graph))))
-          ;; Terminal R groups keep their bond so neighbouring valence is unchanged.
-          unknown (into #{} (filter #(= :* (:elem (get-in graph [:nodes %])))) atom-ids)]
-      (rdkit/use-molecule toolkit (molfile/write graph)
-        (fn [^js target]
-          (let [raw (js/JSON.parse (.get_substruct_matches target query match-options))
-                matches (when (array? raw) (js->clj raw :keywordize-keys true))
-                charges (formal-charges target)
-                items (fn [{:keys [atoms bonds]}]
-                        (let [ids (mapv atom-ids atoms)]
-                          (when (and (not-any? unknown ids) (= query-charges (mapv charges atoms)))
-                            (into (into #{} (map #(vector :nodes (get owners % %))) ids)
-                                  (comp (map bond-ids) (filter visible-bonds) (map #(vector :bonds %))) bonds))))]
-            {:matches (into [] (keep items) (take match-limit matches))
-             :limited? (> (count matches) match-limit)}))))
+    (let [{:keys [graph owners visible-bonds]} (expanded-component document component)]
+      (when-not (topology-query? graph)
+        (let [graph (chemistry/check-expanded-graph graph :search)
+              atom-ids (vec (sort (keys (:nodes graph))))
+              bond-ids (vec (sort (keys (:bonds graph))))
+              ;; Terminal R groups keep their bond so neighbouring valence is unchanged.
+              unknown (into #{} (filter #(= :* (:elem (get-in graph [:nodes %])))) atom-ids)]
+          (rdkit/use-molecule toolkit (molfile/write graph)
+            (fn [^js target]
+              (let [raw (js/JSON.parse (.get_substruct_matches target query match-options))
+                    matches (when (array? raw) (js->clj raw :keywordize-keys true))
+                    charges (formal-charges target)
+                    items (fn [{:keys [atoms bonds]}]
+                            (let [ids (mapv atom-ids atoms)]
+                              (when (and (not-any? unknown ids) (= query-charges (mapv charges atoms)))
+                                (into (into #{} (map #(vector :nodes (get owners % %))) ids)
+                                      (comp (map bond-ids) (filter visible-bonds) (map #(vector :bonds %))) bonds))))]
+                {:matches (into [] (keep items) (take match-limit matches))
+                 :limited? (> (count matches) match-limit)}))))))
     (catch cljs.core/ExceptionInfo _
       {:skipped 1})))
 
@@ -66,11 +70,14 @@
         atoms (m/selection-nodes document selection)]
     (.then (rdkit/ready!)
            (fn [toolkit]
-             (let [input (if (seq text) text
-                           (do (when-not (seq atoms)
-                                 (throw (ex-info "Select a molecular fragment or enter SMILES" {})))
-                               (-> (expanded-component document atoms) :graph
-                                   (chemistry/check-expanded-graph :chemical) molfile/write)))]
+             (let [graph (when (str/blank? text)
+                           (when-not (seq atoms)
+                             (throw (ex-info "Select a molecular fragment or enter SMILES" {})))
+                           (:graph (expanded-component document atoms)))
+                   topology? (topology-query? graph)
+                   input (if graph
+                           (molfile/write (chemistry/check-expanded-graph graph (if topology? :ctfile :chemical)))
+                           text)]
                (rdkit/use-molecule toolkit input
                  (fn [^js query]
                    (let [smiles (.get_smiles query)
@@ -81,4 +88,5 @@
                        {:matches (ordered-matches document (mapcat :matches parts))
                         :skipped (reduce + (keep :skipped parts))
                         :limited? (boolean (some :limited? parts))
-                        :smiles smiles})))))))))
+                        :smiles (when-not topology? smiles)
+                        :drawn-query? topology?})))))))))

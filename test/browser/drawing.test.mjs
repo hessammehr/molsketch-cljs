@@ -26011,3 +26011,85 @@ test("arrange a route without crowding a mechanism arrow at its labelled attachm
       "C1CCCCC1>>[18O]=C1CCCCC1\n[18O]=C1CCCCC1>>C1CCCCC1");
   }
 });
+
+test("edit and find ring and chain bonds from a drawn query", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  await tool("Bond");
+  await drag([270, 300], [306, 300]);
+  await drag([710, 300], [746, 300]);
+  await tool("Ring");
+  await click(525, 300);
+  await countBonds(8);
+  await tool("Select");
+  await click(288, 300);
+  const search = page.getByRole("search", { name: "Find structure" });
+  const inspector = page.getByRole("dialog", { name: "Edit bond" });
+  const topology = inspector.getByRole("combobox", { name: "Query topology" });
+  const marker = canvas.locator("[data-bond-topology]");
+  const expectMarker = text => marker.filter({ hasText: text }).waitFor();
+  const edit = async () => {
+    await page.mouse.move(...await point([288, 300]));
+    await canvas.press("Enter");
+  };
+  const find = async expected => {
+    await canvas.press("ControlOrMeta+f");
+    await search.getByText(expected, { exact: true }).waitFor();
+    await page.keyboard.press("Escape");
+    await search.waitFor({ state: "detached" });
+  };
+
+  await edit();
+  await topology.selectOption({ label: "Ring" });
+  await expectMarker("Rng");
+  await inspector.getByRole("button", { name: "Apply", exact: true }).click();
+  await find("1 of 6 matches");
+  await edit();
+  await topology.selectOption({ label: "Chain" });
+  await inspector.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expectMarker("Rng");
+  await edit();
+  await topology.selectOption({ label: "Chain" });
+  await inspector.getByRole("button", { name: "Apply", exact: true }).click();
+  await find("1 of 1 matches");
+  await expectMarker("Chn");
+  await canvas.press("ControlOrMeta+z");
+  await expectMarker("Rng");
+  await edit();
+  await topology.selectOption({ label: "Ring or chain" });
+  await inspector.getByRole("button", { name: "Apply", exact: true }).click();
+  await expectMarker("R/C");
+  await find("1 of 7 matches");
+  await canvas.press("ControlOrMeta+z");
+  await expectMarker("Rng");
+
+  const files = [];
+  for (const format of ["svg", "cdx", "cdxml", "mol", "sdf"]) {
+    await canvas.press("ControlOrMeta+a");
+    files.push(await saveChainFixture(page, tools, "bond-topology", format));
+  }
+  for (const file of files) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText("Opened " + file.name, { exact: false }).waitFor();
+    await countBonds(8);
+    await expectMarker("Rng");
+  }
+
+  await canvas.press("ControlOrMeta+Shift+k");
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await commands.getByLabel("Drawing snapshot").inputValue());
+  const query = snapshot.bonds.find(bond => bond.topology === "ring");
+  assert.ok(query);
+  await commands.getByLabel("Command plan").fill(JSON.stringify({
+    version: 1, base: snapshot.revision,
+    commands: [{ op: "set-bond", id: query.id, properties: { topology: null } }],
+  }));
+  await commands.getByRole("button", { name: "Preview commands" }).click();
+  await commands.getByRole("img", { name: "After commands" }).waitFor();
+  await commands.getByRole("button", { name: "Apply commands" }).click();
+  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  await marker.waitFor({ state: "detached" });
+  await countBonds(8);
+  await canvas.press("ControlOrMeta+z");
+  await expectMarker("Rng");
+});
