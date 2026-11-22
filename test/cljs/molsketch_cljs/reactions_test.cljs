@@ -873,6 +873,23 @@
     (is (= (conj expected {:role :above :entry {:object 8}} {:role :above :entry {:object 9}})
            (read (dissoc document :schemes) arrow {:reactants [[1]] :products [[2]]})))))
 
+(deftest a-covered-reaction-shaft-does-not-compete-with-an-exposed-one
+  (let [box (assoc (shapes/from-corners :rectangle [35 28] [95 32]) :filled? true)
+        document (assoc m/blank
+                        :nodes {1 {:pos [10 30]} 2 {:pos [123 30]} 3 {:pos [10 50]} 4 {:pos [123 50]}}
+                        :objects {5 {:kind :arrow :from [25 30] :to [108 30]}
+                                  6 {:kind :arrow :from [25 50] :to [108 50]}
+                                  7 box}
+                        :schemes {8 [{:id 9 :arrows [5] :reactants [[1]] :products [[2]]}
+                                     {:id 10 :arrows [6] :reactants [[3]] :products [[4]]}]})
+        cover (fn [document] (geometry/imported-reagent-target document [60 36]))
+        result (cover document)
+        visible (cover (update document :objects dissoc 7))]
+    (is (= [6 :above] ((juxt :arrow :role) result)))
+    (is (< (v/distance [60 50] (:contact result)) 0.001))
+    (is (= [5 :below] ((juxt :arrow :role) visible)))
+    (is (< (v/distance [60 30] (:contact visible)) 0.001))))
+
 (deftest condition-first-native-resave-retains-placements-and-intended-roles
   (let [load-drawing #(cdxml/read (fs/readFileSync (str "test/fixtures/" % "/condition-first-step.cdxml") "utf8"))
         browser (load-drawing "transfer")

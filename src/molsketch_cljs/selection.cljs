@@ -259,6 +259,10 @@
 (defn object-ink-hit [document point radius & [include?]]
   (nearest-object document point radius include? object-ink-distance))
 
+(defn covering-object [document point item & [include?]]
+  (let [[distance id] (object-ink-hit document point 1e-8 include?)]
+    (when (and id (zero? distance) (drawing/object-above? document id item)) [:objects id])))
+
 (defn object-hits [document point radius & [include?]]
   (sort-by first (for [[id object :as entry] (front-objects document)
                        :when (or (nil? include?) (include? object))

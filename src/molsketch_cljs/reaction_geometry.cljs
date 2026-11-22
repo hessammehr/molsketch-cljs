@@ -7,6 +7,7 @@
             [molsketch-cljs.model :as m]
             [molsketch-cljs.polygon-clip :as polygon]
             [molsketch-cljs.reactions :as reactions]
+            [molsketch-cljs.selection :as selection]
             [molsketch-cljs.typography :as typography]
             [molsketch-cljs.util :as v]))
 
@@ -404,15 +405,23 @@
       (when (seq offsets) (apply min-key abs offsets)))
     height))
 
-(defn- condition-destinations [document steps]
-  (let [uses (frequencies (mapcat (comp :arrows second) steps))]
-    (for [[path step] steps
-          :let [id (reactions/single-participant-arrow document step)]
-          :when (= 1 (uses id))
-          :let [arrow (get-in document [:objects id])
-                frame (arrow-frame document arrow)]
-          :when frame]
-      {:path path :arrow id :frame frame :slices (shaft-slices arrow frame)})))
+(defonce ^:private condition-target-cache (js/WeakMap.))
+
+(defn- condition-destinations [document]
+  (or (.get condition-target-cache document)
+      (let [steps (condition-steps document)
+            uses (frequencies (mapcat (comp :arrows second) steps))
+            targets (vec (for [[path step] steps
+                               :let [id (reactions/single-participant-arrow document step)]
+                               :when (= 1 (uses id))
+                               :let [arrow (get-in document [:objects id])
+                                     frame (arrow-frame document arrow)]
+                               :when frame]
+                           {:path path :arrow id :frame frame :slices (delay (shaft-slices arrow frame))
+                            :shafts (delay (mapv (comp curves/samples :path)
+                                                 (:shafts (arrows/layout arrow (drawing/style document arrow)))))}))]
+        (.set condition-target-cache document targets)
+        targets)))
 
 (defn linked-caption [document id]
   (let [source (condition-source document (condition-steps document) id)]
@@ -441,7 +450,7 @@
 (defn move-condition [document entry arrow side]
   (let [steps (condition-steps document)
         source (movable-condition document steps entry)
-        destination (first (filter #(= arrow (:arrow %)) (condition-destinations document steps)))]
+        destination (first (filter #(= arrow (:arrow %)) (condition-destinations document)))]
     (when (and source destination (#{:above :below} side))
       (place-linked-condition document source destination side))))
 
@@ -449,14 +458,14 @@
   (let [steps (condition-steps document)]
     (when-let [source (when (seq steps) (movable-condition document steps {:object object :atoms atoms}))]
       {:source source :center (v/box-center (drawing/bounds document atoms (when object [object])))
-       :destinations (delay (vec (condition-destinations document steps)))})))
+       :destinations (delay (condition-destinations document))})))
 
 (defn- condition-at-point [point {:keys [frame slices] :as target} unit]
   (let [{:keys [origin length axis normal above-side]} frame
         delta (v/displacement origin point)
         along (v/inner-product axis delta)]
     (when (< 0 along length)
-      (when-let [outward (shaft-offset slices along (v/inner-product normal delta))]
+      (when-let [outward (shaft-offset @slices along (v/inner-product normal delta))]
         (let [distance (abs outward)]
           (when (<= distance (* 1.8 unit))
             (assoc target :distance distance
@@ -464,7 +473,7 @@
 
 (defn new-arrow-condition-context [document boxes]
   (let [steps (condition-steps document)]
-    {:destinations (vec (condition-destinations document steps))
+    {:destinations (condition-destinations document)
      :conditions
      (concat (for [[id object] (:objects document)
                    :when (and (= :text (:kind object)) (not (:overall-charge? object))
@@ -480,7 +489,7 @@
 (defn new-arrow-conditions [document {:keys [conditions destinations]} arrow roles]
   (when-let [frame (arrow-frame document arrow)]
     (let [unit (:bond-length (drawing/style document arrow))
-          target {:frame frame :slices (shaft-slices arrow frame)}
+          target {:frame frame :slices (delay (shaft-slices arrow frame))}
           participants (into #{} cat (mapcat roles m/reaction-molecule-roles))]
       (sort-by :along
                (for [{:keys [entry box] :as condition} conditions
@@ -498,25 +507,63 @@
                  (assoc condition :role (if (= side (:above-side frame)) :above :below)
                         :along (first along)))))))
 
-(defn- condition-destination-at [document destinations point linked?]
+(defn- nearest-shaft-point [samples point limit]
+  (reduce (fn [[nearest :as best] segment]
+            (let [contact (v/closest-point-on-edge point segment)
+                  distance (v/distance-squared point contact)]
+              (if (< distance nearest) [distance contact] best)))
+          [(* limit limit) nil] (partition 2 1 samples)))
+
+(defn- shaft-target [point limit margin visible? {:keys [arrow frame shafts] :as target}]
+  (let [{:keys [origin axis normal above-side length]} frame
+        offset (v/displacement origin point)
+        along (v/inner-product axis offset)
+        candidates (keep (fn [samples]
+                           (let [[distance contact] (nearest-shaft-point samples point limit)]
+                             (when (and contact
+                                        (or (< 0 along length)
+                                            (and (not= contact (first samples)) (not= contact (peek samples))))
+                                        (visible? contact arrow))
+                               [distance contact]))) @shafts)]
+    (when (seq candidates)
+      (let [[squared contact] (apply min-key first candidates)
+            distance (js/Math.sqrt squared)
+            height (v/inner-product normal (v/displacement contact point))
+            side (if (< (abs height) 1e-6) (v/inner-product normal offset) height)]
+        (assoc target :contact contact :distance distance
+               :role (if (or (< distance margin) (pos? (* above-side side))) :above :below))))))
+
+(defn- condition-destination-at [document destinations point linked? moving-id]
   (let [unit (get-in document [:style :bond-length])
         margin (* 0.2 unit)
-        nearby (into [] (comp (keep #(condition-at-point point % unit))
-                              (filter #(or (not linked?) (<= margin (:distance %))))) destinations)
+        limit (* 1.8 unit)
+        moving (get-in document [:objects moving-id])
+        artwork? #(and (not (identical? moving %)) (m/layerable-artwork? %))
+        exposed? #(not (selection/covering-object document %1 [:objects %2] artwork?))
+        drop-point-exposed? (fn [{:keys [path arrow]}]
+                              ;; A condition already in this row can be the point at which the user aims.
+                              (let [step (get-in document path)
+                                    labels (into #{} (keep (comp (:objects document) :object))
+                                                 (mapcat step m/reaction-condition-roles))]
+                                (not (selection/covering-object document point [:objects arrow]
+                                                               #(and (artwork? %) (not (labels %)))))))
+        nearby (into [] (comp (keep #(shaft-target point limit margin exposed? %))
+                              (filter #(or (not linked?) (<= margin (:distance %))))
+                              (filter drop-point-exposed?)) destinations)
         [{:keys [distance] :as target} other] (sort-by :distance nearby)]
     (when (and target (or (nil? other) (> (- (:distance other) distance) margin)))
-      (select-keys target [:path :arrow :role]))))
+      (select-keys target [:path :arrow :role :contact]))))
 
 (defn condition-drop [document {:keys [source center destinations]} offset]
   (let [link? (nil? (:path source))
-        {:keys [path role arrow] :as target}
-        (condition-destination-at document @destinations (v/translate center offset) (not link?))]
+        {:keys [path role arrow contact] :as target}
+        (condition-destination-at document @destinations (v/translate center offset) (not link?) (get-in source [:entry :object]))]
     (when (and target (not= [path role] ((juxt :path :role) source)))
-      {:arrow arrow :role role :link? link? :reagent? (some? (get-in source [:entry :atoms]))
+      {:arrow arrow :role role :contact contact :link? link? :reagent? (some? (get-in source [:entry :atoms]))
        :document (place-linked-condition document source target role)})))
 
 (defn imported-reagent-target [document point]
-  (condition-destination-at document (condition-destinations document (condition-steps document)) point false))
+  (condition-destination-at document (condition-destinations document) point false nil))
 
 (defn place-imported-reagent [document {:keys [role] :as target} atoms]
   (place-linked-condition document {:entry {:atoms (vec (sort atoms))}} target role))

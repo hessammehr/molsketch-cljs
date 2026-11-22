@@ -1106,7 +1106,9 @@
         selected (when-not (or bridge? erase? painting-element? painting-bond? menu-target drop-join? (#{:ring :ring-fill} (:tool state)))
                    (or (get-in state [:gesture :selection-preview]) (:selection state)))
         linked-arrow (:id (editor/selected-following-step state))
-        frame (editor/selection-frame state)
+        condition-drop (:condition-drop (or (:gesture state) (:template-preview state)))
+        frame (when-let [frame (editor/selection-frame state)]
+                (cond-> frame condition-drop (assoc :outline-only? true)))
         [active-arrow active-grip] (when-not frame (editor/active-arrow-handle state))
         zoom (get-in state [:view :zoom])
         roots (when-not frame (groups/roots (:groups document) selected))
@@ -1245,12 +1247,8 @@
                 (get-in state [:gesture :reaction-link :artwork]))
          :let [shape (item-highlight document [:objects id] zoom false true)] :when shape]
      ^{:key id} [:g {:data-arrow-artwork id} (assoc-in shape [1 :stroke] "#A86B00")])
-   (when-let [{:keys [arrow role]} (:condition-drop (or (:gesture state) (:template-preview state)))]
-     (let [[l t r b] (picking/object-box document arrow)
-           pad (/ 5 zoom)]
-       [:rect {:x (- l pad) :y (- t pad) :width (+ (- r l) (* 2 pad))
-               :height (+ (- b t) (* 2 pad)) :rx pad
-               :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom)) :data-condition-drop (name role)}]))
+   (when-let [{[x y] :contact :keys [role]} condition-drop]
+     [:circle {:cx x :cy y :r (/ 5 zoom) :data-condition-drop (name role)}])
    (when-let [id (get-in state [:gesture :connect-to])]
      (let [zoom (get-in state [:view :zoom])
            {:keys [runs] [[left top] [right bottom]] :box} (drawing/label-layout document id)

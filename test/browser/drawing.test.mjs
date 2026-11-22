@@ -23459,6 +23459,134 @@ test("attach a caption by dragging, move its step or side, and reopen its role",
   assert.deepEqual(roles(await save("cdxml")), updated);
 });
 
+test("snap a condition to exposed shafts, including a major arc beyond its endpoints", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  for (const [name, x] of [["Benzene", 260], ["Ring", 615], ["5-ring", 950]]) {
+    await tool(name);
+    await click(x, 455);
+  }
+  await countBonds(17);
+  await tool("Arrow");
+  await drag([260, 455], [615, 455]);
+  await drag([615, 455], [950, 455]);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const sample = t => shafts.first().evaluate((path, t) => {
+    const p = path.getPointAtLength(path.getTotalLength() * t).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  }, t);
+  await tool("Select");
+  await page.mouse.click(...await sample(0.5));
+  const bend = await canvas.locator('[data-arrow-handle=":bend"]').evaluate(circle => {
+    const pt = new DOMPoint(circle.cx.baseVal.value, circle.cy.baseVal.value).matrixTransform(circle.getScreenCTM());
+    return [pt.x, pt.y];
+  });
+  await page.mouse.move(...bend);
+  await page.mouse.down();
+  await page.mouse.move(bend[0], bend[1] - 252, { steps: 10 });
+  await page.mouse.up();
+  const middle = await sample(0.5);
+  assert.ok(bend[1] - middle[1] > 230);
+  await dropTemplatePanel(page, canvas, middle, 32, 8, false);
+  await tool("Text");
+  await click(890, 250);
+  const editor = page.getByRole("dialog", { name: "Place caption", exact: true });
+  await editor.getByRole("textbox", { name: "Caption", exact: true }).fill("Heat");
+  await editor.getByRole("button", { name: "Place", exact: true }).click();
+  await editor.waitFor({ state: "detached" });
+  await tool("Select");
+
+  const heat = canvas.getByText("Heat", { exact: true });
+  const marker = canvas.locator("[data-condition-drop]");
+  async function moveCaption([x, y]) {
+    const box = await heat.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x, y, { steps: 8 });
+  }
+  async function cancelDrag() {
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+  }
+  const above = [middle[0], middle[1] - 28];
+  await moveCaption(above);
+  assert.equal(await marker.count(), 0, "An exposed drop point must not target a covered shaft");
+  await cancelDrag();
+  await page.mouse.click(...middle, { button: "right" });
+  await page.getByRole("menuitem", { name: "Send to back", exact: true }).click();
+  await moveCaption(above);
+  await marker.waitFor();
+  await cancelDrag();
+
+  const [x, y] = await shafts.first().evaluate(path => {
+    const matrix = path.getScreenCTM();
+    const length = path.getTotalLength();
+    const points = Array.from({ length: 121 }, (_, i) => path.getPointAtLength(length * i / 120).matrixTransform(matrix));
+    const p = points.reduce((left, pt) => pt.x < left.x ? pt : left);
+    return [p.x, p.y];
+  });
+  assert.ok(x < (await sample(0))[0] - 15, "This arc reaches beyond its start even after the shaft is fitted");
+  await moveCaption([x - 14, y - 12]);
+  await marker.waitFor();
+  assert.equal(await marker.getAttribute("data-condition-drop"), "above");
+  assert.equal(await canvas.locator("[data-transform-handle]").count(), 0);
+  const contact = await marker.evaluate(circle => {
+    const p = new DOMPoint(circle.cx.baseVal.value, circle.cy.baseVal.value).matrixTransform(circle.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const distance = await shafts.first().evaluate((path, [x, y]) => {
+    const length = path.getTotalLength();
+    const matrix = path.getScreenCTM();
+    return Math.min(...Array.from({ length: 481 }, (_, i) => {
+      const p = path.getPointAtLength(i * length / 480).matrixTransform(matrix);
+      return Math.hypot(x - p.x, y - p.y);
+    }));
+  }, contact);
+  assert.ok(distance < 1.6, "The marker follows the painted shaft beyond the chord");
+  await screenshot(page, "condition-on-major-arc.png");
+  await page.mouse.up();
+  await marker.waitFor({ state: "detached" });
+  const save = format => saveChainFixture(page, tools, "condition-on-major-arc", format);
+  const roles = async () => {
+    const { buffer } = await save("cdxml");
+    const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+    const steps = Array.from(xml.getElementsByTagName("step"));
+    const captions = new Map(Array.from(xml.getElementsByTagName("t"), node => [node.getAttribute("id"), node.textContent]));
+    return steps.map(step => (step.getAttribute("ReactionStepObjectsAboveArrow") ?? "")
+      .split(/\s+/).filter(id => captions.has(id)).map(id => captions.get(id)));
+  };
+  assert.deepEqual(await roles(), [["Heat"], []]);
+  await canvas.press("ControlOrMeta+z");
+  assert.deepEqual(await roles(), [[], []]);
+  await canvas.press("ControlOrMeta+Shift+z");
+  assert.deepEqual(await roles(), [["Heat"], []]);
+
+  await canvas.evaluate((element, [clientX, clientY]) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.setData("text/plain", "CC[18OH]");
+    element.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer,
+      shiftKey: true, clientX, clientY }));
+  }, [x - 14, y - 12]);
+  await marker.and(canvas.locator('[data-condition-drop="above"]')).waitFor();
+  await canvas.press("Enter");
+  await marker.waitFor({ state: "detached" });
+  await countBonds(19);
+  const identity = async () => (await save("smiles")).buffer.toString().trim().split("\n");
+  const expected = ["c1ccccc1>CC[18OH]>C1CCCCC1", "C1CCCCC1>>C1CCCC1"];
+  assert.deepEqual(await identity(), expected);
+  const file = tools.getByText("File", { exact: true });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await countBonds(19);
+    assert.deepEqual(await roles(), [["Heat"], []]);
+    assert.deepEqual(await identity(), expected);
+  }
+});
+
 test("link and unlink a caption along a curved reaction shaft", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const file = tools.getByText("File", { exact: true });

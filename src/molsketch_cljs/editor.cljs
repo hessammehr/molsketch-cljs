@@ -27,7 +27,7 @@
             [molsketch-cljs.repeat-units :as repeat-units]
             [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.sdf-data :as sdf-data]
-            [molsketch-cljs.selection :as selection]
+            [molsketch-cljs.selection :as selection :refer [covering-object]]
             [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.templates :as templates]
             [molsketch-cljs.typography :as typography]
@@ -598,7 +598,7 @@
       :reagent (let [[placed selection] (templates/place-import document fragment position angle)
                      atoms (m/selection-nodes placed selection)]
                  {:document (reaction-geometry/place-imported-reagent placed id atoms)
-                  :selection selection :position position :condition-drop (select-keys id [:arrow :role])})
+                  :selection selection :position position :condition-drop (select-keys id [:arrow :role :contact])})
       (let [place (if import-source templates/place-import templates/place)
             _ (when-let [message (missing-template-target template modifiers)] (throw (ex-info message {})))
             [document selection] (place document fragment position (or direction angle))]
@@ -808,10 +808,6 @@
                         (and (if atom (zero? distance) (<= distance bond-distance))
                              (drawing/object-above? document object chemistry))))
       [:objects object] chemistry)))
-
-(defn- covering-object [document point item & [include?]]
-  (let [[distance id] (selection/object-ink-hit document point 1e-8 include?)]
-    (when (and id (zero? distance) (drawing/object-above? document id item)) [:objects id])))
 
 (defn- visible-atom-at [document point radius mode]
   (when-let [id (atom-at document point radius mode)]
@@ -1060,9 +1056,11 @@
   (or (template-target template hit modifiers)
       (when (and (:reagent-drop? template) (not (:alt modifiers))
                  (nil? (template-join-mode template)))
-        (when-let [{:keys [arrow] :as target} (reaction-geometry/imported-reagent-target drawing point)]
-          (when-not (covering-object drawing point [:objects arrow] m/layerable-artwork?)
-            [:reagent target])))))
+        (when-let [target (reaction-geometry/imported-reagent-target drawing point)]
+          [:reagent target]))))
+
+(defn- template-target-key [[kind info :as target]]
+  (if (= :reagent kind) [kind (dissoc info :contact)] target))
 
 (defn hover-template [state point modifiers]
   (let [drawing (document state)
@@ -1073,8 +1071,10 @@
         state (assoc state :template-point point :template-modifiers modifiers :cursor point :hover nil)]
     (cond
       (nil? target) (dissoc state :template-preview)
-      (and same-clearance? (= target (:target preview)) (identical? drawing (:base preview))
-           (identical? template (:template preview))) state
+      (and same-clearance? (= (template-target-key target) (template-target-key (:target preview)))
+           (identical? drawing (:base preview)) (identical? template (:template preview)))
+      (cond-> state (= :reagent (first target))
+        (assoc-in [:template-preview :condition-drop :contact] (get-in target [1 :contact])))
       :else
       (let [result (try (template-placement drawing template point target nil modifiers)
                         (catch :default error (construction-error error)))]
