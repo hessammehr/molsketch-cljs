@@ -131,7 +131,7 @@ Use `{"op":"flip-alkene","bond":59,"fixed":54}` to reflect the branch opposite a
 
 `condense` takes a connected selection bounded by plain single bonds. For an attached fragment, the atom at the lowest-numbered attachment bond keeps its ID. Supply `atom` to choose another attachment atom. A standalone fragment uses its leftmost atom by default. Condensing an existing abbreviation changes its name while preserving the hidden graph. `expand` restores the fragment, and SMILES, MOL and SDF use its expanded chemistry. CDX/CDXML retain connected positions. Use molsketch or editable SVG to retain vacant positions.
 
-Use `set-atom` with `properties.label` to write a terminal group such as `CN`, `NC`, `NO2`, `N3`, `CONH2`, `CF3`, `CO2Et`, `SO2Me`, or `Cbz`. Pasted Unicode subscripts are accepted. To change an existing abbreviation's chemistry, use `{"op":"replace-group","id":"end","label":"N3"}`. Use `condense` for a literal rename.
+Use `set-atom` with `properties.label` to write a terminal group such as `CN`, `NC`, `NO2`, `N3`, `CONH2`, `CF3`, `CO2Et`, `SO2Me`, or `Cbz`. Condensed chains such as `O(CH2)3OH` and `O[CH2CH2O]2Me` also expand. Write them from the attachment outward. Pasted Unicode subscripts are accepted. To change an existing abbreviation's chemistry, use `{"op":"replace-group","id":"end","label":"N3"}`. Use `condense` for a literal rename.
 
 Use `NHBoc`, `NHCbz`, `NHFmoc` and `NHAlloc` for N-linked carbamates. `OTBS`, `OTIPS`, `OAc`, `OBn`, `OMs`, `OTs` and `OTf` attach at oxygen. `Bpin` attaches at boron. All expand to atom and bond graphs.
 

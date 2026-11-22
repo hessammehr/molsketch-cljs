@@ -13,6 +13,7 @@
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.molfile :as molfile]
             [molsketch-cljs.formats.svg :as svg]
+            [molsketch-cljs.formula-text :as formula-text]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.util :as v]
             ["fs" :as fs]))
@@ -115,6 +116,27 @@
       (is (< (abs (- 1 (apply v/distance (map #(-> nodes (nth (dec %)) :pos) ends)))) 1e-8) label))
     (doseq [i (range (count nodes)), j (range i)]
       (is (> (v/distance (:pos (nodes i)) (:pos (nodes j))) 0.6) label))))
+
+(deftest condensed-chains-specify-their-bond-path-and-repeat-direction
+  (doseq [[input forward backwards elements]
+          [["O(CH₂)₃OH" "O(CH2)3OH" "HO(CH2)3O" [:O :C :C :C :O]]
+           ["O[CH2CH2O]2Me" "O[CH2CH2O]2Me" "Me[OCH2CH2]2O" [:O :C :C :O :C :C :O :C]]
+           ["CH2N3" "CH2N3" "N3H2C" [:C :N :N :N]]
+           ["NH(CH2)2CO2Me" "NH(CH2)2CO2Me" "MeO2C(CH2)2HN" [:N :C :C :C :O :O :C]]]]
+    (let [node (atoms/update-node {:pos [50 50]} (atoms/parse-label input))
+          {:keys [nodes bonds]} (:abbreviation node)
+          graph (fn [x] (m/connect (assoc m/blank :nodes {1 {:pos [x 50]} 2 node}) 1 2))
+          text (fn [doc] (str/join (map :text (:runs (drawing/label-layout doc 2)))))
+          native (cdxml/read (cdxml/write (graph 65)))]
+      (is (= forward (:label node) (text (graph 35))) input)
+      (is (= backwards (text (graph 65)) (text native)) input)
+      (is (= elements (mapv (comp :elem val) (sort-by key nodes))) input)
+      (is (= (dec (count elements)) (count bonds)) input)
+      (is (= (:abbreviation node) (:abbreviation (formula-text/interpreted-label input))) input)))
+  (doseq [input ["C6H12O" "O(CH2)0OH" "O(CH2)200OH" "O(CH2)64OH" "O(CH2]3OH" "O(CH2)nOH" "O(CH2)3"]]
+    (is (= input (:label (atoms/parse-label input))))
+    (is (nil? (:abbreviation (atoms/update-node {} (atoms/parse-label input)))) input)
+    (is (nil? (formula-text/interpreted-label input)) input)))
 
 (deftest native-expansion-keeps-the-authored-protecting-groups-in-place
   (let [read-fixture #(cdxml/read (fs/readFileSync (str "test/fixtures/" %) "utf8"))

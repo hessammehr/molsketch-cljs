@@ -3577,7 +3577,7 @@
   (let [alias (get-in state [:atom-edit :fields :mol-alias])]
     (try
       (let [parsed (atoms/parse-label alias)]
-        (when (and (:label parsed) (not (abbreviations/standard (:label parsed))))
+        (when (and (:label parsed) (not (abbreviations/known-label? (:label parsed))))
           (throw (ex-info "Enter an element, formula or known abbreviation to interpret this alias." {})))
         (change-atom-field state :label alias))
       (catch :default error (assoc-in state [:atom-edit :error] (.-message error))))))

@@ -192,6 +192,14 @@
           [(if cached (first cached) x) (+ y (/ (typography/cap-height style base-run) 2))])
         cached default-pos)))
 
+(defn- outward-formula [node runs]
+  (when-let [text (abbreviations/outward-label (:label node) (:abbreviation node))]
+    (if (= 1 (count runs))
+      [(assoc (first runs) :text text)]
+      (let [[style & more] (map #(-> (dissoc % :text :start :formula?) (update :face (fnil bit-and 0) 31)) runs)]
+        (when (and style (every? #{style} more))
+          (mapv #(merge style (update % :face bit-or (:face style 0))) (formula-runs text)))))))
+
 (defn- layout-label [document id canonical-runs]
   (let [node (get-in document [:nodes id])
         centered? (and (nil? (:label-pos node))
@@ -209,10 +217,8 @@
             (assoc s :line-height (* (/ 7 6) (/ (- (get-in (typography/measure-run s {:text "N"}) [:box 0 1])) (:font-size s)))) s)
         s (or (:style stacked) s)
         right? (= alignment :right)
-        outward (when (and right? (= 1 (count canonical-runs)))
-                  (abbreviations/outward-label (:label node) (:abbreviation node)))
         runs (or (when (:mol-alias node) canonical-runs)
-                 (when outward [(assoc (first canonical-runs) :text outward)])
+                 (when right? (outward-formula node canonical-runs))
                  (:runs stacked)
                  (case alignment
                    :above (stack-formula-runs canonical-runs true)

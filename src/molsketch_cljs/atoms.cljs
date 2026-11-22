@@ -81,7 +81,7 @@
   (let [text (str/trim text)
         text (if (and (str/starts-with? text "[") (str/ends-with? text "]")) (subs text 1 (dec (count text))) text)
         alias (abbreviations/canonical-label (str/escape text plain-subscripts))
-        display {:elem :C :label (if (abbreviations/standard alias) alias text)}]
+        display {:elem :C :label (if (abbreviations/known-label? alias) alias text)}]
     (when (or (str/blank? text) (> (count text) 80) (re-find #"[\r\n]" text))
       (throw (ex-info "Enter one atom or a label of up to 80 characters" {})))
     (cond
@@ -220,7 +220,7 @@
         chemical? (some changed chemical-keys)
         label? (some changed (concat chemical-keys [:generic-nickname :label :mol-alias :label-visibility :hide-hydrogens?]))
         placement? (or label? (changed :label-alignment))
-        abbreviation (when (changed :label) (abbreviations/standard (:label properties)))
+        abbreviation (when (changed :label) (abbreviations/group (:label properties)))
         run (first (or (seq (remove #(pos? (bit-and 96 (:face % 0))) (:label-runs node))) (:label-runs node)))
         run-style (when run (cond-> {} (:font run) (assoc :font (:font run))
                                              (:size run) (assoc :font-size (:size run))
@@ -252,7 +252,7 @@
     (update-node node {:elem element :label nil :generic-nickname nil})))
 
 (defn replace-abbreviation [node {:keys [label generic-nickname] :as properties} inherited-font]
-  (when (and label (not generic-nickname) (not (abbreviations/standard label)))
+  (when (and label (not generic-nickname) (not (abbreviations/known-label? label)))
     (throw (ex-info "Enter an element or a supported group such as CN, NO2, OMe, Boc or Cbz" {:label label})))
   (let [atom (-> node
                  (dissoc :abbreviation :abbreviation-axis :generic-nickname :valence :mass-difference

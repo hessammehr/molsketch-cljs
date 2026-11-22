@@ -73,6 +73,6 @@
     (try
       (let [{:keys [label element-list generic-nickname] :as properties} (atoms/parse-label value)]
         (when (and (not element-list) (not generic-nickname)
-                   (or (nil? label) (abbreviations/standard label)))
+                   (or (nil? label) (abbreviations/known-label? label)))
           (atoms/update-node {} properties)))
       (catch :default _ nil))))

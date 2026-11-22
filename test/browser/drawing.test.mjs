@@ -14952,6 +14952,81 @@ test("type protecting groups and a pinacol boronate on rings and expand them aft
   }
 });
 
+test("type and expand condensed chains on either side of hand-drawn rings", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  const input = page.getByRole("textbox", { name: "Atom or label", exact: true });
+  const label = text => canvas.locator("text").filter({ hasText: new RegExp(`^${text.replace(/[()[\]]/g, "\\$&")}$`) });
+  const file = tools.getByText("File", { exact: true });
+  const save = (format, name = "condensed-chains") => saveChainFixture(page, tools, name, format);
+  const end = (index, n) => canvas.locator("[data-bond]").nth(index).locator("line").first().evaluate((line, n) => {
+    const p = new DOMPoint(line[`x${n}`].baseVal.value, line[`y${n}`].baseVal.value).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  }, n);
+  const sites = [
+    { point: [260, 260], input: "O(CH2)3OH", display: "O(CH2)3OH", right: true },
+    { point: [812, 486], input: "O[CH₂CH₂O]₂Me", display: "Me[OCH2CH2]2O", right: false },
+  ];
+  for (const [index, site] of sites.entries()) {
+    const oldBonds = index * 7;
+    await tool("Benzene");
+    await click(...site.point);
+    await countBonds(oldBonds + 6);
+    const vertices = (await Promise.all(Array.from({ length: 6 }, (_, i) =>
+      end(oldBonds + i, 1)))).sort(([a], [b]) => a - b);
+    await tool("Bond");
+    await page.mouse.click(...(site.right ? vertices.at(-1) : vertices[0]));
+    await countBonds(oldBonds + 7);
+    await page.mouse.move(...await end(oldBonds + 6, 2));
+    await canvas.press("t");
+    await input.fill(site.input);
+    await label(site.display).waitFor();
+    await input.press("Enter");
+    await input.waitFor({ state: "detached" });
+    await label(site.display).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Expand abbreviation", exact: true }).waitFor();
+    await page.keyboard.press("Escape");
+  }
+
+  const expected = "COCCOCCOc1ccccc1.OCCCOc1ccccc1";
+  const identity = async () => (await save("smiles")).buffer.toString().trim();
+  await tool("Select");
+  await click(1090, 605);
+  assert.equal(await identity(), expected);
+  const verifyScripts = async () => {
+    for (const [index, site] of sites.entries()) {
+      const scripts = await label(site.display).locator("tspan").evaluateAll(runs =>
+        runs.filter(run => /^\d+$/.test(run.textContent)).map(run => [run.textContent, Number(run.getAttribute("font-size"))]));
+      assert.deepEqual(scripts.map(([text]) => text), index === 0 ? ["2", "3"] : ["2", "2", "2"]);
+      assert.ok(scripts.every(([, size]) => size > 0 && size < 10));
+      const bond = canvas.locator("[data-bond]").nth(index * 7 + 6).locator("line");
+      assert.ok(bondLength(await bond.evaluate(line => ["x1", "y1", "x2", "y2"].map(k => line[k].baseVal.value))) > 5);
+    }
+  };
+  await verifyScripts();
+  await screenshot(page, "condensed-chains.png");
+  const files = [];
+  for (const format of ["svg", "cdx", "cdxml"]) files.push(await save(format));
+  for (const sample of files) {
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(sample);
+    await countBonds(14);
+    await verifyScripts();
+    assert.equal(await identity(), expected);
+    await canvas.press("ControlOrMeta+a");
+    await canvas.press("e");
+    await countBonds(25);
+    await canvas.press("Escape");
+    assert.equal(await identity(), expected);
+    if (sample.name.endsWith(".cdxml")) await save("svg", "condensed-chains-expanded");
+    await canvas.press("ControlOrMeta+z");
+    await countBonds(14);
+    await verifyScripts();
+  }
+});
+
 test("draw a Boc-protected chiral bromopyrrolidine with a labelled nitrogen", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   await page.setViewportSize({ width: 1204, height: 850 });
@@ -24190,6 +24265,7 @@ test("drop a salt as one reagent set and move both ions to the next step", async
   await startTransfer();
   await canvas.press("Escape");
   await page.mouse.up();
+  await marker.waitFor({ state: "detached" });
   assert.deepEqual(await ions(), firstPlacement);
   await startTransfer();
   await screenshot(page, "salt-reagent-transfer-preview.png");

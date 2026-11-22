@@ -78,12 +78,6 @@
 
 (defn canonical-label [label] (get forward-labels label label))
 
-(defn outward-label [label abbreviation]
-  (let [attachment-element (get-in abbreviation [:nodes (:attachment abbreviation) :elem])]
-    (cond
-      (and (= :Si attachment-element) (#{"TMS" "TBS" "TBDMS" "TIPS"} label)) label
-      (and attachment-element (= (first (name attachment-element)) (first label))) (reversed-label label))))
-
 (def standard
   (let [h (/ (Math/sqrt 3) 2)
         phenyl [[:C 0 0] [:C 0.5 h] [:C 1.5 h] [:C 2 0] [:C 1.5 (- h)] [:C 0.5 (- h)]]
@@ -189,6 +183,67 @@
      "OTBDMS" o-tbs
      "OTIPS" (linked oxygen tips)
      "Bpin" (pinacolboron)}))
+
+(def ^:private chain-atoms {"CH2" :C "NH" :N "O" :O "S" :S})
+(def ^:private reverse-unit {"CH2" "H2C" "NH" "HN"})
+(def ^:private chain-ends
+  {"CH3" :C "OH" :O "NH2" :N "SH" :S "F" :F "Cl" :Cl "Br" :Br "I" :I})
+(def ^:private reverse-end
+  {"CH3" "H3C" "OH" "HO" "NH2" "H2N" "SH" "HS"
+   "CN" "NC" "NC" "CN" "CHO" "OHC" "CO2H" "HO2C" "CO2Me" "MeO2C" "CO2Et" "EtO2C"})
+
+(defn- mirror-end [text]
+  (or (reverse-end text) (reversed-label text)
+      (when-let [[_ prefix tail] (re-matches #"(O|NH)(.+)" text)]
+        (str (mirror-end tail) (get reverse-unit prefix prefix)))
+      text))
+
+(defn- terminal-fragment [text]
+  (if-let [element (chain-ends text)]
+    (fragment [[element 0 0]] [])
+    (let [known (standard text)]
+      (when (and known (not (:isolated? known))) known))))
+
+(def ^:private chain-piece
+  #"^(CH2|NH|O|S)|^(?:\(((?:CH2|NH|O|S)+)\)|\[((?:CH2|NH|O|S)+)\])([1-9][0-9]?)")
+
+(defn- read-chain [label]
+  (when (and (string? label) (<= (count label) 80))
+    (loop [remaining label, elements [], mirrored ()]
+      (if-let [tail (when (seq elements) (terminal-fragment remaining))]
+        {:elements elements :tail tail :mirrored (apply str (mirror-end remaining) mirrored)}
+        (when-let [[token unit round square repeat-count] (re-find chain-piece remaining)]
+          (let [parts (if unit [unit] (re-seq #"CH2|NH|O|S" (or round square)))
+                copies (if unit 1 (js/Number repeat-count))
+                length (+ (count elements) (* copies (count parts)))
+                backwards (if unit (get reverse-unit unit unit)
+                             (str (if round "(" "[") (apply str (reverse parts)) (if round ")" "]") repeat-count))]
+            (when (<= length 64)
+              (recur (subs remaining (count token))
+                     (into elements (comp cat (map chain-atoms)) (repeat copies parts))
+                     (conj mirrored backwards)))))))))
+
+(defn known-label? [label]
+  (or (contains? standard label) (some? (read-chain label))))
+
+(defn group [label]
+  (or (standard label)
+      (when-let [{:keys [elements tail]} (read-chain label)]
+        (let [length (count elements)
+              directions (take length (cycle [[0.5 (/ (js/Math.sqrt 3) 2)] [1 0]]))
+              positions (reductions v/translate [0 0] directions)
+              atoms (map #(into [%1] %2) elements positions)
+              bonds (map vector (range 1 length) (range 2 (inc length)))]
+          (append-fragment (fragment atoms bonds) length (last directions) tail)))))
+
+(defn outward-label [label abbreviation]
+  (when abbreviation
+    (if (standard label)
+      (let [attachment-element (get-in abbreviation [:nodes (:attachment abbreviation) :elem])]
+        (cond
+          (and (= :Si attachment-element) (#{"TMS" "TBS" "TBDMS" "TIPS"} label)) label
+          (and attachment-element (= (first (name attachment-element)) (first label))) (reversed-label label)))
+      (:mirrored (read-chain label)))))
 
 (defn condense-label [label]
   (let [label (some-> label str/trim)]
