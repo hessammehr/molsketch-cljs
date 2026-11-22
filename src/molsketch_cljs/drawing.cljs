@@ -679,21 +679,49 @@
                       (displays (:display bond :solid))
                       (not (centred-double? document bond)))
            :let [other (first (disj (:nodes bond) end))
-                 s (style document bond)]
-           :when (visible-bond-axis document end other (bond-clearance-width bond s) (get-in bond [:style :margin]))
+                 s (style document bond)
+                 visible (visible-bond-axis document end other (bond-clearance-width bond s) (get-in bond [:style :margin]))]
+           :when visible
            :let [tip (get-in document [:nodes end :pos])
                  direction (v/normalize (v/displacement tip (get-in document [:nodes other :pos])) 1)]]
        [direction
         (/ (if (= :bold (:display bond)) (:bold-width s) (:line-width s)) 2)
-        (:color s)]))))
+        (:color s) visible (bond-draw-order bond)]))))
+
+(defonce ^:private outside-join-cache (js/WeakMap.))
+
+(defn- outside-join-axes [document id]
+  (cached-geometry outside-join-cache document id
+    #(let [[a b & more] (axial-joins document id nil)]
+       ;; The two strokes can meet alone or straddle a centred double.
+       (when (and b (empty? more)
+                  (let [degree (count (m/neighbours document id))]
+                    (or (= degree 2)
+                        (and (= degree 3) (some (partial centred-double? document) (m/incident-bonds document id))))))
+         [a b]))))
+
+(defn- shared-bond-cap [document id normal]
+  (when-let [[[a wa colour axis-a order-a] [b wb other-colour axis-b order-b]] (outside-join-axes document id)]
+    (let [cross (crossings/cross a b)]
+      (when (and (= 1 order-a order-b) (not= colour other-colour) (> (abs cross) 1e-8))
+        (let [side (if (neg? cross) 1 -1)
+              ea (v/scale (arrows/normal a) (* side wa))
+              eb (v/scale (arrows/normal b) (* (- side) wb))
+              along (/ (crossings/cross (v/displacement ea eb) b) cross)
+              outer (v/translate ea (v/scale a along))
+              limit (* 2 (max wa wb))]
+          ;; Both outlines share the two edge intersections. Keep the ordinary
+          ;; caps where very short or nearly parallel bonds cannot fit a miter.
+          (when (and (<= (abs along) (min limit (* 0.45 (apply v/distance axis-a))))
+                     (<= (abs (v/inner-product outer b)) (min limit (* 0.45 (apply v/distance axis-b)))))
+            (let [origin (get-in document [:nodes id :pos])
+                  outside (v/translate origin outer)
+                  inside (v/displacement outer origin)]
+              (if (pos? (v/inner-product outer normal)) [inside outside] [outside inside]))))))))
 
 (defn outside-bond-join [document id]
-  (let [[[[ax ay :as a] wa color] [[bx by :as b] wb other-color] & more] (axial-joins document id nil)]
-    (when (and b (empty? more) (= color other-color)
-               ;; The two strokes can meet alone or straddle a centred double.
-               (let [degree (count (m/neighbours document id))]
-                 (or (= degree 2)
-                     (and (= degree 3) (some #(centred-double? document %) (m/incident-bonds document id))))))
+  (when-let [[[[ax ay :as a] wa color] [[bx by :as b] wb other-color]] (outside-join-axes document id)]
+    (when (= color other-color)
       (let [cross (- (* ax by) (* ay bx))
             cosine (v/inner-product a b)]
         (when (and (> (v/len a) 0) (> (v/len b) 0) (or (> (abs cross) 1e-8) (neg? cosine)))
@@ -881,6 +909,16 @@
                                           :points (points [tip (local -10 2.5825) rear (local -10 -2.5825)])}]))
 
          stereo? (:primitives stereo)
+         (and (= 1 order) (#{:solid :bold} display))
+         (let [stroke-width (if (= :bold display) (:bold-width s) width)
+               start (shared-bond-cap document a normal)
+               end (shared-bond-cap document z normal)]
+           (if (or start end)
+             (let [half (/ stroke-width 2)
+                   [a1 a2] (or start [(shift p (- half)) (shift p half)])
+                   [b1 b2] (or end [(shift q (- half)) (shift q half)])]
+               [:polygon {:fill color :points (points [a1 b1 b2 a2]) :data-joined-bond true}])
+             (line p q (assoc attrs :stroke-width stroke-width))))
          (m/crossed-double? b)
          (let [offset (/ (bond-separation document b) 2)
                start-joins (axial-joins document a z)

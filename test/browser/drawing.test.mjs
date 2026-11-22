@@ -1390,8 +1390,14 @@ test("paste native ChemDraw text ahead of its graphics previews", async t => {
     }
     assert.equal(await raster.count() + await vector.count(), 0);
     assert.equal((await save("smiles")).buffer.toString().trim(), identity);
-    const strokes = await canvas.locator("[data-bond] line").evaluateAll(lines =>
-      lines.map(line => Number(line.getAttribute("stroke-width"))));
+    const strokes = await canvas.locator("[data-bond] :is(line,[data-joined-bond])").evaluateAll(primitives =>
+      primitives.map(shape => {
+        if (shape.tagName === "line") return Number(shape.getAttribute("stroke-width"));
+        const { points } = shape;
+        const a = points.getItem(0), b = points.getItem(1), c = points.getItem(2);
+        const dx = b.x - a.x, dy = b.y - a.y;
+        return Math.abs(dx * (c.y - a.y) - dy * (c.x - a.x)) / Math.hypot(dx, dy);
+      }));
     assert.ok(strokes.some(width => Math.abs(width - 1.45) < 0.001));
     assert.ok(strokes.some(width => Math.abs(width - 1.7) < 0.001));
   };
@@ -8048,8 +8054,8 @@ test("an empty selection sets the colour for new strokes", async t => {
 
 test("colour a whole molecule, one bond, and a ring interior from the two palettes", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
-  const stroke = canvas.locator("[data-bond] line");
-  const colourOf = index => stroke.nth(index).getAttribute("stroke");
+  const stroke = canvas.locator("[data-bond] :is(line,[data-joined-bond])");
+  const colourOf = index => stroke.nth(index).evaluate(node => node.getAttribute("stroke") ?? node.getAttribute("fill"));
   const paint = async (palette, value) => palette.getByRole("button", { name: value, exact: true }).click();
   const selectionPalette = () => openColours(tools, "Selection colour");
   const fillPalette = () => openColours(tools, "Ring fill colours");
@@ -8059,8 +8065,8 @@ test("colour a whole molecule, one bond, and a ring interior from the two palett
     return a.map((value, i) => (value + b[i]) / 2);
   };
   const colourCount = (colour, count) => page.waitForFunction(([colour, count]) => {
-    return [...document.querySelectorAll("svg.canvas [data-bond] line")]
-      .filter(line => line.getAttribute("stroke")?.toUpperCase() === colour).length === count;
+    return [...document.querySelectorAll("svg.canvas [data-bond] :is(line,[data-joined-bond])")]
+      .filter(node => (node.getAttribute("stroke") ?? node.getAttribute("fill"))?.toUpperCase() === colour).length === count;
   }, [colour, count]);
   const fills = canvas.locator("[data-ring-fill]");
   const fill = colour => canvas.locator(`[data-ring-fill][fill="${colour}" i]`);
@@ -8162,6 +8168,70 @@ test("colour a whole molecule, one bond, and a ring interior from the two palett
     await colourCount("#000000", 5);
     await fill("#DFC9EF").waitFor();
     await fill("#E7EEE1").waitFor();
+  }
+});
+
+test("recolour a bond without opening a notch at the carbon junction", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByText("File", { exact: true });
+  const joined = canvas.locator("[data-joined-bond]");
+  const save = format => saveChainFixture(page, tools, "split-colour-bond-join", format);
+  await tool("Bond");
+  await drag([400, 350], [368.825, 368]);
+  await drag([400, 350], [431.175, 368]);
+  await countBonds(2);
+  await tool("Select");
+  const geometry = await lineGeometry(canvas);
+  const width = Number(await canvas.locator("[data-bond] line").first().getAttribute("stroke-width"));
+  const halfSeam = width / Math.sqrt(3);
+  const apex = geometry[0].slice(0, 2);
+  const green = "#21773F";
+  const check = async tolerance => {
+    await joined.nth(1).waitFor({ state: "attached" });
+    const contours = await joined.evaluateAll(shapes => shapes.map(shape => ({
+      points: shape.getAttribute("points").split(/\s+/).map(pair => pair.split(",").map(Number)),
+      colour: shape.getAttribute("fill").toUpperCase(),
+    })));
+    assert.deepEqual(contours.map(stroke => stroke.colour), [green, "#000000"]);
+    const seam = contours[0].points.filter(([x]) => Math.abs(x - apex[0]) < tolerance).sort((a, b) => a[1] - b[1]);
+    assert.equal(seam.length, 2);
+    near(seam[0][1], apex[1] - halfSeam, tolerance);
+    near(seam[1][1], apex[1] + halfSeam, tolerance);
+    for (const [x, y] of seam) {
+      assert.ok(contours[1].points.some(([a, b]) => a === x && b === y));
+    }
+  };
+  await click(385, 359);
+  await (await openColours(tools, "Selection colour")).getByRole("button", { name: green, exact: true }).click();
+  await check(0.0002);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  await check(0.0002);
+  await click(501, 323);
+  await canvas.press("ControlOrMeta+Shift+k");
+  const snapshot = JSON.parse(await page.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  const endpoints = [apex, geometry[0].slice(2), geometry[1].slice(2)];
+  snapshot.nodes.forEach((node, i) => node.pos.forEach((value, axis) => near(value, endpoints[i][axis], 0.00001)));
+  await page.getByRole("button", { name: "Close drawing commands" }).click();
+
+  const screenApex = await point([400, 350]);
+  await page.mouse.move(...screenApex);
+  await page.mouse.wheel(0, -1800);
+  await screenshot(page, "split-colour-bond-join.png");
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const fileData = await save(format);
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(fileData);
+    await countBonds(2);
+    await check(0.012);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "CCC");
   }
 });
 
@@ -15318,18 +15388,20 @@ test("preserve the circle colour of pasted aromatic artwork and recolour it with
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const file = tools.getByText("File", { exact: true });
   const circle = canvas.locator("circle[data-delocalized]");
-  const strokes = canvas.locator("[data-bond] line");
-  const colours = () => strokes.evaluateAll(lines => lines.map(line => line.getAttribute("stroke").toUpperCase()));
+  const strokes = canvas.locator("[data-bond] :is(line,[data-joined-bond])");
+  const colours = () => strokes.evaluateAll(shapes =>
+    shapes.map(shape => (shape.getAttribute("stroke") ?? shape.getAttribute("fill")).toUpperCase()));
   const waitForColour = (colour, count) => page.waitForFunction(([colour, count]) =>
-    [...document.querySelectorAll("svg.canvas [data-bond] line")]
-      .filter(line => line.getAttribute("stroke")?.toUpperCase() === colour).length === count, [colour, count]);
+    [...document.querySelectorAll("svg.canvas [data-bond] :is(line,[data-joined-bond])")]
+      .filter(shape => (shape.getAttribute("stroke") ?? shape.getAttribute("fill")).toUpperCase() === colour).length === count,
+    [colour, count]);
   const geometry = () => circle.evaluate(mark => [Number(mark.getAttribute("r")), Number(mark.getAttribute("stroke-width"))]);
   const checkInk = async expected => {
     await canvas.locator(`circle[data-delocalized][stroke="${expected}" i]`).waitFor();
   };
-  const midpoint = index => strokes.nth(index).evaluate(line => {
-    const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
-      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+  const midpoint = index => strokes.nth(index).evaluate(shape => {
+    const box = shape.getBBox();
+    const p = new DOMPoint(box.x + box.width / 2, box.y + box.height / 2).matrixTransform(shape.getScreenCTM());
     return [p.x, p.y];
   });
   const paint = async colour => (await openColours(tools, "Selection colour")).getByRole("button", { name: colour, exact: true }).click();

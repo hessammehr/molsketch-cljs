@@ -210,6 +210,24 @@
 (defn stereo-matches [document id native]
   (polygon-matches (rendered-polygons document id) native))
 
+(deftest mixed-colour-bond-caps-match-native-contours
+  (doseq [[id expected-strokes expected-corners] [["split-colour-bond-join" 2 4] ["clipboard-route" 3 8]]]
+    (let [source (str "test/fixtures/transfer/" id ".cdxml")
+          target (str "test/fixtures/native/" id ".svg")
+          document (cdxml/read (fs/readFileSync source "utf8"))
+          contours (for [bond (keys (:bonds document))
+                         :let [[[_ attrs :as shape]] (drawing/bond-primitives (drawing/bond document bond))]
+                         :when (:data-joined-bond attrs)]
+                     [(str/lower-case (:fill attrs)) (first (shape-polygons shape))])
+          errors (for [[paint outline] contours
+                       :let [peer-points (into #{} cat (for [[colour peer] contours :when (not= paint colour)] peer))
+                             native (mapcat identity (native-polygons target #(= paint (.getAttribute % "fill"))))]
+                       point outline :when (peer-points point)]
+                   (apply min (map #(v/distance point %) native)))]
+      (is (= expected-strokes (count contours)))
+      (is (= expected-corners (count errors)))
+      (is (every? #(< % 0.006) errors) (str id " " errors)))))
+
 (deftest native-lactic-acid-stereobonds
   (doseq [[input target id polygons tolerance]
           [["transfer/reference-style-lactic-acid.cdxml" "native/reference-style-lactic-acid.svg" 7 1 0.001]
