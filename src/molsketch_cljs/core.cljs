@@ -1846,6 +1846,9 @@
                                 details-attrs)
    [:summary summary-attrs label] content])
 
+(defn utility-label [text icon]
+  [:<> [:span.utility-text text] [:span.utility-icon [tool-icons/icon icon]]])
+
 (defn dismiss-menus! [editor target]
   (doseq [menu (array-seq (.querySelectorAll editor "details.toolbox-menu[open]"))]
     (when-not (and target (.contains menu target))
@@ -1993,7 +1996,7 @@
   (let [selected? (seq (:selection state))
         atoms? (seq (m/selection-nodes document (:selection state)))
         expandable? (seq (abbreviations/expandable-ids document (:selection state)))]
-    [toolbox-menu "Edit" "edit-menu"
+    [toolbox-menu (utility-label "Edit" :edit) "edit-menu"
      [:div.toolbox-popover
       [menu-action session "Undo" #(history! session editor/undo) {:disabled (not (editor/undo-available? state)) :title "⌘/Ctrl-Z"}]
       [menu-action session "Redo" #(history! session editor/redo) {:disabled (empty? (get-in state [:history :future])) :title "⌘/Ctrl-Shift-Z"}]
@@ -2031,7 +2034,8 @@
          (when (seq (editor/stereo-selection state))
            [menu-action session "Stereo groups…" #(swap! app-state editor/begin-stereo-edit) {:dialog? true :title "Shift-S"}])
          (when expandable?
-           [menu-action session "Expand abbreviations" #(swap! app-state editor/expand-abbreviations) {:title "E"}])])]]))
+           [menu-action session "Expand abbreviations" #(swap! app-state editor/expand-abbreviations) {:title "E"}])])]
+     {:aria-label "Edit" :title "Edit"}]))
 
 (def brush-options
   [["Single" {:order 1 :display :solid} "1"]
@@ -2272,7 +2276,7 @@
 (defn tools-menu [{:keys [app-state] :as session} state document]
   (let [options (tool-options session state)
         arrow-selected? (seq (reaction-edit/selected-arrows document (:selection state)))]
-    [toolbox-menu "Tools" "tools-menu"
+    [toolbox-menu (utility-label "Tools" :more) "tools-menu"
      [:div.toolbox-popover.toolbox-columns
       [:div.toolbox-section
        (when options [:<> [:h3 "Current tool"] options [:div.toolbox-rule]])
@@ -2308,7 +2312,8 @@
        (when (seq (m/native-aromatic-warnings (editor/document state)))
          [menu-action session "Review aromatic bonds…" #(review-aromatic! session) {}])
        [:div.toolbox-rule]
-       [menu-action session "Commands…" #(agent-panel/open! app-state) {:title "⌘/Ctrl-Shift-K" :dialog? true}]]]]))
+       [menu-action session "Commands…" #(agent-panel/open! app-state) {:title "⌘/Ctrl-Shift-K" :dialog? true}]]]
+     {:aria-label "Tools" :title "Tools"}]))
 
 (defn shortcuts-menu []
   (r/with-let [query (r/atom "") origin (volatile! nil)]
@@ -2350,43 +2355,45 @@
 
 (defn toolbox [{:keys [app-state] :as session} state document inert?]
   [:nav.toolbox {:aria-label "Drawing tools" :inert (when inert? "")}
-   [file-menu session]
-   [:div.toolbox-group {:role "group" :aria-label "Selection"}
-    [tool-button session :select "Select" "V"]
-    [tool-button session :lasso "Lasso" "U"]
-    [toolbar-button session [tool-icons/icon :eraser] nil (= :erase (:tool state)) editor/arm-eraser
-     {:description "Eraser"}]]
-   [:div.toolbox-group {:role "group" :aria-label "Bonds and chains"}
-    [drawing-tool session state :bond "Bond" "B"]
-    [bond-tool session state "Double" "2" {:order 2 :display :solid} {:description "Double bond" :icon :double}]
-    [bond-tool session state "Wedge" "W" {:order 1 :display :wedge} {:description "Wedge bond" :icon :wedge}]
-    [tool-button session :chain "Chain" "J"]]
-   [:div.toolbox-group {:role "group" :aria-label "Atoms"}
-    [element-tool session state :N "Nitrogen (N)"]
-    [element-picker session state]
-    [annotation-tool session state]]
-   [:div.toolbox-group {:role "group" :aria-label "Rings"}
-    [drawing-tool session state :ring "Ring" "6"]
-    [ring-tool session state "5-ring" "5" 5 false {:icon :five-ring}]
-    [ring-tool session state "Benzene" nil 6 true {:icon :benzene}]
-    [ring-fill-tool session state]]
-   [:div.toolbox-group {:role "group" :aria-label "Arrows, brackets and text"}
-    [arrow-tool session state]
-    [bracket-tool session state]
-    [:div.toolbox-split {:role "group" :aria-label "Text tools"}
-     [toolbar-button session "Text" "T" (= :text (:tool state)) #(select-tool % :text)
-      {:options? true :icon :text}]
-     [toolbox-menu nil "tool-variants"
-      [icon-drawer "Text tools" nil
-       [menu-action session [tool-icons/icon :math] #(swap! app-state select-tool :math)
-        {:aria-label "Math formula" :title "Math formula (Alt+T)" :pressed (= :math (:tool state))}] 1]
-      {:aria-label "More text tools" :title "More text tools (↓)"
-       :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}]]]
-   [:div.toolbox-group.toolbox-more
-    [edit-menu session state document]
-    [selection-colour-menu session state document]
-    [tools-menu session state document]
-    [shortcuts-menu]]])
+   [:div.toolbox-row
+    [file-menu session]
+    [:div.toolbox-group {:role "group" :aria-label "Selection"}
+     [tool-button session :select "Select" "V"]
+     [tool-button session :lasso "Lasso" "U"]
+     [toolbar-button session [tool-icons/icon :eraser] nil (= :erase (:tool state)) editor/arm-eraser
+      {:description "Eraser"}]]
+    [:div.toolbox-group {:role "group" :aria-label "Bonds and chains"}
+     [drawing-tool session state :bond "Bond" "B"]
+     [bond-tool session state "Double" "2" {:order 2 :display :solid} {:description "Double bond" :icon :double}]
+     [bond-tool session state "Wedge" "W" {:order 1 :display :wedge} {:description "Wedge bond" :icon :wedge}]
+     [tool-button session :chain "Chain" "J"]]
+    [:div.toolbox-group {:role "group" :aria-label "Atoms"}
+     [element-tool session state :N "Nitrogen (N)"]
+     [element-picker session state]
+     [annotation-tool session state]]]
+   [:div.toolbox-row
+    [:div.toolbox-group {:role "group" :aria-label "Rings"}
+     [drawing-tool session state :ring "Ring" "6"]
+     [ring-tool session state "5-ring" "5" 5 false {:icon :five-ring}]
+     [ring-tool session state "Benzene" nil 6 true {:icon :benzene}]
+     [ring-fill-tool session state]]
+    [:div.toolbox-group {:role "group" :aria-label "Arrows, brackets and text"}
+     [arrow-tool session state]
+     [bracket-tool session state]
+     [:div.toolbox-split {:role "group" :aria-label "Text tools"}
+      [toolbar-button session "Text" "T" (= :text (:tool state)) #(select-tool % :text)
+       {:options? true :icon :text}]
+      [toolbox-menu nil "tool-variants"
+       [icon-drawer "Text tools" nil
+        [menu-action session [tool-icons/icon :math] #(swap! app-state select-tool :math)
+         {:aria-label "Math formula" :title "Math formula (Alt+T)" :pressed (= :math (:tool state))}] 1]
+       {:aria-label "More text tools" :title "More text tools (↓)"
+        :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}]]]
+    [:div.toolbox-group.toolbox-more
+     [edit-menu session state document]
+     [selection-colour-menu session state document]
+     [tools-menu session state document]
+     [shortcuts-menu]]]])
 
 (defn alignment-controls [{:keys [app-state svg-element] :as session} {:keys [mode bond preview]}]
   [:div.tool-controls {:role "group" :aria-label (if bond "Orient by bond" "Align to artwork")}

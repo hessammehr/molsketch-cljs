@@ -30,7 +30,7 @@ Build the full editor as a local React package with `npm run build:react`. The [
 
 ## Drawing
 
-In a narrow pane the drawing buttons use symbols. Hover for the full tool name and shortcut. Press **?** or click **Shortcuts** to search by action or key combination. **Esc** returns focus to where you opened the guide.
+In a narrow pane the drawing buttons use symbols. The pencil opens **Edit** and the ellipsis opens **Tools** where space is tight. Hover for the full tool name and shortcut. Press **?** or click **Shortcuts** to search by action or key combination. **Esc** returns focus to where you opened the guide.
 
 Click **Ring fill**, then click or drag through exposed ring interiors. Use **Send to back** to reach a ring covered by artwork. The chevron opens fill swatches, a custom colour picker and hex field, and **Clear fill**. A drag previews each ring it reaches, then applies the stroke as one undoable edit. Fused rings can be filled individually. A bond or bridge across a painted ring divides the fill between the new faces. Erasing a dividing bond keeps the fill when the faces share a colour. If their fills differ, the merged face is clear. **Esc** cancels an active stroke or returns to selection. Fills move with their rings and are retained in molsketch, editable SVG, EMF, and vector PDF. CDX and CDXML place separate closed curves behind the artwork. Molsketch restores the editable fill when the curve still matches its ring.
 

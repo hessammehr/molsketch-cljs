@@ -14,6 +14,7 @@
    :five-ring "m8 2 5.7 4.2-2.2 6.8h-7L2.3 6.2Z"
    :benzene "M5 2.8h6l3 5.2-3 5.2H5L2 8ZM6 4.8h4m1.7 3.6-2 3.5m-4.2-.5-2-3.5"
    :text "M3.5 3.6h9M8 3.6v9"
+   :edit "M9.4 3.3 12.7 6.6M3 13l.8-4.1 6.9-6.8L14 5.4l-6.9 6.8Z"
    :math "M13 2.5H3L8 8l-5 5.5h10"
    :square-brackets "M5.5 2.5H3v11h2.5m5-11H13v11h-2.5"
    :round-brackets "M5.5 2.5C2 5 2 11 5.5 13.5m5-11C14 5 14 11 10.5 13.5"
@@ -37,4 +38,6 @@
      :radical [:circle {:cx 8 :cy 8 :r 2.25 :fill "currentColor" :stroke "none"}]
      :lone-pair [:g {:fill "currentColor" :stroke "none"}
                  [:circle {:cx 5 :cy 8 :r 1.8}] [:circle {:cx 11 :cy 8 :r 1.8}]]
+     :more [:g {:fill "currentColor" :stroke "none"}
+            [:circle {:cx 3.5 :cy 8 :r 1.15}] [:circle {:cx 8 :cy 8 :r 1.15}] [:circle {:cx 12.5 :cy 8 :r 1.15}]]
      [:path {:d (outlines kind)}])])

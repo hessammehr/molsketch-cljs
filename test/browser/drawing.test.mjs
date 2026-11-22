@@ -6816,8 +6816,9 @@ test("compact toolbar draws and reopens a filled fused ring reaction", async t =
   }
   await page.setViewportSize({ width: 720, height: 540 });
   await checkToolbar(720, 75);
-  for (const name of ["Select", "Lasso", "Eraser", "Bond", "Double bond", "Wedge bond", "Chain", "Nitrogen (N)",
-    "Oxygen (O)", "Chemical symbols", "Ring", "5-ring", "Benzene", "Ring fill", "Arrow", "Brackets", "Text"]) {
+  const primaryTools = ["Select", "Lasso", "Eraser", "Bond", "Double bond", "Wedge bond", "Chain", "Nitrogen (N)",
+    "Oxygen (O)", "Chemical symbols", "Ring", "5-ring", "Benzene", "Ring fill", "Arrow", "Brackets", "Text"];
+  for (const name of primaryTools) {
     const button = tools.getByRole("button", { name, exact: true });
     const box = await button.boundingBox();
     assert.ok(box && box.width >= 28 && box.x >= 0 && box.x + box.width <= 720 && box.y < 43,
@@ -6836,23 +6837,55 @@ test("compact toolbar draws and reopens a filled fused ring reaction", async t =
   await page.keyboard.press("Escape");
   await shortcuts.waitFor({ state: "hidden" });
 
+  await page.setViewportSize({ width: 320, height: 700 });
+  await checkToolbar(320, 105);
+  for (const width of [360, 375, 390, 414, 440, 441]) {
+    await page.setViewportSize({ width, height: 700 });
+    await checkToolbar(width, 73);
+  }
+  await page.setViewportSize({ width: 360, height: 700 });
+  const rowPositions = new Set();
+  for (const name of primaryTools) {
+    const box = await tools.getByRole("button", { name, exact: true }).boundingBox();
+    assert.ok(box && box.width >= 24 && box.height >= 32 && box.x >= 0 && box.x + box.width <= 360,
+      `${name} is directly clickable at 360px`);
+    rowPositions.add(box.y);
+  }
+  assert.equal(rowPositions.size, 2);
+  const arrowStyles = tools.locator('summary[aria-label="Arrow styles"]');
+  await arrowStyles.click();
+  const arrowDrawer = tools.locator(".arrow-picker");
+  await arrowDrawer.getByRole("button", { name: "Curved arrow", exact: true }).waitFor();
+  const drawer = await arrowDrawer.boundingBox();
+  assert.ok(drawer.x >= 0 && drawer.x + drawer.width <= 360);
+  await page.keyboard.press("Escape");
+  await arrowDrawer.waitFor({ state: "hidden" });
+  for (const [menu, command] of [["Edit", "Undo"], ["Tools", "Zoom in"]]) {
+    await tools.locator(`summary[aria-label="${menu}"]`).click();
+    const entry = tools.getByRole("button", { name: command, exact: true });
+    await entry.waitFor();
+    await page.keyboard.press("Escape");
+    await entry.waitFor({ state: "hidden" });
+  }
+
+  const [left, right] = [80, 270];
   await tool("Benzene");
-  await click(140, 195);
-  await click(540, 195);
+  await click(left, 195);
+  await click(right, 195);
   await countBonds(12);
   await tools.getByRole("button", { name: "Ring", exact: true }).press("ArrowDown");
   const alternating = tools.getByRole("switch", { name: "Alternating double bonds", exact: true });
   assert.equal(await alternating.getAttribute("aria-checked"), "false");
   await tools.getByRole("button", { name: "5-membered ring", exact: true }).click();
-  await drag([150, 164], [150, 130]);
+  await drag([left + 10, 164], [left + 10, 130]);
   await countBonds(16);
   await tool("Ring fill");
   const fills = canvas.locator("[data-ring-fill]");
   await fillColour(tools, "#E1ECF3");
-  await click(140, 195);
+  await click(left, 195);
   await fills.first().waitFor();
   await tool("Arrow");
-  await drag([140, 195], [540, 195]);
+  await drag([left, 195], [right, 195]);
   await page.getByText("Reaction step linked", { exact: true }).waitFor();
   await tool("Select");
   const shaft = await canvas.locator('path[fill="none"][stroke-width]').first().evaluate(path => {
@@ -6863,8 +6896,7 @@ test("compact toolbar draws and reopens a filled fused ring reaction", async t =
   const addCondition = page.getByRole("button", { name: "Add condition…", exact: true });
   await addCondition.waitFor();
 
-  await page.setViewportSize({ width: 360, height: 700 });
-  await checkToolbar(360, 108);
+  await checkToolbar(360, 73);
   const reaction = page.locator(".reaction-controls > button");
   const rows = await reaction.evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().y));
   assert.equal(rows.length, 5);
