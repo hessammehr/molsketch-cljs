@@ -106,17 +106,27 @@
                                :on-click #(persist! session (dissoc @library name) (str "Removed " name))}
       "Remove"])])
 
+(defn- matches [query library]
+  (let [terms (str/split (str/lower-case (str/trim query)) #"\s+")
+        matches? (fn [title] (every? #(str/includes? (str/lower-case title) %) terms))
+        built-ins (filter #(matches? (str (:name %) " " (name (:id %)))) templates/catalog)]
+    [built-ins (filter (comp matches? key) library)]))
+
+(defn- choose-search-result! [{:keys [app-state library] :as session} ^js event]
+  (when (and (= "Enter" (.-key event)) (not (.-isComposing (.-nativeEvent event))))
+    (let [[built-ins saved] (matches (.. event -target -value) @library)]
+      (when (= 1 (+ (count built-ins) (count saved)))
+        (.preventDefault event)
+        (.stopPropagation event)
+        (select-template! session
+          (if-let [definition (first built-ins)]
+            (templates/catalog-entry definition (:style (editor/document @app-state)))
+            (let [[name fragment] (first saved)] {:name name :fragment fragment})))))))
+
 (defn panel [{:keys [app-state library] :as session}]
   (let [{:keys [selection template-name template-message template-query] :as snapshot} @app-state
         style (:style (editor/document snapshot))
-        terms (str/split (str/lower-case (str/trim template-query)) #"\s+")
-        matches? (fn [title] (every? #(str/includes? (str/lower-case title) %) terms))
-        built-ins (filter #(matches? (str (:name %) " " (name (:id %)))) templates/catalog)
-        saved (filter (comp matches? key) @library)
-        only-match (when (= 1 (+ (count built-ins) (count saved)))
-                     (if-let [definition (first built-ins)]
-                       (templates/catalog-entry definition style)
-                       (let [[name fragment] (first saved)] {:name name :fragment fragment})))]
+        [built-ins saved] (matches template-query @library)]
     [:div.dialog-shade
      [:section.template-dialog {:role "dialog" :aria-modal true :aria-label "Drawing templates"
                                 :on-key-down (fn [event]
@@ -128,13 +138,8 @@
        [:button {:type "button" :aria-label "Close templates"
                  :on-click #(close! session)} "Close"]]
       [:input.template-search {:type "search" :aria-label "Search templates" :placeholder "Search templates" :auto-focus true
-                               :value template-query
                                :on-change #(swap! app-state assoc :template-query (.-value (.-target %)))
-                               :on-key-down (fn [event]
-                                              (when (and only-match (= "Enter" (.-key event)))
-                                                (.preventDefault event)
-                                                (.stopPropagation event)
-                                                (select-template! session only-match)))}]
+                               :on-key-down #(choose-search-result! session %)}]
       (when (seq built-ins)
         [:div.template-grid
          (for [{:keys [id] :as definition} built-ins]

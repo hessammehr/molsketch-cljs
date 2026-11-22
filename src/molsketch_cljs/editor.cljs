@@ -478,6 +478,9 @@
 (defn- template-join-mode [{:keys [share-atom? join-kind]}]
   (if share-atom? :share join-kind))
 
+(defn- repeatable-template? [template]
+  (and template (not (some template [:import-source :branch :relocate]))))
+
 (defn- missing-template-target [{:keys [branch relocate] :as template} {:keys [alt]}]
   (cond
     relocate "Choose an atom for the moved branch"
@@ -491,7 +494,9 @@
   (let [template (cond-> (assoc template :angle 0 :default-anchor anchor)
                    (not (contains? template :snap?)) (assoc :snap? (boolean (templates/join-sites? fragment))))]
     (-> state cancel (dissoc :template-point :template-modifiers :reaction-edit)
-        (assoc :template template :tool :template :hover nil :message (template-join-hint (template-join-mode template))))))
+        (assoc :template template :tool :template :hover nil
+               :message (str (template-join-hint (template-join-mode template))
+                             (when (repeatable-template? template) " · Shift repeats"))))))
 
 (defn arm-branch-placement [state bond side move?]
   (let [template (templates/branch-template (document state) bond side)]
@@ -568,8 +573,9 @@
             [document selection] (place document fragment position (or direction angle))]
         {:document document :selection selection :position position}))))
 
-(defn commit-template [state {:keys [document selection attachment fusion shared-atom position]}]
+(defn commit-template [state {:keys [document selection attachment fusion shared-atom position]} {:keys [shift]}]
   (let [{:keys [name import-source branch relocate]} (:template state)
+        repeat? (and shift (repeatable-template? (:template state)))
         selection (if-let [bond (and import-source (get-in document [:bonds (or attachment fusion)]))]
                     (m/expand-selection document (m/molecular-items document (m/component document (first (m/ends bond)))))
                     selection)
@@ -580,9 +586,10 @@
       relocate (assoc (dissoc state :template) :tool :select :message "Branch moved")
       branch (assoc state :message "Branch copied · click another atom or press Esc")
       :else
-      (cond-> (assoc (dissoc state :template) :tool :select
-                     :message (import-message (str (cond fusion "Fused " shared-atom "Joined " attachment "Attached " :else "Placed ") name)
-                                              import-source))
+      (cond-> (assoc state :message (import-message (str (cond fusion "Fused " shared-atom "Joined " attachment "Attached " :else "Placed ")
+                                                         name (when repeat? " · Shift repeats · Esc finishes"))
+                                                    import-source))
+        (not repeat?) (-> (dissoc :template) (assoc :tool :select))
         (and import-source position) (assoc :last-insert {:pos position :cursor (:cursor state)})))))
 
 (defn selected-arrow [state]
@@ -1030,7 +1037,7 @@
             template (:template state)
             target (when point (template-target template (target state point) modifiers))]
         (try
-          (commit-template state (template-placement (document state) template (or point position) target nil modifiers))
+          (commit-template state (template-placement (document state) template (or point position) target nil modifiers) modifiers)
           (catch :default error (assoc state :message (:error (construction-error error))))))))
 
 (defn import-placement-hint [snap?]
@@ -2741,7 +2748,7 @@
       :element (finish-element state)
       :template (if (get-in state [:gesture :error])
                   (repoint (cancel state))
-                  (commit-template state (assoc (:gesture state) :document doc)))
+                  (commit-template state (assoc (:gesture state) :document doc) modifiers))
       (:box :lasso) (assoc (cancel state) :selection (get-in state [:gesture :selection-preview]))
       (cancel state))))
 

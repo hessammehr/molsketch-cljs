@@ -10750,6 +10750,91 @@ test("join two native molecules with one bond and save one editable connection t
   assert.deepEqual((await save("smiles")).buffer.toString().trim().split(".").sort(), ["C1CCCCC1", "c1ccccc1"]);
 });
 
+test("repeat the same template attachment at two sites with Shift", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const picker = page.getByRole("dialog", { name: "Drawing templates" });
+  const sites = page.getByRole("dialog", { name: "Template join site" });
+  const choose = page.getByRole("button", { name: "Choose join site…" });
+  const search = picker.getByRole("searchbox", { name: "Search templates" });
+  const status = page.getByRole("status");
+  const file = tools.getByText("File", { exact: true });
+  await tool("Benzene");
+  await click(265, 260);
+  await click(715, 260);
+  await countBonds(12);
+  const original = await lineGeometry(canvas);
+  await canvas.press("Shift+t");
+  await search.waitFor();
+  await page.keyboard.type("spiro[3.3]");
+  assert.equal(await search.inputValue(), "spiro[3.3]");
+  await page.keyboard.press("Enter");
+  await picker.waitFor({ state: "detached" });
+  await choose.click();
+  const spiroSite = sites.getByRole("button", { name: "C atom 3", exact: true });
+  await spiroSite.click();
+  await sites.waitFor({ state: "detached" });
+
+  const first = await point([301, 260]), second = await point([751, 260]);
+  await page.mouse.move(...first);
+  await status.getByText(/Click or press Enter to attach/).waitFor();
+  await page.keyboard.down("Shift");
+  await page.mouse.click(...first);
+  await page.keyboard.up("Shift");
+  await status.getByText(/Attached Spiro.*Shift repeats/).waitFor();
+  await countBonds(21);
+  await choose.click();
+  await sites.waitFor();
+  assert.equal(await spiroSite.getAttribute("aria-pressed"), "true");
+  await sites.getByRole("button", { name: "Cancel", exact: true }).click();
+  await sites.waitFor({ state: "detached" });
+  await page.mouse.move(...second);
+  await status.getByText(/Click or press Enter to attach/).waitFor();
+  await page.mouse.click(...second);
+  await countBonds(30);
+  await choose.waitFor({ state: "detached" });
+  const joined = await lineGeometry(canvas);
+  assert.deepEqual(joined.slice(0, original.length), original);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(21);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(12);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(21);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(30);
+  assert.deepEqual(await lineGeometry(canvas), joined);
+
+  await canvas.press("Shift+t");
+  await search.fill("decalin");
+  await picker.getByRole("button", { name: "Decalin", exact: true }).waitFor();
+  await search.evaluate(input => {
+    input.value = "bicyclo[2.2.2]";
+    input.dispatchEvent(new InputEvent("input", { inputType: "insertText", bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  });
+  await picker.waitFor({ state: "detached" });
+  await page.mouse.move(...await point([500, 450]));
+  const preview = canvas.locator("[data-template-free-preview]");
+  await preview.waitFor();
+  assert.equal(await preview.locator("[data-bond]").count(), 9);
+  await canvas.press("Escape");
+  await countBonds(30);
+  assert.deepEqual(await lineGeometry(canvas), joined);
+  await screenshot(page, "repeat-spiro-template.png");
+  const save = format => saveChainFixture(page, tools, "repeat-spiro-template", format);
+  const component = "c1ccc(C2CC3(CCC3)C2)cc1";
+  assert.equal((await save("smiles")).buffer.toString().trim(), `${component}.${component}`);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(30);
+    assert.equal((await save("smiles")).buffer.toString().trim(), `${component}.${component}`);
+  }
+});
+
 test("find heterocycle templates and join quinoline through a written amine", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   const library = page.getByRole("dialog", { name: "Drawing templates" });

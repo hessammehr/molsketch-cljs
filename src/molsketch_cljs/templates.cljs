@@ -47,12 +47,19 @@
               [w 0.5] [h 1] [0 0.5] [(- h) 1] [(- w) 0.5]]
      :bonds (conj (mapv vector (range 10) [1 2 3 4 5 6 7 8 9 0]) [2 7])}))
 
-(def norbornane
+(defn- bridged-hexagon [id name length sweep]
   (let [ring (construction/ring-points [-1 0] 6 1 0)
-        bridge (bridges/bridge-points (ring 0) (ring 3) 2 76 :left)]
-    {:id :norbornane :name "Norbornane"
-     :points (conj ring (bridge 1))
-     :bonds [[0 1] [1 2] [2 3] [3 4] [4 5] [5 0] [0 6] [6 3]]}))
+        bridge (bridges/bridge-points (ring 0) (ring 3) length sweep :left)
+        path (concat [0] (range 6 (+ 5 length)) [3])]
+    {:id id :name name
+     :points (into ring (subvec bridge 1 length))
+     :bonds (into [[0 1] [1 2] [2 3] [3 4] [4 5] [5 0]] (map vector path (rest path)))}))
+
+(def norbornane (bridged-hexagon :norbornane "Norbornane" 2 76))
+
+(def bicyclo-octane
+  (assoc (bridged-hexagon :bicyclo-2-2-2-octane "Bicyclo[2.2.2]octane" 3 126)
+         :anchor 1 :point-units :bond-length))
 
 (def androstane
   (let [h (/ (js/Math.sqrt 3) 2)
@@ -87,6 +94,12 @@
 (defn- ring-edges [vertices]
   (mapv vector vertices (concat (rest vertices) [(first vertices)])))
 
+(def spiro-heptane
+  (let [h (/ 1 (js/Math.sqrt 2))]
+    {:id :spiro-3-3-heptane :name "Spiro[3.3]heptane" :anchor 3 :point-units :bond-length
+     :points [[0 0] [(- h) (- h)] [(* -2 h) 0] [(- h) h] [h (- h)] [(* 2 h) 0] [h h]]
+     :bonds (into (ring-edges [0 1 2 3]) (ring-edges [0 4 5 6]))}))
+
 (defn- fused-aromatic [id name size elements]
   (let [top [0 -0.5] bottom [0 0.5]
         left (construction/polygon-from-edge top bottom 6 :left)
@@ -106,6 +119,8 @@
   [{:id :cyclohexane-chair :name "Cyclohexane chair" :points chair-points :bonds chair-bonds}
    {:id :oxane-chair :name "Oxane chair" :points chair-points :bonds chair-bonds :elements {2 :O}}
    norbornane
+   bicyclo-octane
+   spiro-heptane
    decalin
    androstane
    glycosides/ouabagenin
