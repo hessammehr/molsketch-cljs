@@ -5,6 +5,7 @@
             [molsketch-cljs.formats.cdx-anchors :as anchors]
             [molsketch-cljs.formats.cdx-arrow-curves :as arrow-curves]
             [molsketch-cljs.formats.cdx-source :as source]
+            [molsketch-cljs.formats.cdx-reaction-routes :as routes]
             [molsketch-cljs.formats.cdx-text :as text]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reactions :as reactions]
@@ -25,7 +26,7 @@
 (def tag-prefix-bytes (into {} (map #(vector % (text/utf8 %)))
                             [separator-tag-prefix step-order-tag-prefix follow-participants-tag
                              participant-tag-prefix unassigned-tag-prefix condition-tag-prefix retro-roles-tag
-                             free-arrow-tag-prefix]))
+                             free-arrow-tag-prefix routes/tag-prefix]))
 
 (defn tag-name? [name]
   (some #(str/starts-with? name %) (keys tag-prefix-bytes)))
@@ -176,6 +177,28 @@
                                                (arrow-curves/group? object))
                                            (into (map tag-tree) (distinct (tags id)))))))]
       (visit tree))))
+
+(defn write-route-witnesses [tree document]
+  (let [tags (group-by first (routes/tags document))]
+    (letfn [(visit [{:keys [id tag children] :as object}]
+              (let [labels (when (or (#{0x8004 0x8006 0x8007 0x8008 0x8021 0x8027} tag)
+                                     (arrow-curves/group? object))
+                             (tags id))
+                    kept (into [] (comp (remove #(tag-suffix % routes/tag-prefix)) (map visit)) children)
+                    updated (into kept (map (comp tag-tree second)) labels)]
+                (if (= updated children) object (assoc object :children updated))))]
+      (let [updated (visit tree)]
+        (if (= tree updated) tree (dissoc updated :xml-original))))))
+
+(defn- route-witnesses [tree index]
+  (for [{:keys [id children]} (source/objects tree)
+        tag children
+        :let [suffix (tag-suffix tag routes/tag-prefix)]
+        :when suffix
+        :let [object (or (get-in index [:objects id]) (when (get-in index [:nodes id]) id))
+              decoded (routes/decode suffix)]
+        :when (and object decoded)]
+    [object decoded]))
 
 (defn project [tree document]
   (let [entries (for [page (source/objects tree) :when (= 0x8001 (:tag page))
@@ -636,18 +659,22 @@
                         (comp (filter (partial inferred-mechanism-step? tree document)) (map :id)) (mapcat val models))
           retained (:schemes (m/map-scheme-steps (assoc document :schemes models)
                                                  #(when-not (ignored (:id %)) %)))
-          separated (restore-separators tree document index retained)
+          {restored-routes :schemes :keys [restored-arrows retired-steps]}
+          (routes/restore document retained (route-witnesses tree index))
+          separated (restore-separators tree document index (or restored-routes retained))
           {restored :schemes :keys [maps-moved?]} (restore-participants tree document index separated)
           restored (restore-following tree document index restored)
           {restored :schemes merged-routes? :merged?} (restore-routes tree index restored)
           {restored :schemes :keys [restored-captions free-captions]} (restore-conditions tree document index restored)
           raw (into {} (map (juxt :id identity)) (mapcat val models))
-          corrected (into #{} (comp (remove #(covered-roles? (raw (:id %)) %)) (mapcat :arrows))
+          corrected (into #{} (comp (remove #(covered-roles? (raw (:id %)) %)) (mapcat :arrows)
+                                         (remove (or restored-arrows #{})))
                           (mapcat val restored))
           oriented (update-vals restored #(mapv orient-maps %))]
       {:schemes oriented :corrected-arrows corrected :restored-captions restored-captions :free-captions free-captions
-       :merged-routes? merged-routes? :legacy-retro-roles? @legacy?
-       :reoriented-maps? (or maps-moved? (not= oriented restored)) :ignored-reaction-steps ignored
+       :merged-routes? (or merged-routes? (boolean restored-routes)) :restored-route-arrows restored-arrows
+       :legacy-retro-roles? @legacy?
+       :reoriented-maps? (or maps-moved? (not= oriented restored)) :ignored-reaction-steps (into ignored retired-steps)
        :kept-free-arrows (into #{} (mapcat :arrows) free-steps)})))
 
 (defn- id-bytes [ids]

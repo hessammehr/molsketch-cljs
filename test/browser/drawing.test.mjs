@@ -31190,3 +31190,66 @@ test("transfer a branch across a two-step reaction without breaking its links", 
     assert.equal((await save("smiles")).buffer.toString().trim(), identity);
   }
 });
+
+test("recover saved reaction steps when a native application rewrites the scheme table", async t => {
+  const { page, tools, canvas, tool, click, drag, countBonds } = await drawing(t);
+  const centres = [[215, 300], [530, 300], [850, 300], [530, 550], [850, 550]];
+  await tool("Ring");
+  await click(...centres[0]);
+  await tool("Benzene");
+  for (const centre of centres.slice(1)) await click(...centre);
+  await countBonds(30);
+  await tool("Arrow");
+  for (const [from, to] of [[0, 1], [1, 2], [3, 4]]) await drag(centres[from], centres[to]);
+  await tool("Text");
+  await click(690, 300);
+  const condition = page.getByRole("textbox", { name: "Reaction condition" });
+  await condition.fill("H2O");
+  await condition.press("Enter");
+  await condition.waitFor({ state: "detached" });
+  const name = "recovered-reaction-routes";
+  const save = format => saveChainFixture(page, tools, name, format);
+  const normalizeXML = buffer => {
+    const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+    const schemes = [...xml.getElementsByTagName("scheme")];
+    const roles = schemes.map(scheme => [...scheme.getElementsByTagName("step")].map(step =>
+      ["ReactionStepArrows", "ReactionStepReactants", "ReactionStepProducts", "ReactionStepObjectsAboveArrow"]
+        .map(field => step.getAttribute(field))));
+    return { xml, schemes, roles };
+  };
+  const source = normalizeXML((await save("cdxml")).buffer);
+  assert.deepEqual(source.roles.map(steps => steps.length), [2, 1]);
+  const [first, second] = [...source.schemes[0].getElementsByTagName("step")];
+  const duplicate = first.cloneNode(true);
+  duplicate.setAttribute("id", "501");
+  second.parentNode.removeChild(second);
+  source.schemes[0].appendChild(duplicate);
+  source.schemes[1].parentNode.removeChild(source.schemes[1]);
+  source.schemes[0].appendChild(source.schemes[1].getElementsByTagName("step").item(0));
+  const upload = { name: "regrouped-native.cdxml", mimeType: "chemical/x-cdxml",
+    buffer: Buffer.from(new XMLSerializer().serializeToString(source.xml)) };
+  const file = tools.getByText("File", { exact: true });
+  const load = async input => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await page.getByRole("status").getByText(`Opened ${input.name}`, { exact: false }).waitFor();
+    await countBonds(30);
+  };
+  await load(upload);
+  await page.getByText(/Recovered saved reaction steps after ChemDraw regrouped the drawing/).first().waitFor();
+  const caption = canvas.getByText("H2O", { exact: true });
+  await caption.waitFor();
+  assert.deepEqual(normalizeXML((await save("cdxml")).buffer).roles, source.roles);
+
+  await tool("Text");
+  await caption.click();
+  await page.getByRole("textbox", { name: "Caption" }).fill("H2O, 30 min");
+  await page.getByRole("textbox", { name: "Caption" }).press("Enter");
+  await canvas.getByText("H2O, 30 min", { exact: true }).waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await caption.waitFor();
+  for (const format of ["svg", "cdx"]) {
+    await load(await save(format));
+    assert.deepEqual(normalizeXML((await save("cdxml")).buffer).roles, source.roles);
+  }
+});

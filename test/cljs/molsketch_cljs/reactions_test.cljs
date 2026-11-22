@@ -447,6 +447,52 @@
     (is (= [{:atoms [7 8]} {:atoms [9 10]}] (:above step)))
     (is (= [[2 5] [3 6]] (:manual-map step)))))
 
+(deftest transfer-restores-missing-and-duplicated-native-arrow-owners
+  (let [arrow (fn [x y] {:kind :arrow :from [x y] :to [(+ 38 x) y] :arrow-type :normal})
+        step (fn [id arrow left right]
+               (reactions/normalize-step {:id id :arrows [arrow] :reactants left :products right}))
+        input (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [60 0]} 3 {:pos [120 0]} 4 {:pos [180 0]}}
+                     :objects {5 (arrow 11 0) 6 (arrow 71 0) 7 (arrow 131 0) 8 (arrow 131 5)
+                               9 {:kind :text :pos [145 -12] :text "Heat"}
+                               17 (arrow 131 9)}
+                     :schemes {10 [(step 11 5 [[1]] [[2]]) (step 12 6 [[2]] [[3]])]
+                               13 [(assoc (step 14 7 [] [[4]]) :above [{:object 9}])]
+                               15 [(step 16 8 [] [[3] [4]])]})
+        tree (chemdraw/write-for-transfer input)
+        native (into {} (map (juxt :id identity)) (filter #(= 0x800e (:tag %)) (source/objects tree)))
+        merged (fn merged [object children]
+                 (if (= 0x8001 (:tag object))
+                   (update object :children (fn [subtrees]
+                                               (conj (filterv #(not= 0x800d (:tag %)) subtrees)
+                                                     {:tag 0x800d :id 80 :properties {} :children children})))
+                   (update object :children #(mapv (fn [child] (merged child children)) %))))
+        summary (fn [document] (mapv #(mapv (fn [step] (dissoc step :id :follow-participants?)) (val %))
+                                      (sort-by key (:schemes document))))
+        saved (summary input)
+        duplicate (assoc (native 14) :id 81)
+        missing (merged tree (mapv native [11 12 14]))
+        reassigned (merged tree (conj (mapv native [11 12 14])
+                                     (-> (native 16)
+                                         (assoc-in [:properties 0xc04] [17 0 0 0])
+                                         (update-in [:properties 0xc02] subvec 4))))
+        damaged (merged tree [(native 12) (native 11) duplicate (native 14)])
+        recovered (chemdraw/read damaged)
+        typed (merged tree (mapv #(cond-> (native %) (= % 11) (assoc-in [:properties 0xc00] [1 0 0 0 2 0 0 0]))
+                                  [11 12 14 16]))
+        shifted (fn shifted [{:keys [id] :as item}]
+                  (if (= 4 id)
+                    (assoc-in item [:properties 0x200] (cdx/point [181 0]))
+                    (update item :children #(mapv shifted %))))]
+    (is (= saved (summary (chemdraw/read tree))))
+    (is (= saved (summary (cdxml/read (cdxml/write-for-transfer input)))))
+    (is (= saved (summary recovered)))
+    (is (= saved (summary (chemdraw/read reassigned))))
+    (is (= saved (summary (chemdraw/read (cdx/read (chemdraw/write-binary recovered))))))
+    (is (= 1 (count (:schemes (chemdraw/read missing)))) "A deleted link alone does not justify recovery")
+    (is (= 1 (count (:schemes (chemdraw/read (shifted damaged))))) "Preserve point edits in the native drawing")
+    (is (= [[1 2]] (-> (summary (chemdraw/read typed)) first first :atom-map))
+        "Native atom-map edits survive where each arrow has one owner")))
+
 (deftest chem-draw-split-schemes-reopen-as-one-ordered-route
   (async done
     (let [original (cdxml/read (fs/readFileSync "test/fixtures/transfer/split-intermediate.cdxml" "utf8"))

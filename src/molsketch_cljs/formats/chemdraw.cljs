@@ -796,7 +796,7 @@
             document (alternatives/read-definitions tree document)
             free-arrows (reactions/read-free-arrows tree document)
             {:keys [schemes corrected-arrows restored-captions free-captions reoriented-maps? merged-routes?
-                    legacy-retro-roles? ignored-reaction-steps kept-free-arrows]}
+                    legacy-retro-roles? ignored-reaction-steps kept-free-arrows restored-route-arrows]}
             (reactions/read-schemes tree document free-arrows)
             unlinked (remove (into #{} (mapcat :arrows) (mapcat val schemes)) free-arrows)
             document (cond-> (reduce #(assoc-in %1 [:objects %2 :free-reaction-arrow?] true) document unlinked)
@@ -806,6 +806,11 @@
                                {:kind :restored-free-reaction-arrows
                                 :items (into #{} (map #(vector :objects %)) kept-free-arrows)
                                 :message "Kept unlinked arrows separate after ChemDraw assigned them to reactions."})
+                       (seq restored-route-arrows)
+                       (update :warnings (fnil conj [])
+                               {:kind :restored-reaction-routes
+                                :items (into #{} (map #(vector :objects %)) restored-route-arrows)
+                                :message "Recovered saved reaction steps after ChemDraw regrouped the drawing."})
                        (seq corrected-arrows)
                        (update :warnings (fnil conj [])
                                {:kind :restored-reaction-roles
@@ -2082,6 +2087,7 @@
                  (project-arrow-curves document)
                  (project-reaction-chords document)
                  (label-margins/project document))
+        tree (if (:xml-original tree) tree (reactions/write-route-witnesses tree document))
         ids (near-chemistry-ovals document)]
     (if (empty? ids) tree
       (let [resources {:colors (color-table tree)}]

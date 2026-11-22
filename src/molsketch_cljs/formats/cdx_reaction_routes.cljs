@@ -1,0 +1,174 @@
+(ns molsketch-cljs.formats.cdx-reaction-routes
+  "Recover authoring routes after a native save rewrites the reaction tables."
+  (:require [clojure.set :as set]
+            [molsketch-cljs.model :as m]
+            [molsketch-cljs.reactions :as reactions]
+            [molsketch-cljs.util :as v]))
+
+(def tag-prefix "/molsketch/reaction-route/1/")
+
+(def ^:private roles
+  (vec (concat m/reaction-molecule-roles m/reaction-object-roles
+               m/reaction-condition-roles m/reaction-map-roles)))
+
+(defn- coordinates [document id]
+  (when-let [{:keys [from to pos center]} (or (get-in document [:nodes id]) (get-in document [:objects id]))]
+    (let [points (cond (and from to) [from to] pos [pos] center [center])]
+      (when points (into [] cat points)))))
+
+(defn- print-tag [entry]
+  (str tag-prefix (js/JSON.stringify (clj->js entry))))
+
+(defn tags
+  "Record item positions and neighbours, then save each step's route, rank and ordered role lists."
+  [document]
+  (let [schemes (:schemes (m/retain-schemes document))
+        steps (mapcat val schemes)
+        arrows (mapcat :arrows steps)
+        items (into (sorted-set) (mapcat #(concat (m/step-atoms %) (m/step-objects %))) steps)
+        positions (mapv #(coordinates document %) items)]
+    (when (and (seq steps) (every? seq positions) (apply distinct? arrows) (every? (comp seq :arrows) steps))
+      (concat (map (fn [id position]
+                     (let [rounded (mapv #(js/Math.round (* 1000 %)) position)
+                           neighbours (when (get-in document [:nodes id]) (sort (m/neighbours document id)))]
+                       [id (print-tag [0 id rounded (vec neighbours)])]))
+                   items positions)
+              (for [[scheme route] (sort-by key schemes)
+                    [rank {:keys [arrows] :as step}] (map-indexed vector route)]
+                [(first arrows)
+                 (print-tag [1 (count steps) scheme rank
+                             (mapv (fn [role]
+                                     (let [entries (or (get step role) [])]
+                                       (if (some #{role} m/reaction-condition-roles)
+                                         (mapv #(or (:object %) (:atoms %)) entries)
+                                         entries)))
+                                   roles)])])))))
+
+(defn decode [value]
+  (when (re-matches #"\[[0-9.,eE+\-\[\]]+\]" value)
+    (try (js->clj (js/JSON.parse value)) (catch :default _ nil))))
+
+(defn- offset [recorded current]
+  (when (and (= (count recorded) (count current)) (seq current) (every? js/Number.isFinite recorded))
+    (let [deltas (mapv #(- %1 (/ %2 1000)) current recorded)
+          dx (first deltas)
+          dy (second deltas)]
+      (when (and dy (every? #(<= (abs %) 0.015)
+                            (map - deltas (cycle [dx dy]))))
+        [dx dy]))))
+
+(defn- recorded-step [ids [total scheme rank lists]]
+  (let [ids-in (fn [values] (mapv ids values))
+        conditions (fn [entries] (mapv #(if (vector? %) {:atoms (ids-in %)} {:object (ids %)}) entries))
+        entries (concat (map (partial mapv ids-in) (take 2 lists))
+                        (map ids-in (take 2 (drop 2 lists)))
+                        (map conditions (take 2 (drop 4 lists)))
+                        (map (partial mapv ids-in) (drop 6 lists)))
+        step (zipmap roles entries)]
+    (when (and (every? #(and (integer? %) (<= 0 %)) [total scheme rank])
+               (= (count roles) (count lists))
+               (every? vector? lists)
+               (seq (:arrows step))
+               (or (seq (:reactants step)) (seq (:products step)))
+               (every? some? (concat (m/step-atoms step) (m/step-objects step))))
+      {:total total :scheme scheme :rank rank :step step})))
+
+(defn- resolve-items [document marks]
+  (let [records (group-by (comp first second) (distinct marks))
+        items (for [[recorded [[current [_ position neighbours]] & others]] records
+                    :let [shift (when-not (seq others) (offset position (coordinates document current)))]
+                    :when shift]
+                [recorded current shift neighbours])
+        reference (get (first items) 2)
+        ids (into {} (map (fn [[old current]] [old current])) items)]
+    (when (and (= (count records) (count ids)) (apply distinct? (vals ids))
+               (every? (fn [[_ current shift neighbours]]
+                         (and (every? #(<= (abs %) 0.015) (map - shift reference))
+                              (or (not (get-in document [:nodes current]))
+                                  (= (set (map ids neighbours)) (m/neighbours document current)))))
+                       items))
+      ids)))
+
+(defn- matches-participants? [component-of step]
+  (let [molecules (concat (mapcat step m/reaction-molecule-roles)
+                          (keep :atoms (mapcat step m/reaction-condition-roles)))]
+    (every? (fn [ids]
+              (let [members (set ids)]
+                (every? #(set/subset? (component-of %) members) ids)))
+            molecules)))
+
+(defn- adjacent-shaft? [document saved native]
+  (when (= 1 (count (:arrows saved)) (count (:arrows native)))
+    (let [{:keys [from to] :as original} (get-in document [:objects (first (:arrows saved))])
+          updated (get-in document [:objects (first (:arrows native))])
+          gap (* 0.65 (get-in document [:style :bond-length]))]
+      (and from to (:from updated) (:to updated)
+           (not-any? #(some % [:arc :control :control2 :beziers]) [original updated])
+           (= (:arrow-type original :normal) (:arrow-type updated :normal))
+           (< (v/distance from (:from updated)) gap)
+           (< (v/distance (v/displacement from to) (v/displacement (:from updated) (:to updated))) 0.02)
+           (every? (fn [role]
+                     (let [recorded (reactions/molecule-sets saved role)
+                           assigned (reactions/molecule-sets native role)]
+                       (and (= (empty? recorded) (empty? assigned))
+                            (set/subset? assigned recorded))))
+                   m/reaction-molecule-roles)))))
+
+(defn- substituted-shafts [document recorded native known keyed]
+  ;; ChemDraw sometimes assigns the same participants to a neighbouring parallel arrow.
+  (let [unrecorded (remove #(some known (:arrows %)) native)
+        missing (remove #(keyed (:arrows %)) (map :step recorded))
+        candidates (keep (fn [saved]
+                           (let [[candidate & others] (filter #(adjacent-shaft? document saved %) unrecorded)]
+                             (when (and candidate (empty? others)) (:id candidate))))
+                         missing)]
+    (into #{} (keep (fn [[id count]] (when (= count 1) id))) (frequencies candidates))))
+
+(defn restore [document models marks]
+  (let [marks (group-by (comp first second) marks)
+        ids (resolve-items document (map #(update % 1 subvec 1) (marks 0)))
+        recorded (when ids
+                   (try
+                     (mapv (fn [[owner data]]
+                             (when-let [entry (recorded-step ids (subvec data 1))]
+                               (when (= owner (first (get-in entry [:step :arrows]))) entry)))
+                           (distinct (marks 1)))
+                     (catch :default _ nil)))
+        groups (group-by :scheme recorded)
+        saved (mapv (comp :arrows :step) recorded)
+        known (set (mapcat identity saved))
+        native-steps (mapcat val models)
+        native (filterv #(some known (:arrows %)) native-steps)
+        keyed (group-by :arrows native)
+        damaged? (not= (frequencies saved) (frequencies (map :arrows native)))
+        duplicated? (some #(next %) (vals keyed))]
+    ;; Keep native role and atom-map edits whenever the original arrow owners can be matched.
+    (when (and (seq models) (seq recorded) (every? some? recorded)
+               (every? #(= (count recorded) (:total %)) recorded)
+               (apply distinct? (mapcat identity saved))
+               (every? (fn [entries]
+                         (= (range (count entries)) (sort (map :rank entries)))) (vals groups))
+               (every? #(every? known (:arrows %)) native))
+      (let [substituted (when damaged? (substituted-shafts document recorded native-steps known keyed))
+            component-of (into {} (for [component (m/components document) atom component] [atom component]))
+            native-routes (->> (vals models) (map #(mapv :arrows %)) (filter #(some (partial some known) %)) set)
+            saved-routes (into #{} (map (fn [entries] (mapv (comp :arrows :step) (sort-by :rank entries)))) (vals groups))]
+        (when (and (or damaged? (not= saved-routes native-routes))
+                   (or (not damaged?) duplicated? (seq substituted))
+                   (every? #(matches-participants? component-of (:step %)) recorded))
+          (let [occupied (into (or substituted #{}) (map :id) native)
+                remaining (into {} (keep (fn [[scheme steps]]
+                                           (when-let [steps (not-empty (filterv #(not (occupied (:id %))) steps))]
+                                             [scheme steps]))) models)
+                fresh (volatile! (m/next-id (assoc document :schemes models)))
+                routes (into {} (for [[_ entries] (sort-by key groups)]
+                                  [(vswap! fresh inc)
+                                   (mapv (fn [{:keys [step]}]
+                                           (let [[match & others] (keyed (:arrows step))]
+                                             (if (and match (not damaged?)) match
+                                                 (assoc (merge (when (empty? others) match) step)
+                                                        :id (if (and match (empty? others)) (:id match) (vswap! fresh inc))))))
+                                         (sort-by :rank entries))]))]
+            {:schemes (merge remaining routes)
+             :restored-arrows known
+             :retired-steps (set/difference occupied (into #{} (map :id) (mapcat val routes)))}))))))
