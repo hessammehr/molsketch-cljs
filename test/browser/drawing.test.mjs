@@ -12214,6 +12214,91 @@ test("aim a template attachment past a foreground panel in the same drag", async
   }
 });
 
+test("aim an attached template clear of a nearby atom label", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  await tool("Bond");
+  await drag([400, 240], [436, 240]);
+  await countBonds(1);
+  const target = await point([436, 240]);
+  await tool("Oxygen (O)");
+  await click(517, 270);
+  await tool("Select");
+  await page.mouse.move(...await point([517, 270]));
+  await canvas.press("t");
+  const atom = page.getByRole("dialog", { name: "Edit atom", exact: true });
+  await atom.getByRole("button", { name: "Atom properties" }).click();
+  await atom.getByText("Label typography", { exact: true }).click();
+  await atom.getByRole("textbox", { name: "Label size (pt)" }).fill("18");
+  await atom.getByRole("button", { name: "Apply", exact: true }).click();
+  await atom.waitFor({ state: "detached" });
+  const spectator = canvas.locator("text").filter({ hasText: /^H2O$/ });
+  await spectator.waitFor();
+  const original = await lineGeometry(canvas);
+  const labelGeometry = async () => {
+    const [[x, y]] = await lineGeometry(canvas);
+    return spectator.locator("tspan").evaluateAll((runs, [x, y]) => runs.map(run => [
+      Number(run.getAttribute("font-size")), Number(run.getAttribute("x")) - x, Number(run.getAttribute("y")) - y,
+    ]), [x, y]);
+  };
+  const labelBefore = await labelGeometry();
+  assert.deepEqual(labelBefore.map(run => run[0]), [18, 13.5, 18]);
+
+  await canvas.press("Shift+t");
+  await page.getByRole("dialog", { name: "Drawing templates" }).getByRole("button", { name: "Oxane chair", exact: true }).click();
+  await page.getByRole("button", { name: "Choose join site…", exact: true }).click();
+  const picker = page.getByRole("dialog", { name: "Template join site" });
+  await picker.getByRole("button", { name: "C atom 1", exact: true }).press("Enter");
+  await picker.waitFor({ state: "detached" });
+  const blocker = canvas.locator("[data-ring-contact]");
+  await page.mouse.move(...target);
+  await countBonds(8);
+  await page.mouse.down();
+  await page.mouse.move(...await point([491, 323]), { steps: 4 });
+  await blocker.waitFor({ state: "attached" });
+  await status.getByText(/Template would touch an existing atom label/).waitFor();
+  await countBonds(1);
+  assert.equal(await canvas.locator("[data-template-blocked-edge]").count(), 7);
+  await screenshot(page, "template-label-blocked.png");
+  await page.keyboard.down("Control");
+  await countBonds(8);
+  await blocker.waitFor({ state: "detached" });
+  await screenshot(page, "template-label-override.png");
+  await page.keyboard.up("Control");
+  await blocker.waitFor({ state: "attached" });
+  await countBonds(1);
+  await page.mouse.move(...await point([482, 160]), { steps: 4 });
+  await blocker.waitFor({ state: "detached" });
+  await countBonds(8);
+  const preview = await lineGeometry(canvas);
+  await page.mouse.up();
+  await status.getByText("Attached Oxane chair", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  assert.deepEqual(await labelGeometry(), labelBefore);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(1);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(8);
+  await screenshot(page, "template-label-clear.png");
+
+  const save = format => saveChainFixture(page, tools, "template-label-clear", format);
+  const verify = async () => assert.equal((await save("smiles")).buffer.toString().trim(), "CCC1CCCOC1.O");
+  await verify();
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(8);
+    await spectator.waitFor();
+    const reopened = await labelGeometry();
+    assert.equal(reopened.length, labelBefore.length);
+    reopened.forEach((run, i) => run.forEach((value, axis) => near(value, labelBefore[i][axis], 0.002)));
+    await verify();
+  }
+});
+
 test("join two native molecules with one bond and save one editable connection table", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   const file = tools.getByText("File", { exact: true });

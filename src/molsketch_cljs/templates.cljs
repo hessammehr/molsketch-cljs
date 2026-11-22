@@ -283,9 +283,17 @@
 (defn- transform-strokes [transform strokes]
   (mapv (fn [[axis radius]] [(mapv transform axis) radius]) strokes))
 
-(defn- artwork-obstruction [document strokes]
-  (when-let [objects (not-empty (drawing/foreground-artwork-across document strokes))]
-    {:overlapping-artwork objects :template-edges (mapv first strokes)}))
+(defn- stroke-obstruction [document strokes attached]
+  (let [objects (drawing/foreground-artwork-across document strokes)
+        labels (drawing/atom-labels-across document strokes attached)]
+    (when (or (seq objects) (seq labels))
+      {:overlapping-artwork objects :colliding-atoms labels :template-edges (mapv first strokes)})))
+
+(defn- stroke-obstruction-message [subject obstruction fallback]
+  (cond
+    (seq (:colliding-atoms obstruction)) (str subject " would touch an existing atom label")
+    (seq (:overlapping-artwork obstruction)) (str subject " would overlap foreground artwork")
+    :else fallback))
 
 (defn- attachment-blocked? [points edges occupied bonds start gap]
   (or (some (fn [point]
@@ -337,7 +345,7 @@
                        (for [offset [15 30 45 60 75 90]]
                          (for [direction host-directions sign [-1 1]] (+ direction (* sign offset)))))]
     (reduce (fn [blocked {:keys [transform strokes]}]
-              (if-let [obstruction (when clear? (artwork-obstruction document strokes))]
+              (if-let [obstruction (when clear? (stroke-obstruction document strokes #{target}))]
                 (or blocked {:ring-collision obstruction})
                 (reduced {:transform transform})))
             nil
@@ -363,9 +371,9 @@
                                 {:angle angle :turn turn :axis (:axis branch) :new-bond (:bond branch)
                                  :clear? (or branch (not allow-overlap?))})
           _ (when-not f
-              (throw (ex-info (cond branch "The copied branch would overlap existing artwork"
-                                    ring-collision "Template would overlap foreground artwork"
-                                    :else "Template overlaps nearby artwork · Drag to aim or hold ⌘/Ctrl to place through")
+              (throw (ex-info (stroke-obstruction-message (if branch "The copied branch" "Template") ring-collision
+                                                          (if branch "The copied branch would overlap existing artwork"
+                                                            "Template overlaps nearby artwork · Drag to aim or hold ⌘/Ctrl to place through"))
                               {:atom target :ring-collision ring-collision
                                :feature (if branch :branch-placement :template-attachment)})))
           [added selection ids] (m/append-document document (m/transform-selection fragment #{} f) [0 0])
@@ -403,8 +411,8 @@
                                                                       {:angle angle :turn turn :axis axis :clear? true
                                                                        :new-bond (get-in document [:bonds id])})]
         (when-not transform
-          (throw (ex-info (if ring-collision "The branch would overlap foreground artwork"
-                              "The branch would overlap nearby artwork · Drag from the destination to aim")
+          (throw (ex-info (stroke-obstruction-message "The branch" ring-collision
+                                                      "The branch would overlap nearby artwork · Drag from the destination to aim")
                           {:atom target :ring-collision ring-collision :feature :branch-placement})))
         (let [bond (get-in document [:bonds id])
               ends (mapv #(if (= fixed %) target %) (m/ends bond))
@@ -438,8 +446,8 @@
           (attachment-placement document fragment target anchor
                                 {:angle angle :turn turn :share? true :clear? (not allow-overlap?)})]
       (when-not transform
-        (throw (ex-info (if ring-collision "Template would overlap foreground artwork"
-                            "Template overlaps nearby artwork · Drag to aim or hold ⌘/Ctrl to place through")
+        (throw (ex-info (stroke-obstruction-message "Template" ring-collision
+                                                    "Template overlaps nearby artwork · Drag to aim or hold ⌘/Ctrl to place through")
                         {:atom target :ring-collision ring-collision :feature :template-attachment})))
       (let [[added items ids] (m/append-document document (m/transform-selection fragment #{} transform) [0 0])
             moving (ids [:nodes anchor])
@@ -528,7 +536,7 @@
                              {:enclosed-atoms enclosed})
                            (when-let [found (some #(ring-fills/shape-at document %) interior)]
                              {:occupied-face (:points found)})
-                           (artwork-obstruction document strokes))]
+                           (stroke-obstruction document strokes (set ends)))]
       (assoc details :template-edges edges))))
 
 (defn- pi-ring-site? [document id]
@@ -649,8 +657,7 @@
         (throw (ex-info (cond
                           (:crossing-bonds obstruction) "Template would cross an existing bond"
                           (:enclosed-atoms obstruction) "Template would enclose existing atoms"
-                          (:overlapping-artwork obstruction) "Template would overlap foreground artwork"
-                          :else "A ring already occupies this side")
+                          :else (stroke-obstruction-message "Template" obstruction "A ring already occupies this side"))
                         {:feature :template-fusion :bond target :side side :ring-collision obstruction}))
         (throw (ex-info (if reversed
                           "This template edge cannot fuse with its ends reversed"
@@ -697,8 +704,9 @@
                   (assoc pose :obstruction (fusion-obstruction stationary fragment target pose)))
           {:keys [transform shared ring-orders aromatic-faces]} (first (remove :obstruction poses))]
       (when-not shared
-        (if-let [collision (some (fn [{:keys [obstruction]}] (when (:overlapping-artwork obstruction) obstruction)) poses)]
-          (throw (ex-info "Fused rings would overlap foreground artwork" {:bond target :ring-collision collision}))
+        (if-let [collision (some (fn [{:keys [obstruction]}]
+                                  (when (or (seq (:overlapping-artwork obstruction)) (seq (:colliding-atoms obstruction))) obstruction)) poses)]
+          (throw (ex-info (stroke-obstruction-message "Fused rings" collision nil) {:bond target :ring-collision collision}))
           (throw (ex-info "These edges cannot be fused with matching atoms, bond order and room for both rings" {:bond target}))))
       (let [pairs (into {} (keep (fn [[[kind id] matched]] (when (= kind :nodes) [id matched]))) shared)
             touched (into (set (keys pairs)) (vals pairs))

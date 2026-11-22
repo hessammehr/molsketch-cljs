@@ -387,6 +387,27 @@
         (is (str/includes? (.-message error) "Template would enclose existing atoms"))
         (is (= #{oxygen} (get-in (ex-data error) [:ring-collision :enclosed-atoms])))))))
 
+(deftest template-fusion-checks-label-ink-outside-the-ring
+  (let [[start a] (m/add-atom m/blank [80 80])
+        [ends b] (m/add-atom start [80 94.3984375])
+        seam (m/next-id ends)
+        bare (m/connect ends a b)
+        [crowded oxygen] (m/add-atom bare [112 87] {:elem :O :style {:font-size 18}})
+        fragment (:fragment (templates/find-template :decalin (:style bare)))
+        options {:edge 21 :side :left}
+        clear (templates/fuse bare fragment seam options)
+        forced (templates/fuse crowded fragment seam (assoc options :allow-overlap? true))]
+    (is (= 11 (count (get-in clear [:document :bonds])) (count (get-in forced [:document :bonds]))))
+    (is (= (get-in crowded [:nodes oxygen]) (get-in forced [:document :nodes oxygen])))
+    (try
+      (templates/fuse crowded fragment seam options)
+      (is false "The outside label crosses a newly fused edge")
+      (catch :default error
+        (let [obstruction (:ring-collision (ex-data error))]
+          (is (str/includes? (.-message error) "Template would touch an existing atom label"))
+          (is (= #{oxygen} (:colliding-atoms obstruction)))
+          (is (empty? (:enclosed-atoms obstruction))))))))
+
 (deftest reverse-template-fusion-retains-a-remote-stereocentre
   (async done
     (let [{host :document [seam] :bonds} (construction/ring m/blank {:at [80 90]})

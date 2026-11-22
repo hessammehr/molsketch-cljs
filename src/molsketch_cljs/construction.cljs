@@ -93,17 +93,15 @@
 (defn- ring-artwork-crossings [document edges]
   (drawing/foreground-artwork-across document edges (/ (:line-width (drawing/style document nil)) 2)))
 
-(defn- atoms-on-edges [document edges attachments radius & [check-labels?]]
+(defn- atoms-on-edges [document edges attachments radius]
   (let [bounded (mapv (fn [edge] [edge (v/segment-box edge radius)]) edges)]
     (into #{}
           (for [[id {:keys [pos]}] (:nodes document)
                 :when (not (attachments id))
-                :let [label (when (and check-labels? (seq (drawing/atom-runs document id)))
-                              (vec (mapcat identity (:box (drawing/label-layout document id)))))
-                      boxes (cond-> [(v/segment-box [pos pos] 0)] label (conj label))]
+                :let [point-box (v/segment-box [pos pos] 0)]
                 :when (some (fn [[edge bounds]]
-                              (some #(and (v/boxes-intersect? bounds %)
-                                          (v/stroke-intersects-box? edge radius %)) boxes)) bounded)]
+                              (and (v/boxes-intersect? bounds point-box)
+                                   (v/stroke-intersects-box? edge radius point-box))) bounded)]
             id))))
 
 (defn- enclosed-atoms [document points attachments]
@@ -126,7 +124,8 @@
                              (into atoms (m/component document (first (m/ends (get-in document [:bonds crossing]))))))
                            #{} (crossing-bonds document [seam] bond)))
         enclosed (set/difference enclosed spanning)
-        touching (atoms-on-edges document edges attachments radius true)]
+        touching (into (atoms-on-edges document edges attachments radius)
+                       (drawing/atom-labels-across document (map #(vector % radius) edges) attachments))]
     (cond-> {}
       (seq enclosed) (assoc :enclosed-atoms enclosed)
       (seq touching) (assoc :colliding-atoms touching))))

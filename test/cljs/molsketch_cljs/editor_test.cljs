@@ -1215,14 +1215,14 @@
 (deftest explicit-template-sites-prevent-accidental-free-placement
   (let [template (templates/find-template :decalin m/default-style)
         base (-> m/blank
-                 (assoc :nodes {1 {:pos [70 55]} 2 {:pos [70 71]} 4 {:pos [140 50] :elem :O}})
+                 (assoc :nodes {1 {:pos [70 55]} 2 {:pos [70 71]} 4 {:pos [170 50] :elem :O}})
                  (m/connect 1 2))
         aim [70 63]
         away [120 90]
         armed (-> (e/create base) (e/arm-template template) (e/choose-template-site [:bonds 20]))
         missing (e/pointer-move armed away {})
         click (-> missing (e/pointer-down away {}) (e/pointer-up away {}))
-        wrong-kind (-> armed (e/pointer-down [140 50] {}) (e/pointer-up [140 50] {}))
+        wrong-kind (-> armed (e/pointer-down [170 50] {}) (e/pointer-up [170 50] {}))
         free (e/place-template missing away {:alt true})
         aborted-bypass (-> missing (e/pointer-down away {:alt true}) (e/pointer-up away {}))
         fused (-> missing (e/pointer-down away {}) (e/pointer-move aim {}) (e/pointer-up aim {}))

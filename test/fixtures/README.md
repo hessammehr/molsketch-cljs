@@ -88,6 +88,8 @@ The `caption-leading` sheets pair controlled CDXML input with SVGs exported by C
 
 `ring-around-spectator.cdxml` is the standalone result after aiming a five-membered ring away from an isolated water label. Its regression render keeps the 60° attachment, both regular rings and the original label position.
 
+`template-label-clear.cdxml` records an oxane chair attached by dragging away from a larger water label. The render shows the original ethyl bond, 18 pt lettering with a 13.5 pt subscript and clear space under the template's bold edges.
+
 The tilted arrow sheet checks upright conditions above and below a reshaped shaft, with clearance that accounts for the horizontal text widths.
 
 The formatted atom label sheet lays out pasted isotopes, hydrogen counts, charges and a condensed acid with the same scripts as typed formulas. Its SMILES check covers the two charged atoms and the expanded acid.

@@ -1674,12 +1674,24 @@
                      id)))
            ink))))
 
+(defn- stroke-region [[axis radius]]
+  {:axis axis :radius radius :box (v/segment-box axis radius)})
+
+(defn atom-labels-across [document strokes attached]
+  (let [marks (mapv stroke-region strokes)]
+    (into #{}
+          (for [id (keys (:nodes document))
+                :when (and (not (attached id)) (seq (atom-runs document id)))
+                :let [[[left top] [right bottom]] (:box (label-layout document id))
+                      label {:box [left top right bottom]}]
+                :when (some #(ink-contact? % label) marks)]
+            id))))
+
 (defn foreground-artwork-across
   ([document axes radius]
    (foreground-artwork-across document (map #(vector % radius) axes)))
   ([document strokes]
-   (foreground-artwork-contact document
-     (map (fn [[axis radius]] {:axis axis :radius radius :box (v/segment-box axis radius)}) strokes))))
+   (foreground-artwork-contact document (map stroke-region strokes))))
 
 (defonce ^:private bond-ink-boxes (js/WeakMap.))
 
