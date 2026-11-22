@@ -1983,8 +1983,9 @@
       (when-let [target (some edge-at (distinct [point edge-centre]))]
         (if (= [:bonds target] [(:kind previous) (:target previous)]) previous
           (try
-            (let [joined (templates/fuse-moving-ring base ring target {:fit? true})]
-              (merge joined (reaction-geometry/reflow-edited-participants base (:document joined))))
+            (let [joined (templates/fuse-moving-ring base ring target {:fit? true})
+                  document (mechanism-arrows/reflow-edited-ink base (:document joined))]
+              (merge joined (reaction-geometry/reflow-edited-participants base document)))
             (catch :default error
               {:kind :bonds :target target :error (.-message error)
                :ring-collision (:ring-collision (ex-data error))})))))))

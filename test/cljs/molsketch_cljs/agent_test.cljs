@@ -332,6 +332,61 @@
           (.catch #(is false (str %)))
           (.finally done)))))
 
+(deftest aromatic-five-six-ring-fusion-fits-every-carbon-seam
+  (async done
+    (let [{benzene :document six :atoms six-edges :bonds}
+          (construction/ring m/blank {:at [25 40] :size 6 :alternating? true})
+          {rings :document five :atoms five-edges :bonds}
+          (construction/ring benzene {:at [105 40] :size 5 :alternating? true})
+          donor (first (filter #(= 2 (m/bond-order rings %)) five))
+          pentagon-edges (remove #(contains? (get-in rings [:bonds % :nodes]) donor) five-edges)
+          cases (for [[element aromatic-label] [[:N "[nH]"] [:O "o"] [:S "s"]]
+                      six-edge (take 2 six-edges)
+                      five-edge pentagon-edges
+                      five-stationary? [false true]
+                      :let [document (assoc-in rings [:nodes donor :elem] element)
+                            [target source stationary moving] (if five-stationary?
+                                                                [five-edge six-edge five six]
+                                                                [six-edge five-edge six five])
+                            fixed (m/selected-document document (m/molecular-items document (set stationary)))
+                            fragment (m/selected-document document (m/molecular-items document (set moving)))
+                            adjacent? (some (m/neighbours document donor) (m/ends (get-in rings [:bonds five-edge])))
+                            identity (str "c1ccc2"
+                                          (if adjacent? (str "cc" aromatic-label "c") (str "c" aromatic-label "cc"))
+                                          "2c1")
+                            context {:document document :selection #{} :ids {}}]
+                      merged [(:document (agent/execute context {:op "fuse-rings" :from source :to target}))
+                              (:document (templates/fuse fixed fragment target {:edge source}))]]
+                  (do
+                    (is (= (select-keys (:nodes document) stationary)
+                           (select-keys (:nodes merged) stationary)))
+                    (is (= 10 (count (:bonds merged))))
+                    (is (= 4 (count (filter #(= 2 (:order %)) (vals (:bonds merged))))))
+                    (is (every? #(= 4 (m/bond-order merged %)) (m/ends (get-in document [:bonds target]))))
+                    (-> (js/Promise.all #js [(chemistry/validate-molecule merged) (chemistry/canonical-smiles identity)])
+                        (.then (fn [[actual expected]] (is (= expected (:smiles actual))))))))]
+      (-> (js/Promise.all (into-array cases))
+          (.catch #(is false (str %)))
+          (.finally done)))))
+
+(deftest aromatic-five-ring-fusion-requires-a-complete-pi-matching
+  (async done
+    (let [{furan :document furan-atoms :atoms furan-edges :bonds}
+          (construction/ring m/blank {:at [25 40] :size 5 :alternating? true})
+          {rings :document thiophene-atoms :atoms thiophene-edges :bonds}
+          (construction/ring furan {:at [105 40] :size 5 :alternating? true})
+          document (-> rings (assoc-in [:nodes (peek furan-atoms) :elem] :O)
+                       (assoc-in [:nodes (peek thiophene-atoms) :elem] :S))
+          context {:document document :selection #{} :ids {}}
+          operation {:op "fuse-rings" :to (second furan-edges)}
+          fused (:document (agent/execute context (assoc operation :from (first thiophene-edges))))]
+      (is (thrown-with-msg? js/Error #"These edges cannot be fused"
+            (agent/execute context (assoc operation :from (second thiophene-edges)))))
+      (-> (chemistry/validate-molecule fused)
+          (.then (fn [result] (is (= {:smiles "c1cc2cocc2s1" :atoms 8 :bonds 9} result))))
+          (.catch #(is false (str %)))
+          (.finally done)))))
+
 (deftest fusion-keeps-rejecting-incompatible-nonaromatic-rings
   (let [{fixed :document fixed-edges :bonds}
         (construction/ring m/blank {:at [25 40] :size 8 :alternating? true})

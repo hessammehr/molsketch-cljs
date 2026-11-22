@@ -2646,6 +2646,99 @@ test("fuse rings by dragging from an off-centre grip onto the exposed seam", asy
   }
 });
 
+test("fuse a drawn pyrrole onto benzene without invalid junction carbons", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  await tool("Benzene");
+  await click(254, 263);
+  await tool("5-ring");
+  await page.keyboard.down("Shift");
+  await click(565, 263);
+  await page.keyboard.up("Shift");
+  await countBonds(11);
+  const edges = await canvas.locator("[data-bond]").evaluateAll(bonds => bonds.map(bond => {
+    const [line, ...others] = bond.querySelectorAll("line");
+    const ends = [[line.x1.baseVal.value, line.y1.baseVal.value], [line.x2.baseVal.value, line.y2.baseVal.value]]
+      .map(pos => new DOMPoint(...pos).matrixTransform(line.getScreenCTM())).map(({x, y}) => [x, y]);
+    return { order: 1 + others.length, ends,
+      center: ends[0].map((coord, i) => (coord + ends[1][i]) / 2) };
+  }));
+  const target = edges.slice(0, 6).find(edge => edge.order === 1 && Math.abs(edge.ends[1][1] - edge.ends[0][1]) > 5);
+  const pentagon = edges.slice(6);
+  const samePoint = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.2;
+  const alkeneEnds = pentagon.filter(edge => edge.order === 2).flatMap(edge => edge.ends);
+  assert.equal(alkeneEnds.length, 4);
+  const donor = pentagon.flatMap(edge => edge.ends).find(end => alkeneEnds.every(other => !samePoint(end, other)));
+  const source = pentagon.find(edge => edge.order === 1 && edge.ends.every(end => !samePoint(end, donor)));
+  assert.ok(donor && source && target);
+
+  await tool("Select");
+  await page.mouse.move(...donor);
+  await canvas.press("n");
+  await canvas.locator("text").filter({ hasText: /^(NH|HN)$/ }).waitFor();
+  const save = format => saveChainFixture(page, tools, "pyrrole-fusion", format);
+  assert.equal((await save("smiles")).buffer.toString().trim(), "c1cc[nH]c1.c1ccccc1");
+  await tool("Ring fill");
+  await fillColour(tools, "#E1ECF3");
+  await click(565, 263);
+  await fillColour(tools, "#E7EEE1");
+  await click(254, 263);
+  const fills = canvas.locator("[data-ring-fill]");
+  await fills.nth(1).waitFor();
+  await tool("Select");
+  const before = await lineGeometry(canvas);
+  const seam = canvas.locator('[data-ring-join="ready"]');
+  const aim = async () => {
+    await page.mouse.move(...source.center);
+    await page.mouse.down();
+    await page.mouse.move(...target.center, { steps: 7 });
+    await seam.waitFor();
+    await status.getByText(/Alternating bonds adjust/).waitFor();
+    await countBonds(10);
+  };
+  await page.mouse.dblclick(...source.center);
+  await aim();
+  await screenshot(page, "pyrrole-fusion-preview.png");
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await countBonds(11);
+  assert.deepEqual(await lineGeometry(canvas), before);
+
+  await aim();
+  await page.mouse.up();
+  await status.getByText("Rings fused", { exact: true }).waitFor();
+  await countBonds(10);
+  await fills.nth(1).waitFor();
+  const after = await lineGeometry(canvas);
+  const identity = "c1ccc2c[nH]cc2c1";
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(11);
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(10);
+  assert.deepEqual(await lineGeometry(canvas), after);
+  await click(810, 435);
+  await screenshot(page, "pyrrole-fusion.png");
+  await save("cdxml");
+  await page.mouse.move(...await point([254, 263]));
+  await canvas.press("m");
+  const circles = canvas.locator("circle[data-delocalized], [data-delocalized] circle");
+  await circles.nth(1).waitFor();
+  await screenshot(page, "pyrrole-fusion-circles.png");
+  const file = tools.getByText("File", { exact: true });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await saveChainFixture(page, tools, "pyrrole-fusion-circles", format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(10);
+    await fills.nth(1).waitFor();
+    await circles.nth(1).waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("fuse independently drawn aromatic rings from their single strokes", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   await tool("Benzene");

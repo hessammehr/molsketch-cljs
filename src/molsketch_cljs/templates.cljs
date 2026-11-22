@@ -521,9 +521,15 @@
                       id))))
           (dissoc (:bonds document) target))))
 
-(defn- fusion-obstruction [document fragment target {:keys [edge transform sides interior to-local]}]
+(defn- apply-cycle-orders [document orders]
+  (reduce-kv (fn [doc id order]
+               (m/edit-bond doc id {:order order :double-side nil :display2 nil}))
+             document orders))
+
+(defn- fusion-obstruction [document fragment target {:keys [edge transform sides interior to-local moving-orders]}]
   (let [ends (m/ends (get-in document [:bonds target]))
         occupied (some (ring-fills/edge-faces document ends) sides)
+        fragment (apply-cycle-orders fragment moving-orders)
         strokes (transform-strokes transform (fragment-strokes fragment (vals (dissoc (:bonds fragment) edge))))
         edges (mapv first strokes)]
     (when-let [details (or (when occupied {:occupied-face (:points occupied)})
@@ -539,43 +545,66 @@
                            (stroke-obstruction document strokes (set ends)))]
       (assoc details :template-edges edges))))
 
-(defn- pi-ring-site? [document id]
+(defn- pi-ring-demand [document id]
   (let [{:keys [elem charge radical valence hydrogen-count] :or {elem :C} :as node}
         (get-in document [:nodes id])
-        capacity ({:C 4 :N 3} elem)
         order (m/bond-order document id)
-        bonds (m/incident-bonds document id)]
-    (and capacity (atoms/simple-label? node) (nil? valence)
-         (zero? (or charge 0)) (zero? (or radical 0))
-         (= order (inc (count bonds)))
-         (<= (+ order (or hydrogen-count 0)) capacity)
-         (every? #(#{1 2} (fusion-bond-order %)) bonds))))
+        bonds (m/incident-bonds document id)
+        demand (- order (count bonds))
+        capacity (case demand
+                   0 ({:N 3 :O 2 :S 2} elem)
+                   1 ({:C 4 :N 3} elem)
+                   nil)]
+    (when (and capacity (atoms/simple-label? node) (nil? valence)
+               (zero? (or charge 0)) (zero? (or radical 0))
+               (<= (+ order (or hydrogen-count 0)) capacity)
+               (every? #(and (#{1 2} (fusion-bond-order %)) (not (:query-order %)) (not (m/dative-bond? %))) bonds))
+      demand)))
 
-(defn- alternating-six-ring [document edge]
-  (some (fn [{:keys [face]}]
-          (when (and (= 6 (count face)) (every? #(pi-ring-site? document %) face))
-            (let [ids (mapv #(apply construction/edge-id document %) (aromatic/paired face))
-                  bonds (mapv (:bonds document) ids)
-                  orders (mapv fusion-bond-order bonds)]
-              (when (and (every? #{1 2} orders)
-                         (every? (fn [[a b]] (not= a b)) (aromatic/paired orders))
-                         (not-any? #(pos? (:mol-stereo % 0)) bonds))
-                {:face face :orders (zipmap ids orders)}))))
-        (vals (ring-fills/edge-faces document (m/ends (get-in document [:bonds edge]))))))
+(defn- aromatic-fusion-ring [document edge]
+  (let [seam (m/ends (get-in document [:bonds edge]))]
+    (some (fn [{:keys [face]}]
+            (when (#{5 6} (count face))
+              (let [demands (mapv #(pi-ring-demand document %) face)
+                    pi-sites (into #{} (keep (fn [[atom demand]] (when (= 1 demand) atom))) (map vector face demands))
+                    bonds (select-keys (:bonds document) (map #(apply construction/edge-id document %) (aromatic/paired face)))
+                    double-ends (frequencies (mapcat :nodes (filter #(= 2 (:order %)) (vals bonds))))]
+                (when (and (= (if (= 6 (count face)) {1 6} {0 1, 1 4}) (frequencies demands))
+                           (every? pi-sites seam)
+                           (every? (fn [[atom demand]] (= demand (get double-ends atom 0))) (map vector face demands))
+                           (not-any? #(pos? (:mol-stereo % 0)) (vals bonds)))
+                  {:face face :pi-sites pi-sites :bonds bonds}))))
+          (vals (ring-fills/edge-faces document seam)))))
 
-(defn- fusion-phase [order edge orders]
-  ;; Orient the moving ring's pi bonds so both shared atoms get their double
-  ;; bond from the fixed ring. The old moving seam is discarded on merge.
-  (let [flip? (= 1 (orders edge))]
-    (into {} (for [[id before] orders
-                   :let [after (cond (= id edge) order flip? (- 3 before) :else before)]
-                   :when (not= before after)]
-               [id after]))))
+(defn- pi-matchings [neighbours remaining]
+  (if-let [site (first (sort remaining))]
+    (for [other (sort (filter remaining (neighbours site)))
+          matching (pi-matchings neighbours (disj remaining site other))]
+      (conj matching #{site other}))
+    [#{}]))
 
-(defn- apply-cycle-orders [document orders]
-  (reduce-kv (fn [doc id order]
-               (m/edit-bond doc id {:order order :double-side nil :display2 nil}))
-             document orders))
+(defn- changed-cycle-orders [bonds edges doubles]
+  (into {} (for [[id pair] edges
+                 :let [order (if (doubles pair) 2 1)]
+                 :when (not= order (get-in bonds [id :order] 1))]
+             [id order])))
+
+(defn- fused-pi-orders [fixed moving stationary-ends moving-ends edge]
+  (let [fixed-node #(vector :fixed %)
+        shared (zipmap moving-ends (map fixed-node stationary-ends))
+        moving-node #(get shared % [:moving %])
+        edges (fn [bonds node] (update-vals bonds #(into #{} (map node) (:nodes %))))
+        fixed-edges (edges (:bonds fixed) fixed-node)
+        moving-edges (edges (dissoc (:bonds moving) edge) moving-node)
+        neighbours (aromatic/adjacency (concat (vals fixed-edges) (vals moving-edges)))
+        pi-sites (into (set (map fixed-node (:pi-sites fixed))) (map moving-node) (:pi-sites moving))]
+    ;; Count the seam once and give each pi site exactly one double bond.
+    ;; Keep the stationary bond orders whenever the full fused system permits it.
+    (first
+     (sort-by (juxt (comp count :fixed-orders) (comp count :moving-orders))
+              (for [doubles (pi-matchings neighbours pi-sites)]
+                {:fixed-orders (changed-cycle-orders (:bonds fixed) fixed-edges doubles)
+                 :moving-orders (changed-cycle-orders (:bonds moving) moving-edges doubles)})))))
 
 (defn- ring-circle [document face]
   (some (fn [system] (when (= (set face) (set (:boundary system))) system))
@@ -605,24 +634,30 @@
         ends (m/ends host)]
     (when-not (and order (<= order 2) (> (apply v/distance (map #(get-in document [:nodes % :pos]) ends)) 1e-8))
       (throw (ex-info "Choose a single, double or aromatic bond with a visible span to fuse the template" {:bond target})))
-    (let [fixed-ring (when (#{1 2} order) (alternating-six-ring document target))]
+    (let [fixed-ring (when (#{1 2} order) (aromatic-fusion-ring document target))]
       (for [edge-id (if edge [edge] (sort (keys (:bonds fragment))))
-            :let [moving-ring (when fixed-ring (alternating-six-ring fragment edge-id))
-                  match (fusion-edge fragment (get (:orders moving-ring) edge-id order) edge-id)]
+            :let [moving-ring (when fixed-ring (aromatic-fusion-ring fragment edge-id))
+                  moving-order (fusion-bond-order (get-in fragment [:bonds edge-id]))
+                  match (fusion-edge fragment (if moving-ring moving-order order) edge-id)]
             :when match
-            :let [orders (when moving-ring (fusion-phase order edge-id (:orders moving-ring)))
-                  prepared (if (seq orders) (apply-cycle-orders fragment orders) fragment)]
             host-ends [ends (vec (rseq ends))]
             :let [signatures (mapv #(fusion-atom document %) host-ends)
                   local (:ends match)]
-            :when (and (every? some? signatures) (= signatures (mapv #(fusion-atom prepared %) local))
+            :when (and (every? some? signatures) (= signatures (mapv #(fusion-atom fragment %) local))
                        (every? true? (map (fn [a b]
-                                            (<= (- (m/bond-order prepared a) order)
-                                                (construction/available-hydrogens document b))) local host-ends)))
+                                            (let [room (construction/available-hydrogens document b)]
+                                              (if moving-ring
+                                                (and (pos? room) (pos? (construction/available-hydrogens fragment a)))
+                                                (<= (- (m/bond-order fragment a) order) room))))
+                                          local host-ends)))
+            :let [phases (when moving-ring (fused-pi-orders fixed-ring moving-ring host-ends local edge-id))]
+            :when (or (nil? moving-ring) phases)
             :let [pose (fusion-pose document fragment target host-ends match)] :when pose]
-        (cond-> pose
-          (seq orders) (assoc :ring-orders orders)
-          moving-ring (assoc :aromatic-faces [(:face fixed-ring) (:face moving-ring)]))))))
+        (if moving-ring
+          (assoc (merge pose phases) :aromatic-faces [(:face fixed-ring) (:face moving-ring)]
+                 :rephased? (boolean (or (seq (:fixed-orders phases)) (seq (:moving-orders phases))
+                                         (not= order moving-order))))
+          pose)))))
 
 (defn- choose-fusion [document fragment reflected target {:keys [edge side reversed? allow-overlap?]}]
   (let [matching (fn [candidate]
@@ -651,7 +686,7 @@
                    (choose-fusion document fragment reflected target
                                   (assoc options :edge edge :side side :reversed? (not reversed?))))
         {:keys [fragment pose blocked]} (or reversed original)
-        {:keys [transform shared side ring-orders aromatic-faces]} pose]
+        {:keys [transform shared side fixed-orders moving-orders aromatic-faces]} pose]
     (when-not pose
       (if-let [{:keys [obstruction side]} blocked]
         (throw (ex-info (cond
@@ -663,8 +698,8 @@
                           "This template edge cannot fuse with its ends reversed"
                           "Choose a compatible template ring edge with matching atoms and bond order, and room for the new bonds")
                         {:bond target}))))
-    (let [placed (-> (m/transform-selection fragment #{} transform) (apply-cycle-orders ring-orders))
-          [appended selection ids] (m/append-document document placed [0 0] shared)
+    (let [placed (-> (m/transform-selection fragment #{} transform) (apply-cycle-orders moving-orders))
+          [appended selection ids] (m/append-document (apply-cycle-orders document fixed-orders) placed [0 0] shared)
           appended (or (preserve-fused-circle appended document fragment aromatic-faces #(ids [:nodes %])) appended)]
       {:document (m/retain-groups appended) :selection selection :fusion target :side side})))
 
@@ -702,7 +737,7 @@
               (throw (ex-info "Both ring edges need the same bond length or an explicit fit" {:bond target})))
           poses (for [pose (fusion-poses stationary fragment target edge) :when (not= inside (:side pose))]
                   (assoc pose :obstruction (fusion-obstruction stationary fragment target pose)))
-          {:keys [transform shared ring-orders aromatic-faces]} (first (remove :obstruction poses))]
+          {:keys [transform shared fixed-orders moving-orders aromatic-faces rephased?]} (first (remove :obstruction poses))]
       (when-not shared
         (if-let [collision (some (fn [{:keys [obstruction]}]
                                   (when (or (seq (:overlapping-artwork obstruction)) (seq (:colliding-atoms obstruction))) obstruction)) poses)]
@@ -711,11 +746,12 @@
       (let [pairs (into {} (keep (fn [[[kind id] matched]] (when (= kind :nodes) [id matched]))) shared)
             touched (into (set (keys pairs)) (vals pairs))
             touched-items (into (into #{[:bonds edge] [:bonds target]} (map #(vector :nodes %)) touched)
-                                (map #(vector :bonds %)) (keys ring-orders))
+                                (map #(vector :bonds %)) (concat (keys fixed-orders) (keys moving-orders)))
             _ (when (some #(and (#{:unsupported-chemistry :unsupported-mol} (:kind %))
                                 (or (nil? (:items %)) (some touched-items (:items %)))) (:warnings document))
                 (throw (ex-info "Resolve the source atom or bond annotations before fusing rings" {:bond target})))
-            merged (-> document (m/transform-selection items transform) (apply-cycle-orders ring-orders)
+            merged (-> document (m/transform-selection items transform)
+                       (apply-cycle-orders fixed-orders) (apply-cycle-orders moving-orders)
                        (m/merge-atom-pairs pairs {edge target}))
             merged (or (preserve-fused-circle merged stationary fragment aromatic-faces #(get pairs % %)) merged)
             step-ids #(into #{} (mapcat (fn [[scheme steps]] (map (fn [step] [scheme (:id step)]) steps))) (:schemes %))]
@@ -723,5 +759,5 @@
                   (not= (step-ids document) (step-ids merged)))
           (throw (ex-info "Fusing these rings would remove an existing reaction or repeat unit" {:bond target})))
         (cond-> {:document merged :selection (m/molecular-items merged (m/component merged to))
-                 :target target :kind :bonds :shared shared :rephased? (boolean (seq ring-orders))}
+                 :target target :kind :bonds :shared shared :rephased? rephased?}
           resize? (assoc :fit-scale (/ new-length old-length)))))))
