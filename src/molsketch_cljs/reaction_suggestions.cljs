@@ -7,7 +7,7 @@
             [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.util :as v]))
 
-(defn- reaction-span [{:keys [kind from to arrow-type line-type head no-go] :as arrow}]
+(defn reaction-span [{:keys [kind from to arrow-type line-type head no-go] :as arrow}]
   (when (and (= kind :arrow) from to
              (reactions/participant-arrow-types (or arrow-type :normal))
              (not= :wavy line-type) (not= :none head)
@@ -109,7 +109,7 @@
 (defn direct-roles [{:keys [shafts entries unit plus-boxes]} id roles fitted tail head]
   ;; A clear lane can extend an explicit pick. It cannot replace the picked molecule.
   (let [reading (when (and (seq plus-boxes) fitted)
-                  (read-arrow {:arrows [id]} (assoc shafts id (shaft fitted)) entries unit true))
+                  (read-arrow {:arrows [id]} (assoc shafts id (reaction-span fitted)) entries unit true))
         sides (for [[role atoms] (map vector roles [tail head])
                     :let [chosen (vec (sort atoms))
                           {:keys [molecules pluses]} (get reading role)]]

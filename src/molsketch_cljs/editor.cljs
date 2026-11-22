@@ -1229,12 +1229,6 @@
              (not ((:claimed-objects (separator-context document)) id)))
     {:id id :box (drawing/bounds document [] [id])}))
 
-(defn- reaction-drag-context [document]
-  (let [boxes (reaction-geometry/participant-boxes document)]
-    {:boxes boxes :unit (:bond-length (drawing/style document {}))
-     :reading (delay (reaction-suggestions/direct-context document boxes))
-     :conditions (delay (reaction-geometry/new-arrow-condition-context document boxes))}))
-
 (defn- selected-overlap [state document pressed point modifiers]
   (let [items (:selection state)]
     (when (and (= :objects (first pressed)) (#{:select :lasso} (:tool state))
@@ -1305,6 +1299,8 @@
                           (reaction-geometry/participant doc (reaction-target doc point (get-in state [:view :zoom]))))
         reaction-end (when (= mode :arrow-handle)
                        (reaction-geometry/reaction-end doc (first handle) (second handle)))
+        link-existing? (and (= mode :arrow-handle) (#{:from :to} (second handle))
+                            (reaction-edit/linkable-arrow? doc (first handle)))
         carries-conditions? (and (= mode :arrow-handle)
                                  (not= #{target} (reaction-geometry/with-conditions doc #{target})))]
     (let [state (cond-> (assoc state :selection selection
@@ -1329,8 +1325,9 @@
                                   (= mode :bridge) (assoc :bridge-start (or (get-in state [:bridge :start]) (bridge-atom target)))
                                   (= mode :bond) (assoc :bond-properties (:bond-properties state {:order 1 :display :solid}))
                                   (and (= mode :bond) (= :bonds (first target))) (assoc :painted-bonds #{(second target)})
-                                  reaction-drag? (assoc :reaction-source reaction-source
-                                                        :reaction-context (delay (reaction-drag-context doc)))
+                                  reaction-drag? (assoc :reaction-source reaction-source)
+                                  (or reaction-drag? link-existing?)
+                                  (assoc :reaction-context (delay (reaction-edit/direct-link-context doc)))
                                   reaction-end (assoc :reaction-end reaction-end)
                                   carries-conditions? (assoc :carries-conditions? true)
                                   grip (assoc :frame frame :grip grip)))
@@ -2061,21 +2058,6 @@
       (let [arrow (assoc arrow :from start :to end)]
         (arrows/set-handle arrow :bend (arrows/bend-point arrow requested))))))
 
-(defn- reaction-link-preview [document {:keys [boxes reading conditions]} id arrow tail head]
-  (let [link (reaction-geometry/arrow-between document boxes tail head arrow)
-        reading @reading
-        roles (reaction-suggestions/direct-roles reading id (reactions/endpoint-roles arrow) (:arrow link) tail head)
-        participants (for [[kind role] [[:reactant :reactants] [:product :products]]
-                           atoms (get roles role)]
-                       {:kind kind :item atoms :box (boxes (set atoms))})
-        separators (for [id (:pluses roles)]
-                     {:kind :separator :item id :box (get-in reading [:plus-boxes id])})
-        nearby (when-let [arrow (:arrow link)] (reaction-geometry/new-arrow-conditions document @conditions arrow roles))
-        highlights (for [{:keys [role entry box]} nearby]
-                     {:kind role :item (or (:object entry) (:atoms entry)) :box box})]
-    (assoc link :roles (reduce (fn [result {:keys [role entry]}] (update result role (fnil conj []) entry)) roles nearby)
-           :highlights (into (vec participants) (concat separators highlights)))))
-
 (defn- preview-arrow-drag [state base start end modifiers view]
   (let [id (m/next-id base)
         type (:arrow-style state :normal)
@@ -2095,7 +2077,7 @@
                                (or (reaction-geometry/participant base (reaction-target base end (:zoom view)))
                                    (reaction-geometry/participant-beyond boxes unit end start)))]
                  (when (and product (not= source product))
-                   (reaction-link-preview base context id arrow source product))))
+                   (reaction-edit/preview-direct-link base context id arrow source product))))
         error (:error snapped)
         preview (if (or error (:error link)) base (assoc-in base [:objects id] (:arrow link arrow)))]
     (update state :gesture assoc :preview preview :curve-contacts (:contacts snapped)
@@ -2127,7 +2109,23 @@
         (v/translate point (v/scale normal (- (snap rise) rise))))
       point)))
 
-(defn- preview-arrow-handle [state {:keys [base handle view reaction-end reaction-link carries-conditions?]} delta modifiers]
+(defn- endpoint-participant [base {:keys [boxes unit]} arrow end zoom]
+  (let [opposite ({:to :from :from :to} end)
+        point (arrow end)]
+    (or (reaction-geometry/participant base (reaction-target base point zoom))
+        (reaction-geometry/participant-beyond boxes unit point (arrow opposite)))))
+
+(defn- preview-existing-link [base context id end proposed zoom previous]
+  (let [arrow (get-in base [:objects id])
+        fixed ({:to :from :from :to} end)
+        moved (endpoint-participant base context proposed end zoom)
+        stationary (endpoint-participant base context arrow fixed zoom)]
+    (when (and moved stationary)
+      (let [[tail head :as endpoints] (if (= end :to) [stationary moved] [moved stationary])]
+        (if (= endpoints (:endpoints previous)) previous
+          (assoc (reaction-edit/preview-existing-link base context id tail head) :endpoints endpoints))))))
+
+(defn- preview-arrow-handle [state {:keys [base handle view reaction-end reaction-link reaction-context carries-conditions?]} delta modifiers]
   (let [[id end grip] handle
         arrow (get-in base [:objects id])
         point (v/translate grip delta)
@@ -2154,15 +2152,24 @@
         updated (if (and (seq (:anchors updated)) (not (or (#{:from :to} end) (:align modifiers))))
                   (mechanism-arrows/fit-attached-heads base updated)
                   updated)
-        preview (if curve-error base
-                  (or (:document linked) (reaction-geometry/update-arrow base id updated (not (:alt modifiers)))))]
+        linking? (and reaction-context (:align modifiers) (not (:alt modifiers))
+                      (> (* (:zoom view) (v/len delta)) 3))
+        new-link (when linking?
+                   (preview-existing-link base @reaction-context id end updated (:zoom view) reaction-link))
+        linked (or linked new-link)
+        preview (cond
+                  (or curve-error (:error new-link)) base
+                  new-link (assoc-in base [:objects id] (:arrow new-link))
+                  :else (or (:document linked) (reaction-geometry/update-arrow base id updated (not (:alt modifiers)))))]
     (update state :gesture assoc :preview preview :curve-contacts (when contact [(:point contact)])
             :curve-error curve-error :reaction-link linked
             :drag-hint (cond (and (:alt modifiers) carries-conditions?) "Conditions stay in place · Release Alt to carry them"
                              (and (:alt modifiers) reaction-end) "Free endpoint · Release Alt to reconnect"
                              (:error linked) (str (:error linked)
-                                                  (if (= scope :route) " · Release ⌘/Ctrl for this step"
-                                                    " · Alt places the endpoint freely"))
+                                                  (cond new-link " · Release ⌘/Ctrl to move freely"
+                                                        (= scope :route) " · Release ⌘/Ctrl for this step"
+                                                        :else " · Alt places the endpoint freely"))
+                             new-link "Release to link the existing arrow · Release ⌘/Ctrl to move freely"
                              (:unchanged? linked) "Release to keep this link · Alt places the endpoint freely"
                              (:rejoining? linked) "Release to refit the arrow · Alt places the endpoint freely"
                              (:route-count linked) (str "Release to replace the molecule in " (:route-count linked)
@@ -2177,8 +2184,10 @@
                              (and (= end :bend) (nil? (:arc updated))) "Straight · ⌘/Ctrl frees the bend"
                              curve-error (str curve-error " · ⌘/Ctrl moves freely")
                              attached "Release to attach this arrow end · ⌘/Ctrl moves freely"
+                             linking? "Point at a molecule with the other end near its partner to link a step"
                              (and curve-end? (:align modifiers)) "Free endpoint · Release ⌘/Ctrl to snap"
                              curve-end? "Drag onto an atom, bond or lone pair to attach this arrow end"
+                             reaction-context "Drag to move the endpoint · ⌘/Ctrl links a reaction step"
                              carries-conditions? "Conditions move with the arrow · Alt keeps them in place"))))
 
 (defn graft-ring [state size alternating? flip? & [target]]
@@ -2480,12 +2489,9 @@
                        (assoc :message (:error bridge-result)))
       :else (assoc (cancel state) :message "Start on an atom"))))
 
-(defn- commit-reaction-arrow [state document id {:keys [roles]}]
-  (let [step (reactions/normalize-step (assoc roles :arrows [id]))
-        step (cond-> step (reactions/single-participant-arrow document step) (assoc :follow-participants? true))
-        {:keys [scheme steps attachment-warning]}
-        (reaction-edit/attach-inferred {:base document :steps [step] :active 0})]
-    (assoc (commit state (reactions/apply-draft document scheme steps))
+(defn- commit-reaction-arrow [state document id link]
+  (let [{:keys [document attachment-warning]} (reaction-edit/apply-direct-link document id link)]
+    (assoc (commit state document)
            :message (if attachment-warning "Reaction step linked in a separate scheme" "Reaction step linked"))))
 
 (defn- finish-element [state]
@@ -2551,6 +2557,7 @@
                                           (> (* (v/distance start point) (get-in state [:view :zoom])) 0.25))]
                       (cond
                         error (assoc (cancel state) :message error)
+                        (and moved? (:endpoints link)) (commit-reaction-arrow state doc id link)
                         (and moved? link (not (:unchanged? link)))
                         (assoc (commit state doc) :message
                                (if-let [steps (:route-count link)]

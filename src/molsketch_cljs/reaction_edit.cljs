@@ -2,10 +2,13 @@
   "Draft operations for editing a reaction scheme by picking existing artwork."
   (:require [clojure.set :as set]
             [molsketch-cljs.atom-mapping :as mapping]
+            [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.reaction-geometry :as geometry]
             [molsketch-cljs.reaction-layout :as layout]
             [molsketch-cljs.reaction-suggestions :as suggestions]
-            [molsketch-cljs.reactions :as reactions]))
+            [molsketch-cljs.reactions :as reactions]
+            [molsketch-cljs.util :as v]))
 
 (def step-items reactions/step-items)
 
@@ -154,6 +157,50 @@
           (assoc draft :scheme id :steps ordered :active index
                  :suggestion "New steps join the existing scheme. Enter applies the scheme."))))
     draft))
+
+(defn linkable-arrow? [document id]
+  (let [arrow (get-in document [:objects id])]
+    (and (suggestions/reaction-span arrow) (empty? (:anchors arrow))
+         (nil? (reactions/linked-step document id)))))
+
+(defn direct-link-context [document]
+  (let [boxes (geometry/participant-boxes document)]
+    {:boxes boxes :unit (:bond-length (drawing/style document {}))
+     :reading (delay (suggestions/direct-context document boxes))
+     :conditions (delay (geometry/new-arrow-condition-context document boxes))}))
+
+(defn preview-direct-link [document {:keys [boxes reading conditions]} id arrow tail head]
+  (let [link (geometry/arrow-between document boxes tail head arrow)
+        reading @reading
+        roles (suggestions/direct-roles reading id (reactions/endpoint-roles arrow) (:arrow link) tail head)
+        participants (for [[kind role] [[:reactant :reactants] [:product :products]]
+                           atoms (get roles role)]
+                       {:kind kind :item atoms :box (boxes (set atoms))})
+        separators (for [id (:pluses roles)]
+                     {:kind :separator :item id :box (get-in reading [:plus-boxes id])})
+        nearby (when-let [arrow (:arrow link)] (geometry/new-arrow-conditions document @conditions arrow roles))
+        highlights (for [{:keys [role entry box]} nearby]
+                     {:kind role :item (or (:object entry) (:atoms entry)) :box box})]
+    (assoc link :roles (reduce (fn [result {:keys [role entry]}] (update result role (fnil conj []) entry)) roles nearby)
+           :highlights (into (vec participants) (concat separators highlights)))))
+
+(defn preview-existing-link [document {:keys [boxes] :as context} id tail head]
+  (cond
+    (not (linkable-arrow? document id)) {:error "Choose a free reaction arrow"}
+    (not (and (boxes tail) (boxes head))) {:error "Choose a molecule at each arrow end"}
+    (= tail head) {:error "Choose a different molecule at each arrow end"}
+    :else
+    (let [arrow (m/fit-arrow-ends (get-in document [:objects id])
+                                 (mapv #(v/box-center (boxes %)) [tail head]))]
+      (preview-direct-link document context id arrow tail head))))
+
+(defn apply-direct-link [document id {:keys [arrow roles]}]
+  (let [document (assoc-in document [:objects id] arrow)
+        step (reactions/normalize-step (assoc roles :arrows [id]))
+        step (cond-> step (reactions/single-participant-arrow document step) (assoc :follow-participants? true))
+        {:keys [scheme steps attachment-warning]}
+        (attach-inferred {:base document :steps [step] :active 0})]
+    {:document (reactions/apply-draft document scheme steps) :attachment-warning attachment-warning}))
 
 (defn map-steps [{:keys [base steps] :as draft} eligible?]
   (assoc draft :steps

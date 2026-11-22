@@ -456,19 +456,20 @@
 (defn new-arrow-conditions [document {:keys [conditions destinations]} arrow roles]
   (when-let [frame (arrow-frame document arrow)]
     (let [unit (:bond-length (drawing/style document arrow))
+          target {:frame frame :slices (shaft-slices arrow frame)}
           participants (into #{} cat (mapcat roles m/reaction-molecule-roles))]
       (sort-by :along
                (for [{:keys [entry box] :as condition} conditions
                      :when (not-any? participants (:atoms entry))
                      :let [point (v/box-center box)
-                           target (condition-at-point point {:frame frame} unit)
+                           nearby-shaft (condition-at-point point target unit)
                            {:keys [inside side along]} (projected-box frame box)]
                      ;; Keep the authored pose and only predict a role for clear, local artwork.
-                     :when (and target (< 0 (first along) (second along) (:length frame))
+                     :when (and nearby-shaft (< 0 (first along) (second along) (:length frame))
                                 (>= inside (+ (shaft-edge frame side) (* 0.12 unit)))
                                 (not-any? (fn [other]
                                             (when-let [nearby (condition-at-point point other unit)]
-                                              (<= (:distance nearby) (+ (:distance target) (* 0.2 unit)))))
+                                              (<= (:distance nearby) (+ (:distance nearby-shaft) (* 0.2 unit)))))
                                           destinations))]
                  (assoc condition :role (if (= side (:above-side frame)) :above :below)
                         :along (first along)))))))

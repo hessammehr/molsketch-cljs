@@ -18571,6 +18571,144 @@ test("restore a manually moved arrow and reconnect its product in a two-step rou
   assert.equal(await identity(), before);
 });
 
+test("link an existing free arrow by dragging its endpoint", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const save = format => saveChainFixture(page, tools, "link-existing-arrow", format);
+  const identity = async () => (await save("smiles")).buffer.toString().trim();
+  const before = "C1CCCCC1>>C1CCCC1\nc1ccccc1";
+  const after = "C1CCCCC1>>C1CCCC1\nC1CCCC1>>c1ccccc1";
+  await tool("Ring");
+  await click(165, 285);
+  await tool("5-ring");
+  await click(470, 285);
+  await tool("Benzene");
+  await click(852, 285);
+  await countBonds(17);
+  await arrowStyle(tools, "Straight arrow");
+  await drag([165, 285], [470, 285]);
+  await page.keyboard.down("Alt");
+  await drag([520, 285], [675, 285]);
+  await page.keyboard.up("Alt");
+  const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  await shafts.nth(1).waitFor({ state: "attached" });
+  await tool("Text");
+  await click(657, 258);
+  const text = page.getByRole("dialog", { name: "Place caption" });
+  await text.getByRole("textbox", { name: "Caption", exact: true }).fill("Heat");
+  await text.getByRole("button", { name: "Place", exact: true }).click();
+  const caption = canvas.getByText("Heat", { exact: true });
+  await caption.waitFor();
+  await tool("Select");
+  assert.equal(await identity(), before);
+  await saveChainFixture(page, tools, "link-existing-arrow-before", "cdxml");
+  const paths = () => shafts.evaluateAll(lines => lines.map(line => line.getAttribute("d")));
+  const original = await paths();
+  const bonds = await lineGeometry(canvas);
+  const captionPosition = () => caption.evaluate(node => [node.getAttribute("x"), node.getAttribute("y")]);
+  const authoredCaption = await captionPosition();
+  await page.mouse.click(...await shafts.nth(1).evaluate(path => {
+    const at = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [at.x, at.y];
+  }));
+  const handle = canvas.locator('[data-arrow-handle=":to"]');
+  assert.match(await handle.locator("title").textContent(), /links a reaction step/);
+  const product = canvas.locator('[data-arrow-participant="product"]');
+  const condition = canvas.locator('[data-arrow-condition="above"]');
+  const start = async () => {
+    const tip = await handle.evaluate(circle => {
+      const at = new DOMPoint(circle.cx.baseVal.value, circle.cy.baseVal.value).matrixTransform(circle.getScreenCTM());
+      return [at.x, at.y];
+    });
+    await page.mouse.move(...tip);
+    await page.mouse.down();
+    await page.mouse.move(...await point([852, 285]), { steps: 6 });
+  };
+  await start();
+  const free = await paths();
+  assert.notDeepEqual(free, original);
+  assert.equal(await product.count(), 0);
+  await page.keyboard.down("Control");
+  await product.waitFor();
+  await condition.waitFor();
+  const linked = await paths();
+  assert.notEqual(linked[1], free[1]);
+  await screenshot(page, "link-existing-arrow-preview.png");
+  await page.keyboard.up("Control");
+  await product.waitFor({ state: "detached" });
+  assert.deepEqual(await paths(), free);
+  await page.keyboard.down("Meta");
+  await product.waitFor();
+  await page.keyboard.press("Escape");
+  await product.waitFor({ state: "detached" });
+  await page.mouse.up();
+  await page.keyboard.up("Meta");
+  assert.deepEqual(await paths(), original);
+
+  await page.keyboard.down("Control");
+  await start();
+  await product.waitFor();
+  await page.mouse.up();
+  await page.keyboard.up("Control");
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  assert.deepEqual(await paths(), linked);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  assert.deepEqual(await captionPosition(), authoredCaption);
+  assert.equal(await identity(), after);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await paths(), original);
+  assert.equal(await identity(), before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await paths(), linked);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+
+  await tools.getByText("Tools", { exact: true }).click();
+  await tool("Commands…");
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  const [first] = snapshot.schemes[0].steps;
+  const arrow = snapshot.objects.find(object => object.kind === "arrow" && object.id !== first.arrows[0]);
+  const target = snapshot.nodes.reduce((a, b) => b.pos[0] > a.pos[0] ? b : a);
+  await commands.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: snapshot.revision,
+    commands: [{ op: "link-arrow", arrow: arrow.id, reactant: first.products[0][0], product: target.id }],
+  }));
+  await commands.getByRole("button", { name: "Preview commands" }).click();
+  await commands.getByRole("img", { name: "After commands" }).waitFor();
+  assert.deepEqual(await paths(), original);
+  await commands.getByRole("button", { name: "Apply commands" }).click();
+  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  assert.deepEqual(await paths(), linked);
+  assert.equal(await identity(), after);
+
+  await click(1120, 545);
+  await screenshot(page, "link-existing-arrow.png");
+  const exports = [];
+  for (const format of ["cdx", "cdxml", "svg"]) exports.push(await save(format));
+  exports.push(resolve(import.meta.dirname, "../fixtures/native/link-existing-arrow-resaved.cdx"));
+  const file = tools.getByText("File", { exact: true });
+  for (const art of exports) {
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(art);
+    await countBonds(17);
+    await shafts.nth(1).waitFor({ state: "attached" });
+    await caption.waitFor();
+    assert.equal(await identity(), after);
+    const { buffer } = await saveChainFixture(page, tools, "reopened-linked-arrow", "cdxml");
+    const doc = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+    const steps = Array.from(doc.getElementsByTagName("step"));
+    assert.equal(steps.length, 2);
+    const heat = Array.from(doc.getElementsByTagName("t")).find(text => text.textContent === "Heat");
+    assert.equal(steps[1].getAttribute("ReactionStepObjectsAboveArrow"), heat.getAttribute("id"));
+  }
+});
+
 test("insert an existing intermediate into a linked step", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Ring");

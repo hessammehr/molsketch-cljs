@@ -299,6 +299,7 @@
    "set-arrow" [:id :properties]
    "set-arrow-handle" [:id :handle :at :follow-conditions]
    "attach-arrow" [:id :end :atom :bond :pair :fraction]
+   "link-arrow" [:arrow :reactant :product]
    "retarget-reaction-end" [:id :end :atom :scope] "move-reaction-condition" [:id :atom :arrow :side]
    "set-equilibrium" [:id :equilibrium-ratio :shaft-spacing]
    "translate" [:items :delta :follow-conditions] "rotate" [:items :center :angle] "scale" [:items :center :factor]
@@ -616,6 +617,15 @@
                                     attached (mechanism-arrows/attach-end document arrow end contact)]
                                 (require! attached "Leave space between the attachment and the opposite arrow end")
                                 (assoc-in context [:document :objects id] attached)))))
+      "link-arrow" (let [id (reference context :objects (:arrow command))
+                         arrow (get-in document [:objects id])
+                         reactant (m/component document (reference context :nodes (:reactant command)))
+                         product (m/component document (reference context :nodes (:product command)))
+                         [tail head] (if (reactions/retrosynthetic? arrow) [product reactant] [reactant product])
+                         proposal (reaction-edit/preview-existing-link document (reaction-edit/direct-link-context document)
+                                                                      id tail head)]
+                     (require! (nil? (:error proposal)) (:error proposal))
+                     (assoc context :document (:document (reaction-edit/apply-direct-link document id proposal))))
       "retarget-reaction-end" (let [id (reference context :objects id)
                                     end (choice (:end command) #{:from :to} "arrow end")
                                     atom (reference context :nodes (:atom command))

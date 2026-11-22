@@ -3,6 +3,7 @@
             [clojure.string :as str]
             [molsketch-cljs.agent :as agent]
             [molsketch-cljs.agent-preview :as preview]
+            [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.construction :as construction]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.editor :as editor]
@@ -402,6 +403,35 @@
                    (is (= [[89 70] [130 70]] ((juxt :from :to) (get-in document [:objects 11]))))
                    (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest link-a-free-curved-retrosynthesis-arrow
+  (let [arrow (arrows/set-handle {:kind :arrow :arrow-type :retrosynthetic
+                                  :from [125 60] :to [50 60]} :bend [90 51])
+        document (assoc m/blank
+                        :nodes {1 {:pos [20 60] :elem :O} 2 {:pos [155 82] :elem :N}}
+                        :objects {3 arrow 4 {:kind :text :text "Heat" :pos [86 40] :text-anchor :middle}})
+        context {:document document :selection #{[:objects 3]}}
+        operation {:op "link-arrow" :arrow 3 :reactant 1 :product 2}
+        result (agent/execute context operation)
+        linked (:document result)
+        placed (get-in linked [:objects 3])
+        step (first (mapcat val (:schemes linked)))]
+    (is (= (:selection context) (:selection result)))
+    (is (= (:nodes document) (:nodes linked)))
+    (is (= [[1]] (:reactants step)))
+    (is (= [[2]] (:products step)))
+    (is (= [3] (:arrows step)))
+    (is (= [{:object 4}] (:above step)))
+    (is (= (get-in document [:objects 4]) (get-in linked [:objects 4])))
+    (is (:follow-participants? step))
+    (is (= :retrosynthetic (:arrow-type placed)))
+    (is (= (get-in arrow [:arc :angle]) (get-in placed [:arc :angle])))
+    (is (> (first (:from placed)) (first (:to placed))))
+    (is (thrown-with-msg? js/Error #"different molecule" (agent/execute context (assoc operation :product 1))))
+    (is (thrown-with-msg? js/Error #"free reaction arrow" (agent/execute result operation)))
+    (is (thrown-with-msg? js/Error #"free reaction arrow"
+                          (agent/execute (assoc-in context [:document :objects 3 :anchors :from] {:item [:nodes 2]})
+                                         operation)))))
 
 (deftest retargeting-a-reactant-keeps-other-maps-and-refits-its-separator
   (let [document (assoc m/blank
