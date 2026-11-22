@@ -442,6 +442,30 @@
         (is (= (:selection initial) (:selection (e/cancel attached))))
         (is (= base (e/document (e/cancel attached)) (e/document (e/undo committed))))))))
 
+(deftest attachments-respect-foreground-ink-and-exposed-labels
+  (let [panel (fn [from to] (assoc (shapes/from-corners :rectangle from to) :filled? true))
+        labelled (assoc m/blank :nodes {1 {:pos [0 0]}
+                                       2 {:pos [45 0] :elem :O :label "OH" :hydrogen-count 1
+                                          :label-alignment :left}})
+        [[left top] [right bottom]] (:box (drawing/label-layout labelled 2))
+        covered (assoc labelled :objects {3 (panel [(- left 1) (- top 1)] [46 (+ bottom 1)])})
+        start (-> covered e/create (assoc :tool :bond) (e/pointer-down [0 0] {}))
+        exposed-label [(- right 0.25) (/ (+ top bottom) 2)]]
+    (is (> (first exposed-label) 46))
+    (is (nil? (get-in (e/pointer-move start [45 0] {}) [:gesture :connect-to])))
+    (is (= 2 (get-in (e/pointer-move start exposed-label {}) [:gesture :connect-to])))
+    (is (nil? (e/ring-target (e/create covered) [45 0])))
+    (let [two (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [45 0]}}
+                     :objects {3 (panel [44 -3] [46 3])})
+          join (fn [doc] (e/preview-join doc #{[:nodes 1]} 1 [43.5 0] 2.5 nil nil nil))]
+      (is (nil? (join two)))
+      (is (= 2 (:target (join (assoc-in two [:objects 3 :layer] -1))))))
+    (let [bonded (-> (assoc m/blank :nodes {1 {:pos [24 0]} 2 {:pos [60 0]}})
+                     (m/connect 1 2)
+                     (assoc :objects {4 (panel [41 -3] [44 3])}))]
+      (is (nil? (e/ring-target (e/create bonded) [42 0])))
+      (is (= [:bonds 3] (e/ring-target (e/create (assoc-in bonded [:objects 4 :layer] -1)) [42 0]))))))
+
 (deftest a-snapped-bond-drag-does-not-duplicate-an-existing-neighbour
   (let [length (get-in m/blank [:style :bond-length])
         neighbour (v/rotate-degrees [length 0] 17)

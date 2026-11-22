@@ -765,6 +765,17 @@
   (let [[distance id] (selection/object-hit document point 1e-8)]
     (when (and id (zero? distance) (drawing/object-above? document id item)) [:objects id])))
 
+(defn- visible-join-atom [document point radius mode]
+  (when-let [id (atom-at document point radius mode)]
+    (let [item [:nodes id]
+          centre (get-in document [:nodes id :pos])]
+      (when (and (not (covering-object document point item))
+                 (or (not (covering-object document centre item))
+                     (when-not (= :centre mode)
+                       (let [{[a b] :box :keys [runs]} (drawing/label-layout document id)]
+                         (and (seq runs) (selection/inside-box? (into a b) point))))))
+        id))))
+
 (defn pointer-radius [view] (/ 10 (:zoom view)))
 
 (defn- curve-target [document point zoom]
@@ -963,8 +974,9 @@
   (let [doc (document state)
         radius (pointer-radius (:view state))
         atom-radius (min (* 0.6 radius) (* 0.22 (get-in doc [:style :bond-length])))]
-    (or (when-let [id (atom-at doc point atom-radius :pick)] [:nodes id])
-        (when-let [id (selection/bond-at doc point radius)] [:bonds id]))))
+    (or (when-let [id (visible-join-atom doc point atom-radius :pick)] [:nodes id])
+        (when-let [id (selection/bond-at doc point radius)]
+          (when-not (covering-object doc point [:bonds id]) [:bonds id])))))
 
 (defn template-target [{:keys [import-source join-kind snap? branch share-atom?]} hit modifiers]
   (let [kind (first hit)]
@@ -1724,7 +1736,10 @@
                                                    (and (<= (abs (- (v/distance (:pivot terminal) pos) (:length terminal))) 1e-6)
                                                         (or (nil? (:limits terminal))
                                                             (not (:limited? (pivot-motion terminal (v/displacement (:position terminal) pos)))))))]
-                                (when (and (not (moving id)) on-axis? reachable? (<= (* distance zoom) 8)) [distance id]))))
+                                (when (and (not (moving id)) on-axis? reachable? (<= (* distance zoom) 8)
+                                           (not (covering-object document proposed [:nodes id]))
+                                           (not (covering-object document pos [:nodes id])))
+                                  [distance id]))))
                       sort first second)]
       (when target
         (if (= target (:target previous)) previous
@@ -1735,15 +1750,23 @@
 
 (defn- preview-ring-join [base {:keys [stationary midpoint] :as ring} delta zoom previous]
   (when (> (* zoom (v/len delta)) 3)
-    (when-let [target (selection/bond-at stationary (v/translate midpoint delta) (/ 7 zoom))]
-      (if (= [:bonds target] [(:kind previous) (:target previous)])
-        previous
-        (when (apply m/ring-path stationary (m/ends (get-in stationary [:bonds target])))
-          (try
-            (let [joined (templates/fuse-moving-ring base ring target {:fit? true})]
-              (merge joined (reaction-geometry/reflow-edited-participants base (:document joined))))
-            (catch :default error
-              {:kind :bonds :target target :error (.-message error) :ring-collision (:ring-collision (ex-data error))})))))))
+    (let [proposed (v/translate midpoint delta)]
+      (when-let [target (selection/bond-at stationary proposed (/ 7 zoom))]
+        (let [item [:bonds target]
+              [a b :as ends] (m/ends (get-in stationary [:bonds target]))
+              from (get-in stationary [:nodes a :pos])
+              to (get-in stationary [:nodes b :pos])]
+          (cond
+            (or (covering-object base proposed item)
+                (covering-object base (curves/interpolate from to 0.5) item)) nil
+            (= item [(:kind previous) (:target previous)]) previous
+            (apply m/ring-path stationary ends)
+            (try
+              (let [joined (templates/fuse-moving-ring base ring target {:fit? true})]
+                (merge joined (reaction-geometry/reflow-edited-participants base (:document joined))))
+              (catch :default error
+                {:kind :bonds :target target :error (.-message error)
+                 :ring-collision (:ring-collision (ex-data error))}))))))))
 
 (defn preview-translation [state {:keys [base selection alignment join-anchor join-preview atom-drag bond-only?
                                         duplicate moving-ring condition-drag plus-drag ring-interior?]} delta modifiers]
@@ -1888,9 +1911,10 @@
       (let [current (get-in document [:bonds id :display])]
         (when (#{display opposite} current) (opposite-bond-brush current))))))
 
-(defn- snapped-join-atom [document point {:keys [zoom]}]
+(defn- snapped-join-atom [document point end {:keys [zoom]}]
   (let [radius (min (/ 4 zoom) (* 0.15 (get-in document [:style :bond-length])))]
-    (atom-at document point radius :centre)))
+    (when-let [id (visible-join-atom document end radius :centre)]
+      (when-not (covering-object document point [:nodes id]) id))))
 
 (defn- paint-bond [document id properties]
   (let [old (merge {:order 1 :display :solid} (get-in document [:bonds id]))]
@@ -1913,10 +1937,10 @@
             automatic? (or click? (< (v/distance origin point) 1e-8))]
         (if automatic?
           {:document (automatic-bond doc a bond-properties)}
-          (let [pointed (atom-at base point (pointer-radius view))
+          (let [pointed (visible-join-atom base point (pointer-radius view) nil)
                 end (snapped-end base origin (when (= kind :nodes) id) point (:alt modifiers))
                 b (or (when (not= a pointed) pointed)
-                      (when-not (:alt modifiers) (snapped-join-atom base end view)))]
+                      (when-not (:alt modifiers) (snapped-join-atom base point end view)))]
             (if (and b (not= a b))
               (let [connected (add-bond-to doc a b bond-properties)]
                 (cond-> {:document connected} (not= doc connected) (assoc :connect-to b)))
@@ -1943,7 +1967,7 @@
         atom (when (= :nodes (first target)) (second target))
         start (if atom (get-in base [:nodes atom :pos]) start)
         length (get-in base [:style :bond-length])
-        pointed (atom-at base point (pointer-radius view) :pick)
+        pointed (visible-join-atom base point (pointer-radius view) :pick)
         pointed (when-not (= atom pointed) pointed)
         toward (get-in base [:nodes pointed :pos] point)
         parameters (construction/drag-parameters start toward length (:alt modifiers) (:shift modifiers))
@@ -1951,7 +1975,7 @@
                      (construction/snap-chain-attachment base atom toward parameters)
                      (update parameters :flip? not= (construction/preferred-flip? base atom (:angle parameters))))
         endpoint (peek (construction/chain-points start (:bonds parameters) length (:angle parameters) (:flip? parameters)))
-        near (or pointed (when-not (:alt modifiers) (snapped-join-atom base endpoint view)))
+        near (or pointed (when-not (:alt modifiers) (snapped-join-atom base point endpoint view)))
         join (when-not (= near atom) near)
         options (cond-> (assoc parameters :at start :atom atom :join join)
                   join (assoc :flip? (not= (boolean (:shift modifiers))

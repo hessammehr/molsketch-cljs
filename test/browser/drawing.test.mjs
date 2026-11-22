@@ -2164,6 +2164,29 @@ test("drag a painted pyrrolidine onto a cyclohexane edge to fuse the two rings",
   await page.mouse.click(...panelPoint);
   await canvas.press("Backspace");
   await artwork.waitFor({ state: "detached" });
+
+  const coveredSeam = await dropTemplatePanel(page, canvas, target, 3, 4);
+  await page.mouse.dblclick(...source);
+  await dragEdges();
+  const movingEdge = `[data-bond="${IDs[midpoints.indexOf(source)]}"] line`;
+  const edgeAt = position => page.waitForFunction(({ selector, position }) => {
+    const edge = document.querySelector(selector);
+    if (!edge) return false;
+    const centre = new DOMPoint((edge.x1.baseVal.value + edge.x2.baseVal.value) / 2,
+      (edge.y1.baseVal.value + edge.y2.baseVal.value) / 2).matrixTransform(edge.getScreenCTM());
+    return Math.hypot(centre.x - position[0], centre.y - position[1]) < 1;
+  }, { selector: movingEdge, position });
+  await edgeAt(target);
+  await countBonds(11);
+  assert.equal(await seam.count(), 0);
+  assert.equal(await obstruction.count(), 0);
+  await page.keyboard.press("Escape");
+  await edgeAt(source);
+  await page.mouse.up();
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await page.mouse.click(...target);
+  await canvas.press("Backspace");
+  await coveredSeam.waitFor({ state: "detached" });
   await page.mouse.dblclick(...source);
 
   await dragEdges();
@@ -12934,6 +12957,71 @@ test("join a chain only at a deliberately targeted or closely snapped atom", asy
     await tools.locator("input[type=file]").setInputFiles(drawingFile);
     await countBonds(10);
     assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
+test("draw bonds and chains past a covered oxygen without joining it", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  await tool("Oxygen (O)");
+  await click(400, 248);
+  const water = canvas.getByText("H2O", { exact: true });
+  await water.waitFor();
+  await tool("Select");
+  const target = await point([400, 248]);
+  const panel = await dropTemplatePanel(page, canvas, target, 20, 12);
+  const position = await panel.getAttribute("transform");
+  const ready = canvas.locator("[data-connect-to]");
+  const save = format => saveChainFixture(page, tools, "visible-chain-join", format);
+  const identity = async () => (await save("smiles")).buffer.toString().trim();
+  const start = async (brush, from, to) => {
+    await tool(brush);
+    await page.mouse.move(...await point(from));
+    await page.mouse.down();
+    await page.mouse.move(...await point(to), { steps: 4 });
+  };
+  const cases = [
+    ["Bond", [436, 249], [400, 248], 1, "CC.O"],
+    ["Bond", [436, 249], [320, 249], 1, "CC.O"],
+    ["Chain", [306, 230], [400, 230], 3, "CCCC.O"],
+  ];
+  for (const [brush, from, to, bonds, free] of cases) {
+    await start(brush, from, to);
+    await countBonds(bonds);
+    await page.mouse.up();
+    assert.equal(await identity(), free, `${brush} toward ${to.join(", ")}`);
+    assert.equal(await panel.getAttribute("transform"), position);
+    await canvas.press("ControlOrMeta+z");
+    await countBonds(0);
+    await water.waitFor();
+  }
+  await start("Chain", [306, 230], [400, 230]);
+  await countBonds(3);
+  await ready.waitFor({ state: "detached" });
+  await screenshot(page, "chain-past-covered-oxygen.png");
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await countBonds(0);
+  await tool("Select");
+  await page.mouse.click(...target, { button: "right" });
+  await page.getByRole("menuitem", { name: "Send to back", exact: true }).click();
+  await start("Bond", [436, 249], [320, 249]);
+  await ready.waitFor();
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await countBonds(0);
+  await start("Chain", [306, 230], [400, 230]);
+  await ready.waitFor();
+  await screenshot(page, "chain-joins-exposed-oxygen.png");
+  await page.mouse.up();
+  await countBonds(3);
+  assert.equal(await identity(), "CCCO");
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(3);
+    assert.equal(await identity(), "CCCO");
   }
 });
 
