@@ -4,6 +4,7 @@
             [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.atoms :as atoms]
+            [molsketch-cljs.atom-query :as atom-query]
             [molsketch-cljs.captions :as captions]
             [molsketch-cljs.cip :as cip]
             [molsketch-cljs.formats.cdx :as cdx]
@@ -233,9 +234,11 @@
       (atoms/element-list (map #(get elements %) numbers) exclude?))))
 
 (defn atom-chemistry [object]
-  (let [query (native-element-list object)]
+  (let [query (native-element-list object)
+        ring-bond-count (atom-query/cdx-count (signed-prop object 0x425 -1))]
     (cond-> {:elem (get elements (number-prop object 0x402 6) :C)}
       query (assoc :elem :* :element-list query)
+      ring-bond-count (assoc :ring-bond-count ring-bond-count)
       (native-r-group? object) (merge abbreviations/r-group)
       (prop object 0x421) (assoc :charge (signed-prop object 0x421 0))
       (prop object 0x420) (assoc :isotope (number-prop object 0x420 0))
@@ -599,6 +602,8 @@
                           (or (and (prop object 0x403) (not (native-element-list object)))
                               (some #(prop object %) [0x404 0x432 0x441]))
                           (conj [:atom-query "an unsupported atom/query annotation"])
+                          (not (#{-1 0 1 2 3 4} (signed-prop object 0x425 -1)))
+                          (conj [:ring-bond-count "an unsupported ring-bond count"])
                           (some #(prop object %) [0x42e 0x42f]) (conj [:implicit-stereo "implicit hydrogen stereochemistry"])
                           (unsupported-orders (:id object)) (conj [:ordered-stereo "an incomplete tetrahedral bond ordering"])
                           (and (< 1 (number-prop object 0x446 0)) (not (stereo-groups (:id object))))
@@ -939,7 +944,8 @@
     tree))
 
 (defn node-properties [resources node]
-  (let [{:keys [elements exclude?]} (:element-list node)]
+  (let [{:keys [elements exclude?]} (:element-list node)
+        ring-code (get-in atom-query/ring-bond-counts [(:ring-bond-count node) :cdx])]
     (cond-> {0x200 (cdx/point (:pos node))
              0x402 (cdx/bytes (atoms/atomic-numbers (:elem node :C) 6) 2)}
                  (seq elements) (-> (dissoc 0x402)
@@ -953,6 +959,7 @@
                  (:charge node) (assoc 0x421 (cdx/bytes (:charge node) 1))
                  (:isotope node) (assoc 0x420 (cdx/bytes (:isotope node) 2))
                  (:radical node) (assoc 0x422 (cdx/bytes (:radical node) 1))
+                 (some? ring-code) (assoc 0x425 (cdx/bytes ring-code 1) 0x43a [1])
                  (seq (:atom-number node)) (assoc 0x439 (into [0 0] (text/utf8 (:atom-number node)))
                                                   0x43c [(if (:atom-number-hidden? node) 0 1)])
                  (contains? node :hydrogen-count) (assoc 0x42b (cdx/bytes (:hydrogen-count node) 2))
@@ -994,7 +1001,7 @@
 
 (defn node-tree [document resources id node]
   {:tag 0x8004 :id id :properties (if (:mol-alias node)
-                                    (assoc (select-keys (node-properties resources node) [0x200 0x301 0x439 0x43c])
+                                    (assoc (select-keys (node-properties resources node) [0x200 0x301 0x425 0x439 0x43a 0x43c])
                                            0x400 [0 0])
                                     (merge (node-properties resources node) (ordered-stereo-properties document id)))
    :children (let [runs (native-label-runs document id)
@@ -1510,6 +1517,8 @@
         numbering-changed? (not= (select-keys before [:atom-number :atom-number-hidden?])
                                  (select-keys after [:atom-number :atom-number-hidden?]))
         generated (if numbering-changed? generated (update generated :properties dissoc 0x439 0x43c))
+        generated (if (and (= (:ring-bond-count before) (:ring-bond-count after)) (prop original 0x425))
+                    (update generated :properties dissoc 0x425 0x43a) generated)
         delta (mapv - (:pos after) (:pos before))]
     (cond-> (-> original
                 (update :properties merge (:properties generated))
@@ -1537,6 +1546,7 @@
       (and changed-label? (nil? (:isotope after))) (update :properties dissoc 0x420)
       (and changed-label? (nil? (:radical after))) (update :properties dissoc 0x422)
       (and numbering-changed? (not (seq (:atom-number after)))) (update :properties dissoc 0x439 0x43c)
+      (and (:ring-bond-count before) (nil? (:ring-bond-count after))) (update :properties dissoc 0x425)
       (and changed-label? (not (contains? after :hydrogen-count))) (update :properties dissoc 0x42b)
       (and changed-label? (not= :show (:label-visibility after))) (update :properties dissoc 0x442 0x443)
       (:clear-source-stereo? after) (update :properties dissoc 0x42e 0x42f 0x437 0x43b)

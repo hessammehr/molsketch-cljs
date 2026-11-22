@@ -6,6 +6,7 @@
             [molsketch-cljs.annotations :as annotations]
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.arrange :as arrange]
+            [molsketch-cljs.atom-query :as atom-query]
             [molsketch-cljs.bridges :as bridges]
             [molsketch-cljs.caption-input :as caption-input]
             [molsketch-cljs.captions :as captions]
@@ -1594,6 +1595,8 @@
              [atom-choices session :radical "Radical" [["0" "None"] ["2" "Doublet (1 electron)"] ["1" "Singlet (2 electrons)"] ["3" "Triplet (2 electrons)"]]]
              [atom-field session :hydrogens "Hydrogen count" {:input-mode "numeric" :placeholder "Auto"}]
              [atom-field session :atom-number "Atom number" {:placeholder "None"}]
+             [atom-choices session :ring-bond-count "Ring bonds (query)"
+              (into [["" "Any"]] (map (fn [[mode {:keys [label]}]] [(name mode) label])) atom-query/ring-bond-counts)]
              [atom-choices session :visibility "Carbon label" [["auto" "Automatic"] ["show" "Show carbon and H"]]]
              [atom-choices session :alignment "Label position" [["auto" "Automatic"] ["left" "Left aligned"] ["right" "Right aligned"] ["above" "Above atom"] ["below" "Below atom"]]]]
             [:button.atom-hydrogens {:type "button" :role "switch" :aria-checked (:show-hydrogens fields)

@@ -11,6 +11,7 @@
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.emf :as emf]
+            [molsketch-cljs.formats.molfile :as molfile]
             [molsketch-cljs.formats.native :as native]
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.formats.xml :as xml]
@@ -40,6 +41,29 @@
                    (is (empty? (:warnings document))))
                  (done)))
         (.catch (fn [error] (is false (.-message error)) (done))))))
+
+(deftest ring-bond-counts-round-trip-through-native-and-ctfile-formats
+  (let [modes [:none :as-drawn :two :three :four-or-more]
+        document (assoc m/blank :nodes
+                        (into {} (map-indexed (fn [i mode] [(inc i) {:elem :C :pos [(* i 25) 0]
+                                                                   :ring-bond-count mode}])) modes))
+        counts (fn [drawing] (mapv (comp :ring-bond-count second) (sort-by key (:nodes drawing))))
+        codecs [[cdxml/write cdxml/read]
+                [chemdraw/write-binary (comp chemdraw/read cdx/read)]
+                [molfile/write-v2000 molfile/read] [molfile/write-v3000 molfile/read]
+                [svg/write svg/read]]]
+    (doseq [[write read] codecs]
+      (let [reopened (read (write document))
+            changed (-> reopened (assoc-in [:nodes 2 :ring-bond-count] :three)
+                        (update-in [:nodes 3] dissoc :ring-bond-count))]
+        (is (= modes (counts reopened)))
+        (is (empty? (:warnings reopened)))
+        (is (= [:none :three nil :three :four-or-more] (counts (read (write changed)))))))
+    (is (thrown-with-msg? cljs.core.ExceptionInfo #"retain atom ring-bond queries"
+                         (chemistry/check-expanded-graph document :chemical)))
+    (let [invalid (molfile/read (str/replace (molfile/write-v3000 document) "RBCNT=-1" "RBCNT=7"))]
+      (is (= :ring-bond-count (-> invalid :warnings first :feature)))
+      (is (nil? (get-in invalid [:nodes 1 :ring-bond-count]))))))
 
 (deftest plain-svg-places-vector-artwork-with-its-original-size
   (let [source (fs/readFileSync "test/fixtures/transfer/inkscape-stereo-artwork.svg" "utf8")

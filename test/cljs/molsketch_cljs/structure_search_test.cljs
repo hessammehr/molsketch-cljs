@@ -25,6 +25,23 @@
         (.catch (fn [error] (is false (str error))))
         (.finally done))))
 
+(deftest four-or-more-ring-bonds-matches-both-spiro-and-higher-coordination
+  (async done
+    (-> (chemistry/read-smiles "[P-]12(F)(F)(CCCC1)CCCC2.[P-]123(CCCC1)(CCCC2)CCCC3.[P-](F)(F)(F)(F)(F)F")
+        (.then (fn [document]
+                 (let [[document query] (m/add-atom document [40 80]
+                                                     {:elem :P :charge -1 :ring-bond-count :four-or-more})]
+                   (-> (search/find-matches document #{[:nodes query]} "")
+                       (.then (fn [{:keys [matches drawn-query? skipped]}]
+                                (is drawn-query?)
+                                (is (zero? skipped))
+                                (is (= 2 (count matches)))
+                                (is (every? (fn [{:keys [items]}]
+                                              (and (= 1 (count items)) (not (items [:nodes query]))))
+                                            matches))))))))
+        (.catch (fn [error] (is false (str error))))
+        (.finally done))))
+
 (deftest search-finds-visible-occurrences-with-chemical-constraints
   (async done
     (-> (chemistry/read-smiles "c1ccccc1-c1ccccc1.C[13C](=O)O.CC(=O)O.[NH4+].N.C[C@H](O)Cl.C[C@@H](O)Cl.CC(=O)OF")

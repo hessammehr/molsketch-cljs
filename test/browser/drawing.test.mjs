@@ -30522,6 +30522,94 @@ test("edit and find ring and chain bonds from a drawn query", async t => {
   await expectMarker("Rng");
 });
 
+test("distinguish ring, fused and spiro atoms with an editable ring-bond query", async t => {
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  await tool("Bond");
+  await drag([284, 322], [320, 322]);
+  await tool("Ring");
+  await click(450, 322);
+  await click(645, 322);
+  await click(672, 338);
+  await countBonds(18);
+  await click(860, 322);
+  await tool("5-ring");
+  await page.getByLabel("On an atom", { exact: true }).selectOption("share");
+  await click(896, 322);
+  await countBonds(29);
+  const bonds = await lineGeometry(canvas);
+
+  const queryAt = [150, 322];
+  await tool("Oxygen (O)");
+  await click(...queryAt);
+  await tool("Select");
+  await page.mouse.move(...await point(queryAt));
+  await canvas.press("c");
+  await click(...queryAt);
+  const marker = canvas.locator("[data-atom-ring-query]");
+  const inspector = page.getByRole("dialog", { name: "Edit atom", exact: true });
+  const mode = inspector.getByRole("combobox", { name: "Ring bonds (query)" });
+  const search = page.getByRole("search", { name: "Find structure" });
+  const find = async count => {
+    await canvas.press("ControlOrMeta+f");
+    await search.getByText(`1 of ${count} matches`, { exact: true }).waitFor();
+    await page.keyboard.press("Escape");
+    await search.waitFor({ state: "detached" });
+  };
+  const edit = async () => {
+    await canvas.press("Enter");
+    await inspector.getByRole("button", { name: "Atom properties" }).click();
+  };
+  const mark = text => marker.filter({ hasText: new RegExp("^" + text.replace("*", "\\*") + "$") });
+  for (const [option, text, matches] of [["0", "r0", 2], ["As drawn", "r*", 2], ["2", "r2", 23],
+    ["3", "r3", 2], ["4 or more", "r4", 1]]) {
+    await edit();
+    await mode.selectOption({ label: option });
+    await mark(text).waitFor();
+    await inspector.getByRole("button", { name: "Apply" }).click();
+    await inspector.waitFor({ state: "detached" });
+    await find(matches);
+  }
+  const selectMarker = async () => {
+    const box = await marker.boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  };
+  await selectMarker();
+  await edit();
+  await mode.selectOption({ label: "Any" });
+  await marker.waitFor({ state: "detached" });
+  await inspector.getByRole("button", { name: "Cancel" }).click();
+  await mark("r4").waitFor();
+  await selectMarker();
+  await edit();
+  await mode.selectOption({ label: "Any" });
+  await inspector.getByRole("button", { name: "Apply" }).click();
+  await marker.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await mark("r4").waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await marker.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await mark("r4").waitFor();
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  await screenshot(page, "ring-bond-query.png");
+
+  const files = [];
+  for (const format of ["svg", "cdx", "cdxml", "mol", "sdf"]) {
+    await canvas.press("ControlOrMeta+a");
+    files.push(await saveChainFixture(page, tools, "ring-bond-query", format));
+  }
+  for (const file of files) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText("Opened " + file.name, { exact: false }).waitFor();
+    await countBonds(29);
+    await mark("r4").waitFor();
+    await tool("Select");
+    await selectMarker();
+    await find(1);
+  }
+});
+
 test("number a drawn ring in click order and keep its annotation editable", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   await tool("Ring");

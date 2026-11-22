@@ -1,5 +1,6 @@
 (ns molsketch-cljs.structure-search
   (:require [clojure.string :as str]
+            [clojure.walk :as walk]
             [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.drawing :as drawing]
@@ -27,7 +28,39 @@
 
 (defn- query-graph? [graph]
   (boolean (or (some (some-fn :query-order :topology) (vals (:bonds graph)))
-               (some :element-list (vals (:nodes graph))))))
+               (some (some-fn :element-list :ring-bond-count) (vals (:nodes graph))))))
+
+(defn- molecule-json [^js molecule]
+  (js->clj (js/JSON.parse (.get_json molecule)) :keywordize-keys true))
+
+(defn- query-extension [data]
+  (first (keep-indexed #(when (= "rdkitQueries" (:name %2)) %1)
+                       (get-in data [:molecules 0 :extensions]))))
+
+(defn- minimum-ring-bonds [^js toolkit]
+  (let [^js predicate (.get_qmol toolkit "[x{4-}]")]
+    (try
+      (let [data (molecule-json predicate)]
+        (get-in data [:molecules 0 :extensions (query-extension data) :atomQueries 0]))
+      (finally (.delete predicate)))))
+
+(defn- use-search-query [toolkit graph input f]
+  (let [at-least-four (keep-indexed (fn [index [_ node]]
+                                     (when (= :four-or-more (:ring-bond-count node)) index))
+                                   (sort-by key (:nodes graph)))]
+    (rdkit/use-molecule toolkit input
+      (fn [query]
+        (if (seq at-least-four)
+          ;; RDKit reads MDL's r4 code as exactly four. Preserve the MDL range
+          ;; in searches while keeping the standard code in interchange files.
+          (let [data (update-in (molecule-json query) [:molecules 0] dissoc :conformers)
+                predicate (minimum-ring-bonds toolkit)
+                path [:molecules 0 :extensions (query-extension data) :atomQueries]
+                fix (fn [part] (if (and (= "AtomRingBondCount" (:descr part)) (= 4 (:val part))) predicate part))
+                data (reduce (fn [data index] (update-in data (conj path index) #(walk/postwalk fix %)))
+                             data at-least-four)]
+            (rdkit/use-molecule toolkit (js/JSON.stringify (clj->js data)) f))
+          (f query))))))
 
 (defn- match-component [toolkit document component query query-charges]
   (try
@@ -79,7 +112,7 @@
                    input (if graph
                            (molfile/write (chemistry/check-expanded-graph graph (if drawn-query? :ctfile :chemical)))
                            text)]
-               (rdkit/use-molecule toolkit input
+               (use-search-query toolkit graph input
                  (fn [^js query]
                    (let [smiles (.get_smiles query)
                          charges (formal-charges query)]

@@ -20,6 +20,8 @@ The branch pivot fixture places a separate H₂O label beside a drawn ethylcyclo
 
 The terminal pivot fixture captures methylcyclohexane after rotating the methyl bond by its end. The standalone test aims over a separate H₂O label, then moves to a clear angle while retaining the bond length. It reopens editable SVG, CDX and CDXML and checks the ring, label and chemical identity.
 
+The ring-bond query fixture captures the four-or-more marker beside pointer-drawn ethane, cyclohexane, decalin and a spiro compound. The standalone search test changes the atom query and checks matching counts through five editable file formats.
+
 The pyrrole fusion fixtures come from two filled rings drawn separately in the browser and fused along single carbon edges. They record the four-double-bond isoindole and its two-circle depiction. The circular export retains the same measured circle centres, radii and fill colours after an Inkscape SVG re-export.
 
 The aromatic heterocycle sheet renders all eleven named ring templates through the shared command. The Ring drawer fixture captures benzothiophene and a separate pyrimidine drawn in the active green, with editable SVG, CDX and CDXML reopens. Inkscape preserves its 23 vector lines and three labelled text runs on SVG re-export.

@@ -157,6 +157,12 @@
                        "Use MOL, SDF, CDX or CDXML to export query atom lists")
                       {:kind :element-list :atoms (mapv key queries)})))
     (when (not= :ctfile mode)
+      (when (some :ring-bond-count (vals (:nodes document)))
+        (throw (ex-info (case mode
+                         :geometry "Resolve atom ring-bond queries before geometry cleanup"
+                         :properties "Resolve atom ring-bond queries before calculating molecular properties"
+                         "Use MOL, SDF, CDX or CDXML to retain atom ring-bond queries")
+                        {:kind :ring-bond-count})))
       (when-let [query (some #(when (some % (vals (:bonds document))) %)
                              [:query-order :topology])]
         (let [description (if (= query :topology) "bond topology queries" "bond order queries")]

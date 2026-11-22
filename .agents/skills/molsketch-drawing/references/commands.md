@@ -158,6 +158,8 @@ Bond properties include `order` (1, 1.5, 2, 3), `display` (`solid`, `dash`, `bol
 
 Set the bond property `topology` to `ring`, `chain`, `ring-or-chain`, or null to clear it. Supply the query bond in `find-structure` with `items:[["bonds","query-bond"]]` to find matching bonds in the drawing. CDX, CDXML and editable SVG retain each choice. MOL and SDF store explicit `ring-or-chain` as unrestricted.
 
+In `add-atom` and `set-atom`, set `ring-bond-count` to `none`, `as-drawn`, `two`, `three` or `four-or-more`. Use null to clear the query. Send the atom in `find-structure` with `items:[["nodes","query-atom"]]`. Save these constraints in CDX, CDXML, MOL, SDF or editable SVG.
+
 Set `query-order` to `single-or-double`, `single-or-aromatic`, `double-or-aromatic` or `any`. A numeric `order` assignment clears the query, and `query-order: null` returns to the displayed single bond. Drawn searches can combine alternative bond orders, ring or chain constraints, and atom lists. Save query chemistry as CDX, CDXML, MOL or SDF.
 
 In `set-bond`, `reaction-center` accepts `centre`, `made-or-broken`, `order-changed`, `made-or-changed`, `not-centre`, `unchanged`, `unmapped` or null to clear. Set `reaction-center-hidden?` to true to hide a visible mark. CDX, CDXML and editable SVG retain the marks. RXN keeps each supported reacting-centre type and the step's atom maps.

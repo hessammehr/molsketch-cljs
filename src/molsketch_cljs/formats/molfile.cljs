@@ -1,6 +1,7 @@
 (ns molsketch-cljs.formats.molfile
   (:require [clojure.string :as str]
             [molsketch-cljs.atoms :as atoms]
+            [molsketch-cljs.atom-query :as atom-query]
             [molsketch-cljs.formats.mol-sgroups :as sgroups]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.sdf-data :as sdf-data]
@@ -68,9 +69,18 @@
     id (assoc :items #{[:nodes id]})))
 
 (defn- query-warnings [text]
-  (when (or (re-find #"(?m)^M  (?:RGP|LOG|RBC|SUB|UNS|LIN)\b" text)
-            (re-find #"\b(?:ENDPTS|ATTCHPT|RGROUPS|SUBST|UNSAT|RBCNT|HCOUNT)=" text))
+  (when (or (re-find #"(?m)^M  (?:RGP|LOG|SUB|UNS|LIN)\b" text)
+            (re-find #"\b(?:ENDPTS|ATTCHPT|RGROUPS|SUBST|UNSAT|HCOUNT)=" text))
     [{:kind :unsupported-mol :message "Some query information is not yet represented in the editor."}]))
+
+(defn- read-ring-bond-count [document id code]
+  (if (and (contains? (:nodes document) id) (or (zero? code) (atom-query/mdl-count code)))
+    (if-let [mode (atom-query/mdl-count code)]
+      (assoc-in document [:nodes id :ring-bond-count] mode)
+      (update-in document [:nodes id] dissoc :ring-bond-count))
+    (update document :warnings (fnil conj [])
+            {:kind :unsupported-mol :feature :ring-bond-count :items #{[:nodes id]}
+             :message "A MOL ring-bond count is unsupported. The original file retains its value."})))
 
 (defn- v2000-properties [document lines]
   ;; Alias and legacy group labels occupy a whole line, even if the text
@@ -154,11 +164,14 @@
         [doc properties] (v2000-properties doc tail)]
     (validate
      (reduce (fn [doc line]
-               (if-let [[_ kind values] (re-matches #"M  (CHG|ISO|RAD)\s+(.*)" line)]
+               (if-let [[_ kind values] (re-matches #"M  (CHG|ISO|RAD|RBC)\s+(.*)" line)]
                  (let [values (map number-field (str/split (str/trim values) #"\s+"))
-                       property (get {"CHG" :charge "ISO" :isotope "RAD" :radical} kind)]
-                   (reduce (fn [doc [id value]] (assoc-in doc [:nodes id property] value)) doc
-                           (partition 2 (rest values)))) doc))
+                       property (get {"CHG" :charge "ISO" :isotope "RAD" :radical} kind)
+                       pairs (partition 2 (rest values))]
+                   (if (= kind "RBC")
+                     (reduce (fn [doc [id value]] (read-ring-bond-count doc id value)) doc pairs)
+                     (reduce (fn [doc [id value]] (assoc-in doc [:nodes id property] value)) doc pairs)))
+                 doc))
              (-> doc
                  (assoc :mol-sgroups (sgroups/read-v2000 properties na))
                  (read-v2000-lists atom-lines legacy properties)
@@ -234,6 +247,8 @@
                                       (when query {:element-list query}))]
                       (recur (rest records) section
                              (cond-> (assoc-in doc [:nodes id] node)
+                               (some #(str/starts-with? % "RBCNT=") attributes)
+                               (read-ring-bond-count id (get attrs "RBCNT" js/NaN))
                                (and query-atom (not query)) (update :warnings (fnil conj []) (query-warning id)))))
                     (= section "BOND")
                     (let [[id order a b & attributes] tokens
@@ -291,10 +306,10 @@
          (get {:wedge 1 :wedge-end 1 :hollow 1 :hollow-end 1 :hash 6 :hash-end 6 :wavy 4}
               (:display b) (:mol-stereo b 0)))])))
 
-(defn property-lines [nodes mapping property code]
-  (for [entries (partition-all 8 (filter (fn [[_ node]] (some? (get node property))) nodes))]
+(defn property-lines [nodes mapping value code]
+  (for [entries (partition-all 8 (filter (fn [[_ node]] (some? (value node))) nodes))]
     (str "M  " code (pad (count entries) 3)
-         (apply str (for [[id node] entries] (str (pad (mapping id) 4) (pad (get node property) 4)))))))
+         (apply str (for [[id node] entries] (str (pad (mapping id) 4) (pad (value node) 4)))))))
 
 (defn export-valence [document id]
   (let [{:keys [hydrogen-count valence]} (get-in document [:nodes id])]
@@ -328,6 +343,7 @@
                       (property-lines nodes mapping :charge "CHG")
                       (property-lines nodes mapping :isotope "ISO")
                       (property-lines nodes mapping :radical "RAD")
+                      (property-lines nodes mapping #(get-in atom-query/ring-bond-counts [(:ring-bond-count %) :mdl]) "RBC")
                       (for [[id {{:keys [elements exclude?]} :element-list}] nodes :when (seq elements)]
                         (str "M  ALS " (pad (mapping id) 3) (pad (count elements) 3) (if exclude? " T " " F ")
                              (apply str (map #(.padEnd (name %) 4 " ") elements))))
@@ -364,7 +380,9 @@
                       (mapcat sgroups/continued-lines
                               (for [[id {:keys [pos elem atom-map element-list] :as node}] nodes
                                     :let [valence (export-valence document id)
-                                          props (assoc node :valence (if (= 0 valence) -1 valence))
+                                          props (assoc node :valence (if (= 0 valence) -1 valence)
+                                                            :ring-bond-count (get-in atom-query/ring-bond-counts
+                                                                                    [(:ring-bond-count node) :mdl]))
                                           atom-type (if element-list
                                                       (let [label (atoms/element-list-text element-list)]
                                                         (if (:exclude? element-list) (str "\"" label "\"") label))
@@ -372,7 +390,7 @@
                                 (str (mapping id) " " atom-type " " (/ (first pos) scale) " " (/ (- (second pos)) scale)
                                      " 0 " (or atom-map 0)
                                      (apply str (for [[key code] {:charge "CHG" :isotope "MASS" :radical "RAD"
-                                                                 :valence "VAL" :mol-parity "CFG"}
+                                                                 :valence "VAL" :mol-parity "CFG" :ring-bond-count "RBCNT"}
                                                       :let [value (get props key)] :when (some? value)]
                                                   (str " " code "=" value))))))
                       ["M  V30 END ATOM" "M  V30 BEGIN BOND"]
@@ -396,7 +414,7 @@
        (= (set (keys (:bonds document))) (set (keys (:bonds baseline))))
        (every? (fn [[id node]]
                  (let [before (get-in baseline [:nodes id])
-                       properties [:elem :element-list :mol-alias :charge :isotope :radical :valence :hydrogen-count
+                       properties [:elem :element-list :ring-bond-count :mol-alias :charge :isotope :radical :valence :hydrogen-count
                                    :mol-parity :mass-difference :atom-map :stereo-group :tetrahedral-order]]
                    (and (= (select-keys node properties) (select-keys before properties))
                         (every? #(< (abs %) 1e-10)

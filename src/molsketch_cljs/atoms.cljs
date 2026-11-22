@@ -2,6 +2,7 @@
   "Atom definitions and edits shared by the editor and interchange codecs."
   (:require [clojure.string :as str]
             [molsketch-cljs.abbreviations :as abbreviations]
+            [molsketch-cljs.atom-query :as atom-query]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.symbols :as symbols]
             [molsketch-cljs.typography :as typography]))
@@ -147,6 +148,7 @@
    :show-hydrogens (not (:hide-hydrogens? node))
    :alignment (name (or (:label-alignment node) :auto))
    :atom-number (:atom-number node "") :show-atom-number (not (:atom-number-hidden? node))
+   :ring-bond-count (or (some-> (:ring-bond-count node) name) "")
    :label-font "" :label-size "" :typeface ""}
     (:mol-alias node) (assoc :mol-alias (:mol-alias node))))
 
@@ -156,7 +158,7 @@
                    :radical (str (:radical parsed 0)) :hydrogens (str (:hydrogen-count parsed ""))})))
 
 (defn properties [{:keys [label charge isotope radical hydrogens visibility alignment show-hydrogens
-                          atom-number show-atom-number]}]
+                          atom-number show-atom-number ring-bond-count]}]
   (let [parsed (parse-label label)
         props (assoc parsed :label (:label parsed) :charge (integer charge -128 127 "Charge")
                             :radical (integer radical 0 3 "Radical type")
@@ -166,10 +168,14 @@
                             :hide-hydrogens? (not show-hydrogens)
                             :atom-number (when-not (str/blank? atom-number) (str/trim atom-number))
                             :atom-number-hidden? (when (and (not (str/blank? atom-number)) (false? show-atom-number)) true)
+                            :ring-bond-count (some-> (not-empty ring-bond-count) keyword)
                             :label-alignment (when-not (= alignment "auto") (keyword alignment)))]
     (when-not (and (#{:auto :show} (:label-visibility props))
                    (contains? #{nil :left :right :above :below} (:label-alignment props)))
-      (throw (ex-info "Unknown label placement" {}))) props))
+      (throw (ex-info "Unknown label placement" {})))
+    (when (and (:ring-bond-count props) (not (atom-query/ring-bond-counts (:ring-bond-count props))))
+      (throw (ex-info "Unknown ring-bond count" {})))
+    props))
 
 (defn number-atoms [document order start]
   (when-not (and (js/Number.isSafeInteger start) (pos? start)

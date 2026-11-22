@@ -4,6 +4,7 @@
             [molsketch-cljs.aromatic :as aromatic]
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.atoms :as atoms]
+            [molsketch-cljs.atom-query :as atom-query]
             [molsketch-cljs.brackets :as brackets]
             [molsketch-cljs.captions :as captions]
             [molsketch-cljs.cip :as cip]
@@ -58,7 +59,9 @@
       (seq label-runs) (or (when facing (formula-in-style label-runs facing)) label-runs)
       (and (nil? label) (not= label-visibility :show) (= elem :C) (zero? charge) (nil? isotope) (not (pos? (or radical 0)))
            (seq (m/neighbours document id))) []
-      :else (let [h (m/hydrogens document id)]
+      :else (let [h (if (:ring-bond-count node)
+                      (:hydrogen-count node 0)
+                      (m/hydrogens document id))]
               (mapv #(update % :face (fn [face] (bit-or label-face (or face 0))))
                     (concat (when (and isotope (not hydrogen-isotope)) [{:text (str isotope) :face 64}])
                             (cond element-list [{:text (atoms/element-list-text element-list)}]
@@ -1329,13 +1332,19 @@
       (.set bond-query-layout-cache document labels)
       labels)))
 
-(defonce ^:private atom-number-layout-cache (js/WeakMap.))
+(defonce ^:private atom-note-layout-cache (js/WeakMap.))
 
-(defn- place-atom-numbers [document]
+(defn- place-atom-notes [document]
   (let [nodes (:nodes document)
-        numbered (sort-by key (filter (fn [[_ node]]
-                                       (and (seq (:atom-number node)) (not (:atom-number-hidden? node)))) nodes))]
-    (when (seq numbered)
+        numbers (for [[id node] nodes
+                      :when (and (seq (:atom-number node)) (not (:atom-number-hidden? node)))]
+                  [:number id (:atom-number node)])
+        queries (for [[id node] nodes
+                      :let [marker (get-in atom-query/ring-bond-counts [(:ring-bond-count node) :marker])]
+                      :when marker]
+                  [:query id marker])
+        notes (sort-by (juxt first second) (concat numbers queries))]
+    (when (seq notes)
       (let [polygons (bond-ink document)
             occupied (concat (atom-label-boxes document)
                              (map :box (vals (stereo-label-layouts document)))
@@ -1343,20 +1352,24 @@
                              (map :box (vals (bond-query-layouts document)))
                              (mapcat #(map symbols/bounds (atom-symbols document %)) (keys nodes)))]
         (second
-         (reduce (fn [[boxes layouts] [id node]]
-                   (let [points (map #(get-in nodes [% :pos]) (m/neighbours document id))
+         (reduce (fn [[boxes layouts] [kind id text]]
+                   (let [node (nodes id)
+                         points (map #(get-in nodes [% :pos]) (m/neighbours document id))
                          s (update (style document node) :font-size * 0.75)
                          label (stereo-labels/place (:pos node) points
-                                                    {:style s :run {:text (:atom-number node)}} boxes polygons)]
-                     [(conj boxes (:box label)) (assoc layouts id label)]))
-                 [(vec occupied) (sorted-map)] numbered))))))
+                                                    {:style s :run {:text text}} boxes polygons)]
+                     [(conj boxes (:box label)) (assoc-in layouts [kind id] label)]))
+                 [(vec occupied) {:number (sorted-map) :query (sorted-map)}] notes))))))
 
-(defn atom-number-layouts [document]
-  (if (.has atom-number-layout-cache document)
-    (.get atom-number-layout-cache document)
-    (let [labels (place-atom-numbers document)]
-      (.set atom-number-layout-cache document labels)
+(defn- atom-note-layouts [document]
+  (if (.has atom-note-layout-cache document)
+    (.get atom-note-layout-cache document)
+    (let [labels (place-atom-notes document)]
+      (.set atom-note-layout-cache document labels)
       labels)))
+
+(defn atom-number-layouts [document] (:number (atom-note-layouts document)))
+(defn atom-ring-query-layouts [document] (:query (atom-note-layouts document)))
 
 (defn- uses-z-order? [document]
   (some #(and (= :shape (:kind %)) (some? (:z-order %))) (vals (:objects document))))
@@ -1367,6 +1380,7 @@
 (defn- painted-shapes [document base prefix layers fills & [{:keys [index-items? editing-label editing-caption thumbnail?]}]]
   (let [annotations (stereo-label-layouts document)
         {:keys [aromatic atoms bonds]} (bond-layout document base)
+        {:keys [number query]} (atom-note-layouts document)
         shapes (concat
                 (for [[id [join]] atoms :when join]
                   [[:nodes id] (with-meta join {:key (str "j" id)})])
@@ -1394,9 +1408,12 @@
                                             (visible-reacting-centre? bond) (assoc :data-reaction-center id))]]
                   [[:bonds id] (with-meta (update (typography/text style {} runs pos) 1 merge data)
                                  {:key (str "bond-query" id)})])
-                (for [[id {:keys [style runs pos]}] (atom-number-layouts document)]
+                (for [[id {:keys [style runs pos]}] number]
                   [[:nodes id] (with-meta (assoc-in (typography/text style {} runs pos) [1 :data-atom-number] id)
                                  {:key (str "number" id)})])
+                (for [[id {:keys [style runs pos]}] query]
+                  [[:nodes id] (with-meta (assoc-in (typography/text style {} runs pos) [1 :data-atom-ring-query] id)
+                                 {:key (str "atom-query" id)})])
                 (for [id (sort (keys (:objects document))) :let [shape (object document id prefix)] :when shape]
                   [[:objects id] (with-meta (cond-> shape
                                              (and (= id editing-caption) (= :text (first shape)))
@@ -1503,7 +1520,7 @@
    (bounds document atom-ids object-ids shapes/corners))
   ([document atom-ids object-ids embedded-points]
    (let [annotations (when (seq atom-ids) (stereo-label-layouts document))
-         numbers (when (seq atom-ids) (atom-number-layouts document))
+         {:keys [number query]} (when (seq atom-ids) (atom-note-layouts document))
          descriptors (when (seq atom-ids) (cip-label-layouts document))
          bond-queries (when (seq atom-ids) (bond-query-layouts document))
          included-atoms (when (or (seq descriptors) (seq bond-queries)) (set atom-ids))
@@ -1529,7 +1546,8 @@
                     (mapcat :box query-ranks)
                     (mapcat #(mapcat symbols/bounds (atom-symbols document %)) atom-ids)
                     (mapcat #(:box (annotations %)) (when annotations atom-ids))
-                    (mapcat #(:box (numbers %)) (when numbers atom-ids))
+                    (mapcat #(:box (number %)) (when number atom-ids))
+                    (mapcat #(:box (query %)) (when query atom-ids))
                     (mapcat (fn [[[kind id] {:keys [box]}]]
                               (when (if (= :nodes kind) (included-atoms id)
                                       (every? included-atoms (get-in document [:bonds id :nodes])))

@@ -882,7 +882,8 @@
                           (drawing/bond-query-layouts doc))
                     (some (fn [[id {:keys [box]}]]
                             (when (selection/inside-box? (apply into box) point) [:nodes id]))
-                          (drawing/atom-number-layouts doc))))]
+                          (concat (drawing/atom-number-layouts doc)
+                                  (drawing/atom-ring-query-layouts doc)))))]
     (or (when label (or (covering-object doc point label) label))
         (when (curved-arrow-tool? state) (curve-target doc point (:zoom view)))
         (hit doc point radius (when (= :lasso (:tool state)) (complement selection/painted-svg-outline)))
@@ -3712,6 +3713,7 @@
    :mol-alias [:mol-alias]
    :charge [:charge] :isotope [:isotope] :radical [:radical] :hydrogens [:hydrogen-count]
    :atom-number [:atom-number :atom-number-hidden?] :show-atom-number [:atom-number-hidden?]
+   :ring-bond-count [:ring-bond-count]
    :visibility [:label-visibility] :alignment [:label-alignment] :show-hydrogens [:hide-hydrogens?]})
 
 (defn- atom-draft-properties [{:keys [base id fields initial edited-fields]}]

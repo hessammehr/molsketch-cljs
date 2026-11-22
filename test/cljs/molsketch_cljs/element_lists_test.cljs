@@ -53,7 +53,7 @@
                    (str/replace #"(?m)^M  ALS.*\n" "")
                    (str/replace "M  END" "  7 F    3   9  17  35\n  8 T    2   7   8\nM  END"))
         unsupported (chemistry/read-mol (str/replace source "Cl  Br" "Cl  Q"))
-        other-query (chemistry/read-mol (str/replace source "M  END" "M  RBC  1   7   2\nM  END"))
+        other-query (chemistry/read-mol (str/replace source "M  END" "M  SUB  1   7   2\nM  END"))
         auto-v3000 (molfile/write
                     (assoc-in (chemistry/read-mol source) [:nodes 7 :element-list :elements]
                               (subvec atoms/elements 1 31)))]
