@@ -1401,11 +1401,15 @@
     [:div [:button {:type "button" :on-click #(do (swap! app-state dissoc :condense-edit) (some-> @svg-element .focus))} "Cancel"]
      [:button {:type "submit" :disabled (or (nil? preview) (str/blank? label))} "Condense"]]]])
 
+(def ^:private minimum-inline-font-size 14)
+
 (defn- entry-beside-ink [[canvas-width canvas-height] [left top] [width height]
-                         [ink-left ink-top ink-right ink-bottom :as ink]]
+                         [ink-left ink-top ink-right ink-bottom :as ink] prefer-above?]
   (let [gap 12
-        candidates [[left (+ ink-bottom gap) :below] [left (- ink-top height gap) :above]
-                    [(+ ink-right gap) top] [(- ink-left width gap) top]]
+        above [left (- ink-top height gap) :above]
+        below [left (+ ink-bottom gap) :below]
+        candidates (into (if prefer-above? [above below] [below above])
+                         [[(+ ink-right gap) top] [(- ink-left width gap) top]])
         fits? (fn [[x y]]
                 (and (<= 6 x (- canvas-width width 6))
                      (<= 6 y (- canvas-height height 6))))]
@@ -1414,10 +1418,11 @@
       [left top])))
 
 (defn inline-text-layout [{:keys [view size]} [anchor-x anchor-y] style content alignment min-width
-                          {:keys [prefer-above? control-height control-width rotated-caption avoid-ink compact?]}]
+                          {:keys [prefer-above? control-height control-width rotated-caption avoid-ink compact? text-zoom]}]
   (let [[canvas-width canvas-height] size
         zoom (:zoom view)
-        font-size (* zoom (:font-size style))
+        text-zoom (or text-zoom zoom)
+        font-size (* text-zoom (:font-size style))
         runs (if (string? content) [{:text content}] content)
         line-count (count (str/split (captions/text runs) #"\n" -1))
         line-height (* font-size (:line-height style 1.2))
@@ -1426,16 +1431,16 @@
         normal-top (* -0.95 font-size)
         normal-bottom (+ (* line-height (dec line-count)) (* 0.3 font-size))
         [full-top full-bottom] (reduce (fn [[top bottom] {:keys [y size]}]
-                                          [(min top (* zoom (- y (* 0.95 size))))
-                                           (max bottom (* zoom (+ y (* 0.3 size))))])
+                                          [(min top (* text-zoom (- y (* 0.95 size))))
+                                           (max bottom (* text-zoom (+ y (* 0.3 size))))])
                                         [normal-top normal-bottom] (:runs layout))
         extra-top (- normal-top full-top)
-        text-width (* zoom (+ (:width layout) (max 0 (- ink-left)) (max 0 (- ink-right (:width layout)))))
+        text-width (* text-zoom (+ (:width layout) (max 0 (- ink-left)) (max 0 (- ink-right (:width layout)))))
         text-height (max (+ (* line-height line-count) extra-top (- full-bottom normal-bottom))
-                         (+ (* zoom (- ink-bottom ink-top)) (* 0.4 font-size)))
+                         (+ (* text-zoom (- ink-bottom ink-top)) (* 0.4 font-size)))
         width (min (max 26 (- canvas-width 12)) (max min-width (+ (if compact? 10 18) text-width)))
         height (min (max 26 (- canvas-height 12))
-                    (if compact? (max 30 (+ 10 (* zoom (- ink-bottom ink-top)))) (+ 10 text-height)))
+                    (if compact? (max 30 (+ 10 (* text-zoom (- ink-bottom ink-top)))) (+ 10 text-height)))
         screen-point #(v/scale (v/displacement [(:x view) (:y view)] %) zoom)
         [screen-x screen-y] (screen-point [anchor-x anchor-y])
         align-offset (case alignment :center (/ width 2) :right (- width 5) 5)
@@ -1452,7 +1457,7 @@
         visible-top (max 6 (min box-top (- canvas-height visible-height 6)))
         [visible-left visible-top dock] (if avoid-ink
                                          (entry-beside-ink size [visible-left visible-top] [width height]
-                                                           (into [] (mapcat screen-point) avoid-ink))
+                                                           (into [] (mapcat screen-point) avoid-ink) prefer-above?)
                                          [visible-left visible-top])
         below (- canvas-height visible-top visible-height 14)
         above (- visible-top 14)
@@ -1482,7 +1487,7 @@
         [x y] (or (get-in document [:nodes atom :pos]) position)
         style (or style (drawing/style document {}))
         value (if (contains? fields :mol-alias) (:mol-alias fields) (:label fields))
-        minimum-size (/ 14 (get-in state [:view :zoom]))
+        minimum-size (/ minimum-inline-font-size (get-in state [:view :zoom]))
         in-place? (and (= 1 (count runs)) (= value (:text run)) (not (#{32 64} (bit-and 96 (:face run 0))))
                        (>= (typography/run-size style run) minimum-size))
         font (when in-place? (typography/font style run))
@@ -1627,7 +1632,8 @@
 (defn caption-editor [{:keys [app-state caption-element] :as session}
                       {:keys [runs anchor existing? positioned condition size-input error base id preview remove?
                               formula? range restore-range typing-face settings?] :as draft}]
-  (let [value (captions/text runs)
+  (let [state @app-state
+        value (captions/text runs)
         atom-size (:font-size (drawing/style base {}))
         display-runs (if (= value (:text positioned)) (captions/editing-runs positioned) runs)
         run-size (some :size display-runs)
@@ -1638,6 +1644,14 @@
         definition (m/alternative-definition base [:objects id])
         submit-on-enter? (caption-enter-applies? draft)
         [x y] (:pos positioned)
+        zoom (get-in state [:view :zoom])
+        text-zoom (max zoom (/ minimum-inline-font-size (:font-size style)))
+        enlarged? (> text-zoom zoom)
+        ink (when enlarged?
+              (let [caption-points (drawing/caption-corners base positioned)
+                    arrow-points (when-let [arrow (:arrow condition)]
+                                   (v/box-corners (picking/object-box base arrow)))]
+                (mapv vec (partition 2 (v/points-box (into caption-points arrow-points))))))
         rotated-caption (when-not (zero? (:rotation positioned 0)) positioned)
         top (cond
               rotated-caption (or (get-in (typography/bounds style positioned display-runs [x y]) [0 1])
@@ -1646,11 +1660,12 @@
               existing? (second (picking/object-box base id))
               :else (- y (:font-size style)))
         alignment ({"start" :left "middle" :center "end" :right} anchor :left)
-        {:keys [entry controls]} (inline-text-layout @app-state [x top] style (if (empty? value) "Text" display-runs) alignment 44
+        {:keys [entry controls]} (inline-text-layout state [x top] style (if (empty? value) "Text" display-runs) alignment 44
                                                        {:prefer-above? (= :above (:side condition))
                                                         :control-height (if settings? 112 40)
                                                         :control-width (if settings? 336 218)
-                                                        :rotated-caption rotated-caption})
+                                                        :rotated-caption (when-not enlarged? rotated-caption)
+                                                        :text-zoom text-zoom :avoid-ink ink})
         face-bits (:face typing-face (apply captions/face-at runs (sort range)))
         entry-style #js {:left (:left entry) :top (:top entry) :width (:width entry) :height (:height entry)
                          :lineHeight (:line-height entry) :fontSize (:font-size entry) :paddingTop (:padding-top entry)
@@ -1665,7 +1680,7 @@
       :on-submit #(do (.preventDefault %) (finish-caption! session true))
       :on-key-down #(caption-key! session %)}
      (r/create-element caption-input/field
-                       #js {:element caption-element :runs display-runs :textStyle style :zoom (get-in @app-state [:view :zoom])
+                       #js {:element caption-element :runs display-runs :textStyle style :zoom text-zoom
                             :entryStyle entry-style :label label :restoreRange restore-range
                             :submitOnEnter #(caption-enter-applies? (:text-edit @app-state))
                             :onChange #(swap! app-state editor/change-caption-text %1 %2)

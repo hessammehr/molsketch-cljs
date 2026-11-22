@@ -17578,6 +17578,7 @@ test("new caption sizes follow the drawing's atom labels", async t => {
   await page.mouse.wheel(0, 1750);
   await page.waitForFunction(() => document.querySelector("[data-canvas-layer]")?.getScreenCTM().a < 1.1);
   const scale = await nitrogen.evaluate(node => node.getScreenCTM().a);
+  const captionFont = points => Math.max(14, points * scale);
   const renderedSize = Number(await nitrogen.getAttribute("font-size"));
   assert.equal(renderedSize, 11);
   await tool("Text");
@@ -17585,7 +17586,7 @@ test("new caption sizes follow the drawing's atom labels", async t => {
   await textSettings(page);
   await size.waitFor();
   assert.equal(await size.inputValue(), "11");
-  near(await screenFont(entry), renderedSize * scale, 0.02);
+  near(await screenFont(entry), captionFont(renderedSize), 0.02);
   await entry.fill("New caption");
   const placed = canvas.getByText("New caption", { exact: true }).locator("..");
   await page.getByRole("button", { name: "Place", exact: true }).click();
@@ -17598,7 +17599,7 @@ test("new caption sizes follow the drawing's atom labels", async t => {
   await page.getByRole("dialog", { name: "Edit caption", exact: true }).waitFor();
   await textSettings(page);
   assert.equal(await size.inputValue(), "13");
-  near(await screenFont(entry), 13 * scale, 0.02);
+  near(await screenFont(entry), captionFont(13), 0.02);
   await page.keyboard.press("Escape");
   assert.equal(await existing.getAttribute("font-size"), "13");
 
@@ -17610,7 +17611,7 @@ test("new caption sizes follow the drawing's atom labels", async t => {
   await match.click();
   await page.waitForFunction(expected =>
     Math.abs(parseFloat(getComputedStyle(document.querySelector('.caption-input[aria-label="Caption"]')).fontSize) - expected) < 0.02,
-    renderedSize * scale);
+    captionFont(renderedSize));
   assert.equal(await size.inputValue(), "");
   await page.getByRole("button", { name: "Apply", exact: true }).click();
   await entry.waitFor({ state: "detached" });
@@ -25506,6 +25507,100 @@ test("edit a linked condition inside an SVG opening and move clear of its painte
     const id = xml.getElementsByTagName("step")[0].getAttribute("ReactionStepObjectsAboveArrow");
     assert.ok(Array.from(xml.getElementsByTagName("t")).some(text => text.getAttribute("id") === id &&
       text.textContent === condition));
+  }
+});
+
+test("edit a linked condition at page fit without changing its drawing size", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  for (const [name, x] of [["Benzene", 240], ["Ring", 540], ["5-ring", 840]]) {
+    await tool(name);
+    await click(x, 315);
+  }
+  await countBonds(17);
+  await tool("Arrow");
+  await drag([240, 315], [540, 315]);
+  await drag([540, 315], [840, 315]);
+  const shaft = canvas.locator('path[fill="none"][stroke-width]').first();
+  const arrowPoint = await shaft.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await tool("Text");
+  await page.mouse.click(...arrowPoint);
+  const add = page.getByRole("dialog", { name: "Add reaction condition" });
+  await add.getByRole("textbox", { name: "Reaction condition" }).fill("H2O");
+  await add.getByRole("button", { name: "Place", exact: true }).click();
+  const original = canvas.locator("text").filter({ hasText: /^H2O$/ });
+  const changed = canvas.locator("text").filter({ hasText: /^H2O, 20 °C$/ });
+  await original.hover();
+  await page.mouse.wheel(0, 1750);
+  await page.waitForFunction(() => document.querySelector("[data-canvas-layer]").getScreenCTM().a < 1);
+  await tool("Select");
+
+  const dialog = page.getByRole("dialog", { name: "Edit caption" });
+  const entry = dialog.getByRole("textbox", { name: "Caption", exact: true });
+  const screenSize = field => field.evaluate(node => parseFloat(getComputedStyle(node).fontSize));
+  const bonds = await lineGeometry(canvas);
+  async function editOriginal() {
+    await original.hover();
+    await canvas.press("t");
+    await entry.waitFor();
+  }
+  async function change() {
+    await entry.press("End");
+    await page.keyboard.type(", 20 °C");
+    await changed.waitFor();
+    await textSettings(dialog);
+    const points = dialog.getByRole("spinbutton", { name: "Caption size in points" });
+    assert.equal(await points.inputValue(), "10");
+    await dialog.getByRole("combobox", { name: "Condition position" }).selectOption("below");
+    await page.waitForFunction(() => {
+      const field = document.querySelector(".caption-input");
+      const text = [...document.querySelectorAll("svg.canvas text")].find(node => node.textContent === "H2O, 20 °C");
+      return field && text && field.getBoundingClientRect().top > text.getBoundingClientRect().bottom;
+    });
+  }
+
+  await editOriginal();
+  near(await screenSize(entry), 14, 0.05);
+  near(await screenSize(entry.locator("span").filter({ hasText: /^2$/ })), 10.5, 0.05);
+  assert.equal(await original.evaluate(text => getComputedStyle(text).opacity), "1");
+  const [fieldBox, textBox] = await Promise.all([entry.boundingBox(), original.boundingBox()]);
+  assert.ok(fieldBox.y + fieldBox.height < textBox.y);
+  await screenshot(page, "condition-edit-at-fit.png");
+  await change();
+  await screenshot(page, "condition-edit-at-fit-below.png");
+  await entry.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  await original.waitFor();
+  await editOriginal();
+  await change();
+  await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+  await dialog.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await original.waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await changed.waitFor();
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+
+  const save = format => saveChainFixture(page, tools, "fit-condition", format);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    await changed.waitFor();
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const [first, second] = Array.from(xml.getElementsByTagName("step"));
+    const id = first.getAttribute("ReactionStepObjectsBelowArrow");
+    const condition = [...xml.getElementsByTagName("t")].find(node => node.getAttribute("id") === id);
+    assert.equal(condition?.textContent, "H2O, 20 °C");
+    assert.equal(condition.getAttribute("BoundingBox") !== null, true);
+    const runs = Array.from(condition.getElementsByTagName("s"));
+    assert.ok(runs.some(run => run.textContent === "2" && (Number(run.getAttribute("face")) & 96) === 32));
+    assert.ok(runs.every(run => Number(run.getAttribute("size")) === 10));
+    assert.equal(first.getAttribute("ReactionStepProducts"), second.getAttribute("ReactionStepReactants"));
   }
 });
 
