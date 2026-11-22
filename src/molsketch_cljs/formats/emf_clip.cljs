@@ -161,7 +161,7 @@
                 weight (/ (- (+ start mid) left) (- right left))]]
       [(+ start edge) (rgb-hex (map + a (map #(* weight %) delta)))])))
 
-(defn- shaded-region [polygons {:keys [matrix axis stops]}]
+(defn- linear-region [polygons {:keys [matrix axis stops]}]
   (when (and (seq polygons) (seq stops))
     (let [[from to] axis
           direction (v/displacement from to)
@@ -194,12 +194,37 @@
                           (polygon-ink (intersection polygons #js [strip] nil) colour))))
                 (rest shades)))))))
 
+(defn- radial-region [polygons {:keys [matrix circles stops]}]
+  (when (and (seq polygons) (seq stops))
+    (let [[[from start] [to end]] circles
+          outer-ink (polygon-ink polygons (rgb-hex (second (peek stops))))]
+      (cond
+        (or (= 1 (count stops)) (zero? end)) [outer-ink]
+        (= (first circles) (peek circles)) nil
+        :else
+        (let [radius (* (scale-bound matrix) end)
+              arc-limit (js/Math.sqrt (/ (* 2 tolerance) radius))
+              samples (min 512 (max 24 (js/Math.ceil (/ js/Math.PI arc-limit))))
+              directions (mapv #(v/rotate-degrees [1 0] (/ (* % 360) samples)) (range samples))
+              disc (fn [edge]
+                     (let [center (curves/interpolate from to edge)
+                           size (+ start (* edge (- end start)))]
+                       (integer-path (map #(svg/project matrix (v/translate center (v/scale % size)))
+                                          directions))))
+              colour-inside (fn [[edge colour]]
+                              (polygon-ink (intersection polygons #js [(disc edge)] nil) colour))
+              shades (gradient-shades stops 0 1)
+              bands (mapv (fn [[_ colour] [edge]] [edge colour]) shades (concat (rest shades) [[1]]))
+              layers (cond-> (rseq bands) (pos? start) (concat [[0 (rgb-hex (second (first stops)))]]))]
+          ;; Nest the discs so separate antialiased fills cannot expose the backdrop between bands.
+          (into [outer-ink] (keep colour-inside) layers))))))
+
 (defn- gradient-ink [{:keys [style matrix] :as item} clip warn!]
   (try
     (let [shape (region-paths (assoc item :rule (:fill-rule style)))
           polygons (if clip (intersection shape (:paths clip) nil) shape)
           gradient (update (:fill-gradient style) :matrix #(svg/multiply matrix %))]
-      (shaded-region polygons gradient))
+      (if (:circles gradient) (radial-region polygons gradient) (linear-region polygons gradient)))
     (catch cljs.core.ExceptionInfo error (warn! (ex-message error)))))
 
 (defn- clipped-path [{:keys [style matrix segments]} {:keys [paths]} warn!]

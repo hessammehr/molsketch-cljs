@@ -147,7 +147,7 @@
 
 (deftest an-unsupported-svg-paint-does-not-discard-supported-strokes
   (let [document (svg/read (str "<svg width='50' height='40' xmlns='http://www.w3.org/2000/svg'>"
-                                "<defs><radialGradient id='shade'><stop stop-color='red'/></radialGradient></defs>"
+                                "<defs><radialGradient id='shade' spreadMethod='reflect'><stop stop-color='red'/></radialGradient></defs>"
                                 "<path d='M5 5 H45 V35 H5 Z' fill='url(#shade)' stroke='#21773F'/>"
                                 "</svg>"))
         {:keys [bytes warnings]} (emf/export document)
@@ -155,6 +155,17 @@
     (is (some #(str/includes? % "SVG gradients or patterns") warnings))
     (is (some #{(emf/record-types :stroke-path)} types))
     (is (not-any? #{(emf/record-types :fill-path)} types))))
+
+(defn- shade-at [shapes point]
+  (some (fn [{:keys [segments style]}]
+          (let [contours (remove #(= :close (ffirst %)) (partition-by (comp #{:close} first) segments))
+                edges (mapcat (fn [contour]
+                                (let [points (map second contour)]
+                                  (map vector points (concat (rest points) [(first points)])))) contours)]
+            (when (v/inside-polygon? edges point)
+              (let [hex (:fill style)]
+                (mapv #(js/parseInt (subs hex % (+ % 2)) 16) [1 3 5])))))
+        (rseq shapes)))
 
 (deftest vector-shades-follow-the-gradient-axis-and-respect-a-hole
   (let [warnings (atom [])
@@ -167,21 +178,54 @@
                  [:linearGradient {:id "reverse" :href "#base" :gradientTransform "translate(1 0) scale(-1 1)"}]]
                 [:path {:d "M0 0H100V60H0Z M40 20H60V40H40Z" :fill "url(#reverse)" :fill-rule "evenodd"}]]
         shapes (emf-clip/prepare (emf-svg/scene source warn! (constantly {})) warn! (constantly {}))
-        colour-at (fn [point]
-                    (some (fn [{:keys [segments style]}]
-                            (let [contours (remove #(= :close (ffirst %)) (partition-by (comp #{:close} first) segments))
-                                  edges (mapcat (fn [contour]
-                                                  (let [points (map second contour)]
-                                                    (map vector points (concat (rest points) [(first points)])))) contours)]
-                              (when (v/inside-polygon? edges point)
-                                (let [hex (:fill style)]
-                                  (mapv #(js/parseInt (subs hex % (+ % 2)) 16) [1 3 5])))))
-                          (rseq shapes)))]
+        colour-at (partial shade-at shapes)]
     (is (empty? @warnings))
     (is (< 45 (count shapes) 75))
     (is (nil? (colour-at [50 30])) "The hole remains transparent")
     (is (every? #(< (abs %) 4) (map - [64 0 191] (colour-at [25 30]))))
     (is (every? #(< (abs %) 4) (map - [191 0 64] (colour-at [75 30]))))))
+
+(deftest radial-shades-follow-the-focal-circle-and-keep-hard-stops
+  (let [warnings (atom [])
+        warn! #(swap! warnings conj %)
+        source [:svg {:width 100 :height 60 :viewBox "0 0 100 60" :overflow "visible"}
+                [:defs
+                 [:radialGradient {:id "base" :gradientUnits "userSpaceOnUse"
+                                   :cx 50 :cy 30 :r 35 :fx 35 :fr 6}
+                  [:stop {:offset 0 :stop-color "#ffffff"}]
+                  [:stop {:offset 0.5 :stop-color "#ff0000"}]
+                  [:stop {:offset 0.5 :stop-color "#0000ff"}]
+                  [:stop {:offset 1 :stop-color "#8000ff"}]]
+                 [:radialGradient {:id "shift" :href "#base" :gradientTransform "translate(5,0)"}]]
+                [:path {:d "M0 0H100V60H0Z M54 24H64V36H54Z" :fill "url(#shift)" :fill-rule "evenodd"}]]
+        shapes (emf-clip/prepare (emf-svg/scene source warn! (constantly {})) warn! (constantly {}))
+        colour-at (partial shade-at shapes)]
+    (is (empty? @warnings))
+    (is (= [255 255 255] (colour-at [40 30])) "The focal circle keeps its exact colour")
+    (is (= [128 0 255] (colour-at [10 30])) "The last stop fills beyond the outer circle")
+    (is (nil? (colour-at [58 30])) "Every layer retains the hole")
+    (is (every? #(< (abs %) 4) (map - [255 128 128] (colour-at [30.5 30]))))
+    (is (every? #(< (abs %) 4) (map - [64 0 255] (colour-at [23.5 30]))))
+    (is (> (first (colour-at [27.15 30])) 245) "The approach to the half-way stop is still red")
+    (is (= 255 (peek (colour-at [26.85 30]))) "The next band starts at the same half-way stop")))
+
+(deftest radial-svg-degeneracy-and-unsupported-focus-preserve-other-artwork
+  (let [source [:svg {:width 60 :height 30 :overflow "visible"}
+                [:defs
+                 [:radialGradient {:id "zero" :r 0}
+                  [:stop {:offset 0 :stop-color "#ffffff"}]
+                  [:stop {:offset 1 :stop-color "#225577"}]]
+                 [:radialGradient {:id "equal" :r "50%" :fr "50%" :href "#zero"}]
+                 [:radialGradient {:id "outside" :fx "120%" :href "#equal"}]]
+                [:rect {:width 15 :height 15 :fill "url(#zero)"}]
+                [:rect {:x 20 :width 15 :height 15 :fill "url(#equal)"}]
+                [:rect {:x 40 :width 15 :height 15 :fill "url(#outside)" :stroke-width 1 :stroke "#21773f"}]]
+        warnings (atom [])
+        warn! (fn [warning] (swap! warnings conj warning) nil)
+        shapes (emf-clip/prepare (emf-svg/scene source warn! (constantly {})) warn! (constantly {}))]
+    (is (= ["SVG radial gradients with focal circles outside the outer circle"] @warnings))
+    (is (= ["#225577" nil] (mapv #(get-in % [:style :fill]) shapes)))
+    (is (= "#21773f" (get-in shapes [1 :style :stroke])))))
 
 (deftest headless-raster-export-keeps-pixels-and-vector-chemistry
   (async done

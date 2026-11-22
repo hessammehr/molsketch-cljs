@@ -162,7 +162,7 @@
               (subs (.toHex paint) 0 7)))))))
 
 (def ^:private gradient-attributes
-  [:gradientUnits :gradientTransform :spreadMethod :x1 :y1 :x2 :y2])
+  [:gradientUnits :gradientTransform :spreadMethod :x1 :y1 :x2 :y2 :cx :cy :r :fx :fy :fr])
 
 (defn- gradient-style [style attrs]
   (merge style (into {} (remove (comp #{"inherit"} val))
@@ -194,17 +194,32 @@
               (conj result [offset [(aget rgb "r") (aget rgb "g") (aget rgb "b")]])))
           [] stops))
 
-(defn- linear-fill [{:keys [ids viewport style]} id segments]
+(defn- radial-circles [attrs [width height]]
+  (let [diagonal (/ (v/len [width height]) (js/Math.sqrt 2))
+        x (:cx attrs "50%") y (:cy attrs "50%")
+        from [(length-in (:fx attrs x) width) (length-in (:fy attrs y) height)]
+        to [(length-in x width) (length-in y height)]
+        start (length-in (:fr attrs "0%") diagonal)
+        end (length-in (:r attrs "50%") diagonal)]
+    (when (or (neg? start) (neg? end))
+      (throw (ex-info "negative SVG radial gradient radii" {})))
+    (when (and (pos? end) (> (+ (v/distance from to) start) (+ end (* end 1e-10))))
+      (throw (ex-info "SVG radial gradients with focal circles outside the outer circle" {})))
+    [[from start] [to end]]))
+
+(defn- gradient-fill [{:keys [ids viewport style]} id segments]
   (let [{:keys [tag attrs stops interpolation]} (gradient-definition ids id #{})]
-    (when-not (and (= tag :linearGradient) (= "pad" (:spreadMethod attrs "pad"))
+    (when-not (and tag (= "pad" (:spreadMethod attrs "pad"))
                    (#{"sRGB" "auto"} interpolation))
-      (throw (ex-info "SVG gradients or patterns outside opaque linear fills" {})))
+      (throw (ex-info "SVG gradients or patterns outside padded sRGB gradient fills" {})))
     (when (< (alpha (:fill-opacity style)) 1)
       (throw (ex-info "transparent SVG gradient fills" {})))
     (let [object-space? (not= "userSpaceOnUse" (:gradientUnits attrs))
-          [w h] (if object-space? [1 1] viewport)
-          axis [[(length-in (:x1 attrs "0%") w) (length-in (:y1 attrs "0%") h)]
-                [(length-in (:x2 attrs "100%") w) (length-in (:y2 attrs "0%") h)]]
+          [w h :as space] (if object-space? [1 1] viewport)
+          geometry (if (= tag :radialGradient)
+                     {:circles (radial-circles attrs space)}
+                     {:axis [[(length-in (:x1 attrs "0%") w) (length-in (:y1 attrs "0%") h)]
+                             [(length-in (:x2 attrs "100%") w) (length-in (:y2 attrs "0%") h)]]})
           gradient-transform (transform (:gradientTransform attrs))
           context (if object-space?
                     (let [[l t r b] (path-bounds identity-matrix segments)]
@@ -213,14 +228,14 @@
                     gradient-transform)]
       (when context
         (if (inverse context)
-          {:axis axis :matrix context :stops (gradient-stops stops)}
+          (assoc geometry :matrix context :stops (gradient-stops stops))
           (throw (ex-info "singular SVG gradient transforms" {})))))))
 
 (defn- fill-paint [{:keys [style warn!] :as context} segments]
   (let [[_ id] (some->> (:fill style) (re-matches #"url\(#([^)]+)\)"))]
     (if (and id (pos? (alpha (:fill-opacity style))))
       (try
-        (when-let [gradient (linear-fill context id segments)] {:fill-gradient gradient})
+        (when-let [gradient (gradient-fill context id segments)] {:fill-gradient gradient})
         (catch cljs.core.ExceptionInfo error (warn! (ex-message error))))
       {:fill (paint-colour context :fill)})))
 
