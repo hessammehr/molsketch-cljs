@@ -391,63 +391,73 @@
 (defn refit-translated-anchors [before after]
   (refit-transformed-anchors before after {:require-clearance? true :translation? true}))
 
-(defn- reclip-end [before after arrow end anchor]
-  (let [endpoint (arrow end)
-        old (attached-contact before endpoint anchor)
-        current (attached-contact after endpoint anchor)]
-    (when (and old current)
-      (let [offset (v/displacement (:point old) endpoint)
-            direction (if (> (v/len-squared offset) 1e-12) offset (inward-tangent (arrows/path arrow) end))
-            old-end (clear-end before old direction (drawing/style before arrow))
-            new-end (clear-end after current direction (drawing/style after arrow))]
-        ;; Compare required clearances in local coordinates so a rigid move leaves the gap alone.
-        (when (or (and (:pair-id anchor) (not= (:point old) (:point current)))
-                  (> (v/distance-squared (v/displacement (:point old) old-end)
-                                         (v/displacement (:point current) new-end)) 1e-12))
-          new-end)))))
+(defn- reclip-end [before after arrow end old current]
+  (when (and old current)
+    (let [offset (v/displacement (:point old) (arrow end))
+          direction (if (> (v/len-squared offset) 1e-12) offset (inward-tangent (arrows/path arrow) end))
+          old-end (clear-end before old direction (drawing/style before arrow))
+          new-end (clear-end after current direction (drawing/style after arrow))]
+      ;; Compare required clearances in local coordinates so a rigid move leaves the gap alone.
+      (when (or (and (:pair current) (not= (:point old) (:point current)))
+                (> (v/distance-squared (v/displacement (:point old) old-end)
+                                       (v/displacement (:point current) new-end)) 1e-12))
+        new-end))))
 
-(defn- refit-edited-heads [before after original arrow style]
-  (reduce-kv (fn [arrow end anchor]
+(defn- refit-edited-heads [before after arrow style previous current]
+  (reduce-kv (fn [arrow end contact]
                (if (head-index arrow end)
-                 (let [old (attached-contact before (original end) anchor)
-                       current (attached-contact after (arrow end) anchor)
-                       ink (contact-ink after current)]
-                   (if (and (seq ink) (not= ink (contact-ink before old)))
-                     (fit-contact-head arrow end current style ink)
+                 (let [ink (contact-ink after contact)]
+                   (if (and (seq ink) (not= ink (contact-ink before (previous end))))
+                     (fit-contact-head arrow end contact style ink)
                      arrow))
                  arrow))
-             arrow (:anchors arrow)))
+             arrow current))
 
-(defn- moved-pair-contacts [before after arrow]
+(defn- moved-pair-contacts [previous current]
   (into (array-map)
-        (keep (fn [end]
-                (when-let [anchor (get-in arrow [:anchors end])]
-                  (when (:pair-id anchor)
-                    (let [old (attached-contact before (arrow end) anchor)
-                          current (attached-contact after (arrow end) anchor)]
-                      (when (and old current (not= (:point old) (:point current)))
-                        [end current]))))))
-        [:from :to]))
+        (filter (fn [[end {:keys [pair point]}]]
+                  (and pair (previous end) (not= (:point (previous end)) point))))
+        current))
 
-(defn reflow-edited-ink [before after & [{:keys [require-pair-clearance?]}]]
+(defn- covered-bond-ends [document previous current]
+  (into (array-map)
+        (keep (fn [[end {:keys [anchor]}]]
+                (let [[kind id] (:item anchor)]
+                  (when (and (= :bonds kind) (not (current end)) (get-in document [:bonds id]))
+                    [end anchor]))))
+        previous))
+
+(defn reflow-edited-ink [before after & [{:keys [require-pair-clearance? require-bond-clearance?]}]]
   (if (every? #(identical? (before %) (after %)) [:nodes :bonds :style])
     after
     (reduce-kv
      (fn [result id {:keys [anchors from to] :as arrow}]
        (if (and (seq anchors) (= arrow (get-in after [:objects id])))
          (let [style (drawing/style after arrow)
-               start (or (when-let [anchor (:from anchors)] (reclip-end before after arrow :from anchor)) from)
-               end (or (when-let [anchor (:to anchors)] (reclip-end before after arrow :to anchor)) to)
+               previous (appearance-contacts before arrow)
+               current (appearance-contacts after arrow)
+               start (or (reclip-end before after arrow :from (previous :from) (current :from)) from)
+               end (or (reclip-end before after arrow :to (previous :to) (current :to)) to)
                reclipped (cond
                            (= [from to] [start end]) arrow
                            (clear-span? from to start end (:line-width style)) (m/fit-arrow-ends arrow [start end])
                            require-pair-clearance?
-                           (let [contacts (moved-pair-contacts before after arrow)]
+                           (let [contacts (moved-pair-contacts previous current)]
                              (if (seq contacts)
                                (or (fit-ends after arrow contacts) (throw (clearance-error id)))
                                arrow))
                            :else arrow)
-               adjusted (refit-edited-heads before after arrow reclipped style)]
+               covered (covered-bond-ends after previous current)
+               exposed (into (array-map)
+                             (keep (fn [[end anchor]]
+                                     (when-let [contact (nearest-bond-contact after (arrow end) anchor)]
+                                       [end contact])))
+                             covered)
+               adjusted (refit-edited-heads before after reclipped style previous current)
+               fitted (when (seq exposed) (fit-ends after adjusted exposed))
+               adjusted (or fitted adjusted)]
+           (when (and require-bond-clearance? (seq covered) (or (not= (count covered) (count exposed)) (nil? fitted)))
+             (throw (clearance-error id "Leave some visible bond for the attached mechanism arrow")))
            (if (= adjusted arrow) result (assoc-in result [:objects id] adjusted)))
          result))
      after (:objects before))))

@@ -956,9 +956,10 @@
                                                              document (cond-> document bonds-changed?
                                                                         (-> m/retain-brackets m/synchronize-groups m/reconcile-schemes
                                                                             (ring-fills/reconcile previous)))
-                                                             document (->> (annotations/retain-lone-pairs previous document)
-                                                                           m/retain-arrow-anchors
-                                                                           (mechanism-arrows/reflow-edited-ink previous))
+                                                             document (m/retain-arrow-anchors (annotations/retain-lone-pairs previous document))
+                                                             document (mechanism-arrows/reflow-edited-ink
+                                                                       previous document
+                                                                       {:require-bond-clearance? (#{"set-atom" "replace-group"} (:op command))})
                                                              document (reaction-geometry/follow-edited-participants previous document)]
                                                          (cond-> (assoc result :document document)
                                                            bonds-changed?

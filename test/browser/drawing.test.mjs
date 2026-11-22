@@ -19236,6 +19236,121 @@ test("keep a mechanism arrow on exposed bond ink after inserting oxygen", async 
   }
 });
 
+test("keep a mechanism arrow attached while editing a neighbouring atom label", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(360, 350);
+  await countBonds(6);
+  await tool("Bond");
+  await drag([396, 350], [432, 350]);
+  await drag([432, 350], [468, 350]);
+  await countBonds(8);
+  const id = Number(await canvas.locator("[data-bond]").nth(6).getAttribute("data-bond"));
+  const bond = canvas.locator(`[data-bond="${id}"] line`);
+  const headSelector = 'path[stroke-width][fill]:not([fill="none"])';
+  const head = canvas.locator(headSelector);
+  const shaft = canvas.locator('path[fill="none"][stroke-width]');
+  const path = () => head.getAttribute("d");
+  const pointOn = path => path.evaluate(path => {
+    const p = path.getPointAtLength(0);
+    return [p.x, p.y];
+  });
+  const waitForHead = value => page.waitForFunction(([selector, value]) =>
+    document.querySelector(`svg.canvas ${selector}`)?.getAttribute("d") === value, [headSelector, value]);
+
+  await arrowStyle(tools, "Curved arrow");
+  await drag([371, 229], [424, 350]);
+  await head.waitFor();
+  const original = await path();
+  const originalTip = await pointOn(head);
+  const freeEnd = await pointOn(shaft);
+  const save = (format, name = "mechanism-bond-label") => saveChainFixture(page, tools, name, format);
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await save("cdxml", "mechanism-bond-label-before");
+  await tool("Select");
+
+  async function editOxygen() {
+    await page.mouse.move(...await point([432, 350]));
+    await canvas.press("t");
+    const field = page.getByRole("textbox", { name: "Atom or label" });
+    await field.fill("O");
+    await canvas.getByText("O", { exact: true }).waitFor();
+    return field;
+  }
+  async function checkContact() {
+    const right = await bond.evaluate(line => Math.max(line.x1.baseVal.value, line.x2.baseVal.value));
+    const [x] = await pointOn(head);
+    assert.ok(x <= right + 0.015, `arrow tip at ${x} must point to painted bond ending at ${right}`);
+    (await pointOn(shaft)).forEach((coord, axis) => near(coord, freeEnd[axis], 0.012));
+    return x;
+  }
+  async function attachment() {
+    await canvas.press("ControlOrMeta+Shift+k");
+    const dialog = page.getByRole("dialog", { name: "Drawing commands" });
+    const snapshot = JSON.parse(await dialog.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+    await dialog.getByRole("button", { name: "Close drawing commands" }).click();
+    return snapshot.objects.find(object => object.kind === "arrow").anchors.to;
+  }
+
+  await editOxygen();
+  const labelledTip = await checkContact();
+  assert.ok(labelledTip < originalTip[0] - 0.2);
+  const editor = page.getByRole("dialog", { name: "Edit atom" });
+  const size = editor.getByRole("textbox", { name: "Label size (pt)" });
+  async function enlargeLabel() {
+    await editor.getByRole("button", { name: "Atom properties" }).click();
+    await editor.getByText("Label typography", { exact: true }).click();
+    await size.fill("18");
+    await canvas.locator('text[font-size="18"]').filter({ hasText: /^O$/ }).waitFor();
+  }
+  await enlargeLabel();
+  const enlargedTip = await checkContact();
+  assert.ok(enlargedTip < labelledTip - 0.2, `the larger label must move the tip from ${labelledTip} to ${enlargedTip}`);
+  const preview = await path();
+  await screenshot(page, "mechanism-bond-label-preview.png");
+  await size.fill("100");
+  const alert = editor.getByRole("alert").filter({ hasText: "Leave some visible bond for the attached mechanism arrow" });
+  await alert.waitFor();
+  await size.press("Enter");
+  await alert.waitFor();
+  await size.fill("18");
+  await waitForHead(preview);
+  await size.press("Escape");
+  await waitForHead(original);
+  await editor.waitFor({ state: "detached" });
+
+  await editOxygen();
+  await enlargeLabel();
+  await waitForHead(preview);
+  await size.press("Enter");
+  await editor.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await waitForHead(original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitForHead(preview);
+  const fitted = await attachment();
+  assert.deepEqual(fitted.item, ["bonds", id]);
+  assert.ok(fitted.fraction < 0.77);
+
+  const file = tools.getByText("File", { exact: true });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const downloaded = await save(format);
+    if (format === "svg") {
+      assert.equal(await paintedBondLabelOverlap(page, downloaded.buffer.toString(), {
+        bondSelector: headSelector, labelText: "O",
+      }), 0);
+    }
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(downloaded);
+    await page.getByRole("status").getByText(`Opened ${downloaded.name}`, { exact: false }).waitFor();
+    await countBonds(8);
+    await checkContact();
+    const reopened = await attachment();
+    assert.deepEqual(reopened.item, fitted.item);
+    near(reopened.fraction, fitted.fraction, 0.001);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "COC1CCCCC1");
+  }
+});
+
 test("refit an attached arrow when its stroke or head dimensions change", async t => {
   const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
   const file = tools.getByText("File", { exact: true });

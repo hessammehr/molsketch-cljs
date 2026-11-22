@@ -105,9 +105,9 @@
         blocked? "Leave more space between the molecules for the linked arrow"
         separator-blocked? "Leave more space between the molecules for the linked plus sign"))
 
-(defn- reflow-annotations [before after]
-  (->> (annotations/retain-lone-pairs before after) m/retain-arrow-anchors
-       (mechanism-arrows/reflow-edited-ink before)))
+(defn- reflow-annotations [before after & [options]]
+  (let [after (m/retain-arrow-anchors (annotations/retain-lone-pairs before after))]
+    (mechanism-arrows/reflow-edited-ink before after options)))
 
 (defn- drawing-start [views history]
   ;; Each key is the first history depth of a drawing opened or created in this session.
@@ -3725,7 +3725,7 @@
             preview (if (and abbreviation? (not counted-linker?))
                       (first (condense-selection preview #{[:nodes id]} (:label fields) id))
                       preview)
-            preview (reflow-annotations base preview)
+            preview (reflow-annotations base preview {:require-bond-clearance? true})
             {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base preview)]
         (-> state (assoc-in [:atom-edit :fields] fields)
             (update :atom-edit assoc :preview (m/retain-warnings document) :result-id id

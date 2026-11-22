@@ -1317,6 +1317,19 @@
       (is (< (v/distance (original end) (roundtrip end)) 0.01)))
     (verify-arc-comparisons (arc-comparisons native vector-paths [[id 4 5]]) 0.015 0.05)))
 
+(deftest a-curved-arrow-refitted-by-an-atom-label-keeps-its-bond-and-contour-in-chemdraw
+  (let [file "mechanism-bond-label"
+        source (cdxml/read (fs/readFileSync (str "test/fixtures/transfer/" file ".cdxml") "utf8"))
+        saved (-> (fs/readFileSync (str "test/fixtures/native/" file ".cdx")) cdx/read chemdraw/read)
+        paths (native-cubic-paths (str "test/fixtures/native/" file ".svg"))
+        [_ original] (first (filter (comp :arc second) (:objects source)))
+        [id opened] (first (filter (comp :arc second) (:objects saved)))]
+    (is (= 8 (count (:bonds source)) (count (:bonds saved))))
+    (is (= (:anchors original) (:anchors opened)))
+    (doseq [end [:from :to]]
+      (is (near-point? (original end) (opened end))))
+    (verify-arc-comparisons (arc-comparisons saved paths [[id 8 9]]) 0.015 0.05)))
+
 (deftest native-reference-arc-shafts-and-heads
   (when-let [source (.-MOLSKETCH_REFERENCE_CDX js/process.env)]
     (when-let [target (.-MOLSKETCH_REFERENCE_SVG js/process.env)]
