@@ -777,12 +777,13 @@
                          (and (seq runs) (selection/inside-box? (into a b) point))))))
         id))))
 
+(defn- exposed-bond-contact? [document point id ink]
+  (let [item [:bonds id]]
+    (not (or (covering-object document point item)
+             (and (not= point ink) (covering-object document ink item))))))
+
 (defn- visible-bond-at [document point radius]
-  (second (selection/bond-hit document point radius
-            (fn [id ink]
-              (let [item [:bonds id]]
-                (not (or (covering-object document point item)
-                         (and (not= point ink) (covering-object document ink item)))))))))
+  (second (selection/bond-hit document point radius (partial exposed-bond-contact? document point))))
 
 (defn pointer-radius [view] (/ 10 (:zoom view)))
 
@@ -1778,27 +1779,25 @@
               {:target target :document joined :selection (m/molecular-items joined (m/component joined target))})
             (catch :default error {:target target :error (.-message error)})))))))
 
-(defn- preview-ring-join [base {:keys [stationary midpoint] :as ring} delta zoom previous]
+(defn- preview-ring-join [base {:keys [stationary midpoint] :as ring} start delta zoom previous]
   (when (> (* zoom (v/len delta)) 3)
-    (let [proposed (v/translate midpoint delta)]
-      (when-let [target (selection/bond-at stationary proposed (/ 7 zoom))]
-        (let [item [:bonds target]
-              [a b :as ends] (m/ends (get-in stationary [:bonds target]))
-              from (get-in stationary [:nodes a :pos])
-              to (get-in stationary [:nodes b :pos])]
-          (cond
-            (or (covering-object base proposed item)
-                (covering-object base (curves/interpolate from to 0.5) item)) nil
-            (= item [(:kind previous) (:target previous)]) previous
-            (apply m/ring-path stationary ends)
-            (try
-              (let [joined (templates/fuse-moving-ring base ring target {:fit? true})]
-                (merge joined (reaction-geometry/reflow-edited-participants base (:document joined))))
-              (catch :default error
-                {:kind :bonds :target target :error (.-message error)
-                 :ring-collision (:ring-collision (ex-data error))}))))))))
+    (let [point (v/translate start delta)
+          edge-centre (v/translate midpoint delta)
+          eligible? (fn [id ink]
+                      (and (exposed-bond-contact? base point id ink)
+                           (apply m/ring-path stationary (m/ends (get-in stationary [:bonds id])))))
+          edge-at (fn [at] (second (selection/bond-hit stationary at (/ 7 zoom) eligible?)))]
+      ;; Let the point held by the pointer lead, while keeping centre-to-centre snapping.
+      (when-let [target (some edge-at (distinct [point edge-centre]))]
+        (if (= [:bonds target] [(:kind previous) (:target previous)]) previous
+          (try
+            (let [joined (templates/fuse-moving-ring base ring target {:fit? true})]
+              (merge joined (reaction-geometry/reflow-edited-participants base (:document joined))))
+            (catch :default error
+              {:kind :bonds :target target :error (.-message error)
+               :ring-collision (:ring-collision (ex-data error))})))))))
 
-(defn preview-translation [state {:keys [base selection alignment join-anchor join-preview atom-drag bond-only?
+(defn preview-translation [state {:keys [base start selection alignment join-anchor join-preview atom-drag bond-only?
                                         duplicate moving-ring condition-drag plus-drag ring-interior?]} delta modifiers]
   (let [free? (:alt modifiers)
         copy (when (and free? duplicate (not= [0 0] delta)) @duplicate)
@@ -1815,7 +1814,7 @@
         pivot (when terminal (pivot-motion terminal delta))
         ring (when (and moving-ring (not (or (:align modifiers) free? (:shift modifiers)))) @moving-ring)
         join (when-not (or (:align modifiers) free?)
-               (if ring (preview-ring-join base ring delta zoom join-preview)
+               (if ring (preview-ring-join base ring start delta zoom join-preview)
                  (preview-join working moving join-anchor delta zoom fixed-axis join-preview terminal)))
         drop? (and (or condition-drag plus-drag)
                    (not (or free? (:align modifiers) (:shift modifiers))) (> (* zoom (v/len delta)) 3))

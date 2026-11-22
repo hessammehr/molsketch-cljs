@@ -2384,6 +2384,83 @@ test("fit a differently scaled ring as part of an edge fusion", async t => {
   }
 });
 
+test("fuse rings by dragging from an off-centre grip onto the exposed seam", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(280, 263);
+  await tool("5-ring");
+  await click(565, 263);
+  await countBonds(11);
+  const ends = index => Promise.all([lineEnd(canvas, index, 1), lineEnd(canvas, index, 2)]);
+  const at = ([[x, y], [u, v]], fraction) => [x + (u - x) * fraction, y + (v - y) * fraction];
+  await tool("Select");
+  await page.mouse.dblclick(...at(await ends(8), 0.5));
+  await canvas.press("Shift+d");
+  const transform = page.getByRole("dialog", { name: "Transform selection", exact: true });
+  await transform.getByLabel("Scale (%)").fill("180");
+  await transform.getByRole("button", { name: "Apply", exact: true }).click();
+  await transform.waitFor({ state: "detached" });
+  const before = await lineGeometry(canvas);
+  const edges = await Promise.all(Array.from({ length: 11 }, (_, i) => ends(i)));
+  const host = edges.slice(0, 6).sort((a, b) => at(b, 0.5)[0] - at(a, 0.5)[0])[0];
+  const horizontalSpan = ([[x], [u]]) => Math.abs(x - u);
+  const moving = edges.slice(6).sort((a, b) => horizontalSpan(b) - horizontalSpan(a))[0];
+  const grip = at(moving, 0.24), middle = at(host, 0.5), contact = at(host, 0.24);
+  assert.ok(horizontalSpan([grip, at(moving, 0.5)]) > 10, "the midpoint must miss the host seam");
+  const dragTo = async point => {
+    await page.mouse.move(...grip);
+    await page.mouse.down();
+    await page.mouse.move(...point, { steps: 8 });
+  };
+  const ready = canvas.locator('[data-ring-join="ready"]');
+  await dragTo(contact);
+  await ready.waitFor();
+  await countBonds(10);
+  await page.keyboard.press("Escape");
+  await ready.waitFor({ state: "detached" });
+  await countBonds(11);
+  await page.mouse.up();
+  assert.deepEqual(await lineGeometry(canvas), before);
+
+  const panel = await dropTemplatePanel(page, canvas, middle, 3, 3);
+  const position = await panel.getAttribute("transform");
+  await page.mouse.dblclick(...at(moving, 0.5));
+  await dragTo(middle);
+  await countBonds(11);
+  assert.equal(await ready.count(), 0);
+  await page.mouse.move(...contact);
+  await ready.waitFor();
+  await countBonds(10);
+  await page.keyboard.down("Shift");
+  await ready.waitFor({ state: "detached" });
+  await countBonds(11);
+  await page.keyboard.up("Shift");
+  await ready.waitFor();
+  await screenshot(page, "off-centre-ring-fusion-preview.png");
+  await page.mouse.up();
+  const status = page.getByRole("status");
+  await status.getByText("Rings fused", { exact: true }).waitFor();
+  const fused = await lineGeometry(canvas);
+  assert.deepEqual(fused.slice(0, 6), before.slice(0, 6));
+  assert.equal(await panel.getAttribute("transform"), position);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(11);
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(10);
+  assert.deepEqual(await lineGeometry(canvas), fused);
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await saveChainFixture(page, tools, "off-centre-ring-fusion", format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(10);
+    assert.equal((await saveChainFixture(page, tools, "off-centre-ring-fusion", "smiles")).buffer.toString().trim(),
+      "C1CCC2CCCC2C1");
+  }
+});
+
 test("fuse independently drawn aromatic rings from their single strokes", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   await tool("Benzene");
