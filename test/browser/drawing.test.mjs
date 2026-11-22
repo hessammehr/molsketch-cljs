@@ -11127,6 +11127,131 @@ test("choose an imported atom and ring bond to attach and fuse native drawings",
   }
 });
 
+test("paste and place a copied ring onto a drawn seam", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t,
+    { permissions: ["clipboard-read", "clipboard-write"] });
+  const status = page.getByRole("status");
+  const file = tools.getByText("File", { exact: true });
+  const save = format => saveChainFixture(page, tools, "pasted-ring-fusion", format);
+  const ghost = canvas.locator("[data-template-free-preview]");
+  const fusion = status.getByText(/^Click or press Enter to fuse/);
+  const centre = async i => {
+    const [a, b] = await Promise.all([lineEnd(canvas, i, 1), lineEnd(canvas, i, 2)]);
+    return a.map((coordinate, axis) => (coordinate + b[axis]) / 2);
+  };
+  await tool("Ring");
+  await click(340, 325);
+  await countBonds(6);
+  const original = await lineGeometry(canvas);
+  const seam = await centre(3);
+  await tool("5-ring");
+  await click(710, 300);
+  await countBonds(11);
+  await tool("Select");
+  await page.mouse.dblclick(...await centre(8));
+  const swatch = "#21773F";
+  const colours = await openColours(tools, "Selection colour");
+  await colours.getByRole("button", { name: swatch, exact: true }).click();
+  await canvas.press("ControlOrMeta+c");
+  await status.getByText(/SVG (artwork|link) copied/).waitFor();
+  await canvas.press("Delete");
+  await countBonds(6);
+
+  await page.evaluate(() => {
+    const read = navigator.clipboard.read.bind(navigator.clipboard);
+    navigator.clipboard.read = () => {
+      const ready = new Promise(resolve => { window.finishClipboardRead = resolve; });
+      navigator.clipboard.read = read;
+      return Promise.all([read(), ready]).then(([items]) => items);
+    };
+  });
+  await tools.getByLabel("Edit", { exact: true }).click();
+  await tool("Paste and place…");
+  await page.mouse.move(...seam);
+  await page.evaluate(() => window.finishClipboardRead());
+  await ghost.waitFor({ state: "attached" });
+  assert.equal(await ghost.locator("[data-bond]").count(), 5);
+  await page.keyboard.down("Shift");
+  await fusion.waitFor();
+  await countBonds(10);
+  await page.keyboard.down("Alt");
+  await ghost.waitFor({ state: "attached" });
+  await page.keyboard.up("Alt");
+  await fusion.waitFor();
+  await screenshot(page, "paste-ring-fusion-preview.png");
+  await canvas.press("Escape");
+  await page.keyboard.up("Shift");
+  await countBonds(6);
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  await page.mouse.move(...seam);
+  await canvas.press("ControlOrMeta+Shift+v");
+  await ghost.waitFor({ state: "attached" });
+  await page.keyboard.down("Shift");
+  await fusion.waitFor();
+  await page.mouse.click(...seam);
+  await page.keyboard.up("Shift");
+  await fusion.waitFor({ state: "detached" });
+  await countBonds(10);
+  const joined = await lineGeometry(canvas);
+  assert.deepEqual(joined.slice(0, 6), original);
+  assert.equal((await save("smiles")).buffer.toString().trim(), "C1CCC2CCCC2C1");
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(6);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(10);
+  assert.deepEqual(await lineGeometry(canvas), joined);
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const drawing = await save(format);
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(drawing);
+    await countBonds(10);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "C1CCC2CCCC2C1");
+    assert.equal(await canvas.locator(`[data-bond] line[stroke="${swatch}" i]`).count(), 4);
+  }
+});
+
+test("paste placement falls back to a normal clipboard event when direct reading is denied", async t => {
+  const { page, canvas, tools, tool, point, countBonds } = await drawing(t,
+    { permissions: ["clipboard-read", "clipboard-write"] });
+  const status = page.getByRole("status");
+  const request = async () => {
+    await tools.getByLabel("Edit", { exact: true }).click();
+    await tool("Paste and place…");
+    await status.getByText("Press ⌘/Ctrl-V to preview placement · Esc cancels").waitFor();
+  };
+  const ghost = canvas.locator("[data-template-free-preview]");
+  await page.evaluate(async () => {
+    navigator.clipboard.read = () => Promise.reject(new DOMException("Denied", "NotAllowedError"));
+    await navigator.clipboard.writeText("CCO");
+  });
+  await request();
+  await canvas.press("Escape");
+  await status.getByText("Paste placement cancelled", { exact: true }).waitFor();
+  await canvas.press("ControlOrMeta+v");
+  await status.getByText("Structure inserted", { exact: true }).waitFor();
+  assert.equal(await ghost.count(), 0);
+  await countBonds(2);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(0);
+
+  await request();
+  await page.mouse.move(...await point([650, 300]));
+  await canvas.press("ControlOrMeta+v");
+  await ghost.waitFor({ state: "attached" });
+  assert.equal(await ghost.locator("[data-bond]").count(), 2);
+  await canvas.press("Enter");
+  await ghost.waitFor({ state: "detached" });
+  await countBonds(2);
+  assert.equal((await saveChainFixture(page, tools, "previewed-clipboard-fallback", "smiles"))
+    .buffer.toString().trim(), "CCO");
+});
+
 test("shift-drop opens a join preview at the pointed atom or bond", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const file = tools.getByText("File", { exact: true });

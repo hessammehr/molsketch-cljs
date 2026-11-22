@@ -183,6 +183,41 @@
                               ordinary (reverse formats))]
         (read)))))
 
+(def ^:private clipboard-text-types #{"text/plain" "text/html" "image/svg+xml"})
+
+(defn- read-clipboard-entry [item type]
+  (-> (.getType item type)
+      (.then (fn [blob]
+               (if (clipboard-text-types type)
+                 (.then (.text blob) #(vector type %))
+                 [type blob])))))
+
+(defn- clipboard-transfer [entries]
+  (let [data (js/DataTransfer.)]
+    (doseq [[type value] (array-seq entries)]
+      (if (clipboard-text-types type)
+        (when (str/blank? (.getData data type))
+          (.setData data type value))
+        (.add (.-items data) (js/File. #js [value] "clipboard-image" #js {:type type}))))
+    data))
+
+(defn read-clipboard [style]
+  (let [clipboard (.-clipboard js/navigator)]
+    (if (and clipboard (.-read clipboard) (exists? js/DataTransfer))
+      (-> (.read clipboard)
+          (.catch (constantly nil))
+          (.then (fn [items]
+                   (when items
+                     (let [entries (for [item (array-seq items)
+                                         type (array-seq (.-types item))
+                                         :when (or (clipboard-text-types type) (raster-artwork/mime? type))]
+                                     (read-clipboard-entry item type))]
+                       (-> (js/Promise.all (into-array entries))
+                           (.then #(or (read-data (clipboard-transfer %) style true)
+                                       (throw (ex-info "No supported drawing on the clipboard." {}))))))))))
+      ;; A normal Paste event can still provide access when Clipboard.read is unavailable.
+      (js/Promise.resolve nil))))
+
 (defn- write-deferred-text [clipboard text]
   ;; WebKit requires initiating the write during the original click or key press.
   (if (and (exists? js/ClipboardItem) (.-write clipboard))

@@ -247,18 +247,26 @@
         finish! #(when @svg-element (swap! app-state editor/receive-import token %))]
     (swap! app-state editor/enqueue-import request)
     (-> source
-        (.then #(finish! {:fragment %}))
+        (.then #(finish! (if (and (nil? %) (:from-clipboard? request))
+                           {:needs-paste? true}
+                           {:fragment %})))
         (.catch #(finish! {:error (str failure (.-message %))})))))
 
 (defn editing-text? [event]
   (or (#{"INPUT" "TEXTAREA" "SELECT"} (.-tagName (.-target event))) (.-isContentEditable (.-target event))))
 
-(defn paste! [session event]
+(defn paste! [{:keys [app-state] :as session} event]
   (when-not (editing-text? event)
     (when-let [source (transfer/read-data (.-clipboardData event) (:style (current session)) true)]
       (.preventDefault event)
       (.stopPropagation event)
-      (receive-import! session source {:pos (insert-position session true)} "Could not paste: "))))
+      (let [place? (:paste-placement? @app-state)]
+        (receive-import! session source {:pos (insert-position session true) :preview? place? :from-clipboard? place?}
+                         "Could not paste: ")))))
+
+(defn paste-and-place! [session]
+  (receive-import! session (transfer/read-clipboard (:style (current session)))
+                   {:pos (insert-position session true) :preview? true :from-clipboard? true} "Could not paste: "))
 
 (defn drop! [{:keys [svg-element] :as session} event]
   (.preventDefault event)
@@ -810,6 +818,8 @@
                                    (:molecular-properties state) #(dissoc % :molecular-properties)
                                    (:pending-open state)
                                    #(-> % (dissoc :pending-open) (assoc :message "Open cancelled"))
+                                   (:paste-placement? state)
+                                   #(assoc (dissoc % :paste-placement?) :message "Paste placement cancelled")
                                    (= :template (:tool state)) editor/disarm-template
                                    (= :bridge (:tool state)) editor/cancel-bridge
                                    (= :plus (:tool state)) #(assoc % :tool :arrow :hover nil :message nil)
@@ -828,6 +838,8 @@
             (do (when-not (.-repeat event) (copy-chemdraw! session)) true)
             (and command (= lower "c")) (do (if (.-shiftKey event) (copy-smiles! session) (copy! session)) true)
             (and command (= lower "x")) (do (when-not (.-repeat event) (cut! session)) true)
+            (and command (.-shiftKey event) (= lower "v") (canvas-key? session event))
+            (do (when-not (.-repeat event) (paste-and-place! session)) true)
             (and command (= lower "k") (.-shiftKey event)) (do (agent-panel/open! app-state) true)
             (and command (= lower "k")) (do (swap! app-state assoc :structure-input {:value "" :position (insert-position session)}) true)
             (and command (= lower "s")) (do (save! session :native) true)
@@ -2098,6 +2110,7 @@
       [menu-action session "Find structure…" #(search-panel/open! app-state)
        {:dialog? true :title "⌘/Ctrl-F" :disabled (or (empty? (:nodes document)) (editor/editing? state))}]
       [menu-action session "Cut selection" #(cut! session) {:disabled (not (editor/cut-ready? state)) :title "⌘/Ctrl-X"}]
+      [menu-action session "Paste and place…" #(paste-and-place! session) {:title "⌘/Ctrl-Shift-V"}]
       [menu-action session "Delete selection" #(swap! app-state editor/delete-items (:selection state)) {:disabled (not selected?) :title "Delete"}]
       [menu-action session "Molecular properties…" #(show-molecular-properties! session (:selection state))
        {:dialog? true :disabled (or (editor/editing? state) (if selected? (not atoms?) (empty? (:nodes document))))}]

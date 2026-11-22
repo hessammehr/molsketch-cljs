@@ -1,0 +1,14 @@
+<?xml version="1.0" standalone="no" ?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg width="50px" height="41px" viewBox="0 0 50 41" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" >
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -99 -84)" d="M 2181.25,2440.32 L 2170.78,2458.46 L 2021.56,2200 L 2042.51,2200 L 2181.25,2440.32 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -99 -84)" d="M 2458.75,2440.32 L 2469.22,2458.46 L 2170.78,2458.46 L 2181.25,2440.32 L 2458.75,2440.32 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -99 -84)" d="M 2597.49,2200 L 2607.97,2200 L 2613.8,2208.03 L 2469.22,2458.46 L 2458.75,2440.32 L 2597.49,2200 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -99 -84)" d="M 2458.75,1959.68 L 2463.98,1950.61 L 2475.14,1951.78 L 2612.53,2189.76 L 2607.97,2200 L 2597.49,2200 L 2458.75,1959.68 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -99 -84)" d="M 2181.25,1959.68 L 2170.78,1941.54 L 2459.95,1941.54 L 2463.98,1950.61 L 2458.75,1959.68 L 2181.25,1959.68 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -99 -84)" d="M 2042.51,2200 L 2021.56,2200 L 2170.78,1941.54 L 2181.25,1959.68 L 2042.51,2200 Z " />
+<path stroke="transparent" fill="#21773f" transform="matrix(0.05 0 0 0.05 -99 -84)" d="M 2475.14,1951.78 L 2463.98,1950.61 L 2459.95,1941.54 L 2654.34,1725.64 L 2659,1747.58 L 2475.14,1951.78 Z " />
+<path stroke="transparent" fill="#21773f" transform="matrix(0.05 0 0 0.05 -99 -84)" d="M 2881.31,2132.63 L 2897.98,2147.63 L 2613.8,2208.03 L 2607.97,2200 L 2612.53,2189.76 L 2881.31,2132.63 Z " />
+<path stroke="transparent" fill="#21773f" transform="matrix(0.05 0 0 0.05 -99 -84)" d="M 2910.04,1859.34 L 2929.46,1848.13 L 2897.98,2147.63 L 2881.31,2132.63 L 2910.04,1859.34 Z " />
+<path stroke="transparent" fill="#21773f" transform="matrix(0.05 0 0 0.05 -99 -84)" d="M 2659,1747.58 L 2654.34,1725.64 L 2929.46,1848.13 L 2910.04,1859.34 L 2659,1747.58 Z " />
+</svg>

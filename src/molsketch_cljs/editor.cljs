@@ -114,7 +114,7 @@
   (or (when views (ffirst (rsubseq views <= (count (:past history))))) 0))
 
 (defn- clear-drawing-imports [state]
-  (dissoc state :pending-imports :pending-open :last-insert))
+  (dissoc state :pending-imports :pending-open :last-insert :paste-placement?))
 
 (defn- record-document [{:keys [history drawing-views] :as state} document spacing-message]
   (let [items (m/all-items document)
@@ -162,7 +162,7 @@
 (defn cancel [state]
   (cond-> (dissoc state :gesture :symbol-hover :painted-ring-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
                   :transform-edit :alignment :branch-edit :template-preview :reaction-extension :bridge :structure-preview
-                  :stereocentre-edit :alternative-edit :number-edit :math-edit :molecular-properties :sdf-edit :structure-search)
+                  :stereocentre-edit :alternative-edit :number-edit :math-edit :molecular-properties :sdf-edit :structure-search :paste-placement?)
     (:alternative-edit state) (assoc :message "R-group cancelled")
     (:stereocentre-edit state) (assoc :message "Stereocentre edit cancelled")
     (:nudge state) (assoc :message "Move cancelled")
@@ -1143,7 +1143,7 @@
       (hover-template state point (:template-modifiers state))
       state)))
 
-(defn arm-import [state fragment position & [drop-modifiers]]
+(defn arm-import [state fragment position & [drop-modifiers preview-modifiers]]
   (let [molecular? (and (seq (:nodes fragment)) (empty? (:objects fragment)) (empty? (:schemes fragment)))
         snap? (and molecular? (= 1 (count (m/components fragment))) (templates/join-sites? fragment))
         reagent-drop? (and drop-modifiers molecular? (seq (:schemes (document state))))
@@ -1154,11 +1154,11 @@
         state (cond-> state snap-after-drop? (assoc-in [:template :snap-after-drop?] true))]
     (-> state
         (cond-> (:client drop-modifiers) (track-pointer position drop-modifiers))
-        (hover-template position (or drop-modifiers {}))
+        (hover-template position (or drop-modifiers preview-modifiers {}))
         (assoc :message (import-message (import-placement-hint (:template state)) fragment)))))
 
 (defn enqueue-import [state request]
-  (-> state (dissoc :pending-open)
+  (-> state (dissoc :pending-open :paste-placement?)
       (update :pending-imports (fnil conj []) (assoc request :before (get-in state [:history :present])))
       (assoc :message "Reading drawing…")))
 
@@ -1173,8 +1173,8 @@
   (-> state (dissoc :pending-imports) (assoc :message "Import cancelled")))
 
 (defn import-ready? [state]
-  (let [{:keys [fragment error]} (first (:pending-imports state))]
-    (and (or fragment error) (not (editing? state)) (not (import-placement? state))
+  (let [{:keys [fragment error needs-paste?]} (first (:pending-imports state))]
+    (and (or fragment error needs-paste?) (not (editing? state)) (not (import-placement? state))
          (not-any? state [:agent-edit :cut-request]))))
 
 (defn import-status [state]
@@ -1194,12 +1194,15 @@
 
 (defn place-ready-import [state]
   (if (import-ready? state)
-    (let [[{:keys [fragment error pos cursor preview? drop-modifiers]} & remaining] (:pending-imports state)
+    (let [[{:keys [fragment error pos cursor preview? drop-modifiers needs-paste? from-clipboard?]} & remaining] (:pending-imports state)
           state (if (seq remaining) (assoc state :pending-imports (vec remaining)) (dissoc state :pending-imports))]
       (try
         (cond
           error (assoc state :message error)
-          preview? (arm-import state (fit-raster-import state fragment) pos drop-modifiers)
+          needs-paste? (assoc state :paste-placement? true :message "Press ⌘/Ctrl-V to preview placement · Esc cancels")
+          preview? (let [point (when from-clipboard? (pointer-position state))]
+                     (arm-import state (fit-raster-import state fragment) (or point pos) drop-modifiers
+                                 (when point (:pointer-modifiers state))))
           :else (assoc-in (insert-document state (fit-raster-import state fragment) pos) [:last-insert :cursor] cursor))
         (catch :default error (assoc state :message (str "Could not place drawing. " (.-message error))))))
     state))
@@ -2840,7 +2843,9 @@
 (defn refresh-modifiers [state modifiers]
   (let [{:keys [mode start last]} (:gesture state)
         ;; Keys can be released while a dropped file is still being read.
-        state (cond-> state (seq (:pending-imports state))
+        state (cond-> state
+                (some :from-clipboard? (:pending-imports state)) (update :pointer-modifiers merge modifiers)
+                (seq (:pending-imports state))
                 (update :pending-imports
                         #(mapv (fn [request]
                                  (cond-> request (:drop-modifiers request)
