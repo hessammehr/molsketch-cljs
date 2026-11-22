@@ -487,7 +487,8 @@
         rotate (v/xform-from-to axis along)
         unrotate (v/xform-from-to along axis)
         transform #(v/translate at (rotate (v/displacement origin %)))
-        sides (if (= a (first (m/ends (get-in document [:bonds target])))) sides (into #{} (map bridges/opposite-side) sides))
+        reversed? (not= a (first (m/ends (get-in document [:bonds target]))))
+        sides (if reversed? (into #{} (map bridges/opposite-side) sides) sides)
         interior (into [] (keep (fn [[id {:keys [pos]}]] (when-not (some #{id} ends) (transform pos)))) (:nodes fragment))
         side (if (= 1 (count sides)) (first sides)
                  (or (construction/side-toward document target (v/box-center (v/points-box interior))) :left))
@@ -495,7 +496,7 @@
         length (v/len-squared along)
         distances (for [p interior q occupied] (/ (v/distance-squared p q) length))]
     (when (every? #(>= % 0.01) distances)
-      {:transform transform :side side :crowding (reduce + (map #(/ 1 (+ 0.01 %)) distances))
+      {:transform transform :side side :reversed? reversed? :crowding (reduce + (map #(/ 1 (+ 0.01 %)) distances))
        :sides sides :interior interior :edge edge
        :to-local #(v/translate origin (unrotate (v/displacement at %)))
        :shared {[:nodes (first ends)] a [:nodes (second ends)] b [:bonds edge] target}})))
@@ -615,30 +616,47 @@
           (seq orders) (assoc :ring-orders orders)
           moving-ring (assoc :aromatic-faces [(:face fixed-ring) (:face moving-ring)]))))))
 
-(defn fuse
-  "Fit a template edge onto the target edge without replacing the target atoms or bond."
-  [document fragment target {:keys [edge side allow-overlap?]}]
-  (let [matching (fn [fragment]
-                   (for [pose (sort-by :crowding (fusion-poses document fragment target edge))
-                         :when (or (nil? side) (= side (:side pose)))]
+(defn- choose-fusion [document fragment reflected target {:keys [edge side reversed? allow-overlap?]}]
+  (let [matching (fn [candidate]
+                   (for [pose (sort-by :crowding (fusion-poses document candidate target edge))
+                         :when (and (or (nil? side) (= side (:side pose)))
+                                    (or (nil? reversed?) (= reversed? (:reversed? pose))))]
                      (cond-> pose
-                       (not allow-overlap?) (assoc :obstruction (fusion-obstruction document fragment target pose)))))
+                       (not allow-overlap?) (assoc :obstruction (fusion-obstruction document candidate target pose)))))
         poses (matching fragment)
         ready (first (remove :obstruction poses))
-        mirrored (when (and (not ready) (seq (:bonds fragment))) (arrange/reflect fragment (m/all-items fragment) :y))
-        other (when mirrored (matching mirrored))
-        {:keys [transform shared side ring-orders aromatic-faces]} (or ready (first (remove :obstruction other)))]
-    (when-not shared
-      (if-let [{:keys [obstruction side]} (first (concat poses other))]
+        other (when (and (not ready) @reflected) (matching @reflected))]
+    {:fragment (if ready fragment (when (seq other) @reflected))
+     :pose (or ready (first (remove :obstruction other)))
+     :blocked (when-not ready (first (concat poses other)))}))
+
+(defn fuse
+  "Fit a template edge onto the target edge without replacing the target atoms or bond."
+  [document fragment target {:keys [reverse? allow-overlap?] :as options}]
+  (let [reflected (delay (when (seq (:bonds fragment)) (arrange/reflect fragment (m/all-items fragment) :y)))
+        original (choose-fusion document fragment reflected target
+                                (cond-> options reverse? (dissoc :allow-overlap?)))
+        original (if (and reverse? allow-overlap? (nil? (:pose original)))
+                   (choose-fusion document fragment reflected target options)
+                   original)
+        reversed (when-let [{:keys [edge side reversed?]} (and reverse? (:pose original))]
+                   (choose-fusion document fragment reflected target
+                                  (assoc options :edge edge :side side :reversed? (not reversed?))))
+        {:keys [fragment pose blocked]} (or reversed original)
+        {:keys [transform shared side ring-orders aromatic-faces]} pose]
+    (when-not pose
+      (if-let [{:keys [obstruction side]} blocked]
         (throw (ex-info (cond
                           (:crossing-bonds obstruction) "Template would cross an existing bond"
                           (:enclosed-atoms obstruction) "Template would enclose existing atoms"
                           (:overlapping-artwork obstruction) "Template would overlap foreground artwork"
                           :else "A ring already occupies this side")
                         {:feature :template-fusion :bond target :side side :ring-collision obstruction}))
-        (throw (ex-info "Choose a compatible template ring edge with matching atoms and bond order, and room for the new bonds" {:bond target}))))
-    (let [fragment (if ready fragment mirrored)
-          placed (-> (m/transform-selection fragment #{} transform) (apply-cycle-orders ring-orders))
+        (throw (ex-info (if reversed
+                          "This template edge cannot fuse with its ends reversed"
+                          "Choose a compatible template ring edge with matching atoms and bond order, and room for the new bonds")
+                        {:bond target}))))
+    (let [placed (-> (m/transform-selection fragment #{} transform) (apply-cycle-orders ring-orders))
           [appended selection ids] (m/append-document document placed [0 0] shared)
           appended (or (preserve-fused-circle appended document fragment aromatic-faces #(ids [:nodes %])) appended)]
       {:document (m/retain-groups appended) :selection selection :fusion target :side side})))

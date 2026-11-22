@@ -75,6 +75,7 @@
      ["Insert SMILES or MOL" "⌘/Ctrl + K"]
      ["Preview a dropped molecule on an atom or bond" "Shift + drop"]
      ["Preview a dropped molecule or salt as a reaction reagent" "Shift + drop beside an arrow"]
+     ["Reverse a template on the same fusion bond and side" "X"]
      ["Place freely during a join preview" "Alt"]
      ["Open drawing commands" "⌘/Ctrl + Shift + K"]
      ["Save drawing file" "⌘/Ctrl + S"]]]])

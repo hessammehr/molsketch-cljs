@@ -503,7 +503,7 @@
   (case kind
     :share "Click a matching terminal atom to share it · Drag to aim · Alt places freely"
     :nodes "Click an atom to attach · Drag to aim · Alt places freely"
-    :bonds "Click a destination bond · [ / ] switch side · Alt places freely"
+    :bonds "Click a destination bond · [ / ] switch side · X reverses fusion · Alt places freely"
     "Click to place · Point at an atom to attach or a bond to fuse · Alt places freely"))
 
 (defn- template-join-mode [{:keys [share-atom? join-kind]}]
@@ -521,8 +521,10 @@
 (defn template-free-placement? [{:keys [template template-modifiers]}]
   (nil? (missing-template-target template template-modifiers)))
 
-(defn arm-template [state {:keys [fragment anchor] :as template}]
-  (let [template (cond-> (assoc template :angle 0 :default-anchor anchor)
+(defn arm-template [state {:keys [fragment anchor branch] :as template}]
+  (let [can-fuse? (and (not branch) (not= false (:snap? template))
+                       (boolean (some #(templates/fusion-site? fragment %) (keys (:bonds fragment)))))
+        template (cond-> (assoc template :angle 0 :default-anchor anchor :can-fuse? can-fuse?)
                    (not (contains? template :snap?)) (assoc :snap? (boolean (templates/join-sites? fragment))))]
     (-> state cancel (dissoc :template-point :template-modifiers :reaction-edit)
         (assoc :template template :tool :template :hover nil
@@ -598,7 +600,8 @@
                (let [place (if share-atom? templates/share-atom templates/attach)]
                  (place document fragment id {:anchor anchor :angle direction :turn turn
                                               :branch branch :allow-overlap? align})))
-      :bonds (templates/fuse document fragment id {:edge edge :side (or direction side) :allow-overlap? align})
+      :bonds (templates/fuse document fragment id {:edge edge :side (or direction side)
+                                                  :reverse? (:reverse-fusion? template) :allow-overlap? align})
       :reagent (let [[placed selection] (templates/place-import document fragment position angle)
                      atoms (m/selection-nodes placed selection)]
                  {:document (reaction-geometry/place-imported-reagent placed id atoms)
@@ -1325,6 +1328,19 @@
   (assoc (cancel state) :tool :shape :shape-brush shape :selection #{} :hover nil :message nil))
 
 (declare pointer-move set-element begin-text-at begin-math-at)
+
+(defn template-fusion-available? [{:keys [can-fuse?] :as template}]
+  (and can-fuse? (not (#{:nodes :share} (template-join-mode template)))))
+
+(defn reverse-template-fusion [state]
+  (if (template-fusion-available? (:template state))
+    (let [state (update-in state [:template :reverse-fusion?] not)
+          gesture (:gesture state)]
+      (cond
+        (= :template (:mode gesture)) (pointer-move state (:last gesture) (:pointer-modifiers state))
+        (:template-point state) (hover-template state (:template-point state) (:template-modifiers state))
+        :else state))
+    state))
 
 (defn movable-join-anchor [document selection [kind id :as target]]
   (when (and (= :nodes kind)

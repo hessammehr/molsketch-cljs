@@ -10797,6 +10797,116 @@ async function dropTemplatePanel(page, canvas, [clientX, clientY], width, height
   return panel;
 }
 
+test("reverse a fused template on the same side of an asymmetric host bond", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(460, 286);
+  await countBonds(6);
+  const [seam, vertex] = await canvas.locator("[data-bond] line").evaluateAll(lines => {
+    const edges = lines.map(line => [[line.x1.baseVal.value, line.y1.baseVal.value],
+      [line.x2.baseVal.value, line.y2.baseVal.value]]);
+    const rightEdge = edges.toSorted((a, b) => b[0][0] + b[1][0] - a[0][0] - a[1][0])[0];
+    const leftVertex = edges.flat().toSorted((a, b) => a[0] - b[0] || a[1] - b[1])[0];
+    return [rightEdge, leftVertex];
+  });
+  const screen = point => canvas.locator("[data-canvas-layer]").evaluate((layer, point) => {
+    const p = new DOMPoint(...point).matrixTransform(layer.getScreenCTM());
+    return [p.x, p.y];
+  }, point);
+  await page.mouse.move(...await screen(vertex));
+  await canvas.press("0");
+  await countBonds(7);
+  const original = await lineGeometry(canvas);
+  const midway = seam[0].map((value, i) => (value + seam[1][i]) / 2);
+  const documentName = "reversed-template-fusion";
+  const save = (format, name = documentName) => saveChainFixture(page, tools, name, format);
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await save("cdxml", "reversed-template-host");
+
+  const choose = async () => {
+    await canvas.press("Shift+t");
+    await page.getByRole("dialog", { name: "Drawing templates" })
+      .getByRole("button", { name: "Morpholine", exact: true }).click();
+    await page.getByRole("button", { name: "Choose join site…", exact: true }).click();
+    const picker = page.getByRole("dialog", { name: "Template join site", exact: true });
+    const site = await picker.getByRole("button", { name: "Ring bond 2–3", exact: true }).locator("line").evaluate(line => {
+      const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+        (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+      return [p.x, p.y];
+    });
+    await page.mouse.click(...site);
+    await picker.waitFor({ state: "detached" });
+    await page.mouse.move(...await screen(midway));
+    await countBonds(12);
+  };
+  const oxygenPosition = () => canvas.getByText("O", { exact: true }).evaluate(text => {
+    const { x, y, width, height } = text.getBBox();
+    const p = new DOMPoint(x + width / 2, y + height / 2).matrixTransform(text.getCTM());
+    const world = p.matrixTransform(text.closest("[data-canvas-layer]").getCTM().inverse());
+    return [world.x, world.y].map(value => Math.round(value * 1e4) / 1e4);
+  });
+  const projection = ([x, y]) => (x - midway[0]) * (seam[1][0] - seam[0][0]) +
+    (y - midway[1]) * (seam[1][1] - seam[0][1]);
+  const side = ([x, y]) => (y - midway[1]) * (seam[1][0] - seam[0][0]) -
+    (x - midway[0]) * (seam[1][1] - seam[0][1]);
+  const status = page.getByRole("status");
+  const reverse = page.getByRole("button", { name: "Reverse fusion", exact: true });
+  await choose();
+  const defaultO = await oxygenPosition();
+  assert.ok(Math.abs(projection(defaultO)) > 6);
+  await page.mouse.click(...await screen(midway));
+  await status.getByText("Fused Morpholine", { exact: true }).waitFor();
+  assert.equal((await save("smiles", "default-template-fusion")).buffer.toString().trim(), "CC1CCC2OCCNC2C1");
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(7);
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  await choose();
+  await reverse.click();
+  await page.mouse.move(...await screen(midway));
+  await countBonds(12);
+  const changedO = await oxygenPosition();
+  assert.equal(Math.sign(side(changedO)), Math.sign(side(defaultO)));
+  assert.notEqual(Math.sign(projection(changedO)), Math.sign(projection(defaultO)));
+  assert.deepEqual((await lineGeometry(canvas)).slice(0, 7), original);
+  await screenshot(page, "reversed-template-fusion-preview.png");
+  await page.mouse.down();
+  await canvas.press("x");
+  await page.getByRole("button", { name: "Reverse fusion", exact: true, pressed: false }).waitFor();
+  assert.deepEqual(await oxygenPosition(), defaultO);
+  await canvas.press("x");
+  await page.getByRole("button", { name: "Reverse fusion", exact: true, pressed: true }).waitFor();
+  assert.deepEqual(await oxygenPosition(), changedO);
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await countBonds(7);
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  await choose();
+  await canvas.press("x");
+  await page.getByRole("button", { name: "Reverse fusion", exact: true, pressed: true }).waitFor();
+  const preview = await lineGeometry(canvas);
+  await page.mouse.click(...await screen(midway));
+  await status.getByText("Fused Morpholine", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  const changed = (await save("smiles")).buffer.toString().trim();
+  assert.equal(changed, "CC1CCC2NCCOC2C1");
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(7);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(12);
+  assert.deepEqual(await lineGeometry(canvas), preview);
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(12);
+    assert.equal((await save("smiles")).buffer.toString().trim(), changed);
+  }
+});
+
 test("fuse a decalin template clear of a foreground graphic", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const status = page.getByRole("status");

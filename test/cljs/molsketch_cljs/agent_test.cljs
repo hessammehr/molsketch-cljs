@@ -387,6 +387,41 @@
         (is (str/includes? (.-message error) "Template would enclose existing atoms"))
         (is (= #{oxygen} (get-in (ex-data error) [:ring-collision :enclosed-atoms])))))))
 
+(deftest reverse-template-fusion-retains-a-remote-stereocentre
+  (async done
+    (let [{host :document [seam] :bonds} (construction/ring m/blank {:at [80 90]})
+          fragment (:fragment (templates/find-template :morpholine (:style host)))
+          remote (get-in fragment [:nodes 5 :pos])
+          [substituted methyl] (m/add-atom fragment (v/translate remote [12 -8]))
+          substituted (m/connect substituted 5 methyl {:display :wedge})
+          [direct reversed] (mapv #(:document (templates/fuse host substituted seam {:edge 8 :reverse? %})) [false true])
+          wedges (fn [document] (set (keep m/wedged-atom (vals (:bonds document)))))]
+      (is (= 11 (count (:nodes direct)) (count (:nodes reversed))))
+      (is (= 1 (count (wedges direct)) (count (wedges reversed))))
+      (is (not= (:nodes direct) (:nodes reversed)))
+      (doseq [result [direct reversed] kind [:nodes :bonds]]
+        (is (= (kind host) (select-keys (kind result) (keys (kind host))))))
+      (-> (js/Promise.all #js [(chemistry/validate-molecule direct) (chemistry/validate-molecule reversed)])
+          (.then (fn [results]
+                   (let [[a b] (map :smiles (array-seq results))]
+                     (is (str/includes? a "@"))
+                     (is (= a b)))))
+          (.catch #(is false (str %)))
+          (.finally done)))))
+
+(deftest template-fusion-rejects-reversing-unlike-atoms
+  (let [[host carbon] (m/add-atom m/blank [24 36])
+        [host nitrogen] (m/add-atom host [38.3984375 36] {:elem :N})
+        seam (m/next-id host)
+        host (m/connect host carbon nitrogen)
+        context {:document host :selection #{} :ids {}}
+        operation {:op "template" :name "morpholine" :bond seam :edge 9}]
+    (is (= 6 (count (:bonds (:document (agent/execute context operation))))))
+    (is (thrown-with-msg? js/Error #"cannot fuse with its ends reversed"
+          (agent/execute context (assoc operation :reverse true))))
+    (is (thrown-with-msg? js/Error #"reverse must be true or false"
+          (agent/execute context (assoc operation :reverse "yes"))))))
+
 (deftest fused-decalin-retains-both-seams-in-the-native-resave
   (let [original (cdxml/read (fs/readFileSync "test/fixtures/transfer/template-fusion-clear.cdxml" "utf8"))
         native (chemdraw/read (cdx/read (fs/readFileSync "test/fixtures/native/template-fusion-clear.cdx")))

@@ -23,6 +23,7 @@
    :number-atoms "M2 5l2-2v10M2 13h4M9.5 5c0-2.6 4.5-2.6 4.5 0 0 2.4-4.5 4.3-4.5 8H14"
    :flip-barb "M2 8h12M11 5l3 3m-3 3 3-3M5 5l-2 3 2 3"
    :reaction-arrow "M1.5 8h13m-3-3 3 3-3 3"
+   :reverse-fusion "M1.5 5h13m-2.5-2.5 2.5 2.5L12 7.5M14.5 11h-13M4 8.5 1.5 11 4 13.5"
    :reactants "M2.8 4.9h3.4L8 8l-1.8 3.1H2.8L1 8ZM9.5 8H15m-2-2 2 2-2 2"
    :products "M1 8h5.5m-2-2 2 2-2 2M9.8 4.9h3.4L15 8l-1.8 3.1H9.8L8 8Z"
    :above-arrow "M2 10.5h12m-2.5-2.5 2.5 2.5-2.5 2.5M5 4h6"

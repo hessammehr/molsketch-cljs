@@ -714,6 +714,9 @@
       (and (= :bridge mode) (bridge-element-keys lower))
       (do (swap! app-state editor/bridge-option :bridge-element (bridge-element-keys lower)) true)
 
+      (and (= :template mode) (= "x" lower))
+      (do (when-not repeat? (swap! app-state editor/reverse-template-fusion)) true)
+
       (and (#{:bridge :template} mode) (#{"[" "]"} key))
       (do (rotate! session (if (= "[" key) 15 -15)) true)
 
@@ -909,6 +912,8 @@
             (= lower "r") (do (begin-reaction! session) true)
             (= key "[") (do (rotate! session 15) true)
             (= key "]") (do (rotate! session -15) true)
+            (and (= :template (:tool state)) (= lower "x"))
+            (do (when-not (.-repeat event) (swap! app-state editor/reverse-template-fusion)) true)
             (= lower "x") (do (swap! app-state editor/arrange-selection :reflect :x) true)
             (= lower "y") (do (swap! app-state editor/arrange-selection :reflect :y) true)
             (= key "<") (do (swap! app-state editor/arrange-selection :scale (/ 1 1.1)) true)
@@ -2601,6 +2606,9 @@
           "Esc" false editor/disarm-template]
          [:<>
           [toolbar-button session "Choose join site…" nil false #(assoc-in % [:template :site-picker?] true)]
+          (when (editor/template-fusion-available? (:template state))
+            [toolbar-button session [tool-icons/icon :reverse-fusion] "X" (get-in state [:template :reverse-fusion?])
+             editor/reverse-template-fusion {:description "Reverse fusion"}])
           (when (editor/template-share-available? (:template state))
             [toolbar-button session "Share atom" nil (get-in state [:template :share-atom?])
              editor/toggle-template-sharing {:title "Share matching terminal atoms at the join"}])])])
@@ -2694,7 +2702,7 @@
                                    (:branch template) "copy the branch here"
                                    :else "attach")
                       (hydrogen-replacement-note replaced-hydrogens) free-hint)
-      fusion (str action "fuse · [ / ] switch side" free-hint)
+      fusion (str action "fuse · [ / ] switch side · X reverses fusion" free-hint)
       shared-atom (str action "share the atom" (hydrogen-replacement-note replaced-hydrogens) free-hint)
       (and template-point (:alt template-modifiers) (not (:branch template))) (str action "place freely"))))
 
