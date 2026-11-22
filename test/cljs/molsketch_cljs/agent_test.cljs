@@ -17,6 +17,7 @@
             [molsketch-cljs.formats.molfile :as molfile]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.ring-fills :as ring-fills]
+            [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.templates :as templates]
             [molsketch-cljs.util :as v]
             [molsketch-cljs.model-test :refer [ethanol]]
@@ -903,6 +904,32 @@
                                         (chemistry/write-smiles (cdxml/read (cdxml/write document)))])))
           (.then (fn [smiles] (is (apply = (array-seq smiles))) (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest template-attachment-chooses-an-angle-clear-of-foreground-artwork
+  (let [base (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [14.4 0] :elem :O}})
+                 (m/connect 1 2))
+        operation {:op "template" :name "oxane-chair" :atom 2 :anchor 1 :attachment "link"}
+        run (fn [document command] (agent/execute {:document document :selection #{} :ids {}} command))
+        link (fn [{:keys [document ids]}]
+               (mapv #(get-in document [:nodes % :pos]) (m/ends (get-in document (ids "link")))))
+        [from to :as usual] (link (run base operation))
+        centre (v/scale (v/translate from to) 0.5)
+        panel (assoc (shapes/from-corners :rectangle (v/translate centre [-1.5 -1.5])
+                                          (v/translate centre [1.5 1.5])) :filled? true)
+        blocked (assoc-in base [:objects 4] panel)
+        angle (v/angle (v/displacement from to))
+        aimed (assoc operation :angle angle :allow-overlap false)
+        alternate (run blocked operation)]
+    (is (< 2 (v/distance to (second (link alternate)))))
+    (is (= (:objects blocked) (get-in alternate [:document :objects])))
+    (try
+      (run blocked aimed)
+      (is false "The aimed link crosses the panel")
+      (catch :default error
+        (is (= #{4} (get-in (ex-data error) [:ring-collision :overlapping-artwork])))
+        (is (= 7 (count (get-in (ex-data error) [:ring-collision :template-edges]))))))
+    (is (< (v/distance to (second (link (run blocked (assoc aimed :allow-overlap true))))) 1e-8))
+    (is (= usual (link (run (assoc-in blocked [:objects 4 :layer] -1) operation))))))
 
 (deftest crowded-template-attachment-matches-the-canvas-and-native-saves
   (async done

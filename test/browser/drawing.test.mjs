@@ -2149,6 +2149,23 @@ test("drag a painted pyrrolidine onto a cyclohexane edge to fuse the two rings",
     await page.mouse.down();
     await page.mouse.move(...target, { steps: 7 });
   };
+  const panelPoint = [target[0] + 36, target[1]];
+  const artwork = await dropTemplatePanel(page, canvas, panelPoint, 24, 36);
+  await page.mouse.dblclick(...source);
+  await dragEdges();
+  const obstruction = canvas.locator("[data-ring-artwork]");
+  await obstruction.waitFor();
+  assert.equal(await seam.count(), 0);
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await screenshot(page, "drag-fuse-foreground-blocked.png");
+  await page.mouse.up();
+  await page.getByRole("status").getByText(/Fused rings would overlap foreground artwork/).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await page.mouse.click(...panelPoint);
+  await canvas.press("Backspace");
+  await artwork.waitFor({ state: "detached" });
+  await page.mouse.dblclick(...source);
+
   await dragEdges();
   await seam.waitFor();
   await countBonds(10);
@@ -9886,6 +9903,163 @@ test("block a crowded decalin template and fuse its clear outside edge", async t
     await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(16);
     assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
+async function dropTemplatePanel(page, canvas, [clientX, clientY], width, height) {
+  const transfer = await page.evaluateHandle(({ width, height }) => {
+    const source = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}pt" height="${height}pt" viewBox="0 0 ${width} ${height}">` +
+      `<rect width="${width}" height="${height}" rx="1" fill="#E7EEE1"/>` +
+      '<text x="1.8" y="5" font-size="4">TLC</text></svg>';
+    const data = new DataTransfer();
+    data.items.add(new File([source], "template-panel.svg", { type: "image/svg+xml" }));
+    return data;
+  }, { width, height });
+  await canvas.dispatchEvent("drop", { dataTransfer: transfer, clientX, clientY });
+  await transfer.dispose();
+  const panel = canvas.locator("[data-svg-artwork]");
+  await panel.waitFor();
+  return panel;
+}
+
+test("fuse a decalin template clear of a foreground graphic", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  await tool("Ring");
+  await click(500, 270);
+  await countBonds(6);
+  const original = await lineGeometry(canvas);
+  const edges = await canvas.locator("[data-bond] line").evaluateAll(lines => lines.map(line => {
+    const matrix = line.getScreenCTM();
+    const a = new DOMPoint(line.x1.baseVal.value, line.y1.baseVal.value).matrixTransform(matrix);
+    const b = new DOMPoint(line.x2.baseVal.value, line.y2.baseVal.value).matrixTransform(matrix);
+    return { midpoint: [(a.x + b.x) / 2, (a.y + b.y) / 2], bottom: Math.max(a.y, b.y),
+      length: Math.hypot(a.x - b.x, a.y - b.y) };
+  }));
+  const centre = await point([500, 270]);
+  const seam = edges.find(({ midpoint: [x, y] }) => x < centre[0] - 5 && y > centre[1] + 5);
+  const other = edges.find(({ midpoint: [x, y] }) => x > centre[0] + 5 && y < centre[1] - 5);
+  assert.ok(seam && other);
+  await tool("Select");
+  const panel = await dropTemplatePanel(page, canvas,
+    [centre[0] - 48, Math.max(...edges.map(edge => edge.bottom)) + 0.65 * seam.length], 138, 7);
+  const transform = await panel.getAttribute("transform");
+  await click(890, 460);
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await saveChainFixture(page, tools, "template-foreground-start", "svg");
+  await canvas.press("Shift+t");
+  await page.getByRole("dialog", { name: "Drawing templates" }).getByRole("button", { name: "Decalin", exact: true }).click();
+  await page.getByRole("button", { name: "Choose join site…", exact: true }).click();
+  const picker = page.getByRole("dialog", { name: "Template join site" });
+  await picker.getByRole("button", { name: "Ring bond 5–6", exact: true }).press("Enter");
+  await picker.waitFor({ state: "detached" });
+
+  const blocker = canvas.locator("[data-ring-artwork]");
+  const outlines = canvas.locator("[data-template-blocked-edge]");
+  await page.mouse.move(...seam.midpoint);
+  await blocker.waitFor();
+  assert.equal(await outlines.count(), 10);
+  await status.getByText(/Template would overlap foreground artwork/).waitFor();
+  await countBonds(6);
+  await screenshot(page, "template-foreground-blocked.png");
+  await page.keyboard.down("Control");
+  await countBonds(16);
+  await blocker.waitFor({ state: "detached" });
+  await page.keyboard.up("Control");
+  await blocker.waitFor();
+  await page.mouse.click(...seam.midpoint);
+  await countBonds(6);
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  await page.mouse.move(...other.midpoint);
+  await blocker.waitFor({ state: "detached" });
+  await countBonds(16);
+  const preview = await lineGeometry(canvas);
+  assert.deepEqual(preview.slice(0, 6), original);
+  await page.mouse.click(...other.midpoint);
+  await status.getByText("Fused Decalin", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  assert.equal(await panel.getAttribute("transform"), transform);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(6);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(16);
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  await click(891, 460);
+  await screenshot(page, "template-foreground-fused.png");
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await saveChainFixture(page, tools, "template-foreground-fused", format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(16);
+    assert.equal((await saveChainFixture(page, tools, "template-foreground-fused", "smiles")).buffer.toString().trim(),
+      "C1CCC2CC3CCCCC3CC2C1");
+  }
+});
+
+test("aim a template attachment past a foreground panel in the same drag", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  await tool("Bond");
+  await drag([400, 240], [436, 240]);
+  await countBonds(1);
+  const target = await point([436, 240]);
+  await page.mouse.move(...target);
+  await canvas.press("o");
+  await canvas.getByText("OH", { exact: true }).waitFor();
+  const original = await lineGeometry(canvas);
+  await tool("Select");
+  const panel = await dropTemplatePanel(page, canvas, await point([458, 240]), 8, 6);
+  const transform = await panel.getAttribute("transform");
+  await click(820, 440);
+  await canvas.press("Shift+t");
+  await page.getByRole("dialog", { name: "Drawing templates" }).getByRole("button", { name: "Oxane chair", exact: true }).click();
+  await page.getByRole("button", { name: "Choose join site…", exact: true }).click();
+  const picker = page.getByRole("dialog", { name: "Template join site" });
+  await picker.getByRole("button", { name: "C atom 1", exact: true }).press("Enter");
+  await picker.waitFor({ state: "detached" });
+  await page.mouse.move(...await point([510, 420]));
+  await page.mouse.move(...target);
+  await countBonds(8);
+  await page.mouse.down();
+  await page.mouse.move(...await point([519, 240]), { steps: 4 });
+  const blocker = canvas.locator("[data-ring-artwork]");
+  await blocker.waitFor();
+  await countBonds(1);
+  assert.equal(await canvas.locator("[data-template-blocked-edge]").count(), 7);
+  await screenshot(page, "template-attachment-blocked.png");
+  await page.keyboard.down("Control");
+  await countBonds(8);
+  await blocker.waitFor({ state: "detached" });
+  await page.keyboard.up("Control");
+  await blocker.waitFor();
+  await countBonds(1);
+  await page.mouse.move(...await point([491, 323]), { steps: 4 });
+  await blocker.waitFor({ state: "detached" });
+  await countBonds(8);
+  const preview = await lineGeometry(canvas);
+  await page.mouse.up();
+  await status.getByText("Attached Oxane chair", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  assert.equal(await panel.getAttribute("transform"), transform);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(1);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(8);
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  await click(820, 440);
+  await screenshot(page, "template-attachment-clear.png");
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await saveChainFixture(page, tools, "template-attachment-clear", format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(8);
+    assert.equal((await saveChainFixture(page, tools, "template-attachment-clear", "smiles")).buffer.toString().trim(),
+      "COC1CCCOC1");
   }
 });
 

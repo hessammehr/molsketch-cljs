@@ -1360,18 +1360,21 @@
         (.set foreground-ink-cache document ink)
         ink)))
 
-(defn foreground-artwork-across [document axes radius]
-  (when-let [ink (not-empty (foreground-ink document))]
-    (let [strokes (mapv #(vector % (v/segment-box % radius)) axes)]
-      (into #{}
-            (keep (fn [[id boxes]]
-                    (when (some (fn [[axis extent]]
-                                  (some #(and (v/boxes-intersect? extent %)
-                                              (v/stroke-intersects-box? axis radius %))
-                                        boxes))
-                                strokes)
-                      id)))
-            ink))))
+(defn foreground-artwork-across
+  ([document axes radius]
+   (foreground-artwork-across document (map #(vector % radius) axes)))
+  ([document strokes]
+   (when-let [ink (not-empty (foreground-ink document))]
+     (let [strokes (mapv (fn [[axis radius]] [axis radius (v/segment-box axis radius)]) strokes)]
+       (into #{}
+             (keep (fn [[id boxes]]
+                     (when (some (fn [[axis radius extent]]
+                                   (some #(and (v/boxes-intersect? extent %)
+                                               (v/stroke-intersects-box? axis radius %))
+                                         boxes))
+                                 strokes)
+                       id)))
+             ink)))))
 
 (defonce ^:private bond-ink-boxes (js/WeakMap.))
 

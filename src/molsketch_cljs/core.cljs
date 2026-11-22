@@ -1098,6 +1098,7 @@
             (drawing/line from to {:stroke-dasharray dash :data-ring-link-preview true}))])))
    (when-let [{:keys [points link crossing-bonds overlapping-artwork enclosed-atoms occupied-face template-edges]}
               (or (get-in state [:gesture :ring-collision])
+                  (get-in state [:gesture :join-preview :ring-collision])
                   (get-in state [:ring-preview :ring-collision])
                   (get-in state [:template-preview :ring-collision]))]
      (let [colour "#A86B00"

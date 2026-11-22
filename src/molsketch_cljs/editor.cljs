@@ -539,8 +539,10 @@
     (cond-> {:error message}
       ring-collision (assoc :ring-collision ring-collision
                             :error (str message
-                                        (if (= :template-fusion feature)
-                                          " · Hold ⌘/Ctrl to allow overlap"
+                                        (case feature
+                                          :template-fusion " · Hold ⌘/Ctrl to allow overlap"
+                                          :template-attachment " · Drag to aim or hold ⌘/Ctrl to allow overlap"
+                                          :branch-placement " · Drag to aim"
                                           " · Drag to try another placement · Hold Alt to allow it")))
       side (assoc :side side))))
 
@@ -1738,7 +1740,8 @@
           (try
             (let [joined (templates/fuse-moving-ring base ring target {:fit? true})]
               (merge joined (reaction-geometry/reflow-edited-participants base (:document joined))))
-            (catch :default error {:kind :bonds :target target :error (.-message error)})))))))
+            (catch :default error
+              {:kind :bonds :target target :error (.-message error) :ring-collision (:ring-collision (ex-data error))})))))))
 
 (defn preview-translation [state {:keys [base selection alignment join-anchor join-preview atom-drag bond-only?
                                         duplicate moving-ring condition-drag plus-drag ring-interior?]} delta modifiers]
@@ -1795,7 +1798,7 @@
                                        "Drag near a reaction arrow to move the condition · Alt duplicates"
                                        :else "Drag near a reaction arrow to link the caption · Shift bypasses")
                                  duplicate "Moving artwork · Alt to duplicate"))
-            :preview (when-not clearance-error (:document motion)))))
+            :preview (when-not (or clearance-error (:ring-collision join)) (:document motion)))))
 
 (defn- preview-branch-drag [state {:keys [base start view branch-side branch-preview]} point {:keys [shift]}]
   (let [pivot (get-in base [:nodes (:fixed branch-side) :pos])

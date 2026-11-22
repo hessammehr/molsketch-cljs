@@ -255,6 +255,23 @@
                        (some #(= [:bonds id] (:item %)) (vals (:anchors object)))))
                  (vals (:objects document)))))
 
+(defn- edge-points [document bond]
+  (mapv #(get-in document [:nodes % :pos]) (m/ends bond)))
+
+(defn- fragment-strokes [fragment bonds]
+  (mapv (fn [bond]
+          (let [style (drawing/style fragment bond)
+                width (or (drawing/bond-clearance-width bond style) (:line-width style))]
+            [(edge-points fragment bond) (/ width 2)]))
+        bonds))
+
+(defn- transform-strokes [transform strokes]
+  (mapv (fn [[axis radius]] [(mapv transform axis) radius]) strokes))
+
+(defn- artwork-obstruction [document strokes]
+  (when-let [objects (not-empty (drawing/foreground-artwork-across document strokes))]
+    {:overlapping-artwork objects :template-edges (mapv first strokes)}))
+
 (defn- attachment-blocked? [points edges occupied bonds start gap]
   (or (some (fn [point]
               (or (some #(< (v/distance point %) gap) occupied)
@@ -265,46 +282,51 @@
                   (some #(and (not= start %) (< (v/distance-line-section a b %) gap)) occupied)))
             edges)))
 
-(defn- attachment-transform [document fragment target anchor {:keys [angle turn axis clear? share?]}]
+(defn- attachment-placement [document fragment target anchor {:keys [angle turn axis clear? share? new-bond]}]
   (let [start (get-in document [:nodes target :pos])
         origin (get-in fragment [:nodes anchor :pos])
         length (if axis (v/len axis) (get-in document [:style :bond-length]))
         gap (* (if axis 0.35 0.23) (get-in document [:style :bond-length]))
-        axes (fn [drawing] (map (fn [b] (mapv #(get-in drawing [:nodes % :pos]) (m/ends b)))
-                               (vals (:bonds drawing))))
+        style (drawing/style document new-bond)
+        radius (/ (or (drawing/bond-clearance-width new-bond style) (:line-width style)) 2)
         fragment-points (mapv :pos (vals (cond-> (:nodes fragment) share? (dissoc anchor))))
         reach (+ length gap (reduce max 0 (map #(v/distance origin %) fragment-points)))
         occupied (filterv #(< (v/distance start %) reach) (map :pos (vals (cond-> (:nodes document) share? (dissoc target)))))
-        old-bonds (when clear? (filterv #(< (bridges/point-gap % start) reach) (axes document)))
-        fragment-bonds (when clear? (vec (axes fragment)))
+        old-bonds (when clear?
+                    (into [] (comp (map #(edge-points document %))
+                                   (filter #(< (bridges/point-gap % start) reach))) (vals (:bonds document))))
+        strokes (when clear? (fragment-strokes fragment (vals (:bonds fragment))))
         host-directions (if (some? angle) [angle] (attachment-directions document target))
         local-directions (cond
                            share? [(construction/open-direction fragment anchor)]
                            axis [(v/angle axis)]
                            :else (attachment-directions fragment anchor))
-        overlap (fn [point other] (max 0 (- 0.95 (/ (v/distance-squared point other) (* length length)))))]
-    (let [best-pose (fn [directions]
-                      (->> (for [direction directions local local-directions
-                                 :let [direction (+ direction turn)
-                                       endpoint (if share? start (v/translate start (v/rotate-degrees [length 0] direction)))
-                                       rotation (- (+ direction 180) local)
-                                       transform #(v/translate endpoint (v/rotate-degrees (v/displacement origin %) rotation))
-                                       points (mapv transform fragment-points)]
-                                 :when (or (not clear?)
-                                           (let [edges (map #(mapv transform %) fragment-bonds)
-                                                 edges (if share? edges (cons [start endpoint] edges))]
-                                             (not (attachment-blocked? points edges occupied old-bonds start gap))))]
-                             {:transform transform
-                              :rank [(reduce + (for [p points q occupied] (overlap p q)))
-                                     (abs (v/signed-angle rotation))]})
-                           (sort-by :rank) first :transform))]
-      (or (best-pose host-directions)
-          (when (and (not axis) (nil? angle) (zero? turn))
-            ;; Keep the usual bond angles whenever they fit. Search nearby angles only if blocked.
-            (some (fn [offset]
-                    (best-pose (for [direction host-directions sign [-1 1]]
-                                 (+ direction (* sign offset)))))
-                  [15 30 45 60 75 90]))))))
+        overlap (fn [point other] (max 0 (- 0.95 (/ (v/distance-squared point other) (* length length)))))
+        poses (fn [directions]
+                (sort-by :rank
+                         (for [direction directions local local-directions
+                               :let [direction (+ direction turn)
+                                     endpoint (if share? start (v/translate start (v/rotate-degrees [length 0] direction)))
+                                     rotation (- (+ direction 180) local)
+                                     transform #(v/translate endpoint (v/rotate-degrees (v/displacement origin %) rotation))
+                                     points (mapv transform fragment-points)
+                                     bonds (when clear? (cond-> (transform-strokes transform strokes)
+                                                          (not share?) (conj [[start endpoint] radius])))]
+                               :when (not (and clear? (attachment-blocked? points (map first bonds) occupied
+                                                                          old-bonds start gap)))]
+                           {:transform transform :strokes bonds
+                            :rank [(reduce + (for [p points q occupied] (overlap p q)))
+                                   (abs (v/signed-angle rotation))]})))
+        ;; Try the usual bond angles before looking for nearby clear alternatives.
+        alternatives (when (and (not axis) (nil? angle) (zero? turn))
+                       (for [offset [15 30 45 60 75 90]]
+                         (for [direction host-directions sign [-1 1]] (+ direction (* sign offset)))))]
+    (reduce (fn [blocked {:keys [transform strokes]}]
+              (if-let [obstruction (when clear? (artwork-obstruction document strokes))]
+                (or blocked {:ring-collision obstruction})
+                (reduced {:transform transform})))
+            nil
+            (mapcat poses (cons host-directions alternatives)))))
 
 (defn- require-visible-attachment! [document id target]
   (let [bond (get-in document [:bonds id])
@@ -321,12 +343,16 @@
     (when-not (attachment-site? document target)
       (throw (ex-info (if branch "This atom has no room for a copied branch" "This atom has no room for a template bond")
                       {:atom target})))
-    (let [f (attachment-transform document fragment target anchor
-                                  {:angle angle :turn turn :axis (:axis branch) :clear? (or branch (not allow-overlap?))})
+    (let [{f :transform :keys [ring-collision]}
+          (attachment-placement document fragment target anchor
+                                {:angle angle :turn turn :axis (:axis branch) :new-bond (:bond branch)
+                                 :clear? (or branch (not allow-overlap?))})
           _ (when-not f
-              (throw (ex-info (if branch "The copied branch would overlap existing artwork"
-                                  "Template overlaps nearby artwork · Drag to aim or hold ⌘/Ctrl to place through")
-                              {:atom target})))
+              (throw (ex-info (cond branch "The copied branch would overlap existing artwork"
+                                    ring-collision "Template would overlap foreground artwork"
+                                    :else "Template overlaps nearby artwork · Drag to aim or hold ⌘/Ctrl to place through")
+                              {:atom target :ring-collision ring-collision
+                               :feature (if branch :branch-placement :template-attachment)})))
           [added selection ids] (m/append-document document (m/transform-selection fragment #{} f) [0 0])
           id (m/next-id added)
           new-anchor (ids [:nodes anchor])
@@ -358,10 +384,13 @@
             stationary (-> cut (update :nodes #(apply dissoc % atoms))
                            (update :bonds #(apply dissoc % (keys (:bonds fragment)))))
             axis (v/displacement (position moving) (position fixed))
-            transform (attachment-transform stationary fragment target moving
-                                            {:angle angle :turn turn :axis axis :clear? true})]
+            {:keys [transform ring-collision]} (attachment-placement stationary fragment target moving
+                                                                      {:angle angle :turn turn :axis axis :clear? true
+                                                                       :new-bond (get-in document [:bonds id])})]
         (when-not transform
-          (throw (ex-info "The branch would overlap nearby artwork · Drag from the destination to aim" {:atom target})))
+          (throw (ex-info (if ring-collision "The branch would overlap foreground artwork"
+                              "The branch would overlap nearby artwork · Drag from the destination to aim")
+                          {:atom target :ring-collision ring-collision :feature :branch-placement})))
         (let [bond (get-in document [:bonds id])
               ends (mapv #(if (= fixed %) target %) (m/ends bond))
               replacements (construction/hydrogen-replacements cut {target 1})
@@ -390,10 +419,13 @@
         anchor (or anchor (first (filter compatible? (sort (keys (:nodes fragment))))))]
     (when-not (and (sharing-site? document target) (compatible? anchor))
       (throw (ex-info "Choose matching terminal atoms with room for the join" {:atom target})))
-    (let [transform (attachment-transform document fragment target anchor
-                                          {:angle angle :turn turn :share? true :clear? (not allow-overlap?)})]
+    (let [{:keys [transform ring-collision]}
+          (attachment-placement document fragment target anchor
+                                {:angle angle :turn turn :share? true :clear? (not allow-overlap?)})]
       (when-not transform
-        (throw (ex-info "Template overlaps nearby artwork · Drag to aim or hold ⌘/Ctrl to place through" {:atom target})))
+        (throw (ex-info (if ring-collision "Template would overlap foreground artwork"
+                            "Template overlaps nearby artwork · Drag to aim or hold ⌘/Ctrl to place through")
+                        {:atom target :ring-collision ring-collision :feature :template-attachment})))
       (let [[added items ids] (m/append-document document (m/transform-selection fragment #{} transform) [0 0])
             moving (ids [:nodes anchor])
             joined (construction/join-atoms added moving target items)
@@ -414,9 +446,6 @@
       (when (and (atoms/simple-label? node) (nil? (:abbreviation node)) (not drawn-stereo?)
                  (not-any? #(contains? node %) [:mol-parity :tetrahedral-order :stereo-group :atom-map]))
         [elem (or charge 0) (or radical 0) isotope hydrogen-count (:valence node) (:mass-difference node)]))))
-
-(defn- edge-points [document bond]
-  (mapv #(get-in document [:nodes % :pos]) (m/ends bond)))
 
 (defn fusion-edge [fragment target-order edge]
   (when-let [order (fusion-bond-order (get-in fragment [:bonds edge]))]
@@ -471,18 +500,19 @@
 (defn- fusion-obstruction [document fragment target {:keys [edge transform sides interior to-local]}]
   (let [ends (m/ends (get-in document [:bonds target]))
         occupied (some (ring-fills/edge-faces document ends) sides)
-        edges (mapv #(mapv transform (edge-points fragment %)) (vals (dissoc (:bonds fragment) edge)))]
-    (when-let [details
-               (cond
-                 occupied {:occupied-face (:points occupied)}
-                 :else (if-let [crossing (not-empty (crossed-bonds document target edges))]
-                         {:crossing-bonds crossing}
-                         (let [enclosed (into #{} (keep (fn [[id {:keys [pos]}]]
-                                                       (when (ring-fills/shape-at fragment (to-local pos)) id)))
-                                              (apply dissoc (:nodes document) ends))]
-                           (if (seq enclosed) {:enclosed-atoms enclosed}
-                               (when-let [found (some #(ring-fills/shape-at document %) interior)]
-                                 {:occupied-face (:points found)})))))]
+        strokes (transform-strokes transform (fragment-strokes fragment (vals (dissoc (:bonds fragment) edge))))
+        edges (mapv first strokes)]
+    (when-let [details (or (when occupied {:occupied-face (:points occupied)})
+                           (when-let [crossing (not-empty (crossed-bonds document target edges))]
+                             {:crossing-bonds crossing})
+                           (when-let [enclosed (not-empty
+                                               (into #{} (keep (fn [[id {:keys [pos]}]]
+                                                                 (when (ring-fills/shape-at fragment (to-local pos)) id)))
+                                                     (apply dissoc (:nodes document) ends)))]
+                             {:enclosed-atoms enclosed})
+                           (when-let [found (some #(ring-fills/shape-at document %) interior)]
+                             {:occupied-face (:points found)})
+                           (artwork-obstruction document strokes))]
       (assoc details :template-edges edges))))
 
 (defn- pi-ring-site? [document id]
@@ -588,6 +618,7 @@
         (throw (ex-info (cond
                           (:crossing-bonds obstruction) "Template would cross an existing bond"
                           (:enclosed-atoms obstruction) "Template would enclose existing atoms"
+                          (:overlapping-artwork obstruction) "Template would overlap foreground artwork"
                           :else "A ring already occupies this side")
                         {:feature :template-fusion :bond target :side side :ring-collision obstruction}))
         (throw (ex-info "Choose a compatible template ring edge with matching atoms and bond order, and room for the new bonds" {:bond target}))))
@@ -629,12 +660,13 @@
           [to] (m/ends bond)
           _ (when (and resize? (not fit?))
               (throw (ex-info "Both ring edges need the same bond length or an explicit fit" {:bond target})))
-          compatible? (fn [pose]
-                        (and (not= inside (:side pose))
-                             (nil? (fusion-obstruction stationary fragment target pose))))
-          {:keys [transform shared ring-orders aromatic-faces]} (first (filter compatible? (fusion-poses stationary fragment target edge)))]
+          poses (for [pose (fusion-poses stationary fragment target edge) :when (not= inside (:side pose))]
+                  (assoc pose :obstruction (fusion-obstruction stationary fragment target pose)))
+          {:keys [transform shared ring-orders aromatic-faces]} (first (remove :obstruction poses))]
       (when-not shared
-        (throw (ex-info "These edges cannot be fused with matching atoms, bond order and room for both rings" {:bond target})))
+        (if-let [collision (some (fn [{:keys [obstruction]}] (when (:overlapping-artwork obstruction) obstruction)) poses)]
+          (throw (ex-info "Fused rings would overlap foreground artwork" {:bond target :ring-collision collision}))
+          (throw (ex-info "These edges cannot be fused with matching atoms, bond order and room for both rings" {:bond target}))))
       (let [pairs (into {} (keep (fn [[[kind id] matched]] (when (= kind :nodes) [id matched]))) shared)
             touched (into (set (keys pairs)) (vals pairs))
             touched-items (into (into #{[:bonds edge] [:bonds target]} (map #(vector :nodes %)) touched)

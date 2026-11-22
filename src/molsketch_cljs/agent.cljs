@@ -769,8 +769,10 @@
                                    "Template share-atom must be true or false")
                        share? (:share-atom command (:share-atom? template))
                        _ (require! (or (not share?) (not (:attachment command))) "Sharing an atom does not create an attachment bond")
-                       _ (require! (or bond (not (some #(contains? command %) [:edge :side :allow-overlap])))
-                                   "Template edge, side and overlap override need a target bond")
+                       _ (require! (or bond (not (some #(contains? command %) [:edge :side])))
+                                   "Template edge and side need a target bond")
+                       _ (require! (or bond atom (not (contains? command :allow-overlap)))
+                                   "Template overlap override needs a target bond or atom")
                        _ (require! (or (not (contains? command :allow-overlap)) (boolean? (:allow-overlap command)))
                                    "Template allow-overlap must be true or false")
                        _ (require! (not (and bond (contains? command :angle))) "Use side to orient a fused template")
@@ -784,7 +786,8 @@
                      atom (let [place (if share? templates/share-atom templates/attach)
                                 {:keys [document selection attachment ids]}
                                 (place document fragment (reference context :nodes atom)
-                                       {:anchor (or anchor (:anchor template)) :angle angle :allow-overlap? (some? angle)})]
+                                       {:anchor (or anchor (:anchor template)) :angle angle
+                                        :allow-overlap? (:allow-overlap command (some? angle))})]
                             (if share?
                               (let [actual-ids (fn [kind] (mapv #(ids [kind %]) (sort (keys (kind fragment)))))]
                                 (-> (placed context document selection (dissoc command :atoms :bonds))
