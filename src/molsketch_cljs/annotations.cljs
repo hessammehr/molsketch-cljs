@@ -244,22 +244,29 @@
 (defn mark-name [symbol]
   (case symbol :lone-pair "lone pair" :electron "radical dot" "charge"))
 
-(defn- separate-charge [document node {:keys [run symbol box]} offset]
+(defn- keep-label-position [document id node removed-glyph?]
+  (if (:label-pos node)
+    (let [first-glyph-position #(:pos (first (drawing/label-glyphs % id (complement removed-glyph?))))
+          old (first-glyph-position document)
+          new (first-glyph-position (assoc-in document [:nodes id] node))]
+      ;; A fixed end or middle anchor depends on the width of the remaining glyphs.
+      (cond-> node (and old new (not= old new)) (update :label-pos v/translate (v/displacement new old))))
+    node))
+
+(defn- separate-charge [document id node {:keys [run symbol box]} offset]
   (let [style (drawing/style document node)
         [width height] (apply v/displacement box)
         thickness (* 0.79 (:line-width style))
         span [(max thickness (- width thickness))
               (if (= :minus symbol) (max thickness width) (max thickness (- height thickness)))]
         mark (cond-> {:symbol symbol :offset offset :span span}
-               (:color run) (assoc :style {:color (:color run)}))]
-    (cond-> (update node :chemical-symbols (fnil conj []) mark)
-      (seq (:label-runs node))
-      (as-> next-node
-          (let [runs (vec (:label-runs node))
-                index (last (keep-indexed #(when (= run %2) %1) runs))
-                runs (into (subvec runs 0 index) (subvec runs (inc index)))]
-            (-> next-node (assoc :label-runs runs :label (apply str (map :text runs)))
-                (dissoc :label-box)))))))
+               (:color run) (assoc :style {:color (:color run)}))
+        runs (vec (:label-runs node))
+        index (last (keep-indexed #(when (= run %2) %1) runs))
+        runs (when index (into (subvec runs 0 index) (subvec runs (inc index))))
+        updated (cond-> (-> node (update :chemical-symbols (fnil conj []) mark) (dissoc :label-box))
+                  runs (assoc :label-runs runs :label (apply str (map :text runs))))]
+    (keep-label-position document id updated #(= (:text run) (js/String.fromCodePoint %)))))
 
 (defn- separate-electron [document id node {:keys [box run]} offset]
   (let [span (apply v/displacement box)
@@ -267,14 +274,7 @@
               :style (cond-> {:line-width (/ (apply min span) 1.5)} (:color run) (assoc :color (:color run)))}
         updated (-> node symbols/without-inline-electron (dissoc :label-box)
                     (update :chemical-symbols (fnil conj []) mark))]
-    (if (:label-pos node)
-      (let [letter-position (fn [doc]
-                              (:pos (first (drawing/label-glyphs doc id (complement symbols/electron-glyph?)))))
-            old (letter-position document)
-            new (letter-position (assoc-in document [:nodes id] updated))]
-        ;; Removing a glyph from a fixed end-anchored label can shift its formula.
-        (cond-> updated (and old new (not= old new)) (update :label-pos v/translate (v/displacement new old))))
-      updated)))
+    (keep-label-position document id updated symbols/electron-glyph?)))
 
 (defn move-mark [document {:keys [atom index run pos symbol] :as target} delta]
   (let [node (get-in document [:nodes atom])
@@ -282,7 +282,7 @@
         offset (if (= :electron symbol) (drawing/owned-electron-offset document atom offset) offset)
         updated (cond
                   (and run (= :electron symbol)) (separate-electron document atom node target offset)
-                  run (separate-charge document node target offset)
+                  run (separate-charge document atom node target offset)
                   :else
                     (update-in node [:chemical-symbols index]
                                (fn [mark]

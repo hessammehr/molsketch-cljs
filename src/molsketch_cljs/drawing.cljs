@@ -184,7 +184,7 @@
               (update-in document [:nodes id] dissoc :label-pos :label-box :label-anchor :label-reverse? :label-alignment)
               document)) after ids))
 
-(defn- inline-script-position [node style layout [x _ :as default-pos]]
+(defn- inline-script-position [node style layout anchor [x _ :as default-pos]]
   (let [y (second (:pos node))
         cached (:label-pos node)
         base-run (some (fn [{:keys [run]}] (when (zero? (bit-and 96 (:face run 0))) run)) (:runs layout))
@@ -196,7 +196,11 @@
     (or (when (and base-run
                    (or (nil? cached)
                        (and (:label-box node) top
-                            (< (v/distance cached [x (- y (/ top 2))]) 0.016))))
+                            (< (v/distance cached [x (- y (/ top 2))]) 0.016)
+                            ;; Regenerated ink boxes already use the authored baseline.
+                            (not (every? #(< % 0.016)
+                                         (map v/distance (:label-box node)
+                                              (typography/placed-bounds layout anchor cached)))))))
           [(if cached (first cached) x) (+ y (/ (typography/cap-height style base-run) 2))])
         cached default-pos)))
 
@@ -256,7 +260,7 @@
         cached (:label-pos node)
         native-stack? (and stacked cached (automatic-stack-cache? node stacked alignment default-pos))
         pos (cond native-stack? [(first cached) (second default-pos)]
-                  inline-script? (inline-script-position node s layout default-pos)
+                  inline-script? (inline-script-position node s layout anchor default-pos)
                   :else (or cached default-pos))
         ink (typography/placed-bounds layout anchor pos)
         native-box (or (:label-box node) ink [[x y] [x y]])]

@@ -258,6 +258,8 @@ The written radical sites come from two typed labels in the standalone editor. T
 
 The moved doublet comes from dragging the inline bullet of the saved ethyl radical. Its native CDXML re-save records the relocated dot and two hydrogens. The SDF of the written radical sites verifies that generated inline bullets can be dragged after import as well.
 
+The fixed-inline-charge control pairs a right-justified nitrogen-15 methylammonium label with a centred methylamide label. The standalone editor separates the signs and exports the edited CDXML. The expected SVG records the remaining formula positions. ChemDraw's CDXML re-save and independent SVG retain both ions and separate signs with its own label placement.
+
 The annotated repeat fixture captures direct keyboard and pointer edits on the round brackets of a branched repeat. Its ChemDraw 18 CDXML re-save retains both repeat units, the head-to-head pattern, and the overall minus and dagger alongside the separate repeat label.
 
 The aromatic native alternatives are independent ChemDraw 18 CDXML and SVG saves of synthetic benzene and naphthalene controls. The test compares bond orders, the surviving reference tags, and the native stroke geometry at the midpoint of a naphthalene bond.

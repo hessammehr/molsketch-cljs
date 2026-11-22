@@ -17642,6 +17642,115 @@ test("drag imported inline doublet dots without moving the formula or bonds", as
   assert.equal((await save("smiles")).toString().trim(), "C[18O].C[NH]");
 });
 
+test("drag fixed inline charges without shifting the labelled ions", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t, { viewport: { width: 900, height: 620 } });
+  const file = tools.getByText("File", { exact: true });
+  const input = new URL("../fixtures/transfer/fixed-inline-charges.cdxml", import.meta.url);
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles({
+    name: "fixed-inline-charges.cdxml", mimeType: "application/xml", buffer: await readFile(input),
+  });
+  await countBonds(2);
+  await tool("Select");
+
+  const formulas = canvas.locator("text tspan").filter({ hasNotText: /^[+−-]$/ });
+  const pose = () => formulas.evaluateAll(runs => runs.map(run => {
+    const r = run.getBBox();
+    return [run.textContent, r.x, r.y, r.width, r.height];
+  }));
+  const original = await pose();
+  assert.deepEqual(original.map(([text]) => text), ["H", "3", "15", "N", "NH"]);
+  const beforeBonds = await lineGeometry(canvas);
+  const checkDrawing = async (tolerance, translated = false) => {
+    const bonds = await lineGeometry(canvas);
+    const dx = translated ? bonds[0][0] - beforeBonds[0][0] : 0;
+    const dy = translated ? bonds[0][1] - beforeBonds[0][1] : 0;
+    const glyphs = await pose();
+    assert.equal(glyphs.length, original.length);
+    glyphs.forEach(([text, x, y, w, h], index) => {
+      const [content, left, top, width, height] = original[index];
+      assert.equal(text, content);
+      [x - dx, y - dy, w, h].forEach((value, i) => near(value, [left, top, width, height][i], tolerance));
+    });
+    bonds.forEach((line, i) => line.forEach((value, j) =>
+      near(value - (j % 2 ? dy : dx), beforeBonds[i][j], tolerance)));
+    return [dx, dy];
+  };
+  const charges = canvas.locator("text tspan").filter({ hasText: /^[+−-]$/ });
+  const signs = canvas.locator('[data-chemical-symbol="plus"], [data-chemical-symbol="minus"]');
+  const startDrag = async (glyph, distance) => {
+    const centre = await glyph.evaluate(element => {
+      const box = element.getBBox();
+      const point = new DOMPoint(box.x + box.width / 2, box.y + box.height / 2).matrixTransform(element.getScreenCTM());
+      return [point.x, point.y];
+    });
+    await page.mouse.move(...centre);
+    await canvas.locator("[data-symbol-hover]").waitFor();
+    await page.mouse.down();
+    await page.mouse.move(centre[0] + 8, centre[1] + distance, { steps: 5 });
+  };
+  await startDrag(charges.first(), -38);
+  await signs.first().waitFor();
+  await checkDrawing(0.025);
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await signs.first().waitFor({ state: "detached" });
+  await checkDrawing(0.025);
+
+  for (const [index, distance] of [[0, -38], [1, 38]]) {
+    await startDrag(charges.first(), distance);
+    await signs.nth(index).waitFor({ state: "attached" });
+    await page.mouse.up();
+    await checkDrawing(0.025);
+  }
+  assert.equal(await charges.count(), 0);
+  const marks = () => signs.evaluateAll(nodes => nodes.map(mark => {
+    const box = mark.getBBox();
+    return [box.x + box.width / 2, box.y + box.height / 2];
+  }));
+  const moved = await marks();
+  await canvas.press("ControlOrMeta+z");
+  await charges.first().waitFor();
+  assert.equal(await signs.count(), 1);
+  await checkDrawing(0.025);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await signs.nth(1).waitFor({ state: "attached" });
+  assert.deepEqual(await marks(), moved);
+  await screenshot(page, "moved-fixed-inline-charges.png");
+
+  const save = format => saveChainFixture(page, tools, "fixed-inline-charges-moved", format);
+  const identity = "C[15NH3+].C[NH-]";
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await countBonds(2);
+    await signs.nth(1).waitFor({ state: "attached" });
+    const translation = await checkDrawing(0.028, true);
+    (await marks()).forEach((p, i) => p.forEach((value, axis) =>
+      near(value - translation[axis], moved[i][axis], 0.025)));
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+  const resaved = new URL("../fixtures/native/fixed-inline-charges-resaved.cdxml", import.meta.url);
+  await file.click();
+  await tool("New drawing");
+  await countBonds(0);
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles({
+    name: "fixed-inline-charges-resaved.cdxml", mimeType: "application/xml", buffer: await readFile(resaved),
+  });
+  await countBonds(2);
+  await signs.nth(1).waitFor({ state: "attached" });
+  assert.equal(await charges.count(), 0);
+  const nativeCentres = [[54.44, 82.99], [173.04, 97.10]];
+  (await marks()).forEach((p, i) => p.forEach((value, axis) => near(value, nativeCentres[i][axis], 0.006)));
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+});
+
 test("drag existing chemical symbols without moving their atoms", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const choose = async name => {

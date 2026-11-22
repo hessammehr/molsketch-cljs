@@ -189,6 +189,31 @@
                             (assoc-in [:nodes 1 :label-runs 0 :text] "NH••"))]
       (is (nil? (drawing/inline-doublet duplicate-dot 1))))))
 
+(deftest separating-a-fixed-inline-charge-keeps-the-formula-in-place
+  (doseq [[charge sign hydrogens symbol] [[1 "+" 3 :plus] [-1 "−" 1 :minus]]
+          anchor [:end :middle :start]]
+    (let [formula (cond-> [{:text "N" :size 12 :face 1} {:text "H" :size 12 :face 1}]
+                    (> hydrogens 1) (conj {:text (str hydrogens) :size 12 :face 33}))
+          label (conj formula {:text sign :size 12 :face 64 :color "#287080"})
+          document (site {:elem :N :charge charge :hydrogen-count hydrogens
+                          :label (apply str (map :text label)) :label-runs label
+                          :label-anchor anchor :label-pos [63 63]} [1])
+          mark (drawing/inline-unit-charge document 1)
+          pos (v/box-center (into (first (:box mark)) (second (:box mark))))
+          pick (annotations/at document pos 2.5)
+          moved (annotations/move-mark document pick [3 -8])
+          [graphic] (drawing/atom-symbols moved 1)
+          glyphs #(mapv :pos (drawing/label-glyphs % 1 (fn [code] (not= sign (js/String.fromCodePoint code)))))]
+      (testing (str charge " " anchor)
+        (is (= symbol (:symbol pick) (:symbol graphic)))
+        (is (nil? (drawing/inline-unit-charge moved 1)))
+        (is (= formula (drawing/atom-runs moved 1)))
+        (is (every? #(< % 1e-8) (map v/distance (glyphs document) (glyphs moved))))
+        (is (< (v/distance (v/translate pos [3 -8]) (:pos graphic)) 1e-8))
+        (is (= "#287080" (:color (drawing/style moved graphic))))
+        (is (= [charge hydrogens] ((juxt :charge :hydrogen-count) (get-in moved [:nodes 1]))))
+        (is (= (:bonds document) (:bonds moved)))))))
+
 (deftest unit-charge-preference-keeps-multiple-charges-in-formula-notation
   (let [initial (assoc (editor/create (site {:elem :Fe} [])) :selection #{[:nodes 1]})
         charge (fn [state delta] (editor/adjust-charge state delta true))
