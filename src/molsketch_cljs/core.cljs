@@ -1,5 +1,6 @@
 (ns molsketch-cljs.core
-  (:require [clojure.string :as str]
+  (:require ["react-dom" :refer [flushSync]]
+            [clojure.string :as str]
             [reagent.core :as r]
             [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.alternative-groups :as alternatives]
@@ -2170,6 +2171,11 @@
         definition (m/alternative-definition base [:objects id])
         submit-on-enter? (caption-enter-applies? draft)
         face-bits (:face typing-face (apply captions/face-at runs (sort range)))
+        change! (fn [action & args]
+                  (apply swap! app-state action args)
+                  ;; The browser inserts text immediately. Resize and format the
+                  ;; condition field before the next paint can clip the draft.
+                  (when condition (flushSync r/flush)))
         entry-style #js {:left (:left entry) :top (:top entry) :width (:width entry) :height (:height entry)
                          :lineHeight (:line-height entry) :fontSize (:font-size entry) :paddingTop (:padding-top entry)
                          :fontFamily (:font-family entry) :textAlign (:text-align entry)
@@ -2188,9 +2194,9 @@
                        #js {:element caption-element :runs display-runs :textStyle style :zoom text-zoom
                             :entryStyle entry-style :label label :restoreRange restore-range
                             :submitOnEnter #(caption-enter-applies? (:text-edit @app-state))
-                            :onChange #(swap! app-state editor/change-caption-text %1 %2)
-                            :onReplace #(swap! app-state editor/replace-caption-range %1 %2)
-                            :onMoveText #(swap! app-state editor/drag-caption-range %1 %2 %3)
+                            :onChange #(change! editor/change-caption-text %1 %2)
+                            :onReplace #(change! editor/replace-caption-range %1 %2)
+                            :onMoveText #(change! editor/drag-caption-range %1 %2 %3)
                             :onRangeDrag #(swap! app-state editor/track-caption-drag %)
                             :onNavigate (fn [_] (swap! app-state editor/reset-caption-typing))
                             :onSelection #(swap! app-state editor/change-caption-range %)})

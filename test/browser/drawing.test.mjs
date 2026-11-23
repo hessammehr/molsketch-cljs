@@ -34462,11 +34462,27 @@ test("place a condition directly on each step of a drawn route", async t => {
   await page.mouse.click(...await onShaft(1));
   const addCondition = page.getByRole("button", { name: "Add condition…", exact: true });
   await addCondition.click();
-  await entry.fill("Discard this draft");
-  await singleDraft(canvas.locator("text").filter({ hasText: /^Discard this draft$/ }), "Discard this draft");
+  const discardedText = "NaHCO3, 20 °C, then slow cooling";
+  const discarded = canvas.locator("text").filter({ hasText: discardedText });
+  await entry.evaluate(field => {
+    field.addEventListener("input", () => {
+      requestAnimationFrame(() => {
+        const svg = field.closest(".molsketch-editor").querySelector("svg.canvas");
+        field.dataset.firstDraftFrame = JSON.stringify({
+          scroll: field.scrollWidth - field.clientWidth,
+          canvasText: [...svg.querySelectorAll("text")].map(node => node.textContent),
+        });
+      });
+    }, { once: true });
+  });
+  await page.keyboard.insertText(discardedText);
+  const firstFrame = JSON.parse(await dialog.locator("[data-first-draft-frame]").getAttribute("data-first-draft-frame"));
+  assert.ok(firstFrame.scroll <= 1, "The full draft should fit from its first painted frame");
+  assert.ok(!firstFrame.canvasText.includes(discardedText));
+  await singleDraft(discarded, discardedText);
   await entry.press("Escape");
   await addCondition.waitFor();
-  await canvas.getByText("Discard this draft", { exact: true }).waitFor({ state: "detached" });
+  await discarded.waitFor({ state: "detached" });
   await page.mouse.move(...await onShaft(1, 0.4));
   await canvas.press("t");
   await entry.fill("K₂CO₃");

@@ -17,7 +17,7 @@
                            :http-port 9500}}
           :react {:target :esm
                   :output-dir "target/react"
-                  :js-options {:keep-as-import #{"react"}}
+                  :js-options {:keep-as-import #{"react" "react-dom"}}
                   :closure-defines {molsketch-cljs.rdkit/BROWSER_ONLY true
                                     molsketch-cljs.math-formula/BROWSER_ONLY true
                                     molsketch-cljs.formats.pdf/BROWSER_ONLY true
