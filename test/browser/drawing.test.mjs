@@ -17995,6 +17995,51 @@ test("recreate the reference ecdysteroid from a blank drawing and reopen both Ch
   await canvas.press("ControlOrMeta+z");
   await descriptors.first().waitFor({ state: "detached" });
 
+  const inversion = page.getByRole("region", { name: "Invert stereocentres preview" });
+  const apply = inversion.getByRole("button", { name: "Apply inversion" });
+  const bondArtwork = () => canvas.locator("[data-bond]").evaluateAll(bonds => bonds.map(bond => bond.innerHTML));
+  const waitForArtwork = artwork => page.waitForFunction(expected => {
+    const bonds = [...document.querySelectorAll("svg.canvas [data-bond]")];
+    return bonds.length === expected.length && bonds.every((bond, i) => bond.innerHTML === expected[i]);
+  }, artwork);
+  const originalArtwork = await bondArtwork();
+  const enantiomer = identity.replace(/@@?/g, mark => mark === "@" ? "@@" : "@");
+  await click(800, 450);
+  await canvas.press("ControlOrMeta+a");
+  await canvas.press("Shift+i");
+  await inversion.waitFor();
+  await inversion.getByRole("button", { name: "After", pressed: true }).waitFor();
+  const invertedArtwork = await bondArtwork();
+  assert.notDeepEqual(invertedArtwork, originalArtwork);
+  await screenshot(page, "ecdysteroid-inversion-preview.png");
+  await inversion.getByRole("button", { name: "Before", exact: true }).click();
+  await waitForArtwork(originalArtwork);
+  await inversion.getByRole("button", { name: "After", exact: true }).click();
+  await waitForArtwork(invertedArtwork);
+  await canvas.press("Escape");
+  await inversion.waitFor({ state: "detached" });
+  await waitForArtwork(originalArtwork);
+  await assertIdentity();
+
+  await tools.getByText("Edit", { exact: true }).click();
+  await tools.getByRole("button", { name: "Invert selected stereocentres…", exact: true }).click();
+  await apply.click();
+  await page.getByRole("status").getByText("Inverted 10 stereocentres", { exact: true }).waitFor();
+  await waitForArtwork(invertedArtwork);
+  await assertIdentity(enantiomer);
+  await canvas.press("ControlOrMeta+z");
+  await waitForArtwork(originalArtwork);
+  await assertIdentity();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitForArtwork(invertedArtwork);
+  await click(800, 450);
+  await screenshot(page, "ecdysteroid-enantiomer.png");
+  const enantiomerFiles = await savePair("standalone-ecdysteroid-enantiomer");
+  enantiomerFiles.push(await saveChainFixture(page, tools, "standalone-ecdysteroid-enantiomer", "svg"));
+  await canvas.press("ControlOrMeta+z");
+  await assertIdentity();
+  await click(800, 450);
+
   const [centerX, centerY] = await point(atom(23));
   const inverted = page.getByRole("status").getByText("Stereocentre inverted", { exact: true });
   await page.mouse.click(centerX, centerY, { button: "right" });
@@ -18036,6 +18081,9 @@ test("recreate the reference ecdysteroid from a blank drawing and reopen both Ch
   const bondStyles = doc => Array.from(doc.getElementsByTagName("b"), b => b.getAttribute("Display"));
   assert.deepEqual(atomsAt(flipped), atomsAt(xml));
   const initialStyles = bondStyles(xml);
+  const allInverted = parse(enantiomerFiles[0]);
+  assert.deepEqual(atomsAt(allInverted), atomsAt(xml));
+  assert.equal(bondStyles(allInverted).filter((style, index) => style !== initialStyles[index]).length, 11);
   const flippedStyles = bondStyles(flipped);
   assert.equal(flippedStyles.filter((style, index) => style !== initialStyles[index]).length, 2);
   const uncertain = parse(unknownFiles[0]);
@@ -18057,14 +18105,16 @@ test("recreate the reference ecdysteroid from a blank drawing and reopen both Ch
   const nativeUnknown = "ecdysteroid-unknown.cdx";
   unknownFiles.push({ name: nativeUnknown, mimeType: "application/octet-stream",
     buffer: await readFile(new URL(`../fixtures/native/${nativeUnknown}`, import.meta.url)) });
-  for (const file of [...exported, ...unknownFiles, ...epimerFiles]) {
+  for (const file of [...enantiomerFiles, ...exported, ...unknownFiles, ...epimerFiles]) {
     await tools.getByText("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
     await tools.getByText("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await countBonds(37);
-    await assertIdentity(file.name.includes("-unknown.") ? unknown : file.name.includes("-epimer.") ? epimer : identity);
+    const expectations = { enantiomer, unknown, epimer };
+    const variant = file.name.match(/-(enantiomer|unknown|epimer)\./)?.[1];
+    await assertIdentity(expectations[variant] ?? identity);
   }
 
   const commands = page.getByRole("dialog", { name: "Drawing commands" });
@@ -31252,4 +31302,42 @@ test("recover saved reaction steps when a native application rewrites the scheme
     await load(await save(format));
     assert.deepEqual(normalizeXML((await save("cdxml")).buffer).roles, source.roles);
   }
+});
+
+test("invert two pointer-selected centres while leaving the pointed centre alone", async t => {
+  const { page, tools, canvas, tool, countBonds } = await drawing(t);
+  const structure = "F[C@H](Cl)[C@H](Br)[C@H](O)/C=C/F";
+  const file = tools.getByText("File", { exact: true });
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles({
+    name: "selective-inversion.smi", mimeType: "chemical/x-daylight-smiles", buffer: Buffer.from(structure)
+  });
+  await countBonds(9);
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  await canvas.press("ControlOrMeta+Shift+k");
+  const before = JSON.parse(await commands.getByLabel("Drawing snapshot").inputValue());
+  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  const position = element => {
+    const ligand = before.nodes.find(node => node.elem === element).id;
+    const bond = before.bonds.find(bond => bond.ends.includes(ligand));
+    return before.nodes.find(node => node.id === bond.ends.find(id => id !== ligand)).pos;
+  };
+  const point = coords => canvas.locator("[data-canvas-layer]").evaluate((layer, [x, y]) => {
+    const p = new DOMPoint(x, y).matrixTransform(layer.getScreenCTM());
+    return [p.x, p.y];
+  }, coords);
+  await tool("Select");
+  await page.mouse.click(...await point(position("Cl")));
+  await page.keyboard.down("Shift");
+  await page.mouse.click(...await point(position("Br")));
+  await page.keyboard.up("Shift");
+  await page.mouse.move(...await point(position("O")));
+  await canvas.press("Shift+i");
+  const region = page.getByRole("region", { name: "Invert stereocentres preview" });
+  await region.getByRole("button", { name: "Apply inversion" }).click();
+  await page.getByRole("status").getByText("Inverted 2 stereocentres", { exact: true }).waitFor();
+  const save = () => saveChainFixture(page, tools, "selective-inversion", "smiles");
+  assert.equal((await save()).buffer.toString().trim(), "O[C@H](/C=C/F)[C@H](Br)[C@@H](F)Cl");
+  await canvas.press("ControlOrMeta+z");
+  assert.equal((await save()).buffer.toString().trim(), "O[C@H](/C=C/F)[C@@H](Br)[C@H](F)Cl");
 });

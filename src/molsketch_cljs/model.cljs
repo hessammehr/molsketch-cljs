@@ -482,6 +482,20 @@
       (let [bonds (filter #(= id (wedged-atom (val %))) (:bonds document))]
         (when-not (some (comp :abbreviation-ports val) bonds) bonds)))))
 
+(defn inversion-targets [document selection]
+  (let [wedged (into #{} (keep (fn [bond] (when-not (:abbreviation-ports bond) (wedged-atom bond))))
+                     (vals (:bonds document)))
+        selected-atom (fn [[kind id]]
+                        (case kind
+                          :nodes id
+                          :bonds (wedged-atom (get-in document [:bonds id]))
+                          nil))
+        eligible? (fn [id]
+                    (let [node (get-in document [:nodes id])]
+                      (and node (not-any? node [:abbreviation :generic-nickname])
+                           (or (wedged id) (tetrahedral-order document id)))))]
+    (into #{} (comp (keep selected-atom) (filter eligible?)) (expand-selection document selection))))
+
 (defn stereo-targets [document selection]
   (let [wedged (into #{} (keep wedged-atom) (vals (:bonds document)))]
     (into #{}

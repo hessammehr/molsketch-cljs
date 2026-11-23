@@ -59,6 +59,23 @@
           (.then (fn [identities] (is (= (repeat 5 identity) (seq identities))) (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest batch-inversion-shows-ordered-stereocentres
+  (async done
+    (let [original (cdxml/read (fs/readFileSync "test/fixtures/transfer/ordered-stereocentres.cdxml" "utf8"))
+          ids (m/inversion-targets original (m/all-items original))]
+      (is (= #{2 9} ids))
+      (-> (chemistry/invert-stereocentres original ids)
+          (.then (fn [inverted]
+                   (is (= (update-vals (:nodes original) :pos) (update-vals (:nodes inverted) :pos)))
+                   (is (= ids (set (keep m/wedged-atom (vals (:bonds inverted))))))
+                   (js/Promise.all (into-array (map chemistry/write-smiles
+                                                   [inverted (binary-reopen inverted)
+                                                    (cdxml/read (cdxml/write-for-transfer inverted))])))))
+          (.then (fn [smiles]
+                   (is (= (repeat 3 "F[C@@H](Cl)Br.F[C@](Cl)(Br)I") (seq smiles)))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
 (deftest optional-chemdraw-stereobonds-survive-native-coordinate-edits
   (async done
     (let [read-xml #(cdxml/read (fs/readFileSync % "utf8"))

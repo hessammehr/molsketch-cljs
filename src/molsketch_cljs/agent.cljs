@@ -309,6 +309,7 @@
    "crossing-order" [:over :under]
    "lone-pair" [:id :toward :enabled :pair] "overall-charge" [:id :pos :charge :style]
    "invert-stereocentre" [:id]
+   "invert-stereocentres" [:items]
    "mark-stereo-unknown" [:id]
    "stereo-group" [:items :group :show-label]
    "stereochemistry" [:items :show]
@@ -496,6 +497,9 @@
                             (bind-id id :bonds bond)))
       "invert-stereocentre" (-> (chemistry/invert-stereocentre document (reference context :nodes id))
                                (.then #(assoc context :document %)))
+      "invert-stereocentres" (let [ids (m/inversion-targets document (targets context command))]
+                                (-> (chemistry/invert-stereocentres document ids)
+                                    (.then #(assoc context :document %))))
       "mark-stereo-unknown" (-> (chemistry/mark-stereo-unknown document (reference context :nodes id))
                                (.then #(assoc context :document %)))
       "stereo-group" (let [changes (select-keys command [:group :show-label])

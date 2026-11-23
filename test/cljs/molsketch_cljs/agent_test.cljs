@@ -1006,6 +1006,29 @@
           (.then (fn [smiles] (is (apply = (array-seq smiles))) (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest invert-selected-tetrahedra-in-one-command
+  (async done
+    (let [commands [{:op "insert" :text "F[C@H](Cl)[C@H](Br)[C@H](O)/C=C/F"
+                     :atoms [nil "left" nil "middle" nil "right" nil nil nil nil]}
+                    {:op "stereo-group" :group "or14" :items [["nodes" "left"] ["nodes" "right"]]}]]
+      (-> (agent/apply-plan m/blank #{} (plan m/blank #{} commands))
+          (.then (fn [{:keys [document ids] :as context}]
+                   (let [selection #{(ids "left") (ids "middle")}
+                         request {:op "invert-stereocentres" :items [["nodes" "left"] ["nodes" "middle"]]}]
+                     (is (= (set (map second selection)) (m/inversion-targets document selection)))
+                     (-> (agent/execute context request)
+                         (.then (fn [{updated :document}]
+                                  (is (= (into {} (map (fn [[id node]] [id (:pos node)])) (:nodes document))
+                                         (into {} (map (fn [[id node]] [id (:pos node)])) (:nodes updated))))
+                                  (is (= (m/stereo-groups document) (m/stereo-groups updated)))
+                                  (is (= (m/stereocentre-bonds document (second (ids "right")))
+                                         (m/stereocentre-bonds updated (second (ids "right")))))
+                                  (js/Promise.all #js [(chemistry/write-smiles updated)
+                                                       (chemistry/canonical-smiles
+                                                        "F[C@@H](Cl)[C@@H](Br)[C@H](O)/C=C/F |o1:1,5|")])))))))
+          (.then (fn [smiles] (is (apply = (array-seq smiles))) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
 (deftest inversion-rejects-a-wedge-on-an-achiral-atom
   (async done
     (let [commands [{:op "insert" :text "CC" :atoms ["carbon" nil] :bonds ["bond"]}

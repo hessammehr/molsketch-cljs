@@ -352,6 +352,18 @@
                                       (-> (dissoc :structure-preview)
                                           (assoc :message (str failure-label ". " (.-message error)))))))))))
 
+(defn invert-selection! [session]
+  (run-structure-edit! session true
+    {:title "Invert stereocentres" :apply-label "Apply inversion" :pending-label "Checking stereochemistry…"
+     :failure-label "Could not invert stereochemistry"}
+    (fn [document selection]
+      (let [ids (m/inversion-targets document selection)
+            n (count ids)]
+        (-> (chemistry/invert-stereocentres document ids)
+            (.then (fn [updated]
+                     {:document updated :changed? true
+                      :summary (str "Inverted " n (if (= 1 n) " stereocentre" " stereocentres"))})))))))
+
 (defn clean! [session & [preview?]]
   (run-structure-edit! session preview?
     {:title "Geometry cleanup" :apply-label "Apply cleanup" :pending-label "Checking molecular geometry…"
@@ -912,11 +924,15 @@
             (= key "Enter") (do (edit-item! session) true)
             (and (= lower "i") (.-shiftKey event) (not (.-altKey event)))
             (do (when-not (.-repeat event)
-                  (let [item (or (some->> (editor/pointer-position state) (editor/target state))
-                                 (item-menu/keyboard-target state))]
-                    (if-let [center (editor/stereocentre-target (editor/document state) item)]
-                      (change-stereocentre! session center :invert)
-                      (message! session "Choose a stereocentre with a wedge or hashed wedge"))))
+                  (let [document (editor/document state)
+                        selected (m/inversion-targets document (:selection state))]
+                    (if (> (count selected) 1)
+                      (invert-selection! session)
+                      (let [item (or (some->> (editor/pointer-position state) (editor/target state))
+                                     (item-menu/keyboard-target state))]
+                        (if-let [center (or (editor/stereocentre-target document item) (first selected))]
+                          (change-stereocentre! session center :invert)
+                          (message! session "Choose a stereocentre with a wedge or hashed wedge"))))))
                 true)
             (and (= lower "s") (.-shiftKey event)) (do (swap! app-state editor/begin-stereo-edit) true)
             (and (= lower "e") (.-shiftKey event)) (do (swap! app-state editor/begin-condensation) true)
@@ -2282,6 +2298,8 @@
             #(set-cip-visibility! session items (not marked))])
          [menu-action session "Repeat unit…" #(swap! app-state editor/begin-repeat) {:dialog? true :title "Shift-P"}]
          [menu-action session "Condense fragment…" #(swap! app-state editor/begin-condensation) {:dialog? true :title "Shift-E"}]
+         (when (seq (m/inversion-targets document (:selection state)))
+           [menu-action session "Invert selected stereocentres…" #(invert-selection! session) {:title "Shift-I"}])
          (when (seq (editor/stereo-selection state))
            [menu-action session "Stereo groups…" #(swap! app-state editor/begin-stereo-edit) {:dialog? true :title "Shift-S"}])
          (when expandable?

@@ -343,16 +343,24 @@
                    (or (not-empty (filterv some? (array-seq verified)))
                        (throw (ex-info "Reflecting this branch would change its stereochemistry" {})))))))))
 
-(defn- tetrahedral-signature [document selection id]
+(defn- tetrahedral-table [document selection]
   (let [graph (require-chemical-graph (m/selected-document document selection))
-        index (first (keep-indexed #(when (= %2 id) %1) (sort (keys (:nodes graph)))))]
+        indices (zipmap (sort (keys (:nodes graph))) (range))]
     (with-chemical-graph (dissoc graph :mol-source)
       (fn [^js molecule]
         (let [table (get-in (js->clj (js/JSON.parse (.get_json molecule)) :keywordize-keys true) [:molecules 0])]
-          (when-not (and (some? index) (= (count (:nodes graph)) (count (:atoms table))))
-            (throw (ex-info "Could not match stereochemistry to this atom" {})))
-          {:stereo (get-in table [:atoms index :stereo])
-           :table (update-in (select-keys table [:atoms :bonds :stereoGroups]) [:atoms index] dissoc :stereo)})))))
+          (when-not (= (count indices) (count (:atoms table)))
+            (throw (ex-info "Could not match stereochemistry to the drawing atoms" {})))
+          {:indices indices :table (select-keys table [:atoms :bonds :stereoGroups])})))))
+
+(defn- tetrahedral-signature [document selection id]
+  (.then (tetrahedral-table document selection)
+         (fn [{:keys [indices table]}]
+           (let [index (indices id)]
+             (when-not (some? index)
+               (throw (ex-info "Could not match stereochemistry to this atom" {})))
+             {:stereo (get-in table [:atoms index :stereo])
+              :table (update-in table [:atoms index] dissoc :stereo)}))))
 
 (defn- require-stereocentre-wedges [document id]
   (let [wedges (m/stereocentre-bonds document id)]
@@ -371,21 +379,40 @@
                        #(cond-> (dissoc % :mol-parity) native? (assoc :clear-source-stereo? true)))
             wedges)))
 
+(defn- expected-inversions [{:keys [indices table]} ids]
+  (reduce (fn [result id]
+            (let [path [:atoms (indices id) :stereo]
+                  opposite ({"cw" "ccw" "ccw" "cw"} (get-in result path))]
+              (when-not opposite
+                (throw (ex-info "This atom has no assigned tetrahedral configuration" {:atom id})))
+              (assoc-in result path opposite)))
+          table ids))
+
+(defn invert-stereocentres [document ids]
+  (when (empty? ids)
+    (throw (ex-info "Select a stereocentre with a wedge, hashed wedge or assigned configuration" {})))
+  (let [ids (set ids)
+        before (m/retain-tetrahedral-orders (stereobonds/materialize document ids) ids)
+        invert (fn [doc id]
+                 (rewrite-wedges doc id (require-stereocentre-wedges doc id)
+                                 #(hash-map :display (m/opposite-wedge-face (:display %)))))
+        updated (reduce invert before (sort ids))
+        checks (for [component (m/components before)
+                     :let [centres (set/intersection ids component)]
+                     :when (seq centres)
+                     :let [selection (m/molecular-items before component)]]
+                 (-> (tetrahedral-table before selection)
+                     (.then (fn [original]
+                              (let [expected (expected-inversions original centres)]
+                                (.then (tetrahedral-table updated selection)
+                                       (fn [{:keys [table indices]}]
+                                         (when-not (and (= indices (:indices original)) (= table expected))
+                                           (throw (ex-info "Inversion would change another stereochemical assignment" {}))))))))))]
+    (-> (js/Promise.all (into-array checks))
+        (.then #(m/retain-warnings updated)))))
+
 (defn invert-stereocentre [document id]
-  (let [document (show-stereocentre-bond document id)
-        wedges (require-stereocentre-wedges document id)
-        selection (m/molecular-items document (m/component document id))
-        updated (rewrite-wedges document id wedges #(hash-map :display (m/opposite-wedge-face (:display %))))
-        signature #(tetrahedral-signature % selection id)]
-    (-> (signature document)
-        (.then (fn [{:keys [stereo] :as before}]
-                 (if-let [opposite ({"cw" "ccw" "ccw" "cw"} stereo)]
-                   (-> (signature updated)
-                       (.then (fn [after]
-                                (when-not (= (assoc before :stereo opposite) after)
-                                  (throw (ex-info "Inversion would change another stereochemical assignment" {})))
-                                (m/retain-warnings updated))))
-                   (throw (ex-info "This atom has no assigned tetrahedral configuration" {}))))))))
+  (invert-stereocentres document [id]))
 
 (defn mark-stereo-unknown [document id]
   (let [document (show-stereocentre-bond document id)
