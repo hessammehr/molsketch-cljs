@@ -896,26 +896,28 @@
             (when (and (<= left x right) (<= top y bottom)) id)))
         (drawing/stereo-label-layouts document)))
 
-(defn target [state point]
-  (let [doc (document state) view (:view state)
-        picking? (#{:select :lasso} (:tool state))
-        radius (pointer-radius view)
-        label (when picking?
-                (or (when-let [id (stereo-label-at doc point)] [:nodes id])
-                    (some (fn [[item {:keys [box]}]]
-                            (when (selection/inside-box? (apply into box) point) item))
-                          (drawing/cip-label-layouts doc))
-                    (some (fn [[id {:keys [box]}]]
-                            (when (selection/inside-box? (apply into box) point) [:bonds id]))
-                          (drawing/bond-query-layouts doc))
-                    (some (fn [[id {:keys [box]}]]
-                            (when (selection/inside-box? (apply into box) point) [:nodes id]))
-                          (concat (drawing/atom-number-layouts doc)
-                                  (drawing/atom-ring-query-layouts doc)))))]
-    (or (when label (or (covering-object doc point label) label))
-        (when (curved-arrow-tool? state) (curve-target doc point (:zoom view)))
-        (hit doc point radius (when (= :lasso (:tool state)) (complement selection/painted-svg-outline)))
-        (when picking? (selection/alternative-at doc point (/ radius 2))))))
+(defn target
+  ([state point] (target state point (= :lasso (:tool state))))
+  ([state point painted-svg-only?]
+   (let [doc (document state) view (:view state)
+         picking? (#{:select :lasso} (:tool state))
+         radius (pointer-radius view)
+         label (when picking?
+                 (or (when-let [id (stereo-label-at doc point)] [:nodes id])
+                     (some (fn [[item {:keys [box]}]]
+                             (when (selection/inside-box? (apply into box) point) item))
+                           (drawing/cip-label-layouts doc))
+                     (some (fn [[id {:keys [box]}]]
+                             (when (selection/inside-box? (apply into box) point) [:bonds id]))
+                           (drawing/bond-query-layouts doc))
+                     (some (fn [[id {:keys [box]}]]
+                             (when (selection/inside-box? (apply into box) point) [:nodes id]))
+                           (concat (drawing/atom-number-layouts doc)
+                                   (drawing/atom-ring-query-layouts doc)))))]
+     (or (when label (or (covering-object doc point label) label))
+         (when (curved-arrow-tool? state) (curve-target doc point (:zoom view)))
+         (hit doc point radius (when painted-svg-only? (complement selection/painted-svg-outline)))
+         (when picking? (selection/alternative-at doc point (/ radius 2)))))))
 
 (defn- bracket-hit [state point]
   (let [doc (document state)
@@ -1942,8 +1944,9 @@
       next)))
 
 (defn- reaction-role-target [state role point]
-  (let [item (target state point)]
-    (if-let [[atom] (when (reaction-edit/member-roles role)
+  (let [member? (reaction-edit/member-roles role)
+        item (if member? (target state point true) (target state point))]
+    (if-let [[atom] (when member?
                       (:face (ring-interior-at state point item)))]
       [:nodes atom]
       item)))

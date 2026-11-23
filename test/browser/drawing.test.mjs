@@ -25278,6 +25278,60 @@ test("pick and preview reaction roles from unfilled ring faces", async t => {
   }
 });
 
+test("pick a reaction participant through clear parts of an SVG frame", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  const products = canvas.locator('[data-reaction-role="products"]');
+  const preview = canvas.locator('[data-reaction-role-preview="add"]');
+  await tool("Benzene");
+  await click(180, 340);
+  await tool("Ring");
+  await click(560, 340);
+  await countBonds(12);
+  await tool("Select");
+  const [clientX, clientY] = await point([560, 340]);
+  await canvas.evaluate((node, { clientX, clientY }) => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="88pt" height="72pt" viewBox="0 0 88 72">' +
+      '<rect x="1" y="1" width="86" height="70" fill="none" stroke="#61745E" stroke-width="2"/>' +
+      '<rect x="39" y="42" width="10" height="5" fill="#61745E"/></svg>';
+    const data = new DataTransfer();
+    data.items.add(new File([svg], "participant-frame.svg", { type: "image/svg+xml" }));
+    node.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true, clientX, clientY }));
+  }, { clientX, clientY });
+  const frame = canvas.locator("[data-svg-artwork]");
+  await frame.waitFor();
+  await tool("Arrow");
+  await page.keyboard.down("Alt");
+  await drag([250, 340], [475, 340]);
+  await page.keyboard.up("Alt");
+  await tool("Select");
+  await click(1000, 575);
+  await canvas.press("r");
+  await scheme.getByText("Click an arrow to add a step", { exact: true }).waitFor();
+  await click(370, 340);
+  await click(180, 340);
+  await canvas.locator('[data-reaction-role="reactants"]').waitFor();
+  await canvas.press("2");
+  const painted = await frame.locator('rect[fill="#61745E"]').evaluate(mark => {
+    const { x, y, width, height } = mark.getBBox();
+    const p = new DOMPoint(x + width / 2, y + height / 2).matrixTransform(mark.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.click(...painted);
+  await scheme.getByText("Click an exposed reactant or product molecule", { exact: true }).waitFor();
+  assert.equal(await products.count(), 0);
+  assert.equal(await preview.count(), 0);
+  await page.mouse.move(...await point([560, 340]));
+  await preview.waitFor();
+  await click(560, 340);
+  await products.waitFor();
+  await scheme.getByRole("button", { name: "Apply scheme", exact: true }).click();
+  await scheme.waitFor({ state: "detached" });
+  await countBonds(12);
+  const saved = await saveChainFixture(page, tools, "reaction-participant-svg-window", "smiles");
+  assert.equal(saved.buffer.toString().trim(), "c1ccccc1>>C1CCCCC1");
+});
+
 test("link a reaction arrow only to exposed participants", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const menu = tools.getByText("File", { exact: true });
