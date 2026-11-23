@@ -239,7 +239,7 @@ Molsketch SVGs reopen with editable chemistry. Plain SVGs open as movable, resiz
 
 Press **Esc** to cancel a pending **Open**. If you resume editing while a file loads, your edit takes precedence.
 
-Choose **Rectangle** or **Oval** in the **Shapes and brackets** drawer and drag in the drawing colour. The toolbar button remembers the chosen shape. Hold **Shift** for a square or circle and **Option/Alt** to start from the centre. Press **Esc** to cancel a drag. With **Select**, drag the outline to move it or click it to show resize and rotation handles. Filled shapes can also be picked from their interior. CDX and CDXML exports use editable curves for free ovals near molecules so ChemDraw keeps the bond orders. Molsketch restores their shape on reopen.
+Choose **Rectangle** or **Oval** in the **Shapes and brackets** drawer and drag in the drawing colour. The toolbar button remembers the chosen shape. Hold **Shift** for a square or circle and **Option/Alt** to start from the centre. Press **Esc** to cancel a drag. With **Select**, drag the outline to move it or click it to show resize and rotation handles. Drag a corner to resize along the shape’s own axes while the opposite corner stays fixed. Hold **Shift** to keep proportions or **Option/Alt** to resize from the centre. Filled shapes can also be picked from their interior. CDX and CDXML exports use editable curves for free ovals near molecules so ChemDraw keeps the bond orders. Molsketch restores their shape on reopen.
 
 Drops and pastes finish in the order you send them. An import waits for the current drag or edit, then uses the original placement. Switching drawings cancels pending reads. Press **Esc** on the idle canvas to cancel pending imports.
 

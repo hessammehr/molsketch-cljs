@@ -8051,6 +8051,154 @@ test("draw a frame and a circle with live constraints and reopen the artwork", a
   }
 });
 
+test("resize a rotated frame and oval along their own axes", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  await tool("Benzene");
+  await click(210, 460);
+  await tool("Ring");
+  await click(630, 460);
+  await countBonds(12);
+  await tool("Arrow");
+  await drag([210, 460], [630, 460]);
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  const chemistry = await lineGeometry(canvas);
+  const transform = canvas.locator("[data-transform-frame]");
+  const handle = id => transform.locator(`[data-transform-handle="${id}"]`);
+  const centre = async locator => {
+    const { x, y, width, height } = await locator.boundingBox();
+    return [x + width / 2, y + height / 2];
+  };
+  const geometry = async (shape, oval = false) => {
+    const points = pathPoints(await shape.getAttribute("d"));
+    const [start, second, opposite, fourth] = [0, 3, 6, 9].map(index => points[index]);
+    const subtract = (a, b) => a.map((value, i) => value - b[i]);
+    const across = subtract(start, oval ? opposite : fourth);
+    const down = oval ? subtract(fourth, second) : subtract(start, second);
+    const width = Math.hypot(...across);
+    const height = Math.hypot(...down);
+    return { opposite, width, height, centre: start.map((value, i) => (value + opposite[i]) / 2),
+      axes: [across.map(value => value / width), down.map(value => value / height)] };
+  };
+  async function arm(name, from, to) {
+    await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
+    await tool(name);
+    await drag(from, to);
+    await tool("Select");
+  }
+  async function rotate(shape, angle) {
+    const edge = await shape.evaluate(path => {
+      const p = path.getPointAtLength(path.getTotalLength() * 0.135).matrixTransform(path.getScreenCTM());
+      return [p.x, p.y];
+    });
+    await page.mouse.click(...edge);
+    const [x, y] = await centre(shape);
+    const [gx, gy] = await centre(handle("rotate"));
+    const radians = -angle * Math.PI / 180;
+    await page.mouse.move(gx, gy);
+    await page.mouse.down();
+    await page.mouse.move(x + (gx - x) * Math.cos(radians) - (gy - y) * Math.sin(radians),
+      y + (gx - x) * Math.sin(radians) + (gy - y) * Math.cos(radians), { steps: 4 });
+    await status.getByText(`Rotation ${angle}°`, { exact: true }).waitFor();
+    await page.mouse.up();
+  }
+  async function resize(shape, before, across, down) {
+    const outline = await shape.getAttribute("d");
+    const id = await shape.getAttribute("data-shape");
+    const [x, y] = await centre(handle("2"));
+    const delta = before.axes[0].map((value, i) => value * across + before.axes[1][i] * down);
+    const [dx, dy] = await shape.evaluate((path, delta) => {
+      const m = path.getScreenCTM();
+      return [m.a * delta[0] + m.c * delta[1], m.b * delta[0] + m.d * delta[1]];
+    }, delta);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y + dy, { steps: 4 });
+    await waitForPathChange(id, outline);
+  }
+  const closePoint = (a, b, tolerance = 0.02) => a.forEach((value, i) => near(value, b[i], tolerance));
+  const checkAxes = (a, b) => a.axes.forEach((axis, i) => closePoint(axis, b.axes[i], 0.0001));
+  const waitForPathChange = (id, path) => page.waitForFunction(([id, path]) =>
+    document.querySelector(`[data-shape="${id}"]`)?.getAttribute("d") !== path, [id, path]);
+
+  await arm("Rectangle", [180, 180], [320, 260]);
+  const rectangle = canvas.locator("[data-shape]").first();
+  await rotate(rectangle, 30);
+  const initial = await geometry(rectangle);
+  const outline = await rectangle.getAttribute("d");
+  const id = await rectangle.getAttribute("data-shape");
+  const frameAxis = await transform.locator("polygon").evaluate(polygon => {
+    const a = polygon.points.getItem(0), b = polygon.points.getItem(1);
+    const length = Math.hypot(b.x - a.x, b.y - a.y);
+    return [(b.x - a.x) / length, (b.y - a.y) / length];
+  });
+  closePoint(frameAxis, initial.axes[0], 0.0001);
+
+  await resize(rectangle, initial, 18, 5);
+  const stretched = await geometry(rectangle);
+  near(stretched.width, initial.width + 18, 0.1);
+  near(stretched.height, initial.height + 5, 0.1);
+  closePoint(stretched.opposite, initial.opposite);
+  checkAxes(stretched, initial);
+  const wide = await rectangle.getAttribute("d");
+  await page.keyboard.down("Shift");
+  await waitForPathChange(id, wide);
+  const proportional = await geometry(rectangle);
+  near(proportional.width / proportional.height, initial.width / initial.height);
+  await page.keyboard.up("Shift");
+  await page.waitForFunction(([id, d]) => document.querySelector(`[data-shape="${id}"]`)?.getAttribute("d") === d, [id, wide]);
+  await page.keyboard.down("Alt");
+  await waitForPathChange(id, wide);
+  const centred = await geometry(rectangle);
+  closePoint(centred.centre, initial.centre);
+  near(centred.width, initial.width + 36, 0.2);
+  near(centred.height, initial.height + 10, 0.2);
+  await page.keyboard.up("Alt");
+  await page.keyboard.press("Escape");
+  await status.getByText("Transform cancelled", { exact: true }).waitFor();
+  await page.mouse.up();
+  assert.equal(await rectangle.getAttribute("d"), outline);
+  await resize(rectangle, initial, 18, 5);
+  await page.mouse.up();
+  assert.equal(await rectangle.getAttribute("d"), wide);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.equal(await rectangle.getAttribute("d"), outline);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.equal(await rectangle.getAttribute("d"), wide);
+
+  await arm("Oval", [480, 190], [620, 265]);
+  const oval = canvas.locator("[data-shape]").last();
+  await rotate(oval, -30);
+  const before = await geometry(oval, true);
+  await resize(oval, before, 0, 12);
+  await page.mouse.up();
+  const after = await geometry(oval, true);
+  near(after.width, before.width, 0.1);
+  near(after.height, before.height + 12, 0.1);
+  checkAxes(after, before);
+  assert.deepEqual(await lineGeometry(canvas), chemistry);
+  await click(945, 610);
+  await screenshot(page, "rotated-shape-resize.png");
+
+  const save = format => saveChainFixture(page, tools, "resized-rotated-shapes", format);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator('input[type=file]').setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(12);
+    for (const [shape, expected, isOval] of [[rectangle, stretched, false], [oval, after, true]]) {
+      const result = await geometry(shape, isOval);
+      checkAxes(result, expected);
+      near(result.width, expected.width, 0.02);
+      near(result.height, expected.height, 0.02);
+    }
+    assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1>>C1CCCCC1");
+  }
+});
+
 test("co-edit shape appearance with drawing commands and continue on the canvas", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   await tool("Benzene");

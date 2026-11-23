@@ -687,6 +687,30 @@
       (is (< (v/distance at (arrange/placement-center reopened picked)) 0.01))
       (is (< (v/distance (span preview) (span reopened)) 0.001)))))
 
+(deftest a-skewed-shape-resizes-along-its-original-axes
+  (let [item [:objects 99]
+        oval {:kind :shape :shape :oval :center [55 70] :major [73 78] :minor [60 83]
+              :filled? true :style {:color "#315F58"}}
+        document (assoc-in ethanol item oval)
+        frame (arrange/selection-frame document #{item} 2)
+        {:keys [point anchor opposite] :as grip} (nth (:handles frame) 2)
+        delta (v/translate (v/scale [18 8] 0.5) (v/scale [5 13] -0.25))
+        transform #(arrange/frame-transform frame grip point (v/translate point %) {})
+        {:keys [operation value pivot]} (transform delta)
+        after (arrange/resize-shape document item value pivot)
+        shape (get-in after item)
+        axis #(v/displacement (:center shape) (% shape))
+        past-opposite (v/scale (v/displacement anchor opposite) 2)]
+    (is (= :resize-shape operation))
+    (is (close? 1.25 (first value)))
+    (is (close? 0.875 (second value)))
+    (is (close? 0 (v/distance opposite (nth (shapes/corners shape) 2))))
+    (is (close? 0 (v/distance [22.5 10] (axis :major))))
+    (is (close? 0 (v/distance [4.375 11.375] (axis :minor))))
+    (is (every? #(< 0 % 1) (:value (transform past-opposite))))
+    (is (= (:nodes document) (:nodes after)))
+    (is (= (select-keys oval [:filled? :style]) (select-keys shape [:filled? :style])))))
+
 (deftest a-caption-turns-around-the-centre-of-its-ink
   (let [id 50
         item [:objects id]

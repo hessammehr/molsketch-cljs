@@ -8,6 +8,7 @@
             [molsketch-cljs.captions :as captions]
             [molsketch-cljs.construction :as construction]
             [molsketch-cljs.crossings :as crossings]
+            [molsketch-cljs.curves :as curves]
             [molsketch-cljs.groups :as groups]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.drawing :as drawing]
@@ -1054,7 +1055,7 @@
     (mechanism-arrows/refit-transformed-anchors document
       (if (every? zero? delta) result (translate result selection delta)) {:require-clearance? true})))
 
-(defn- box-frame [[l t r b :as box] zoom pair & [to-world]]
+(defn- box-frame [[l t r b :as box] zoom pair & [to-world grip-operation]]
   (let [point (or to-world
                   (when-let [[across down] (:axes pair)]
                     (fn [[x y]] (v/translate (v/scale across x) (v/scale down y))))
@@ -1068,7 +1069,7 @@
         [x _ :as pivot] (center (or (:box pair) box))
         top [x (- t pad)]
         grips (mapv (fn [i p]
-                      (cond-> {:id i :operation (if pair :stretch :scale) :point p
+                      (cond-> {:id i :operation (or grip-operation (if pair :stretch :scale)) :point p
                                :opposite (anchors (mod (+ i 2) 4))}
                         (or pair to-world) (assoc :anchor (anchors i))))
                     (range 4) corners)]
@@ -1076,15 +1077,13 @@
              :handles (conj grips {:id :rotation :operation :rotate :point (point [x (- (second top) (/ 16 zoom))])})}
       pair (assoc :pair pair))))
 
-(defn- artwork-frame [{:keys [center major minor]} zoom]
-  (let [across (v/displacement center major)
-        down (v/displacement center minor)
-        w (v/len across) h (v/len down)]
-    (when (and (> w 1e-10) (> h 1e-10))
-      (box-frame [(- w) (- h) w h] zoom nil
-                 (fn [[x y]]
-                   (v/translate center (v/translate (v/scale across (/ x w))
-                                                    (v/scale down (/ y h)))))))))
+(defn- artwork-frame [object zoom & [shape-item]]
+  (when-let [{:keys [axes to-world] :as basis} (curves/ellipse-basis object)]
+    (let [[w h] (mapv v/len axes)
+          frame (box-frame [(- w) (- h) w h] zoom nil
+                           (fn [[x y]] (to-world [(/ x w) (/ y h)]))
+                           (when shape-item :resize-shape))]
+      (cond-> frame shape-item (assoc :shape {:item shape-item :basis basis})))))
 
 (defn- caption-frame [document {:keys [pos rotation wrap-width text-anchor]
                                :or {rotation 0 text-anchor "start"} :as caption} zoom]
@@ -1121,7 +1120,8 @@
         (> (+ (count ids) (count objects)) 1) (box-frame (bounds document (transform-items document selection)) zoom nil)
         (artwork/embedded? object) (or (artwork-frame object zoom) (box-frame (bounds document selection) zoom nil))
         caption (caption-frame document caption zoom)
-        (= :shape (:kind object)) (box-frame (bounds document selection) zoom nil)))))
+        (= :shape (:kind object)) (or (artwork-frame object zoom [:objects (first objects)])
+                                      (box-frame (bounds document selection) zoom nil))))))
 
 (defn- bracket-factors [{:keys [axes box lip-width]} zoom from to proportional?]
   (let [[l t r b] box
@@ -1132,7 +1132,26 @@
         [factor factor])
       (mapv (fn [axis limit] (max limit (/ (v/inner-product axis to) (v/inner-product axis from)))) axes minimum))))
 
-(defn frame-transform [{:keys [center zoom pair caption?]} {:keys [operation point opposite anchor] :as grip}
+(defn- shape-factors [{:keys [axes to-local]} zoom pivot anchor delta proportional?]
+  (let [minimum (mapv #(min 1 (/ 3 (* zoom (v/len %)))) axes)]
+    (if proportional?
+      (let [from (v/displacement pivot anchor)
+            factor (max (apply max minimum) (+ 1 (/ (v/inner-product from delta) (v/len-squared from))))]
+        [factor factor])
+      (let [fixed (to-local pivot)
+            from (v/displacement fixed (to-local anchor))
+            to (v/displacement fixed (to-local (v/translate anchor delta)))]
+        (mapv #(max %1 (/ %2 %3)) minimum to from)))))
+
+(defn resize-shape [document item factors pivot]
+  (if (= [1 1] factors) document
+    (let [{:keys [to-local to-world]} (curves/ellipse-basis (get-in document item))
+          fixed (to-local pivot)
+          stretch #(mapv * factors %)]
+      (update-in document item m/transform-object
+                 #(to-world (v/transform-with-origin stretch (to-local %) fixed))))))
+
+(defn frame-transform [{:keys [center zoom pair caption? shape]} {:keys [operation point opposite anchor] :as grip}
                       start end {:keys [alt shift]}]
   (let [delta (v/displacement start end)
         to (v/translate point delta)]
@@ -1152,6 +1171,9 @@
                      from (v/displacement pivot anchor)]
                  {:pivot pivot :operation :stretch
                   :value (bracket-factors pair zoom from (v/translate from delta) shift)})
+      :resize-shape (let [pivot (if alt center opposite)]
+                      {:pivot pivot :operation :resize-shape
+                       :value (shape-factors (:basis shape) zoom pivot anchor delta shift)})
       :wrap (let [{:keys [axis width saved-width centred?]} grip
                   travel (v/inner-product axis delta)
                   resized (+ width (* travel (if centred? 2 1)))]

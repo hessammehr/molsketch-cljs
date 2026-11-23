@@ -338,6 +338,8 @@
 :where(.molsketch-editor) .wrap-grip { cursor: ew-resize; }
 :where(.molsketch-editor) .scale-nwse { cursor: nwse-resize; }
 :where(.molsketch-editor) .scale-nesw { cursor: nesw-resize; }
+:where(.molsketch-editor) .scale-ew { cursor: ew-resize; }
+:where(.molsketch-editor) .scale-ns { cursor: ns-resize; }
 :where(.molsketch-editor) .canvas.transforming, :where(.molsketch-editor) .canvas.transforming .transform-grip { cursor: grabbing; }
 
 :where(.molsketch-editor) .structure-search input {

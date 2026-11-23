@@ -1477,7 +1477,7 @@
     (cond
       (= :transform mode)
       (cond
-        (or (:pair frame) (:caption? frame))
+        (or (:pair frame) (:caption? frame) (:shape frame))
         (arrange/selection-frame (document state) selection (:zoom frame))
         transformation (arrange/moved-frame frame transformation (document state) selection)
         :else frame)
@@ -3005,7 +3005,8 @@
                         :rotate (arrange/rotate base selection value pivot)
                         :scale (arrange/scale base selection value pivot)
                         :wrap (arrange/wrap-caption base selection value)
-                        :stretch (brackets/stretch-pair base (:pair frame) value pivot))]
+                        :stretch (brackets/stretch-pair base (:pair frame) value pivot)
+                        :resize-shape (arrange/resize-shape base (get-in frame [:shape :item]) value pivot))]
           (update state :gesture #(assoc (dissoc % :error) :transformation transform :preview preview)))
         (catch :default error
           (if (= :mechanism-clearance (:feature (ex-data error)))
@@ -3023,6 +3024,7 @@
               :rotate (str "Rotation " (js/Math.round value) "°")
               :wrap (str "Wrap width " value " pt")
               :stretch "Resizing brackets · Shift keeps proportions · Alt from centre"
+              :resize-shape "Resizing shape · Shift keeps proportions · Alt from centre"
               :scale (str "Scale " (js/Math.round (* value 100)) "%")))))))
 
 (defn- preview-region-selection [state {:keys [base before-selection]} enclosed {:keys [shift alt]}]

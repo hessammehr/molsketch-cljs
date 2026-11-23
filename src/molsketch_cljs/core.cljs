@@ -1045,6 +1045,12 @@
                        (:gesture state) editor/cancel
                        (:space state) (dissoc :space :space-panned?)))))
 
+(defn- scale-grip-class [{:keys [id operation opposite point]}]
+  (if (= operation :resize-shape)
+    (let [angle (v/angle (v/displacement opposite point))]
+      (nth ["scale-ew" "scale-nesw" "scale-ns" "scale-nwse"] (mod (js/Math.round (/ angle 45)) 4)))
+    (if (even? id) "scale-nwse" "scale-nesw")))
+
 (defn transform-overlay [{:keys [corners top handles outline-only? caption?]} zoom]
   (let [[x y] (:point (peek handles))
         s (/ 4 zoom)]
@@ -1053,7 +1059,7 @@
      (when-not outline-only?
        [:<>
         (drawing/line top [x y] {})
-        (for [{:keys [id operation rotation] [x y] :point} handles]
+        (for [{:keys [id operation rotation] [x y] :point :as handle} handles]
           (case operation
             :rotate
             ^{:key id} [:circle.transform-grip.rotate-grip {:cx x :cy y :r s :fill "white" :data-transform-handle "rotate"}
@@ -1066,10 +1072,11 @@
                          :data-transform-handle "wrap"}
                         [:title "Drag to change caption wrap width"]]
             ^{:key id} [:rect.transform-grip.scale-grip {:x (- x s) :y (- y s) :width (* 2 s) :height (* 2 s)
-                                                        :class (if (even? id) "scale-nwse" "scale-nesw")
+                                                        :class (scale-grip-class handle)
                                                         :fill "white" :data-transform-handle id}
                          [:title (cond
                                    (= operation :stretch) "Resize brackets · Alt from centre · Shift keeps proportions"
+                                   (= operation :resize-shape) "Resize shape · Alt from centre · Shift keeps proportions"
                                    caption? "Resize text · Alt from centre · Shift for 10% steps"
                                    :else "Drag to resize · Alt from centre · Shift for 10% steps")]]))])]))
 
