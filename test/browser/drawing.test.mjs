@@ -20207,6 +20207,98 @@ test("draw and edit free lines alongside a linked reaction", async t => {
   }
 });
 
+test("edit a no-reaction mark and keep it aligned with a curved arrow", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  await tool("Benzene");
+  await click(190, 370);
+  await countBonds(6);
+  await arrowStyle(tools, "No reaction");
+  await drag([350, 310], [540, 424]);
+  const lineSelector = '[data-canvas-layer] > g[shape-rendering="geometricPrecision"] path[fill="none"][stroke-width]';
+  const lines = canvas.locator(lineSelector);
+  const shaft = lines.first();
+  const markAngles = () => lines.evaluateAll(([shaft, ...marks]) => {
+    const length = shaft.getTotalLength();
+    const a = shaft.getPointAtLength(length * 0.49), b = shaft.getPointAtLength(length * 0.51);
+    const tangent = Math.atan2(b.y - a.y, b.x - a.x);
+    return marks.map(mark => {
+      const start = mark.getPointAtLength(0), end = mark.getPointAtLength(mark.getTotalLength());
+      return (Math.atan2(end.y - start.y, end.x - start.x) - tangent) * 180 / Math.PI;
+    });
+  });
+  const drawingPoint = (locator, position) => locator.evaluate((node, position) => {
+    const p = position === "mid"
+      ? node.getPointAtLength(node.getTotalLength() / 2)
+      : new DOMPoint(node.cx.baseVal.value, node.cy.baseVal.value);
+    const point = p.matrixTransform(node.getScreenCTM());
+    return [point.x, point.y];
+  }, position);
+  await lines.nth(2).waitFor();
+  (await markAngles()).forEach((angle, i) => near(angle, i ? -45 : 45, 0.02));
+  const inspector = page.getByRole("dialog", { name: "Edit arrow" });
+  const mark = inspector.getByLabel("No-reaction mark");
+  const geometry = () => lines.evaluateAll(paths => paths.map(path => [path.getAttribute("d"), path.getAttribute("stroke-width")]));
+  const before = await geometry();
+  const edit = async () => {
+    await tool("Select");
+    await page.mouse.click(...await drawingPoint(shaft, "mid"));
+    await canvas.press("Enter");
+    await inspector.waitFor();
+  };
+  await edit();
+  assert.equal(await mark.inputValue(), "cross");
+  await mark.selectOption({ label: "Double slash" });
+  await page.waitForFunction(({ selector, path }) =>
+    document.querySelectorAll(selector)[1]?.getAttribute("d") !== path, { selector: lineSelector, path: before[1][0] });
+  await mark.press("Escape");
+  await inspector.waitFor({ state: "detached" });
+  assert.deepEqual(await geometry(), before);
+  await edit();
+  await mark.selectOption({ label: "Double slash" });
+  await inspector.getByLabel("Shaft", { exact: true }).selectOption({ label: "Bold" });
+  await inspector.getByRole("button", { name: "Apply", exact: true }).click();
+  await inspector.waitFor({ state: "detached" });
+  const bold = await geometry();
+  assert.ok(bold.every(([, width]) => Number(width) === 2));
+  (await markAngles()).forEach(angle => near(angle, Math.atan2(-2, 1) * 180 / Math.PI, 0.02));
+  await canvas.press("ControlOrMeta+z");
+  await page.waitForFunction(width =>
+    document.querySelector('svg.canvas path[fill="none"][stroke-width]')?.getAttribute("stroke-width") === width, before[0][1]);
+  assert.deepEqual(await geometry(), before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await page.waitForFunction(() =>
+    document.querySelector('svg.canvas path[fill="none"][stroke-width]')?.getAttribute("stroke-width") === "2");
+  assert.deepEqual(await geometry(), bold);
+
+  await page.mouse.click(...await drawingPoint(shaft, "mid"));
+  const bend = canvas.locator('[data-arrow-handle=":bend"]');
+  const [x, y] = await drawingPoint(bend, "grip");
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 16, y - 49, { steps: 7 });
+  await page.mouse.up();
+  await page.waitForFunction(({ selector, path }) =>
+    document.querySelector(selector)?.getAttribute("d") !== path, { selector: lineSelector, path: bold[0][0] });
+  await screenshot(page, "curved-no-reaction-mark.png");
+
+  const save = format => saveChainFixture(page, tools, "curved-no-reaction-mark", format);
+  const outputs = [];
+  for (const format of ["svg", "cdx", "cdxml"]) outputs.push(await save(format));
+  for (const output of outputs) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(output);
+    await page.getByRole("status").getByText("Opened " + output.name, { exact: false }).waitFor();
+    await countBonds(6);
+    assert.equal(await lines.count(), 3);
+    assert.ok((await geometry()).every(([, width]) => Number(width) === 2));
+    await edit();
+    assert.equal(await mark.inputValue(), "hash");
+    await mark.press("Escape");
+    await inspector.waitFor({ state: "detached" });
+    assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1");
+  }
+});
+
 test("choose a pictured arrow style and bend through straight with a live snap override", async t => {
   const { page, canvas, tools, tool, click, point, drag } = await drawing(t);
   const arrow = tools.getByRole("button", { name: "Arrow", exact: true });

@@ -124,6 +124,8 @@
 
 (def line-types {0 :solid 1 :dash 2 :bold 4 :wavy})
 (def line-codes (set/map-invert line-types))
+(def no-go-marks {2 :cross 3 :hash})
+(def no-go-codes (set/map-invert no-go-marks))
 
 (defn read-arrow [object document-style]
   (let [width (coord-prop object 0x807 (:line-width document-style))
@@ -136,7 +138,7 @@
         head-type (get head-types (number-prop object 0xa2f 1) :solid)
         spacing (* width (/ (number-prop object 0xa33 0) 100))
         line-type (get line-types (number-prop object 0xa01 0) :solid)
-        no-go? (= 2 (number-prop object 0xa3b 0))
+        no-go (no-go-marks (number-prop object 0xa3b 0))
         retro? (and (pos? spacing) (= head-type :open) (= head :full) (= tail :none))]
     (cond-> {:kind :arrow :from (point3-prop object 0x208) :to (point3-prop object 0x207)
              :head head :tail tail :head-type head-type
@@ -144,7 +146,7 @@
              :arrow-type (cond retro? :retrosynthetic
                                (pos? spacing) :equilibrium
                                (not= tail :none) :both
-                               (or no-go? (not= head :none)) :normal
+                               (or no-go (not= head :none)) :normal
                                (= line-type :wavy) :wavy
                                :else :none)
              :style {:line-width width
@@ -156,7 +158,7 @@
                                       :angle (/ (signed-prop object 0xa21 0) 10)})
       (pos? spacing) (assoc :shaft-spacing spacing)
       (and (pos? spacing) (not retro?)) (assoc :equilibrium-ratio (/ (number-prop object 0xa34 100) 100))
-      no-go? (assoc :no-go :cross))))
+      no-go (assoc :no-go no-go))))
 
 (defn- graphic-endpoints [object]
   (let [box (prop object 0x204)]
@@ -1185,6 +1187,7 @@
 
 (defn arrow-properties [document resources object arc]
   (let [style (arrows/head-style (drawing/style document object)) width (:line-width style)
+        no-go (no-go-codes (:no-go object))
         retro? (= :retrosynthetic (:arrow-type object))
         style (cond-> style retro? (assoc :head-center (:head-length style) :head-width (/ (:head-length style) 4)))
         head-type (if retro? :open (:head-type object :solid))
@@ -1207,7 +1210,7 @@
       (assoc 0xa33 (cdx/bytes (js/Math.round (* 100 (/ (arrows/shaft-spacing object style) width))) 2))
       (= :equilibrium (:arrow-type object))
       (assoc 0xa34 (cdx/bytes (js/Math.round (* 100 (:equilibrium-ratio object 1))) 2))
-      (= :cross (:no-go object)) (assoc 0xa3b [2]))))
+      no-go (assoc 0xa3b [no-go]))))
 
 (defn curve-flags [object]
   (bit-or (get {:dash 2 :bold 4} (:line-type object) 0)

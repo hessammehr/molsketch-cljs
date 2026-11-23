@@ -748,6 +748,34 @@
                   (mapv vec (partition 4 3 points))))))
           (array-seq paths))))
 
+(deftest no-reaction-marks-match-native-straight-and-curved-arrows
+  (let [name "reaction-mark-controls"
+        document (cdxml/read (fs/readFileSync (str "test/fixtures/transfer/" name ".cdxml") "utf8"))
+        native (xml/parse (fs/readFileSync (str "test/fixtures/native/" name ".svg") "utf8"))
+        marks (map #(drop 3 %) (partition 5 (array-seq (.getElementsByTagName native "path"))))]
+    (is (= 10 (count marks) (count (:objects document))))
+    (doseq [[[id arrow] pair] (map vector (sort-by key (:objects document)) marks)]
+      (let [style (drawing/style document arrow)
+            actual (filter #(str/starts-with? (:key %) "d") (arrows/ink-paths arrow style))
+            expected (mapv (fn [element]
+                             (let [[a b c d] (->> (re-seq #"-?\d+(?:\.\d+)?" (.getAttribute element "d"))
+                                                  (map #(* (js/Number %) 0.05))
+                                                  (partition 2) (mapv vec))]
+                               {:ends [(curves/interpolate a d 0.5) (curves/interpolate b c 0.5)]
+                                :width (v/distance a d)}))
+                           pair)]
+        (is (= (if (< id 20) :hash :cross) (:no-go arrow)))
+        (is (= 2 (count actual)))
+        (doseq [{:keys [ends width]} expected
+                :let [error (fn [{[segment] :path}]
+                              (let [actual [(first segment) (peek segment)]
+                                    distance (fn [points] (apply max (map v/distance points ends)))]
+                                (min (distance actual) (distance (reverse actual)))))
+                      closest (first (sort-by error actual))]]
+          (when closest
+            (is (< (error closest) 0.045) (str id " mark displacement " (error closest)))
+            (is (< (abs (- (get-in closest [:attrs :stroke-width]) width)) 0.035))))))))
+
 (deftest reflected-equilibrium-keeps-native-artwork-and-reaction-assignment
   (let [file "test/fixtures/native/reflected-equilibrium"
         source (svg/read (fs/readFileSync "test/fixtures/transfer/reflected-equilibrium.svg" "utf8"))

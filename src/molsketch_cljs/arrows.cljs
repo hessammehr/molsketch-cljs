@@ -365,7 +365,7 @@
 (def equilibrium-fields [:equilibrium-ratio :shaft-spacing])
 (def head-shapes #{:none :full :half-left :half-right})
 (def appearance-options {:head head-shapes :tail head-shapes :head-type #{:solid :hollow :open}
-                         :line-type #{:solid :dash :bold :wavy} :no-go #{:none :cross}})
+                         :line-type #{:solid :dash :bold :wavy} :no-go #{:none :cross :hash}})
 (def appearance-fields (concat (keys appearance-options) [:line-width] head-dimensions equilibrium-fields))
 
 (defn edit-appearance [object style settings]
@@ -402,7 +402,7 @@
       (cond-> object
         (= :none (:no-go settings)) (dissoc :no-go)
         (and (= :none (:arrow-type object))
-             (or (not= :none (head-shape object)) (not= :none (tail-shape object)) (= :cross (:no-go object))))
+             (or (not= :none (head-shape object)) (not= :none (tail-shape object)) (#{:cross :hash} (:no-go object))))
         (assoc :arrow-type :normal)
         (seq dimensions) (update :style merge dimensions)
         (seq shafts) (shaft-settings style shafts)))))
@@ -547,11 +547,23 @@
                                       (update :path wavy-path style fit-tail?))) %))))
 
 (defn- no-go-decoration [object style]
-  (when (= :cross (:no-go object))
-    (let [[x y] (curves/point (path object) 0.5)
-          r (/ (:no-go-size object (* 4 (:head-width (head-style style)))) 2)]
-      [[(curves/line [(- x r) (- y r)] [(+ x r) (+ y r)])]
-       [(curves/line [(- x r) (+ y r)] [(+ x r) (- y r)])]])))
+  (when (#{:cross :hash} (:no-go object))
+    (let [curve (path object)
+          [index t] (curves/location curve 0.5)
+          segment (nth curve index)
+          center (curves/at segment t)
+          tangent (curves/direction segment t)
+          direction (if (> (v/len-squared tangent) 1e-12) (v/normalize tangent 1) [1 0])
+          width (/ (:no-go-size object (* 4 (:head-width (head-style style)))) 4)
+          along (v/scale direction width)
+          across (v/scale (normal direction) (* 2 width))
+          stroke (fn [point reach] [(curves/line (v/displacement reach point) (v/translate point reach))])]
+      (case (:no-go object)
+        :cross [(stroke center (v/translate (v/scale along 2) across))
+                (stroke center (v/displacement across (v/scale along 2)))]
+        :hash (let [reach (v/displacement across along)]
+                [(stroke (v/displacement along center) reach)
+                 (stroke (v/translate center along) reach)])))))
 
 (defn- reflected-layout [{:keys [from to] :as object} style]
   ;; Lay out the two offsets and heads in the usual orientation, then mirror
@@ -635,7 +647,8 @@
                                       :stroke-width (if outline? (:line-width style) 0.05))
                     (and (or joined? (:outer-controls object)) (not outline?)) (assoc :stroke "none"))})))
      (for [[i path] (map-indexed vector decoration)]
-       {:key (str "d" i) :path path :attrs attrs}))))
+       {:key (str "d" i) :path path
+        :attrs (cond-> attrs (= :bold (:line-type object)) (assoc :stroke-width (:bold-width style)))}))))
 
 (defn sampled-ink-paths [object style]
   (into []

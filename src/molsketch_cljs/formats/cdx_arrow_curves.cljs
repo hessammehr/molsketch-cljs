@@ -71,7 +71,7 @@
 (defn custom-bezier? [arrow]
   (when (and (bezier? arrow) (not (curve-pair? arrow)) (not (curved-retrosynthetic? arrow)))
     (let [heads [(arrows/head-shape arrow) (arrows/tail-shape arrow)]]
-      (or (= :wavy (:line-type arrow)) (= :cross (:no-go arrow))
+      (or (= :wavy (:line-type arrow)) (#{:cross :hash} (:no-go arrow))
           (and (some #(not= :none %) heads)
                (or (nil? (:outer-controls arrow))
                    (not= :solid (:head-type arrow :solid))

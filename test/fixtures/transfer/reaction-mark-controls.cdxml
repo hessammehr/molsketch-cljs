@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<CDXML LineWidth="0.907073974609375" BoldWidth="2" HashSpacing="1.92755126953125" BondLength="14.3984375">
+  <page id="1">
+    <arrow id="10" NoGo="Hash" Tail3D="60.000000 75.000000 0" Head3D="125.000000 75.000000 0" ArrowheadHead="Full" ArrowheadTail="None" ArrowheadType="Solid" HeadSize="563" ArrowheadCenterSize="493" ArrowheadWidth="284" LineType="Solid"/>
+    <arrow id="11" NoGo="Hash" Tail3D="185.000000 59.000000 0" Head3D="240.000000 91.000000 0" ArrowheadHead="Full" ArrowheadTail="None" ArrowheadType="Solid" HeadSize="563" ArrowheadCenterSize="493" ArrowheadWidth="284" LineType="Solid"/>
+    <arrow id="12" NoGo="Hash" Tail3D="320.000000 47.000000 0" Head3D="320.000000 103.000000 0" ArrowheadHead="Full" ArrowheadTail="None" ArrowheadType="Solid" HeadSize="563" ArrowheadCenterSize="493" ArrowheadWidth="284" LineType="Solid"/>
+    <arrow id="13" NoGo="Hash" Tail3D="60.000000 150.000000 0" Head3D="125.000000 150.000000 0" ArrowheadHead="Full" ArrowheadTail="None" ArrowheadType="Solid" HeadSize="563" ArrowheadCenterSize="493" ArrowheadWidth="550" LineType="Bold"/>
+    <arrow id="14" NoGo="Hash" Tail3D="182.000000 180.000000 0" Head3D="242.000000 180.000000 0" ArrowheadHead="Full" ArrowheadTail="None" ArrowheadType="Solid" HeadSize="563" ArrowheadCenterSize="493" ArrowheadWidth="284" LineType="Solid" AngularSize="90" Center3D="212.000000 150.000000 0" MajorAxisEnd3D="254.426407 150.000000 0" MinorAxisEnd3D="212.000000 192.426407 0"/>
+    <arrow id="20" NoGo="Cross" Tail3D="60.000000 265.000000 0" Head3D="125.000000 265.000000 0" ArrowheadHead="Full" ArrowheadTail="None" ArrowheadType="Solid" HeadSize="563" ArrowheadCenterSize="493" ArrowheadWidth="284" LineType="Solid"/>
+    <arrow id="21" NoGo="Cross" Tail3D="185.000000 249.000000 0" Head3D="240.000000 281.000000 0" ArrowheadHead="Full" ArrowheadTail="None" ArrowheadType="Solid" HeadSize="563" ArrowheadCenterSize="493" ArrowheadWidth="284" LineType="Solid"/>
+    <arrow id="22" NoGo="Cross" Tail3D="320.000000 237.000000 0" Head3D="320.000000 293.000000 0" ArrowheadHead="Full" ArrowheadTail="None" ArrowheadType="Solid" HeadSize="563" ArrowheadCenterSize="493" ArrowheadWidth="284" LineType="Solid"/>
+    <arrow id="23" NoGo="Cross" Tail3D="60.000000 340.000000 0" Head3D="125.000000 340.000000 0" ArrowheadHead="Full" ArrowheadTail="None" ArrowheadType="Solid" HeadSize="563" ArrowheadCenterSize="493" ArrowheadWidth="550" LineType="Bold"/>
+    <arrow id="24" NoGo="Cross" Tail3D="182.000000 370.000000 0" Head3D="242.000000 370.000000 0" ArrowheadHead="Full" ArrowheadTail="None" ArrowheadType="Solid" HeadSize="563" ArrowheadCenterSize="493" ArrowheadWidth="284" LineType="Solid" AngularSize="90" Center3D="212.000000 340.000000 0" MajorAxisEnd3D="254.426407 340.000000 0" MinorAxisEnd3D="212.000000 382.426407 0"/>
+  </page>
+</CDXML>
