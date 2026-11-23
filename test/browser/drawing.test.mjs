@@ -8051,6 +8051,109 @@ test("draw a frame and a circle with live constraints and reopen the artwork", a
   }
 });
 
+test("co-edit shape appearance with drawing commands and continue on the canvas", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  await tool("Benzene");
+  await click(235, 435);
+  await tool("Ring");
+  await click(603, 435);
+  await countBonds(12);
+  await tool("Arrow");
+  await drag([235, 435], [603, 435]);
+  const status = page.getByRole("status");
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
+  await tool("Oval");
+  await drag([170, 180], [320, 260]);
+  const oval = canvas.locator("[data-shape]");
+  const original = await oval.getAttribute("d");
+  const chemistry = await lineGeometry(canvas);
+  await tool("Select");
+  await click(980, 580);
+  const directory = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+  if (directory) await saveChainFixture(page, tools, "shape-commands-before", "svg");
+
+  await canvas.press("ControlOrMeta+Shift+k");
+  const panel = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await panel.getByLabel("Drawing snapshot").inputValue());
+  const ovalId = snapshot.objects.find(object => object.kind === "shape").id;
+  const edit = { op: "set-shape", id: ovalId, properties: { filled: true }, style: { color: "#3B7E88" } };
+  const create = { op: "shape", shape: "rectangle", id: "frame", from: [150, 58], to: [235, 94],
+    properties: { dashed: true, bold: true }, style: { color: "#784F86" } };
+  const plan = commands => ({ version: 1, base: snapshot.revision, commands });
+  const field = panel.getByLabel("Command plan");
+  const preview = panel.getByRole("button", { name: "Preview commands", exact: true });
+  await field.fill(JSON.stringify(plan([edit, { ...create, properties: { dashed: "yes" } }])));
+  await preview.click();
+  await panel.getByText(/Command 2: dashed must be true or false/).waitFor();
+  assert.equal(await oval.getAttribute("fill"), "none");
+  assert.equal(await canvas.locator("[data-shape]").count(), 1);
+
+  const valid = plan([edit, create, { op: "rotate", items: [["objects", "frame"]], angle: 15 },
+    { op: "select", items: [["objects", "frame"]] }]);
+  if (directory) await writeFile(resolve(directory, "shape-commands-plan.json"), JSON.stringify(valid, null, 2));
+  await field.fill(JSON.stringify(valid));
+  await preview.click();
+  await panel.getByRole("img", { name: "After commands", exact: true }).waitFor();
+  await panel.getByText("Preview snapshot", { exact: true }).click();
+  const proposed = JSON.parse(await panel.getByLabel("Preview snapshot").inputValue());
+  const [[, frameId]] = proposed.selection;
+  const after = proposed.objects.find(object => object.id === frameId);
+  assert.ok(after["bold?"] && after["dashed?"]);
+  assert.ok(Math.abs(after.major[1] - after.center[1]) > 1);
+  assert.equal(await canvas.locator("[data-shape]").count(), 1);
+  await panel.getByRole("button", { name: "Apply commands" }).click();
+  await panel.getByRole("button", { name: "Close drawing commands" }).click();
+
+  const frame = canvas.locator(`[data-shape="${frameId}"]`);
+  const originalOval = canvas.locator(`[data-shape="${ovalId}"]`);
+  const outline = await frame.getAttribute("d");
+  assert.equal(await originalOval.getAttribute("d"), original);
+  assert.equal(await originalOval.getAttribute("fill"), "#3B7E88");
+  assert.ok(await frame.getAttribute("stroke-dasharray"));
+  assert.equal(Number(await frame.getAttribute("stroke-width")), 2);
+  await canvas.press("ControlOrMeta+z");
+  await frame.waitFor({ state: "detached" });
+  assert.equal(await originalOval.getAttribute("fill"), "none");
+  await canvas.press("ControlOrMeta+Shift+z");
+  await frame.waitFor();
+  assert.equal(await frame.getAttribute("d"), outline);
+  if (directory) await saveChainFixture(page, tools, "shape-commands-applied", "svg");
+
+  const [x, y] = await frame.evaluate(path => {
+    const p = path.getPointAtLength(0.7).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 34, y - 24, { steps: 4 });
+  await page.mouse.up();
+  const dragged = await frame.getAttribute("d");
+  assert.notEqual(dragged, outline);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.equal(await frame.getAttribute("d"), outline);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.equal(await frame.getAttribute("d"), dragged);
+  assert.deepEqual(await lineGeometry(canvas), chemistry);
+  await click(990, 585);
+  await screenshot(page, "shape-commands-and-manual-drag.png");
+
+  const save = format => saveChainFixture(page, tools, "co-drawn-shapes", format);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(12);
+    assert.equal((await originalOval.getAttribute("fill")).toLowerCase(), "#3b7e88");
+    assert.ok(await frame.getAttribute("stroke-dasharray"));
+    assert.equal(Number(await frame.getAttribute("stroke-width")), 2);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1>>C1CCCCC1");
+  }
+});
+
 test("import, drag, and recolour ChemDraw frames without changing the molecule", async t => {
   const { page, canvas, tools, tool, countBonds } = await drawing(t);
   const shapes = canvas.locator("[data-shape]");

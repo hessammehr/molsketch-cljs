@@ -316,6 +316,34 @@
     (is (thrown-with-msg? js/Error #"nonzero width and height"
                           (agent/execute context (assoc operation :to [42 20]))))))
 
+(deftest shape-appearance-is-partial-and-preserves-native-fill-effects
+  (let [input (cdxml/read (fs/readFileSync "test/fixtures/transfer/closed-curve-fills.cdxml" "utf8"))
+        context {:document input :selection #{} :ids {}}
+        command {:op "set-shape" :id 3 :properties {:bold true :dashed true}
+                 :style {:color "#3B7E88"}}
+        styled (agent/execute context command)
+        edit (fn [context flags] (agent/execute context (assoc command :properties flags)))
+        cleared (edit styled {:filled false})
+        refilled (edit cleared {:filled true})
+        shape #(get-in % [:document :objects 3])]
+    (is (= :hatched (:fill-effect (shape styled))))
+    (is (every? (shape styled) [:filled? :dashed? :bold?]))
+    (is (= (:beziers (shape context)) (:beziers (shape styled)) (:beziers (shape refilled))))
+    (is (not (:filled? (shape cleared))))
+    (is (nil? (:fill-effect (shape cleared))))
+    (is (:filled? (shape refilled)))
+    (is (nil? (:fill-effect (shape refilled))))
+    (is (thrown-with-msg? js/Error #"bold must be true or false"
+                          (edit context {:bold "yes"})))
+    (is (thrown-with-msg? js/Error #"Unknown properties"
+                          (edit context {:unknown true})))
+    (doseq [result [styled cleared refilled]
+            readback [(-> (:document result) cdxml/write-for-transfer cdxml/read)
+                      (-> (:document result) chemdraw/write-binary cdx/read chemdraw/read)]]
+      (let [keys [:filled? :fill-effect :dashed? :bold? :beziers]]
+        (is (= (select-keys (shape result) keys) (select-keys (get-in readback [:objects 3]) keys)))))
+    (is (= (:bonds input) (get-in styled [:document :bonds])))))
+
 (deftest fuse-existing-rings-retains-geometry-ring-fill-and-bond-anchors
   (let [{base :document fixed-atoms :atoms [target] :bonds} (construction/ring m/blank {:at [15 30]})
         {source :document moving-atoms :atoms [edge styled] :bonds} (construction/ring base {:at [85 30] :size 5})

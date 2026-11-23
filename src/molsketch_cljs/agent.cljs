@@ -134,6 +134,19 @@
       (require! (and (finite-number value (name key)) (if (= key :margin) (>= value 0) (> value 0)))
                 (str (name key) " must be positive")))) value)
 
+(def ^:private shape-fields {:filled :filled? :dashed :dashed? :bold :bold?})
+
+(defn- shape-appearance [object {:keys [properties] :as command}]
+  (let [flags (when (contains? command :properties)
+                (known-keys! properties (keys shape-fields))
+                (into {} (map (fn [[field value]]
+                                (require! (boolean? value) (str (name field) " must be true or false"))
+                                [(shape-fields field) value]))
+                      properties))]
+    (cond-> object
+      (seq flags) (shapes/with-appearance flags)
+      (:style command) (m/restyle (style (:style command))))))
+
 (defn caption-properties [caption command]
   (let [{:keys [text runs text-anchor formula line-spacing wrap-width]} command
         line-spacing (if (string? line-spacing) (keyword line-spacing) line-spacing)
@@ -347,7 +360,7 @@
    "match-caption-size" [:items :sample]
    "math-formula" [:id :pos :tex :point-size :style] "set-math-formula" [:id :tex :point-size :style]
    "plus" [:id :pos :style]
-   "shape" [:id :shape :from :to :style]
+   "shape" [:id :shape :from :to :properties :style] "set-shape" [:id :properties :style]
    "brackets" [:id :shape :from :to :style]
    "arrow" [:id :from :to :control :control2 :bend :arrow-type :style :equilibrium-ratio :shaft-spacing :head-profile]
    "set-arrow" [:id :properties]
@@ -639,9 +652,12 @@
                     object (shapes/from-corners shape (point (:from command)) (point (:to command)))]
                 (require! object "A shape needs a nonzero width and height")
                 (-> context
-                    (assoc-in [:document :objects object-id]
-                              (cond-> object (:style command) (assoc :style (style (:style command)))))
+                    (assoc-in [:document :objects object-id] (shape-appearance object command))
                     (bind-id id :objects object-id)))
+      "set-shape" (let [id (reference context :objects id)
+                        object (get-in document [:objects id])]
+                    (require! (= :shape (:kind object)) "Choose a shape")
+                    (assoc-in context [:document :objects id] (shape-appearance object command)))
       "brackets" (let [shape (choice (:shape command "square") brackets/shapes "bracket shape")
                        result (brackets/add-pair document shape (point (:from command)) (point (:to command))
                                                  (some-> (:style command) style))]

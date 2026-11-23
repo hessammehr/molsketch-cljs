@@ -65,7 +65,8 @@ Pass `--properties` to the headless CLI to add `molecular-properties` to the sna
 | `set-math-formula` | Existing formula `id` or alias. Optional `tex`, `point-size` and `style`. Preserves the centre, rotation and frame scale. |
 | `plus` | `pos`, optional `id` alias and `style`. Assign the alias to `pluses` in a reaction step |
 | `arrow` | `from`, `to`, optional `bend` or `control` and optional `control2`, `id` alias, `style`, `arrow-type`, optional `equilibrium-ratio`, `shaft-spacing`, and `head-profile`. Set `arrow-type` to `none` for a free line, or `wavy` for a wavy line. |
-| `shape` | `shape` of `"rectangle"` or `"oval"`, opposite bounding-box corners `from` and `to`, optional `id` alias and `style`. Use the alias as an `objects` item for transforms. |
+| `shape` | `shape` of `"rectangle"` or `"oval"`, opposite corners `from` and `to`, optional `id` alias, `style`, and `properties`. |
+| `set-shape` | Existing shape `id` or alias, optional `style` and `properties`. Omitted fields keep their values. Works with imported closed curves. |
 | `brackets` | Opposite corners `from` and `to`, optional `shape` of `"square"`, `"round"`, or `"curly"`, optional `id` alias and `style`. Address the pair as a `groups` item. |
 | `set-arrow` | `id` numeric/alias and `properties` for in-place appearance edits |
 | `attach-arrow` | Free normal, resonance or fishhook arrow `id` and `end` (`from` or `to`). Set `atom` with optional `pair`, or `bond` with optional `fraction`. For a fishhook, `atom` and `electron` attach to the dot's `electron-id` shown in the snapshot. Omit the target to detach at the current position. |
@@ -130,6 +131,16 @@ Use `node target/agent.js --input route.smi --link-steps --write route.cdxml` or
 `ring` starts at its first vertex. `atom` shares that vertex to form a spiro junction and defaults to the largest gap between neighbours. `bond` shares the first edge and matches its length, preferring a side clear of ring faces, other bonds, and foreground artwork. Side means left or right looking along the bond's ordered endpoints. Choose an explicit `side` or `angle` and set `"allow-overlap":true` to draw over foreground artwork. This also allows fusing a differently sized ring on an occupied side. Set `"allow-crossings":true` when new ring or attachment bonds intentionally cross existing bonds. `attach-to` creates a new ring and a single bond from the named atom to its first vertex. `angle` points toward the ring centre and sets the direction of that new bond. New attachment bonds replace counted hydrogens where needed. `alternating` chooses the fullest valid pattern and preserves existing ring bonds and the remaining counted hydrogens. The optional `atoms` and `bonds` arrays each contain `size` aliases in cyclic order, with null for unnamed entries. For the single bond between rings, use the separate `attachment` alias. `{"op":"ring","attach-to":"aryl","alternating":true,"attachment":"biaryl-bond"}` adds a benzene ring to an atom named `aryl`.
 
 When `atom` or `attach-to` is used without an `angle`, the ring can rotate to clear crossing bonds and avoid enclosing other atoms.
+
+Shape `properties` takes the booleans `filled`, `dashed`, and `bold`. These match the canvas **Shape options** menu. A shape uses `style.color` for both the stroke and its solid fill. Outline edits preserve imported shading or hatching. Setting `filled:false` removes the fill effect, and turning the fill back on creates a solid fill. Use `["objects", id]` with `translate`, `rotate`, `scale`, or `select` to continue editing.
+
+```json
+[
+  {"op":"shape","id":"frame","shape":"rectangle","from":[40,60],"to":[130,110],"properties":{"dashed":true,"bold":true},"style":{"color":"#3B7E88"}},
+  {"op":"rotate","items":[["objects","frame"]],"angle":15},
+  {"op":"select","items":[["objects","frame"]]}
+]
+```
 
 Atom properties include `elem` (element symbol, default carbon), `charge` (-128…127), `isotope` (mass number), `radical` (0 none, 1 singlet, 2 doublet, 3 triplet), `hydrogen-count` (0…14), `label`, `label-visibility` (`auto`/`show`), `label-alignment` (`left`/`right`/`above`/`below`), `hide-hydrogens?` (boolean), and `style`. `null` clears optional chemical properties and explicit label alignment. `label` parses `Cl`, `NH2`, `15NH3+`, `Fe3+`, `D`, `T`, `CH3•`, and `CH2:`. Setting a label resets its chemical fields before explicit property overrides. Changing `elem` clears the old label, charge, isotope, radical and explicit hydrogens by default. Include any replacement values in the same command. Editing only charge or isotope preserves unrelated properties. Source font styling carries through ordinary atom edits.
 

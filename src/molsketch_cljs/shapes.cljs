@@ -19,6 +19,12 @@
     (and (:filled? shape) (nil? (:fill-effect shape))) 0.05
     :else (:line-width style)))
 
+(defn with-appearance [shape flags]
+  (cond-> (reduce-kv (fn [object flag enabled?]
+                       (if enabled? (assoc object flag true) (dissoc object flag)))
+                     shape flags)
+    (false? (:filled? flags)) (dissoc :fill-effect)))
+
 (defn corners [{:keys [center major minor]}]
   (let [u (v/displacement center major)
         w (v/displacement center minor)]
