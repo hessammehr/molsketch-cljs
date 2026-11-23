@@ -160,32 +160,68 @@
                             (if (and (= spread "reflect") (odd? period)) backward forward))))
           (range begin end))))
 
-(defn- gradient-shades [stops minimum maximum]
+(defn- colour-distance [a b]
+  (apply max (map #(abs (- %1 %2)) a b)))
+
+(defn- srgb-bands [sample start end distance]
+  (let [bands (max 1 (js/Math.ceil (/ distance 4)))]
+    (for [index (range bands)]
+      [(+ start (* (- end start) (/ index bands)))
+       (sample (+ start (* (- end start) (/ (+ index 0.5) bands))))])))
+
+(defn- srgb->linear [channel]
+  (let [value (/ channel 255)]
+    (if (<= value 0.04045)
+      (/ value 12.92)
+      (js/Math.pow (/ (+ value 0.055) 1.055) 2.4))))
+
+(defn- linear->srgb [value]
+  (* 255 (if (<= value 0.0031308)
+           (* 12.92 value)
+           (- (* 1.055 (js/Math.pow value (/ 1 2.4))) 0.055))))
+
+(defn- linear-rgb-bands [sample start end a b]
+  ;; Equal steps in light intensity leave conspicuous bands near black.
+  ;; Subdivide until each band's displayed RGB channels are close.
+  (lazy-seq
+   (let [middle (+ start (/ (- end start) 2))
+         colour (sample middle)]
+     (if (and (< start middle end) (> (colour-distance a b) 4))
+       (concat (linear-rgb-bands sample start middle a colour)
+               (linear-rgb-bands sample middle end colour b))
+       (list [start colour])))))
+
+(defn- gradient-shades [stops interpolation minimum maximum]
   (let [[first-stop first-colour] (first stops)
         [last-stop last-colour] (peek stops)
         extended (->> (conj stops [(max last-stop maximum) last-colour])
-                      (into [[(min first-stop minimum) first-colour]]))]
+                      (into [[(min first-stop minimum) first-colour]]))
+        linear? (= "linearRGB" interpolation)]
     (for [[[left a] [right b]] (partition 2 1 extended)
           :let [start (max minimum left) end (min maximum right)]
           :when (< start end)
-          :let [fraction (/ (- end start) (- right left))
-                delta (mapv - b a)
-                bands (max 1 (js/Math.ceil (/ (* fraction (apply max (map abs delta))) 4)))]
-          index (range bands)
-          :let [edge (* (- end start) (/ index bands))
-                mid (* (- end start) (/ (+ index 0.5) bands))
-                weight (/ (- (+ start mid) left) (- right left))]]
-      [(+ start edge) (rgb-hex (map + a (map #(* weight %) delta)))])))
+          :let [linear-span? (and linear? (not= a b))
+                from (if linear-span? (mapv srgb->linear a) a)
+                to (if linear-span? (mapv srgb->linear b) b)
+                delta (mapv - to from)
+                sample (fn [offset]
+                         (let [weight (/ (- offset left) (- right left))
+                               colour (mapv #(+ %1 (* weight %2)) from delta)]
+                           (if linear-span? (mapv linear->srgb colour) colour)))]
+          [edge colour] (if linear-span?
+                          (linear-rgb-bands sample start end (sample start) (sample end))
+                          (srgb-bands sample start end (* (/ (- end start) (- right left)) (colour-distance a b))))]
+      [edge (rgb-hex colour)])))
 
-(defn- visible-shades [stops spread minimum maximum]
+(defn- visible-shades [{:keys [stops spread interpolation]} minimum maximum]
   (if (= spread "pad")
-    (gradient-shades stops minimum maximum)
+    (gradient-shades stops interpolation minimum maximum)
     (let [stops (periodic-stops stops spread minimum maximum)
-          shades (vec (take (inc periodic-band-limit) (gradient-shades stops minimum maximum)))]
+          shades (vec (take (inc periodic-band-limit) (gradient-shades stops interpolation minimum maximum)))]
       (when (> (count shades) periodic-band-limit) (throw (gradient-complexity-error)))
       shades)))
 
-(defn- linear-region [polygons {:keys [matrix axis stops spread]}]
+(defn- linear-region [polygons {:keys [matrix axis stops] :as gradient}]
   (when (and (seq polygons) (seq stops))
     (let [[from to] axis
           direction (v/displacement from to)
@@ -205,7 +241,7 @@
               place (fn [along across]
                       (svg/project matrix
                                    (v/translate from (v/translate (v/scale direction along) (v/scale normal across)))))
-              shades (visible-shades stops spread (- left epsilon) (+ right epsilon))]
+              shades (visible-shades gradient (- left epsilon) (+ right epsilon))]
           ;; Paint each shade over the previous one to keep antialiased strip
           ;; boundaries opaque in readers that render the paths separately.
           (into [(polygon-ink polygons (second (first shades)))]
@@ -234,7 +270,7 @@
           maximum (max 1 (/ (- farthest start) speed))]
       [minimum maximum])))
 
-(defn- radial-region [polygons {:keys [matrix circles stops spread]}]
+(defn- radial-region [polygons {:keys [matrix circles stops spread] :as gradient}]
   (when (and (seq polygons) (seq stops))
     (let [[[from start] [to end]] circles
           outer-ink (polygon-ink polygons (rgb-hex (second (peek stops))))]
@@ -244,7 +280,7 @@
         :else
         (let [padded? (= spread "pad")
               [minimum maximum] (if padded? [0 1] (periodic-radial-range polygons matrix circles))
-              shades (vec (visible-shades stops spread minimum maximum))
+              shades (vec (visible-shades gradient minimum maximum))
               radius (* (scale-bound matrix) (+ start (* maximum (- end start))))
               arc-limit (js/Math.sqrt (/ (* 2 tolerance) radius))
               samples (min 512 (max 24 (js/Math.ceil (/ js/Math.PI arc-limit))))

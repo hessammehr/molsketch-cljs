@@ -1001,6 +1001,12 @@ test("export focal radial gradients as vector fills beside editable chemistry", 
   sourceSelector: "radialGradient[href]", clipCount: 2, fillColours: [0x887d40, 0xeff3e9], minimumColours: 35,
 }));
 
+test("export linear-light gradients as vector fills and strokes beside editable chemistry", t => checkVectorClipExport(t, {
+  fixture: "linear-rgb-artwork.svg", filename: "Benzene with linear-light gradients",
+  sourceSelector: "linearGradient[color-interpolation=linearRGB][href]", clipCount: 2,
+  fillColours: [0x887d40, 0x180b0c], minimumColours: 120,
+}));
+
 test("export repeating and reflected SVG gradients as vectors", t => checkVectorClipExport(t, {
   fixture: "periodic-gradient-artwork.svg", filename: "Benzene with periodic gradients",
   sourceSelector: "radialGradient[spreadMethod=reflect]", clipCount: 2,

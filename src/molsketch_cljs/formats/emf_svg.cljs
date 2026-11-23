@@ -246,7 +246,7 @@
 (defn- gradient-paint [{:keys [ids viewport]} id segments]
   (let [{:keys [tag attrs stops interpolation]} (gradient-definition ids id #{})
         spread (:spreadMethod attrs "pad")]
-    (when-not (and tag (#{"pad" "repeat" "reflect"} spread) (#{"sRGB" "auto"} interpolation))
+    (when-not (and tag (#{"pad" "repeat" "reflect"} spread) (#{"sRGB" "linearRGB" "auto"} interpolation))
       (throw (ex-info "unsupported SVG gradient settings" {})))
     (let [object-space? (not= "userSpaceOnUse" (:gradientUnits attrs))
           [w h :as space] (if object-space? [1 1] viewport)
@@ -262,7 +262,7 @@
                     gradient-transform)]
       (when context
         (if (inverse context)
-          (assoc geometry :matrix context :spread spread :stops (gradient-stops stops))
+          (assoc geometry :matrix context :spread spread :interpolation interpolation :stops (gradient-stops stops))
           (throw (ex-info "singular SVG gradient transforms" {})))))))
 
 (declare child-items with-clip)

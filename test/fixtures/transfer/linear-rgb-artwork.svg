@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180pt" height="96pt" viewBox="0 0 180 96">
+  <defs><style>.light { color-interpolation: linearRGB }</style>
+    <linearGradient id="scale">
+      <stop offset="0" stop-color="#020409"/>
+      <stop offset="1" stop-color="#ebc576"/>
+    </linearGradient>
+    <linearGradient id="linear-scale" class="light" href="#scale"/>
+    <linearGradient id="linear-stroke" class="light" href="#scale" gradientUnits="userSpaceOnUse" x1="12" x2="168"/>
+    <radialGradient id="field" color-interpolation="linearRGB" fx=".44" fy=".46" r=".65">
+      <stop offset="0" stop-color="#e5f4ef"/>
+      <stop offset=".6" stop-color="#286e7d"/>
+      <stop offset=".6" stop-color="#55416b"/>
+      <stop offset="1" stop-color="#0c0b18"/>
+    </radialGradient>
+    <clipPath id="window"><rect x="6" y="6" width="84" height="52" rx="5"/></clipPath>
+  </defs>
+  <path d="M4 4H92V60H4Z M40 24H56V40H40Z" fill-rule="evenodd"
+        clip-path="url(#window)" fill="url(#linear-scale)"/>
+  <rect x="96" y="6" width="78" height="52" rx="5" fill="url(#field)"/>
+  <rect x="6" y="65" width="168" height="8" rx="4" fill="url(#scale)"/>
+  <path d="M12 84H168" fill="none" stroke="url(#linear-stroke)" stroke-width="8" stroke-linecap="round"/>
+  <circle cx="174" cy="84" r="2" fill="#407d88"/>
+</svg>

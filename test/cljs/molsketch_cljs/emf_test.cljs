@@ -435,6 +435,25 @@
     (is (every? #(< (abs %) 4) (map - [64 0 191] (colour-at [25 30]))))
     (is (every? #(< (abs %) 4) (map - [191 0 64] (colour-at [75 30]))))))
 
+(deftest gradient-colours-use-the-referenced-gradients-interpolation-space
+  (let [source [:svg {:width 200 :height 40 :viewBox "0 0 200 40" :overflow "visible"}
+                [:defs
+                 [:linearGradient {:id "light" :gradientUnits "userSpaceOnUse" :x2 100
+                                   :color-interpolation "linearRGB" :spreadMethod "reflect"}
+                  [:stop {:offset 0 :stop-color "#000000"}]
+                  [:stop {:offset 1 :stop-color "#ffffff"}]]
+                 [:linearGradient {:id "srgb" :href "#light"}]]
+                [:rect {:width 199 :height 18 :fill "url(#light)"}]
+                [:rect {:y 20 :width 199 :height 18 :fill "url(#srgb)"}]]
+        warn! (fn [warning] (throw (js/Error. warning)))
+        shapes (emf-clip/prepare (emf-svg/scene source warn! (constantly {})) warn! (constantly {}))]
+    (doseq [[point expected] [[[1 8] 25] [[18 8] 118] [[50 8] 188]
+                              [[90 8] 243] [[182 8] 118]
+                              [[18 28] 46] [[50 28] 128] [[182 28] 46]]
+            :let [actual (shade-at shapes point)]]
+      (is (and actual (every? #(<= (abs (- % expected)) 3) actual))
+          (str point " has RGB " actual " near " expected)))))
+
 (deftest radial-shades-follow-the-focal-circle-and-keep-hard-stops
   (let [warnings (atom [])
         warn! #(swap! warnings conj %)

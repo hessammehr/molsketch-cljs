@@ -1,0 +1,22 @@
+<svg height="108pt" viewBox="-6 -6 192 108" width="192pt" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><g shape-rendering="geometricPrecision"><g data-svg-artwork="1" transform="matrix(0.75 0 0 0.75 0 0)"><svg height="128" viewBox="0 0 180 96" width="240" x="0" y="0">
+  <defs>
+    <linearGradient id="svg-artwork--1-0">
+      <stop offset="0" stop-color="#020409"></stop>
+      <stop offset="1" stop-color="#ebc576"></stop>
+    </linearGradient>
+    <linearGradient color-interpolation="linearRGB" href="#svg-artwork--1-0" id="svg-artwork--1-1"></linearGradient>
+    <linearGradient color-interpolation="linearRGB" gradientUnits="userSpaceOnUse" href="#svg-artwork--1-0" id="svg-artwork--1-2" x1="12" x2="168"></linearGradient>
+    <radialGradient color-interpolation="linearRGB" fx=".44" fy=".46" id="svg-artwork--1-3" r=".65">
+      <stop offset="0" stop-color="#e5f4ef"></stop>
+      <stop offset=".6" stop-color="#286e7d"></stop>
+      <stop offset=".6" stop-color="#55416b"></stop>
+      <stop offset="1" stop-color="#0c0b18"></stop>
+    </radialGradient>
+    <clipPath id="svg-artwork--1-4"><rect height="52" rx="5" width="84" x="6" y="6"></rect></clipPath>
+  </defs>
+  <path clip-path="url(#svg-artwork--1-4)" d="M4 4H92V60H4Z M40 24H56V40H40Z" fill="url(#svg-artwork--1-1)" fill-rule="evenodd"></path>
+  <rect fill="url(#svg-artwork--1-3)" height="52" rx="5" width="78" x="96" y="6"></rect>
+  <rect fill="url(#svg-artwork--1-0)" height="8" rx="4" width="168" x="6" y="65"></rect>
+  <path d="M12 84H168" fill="none" stroke="url(#svg-artwork--1-2)" stroke-linecap="round" stroke-width="8"></path>
+  <circle cx="174" cy="84" fill="#407d88" r="2"></circle>
+</svg></g></g></svg>
