@@ -948,6 +948,26 @@
     (is (every? (fn [[id node]] (< (v/distance (:pos node) (get-in native [:nodes id :pos])) 0.006))
                 (:nodes browser)))))
 
+(deftest direct-curved-reaction-reopens-with-the-two-authored-steps
+  (let [stem "test/fixtures/native/direct-curved-reaction"
+        browser (cdxml/read (fs/readFileSync "test/fixtures/transfer/direct-curved-reaction.cdxml" "utf8"))
+        reopened [(-> (fs/readFileSync (str stem ".cdx")) cdx/read chemdraw/read)
+                  (cdxml/read (fs/readFileSync (str stem ".cdxml") "utf8"))]
+        arrow-of (fn [document step] (get-in document [:objects (first (:arrows step))]))
+        authored (reaction-smiles/steps browser)
+        roles #(select-keys % [:reactants :products :follow-participants?])]
+    (doseq [document reopened
+            :let [[a b :as steps] (reaction-smiles/steps document)]]
+      (is (= 2 (count steps) (count (:objects document))))
+      (is (= (:products a) (:reactants b)))
+      (is (= (mapv roles authored) (mapv roles steps)))
+      (is (= 17 (count (:nodes document)) (count (:bonds document))))
+      (doseq [[expected actual] (map vector authored steps)
+              :let [before (arrow-of browser expected) after (arrow-of document actual)]]
+        (is (= 87.2 (get-in before [:arc :angle]) (get-in after [:arc :angle])))
+        (doseq [end [:from :to]]
+          (is (< (v/distance (end before) (end after)) 0.008)))))))
+
 (deftest drawing-an-arrow-only-adopts-clear-unclaimed-conditions
   (let [document (assoc m/blank
                         :nodes {1 {:pos [10 55]} 2 {:pos [144 55]} 3 {:pos [103 42] :elem :N}

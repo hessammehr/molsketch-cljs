@@ -25817,6 +25817,116 @@ test("draw, move, arrange and reopen a linked retrosynthetic route", async t => 
   await screenshot(page, "linked-retrosynthetic-route.png");
 });
 
+test("draw a two-step curved reaction by dragging between ring interiors", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const reactant = canvas.locator('[data-arrow-participant="reactant"]');
+  const product = canvas.locator('[data-arrow-participant="product"]');
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const paths = () => shafts.evaluateAll(items => items.map(path => path.getAttribute("d")));
+  const save = format => saveChainFixture(page, tools, "direct-curved-reaction", format);
+  const centers = [[165, 320], [480, 320], [795, 320]];
+  for (const [i, name] of ["Benzene", "Ring", "5-ring"].entries()) {
+    await tool(name);
+    await click(...centers[i]);
+  }
+  await countBonds(17);
+  const fixedBonds = await lineGeometry(canvas);
+  await tool("5-ring");
+  await click(322, 382);
+  await countBonds(22);
+  await arrowStyle(tools, "Curved arrow");
+  async function aim(from, to) {
+    await page.mouse.move(...await point(centers[from]));
+    await page.mouse.down();
+    await page.mouse.move(...await point(centers[to]), { steps: 6 });
+    await reactant.waitFor();
+    await product.waitFor();
+  }
+  await aim(0, 1);
+  await status.getByText(/The curved arrow would cross a molecule/).waitFor();
+  await shafts.first().waitFor({ state: "detached" });
+  await page.mouse.up();
+  await reactant.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(17);
+
+  await arrowStyle(tools, "Bézier arrow");
+  await aim(0, 1);
+  await shafts.first().waitFor({ state: "attached" });
+  await page.keyboard.down("Alt");
+  await reactant.waitFor({ state: "detached" });
+  await page.keyboard.up("Alt");
+  await reactant.waitFor();
+  await page.keyboard.down("ControlOrMeta");
+  await reactant.waitFor({ state: "detached" });
+  await page.keyboard.up("ControlOrMeta");
+  await reactant.waitFor();
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await shafts.first().waitFor({ state: "detached" });
+
+  await arrowStyle(tools, "Curved arrow");
+  await aim(0, 1);
+  await screenshot(page, "direct-curved-reaction-preview.png");
+  await page.mouse.up();
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  await canvas.locator('[data-arrow-handle=":bend"]').waitFor();
+  await aim(1, 2);
+  await page.mouse.up();
+  await shafts.nth(1).waitFor({ state: "attached" });
+  assert.deepEqual(await lineGeometry(canvas), fixedBonds);
+  const drafted = await paths();
+  const rises = await shafts.evaluateAll(items => items.map(shaft => {
+    const length = shaft.getTotalLength();
+    const start = shaft.getPointAtLength(0);
+    const end = shaft.getPointAtLength(length);
+    return shaft.getPointAtLength(length / 2).y - (start.y + end.y) / 2;
+  }));
+  assert.equal(rises.length, 2);
+  assert.ok(rises.every(rise => rise > 10));
+
+  await tool("Select");
+  await canvas.press("ControlOrMeta+z");
+  await shafts.nth(1).waitFor({ state: "detached" });
+  assert.deepEqual(await paths(), drafted.slice(0, 1));
+  await canvas.press("ControlOrMeta+Shift+z");
+  await shafts.nth(1).waitFor({ state: "attached" });
+  assert.deepEqual(await paths(), drafted);
+
+  await drag(centers[2], [826, 413]);
+  const moved = await paths();
+  assert.equal(moved[0], drafted[0]);
+  assert.notEqual(moved[1], drafted[1]);
+  assert.deepEqual((await lineGeometry(canvas)).slice(0, 12), fixedBonds.slice(0, 12));
+  await click(996, 523);
+  await screenshot(page, "direct-curved-reaction.png");
+
+  const identity = "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1";
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  const cdx = await save("cdx");
+  const cdxml = await save("cdxml");
+  const svg = await save("svg");
+  const native = new DOMParser().parseFromString(cdxml.buffer.toString(), "application/xml");
+  const steps = [...native.getElementsByTagName("step")];
+  assert.equal(steps.length, 2);
+  assert.equal(steps[0].getAttribute("ReactionStepProducts"), steps[1].getAttribute("ReactionStepReactants"));
+  assert.equal([...native.getElementsByTagName("arrow")].filter(arrow => arrow.hasAttribute("AngularSize")).length, 2);
+
+  for (const source of [cdx, cdxml, svg]) {
+    const file = tools.getByText("File", { exact: true });
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await countBonds(17);
+    await shafts.nth(1).waitFor({ state: "attached" });
+    assert.equal(await shafts.count(), 2);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("draw both reaction arrows in the gaps of a three-molecule route", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   const shafts = canvas.locator('path[fill="none"][stroke-width]');

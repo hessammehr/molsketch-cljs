@@ -3162,10 +3162,17 @@
                "Release to link the step and its conditions · Alt draws freely"
                (seq (get-in reaction-link [:roles :pluses])) "Release to link the molecules and plus signs · Alt draws freely"
                reaction-link "Release to link this reaction step · Alt draws freely"
+               (and reaction-context
+                    (editor/curved-arrow-tool? state)
+                    (get-in state [:pointer-modifiers :align])) "Drawing freely · Release ⌘/Ctrl to link rings"
                (and reaction-context (get-in state [:pointer-modifiers :alt])) "Drawing freely · Release Alt to link molecules"
                (and (not (editor/curved-arrow-tool? state)) (= :retrosynthetic (:arrow-style state)))
                "Drag from target to precursor · Alt draws freely"
-               reaction-source "Drag to another molecule to link a step · Alt draws freely"
+               reaction-source (if (editor/curved-arrow-tool? state)
+                                 "Drag to another ring interior to link a step · Alt draws freely"
+                                 "Drag to another molecule to link a step · Alt draws freely")
+               (and (editor/curved-arrow-tool? state) (reactions/participant-arrow-types (:arrow-style state)))
+               "Drag between ring interiors to link a step · Point at an atom or bond to snap"
                (editor/curved-arrow-tool? state) "Drag from tail to head · Point at an atom or bond to snap"
                (reactions/participant-arrow-types (:arrow-style state :normal))
                "Drag from molecule to molecule or in their gap · Alt draws freely"
