@@ -237,6 +237,8 @@
 :where(.molsketch-editor) .atom-typography { margin: 0 0 12px; }
 :where(.molsketch-editor) .atom-typography summary { cursor: pointer; }
 :where(.molsketch-editor) .atom-typography .atom-properties { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+:where(.molsketch-editor) .atom-label-settings .atom-properties { grid-template-columns: repeat(auto-fit, minmax(min(132px, 100%), 1fr)); }
+:where(.molsketch-editor) .atom-label-settings .atom-hydrogens { max-width: 100%; text-align: left; white-space: normal; }
 :where(.molsketch-editor) .atom-actions { display: flex; justify-content: flex-end; gap: 6px; }
 :where(.molsketch-editor) .atom-error { color: #a53936; margin: 12px 0; line-height: 1.4; }
 :where(.molsketch-editor) .molecular-properties { left: auto; right: 12px; width: min(290px, calc(100% - 24px)); max-height: calc(100% - 32px); overflow-y: auto; user-select: text; }

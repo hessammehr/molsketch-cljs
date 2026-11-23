@@ -23983,6 +23983,122 @@ test("inline atom input replaces plain ink and leaves a formatted isotope previe
   await isotope.waitFor();
 });
 
+test("keep atom properties clear of nearby reaction artwork", async t => {
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  const status = page.getByRole("status");
+  const save = format => saveChainFixture(page, tools, "atom-properties-near-reaction", format);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  for (const [name, x, y] of [["Ring", 210, 202], ["Benzene", 545, 202],
+    ["Benzene", 270, 310], ["Ring", 660, 310]]) {
+    await tool(name);
+    await click(x, y);
+  }
+  await tool("Bond");
+  await drag([246, 202], [282, 202]);
+  await countBonds(25);
+  await tool("Oxygen (O)");
+  await click(282, 202);
+  const alcohol = canvas.locator("text").filter({ hasText: /^OH$/ });
+  await alcohol.waitFor();
+  await tool("Arrow");
+  for (const [x, y, end] of [[210, 202, 545], [270, 310, 660]]) {
+    await drag([x, y], [end, y]);
+    await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  }
+  await shafts.nth(1).waitFor({ state: "attached" });
+  const otherShaft = await shafts.nth(1).getAttribute("d");
+  await tool("Text");
+  await click(461, 310);
+  const caption = page.getByRole("dialog", { name: "Add reaction condition" });
+  const condition = caption.getByRole("textbox", { name: "Reaction condition" });
+  await condition.fill("H₂O");
+  await condition.press("Enter");
+  await caption.waitFor({ state: "detached" });
+  const water = canvas.locator("text").filter({ hasText: /^H[₂2]O$/ });
+  await water.waitFor();
+  await tool("Select");
+  await page.mouse.move(...await point([282, 202]));
+  await canvas.press("t");
+  const editor = page.getByRole("dialog", { name: "Edit atom" });
+  const field = editor.getByRole("textbox", { name: "Atom or label" });
+  const controls = editor.locator(".atom-label-tools");
+  const settings = editor.getByRole("button", { name: "Atom properties" });
+  const apply = editor.getByRole("button", { name: "Apply", exact: true });
+  const overlaps = (overlay = controls) => overlay.evaluate(panel => {
+    const box = panel.getBoundingClientRect();
+    const paint = document.querySelectorAll('svg.canvas [data-bond] line, svg.canvas path[fill="none"][stroke-width], svg.canvas text');
+    return [...paint].filter(piece => {
+      const r = piece.getBoundingClientRect();
+      return Math.max(box.left, r.left - 1) < Math.min(box.right, r.right + 1)
+        && Math.max(box.top, r.top - 1) < Math.min(box.bottom, r.bottom + 1);
+    }).map(piece => piece.textContent || piece.tagName);
+  });
+  const start = await field.boundingBox();
+  await settings.click();
+  const mass = editor.getByRole("textbox", { name: "Isotope mass" });
+  await mass.waitFor();
+  assert.deepEqual(await field.boundingBox(), start);
+  assert.deepEqual(await overlaps(), [], "expanded atom controls should leave the drawing visible");
+  await screenshot(page, "atom-properties-clear-of-reaction.png");
+  await mass.fill("18");
+  const isotope = canvas.locator("text").filter({ hasText: /^18OH$/ });
+  await isotope.waitFor();
+  assert.equal(await shafts.nth(1).getAttribute("d"), otherShaft);
+  assert.deepEqual(await overlaps(), [], "showing the isotope should also leave the drawing visible");
+  await apply.click();
+  await editor.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await alcohol.waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await isotope.waitFor();
+  const chemistry = async () => (await save("smiles")).buffer.toString().trim().split("\n").sort();
+  const expected = ["[18OH]C1CCCCC1>>c1ccccc1", "c1ccccc1>>C1CCCCC1"].sort();
+  assert.deepEqual(await chemistry(), expected);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const exported = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(exported);
+    await status.getByText(`Opened ${exported.name}`, { exact: false }).waitFor();
+    await countBonds(25);
+    await isotope.waitFor();
+    await water.waitFor();
+    assert.deepEqual(await chemistry(), expected);
+  }
+
+  await page.setViewportSize({ width: 360, height: 422 });
+  await tools.locator('summary[aria-label="Tools"]').click();
+  await tool("Fit drawing");
+  await tool("Text");
+  const oxygenPoint = await isotope.evaluate(text => {
+    const { x, y, width, height } = text.getExtentOfChar(2);
+    const p = new DOMPoint(x + width / 2, y + height / 2).matrixTransform(text.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.click(...oxygenPoint);
+  await field.waitFor();
+  const fittedField = await field.boundingBox();
+  await settings.click();
+  await mass.waitFor();
+  assert.equal(await mass.inputValue(), "18");
+  assert.deepEqual(await field.boundingBox(), fittedField);
+  assert.deepEqual(await overlaps(field), [], "the separate formula input should leave the lower ring visible");
+  assert.deepEqual(await overlaps(), [], "atom controls should use clear space at page fit");
+  assert.ok(await controls.evaluate(panel => panel.scrollHeight > panel.clientHeight));
+  await mass.fill("17");
+  await canvas.locator("text").filter({ hasText: /^17OH$/ }).waitFor();
+  assert.deepEqual(await overlaps(), [], "moving the controls should respect the live isotope preview");
+  assert.ok(await apply.evaluate(button => {
+    const rect = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+  }));
+  await screenshot(page, "atom-properties-at-page-fit.png");
+  await editor.getByRole("button", { name: "Cancel", exact: true }).click();
+  await editor.waitFor({ state: "detached" });
+  await isotope.waitFor();
+  assert.deepEqual(await chemistry(), expected);
+});
+
 test("preview a bond order change with the attached mechanism arrow refitted", async t => {
   const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
   const oxygen = [466, 310];
