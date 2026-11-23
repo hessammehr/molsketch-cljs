@@ -10,6 +10,7 @@
             [molsketch-cljs.formats.cdx-aromatic :as aromatic]
             [molsketch-cljs.formats.cdx-bond-display :as bond-display]
             [molsketch-cljs.formats.cdx-brackets :as bracket-format]
+            [molsketch-cljs.formats.cdx-double-position :as double-position]
             [molsketch-cljs.formats.cdx-label-alignment :as labels]
             [molsketch-cljs.formats.cdx-label-margins :as label-margins]
             [molsketch-cljs.formats.cdx-reaction-chords :as chords]
@@ -120,6 +121,7 @@
                                                                       (artwork-layers/tag-name? value)
                                                                       (aromatic/tag-name? value)
                                                                       (bond-display/tag-name? value)
+                                                                      (double-position/tag-name? value)
                                                                       (bracket-format/tag-name? value)
                                                                       (labels/tag-name? value)
                                                                       (label-margins/tag-name? value)
@@ -239,6 +241,7 @@
                                                          (artwork-layers/tag-bytes? data)
                                                          (aromatic/tag-bytes? data)
                                                          (bond-display/tag-bytes? data)
+                                                         (double-position/tag-bytes? data)
                                                          (bracket-format/tag-bytes? data)
                                                          (labels/tag-bytes? data)
                                                          (label-margins/tag-bytes? data)

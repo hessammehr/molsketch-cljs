@@ -76,6 +76,8 @@ The aldehyde sheet checks two orientations of lactaldehyde alongside propanal an
 
 The branched alkene sheet checks automatic stroke placement and explicit centring across E/Z geometries. The alkyl-chain fixture compares its continuous zigzag backbone and inset stroke against an independent ChemDraw SVG. The acyclic geometry sheet covers zero to four substituents. The angle matrix also checks axial continuity, separation, reflection, and endpoint reversal across 1,369 layouts. The private native SVG supplies 15 independent offset examples and 36 centred carbonyl controls.
 
+The automatic-butene files are ChemDraw 18 re-saves of the standalone editor's CDX and CDXML downloads. Both carry the resolved offset and an invisible bond tag. The tests verify the recovered Automatic setting, the E configuration and agreement with the native SVG. Separate controls change the stored offset or move a neighbouring atom to check that the imported position is preserved in those cases.
+
 The reflected fused artwork comes from a standalone indane and fishhook. An independent ChemDraw Flip Horizontal gives the same explicit double-stroke side, barb and angular sweep. The format tests compare its atom and arrow endpoint positions with the browser result after aligning their origins. The native SVG puts the shared inner stroke endpoints within 0.003 pt of the browser render.
 
 The fused ring with an exocyclic double bond comes from the standalone drawing with live brush switching. The ChemDraw 18 CDX re-save retains all ten atom positions and the 11 bond orders. The expected render records the single shared edge and the two exocyclic strokes.

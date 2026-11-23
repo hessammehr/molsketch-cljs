@@ -16,6 +16,7 @@
             [molsketch-cljs.formats.cdx-aromatic :as circular]
             [molsketch-cljs.formats.cdx-bond-display :as bond-display]
             [molsketch-cljs.formats.cdx-brackets :as bracket-format]
+            [molsketch-cljs.formats.cdx-double-position :as double-position]
             [molsketch-cljs.formats.cdx-groups :as layout]
             [molsketch-cljs.formats.cdx-label-alignment :as labels]
             [molsketch-cljs.formats.cdx-label-margins :as label-margins]
@@ -305,7 +306,8 @@
         query-order (query-orders order)
         display (if (= order 4096) :dative (get displays (number-prop object 0x601 0) :solid))
         topology (topology-by-code (number-prop object 0x606 0))
-        centre (reacting-centres (number-prop object 0x607 0))]
+        centre (reacting-centres (number-prop object 0x607 0))
+        side (double-position/read-side object)]
     (cond-> {:nodes #{a b} :ends ends :order (get bond-orders order 1)
              :display (if (and query-order (not (m/query-bond-displays display))) :solid display)}
       query-order (assoc :query-order query-order)
@@ -315,8 +317,7 @@
       (and centre (not (show-reaction-centre? object (not= false document-show-centre?))))
       (assoc :reaction-center-hidden? true)
       (and (not query-order) (prop object 0x602)) (assoc :display2 (if (= 1 (number-prop object 0x602 0)) :dash :solid))
-      (and (not query-order) (prop object 0x603))
-      (assoc :double-side (get {0 0 1 -1 2 1} (bit-and 255 (number-prop object 0x603 0)) 0)))))
+      (and (not query-order) (some? side)) (assoc :double-side side))))
 
 (defn read-stereo [tree incident orders]
   (stereo/read-memberships
@@ -820,6 +821,7 @@
             document (decorations/restore-triplets tree document symbol-attachments)
             document (label-margins/restore tree document)
             document (alternatives/read-definitions tree document)
+            document (double-position/restore tree document)
             free-arrows (reactions/read-free-arrows tree document)
             {:keys [schemes corrected-arrows restored-captions free-captions reoriented-maps? merged-routes?
                     legacy-retro-roles? ignored-reaction-steps kept-free-arrows restored-route-arrows restored-reagent-atoms]}
@@ -1067,7 +1069,7 @@
                    topology (assoc 0x606 (cdx/bytes topology 1))
                    centre (assoc 0x607 [centre] 0x60f [(if (:reaction-center-hidden? bond) 0 1)])
                    (some? (:display2 bond)) (assoc 0x602 (cdx/bytes (get {:solid 0 :dash 1} (:display2 bond)) 2))
-                   (some? (:double-side bond)) (assoc 0x603 (cdx/bytes (get {0 256 1 258 -1 257} (:double-side bond)) 2))
+                   (some? (:double-side bond)) (assoc 0x603 (double-position/explicit-position (:double-side bond)))
                    (get-in bond [:style :color]) (assoc 0x301 (cdx/bytes (color-id resources (get-in bond [:style :color])) 2)))}))
 
 (defn ordered-native-ports [document id {:keys [point port connections]} abbreviation]
@@ -1944,22 +1946,6 @@
                                   peers crossings)})]
     (update-in tree (conj (page-path tree) :children) into groups)))
 
-(defn write-automatic-double-positions [tree document]
-  (let [bonds (:bonds document)
-        centre (cdx/bytes 256 2)]
-    (letfn [(visit [{:keys [tag id children] :as object}]
-              (if-let [bond (when (= tag 0x8005) (bonds id))]
-                (if (some? (:double-side bond)) object
-                  (let [{:keys [side write-side?]} (when (and (= 2 (:order bond)) (not (m/crossed-double? bond)))
-                                                       (drawing/automatic-double-placement document bond))]
-                    (cond
-                      write-side? (assoc-in object [:properties 0x603] (cdx/bytes (if (neg? side) 257 258) 2))
-                      ;; A compacted source may have stored the previous automatic centre.
-                      (= centre (prop object 0x603)) (update object :properties dissoc 0x603)
-                      :else object)))
-                (cond-> object (seq children) (update :children #(mapv visit %)))))]
-      (visit tree))))
-
 (defn write-edited
   "Patch source objects in place; retain unrelated properties and document objects."
   [document]
@@ -2036,7 +2022,7 @@
           (fn [id bracket-id mark]
             (-> (object-tree document resources id (drawing/bracket-annotation document mark))
                 (update :children conj (bracket-format/annotation-tag bracket-id mark)))))
-        (write-automatic-double-positions document)
+        (double-position/project document)
         (spacing/write-bonds document)
         (labels/write document)
         (decorations/write-marks document previous-symbols #(color-id resources %))

@@ -10323,12 +10323,35 @@ test("making butane's middle bond double preserves the backbone by default", asy
   await canvas.press("Control+Shift+z");
   await waitForStroke(offset);
   assert.deepEqual(await lineGeometry(canvas), offset);
+  const automaticFiles = [];
+  for (const format of ["cdx", "cdxml", "svg"]) {
+    automaticFiles.push(await saveChainFixture(page, tools, "butane-automatic", format));
+  }
   await page.mouse.click(...at, { button: "right" });
   await menu.getByRole("menuitem", { name: "Single", exact: true }).waitFor();
   await page.keyboard.press("r");
   await menu.waitFor({ state: "detached" });
   await waitForStroke(manual);
   assert.deepEqual(await lineGeometry(canvas), manual);
+  const reopens = automaticFiles.map(source => [source, 0.0001]);
+  for (const format of ["cdx", "cdxml"]) {
+    const name = `native-automatic-butene.${format}`;
+    const buffer = await readFile(resolve(import.meta.dirname, `../fixtures/native/automatic-butene.${format}`));
+    reopens.push([{ name, mimeType: "application/octet-stream", buffer }, 0.01]);
+  }
+  for (const [source, tolerance] of reopens) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await page.getByRole("status").getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(3);
+    const strokes = await lineGeometry(canvas);
+    assert.equal(strokes.length, offset.length);
+    strokes.forEach((stroke, index) => stroke.forEach((value, axis) => near(value, offset[index][axis], tolerance)));
+    await page.mouse.click(...await midpoint(), { button: "right" });
+    assert.equal(await automatic.getAttribute("aria-checked"), "true");
+    await page.keyboard.press("Escape");
+    await menu.waitFor({ state: "detached" });
+  }
 });
 
 test("a double bond keeps a straight backbone connected by default", async t => {

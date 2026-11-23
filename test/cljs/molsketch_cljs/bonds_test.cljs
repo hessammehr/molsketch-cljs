@@ -9,6 +9,7 @@
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-bond-display :as bond-display]
+            [molsketch-cljs.formats.cdx-double-position :as double-position]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.emf :as emf]
             [molsketch-cljs.formats.molfile :as molfile]
@@ -637,7 +638,8 @@
     (doseq [[doc id] [[fresh fresh-id] [edited 5]]
             reopened [(-> doc cdxml/write cdxml/read)
                       (-> doc chemdraw/write cdx/write cdx/read chemdraw/read)]]
-      (is (= -1 (get-in reopened [:bonds id :double-side])))
+      (is (nil? (get-in reopened [:bonds id :double-side])))
+      (is (= -1 (drawing/double-side reopened (get-in reopened [:bonds id]))))
       (doseq [[expected actual] (map vector (rendered-lines doc id) (rendered-lines reopened id))]
         (is (< (endpoint-error expected actual) 0.001))))))
 
@@ -720,6 +722,52 @@
     (is (= 9 (count lines) (count native)))
     (doseq [line lines]
       (is (< (endpoint-error line (:ends (closest-stroke native line))) 0.006)))))
+
+(deftest automatic-double-position-retains-the-native-offset-and-the-editor-setting
+  (let [document (-> (assoc m/blank :nodes {1 {:pos [50 80]} 2 {:pos [62 87]}
+                                           3 {:pos [74 80]} 4 {:pos [86 87]}})
+                     (m/connect 1 2) (m/connect 2 3 {:order 2}) (m/connect 3 4))
+        target [:bonds 6]
+        id (second target)
+        side (drawing/double-side document (get-in document target))
+        xml (cdxml/write-for-transfer document)
+        tree (chemdraw/write-for-transfer document)
+        record #(get-in %1 (get-in %2 (conj target :cdx-path)))
+        saved-bond (record tree (chemdraw/read tree))
+        saved-side #(get-in % (conj target :double-side))
+        native-xml (cdxml/read xml)
+        binary (fn [doc] (chemdraw/read (cdx/read (chemdraw/write-binary doc))))
+        fixed (m/edit-bond native-xml id {:double-side side})
+        joined (update native-xml :bonds dissoc 7)
+        native-centred (cdxml/read (str/replace xml #"DoublePosition=\"(?:Left|Right)\"" "DoublePosition=\"Center\""))
+        native-moved (cdxml/read (str/replace xml #"p=\"50 80\"" "p=\"50 94\""))]
+    (is (#{-1 1} side))
+    (is (= side (double-position/read-side saved-bond)))
+    (is (= 1 (count (filter #(double-position/tag-bytes? (get-in % [:properties 0x8])) (:children saved-bond)))))
+    (doseq [reopened [native-xml (binary document) (cdxml/read (cdxml/write-for-transfer native-xml))]]
+      (is (nil? (saved-side reopened)))
+      (is (= (rendered-lines document id) (rendered-lines reopened id))))
+    (is (= side (saved-side (binary fixed))))
+    (let [reopened (binary joined)
+          source (record (get-in reopened [:cdx-source :tree]) reopened)]
+      (is (nil? (double-position/read-side source)))
+      (is (not-any? #(double-position/tag-bytes? (get-in % [:properties 0x8])) (:children source))))
+    (is (= 0 (saved-side native-centred)))
+    (is (= side (saved-side native-moved)))))
+
+(deftest automatic-double-position-survives-both-native-saves
+  (let [root "test/fixtures/native/automatic-butene"
+        native (native-bond-strokes (str root ".svg"))
+        xml (cdxml/read (fs/readFileSync (str root ".cdxml") "utf8"))
+        binary (chemdraw/read (cdx/read (fs/readFileSync (str root ".cdx"))))]
+    (doseq [document [xml binary]]
+      (let [bond (get-in document [:bonds 5])
+            lines (mapcat #(rendered-lines document %) (keys (:bonds document)))]
+        (is (nil? (:double-side bond)))
+        (is (= -1 (drawing/double-side document bond)))
+        (is (= 4 (count lines) (count native)))
+        (doseq [line lines]
+          (is (< (endpoint-error line (:ends (closest-stroke native line))) 0.012)))))))
 
 (deftest private-reference-centred-carbonyls
   (when-let [source (.-MOLSKETCH_REFERENCE_CDXML js/process.env)]
