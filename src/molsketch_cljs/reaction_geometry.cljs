@@ -629,6 +629,11 @@
 (defn imported-reagent-target [document point]
   (condition-destination-at document (condition-destinations document) point nil {}))
 
+(defn nearby-caption-target [document point radius]
+  (when-let [{:keys [path role arrow contact]}
+             (condition-destination-at document (condition-destinations document) point nil {:pointer-radius radius})]
+    {:step path :side role :arrow arrow :contact contact}))
+
 (defn place-imported-reagent [document {:keys [role] :as target} atoms]
   (if-let [source (reagent-source document [] atoms)]
     (place-linked-condition document source target role)

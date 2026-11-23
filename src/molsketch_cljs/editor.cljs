@@ -3132,6 +3132,7 @@
             (assoc state :cursor point :symbol-hover symbol
                    :ring-interior-hover ring :hover (when-not ring hit)))
           :plus (assoc state :cursor point :hover nil)
+          :text (assoc state :cursor point :hover (target state point true) :message nil)
           :shape (assoc state :cursor point
                         :hover (when (brackets/shapes (:shape-brush state)) (bracket-target state point)))
           :ring (cond-> (assoc state :cursor point :hover (ring-target state point))
@@ -3242,7 +3243,7 @@
           (update :pointer-modifiers merge modifiers)
           (hover-template (:template-point state) modifiers))
       (= :bridge (:tool state)) (refresh-bridge state modifiers)
-      (or (#{:ring :plus} (:tool state)) (curved-arrow-tool? state)) (update state :pointer-modifiers merge modifiers)
+      (or (#{:ring :plus :text} (:tool state)) (curved-arrow-tool? state)) (update state :pointer-modifiers merge modifiers)
       :else state)))
 
 (defn finish-bridge-drag [state point modifiers moved?]
@@ -3644,6 +3645,18 @@
 
 (defn condition-target [document [kind id]]
   (when (= kind :objects) (reaction-geometry/condition-target document id)))
+
+(defn- caption-condition-at [state point item]
+  (let [doc (document state)]
+    (if item
+      (condition-target doc item)
+      (when point
+        (reaction-geometry/nearby-caption-target
+         doc point (min (get-in doc [:style :bond-length]) (/ 26 (get-in state [:view :zoom]))))))))
+
+(defn caption-condition-hover [state]
+  (when (and (= :text (:tool state)) (not (editing? state)) (not (get-in state [:pointer-modifiers :alt])))
+    (caption-condition-at state (pointer-position state) (:hover state))))
 
 (defn unlink-condition [state item]
   (let [doc (document state)
@@ -4176,20 +4189,20 @@
 (defn begin-text-at [state point modifiers]
   (if (:alt modifiers)
     (begin-caption state point nil)
-    (let [[kind :as item] (target state point)
+    (let [[kind :as item] (target state point true)
           doc (document state)]
       (if-let [id (math-id doc item)]
         (begin-math-edit state point id)
         (if (= kind :nodes)
           (begin-atom-edit (assoc state :hover item) point)
-          (begin-caption state point (caption-id doc item) (condition-target doc item)))))))
+          (begin-caption state point (caption-id doc item) (caption-condition-at state point item)))))))
 
 (defn text-shortcut [state]
   (let [point (pointer-position state)
-        item (when point (target state point))
+        item (when point (target state point true))
         armed (assoc state :tool :text :message nil)
         doc (document state)
-        condition (condition-target doc item)
+        condition (caption-condition-at state point item)
         formula (math-id doc item)]
     (cond
       (= :nodes (first item)) (begin-atom-edit (assoc armed :hover item) point)

@@ -30112,7 +30112,7 @@ test("place a condition directly on each step of a drawn route", async t => {
 
   await tool("Text");
   await page.mouse.move(...await onShaft(0));
-  await page.getByRole("status").getByText("Click to add a reaction condition", { exact: false }).waitFor();
+  await page.getByRole("status").getByText(/Click to add a condition above the arrow/).waitFor();
   await page.mouse.click(...await onShaft(0));
   await entry.fill("Oxidation");
   const firstBox = await first.boundingBox();
@@ -30363,9 +30363,9 @@ test("edit a linked condition inside an SVG opening and move clear of its painte
     return [point.x, point.y];
   });
   const short = canvas.getByText("Heat", { exact: true });
-  const addShort = async () => {
+  const addShort = async (offset = 0) => {
     await tool("Text");
-    await page.mouse.click(...shaftPoint);
+    await page.mouse.click(shaftPoint[0], shaftPoint[1] + offset);
     const dialog = page.getByRole("dialog", { name: "Add reaction condition", exact: true });
     await dialog.getByRole("textbox", { name: "Reaction condition" }).fill("Heat");
     await dialog.getByRole("button", { name: "Place", exact: true }).click();
@@ -30392,7 +30392,7 @@ test("edit a linked condition inside an SVG opening and move clear of its painte
   const panel = canvas.locator("[data-svg-artwork]");
   await panel.waitFor();
   const panelPosition = await panel.getAttribute("transform");
-  await addShort();
+  await addShort(-20);
   near((await short.boundingBox()).y, baseline.y, 0.05);
   if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await saveChainFixture(page, tools, "condition-under-svg-rim", "svg");
 
@@ -30665,6 +30665,89 @@ test("edit a linked reaction condition in place and keep long text clear", async
       Math.min(...edges.map(edge => edge.getBoundingClientRect().top)));
     assert.ok(reopened.y + reopened.height < top, `${name} brought the edited caption onto the rings`);
     await check();
+  }
+});
+
+test("place a reaction condition on the side pointed to with Text", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  await tool("Benzene");
+  for (const x of [140, 480, 820]) await click(x, 290);
+  await tool("5-ring");
+  await drag([471, 259], [471, 221]);
+  await countBonds(22);
+  await tool("Arrow");
+  for (const x of [140, 480]) await drag([x, 290], [x + 340, 290]);
+
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const midpoints = await shafts.evaluateAll(paths => paths.map(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  }));
+  assert.equal(midpoints.length, 2);
+  const position = (step, offset) => [midpoints[step][0], midpoints[step][1] + offset];
+  const marker = canvas.locator("[data-condition-placement]");
+  const condition = page.getByRole("dialog", { name: "Add reaction condition" });
+  const entry = condition.getByRole("textbox", { name: "Reaction condition" });
+  await tool("Text");
+  await page.mouse.move(...position(0, 20));
+  await marker.waitFor({ state: "attached" });
+  assert.equal(await marker.getAttribute("data-condition-placement"), "below");
+  await page.keyboard.down("Alt");
+  await marker.waitFor({ state: "detached" });
+  await page.keyboard.up("Alt");
+  await marker.waitFor({ state: "attached" });
+  await screenshot(page, "point-to-place-condition.png");
+  await page.mouse.click(...position(0, 20));
+  await entry.fill("H2O");
+  await entry.press("Enter");
+  await condition.waitFor({ state: "detached" });
+
+  await page.mouse.move(...position(1, -20));
+  await marker.waitFor({ state: "attached" });
+  assert.equal(await marker.getAttribute("data-condition-placement"), "above");
+  await page.getByRole("status").getByText(/Click to add a condition above the arrow/).waitFor();
+  await canvas.press("t");
+  await entry.fill("Heat");
+  await entry.press("Enter");
+  await condition.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await canvas.getByText("Heat", { exact: true }).waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await canvas.getByText("Heat", { exact: true }).waitFor();
+
+  await page.keyboard.down("Alt");
+  await page.mouse.click(...position(1, 20));
+  await page.keyboard.up("Alt");
+  const free = page.getByRole("dialog", { name: "Place caption" });
+  await free.getByRole("textbox", { name: "Caption" }).fill("Note");
+  await free.getByRole("button", { name: "Place", exact: true }).click();
+  await free.waitFor({ state: "detached" });
+  const water = canvas.getByText("H2O", { exact: true });
+  await water.click();
+  const edit = page.getByRole("dialog", { name: "Edit caption" });
+  await edit.getByRole("textbox", { name: "Caption" }).press("Escape");
+  await edit.waitFor({ state: "detached" });
+  await screenshot(page, "conditions-on-a-two-step-route.png");
+
+  const save = format => saveChainFixture(page, tools, "condition-at-pointer", format);
+  const checkRoles = buffer => {
+    const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+    const texts = new Map(Array.from(xml.getElementsByTagName("t"), n => [n.getAttribute("id"), n.textContent]));
+    const steps = Array.from(xml.getElementsByTagName("step"));
+    assert.deepEqual(steps.map(step => ["Above", "Below"].map(side =>
+      texts.get(step.getAttribute(`ReactionStepObjects${side}Arrow`)))), [[undefined, "H2O"], ["Heat", undefined]]);
+    assert.equal(steps[0].getAttribute("ReactionStepProducts"), steps[1].getAttribute("ReactionStepReactants"));
+    assert.ok([...texts.values()].includes("Note"));
+  };
+  for (const format of ["cdxml", "svg", "cdx"]) {
+    const file = await save(format);
+    if (format === "cdxml") checkRoles(file.buffer);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(22);
+    const reopened = await saveChainFixture(page, tools, `condition-at-pointer-reopened-${format}`, "cdxml");
+    checkRoles(reopened.buffer);
   }
 });
 

@@ -1380,6 +1380,8 @@
                   ^{:key item} [:g {:data-arrow-artwork id} (assoc-in shape [1 :stroke] "#A86B00")])))
    (when-let [{[x y] :contact :keys [role]} condition-drop]
      [:circle {:cx x :cy y :r (/ 5 zoom) :data-condition-drop (name role)}])
+   (when-let [[x y] (get-in state [:caption-condition :contact])]
+     [:circle {:cx x :cy y :r (/ 5 zoom) :data-condition-placement (name (get-in state [:caption-condition :side]))}])
    (when-let [id (get-in state [:gesture :connect-to])]
      (let [zoom (get-in state [:view :zoom])
            {:keys [runs] [[left top] [right bottom]] :box} (drawing/label-layout document id)
@@ -3324,9 +3326,8 @@
                           :else "Click to add this product")
                         " · Shift places a free plus sign")
               :else "Click between molecules to place the plus sign · Esc to cancel"))
-    :text (if (and (not (get-in state [:pointer-modifiers :alt]))
-                   (editor/condition-target (editor/document state) (:hover state)))
-            "Click to add a reaction condition · Alt-click for a free caption"
+    :text (if-let [{:keys [side]} (:caption-condition state)]
+            (str "Click to add a condition " (name side) " the arrow · Alt-click for a free caption")
             "Click an atom to edit its label · Click blank space for a caption")
     :math "Click to place or edit a LaTeX formula"
     :chain "Drag to draw a chain · Shift flips · Alt frees the angle"
@@ -3555,7 +3556,8 @@
 (defn editor-view [{:keys [app-state svg-element attach-canvas id-prefix] :as session} label]
   (let [state @app-state
         state (assoc state :ring-preview (editor/ring-preview state) :curve-start (editor/curve-start-contact state)
-                     :plus-preview (editor/plus-preview state) :bond-hover-preview (editor/bond-hover-preview state))
+                     :plus-preview (editor/plus-preview state) :bond-hover-preview (editor/bond-hover-preview state)
+                     :caption-condition (editor/caption-condition-hover state))
         document (editor/document state)
         existing-bond-preview (when (get-in state [:bond-hover-preview :existing?]) (:bond-hover-preview state))
         atom-input (when (:atom-edit state) (atom-input-layout state))
