@@ -76,7 +76,7 @@ Pass `--properties` to the headless CLI to add `molecular-properties` to the sna
 | `set-equilibrium` | `id` of an existing equilibrium arrow and one or both of `equilibrium-ratio` and `shaft-spacing` |
 | `insert` | `text`, optional `filename` hint, `offset:[0,0]`, `atoms` or `bonds` alias arrays, `link-steps:true` to assemble matching reaction SMILES records, and `match-style:true` to adopt drawing dimensions and fonts while retaining source colours |
 | `translate` | `delta:[dx,dy]`, optional `items`. With Follow molecules, the arrow ends track the nearest participants and linked plus signs track their neighbouring pairs. Set `follow-conditions:true` to carry exclusive conditions when moving the arrow itself. A move that would take an attached mechanism arrow across nearby ink is rejected. Set `allow-overlap:true` for deliberate overlap. |
-| `rotate` | `angle`, optional `items`, `center` (default selected bounds center) |
+| `rotate` | `angle`, optional `items`, `center` (default selected bounds center), and `allow-overlap` for deliberate crossings with an attached mechanism arrow |
 | `rotate-branch` | Attachment `bond` ID or alias, `angle`, and optional `fixed` atom ID or alias. Rotates one side of a non-ring single bond around its stationary end. |
 | `reflect-branch` | Attachment `bond` ID or alias and optional `fixed` atom ID or alias. Mirrors the opposite branch across the bond while checking stereochemistry. Both ends stay in place. |
 | `resize-bond` | `bond` ID or alias and `length` in points. Moves the smaller branch along the bond axis. Pass a `fixed` atom ID or alias to choose its stationary end. For a ring bond, omit `fixed` to scale the molecule about the bond midpoint. Multiple strokes keep their spacing in points. |

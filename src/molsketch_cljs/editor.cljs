@@ -3155,20 +3155,22 @@
 
 (defn preview-transform [state gesture point modifiers]
   (let [{:keys [base selection frame grip start]} gesture
-        state (update state :gesture dissoc :error :on-pivot? :preview :transformation)]
+        state (update state :gesture dissoc :error :on-pivot? :preview :transformation :curve-obstacles)]
     (if-let [{:keys [pivot operation value] :as transform} (arrange/frame-transform frame grip start point modifiers)]
       (try
         (let [preview (case operation
-                        :rotate (arrange/rotate base selection value pivot)
+                        :rotate (arrange/rotate base selection value pivot {:allow-overlap? (:align modifiers)})
                         :scale (arrange/scale base selection value pivot)
                         :wrap (arrange/wrap-caption base selection value)
                         :stretch (brackets/stretch-pair base (:pair frame) value pivot)
                         :resize-shape (arrange/resize-shape base (get-in frame [:shape :item]) value pivot))]
           (update state :gesture assoc :transformation transform :preview preview))
         (catch :default error
-          (if (= :mechanism-clearance (:feature (ex-data error)))
-            (assoc-in state [:gesture :error] (.-message error))
-            (throw error))))
+          (let [{:keys [feature obstacles]} (ex-data error)]
+            (if (= :mechanism-clearance feature)
+              (update state :gesture assoc :curve-obstacles obstacles
+                      :error (cond-> (.-message error) obstacles (str " · ⌘/Ctrl allows overlap")))
+              (throw error)))))
       (assoc-in state [:gesture :on-pivot?] true))))
 
 (defn transform-status [state]

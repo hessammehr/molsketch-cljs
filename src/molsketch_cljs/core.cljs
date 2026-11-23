@@ -621,7 +621,12 @@
     :template (swap! app-state editor/rotate-template angle)
     :bridge (let [length (+ (:bridge-length @app-state 1) (if (pos? angle) -1 1))]
               (swap! app-state editor/bridge-option :bridge-length (min bridges/max-atoms (max 1 length))))
-    (swap! app-state editor/commit (arrange/rotate (current session) (:selection @app-state) angle nil))))
+    (try
+      (swap! app-state editor/commit (arrange/rotate (current session) (:selection @app-state) angle nil))
+      (catch :default error
+        (if (= :mechanism-clearance (:feature (ex-data error)))
+          (swap! app-state assoc :message (.-message error))
+          (throw error))))))
 
 (def modifier-keys #{"Alt" "Shift" "Meta" "Control"})
 

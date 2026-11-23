@@ -27239,6 +27239,143 @@ test("move an attached molecule past an obstructed mechanism arrow", async t => 
   }
 });
 
+test("rotate both ends of a mechanism arrow clear of a stationary bond", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  const fixture = resolve(import.meta.dirname, "../fixtures/transfer/mechanism-between-neighbouring-bonds.cdxml");
+  const status = page.getByRole("status");
+  const layer = canvas.locator("[data-canvas-layer]");
+  const shaft = layer.locator('path[fill="none"][stroke-width]');
+  const blocked = canvas.locator("[data-curve-bond] line").first();
+  const error = "The mechanism arrow would cross a bond";
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles(fixture);
+  await status.getByText(/Opened mechanism-between-neighbouring-bonds/).waitFor();
+  await countBonds(6);
+  await shaft.waitFor();
+  const original = await shaft.getAttribute("d");
+  const bonds = await lineGeometry(canvas);
+  const endpoint = index => layer.locator("[data-bond] line").nth(index).evaluate(line => {
+    const p = new DOMPoint(line.x1.baseVal.value, line.y1.baseVal.value).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const frame = canvas.locator("[data-transform-frame] polygon");
+  const selectBothMolecules = async () => {
+    const carbonyl = await endpoint(0);
+    const donor = await endpoint(4);
+    await page.mouse.dblclick(...carbonyl);
+    await frame.waitFor();
+    await page.keyboard.down("Shift");
+    await page.mouse.dblclick(...donor);
+    await page.keyboard.up("Shift");
+    await page.waitForFunction(([left, right]) => {
+      const box = document.querySelector("[data-transform-frame] polygon")?.getBoundingClientRect();
+      return box && box.left < left && box.right > right;
+    }, [donor[0], carbonyl[0]]);
+  };
+  await selectBothMolecules();
+  const { x, y, width, height } = await frame.boundingBox();
+  const centre = [x + width / 2, y + height / 2];
+  const pivot = await layer.evaluate((layer, [x, y]) => {
+    const point = new DOMPoint(x, y).matrixTransform(layer.getScreenCTM().inverse());
+    return [point.x, point.y];
+  }, centre);
+  const grip = await canvas.locator('[data-transform-handle="rotate"]').boundingBox();
+  const start = [grip.x + grip.width / 2, grip.y + grip.height / 2];
+  const radius = centre[1] - start[1];
+  const turn = degrees => {
+    const radians = degrees * Math.PI / 180;
+    return page.mouse.move(centre[0] + radius * Math.sin(radians), centre[1] - radius * Math.cos(radians));
+  };
+  const begin = async () => {
+    await page.mouse.move(...start);
+    await page.mouse.down();
+    await turn(75);
+    await blocked.waitFor({ state: "attached" });
+  };
+  await begin();
+  await status.getByText(new RegExp(error + ".*allows overlap")).waitFor();
+  assert.equal(await shaft.getAttribute("d"), original);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  await screenshot(page, "mechanism-rotation-blocked.png");
+  await page.keyboard.down("Control");
+  await blocked.waitFor({ state: "detached" });
+  await status.getByText("Rotation -75°", { exact: true }).waitFor();
+  assert.notEqual(await shaft.getAttribute("d"), original);
+  await page.keyboard.up("Control");
+  await blocked.waitFor({ state: "attached" });
+  await page.mouse.up();
+  await blocked.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  assert.equal(await shaft.getAttribute("d"), original);
+
+  await begin();
+  await turn(120);
+  await status.getByText("Rotation -120°", { exact: true }).waitFor();
+  const turned = await lineGeometry(canvas);
+  const rotated = await shaft.getAttribute("d");
+  assert.notEqual(rotated, original);
+  assert.notDeepEqual(turned.slice(0, 5), bonds.slice(0, 5));
+  assert.deepEqual(turned.slice(5), bonds.slice(5));
+  await page.mouse.up();
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  assert.equal(await shaft.getAttribute("d"), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), turned);
+  await screenshot(page, "mechanism-rotation-clear.png");
+
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  await selectBothMolecules();
+  await canvas.press("ControlOrMeta+Shift+k");
+  const panel = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await panel.getByLabel("Drawing snapshot").inputValue());
+  const apply = panel.getByRole("button", { name: "Apply commands" });
+  const preview = async (angle, options = {}) => {
+    const plan = { version: 1, base: snapshot.revision,
+      commands: [{ op: "rotate", angle, center: pivot, ...options }] };
+    await panel.getByLabel("Command plan").fill(JSON.stringify(plan));
+    await panel.getByRole("button", { name: "Preview commands" }).click();
+  };
+  await preview(-75);
+  await panel.getByRole("alert").getByText(new RegExp(error)).waitFor();
+  assert.equal(await apply.isDisabled(), true);
+  await preview(-75, { "allow-overlap": true });
+  await panel.getByRole("img", { name: "After commands" }).waitFor();
+  assert.equal(await shaft.getAttribute("d"), original);
+  await preview(-120);
+  await panel.getByRole("img", { name: "After commands" }).waitFor();
+  await apply.click();
+  await panel.getByRole("button", { name: "Close drawing commands" }).click();
+  (await lineGeometry(canvas)).forEach((line, i) => line.forEach((value, j) => near(value, turned[i][j], 0.00005)));
+
+  const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+  if (folder) await writeFile(resolve(folder, "rotate-mechanism-plan.json"), JSON.stringify({
+    version: 1, commands: [{ op: "rotate", angle: -120, center: pivot, items: snapshot.selection }],
+  }));
+
+  const save = format => saveChainFixture(page, tools, "rotated-mechanism-clear-of-bonds", format);
+  const identity = "CC.CC.CC(C)=O.C[O-]";
+  const length = await shaft.evaluate(path => path.getTotalLength());
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(6);
+    near(await shaft.evaluate(path => path.getTotalLength()), length, 0.05);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+    const { buffer } = await save("cdxml");
+    const arrow = new DOMParser().parseFromString(buffer.toString(), "application/xml").getElementsByTagName("arrow")[0];
+    const tags = [...arrow.getElementsByTagName("objecttag")].map(tag => tag.getAttribute("Name"));
+    assert.ok(tags.some(tag => tag.startsWith("/molsketch/arrow-anchor/from/")));
+    assert.ok(tags.some(tag => tag.startsWith("/molsketch/arrow-anchor/to/")));
+  }
+});
+
 async function checkMechanismBend(t, obstacle) {
   const context = await drawing(t);
   const { page, canvas, tools, tool, point, drag, click, countBonds } = context;

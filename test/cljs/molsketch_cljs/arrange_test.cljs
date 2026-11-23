@@ -25,6 +25,33 @@
 
 (defn close? [a b] (< (abs (- a b)) 1e-6))
 
+(deftest rotation-checks-the-paint-of-a-carried-mechanism-arrow
+  (let [path "test/fixtures/transfer/mechanism-between-neighbouring-bonds.cdxml"
+        document (cdxml/read (fs/readFileSync path "utf8"))
+        [id arrow] (first (:objects document))
+        atoms (into #{} (mapcat #(m/component document %))
+                    (m/selection-nodes document (map :item (vals (:anchors arrow)))))
+        selected (m/molecular-items document atoms)
+        pivot (arrange/placement-center document selected)
+        colliding (arrange/rotate document selected -75 pivot {:allow-overlap? true})
+        clear (arrange/rotate document selected -120 pivot)
+        rotated-arrow #(get-in % [:objects id])
+        stationary #(apply dissoc (:nodes %) atoms)]
+    (is (seq (mechanism-arrows/new-obstructions document arrow colliding (rotated-arrow colliding))))
+    (is (nil? (mechanism-arrows/new-obstructions document arrow clear (rotated-arrow clear))))
+    (is (= (:anchors arrow) (:anchors (rotated-arrow clear)) (:anchors (rotated-arrow colliding))))
+    (is (= (stationary document) (stationary colliding) (stationary clear)))
+    (is (thrown-with-msg? js/Error #"The mechanism arrow would cross a bond"
+                          (arrange/rotate document selected -75 pivot)))
+    (is (thrown-with-msg? js/Error #"The mechanism arrow would cross a bond"
+                          (arrange/transform document selected
+                            {:angle -75 :at (arrange/placement-center colliding selected)})))
+    (let [at [420 300]
+          placed (arrange/transform document selected {:angle -75 :at at})]
+      (is (< (v/distance at (arrange/placement-center placed selected)) 1e-6))
+      (is (= (stationary document) (stationary placed)))
+      (is (= (:anchors arrow) (:anchors (rotated-arrow placed)))))))
+
 (deftest atom-alignment-moves-the-entire-group-on-one-axis
   (let [document (-> ethanol
                      (assoc-in [:nodes 6] {:elem :N :pos [90 23]})

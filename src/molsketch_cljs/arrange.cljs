@@ -258,7 +258,7 @@
                   (if condition (reaction-geometry/refit-caption document id caption condition) caption))))
     document))
 
-(defn rotate [document selection angle origin & [stationary]]
+(defn- rotate-artwork [document selection angle origin stationary]
   (if (zero? angle) document
     (let [origin (or origin (center (bounds document selection)))
           f #(v/transform-with-origin (fn [p] (v/rotate-degrees p angle)) % origin)]
@@ -271,6 +271,11 @@
               rotated (transform-artwork document items f stationary)
               ids (m/selection-nodes document items)]
           (mechanism-arrows/refit-transformed-anchors document (drawing/reflow-imported-labels document rotated ids)))))))
+
+(defn rotate [document selection angle origin & [{:keys [stationary allow-overlap?]}]]
+  (let [rotated (rotate-artwork document selection angle origin stationary)]
+    (when-not allow-overlap? (mechanism-arrows/check-moved-arrow-clearance document rotated))
+    rotated))
 
 (defn- complete-bond-artwork [document bond components]
   (loop [selection (m/expand-selection document #{[:bonds bond]})]
@@ -308,7 +313,7 @@
           reach (-> axis (v/rotate-degrees turn) (v/scale (* factor 0.8)))
           aligned (cond
                     (> (abs (- factor 1)) 1e-9) (scale document selected factor midpoint stationary)
-                    (> (abs turn) 1e-9) (rotate document selected turn midpoint stationary)
+                    (> (abs turn) 1e-9) (rotate document selected turn midpoint {:stationary stationary})
                     :else document)]
       (cond-> {:document aligned :selection selected :reference-bond (:ends target)
                :guide {:ends [(v/displacement reach midpoint) (v/translate midpoint reach)]}}
@@ -992,7 +997,7 @@
   (if (zero? angle) document
     (let [selection (into #{} (map #(vector :nodes %)) atoms)
           origin (get-in document [:nodes fixed :pos])
-          rotated (rotate document selection angle origin)]
+          rotated (rotate-artwork document selection angle origin nil)]
       (drawing/reflow-imported-labels document rotated #{fixed}))))
 
 (defn branch-clearance [document {:keys [fixed atoms]}]
@@ -1050,12 +1055,14 @@
   (let [selection (m/expand-selection document selection)
         pivot (placement-center document selection)
         scaled (mechanism-arrows/refit-transformed-anchors document (scale-artwork document selection factor pivot nil))
-        result (rotate scaled selection (mod angle 360) pivot)
+        result (rotate-artwork scaled selection (mod angle 360) pivot nil)
         delta (v/displacement (placement-center result selection) (or at pivot))]
     (when-not (every? js/Number.isFinite delta)
       (throw (ex-info "The transform exceeds the drawing’s coordinate range" {})))
-    (mechanism-arrows/refit-transformed-anchors document
-      (if (every? zero? delta) result (translate result selection delta)) {:require-clearance? true})))
+    (let [moved (if (every? zero? delta) result (translate result selection delta {:allow-overlap? true}))
+          final (mechanism-arrows/refit-transformed-anchors document moved {:require-clearance? true})]
+      (mechanism-arrows/check-moved-arrow-clearance document final)
+      final)))
 
 (defn- box-frame [[l t r b :as box] zoom pair & [to-world grip-operation]]
   (let [point (or to-world
