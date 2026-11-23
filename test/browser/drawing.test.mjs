@@ -30497,7 +30497,7 @@ test("carry a conserved atom map through an intermediate and flag an ambiguous p
   assert.equal(initialPairs.length, 4);
   const checkedMapping = async () => {
     const xml = parse((await save("cdxml")).buffer);
-    const steps = [...xml.getElementsByTagName("step")];
+    const steps = [...xml.getElementsByTagName("step")].filter(step => step.hasAttribute("ReactionStepArrows"));
     assert.equal(steps.length, 2);
     const oxygenIds = new Set([...xml.getElementsByTagName("n")].filter(node => node.getAttribute("Element") === "8")
       .map(node => node.getAttribute("id")));
@@ -30546,13 +30546,22 @@ test("carry a conserved atom map through an intermediate and flag an ambiguous p
   await commands.getByRole("button", { name: "Apply commands" }).click();
   await commands.getByRole("button", { name: "Close drawing commands" }).click();
   await checkedMapping();
-  for (const format of ["svg", "cdx", "cdxml"]) {
-    const exported = await save(format);
+  const reopen = async (drawingFile, name) => {
     await tools.getByText("File", { exact: true }).click();
-    await tools.locator("input[type=file]").setInputFiles(exported);
-    await status.getByText(`Opened ${exported.name}`, { exact: false }).waitFor();
+    await tools.locator("input[type=file]").setInputFiles(drawingFile);
+    await status.getByText(`Opened ${name}`, { exact: false }).waitFor();
     await countBonds(21);
     await checkedMapping();
+  };
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const exported = await save(format);
+    await reopen(exported, exported.name);
+  }
+  for (const format of ["cdx", "cdxml"]) {
+    const name = `mapped-intermediate-resaved.${format}`;
+    await reopen(resolve(import.meta.dirname, "../fixtures/native", name), name);
+    const reaction = (await save("smiles")).buffer.toString().trim();
+    assert.equal(reaction, "C1CCC([OH:1])CC1>>C1CCC([OH:1])CC1\nC1CCC([OH:1])CC1>>C1CCC(=[O:1])CC1");
   }
 });
 

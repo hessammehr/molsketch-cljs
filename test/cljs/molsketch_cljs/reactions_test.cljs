@@ -1865,6 +1865,32 @@
     (is (= 2 (count (:reactants (last (steps mapped))))))
     (is (= [pair] (:manual-map (last (steps mapped)))))))
 
+(deftest chem-draw-resave-preserves-automatic-maps-through-an-intermediate
+  (let [fixture "test/fixtures/native/mapped-intermediate-resaved"
+        binary (chemdraw/read (cdx/read (fs/readFileSync (str fixture ".cdx"))))
+        xml (cdxml/read (fs/readFileSync (str fixture ".cdxml") "utf8"))
+        expected [[[13 41]] [[41 27]]]
+        pair [41 27]
+        steps reaction-smiles/steps]
+    (doseq [document [binary xml]]
+      (let [raw (native-steps (get-in document [:cdx-source :tree]))
+            [upstream downstream] (steps document)
+            uses-arrow? #(seq (native-reactions/native-ids % :arrows))
+            edited (m/map-scheme-steps document #(if (= (:id downstream) (:id %))
+                                                  (reactions/remove-pair % pair) %))]
+        ;; ChemDraw reverses the second pair in both formats and emits a page-level map.
+        (is (= #{[13 41] [27 41] [13 27]} (into #{} (map #(native-reactions/native-ids % :auto-map)) raw)))
+        (is (= [[13 27]] (mapv #(native-reactions/native-ids % :auto-map) (remove uses-arrow? raw))))
+        (is (= 2 (count (steps document))))
+        (is (= expected (mapv :auto-map (steps document)) (mapv :atom-map (steps document))))
+        (is (every? (comp empty? :manual-map) (steps document)))
+        (is (= (:products upstream) (:reactants downstream)))
+        (is (= 21 (count (:nodes document)) (count (:bonds document))))
+        (is (= 1 (count (filter #(= 2 (:order %)) (vals (:bonds document))))))
+        (doseq [reopened [(chemdraw/read (chemdraw/write edited)) (cdxml/read (cdxml/write edited))]]
+          (is (= [[[13 41]] []] (mapv :auto-map (steps reopened))))
+          (is (= [[[13 41]] []] (mapv :atom-map (steps reopened)))))))))
+
 (deftest native-retarget-resave-keeps-the-assigned-products
   (async done
     (let [load #(cdxml/read (fs/readFileSync (str "test/fixtures/" % "/retargeted-reaction.cdxml") "utf8"))
