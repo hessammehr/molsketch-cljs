@@ -764,6 +764,20 @@
     (is (= :retrosynthetic (:arrow-type reopened-arrow)))
     (is (not (zero? (get-in reopened-arrow [:arc :angle]))))))
 
+(deftest carrying-atom-pairs-through-an-intermediate-keeps-the-original-correspondence
+  (let [isotope {:elem :O :isotope 18}
+        oxygen {:elem :O}
+        document (assoc m/blank :nodes {1 isotope 2 oxygen 3 isotope 4 oxygen 5 isotope 6 oxygen})
+        upstream {:reactants [[1] [2]] :products [[3 4]]}
+        downstream {:reactants [[3 4]] :products [[5] [6]]}
+        split #(mapping/through-intermediate document % upstream downstream)
+        lost {:upstream [] :downstream [] :unresolved 2}]
+    (is (= {:upstream [[1 3] [2 4]] :downstream [[3 5] [4 6]] :unresolved 0}
+           (split {:atom-map [[1 5] [2 6]] :manual-map [[1 5]]})))
+    (is (= lost (split {:manual-map [[1 6] [2 5]]})))
+    (is (= lost (split {:atom-map [[1 5]] :manual-map [[2 5]]})))
+    (is (nil? (split {})))))
+
 (deftest inserting-an-intermediate-keeps-separators-roles-and-later-steps
   (doseq [type [:normal :retrosynthetic]]
     (let [[from to] (if (= type :retrosynthetic) [[221 60] [99 60]] [[99 60] [221 60]])
@@ -782,7 +796,8 @@
                             {:arrows [11] :reactants [[4]] :products [[6]] :atom-map [[4 6]]}])
           [before later] (get-in base [:schemes scheme])
           target (geometry/prepare-step-edit base 10)
-          {updated :document new-arrow :arrow error :error} (geometry/insert-intermediate base target #{5})
+          {updated :document new-arrow :arrow error :error notice :mapping-notice}
+          (geometry/insert-intermediate base target #{5})
           [first-step inserted final-step] (get-in updated [:schemes scheme])
           obstructed (assoc-in base [:nodes 7] {:elem :Cl :pos [194 95]})
           blocked (geometry/insert-intermediate obstructed (geometry/prepare-step-edit obstructed 10) #{5})
@@ -798,6 +813,7 @@
       (is (= [{:object 14}] (:above first-step)))
       (is (empty? (:above inserted)))
       (is (empty? (mapcat reactions/mapped-pairs [first-step inserted])))
+      (is (= "2 atom pairs to remap" notice))
       (is (= later final-step))
       (is (= (:nodes base) (:nodes updated)))
       (doseq [id [11 12 13]]

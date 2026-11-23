@@ -494,7 +494,8 @@
           (if (:manual? preview) "Arrow will stay in place · Enter unlinks · Esc cancels"
             "Click or press Enter to unlink · Esc cancels")
           "Point at an extra reactant or product · Esc cancels")
-        target (if preview "Click or press Enter to insert this intermediate · Esc cancels"
+        target (if preview (str (when-let [note (:mapping-notice preview)] (str note " · "))
+                                "Click or press Enter to insert this intermediate · Esc cancels")
                  "Point at a molecule to preview the two steps · Esc cancels")
         (seq (:obstructing-artwork preview)) "Foreground artwork blocks the new molecule or arrow · Alt places freely"
         (:blocked? preview) "Leave room for the molecule and arrow · Alt places freely"
@@ -511,7 +512,8 @@
         (-> state (commit document)
             (assoc :selection selection :hover nil
                    :message (case operation
-                              :insert-intermediate "Reaction intermediate inserted"
+                              :insert-intermediate (str "Reaction intermediate inserted"
+                                                        (when-let [note (:mapping-notice preview)] (str " · " note)))
                               :unlink-participant (str (if (= :reactants (:role preview)) "Reactant" "Product") " unlinked"
                                                        (when (:manual? preview) " · Arrow stays in place"))
                               "Reaction step placed"))))

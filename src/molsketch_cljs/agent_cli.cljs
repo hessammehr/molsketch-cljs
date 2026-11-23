@@ -105,7 +105,7 @@
                    (.then (chemistry/molecular-properties document selection)
                           #(assoc result :molecular-properties %))
                    result)))
-        (.then (fn [{:keys [document selection ids molecular-properties]}]
+        (.then (fn [{:keys [document selection ids molecular-properties notices]}]
                  ;; Encode every requested format before writing anything. An
                  ;; unsupported chemical conversion leaves no partial outputs.
                  (let [native-copy (delay (chemistry/prepare-chemdraw-stereo document))
@@ -119,7 +119,8 @@
                                 (let [files (array-seq contents)
                                       snapshot (cond-> (assoc (agent/inspect document selection) :ids ids
                                                               :exports (mapv #(dissoc % :content) files))
-                                                 molecular-properties (assoc :molecular-properties molecular-properties))]
+                                                 molecular-properties (assoc :molecular-properties molecular-properties)
+                                                 (seq notices) (assoc :notices notices))]
                                   (doseq [{:keys [path content]} files]
                                     (fs/writeFileSync path content))
                                   (if inspect (fs/writeFileSync inspect (str (agent/json snapshot) "\n"))

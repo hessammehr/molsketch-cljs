@@ -30448,6 +30448,114 @@ async function insertCurvedIntermediate(t, style) {
 test("insert an intermediate without losing a curved reaction arrow's shape", t => insertCurvedIntermediate(t, "Curved arrow"));
 test("insert an intermediate without losing a Bézier reaction arrow's shape", t => insertCurvedIntermediate(t, "Bézier arrow"));
 
+test("carry a conserved atom map through an intermediate and flag an ambiguous pair", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const start = [145, 255], end = [985, 255], middle = [556, 450];
+  for (const [center, bond] of [[start, "Bond"], [end, "Double bond"], [middle, "Bond"]]) {
+    const [x, y] = center;
+    await tool("Ring");
+    await click(...center);
+    await tool(bond);
+    await drag([x + 36, y], [x + 72, y]);
+    await tool("Oxygen (O)");
+    await click(x + 72, y);
+  }
+  await countBonds(21);
+  await tool("Arrow");
+  await drag(start, end);
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  await tool("Select");
+  const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  const openAction = async name => {
+    const point = await shafts.first().evaluate(path => {
+      const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+      return [p.x, p.y];
+    });
+    await page.mouse.click(...point, { button: "right" });
+    await page.getByRole("menuitem", { name, exact: true }).click();
+  };
+  await openAction("Map reaction atoms…");
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  await scheme.getByRole("button", { name: "Atom maps", exact: true, pressed: true }).waitFor();
+  for (const [dx, dy] of [[72, 0], [18, -31]]) {
+    await click(start[0] + dx, start[1] + dy);
+    await click(end[0] + dx, end[1] + dy);
+  }
+  await canvas.locator("[data-atom-map]").nth(3).waitFor();
+  await scheme.getByRole("button", { name: "Apply scheme", exact: true }).click();
+  await scheme.waitFor({ state: "detached" });
+  const save = format => saveChainFixture(page, tools, "mapped-reaction-intermediate", format);
+  const maps = (step, kind = "") => (step.getAttribute(`ReactionStepAtomMap${kind}`) ?? "").trim().split(/\s+/).filter(Boolean);
+  const before = await save("cdxml");
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) {
+    await writeFile(resolve(process.env.MOLSKETCH_BROWSER_ARTIFACTS, "mapped-intermediate-before.cdxml"), before.buffer);
+  }
+  const parse = buffer => new DOMParser().parseFromString(buffer.toString(), "application/xml");
+  const original = parse(before.buffer);
+  const initialPairs = maps(original.getElementsByTagName("step")[0], "Manual");
+  assert.equal(initialPairs.length, 4);
+  const checkedMapping = async () => {
+    const xml = parse((await save("cdxml")).buffer);
+    const steps = [...xml.getElementsByTagName("step")];
+    assert.equal(steps.length, 2);
+    const oxygenIds = new Set([...xml.getElementsByTagName("n")].filter(node => node.getAttribute("Element") === "8")
+      .map(node => node.getAttribute("id")));
+    const [first, second] = steps.map(step => {
+      const automatic = maps(step, "Auto");
+      assert.equal(automatic.length, 2);
+      assert.deepEqual(maps(step), automatic);
+      assert.deepEqual(maps(step, "Manual"), []);
+      assert.ok(automatic.every(id => oxygenIds.has(id)));
+      return automatic;
+    });
+    assert.equal(first[1], second[0]);
+  };
+  await openAction("Insert intermediate…");
+  const panel = page.getByRole("region", { name: "Insert reaction intermediate" });
+  await panel.waitFor();
+  const bounds = await canvas.boundingBox();
+  await page.mouse.move(bounds.x + middle[0], bounds.y + middle[1], { steps: 4 });
+  const notice = "1 atom pair carried through as a suggestion · 1 to remap";
+  await status.getByText(notice, { exact: false }).waitFor();
+  await screenshot(page, "mapped-reaction-intermediate-preview.png");
+  await click(...middle);
+  await status.getByText("Reaction intermediate inserted", { exact: false }).waitFor();
+  await checkedMapping();
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  const restored = parse((await save("cdxml")).buffer);
+  assert.deepEqual(maps(restored.getElementsByTagName("step")[0], "Manual"), initialPairs);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  await checkedMapping();
+
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  await canvas.press("ControlOrMeta+Shift+k");
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  const arrow = snapshot.objects.find(object => object.kind === "arrow");
+  const intermediate = snapshot.nodes.reduce((a, b) => b.pos[1] > a.pos[1] ? b : a);
+  await commands.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: snapshot.revision,
+    commands: [{ op: "insert-intermediate", arrow: arrow.id, atom: intermediate.id }],
+  }));
+  await commands.getByRole("button", { name: "Preview commands" }).click();
+  await commands.getByText(notice, { exact: true }).waitFor();
+  await commands.getByRole("button", { name: "Apply commands" }).click();
+  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  await checkedMapping();
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const exported = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(exported);
+    await status.getByText(`Opened ${exported.name}`, { exact: false }).waitFor();
+    await countBonds(21);
+    await checkedMapping();
+  }
+});
+
 test("unlink a reaction step without moving or deleting its drawing", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   const file = tools.getByText("File", { exact: true });

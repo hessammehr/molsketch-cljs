@@ -874,10 +874,11 @@
       "insert-intermediate" (let [target (reaction-geometry/prepare-step-edit document
                                                                             (reference context :objects (:arrow command)))
                                   molecule (m/component document (reference context :nodes (:atom command)))
-                                  {:keys [document arrow error]}
+                                  {:keys [document arrow error mapping-notice]}
                                   (reaction-geometry/insert-intermediate document target molecule)]
                               (require! (nil? error) error)
-                              (-> context (assoc :document document) (bind-id id :objects arrow)))
+                              (cond-> (-> context (assoc :document document) (bind-id id :objects arrow))
+                                mapping-notice (update :notices (fnil conj []) mapping-notice)))
       "unlink-reaction-participant" (let [arrow (reference context :objects (:arrow command))
                                            target (reaction-geometry/prepare-step-edit document arrow)
                                            molecule (m/component document (reference context :nodes (:atom command)))

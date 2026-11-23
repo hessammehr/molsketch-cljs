@@ -68,6 +68,8 @@
       (drawing/structure document)]
      (when (pos? changed-steps)
        [:p (if (= 1 changed-steps) "1 reaction step changed" (str changed-steps " reaction steps changed"))])
+     (for [[index notice] (map-indexed vector (:notices result))]
+       ^{:key index} [:p notice])
      [:details
       [:summary "Preview snapshot"]
       [:textarea {:aria-label "Preview snapshot" :value snapshot :read-only true :rows 5}]]]))

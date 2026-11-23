@@ -92,3 +92,20 @@
   (if-let [pairs (seq (suggest document step))]
     (-> step (update :atom-map (fnil into []) pairs) (update :auto-map (fnil into []) pairs))
     step))
+
+(defn through-intermediate
+  "Carry existing atom pairs through a uniquely matched intermediate atom."
+  [document original upstream downstream]
+  (when-let [pairs (seq (reactions/mapped-pairs original))]
+    (let [into-middle (into {} (suggest document upstream))
+          out-of-middle (into {} (suggest document downstream))
+          left-counts (frequencies (map first pairs))
+          right-counts (frequencies (map second pairs))
+          ;; Both proposed pairs must compose to the original, unique pair.
+          paths (into [] (keep (fn [[a b]]
+                                (when-let [middle (into-middle a)]
+                                  (when (and (= b (out-of-middle middle)) (= 1 (left-counts a) (right-counts b)))
+                                    [a middle b])))) pairs)]
+      {:upstream (mapv (fn [[a middle _]] [a middle]) paths)
+       :downstream (mapv (fn [[_ middle b]] [middle b]) paths)
+       :unresolved (- (count pairs) (count paths))})))

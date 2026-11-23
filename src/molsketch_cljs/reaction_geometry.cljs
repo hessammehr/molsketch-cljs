@@ -2,6 +2,7 @@
   "Place reaction arrows and update linked artwork during edits."
   (:require [clojure.set :as set]
             [molsketch-cljs.arrows :as arrows]
+            [molsketch-cljs.atom-mapping :as mapping]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.model :as m]
@@ -865,6 +866,21 @@
          :role role :molecule-box box :detached-boxes detached :manual? manual?
          :selection #{[:objects (:id target)]}}))))
 
+(defn- intermediate-map-notice [carried unresolved]
+  (cond
+    (pos? carried) (str carried (if (= carried 1) " atom pair carried through as a suggestion" " atom pairs carried through as suggestions")
+                        (when (pos? unresolved) (str " · " unresolved " to remap")))
+    (pos? unresolved) (str unresolved (if (= unresolved 1) " atom pair to remap" " atom pairs to remap"))))
+
+(defn- map-split-steps [document original upstream-path downstream-path]
+  (if-let [{:keys [upstream downstream unresolved]}
+           (mapping/through-intermediate document original (get-in document upstream-path) (get-in document downstream-path))]
+    {:document (cond-> document
+                 (seq upstream) (-> (update-in upstream-path assoc :atom-map upstream :auto-map upstream)
+                                    (update-in downstream-path assoc :atom-map downstream :auto-map downstream)))
+     :mapping-notice (intermediate-map-notice (count upstream) unresolved)}
+    {:document document}))
+
 (defn insert-intermediate [document {:keys [id arrow step path layout] :as target} molecule]
   (let [{:keys [boxes ends]} @layout
         box (boxes molecule)
@@ -907,7 +923,8 @@
                           (arrow-obstructed? first-doc (participant-boxes first-doc)
                                              (first next-ends) (second next-ends) (get-in first-doc [:objects new-id])))
                      {:error "A linked reagent would cross the new arrow"}
-                     :else {:document first-doc :arrow new-id :selection #{[:objects id] [:objects new-id]}}))))))))
+                     :else (assoc (map-split-steps first-doc step path next-path)
+                                  :arrow new-id :selection #{[:objects id] [:objects new-id]})))))))))
 
 (defn refit-reaction-arrow [document id]
   (when-let [{:keys [layout] :as target} (reaction-end document id :from)]
