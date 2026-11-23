@@ -77,8 +77,22 @@
            (into #{} (map (juxt :kind :bonds)) (:changes reverse))))
     (is (= {:compared 3 :unchecked 1 :changes [{:kind :formed :bonds [21]} {:kind :broken :bonds [11]}]} unchecked))
     (is (= {11 :made-or-broken 20 :order-changed 21 :made-or-broken}
-           (edit/reviewed-centres {:base marked :bond-review {:result result}})))
+           (edit/reviewed-centres {:base marked :bond-review {:results {0 result}}})))
+    (is (= {11 :made-or-broken 20 :made-or-changed 21 :made-or-broken}
+           (edit/reviewed-centres {:base marked :bond-review {:results {0 result
+                                                                       1 {:changes [{:kind :broken :bonds [20]}]}}}})))
     (is (zero? (:compared ambiguous)))))
+
+(deftest bond-review-invalidates-only-when-its-steps-change
+  (let [step {:atom-map [[1 2] [3 4]]}
+        draft {:steps [step (reactions/reverse-step step)] :active 0}
+        single (assoc draft :bond-review {:scope :step :results {0 {:changes []}}})
+        scheme (assoc-in single [:bond-review :scope] :scheme)
+        edit-other #(update-in % [:steps 1 :atom-map] pop)]
+    (is (= (:bond-review single) (:bond-review (edit/change single edit-other))))
+    (is (nil? (:bond-review (edit/change scheme edit-other))))
+    (is (nil? (:bond-review (edit/change single edit/choose-step 1))))
+    (is (= (:bond-review scheme) (:bond-review (edit/change scheme edit/choose-step 1))))))
 
 (deftest bond-review-ignores-equivalent-kekule-placements
   (async done
@@ -91,8 +105,8 @@
           drawing (-> (assoc m/blank :nodes nodes) (connected 13 (cycle a 1)) (connected 19 (cycle b 2)))
           step {:reactants [a] :products [b] :atom-map (mapv vector a b)}]
       (is (= 6 (count (:changes (reactions/bond-changes drawing step {})))))
-      (-> (chemistry/reaction-bond-changes drawing step)
-          (.then #(is (= {:changes [] :unchecked 0 :compared 6} %)))
+      (-> (chemistry/reaction-bond-changes-for-steps drawing [step (reactions/reverse-step step)])
+          (.then #(is (= (repeat 2 {:changes [] :unchecked 0 :compared 6}) (array-seq %))))
           (.catch (fn [error] (is false (str error))))
           (.finally done)))))
 

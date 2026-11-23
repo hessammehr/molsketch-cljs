@@ -645,22 +645,24 @@
   (swap! app-state editor/finish-reaction apply? mark-changes?)
   (when-not (:reaction-edit @app-state) (some-> @svg-element .focus)))
 
-(defn review-reaction-bonds! [{:keys [app-state]}]
-  (let [{:keys [base bond-review] :as draft} (:reaction-edit @app-state)
-        step (reaction-edit/current-step draft)]
-    (if bond-review
+(defn review-reaction-bonds! [{:keys [app-state]} scope]
+  (let [{:keys [base bond-review steps active]} (:reaction-edit @app-state)
+        candidates (if (= :scheme scope) (map-indexed vector steps) [[active (get steps active)]])
+        candidates (filterv (comp reaction-edit/reviewable? second) candidates)]
+    (if (and (= :step scope) bond-review)
       (swap! app-state update :reaction-edit dissoc :bond-review)
-      (when step
+      (when (seq candidates)
         (let [request (js-obj)
               finish! (fn [result]
                         (swap! app-state
                                (fn [state]
                                  (if (identical? request (get-in state [:reaction-edit :bond-review :request]))
-                                   (assoc-in state [:reaction-edit :bond-review] result)
+                                   (assoc-in state [:reaction-edit :bond-review] (assoc result :scope scope))
                                    state))))]
-          (swap! app-state assoc-in [:reaction-edit :bond-review] {:pending? true :request request})
-          (-> (chemistry/reaction-bond-changes base step)
-              (.then #(finish! {:result %}))
+          (swap! app-state assoc-in [:reaction-edit :bond-review] {:pending? true :request request :scope scope})
+          (-> (js/Promise.resolve nil)
+              (.then #(chemistry/reaction-bond-changes-for-steps base (mapv second candidates)))
+              (.then #(finish! {:results (zipmap (map first candidates) (array-seq %))}))
               (.catch #(finish! {:error (str "Could not check mapped bonds. " (.-message %))}))))))))
 
 (defn finish-extension! [{:keys [app-state svg-element]} apply?]
@@ -3745,7 +3747,7 @@
        [reaction-panel/panel reaction (editor/map-gesture state)
         {:change! (fn [f & args] (apply swap! app-state editor/change-reaction f args))
          :finish! (partial finish-reaction! session) :fit! #(fit! session)
-         :review! #(review-reaction-bonds! session) :focus! #(some-> @svg-element .focus)}]
+         :review! #(review-reaction-bonds! session %) :focus! #(some-> @svg-element .focus)}]
        placement
        [:section.reaction-panel {:aria-label (case operation
                                              :insert-intermediate "Insert reaction intermediate"

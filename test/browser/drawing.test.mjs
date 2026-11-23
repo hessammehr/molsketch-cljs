@@ -37366,6 +37366,107 @@ test("review mapped bond changes and round-trip a reacting-centre annotation", a
     "[CH3:1][OH:2]>>[CH2:1]=[O:2]");
 });
 
+test("review and mark mapped changes across steps with a shared intermediate", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const [reactant, intermediate, product] = [196, 548, 900];
+  const y = 310;
+  for (const x of [reactant, intermediate, product]) {
+    await tool("Bond");
+    await drag([x - 36, y], [x, y]);
+    await drag([x, y], [x + 36, y]);
+    await tool("Nitrogen (N)");
+    await click(x === product ? x : x - 36, y);
+    await tool("Oxygen (O)");
+    await click(x + 36, y);
+  }
+  await countBonds(6);
+  await tool("Double bond");
+  await click(intermediate + 18, y);
+  await tool("Arrow");
+  const status = page.getByRole("status");
+  for (const [from, to] of [[reactant, intermediate], [intermediate, product]]) {
+    await drag([from, y], [to, y]);
+    await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  }
+  await tool("Select");
+  const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  await page.mouse.click(...await shafts.first().evaluate(shaft => {
+    const p = shaft.getPointAtLength(shaft.getTotalLength() / 2).matrixTransform(shaft.getScreenCTM());
+    return [p.x, p.y];
+  }), { button: "right" });
+  await page.getByRole("menuitem", { name: "Map reaction atoms…", exact: true }).click();
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  const step = scheme.getByLabel("Reaction step", { exact: true });
+  const actions = scheme.getByLabel("Reaction step actions", { exact: true });
+  const review = () => actions.selectOption({ label: "Review bond changes for all steps" });
+  const apply = scheme.getByRole("button", { name: "Apply scheme and mark bond changes", exact: true });
+  const changes = canvas.locator("[data-reaction-bond-change]");
+  const kinds = () => changes.evaluateAll(lines => lines.map(line => line.getAttribute("data-reaction-bond-change")));
+  await scheme.getByRole("button", { name: "Suggest atom maps", exact: true }).click();
+  await canvas.locator('[data-atom-map="automatic"]').nth(5).waitFor();
+  await review();
+  await scheme.getByRole("status").getByText(/Reviewed 1 of 2 steps.*1 order change/).waitFor();
+  assert.deepEqual(await kinds(), ["order-changed", "order-changed"]);
+  await step.selectOption("1");
+  await scheme.getByRole("status").getByText(/Reviewed 1 of 2 steps.*Map at least two atom pairs/).waitFor();
+  await changes.first().waitFor({ state: "detached" });
+
+  for (const [from, to] of [[-36, 0], [0, -36], [36, 36]]) {
+    await click(intermediate + from, y);
+    await click(product + to, y);
+  }
+  await canvas.locator("[data-atom-map]").nth(5).waitFor();
+  await apply.waitFor({ state: "detached" });
+  await review();
+  await scheme.getByRole("status").getByText(/Reviewed all 2 steps.*1 formed.*1 broken/).waitFor();
+  assert.deepEqual((await kinds()).sort(), ["broken", "formed"]);
+  assert.equal(await apply.textContent(), "Apply and mark 3 bonds");
+  await step.selectOption("0");
+  await scheme.getByRole("status").getByText(/Reviewed all 2 steps.*1 order change/).waitFor();
+  assert.deepEqual(await kinds(), ["order-changed", "order-changed"]);
+
+  await page.setViewportSize({ width: 360, height: 680 });
+  await page.waitForFunction(() => document.querySelector("svg.canvas").clientWidth === 360);
+  await actions.selectOption("fit");
+  assert.ok((await scheme.boundingBox()).height <= 124);
+  await screenshot(page, "review-mapped-route-narrow.png");
+  await apply.click();
+  await scheme.waitFor({ state: "detached" });
+  await status.getByText("Marked 3 bonds · Reaction scheme saved", { exact: true }).waitFor();
+  const marks = canvas.locator("[data-reaction-center]");
+  assert.equal(await marks.count(), 3);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  await marks.first().waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  await marks.nth(2).waitFor();
+
+  const save = format => saveChainFixture(page, tools, "mapped-route-centres", format);
+  const identities = async () => (await save("smiles")).buffer.toString().trim();
+  const original = "[NH2:1][CH2:2][OH:3]>>[NH2:1][CH:2]=[O:3]\n[NH2:1][CH:2]=[O:3]>>[NH:1]([CH3:2])[OH:3]";
+  assert.equal(await identities(), original);
+  const files = [];
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    files.push(await save(format));
+  }
+  files.push(resolve(import.meta.dirname, "../fixtures/native/mapped-route-centres-resaved.cdx"));
+  for (const input of files) {
+    const name = typeof input === "string" ? input.split(sep).at(-1) : input.name;
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await status.getByText(`Opened ${name}`, { exact: false }).waitFor();
+    await countBonds(6);
+    assert.equal(await identities(), original);
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const centres = [...xml.getElementsByTagName("b")].flatMap(bond => {
+      const centre = bond.getAttribute("RxnParticipation");
+      return centre ? [centre] : [];
+    });
+    assert.deepEqual(centres.sort(), ["ChangeType", "MakeAndChange", "MakeOrBreak"]);
+  }
+});
+
 test("transfer a branch across a two-step reaction without breaking its links", async t => {
   const { page, tools, canvas, tool, click, drag, point, countBonds } = await drawing(t);
   const centres = [[220, 350], [535, 350], [850, 350]];

@@ -585,19 +585,25 @@
               ids (vec (sort ids))]
           (when (seq visible) {:atoms ids :signature (m/aromatic-signature document ids) :systems visible}))))))
 
-(defn reaction-bond-changes [document step]
-  (let [participants (distinct (map set (concat (:reactants step) (:products step))))
-        candidates (for [atoms participants
-                         :let [bonds (into #{} (keep (fn [[id bond]]
-                                                      (when (every? atoms (:nodes bond)) id))) (:bonds document))]
-                         :when (and (seq atoms) (>= (count bonds) (count atoms)))]
-                     (-> (js/Promise.resolve nil)
-                         (.then #(aromatic-component document atoms))
-                         (.then (fn [entry] {:aromatic (into #{} (mapcat :bonds) (:systems entry))}))
-                         (.catch (fn [_] {:unchecked bonds}))))]
-    (-> (js/Promise.all (into-array candidates))
-        (.then #(reactions/bond-changes document step
-                                        (reduce (partial merge-with set/union) {} (array-seq %)))))))
+(defn- reaction-aromatic-evidence [document atoms]
+  (let [bonds (into #{} (keep (fn [[id bond]]
+                               (when (every? atoms (:nodes bond)) id))) (:bonds document))]
+    (when (and (seq atoms) (>= (count bonds) (count atoms)))
+      (-> (js/Promise.resolve nil)
+          (.then #(aromatic-component document atoms))
+          (.then (fn [entry] {:aromatic (into #{} (mapcat :bonds) (:systems entry))}))
+          (.catch (fn [_] {:unchecked bonds}))))))
+
+(defn reaction-bond-changes-for-steps [document steps]
+  (let [participants (mapv (fn [step] (into #{} (map set) (concat (:reactants step) (:products step)))) steps)
+        ;; A shared intermediate needs one aromaticity check per review.
+        evidence (into {} (map (fn [atoms] [atoms (reaction-aromatic-evidence document atoms)]))
+                       (distinct (mapcat seq participants)))
+        compare-step (fn [step ids]
+                       (-> (js/Promise.all (into-array (keep evidence ids)))
+                           (.then #(reactions/bond-changes document step
+                                                           (reduce (partial merge-with set/union) {} (array-seq %))))))]
+    (js/Promise.all (into-array (map compare-step steps participants)))))
 
 (defn- select-aromatic-systems [entries match?]
   (keep (fn [entry]

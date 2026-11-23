@@ -129,6 +129,9 @@
 (defn mappable? [step]
   (and (seq (:reactants step)) (seq (:products step))))
 
+(defn reviewable? [step]
+  (and (mappable? step) (<= 2 (count (reactions/mapped-pairs step)))))
+
 (defn- participants [step]
   (into (reactions/molecule-sets step :reactants) (reactions/molecule-sets step :products)))
 
@@ -336,14 +339,21 @@
                 moved? (not= (get current opposite) (get updated opposite))]
             {:action (if moved? :move :add) :entry entry}))))))
 
+(defn active-bond-review [{:keys [bond-review active]}]
+  (get-in bond-review [:results active]))
+
 (defn reviewed-centres [{:keys [base bond-review]}]
-  (into {} (for [{:keys [kind bonds]} (get-in bond-review [:result :changes])
-                 :let [centre ({:formed :made-or-broken :broken :made-or-broken :order-changed :order-changed} kind)]
-                 :when centre
-                 id bonds
-                 :let [bond (get-in base [:bonds id])]
-                 :when (and bond (nil? (:reaction-center bond)))]
-             [id centre])))
+  (let [centres (for [{:keys [kind bonds]} (mapcat :changes (vals (:results bond-review)))
+                      :let [centre ({:formed :made-or-broken :broken :made-or-broken :order-changed :order-changed} kind)]
+                      :when centre
+                      id bonds
+                      :let [bond (get-in base [:bonds id])]
+                      :when (and bond (nil? (:reaction-center bond)))]
+                  [id centre])]
+    (reduce (fn [marks [id centre]]
+              (let [earlier (get marks id centre)]
+                (assoc marks id (if (= earlier centre) centre :made-or-changed))))
+            {} centres)))
 
 (defn validation-error [{:keys [base steps]}]
   (let [originals (into {} (map (juxt :id identity)) (mapcat val (:schemes base)))]
@@ -357,8 +367,14 @@
 
 (defn change [draft f & args]
   (let [next (apply f draft args)
-        next (cond-> next (not= (current-step draft) (current-step next)) (dissoc :bond-review))]
-    (if (and (= (:layout? draft) (:layout? next)) (= (:steps draft) (:steps next)))
+        steps-changed? (not= (:steps draft) (:steps next))
+        review-stale? (case (get-in draft [:bond-review :scope])
+                        :scheme steps-changed?
+                        :step (or (not= (:active draft) (:active next))
+                                  (not= (current-step draft) (current-step next)))
+                        false)
+        next (cond-> next review-stale? (dissoc :bond-review))]
+    (if (and (= (:layout? draft) (:layout? next)) (not steps-changed?))
       next
       (let [next (dissoc next :layout-preview :layout-error :layout-offset)]
         (if (:layout? next)

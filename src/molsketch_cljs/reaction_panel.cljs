@@ -29,22 +29,33 @@
   (let [{:keys [elem isotope] :or {elem :C}} (get-in document [:nodes id])]
     (str isotope (name elem))))
 
-(defn- bond-review-message [{:keys [pending? error result]}]
-  (cond
-    pending? "Checking mapped bond changes…"
-    error error
-    result (let [{:keys [changes compared unchecked]} result
-                 counts (frequencies (map :kind changes))
-                 descriptions (keep (fn [[kind label]]
-                                      (when-let [n (counts kind)] (str n " " (if (and (= kind :order-changed) (> n 1))
-                                                                                 "order changes" label))))
-                                    [[:formed "formed"] [:broken "broken"] [:order-changed "order change"]])]
-             (str (cond
-                    (seq descriptions) (str/join " · " descriptions)
-                    (zero? compared) "Map both ends of a bond to review it"
-                    (= compared unchecked) "Mapped bond orders need review"
-                    :else "No changes among the checked bonds")
-                  (when (pos? unchecked) (str " · " unchecked " unchecked"))))))
+(defn- step-change-message [{:keys [changes compared unchecked]}]
+  (let [counts (frequencies (map :kind changes))
+        descriptions (keep (fn [[kind label]]
+                             (when-let [n (counts kind)]
+                               (str n " " (if (and (= kind :order-changed) (> n 1)) "order changes" label))))
+                           [[:formed "formed"] [:broken "broken"] [:order-changed "order change"]])]
+    (str (cond
+           (seq descriptions) (str/join " · " descriptions)
+           (zero? compared) "Map both ends of a bond to review it"
+           (= compared unchecked) "Mapped bond orders need review"
+           :else "No changes among the checked bonds")
+         (when (pos? unchecked) (str " · " unchecked " unchecked")))))
+
+(defn- bond-review-message [{:keys [steps bond-review] :as draft}]
+  (let [{:keys [pending? error scope results]} bond-review]
+    (cond
+      pending? (if (= :scheme scope) "Checking mapped steps…" "Checking mapped bond changes…")
+      error error
+      :else (let [checked (count results)
+                  total (count steps)]
+              (str (when (= :scheme scope)
+                     (if (= checked total)
+                       (str "Reviewed all " total " steps · ")
+                       (str "Reviewed " checked " of " total " steps · ")))
+                   (if-let [result (edit/active-bond-review draft)]
+                     (step-change-message result)
+                     "Map at least two atom pairs to review this step"))))))
 
 (defn- map-drag-hint [{:keys [action replaced error]}]
   (case action
@@ -64,7 +75,7 @@
         map-drag? (and (= role :atom-map) (:map-dragged? gesture))
         prompt (cond
                  (or error layout-error) (or error layout-error)
-                 bond-review (bond-review-message bond-review)
+                 bond-review (bond-review-message draft)
                  attachment-warning attachment-warning
                  (= role :new-step) "Click an arrow to add a step"
                  map-start (if (some #(some #{map-start} %) (:reactants step))
@@ -112,6 +123,7 @@
                                     "remove" (change! edit/remove-step)
                                     "maps" (change! edit/suggest-maps)
                                     "all-maps" (change! edit/suggest-all-maps)
+                                    "all-bond-changes" (review! :scheme)
                                     "fit" (fit!)
                                     (when-let [[_ index] (re-matches #"remove-map-(\d+)" action)]
                                       (when-let [pair (get pairs (js/parseInt index 10))]
@@ -122,7 +134,9 @@
           [:option {:value "remove"} "Remove step"]
           [:option {:value "maps" :disabled (not (edit/mappable? step))} "Suggest atom maps (M)"]
           (when (> (count steps) 1)
-            [:option {:value "all-maps" :disabled (not-any? edit/mappable? steps)} "Suggest maps for all steps (Shift-M)"])
+            [:<>
+             [:option {:value "all-maps" :disabled (not-any? edit/mappable? steps)} "Suggest maps for all steps (Shift-M)"]
+             [:option {:value "all-bond-changes" :disabled (not-any? edit/reviewable? steps)} "Review bond changes for all steps"]])
           (when (and (= role :atom-map) (seq pairs))
             [:optgroup {:label "Remove atom map"}
              (for [[index [a b :as pair]] (map-indexed vector pairs)]
@@ -138,7 +152,8 @@
              (act #(change! edit/suggest-roles))
              {:disabled (not-any? edit/unassigned? steps) :aria-keyshortcuts "G"}])
           [tool-button :bond-changes "Bond changes" "Review bonds with both ends mapped"
-           (act review!) (assoc (pressed (boolean bond-review)) :disabled (< (count pairs) 2))]])
+           (act #(review! :step))
+           (assoc (pressed (boolean bond-review)) :disabled (not (or bond-review (edit/reviewable? step))))]])
        (when (seq steps)
          [tool-button :arrange-reaction "Arrange reaction" "Preview an arrangement of the reaction (L)"
           (act #(change! edit/toggle-layout)) (assoc (pressed (boolean layout?)) :aria-keyshortcuts "L")])
@@ -156,7 +171,8 @@
          (when map-drag? [:span.reaction-drag-hint (map-drag-hint (:map-preview gesture))])]
         (when (pos? mark-count)
           [:button {:type "button" :aria-label "Apply scheme and mark bond changes"
-                    :title "Apply the scheme and annotate each unmarked, changed bond"
+                    :title (if (= :scheme (:scope bond-review)) "Apply the scheme and annotate unmarked bonds in the reviewed steps"
+                               "Apply the scheme and annotate unmarked, changed bonds in this step")
                     :disabled (boolean layout-error) :on-click #(finish! true true)}
            (str "Apply and mark " mark-count (if (= 1 mark-count) " bond" " bonds"))])])]))
 
@@ -169,7 +185,7 @@
 
 (def ^:private change-colours {:formed "#21773F" :broken "#784F86" :order-changed "#367d80"})
 
-(defn overlay [document {:keys [role map-start map-hover bond-review member-preview] :as draft} zoom gesture]
+(defn overlay [document {:keys [role map-start map-hover member-preview] :as draft} zoom gesture]
   (let [step (edit/current-step draft)
         pad (/ 5 zoom)
         point #(get-in document [:nodes % :pos])
@@ -203,7 +219,7 @@
                  :stroke colour :fill (if removing? "none" colour) :fill-opacity 0.07
                  :stroke-dasharray (when removing? (str (/ 3 zoom) " " (/ 2 zoom)))
                  :data-reaction-role-preview (name action)}]))
-     (for [{:keys [kind bonds]} (get-in bond-review [:result :changes])
+     (for [{:keys [kind bonds]} (:changes (edit/active-bond-review draft))
            id bonds
            :let [[a b] (m/ends (get-in document [:bonds id]))
                  [[x y] [u v]] (or (drawing/visible-bond-axis document a b) [(point a) (point b)])]
