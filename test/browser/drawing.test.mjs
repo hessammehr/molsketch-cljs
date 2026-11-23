@@ -1859,7 +1859,14 @@ test("place, edit and export a vector math formula beside a molecule", async t =
   const size = dialog.getByRole("spinbutton", { name: "Formula size in points" });
   await size.fill("12");
   await page.setViewportSize({ width: 360, height: 620 });
-  await page.waitForFunction(() => document.querySelector(".formula-source")?.getBoundingClientRect().width <= 348);
+  await page.waitForFunction(() => {
+    const formula = document.querySelector("[data-math-formula]").getBoundingClientRect();
+    const dialog = document.querySelector('[aria-label="Edit math formula"]');
+    return Array.from(dialog.querySelectorAll(".formula-source, .caption-tools")).every(control => {
+      const box = control.getBoundingClientRect();
+      return box.top >= formula.bottom || box.bottom <= formula.top;
+    });
+  });
   const pane = await canvas.boundingBox();
   const field = await latex.boundingBox();
   const controls = await dialog.locator(".caption-tools").boundingBox();
@@ -10004,7 +10011,7 @@ test("recolour a bond without opening a notch at the carbon junction", async t =
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");
   const file = tools.getByText("File", { exact: true });
-  const joined = canvas.locator("[data-joined-bond]");
+  const joined = canvas.locator("[data-joined-bond]:not([data-bond-highlight] *)");
   const save = format => saveChainFixture(page, tools, "split-colour-bond-join", format);
   await tool("Bond");
   await drag([400, 350], [368.825, 368]);
@@ -12452,7 +12459,7 @@ test("edit dimensions of selected bonds together on a two-step route", async t =
 
   await page.setViewportSize({ width: 360, height: 620 });
   await canvas.press("ControlOrMeta+a");
-  await tools.locator('summary[aria-label="Edit"]').click();
+  await tools.locator('summary[aria-label="Tools"]').click();
   await tools.getByRole("button", { name: "Edit selected bonds…", exact: true }).click();
   await width.waitFor();
   const compact = await batch.boundingBox();
