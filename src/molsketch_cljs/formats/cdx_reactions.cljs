@@ -338,19 +338,34 @@
               :when (seq extras)]
           [id extras])))
 
+(defn- missing-condition-links [steps marks]
+  (let [step-role (juxt :step :role)
+        slot (juxt :step :role :rank)
+        slots (frequencies (map slot marks))
+        candidates (group-by :object (filter #(= 1 (slots (slot %))) marks))
+        assignments (for [step steps role (concat m/reaction-object-roles m/reaction-condition-roles)
+                          object (case role
+                                   (:above :below) (keep :object (step role))
+                                   (step role))]
+                      [object [(:id step) role]])
+        assigned (update-vals (group-by first assignments) #(into #{} (map second) %))]
+    (mapcat (fn [[object links]]
+              (let [existing (get assigned object #{})
+                    saved (into #{} (map step-role) links)]
+                ;; Allow one caption to serve several steps. Preserve explicit native edits
+                ;; if a placement conflicts with the matching saved positions.
+                (when (and (apply distinct? (map :step links)) (set/subset? existing saved))
+                  (remove (comp existing step-role) links))))
+            candidates)))
+
 (defn- restore-conditions [tree document index schemes]
   (let [steps (mapcat val schemes)
         tagged (tagged-condition-steps tree document index steps)
-        used (into #{} (mapcat m/step-objects) steps)
-        candidates (for [{:keys [step shift captions]} tagged
-                         ;; A native page translation moves the arrow and its caption together.
-                         {:keys [object] :as mark} captions
-                         :when (and (not (used object)) (matching-coordinates? shift (:shift mark)))]
-                     (assoc mark :step (:id step)))
-        slot (juxt :step :role :rank)
-        objects (frequencies (map :object candidates))
-        slots (frequencies (map slot candidates))
-        matches (filter #(and (= 1 (objects (:object %))) (= 1 (slots (slot %)))) candidates)
+        marks (for [{:keys [step shift captions]} tagged
+                    ;; A native page translation moves the arrow and its caption together.
+                    mark captions :when (matching-coordinates? shift (:shift mark))]
+                (assoc mark :step (:id step)))
+        matches (missing-condition-links steps marks)
         by-step (group-by :step matches)
         insert (fn [step {:keys [object rank role]}]
                  (update step role (fn [entries]

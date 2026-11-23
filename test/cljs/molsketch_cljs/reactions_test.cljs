@@ -1358,6 +1358,22 @@
     (is (= [[4 5]] (get-in restored [:schemes 16 0 :products]) (get-in restored [:schemes 16 1 :reactants])))
     (is (= [[2 5]] (get-in restored [:schemes 16 0 :manual-map])))))
 
+(deftest arrangement-leaves-a-reagent-shared-with-another-scheme-in-place
+  (let [reagent {:atoms [7]}
+        source (-> layout-document
+                   (update-in [:schemes 16 0 :above] conj reagent)
+                   (assoc-in [:nodes 21] {:pos [40 200] :elem :Br})
+                   (assoc-in [:nodes 22] {:pos [160 200] :elem :F})
+                   (assoc-in [:objects 23] {:kind :arrow :from [60 200] :to [140 200]})
+                   (assoc-in [:schemes 24] [{:id 25 :reactants [[21]] :products [[22]]
+                                            :arrows [23] :above [reagent]}]))
+        arranged (layout/arrange-reaction source (get-in source [:schemes 16]))]
+    (is (= (:schemes source) (:schemes arranged)))
+    (is (= (select-keys (:nodes source) [7 21 22]) (select-keys (:nodes arranged) [7 21 22])))
+    (is (= (get-in source [:objects 23]) (get-in arranged [:objects 23])))
+    (is (not= (get-in source [:objects 13 :pos]) (get-in arranged [:objects 13 :pos])))
+    (is (not= (get-in source [:objects 10]) (get-in arranged [:objects 10])))))
+
 (deftest a-crowded-route-keeps-its-layout-and-mapping-through-native-saves
   (let [xml #(cdxml/read (fs/readFileSync (str "test/fixtures/" % ".cdxml") "utf8"))
         original (xml "transfer/crowded-route-unarranged")
@@ -2293,6 +2309,41 @@
     (is (empty? (first-role (native-move arrow 0x208 [111 100] chemdraw/point3))))
     (is (empty? (first-role reassigned)))
     (is (= [{:object caption}] (get-in (roles reassigned) [1 1])))))
+
+(deftest restore-shared-caption-links-after-a-native-resave
+  (let [authored (cdxml/read (fs/readFileSync "test/fixtures/transfer/shared-route-condition.cdxml" "utf8"))
+        tree (cdx/read (fs/readFileSync "test/fixtures/native/shared-route-condition.cdx"))
+        native (chemdraw/read tree)
+        raw (native-steps tree)
+        shared "Hydrogen atmosphere"
+        caption (some (fn [[id object]] (when (= shared (:text object)) id)) (:objects native))
+        roles (fn [document]
+                (mapv (fn [step]
+                        (mapv (fn [role]
+                                (mapv #(get-in document [:objects (:object %) :text]) (step role)))
+                              m/reaction-condition-roles))
+                      (reaction-smiles/steps document)))
+        edit (fn edit [object id change]
+               (if (= id (:id object))
+                 (change object)
+                 (update object :children #(mapv (fn [child] (edit child id change)) %))))
+        add-link (fn [role]
+                   (chemdraw/read (edit tree (:id (first raw))
+                                        #(update-in % [:properties (native-reactions/role-tags role)]
+                                                    (fn [entries] (into (vec entries) (cdx/bytes caption 4)))))))
+        moved (chemdraw/read (edit tree caption
+                                  #(assoc-in % [:properties 0x200]
+                                             (cdx/point (v/translate (get-in native [:objects caption :pos]) [5 0])))))
+        reassigned (add-link :below)
+        expected [[[shared] []] [["Workup" shared] []]]]
+    (is (= [0 1] (sort (map #(count (native-reactions/native-ids % :above)) raw))))
+    (is (= 17 (count (:bonds native)) (count (:bonds authored))))
+    (is (= expected (roles authored) (roles native) (roles (add-link :above))))
+    (is (= #{[:objects caption]}
+           (some #(when (= :restored-reaction-conditions (:kind %)) (:items %)) (:warnings native))))
+    (is (= [[[] []] [["Workup"] []]] (roles moved)))
+    (is (not-any? #{shared} (mapcat first (roles reassigned))))
+    (is (= [shared] (into [] (mapcat second) (roles reassigned))))))
 
 (deftest native-caption-inference-respects-an-unchanged-standalone-note
   (let [drawing (assoc m/blank

@@ -112,12 +112,6 @@
          updated (some->> (fit-ends document arrow axis clip) (fit-arrow arrow))]
      (check-arrow-fit document boxes source product updated))))
 
-(defn- claims [step]
-  (let [atoms (concat (mapcat identity (mapcat step m/reaction-molecule-roles))
-                      (mapcat :atoms (mapcat step m/reaction-condition-roles)))]
-    (concat (map #(vector :nodes %) atoms)
-            (map #(vector :objects %) (m/step-objects step)))))
-
 (defn- reagent-components [document atoms]
   (loop [remaining atoms components []]
     (if-let [id (first remaining)]
@@ -141,7 +135,7 @@
   (when (seq arrow-ids)
     (let [steps (mapcat val (:schemes document))
           moving (filter #(and (seq (:arrows %)) (every? arrow-ids (:arrows %))) steps)
-          uses (frequencies (mapcat claims steps))]
+          uses (frequencies (mapcat reactions/step-item-claims steps))]
       (for [step moving
             role m/reaction-condition-roles
             :let [entries (remove #(some excluded %) (keep (partial condition-items document uses) (get step role)))
@@ -365,7 +359,7 @@
 
 (defn fit-transformed-conditions [before document selection]
   (let [steps (condition-steps before)
-        uses (delay (frequencies (mapcat (comp claims second) steps)))
+        uses (delay (frequencies (mapcat (comp reactions/step-item-claims second) steps)))
         selected (delay (into (set selection) (map #(vector :nodes %)) (m/selection-nodes before selection)))
         movable? (fn [{:keys [object] :as entry}]
                    (when (or (nil? object) (= :text (get-in before [:objects object :kind])))

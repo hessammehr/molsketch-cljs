@@ -694,7 +694,23 @@
                     document [:from :to]))
           after (mapcat :arrows steps)))
 
-(defn preview-reaction [document steps]
+(defn- omit-shared-conditions [document steps scheme]
+  (let [ids (into #{} (keep :id) steps)
+        arrows (into #{} (mapcat :arrows) steps)
+        outside (remove #(or (ids (:id %)) (every? arrows (:arrows %)))
+                        (mapcat val (dissoc (:schemes document) scheme)))
+        uses (frequencies (mapcat reactions/step-item-claims (concat steps outside)))
+        shared? (fn [{:keys [atoms object]}]
+                  (if (seq atoms)
+                    (some #(> (get uses [:nodes %] 0) 1) atoms)
+                    (> (get uses [:objects object] 0) 1)))]
+    ;; A shared caption or reagent has one position. Its roles stay in the draft.
+    (mapv (fn [step]
+            (reduce (fn [step role] (update step role #(into [] (remove shared?) %)))
+                    step m/reaction-condition-roles))
+          steps)))
+
+(defn preview-reaction [document steps & [scheme]]
   (let [steps (vec steps)]
     (when-not (seq steps) (throw (ex-info "Add a step before arranging the reaction" {})))
     (doseq [step steps]
@@ -704,15 +720,16 @@
                             (and from to (> (v/distance from to) 1e-8)))) (:arrows step))
         (throw (ex-info "Give each arrow a tail and head before arranging the reaction" {}))))
     (let [unit (:bond-length (drawing/style document {}))
+          layout-steps (omit-shared-conditions document steps scheme)
           ;; Lay out a retrosynthetic route target-first while keeping the stored chemical roles.
           layout-steps (if (every? #(reactions/retrosynthetic? (get-in document [:objects %])) (mapcat :arrows steps))
                          (mapv #(assoc % :reactants (:products %) :products (:reactants %) :layout-left-role :products)
-                               (rseq steps))
-                         steps)
+                               (rseq layout-steps))
+                         layout-steps)
           route-arrows (into #{} (comp (mapcat :arrows) (map #(vector :objects %))) steps)
           {base :document with-attachments :restore} (mechanism-arrows/defer-anchored-arrows document route-arrows)
           arranged (if (sequence? layout-steps) (place-sequence base layout-steps unit) (arrange-route base layout-steps unit))
-          items (into #{} (mapcat reactions/step-items) steps)
+          items (into #{} (mapcat reactions/step-items) layout-steps)
           items (into items (m/attached-bracket-items arranged (m/selection-nodes arranged items)))
           positioned (with-attachments arranged)
           [moving stationary] (placement-ink positioned document items)

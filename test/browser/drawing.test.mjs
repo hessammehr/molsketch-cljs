@@ -36782,6 +36782,128 @@ test("arrange a two-step route around neighbouring artwork", async t => {
   }
 });
 
+test("arrange a two-step route with a shared caption and a step-specific condition", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const sites = [[155, 220], [475, 365], [805, 310]];
+  for (const [index, ring] of ["Benzene", "Ring", "5-ring"].entries()) {
+    await tool(ring);
+    await click(...sites[index]);
+  }
+  await countBonds(17);
+  await tool("Arrow");
+  await drag(sites[0], sites[1]);
+  await drag(sites[1], sites[2]);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const midpoint = index => shafts.nth(index).evaluate(path => {
+    const point = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [point.x, point.y];
+  });
+  const shared = "Hydrogen atmosphere";
+  const local = "Workup";
+  for (const [index, value] of [shared, local].entries()) {
+    await page.mouse.move(...await midpoint(index));
+    await canvas.press("t");
+    const edit = page.getByRole("dialog", { name: "Add reaction condition" });
+    await edit.getByRole("textbox", { name: "Reaction condition" }).fill(value);
+    await edit.getByRole("button", { name: "Place", exact: true }).click();
+    await edit.waitFor({ state: "detached" });
+  }
+  await tool("Select");
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  const apply = scheme.getByRole("button", { name: "Apply scheme", exact: true });
+  const open = async () => {
+    await page.mouse.click(...await midpoint(0));
+    await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+  };
+  await open();
+  await scheme.getByLabel("Reaction step", { exact: true }).selectOption("1");
+  const above = scheme.getByRole("button", { name: "Above arrow", exact: true });
+  await above.click();
+  const captionBox = await canvas.getByText(shared, { exact: true }).boundingBox();
+  await page.mouse.move(captionBox.x + 8, captionBox.y + captionBox.height / 2);
+  await scheme.getByText("Click to add this condition", { exact: true }).waitFor();
+  await page.mouse.down();
+  await page.mouse.up();
+  await scheme.getByTitle(/Above arrow.*2 assigned/).waitFor();
+  await apply.click();
+  await scheme.waitFor({ state: "detached" });
+
+  const captionAnchor = label => canvas.getByText(label, { exact: true }).evaluate(mark => {
+    const text = mark.closest("text");
+    return [text.getAttribute("x"), text.getAttribute("y")];
+  });
+  const geometry = async () => ({
+    bonds: await lineGeometry(canvas),
+    shafts: await shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d"))),
+    shared: await captionAnchor(shared),
+    local: await captionAnchor(local),
+  });
+  const waitForShafts = paths => page.waitForFunction(expected => {
+    const shafts = document.querySelectorAll('svg.canvas path[fill="none"][stroke-width]');
+    return shafts.length === expected.length && [...shafts].every((path, index) =>
+      path.getAttribute("d") === expected[index]);
+  }, paths);
+  const save = (format, name = "shared-route-condition") => saveChainFixture(page, tools, name, format);
+  const checkRoles = buffer => {
+    const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+    const captions = [...xml.getElementsByTagName("t")];
+    const captionId = label => captions.find(caption => caption.textContent === label).getAttribute("id");
+    const [first, second] = xml.getElementsByTagName("step");
+    assert.equal(xml.getElementsByTagName("step").length, 2);
+    assert.equal(captions.filter(caption => caption.textContent === shared).length, 1);
+    assert.equal(first.getAttribute("ReactionStepObjectsAboveArrow"), captionId(shared));
+    assert.deepEqual(new Set(second.getAttribute("ReactionStepObjectsAboveArrow").trim().split(/\s+/)),
+      new Set([captionId(shared), captionId(local)]));
+    assert.equal(first.getAttribute("ReactionStepProducts"), second.getAttribute("ReactionStepReactants"));
+  };
+  const before = await geometry();
+  checkRoles((await save("cdxml", "shared-route-condition-before")).buffer);
+  const preview = async () => {
+    await open();
+    await scheme.getByRole("button", { name: "Arrange reaction", exact: true }).click();
+    await scheme.getByRole("button", { name: "Arrange reaction", exact: true, pressed: true }).waitFor();
+    assert.equal(await apply.isEnabled(), true, await scheme.getByRole("status").textContent());
+  };
+  await preview();
+  const arranged = await geometry();
+  assert.notDeepEqual(arranged.shafts, before.shafts);
+  assert.deepEqual(arranged.shared, before.shared);
+  assert.notDeepEqual(arranged.local, before.local);
+  await screenshot(page, "shared-route-condition-preview.png");
+  await canvas.press("Escape");
+  await scheme.waitFor({ state: "detached" });
+  assert.deepEqual(await geometry(), before);
+  await preview();
+  await apply.click();
+  await scheme.waitFor({ state: "detached" });
+  assert.deepEqual(await geometry(), arranged);
+  await canvas.press("ControlOrMeta+z");
+  await waitForShafts(before.shafts);
+  assert.deepEqual(await geometry(), before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitForShafts(arranged.shafts);
+  assert.deepEqual(await geometry(), arranged);
+
+  const expected = "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1";
+  const checkIdentity = async () => assert.equal((await save("smiles")).buffer.toString().trim(), expected);
+  await checkIdentity();
+  checkRoles((await save("cdxml")).buffer);
+  const files = [];
+  for (const format of ["svg", "cdx", "cdxml"]) files.push(await save(format));
+  files.push({
+    name: "shared-route-condition-chemdraw.cdx",
+    mimeType: "chemical/x-cdx",
+    buffer: await readFile(resolve(import.meta.dirname, "../fixtures/native/shared-route-condition.cdx")),
+  });
+  for (const file of files) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator('input[type="file"]').setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await checkIdentity();
+    checkRoles((await save("cdxml", "shared-route-condition-reopened")).buffer);
+  }
+});
+
 test("match two reaction captions to sampled type without editing their text", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const sites = [[155, 320], [475, 320], [805, 320]];

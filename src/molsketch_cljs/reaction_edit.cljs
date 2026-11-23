@@ -378,7 +378,7 @@
       next
       (let [next (dissoc next :layout-preview :layout-error :layout-offset)]
         (if (:layout? next)
-          (try (let [{:keys [document offset]} (layout/preview-reaction (:base next) (:steps next))]
+          (try (let [{:keys [document offset]} (layout/preview-reaction (:base next) (:steps next) (:scheme next))]
                  (assoc next :layout-preview document :layout-offset offset))
                (catch :default error (assoc next :layout-error (.-message error))))
           next)))))

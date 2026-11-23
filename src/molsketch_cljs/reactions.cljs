@@ -49,6 +49,14 @@
   (into (set (map #(vector :nodes %) (m/step-atoms step)))
         (map #(vector :objects %)) (m/step-objects step)))
 
+(defn step-item-claims
+  "List each use of artwork in a reaction role. Atom maps do not claim positions."
+  [step]
+  (let [atoms (concat (mapcat identity (mapcat step m/reaction-molecule-roles))
+                      (mapcat :atoms (mapcat step m/reaction-condition-roles)))]
+    (concat (map #(vector :nodes %) atoms)
+            (map #(vector :objects %) (m/step-objects step)))))
+
 (defn linked-items [document arrow scope]
   (when-let [{:keys [steps active]} (linked-step document arrow)]
     (m/expand-selection document
