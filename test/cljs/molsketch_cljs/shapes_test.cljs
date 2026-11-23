@@ -116,7 +116,15 @@
     (is (= #{} (obstruction [95 60] [95 64] 0.2)))
     (is (not (drawing/ink-contact? {:box [28 30 44 48]} outline)))
     (is (drawing/ink-contact? {:box [19 31 26 43]} outline))
-    (is (drawing/ink-contact? {:box [65 24 91 55]} outline)))
+    (is (drawing/ink-contact? {:box [65 24 91 55]} outline))
+    (doseq [[from to contact?] [[[28 30] [44 48] false]       ; Inside a transparent hole
+                                [[13 33] [18 48] true]       ; Inside the SVG ink
+                                [[65 24] [91 55] true]       ; Encloses an isolated contour
+                                [[4 37] [65 43] true]]]      ; Crosses the rim without enclosing a contour
+      (let [patch (assoc (shapes/from-corners :rectangle from to) :filled? true)
+            [region] (drawing/shape-paint-regions drawing patch)]
+        (is (= contact? (boolean (drawing/ink-contact? region outline))))
+        (is (= contact? (boolean (drawing/ink-contact? outline region)))))))
   (let [[object] (svg-artwork/from-source
                   (str "<svg xmlns='http://www.w3.org/2000/svg' width='100pt' height='80pt' "
                        "viewBox='0 0 100 80' overflow='visible'>"

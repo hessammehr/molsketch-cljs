@@ -1727,18 +1727,24 @@
                        (v/segment-intersects-box? a b box))))
               boundary))))
 
-(defn- outlines-contact? [{:keys [box edges boundary]} other]
-  (let [contains-point? (fn [{:keys [box edges]} [point]]
-                          (and (v/boxes-intersect? (v/segment-box [point point] 0) box)
-                               (v/inside-polygon? edges point)))]
-    (or (some (partial contains-point? other) edges)
-        (some (partial contains-point? {:box box :edges edges}) (:edges other))
-        (some (fn [[edge box]]
-                (some (fn [[other-edge other-box]]
-                        (and (v/boxes-intersect? box other-box)
-                             (axes-contact? edge other-edge 1e-8)))
-                      (:boundary other)))
-              boundary))))
+(defn- outlines-contact? [{:keys [box boundary contours] :as region} other]
+  (let [other-box (:box other)
+        nearby (filterv #(v/boxes-intersect? box (second %)) (:boundary other))
+        contains-contour? (fn [{:keys [box edges]} contours]
+                            (some (fn [[[x y :as point]]]
+                                    (and (v/boxes-intersect? box [x y x y])
+                                         (v/inside-polygon? edges point)))
+                                  contours))]
+    (or (some (fn [[edge extent]]
+                (and (v/boxes-intersect? extent other-box)
+                     (some (fn [[other-edge other-extent]]
+                             (and (v/boxes-intersect? extent other-extent)
+                                  (axes-contact? edge other-edge 1e-8)))
+                           nearby)))
+              boundary)
+        ;; Without a boundary crossing, one point from each contour suffices.
+        (contains-contour? other contours)
+        (contains-contour? region (:contours other)))))
 
 (defn ink-contact?
   "Test for contact between strokes, boxes or filled outlines."

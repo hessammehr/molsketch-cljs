@@ -654,11 +654,18 @@
        {:key (str "d" i) :path path
         :attrs (cond-> attrs (= :bold (:line-type object)) (assoc :stroke-width (:bold-width style)))}))))
 
+(defn- ink-points [path]
+  (let [segment-points (fn [[from _ _ to :as segment]]
+                         (if (= segment (curves/line from to))
+                           [from]
+                           (pop (curves/samples [segment]))))]
+    (vec (dedupe (concat (mapcat segment-points path) [(last (last path))])))))
+
 (defn sampled-ink-paths [object style]
   (into []
         (keep (fn [{:keys [path closed?] :as part}]
                 (when (seq path)
-                  (let [points (vec (dedupe (curves/samples path)))]
+                  (let [points (ink-points path)]
                     (when (> (count points) 1)
                       (assoc part :points (if (and closed? (= (first points) (peek points)))
                                             (pop points) points)))))))
