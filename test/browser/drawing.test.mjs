@@ -7091,9 +7091,10 @@ test("drag styled text between conditions on different reaction steps", async t 
   );
   await begin();
   await dragCaptionText(page, field, 4, 8, target, { cancel: true, preview: async () => {
-    await marker.waitFor({ state: "attached" });
-    const box = await marker.boundingBox();
-    assert.ok(box.height > 5 && Math.abs(box.x - target[0]) < 2, "The marker sits at the intended character boundary");
+    await page.waitForFunction(x => {
+      const box = document.querySelector("[data-caption-drop-caret]")?.getBoundingClientRect();
+      return box?.height > 5 && Math.abs(box.x - x) < 2;
+    }, target[0]);
     await screenshot(page, "caption-transfer-preview.png");
   } });
   await marker.waitFor({ state: "detached" });
@@ -33478,6 +33479,7 @@ test("edit a linked condition at page fit without changing its drawing size", as
   await add.getByRole("button", { name: "Place", exact: true }).click();
   const original = canvas.locator("text").filter({ hasText: /^H2O$/ });
   const changed = canvas.locator("text").filter({ hasText: /^H2O, 20 °C$/ });
+  const placement = canvas.locator("[data-condition-caption-preview]");
   await original.hover();
   await page.mouse.wheel(0, 1750);
   await page.waitForFunction(() => document.querySelector("[data-canvas-layer]").getScreenCTM().a < 1);
@@ -33496,9 +33498,12 @@ test("edit a linked condition at page fit without changing its drawing size", as
   assert.equal(await draft.evaluate(text => getComputedStyle(text).opacity), "0");
   assert.equal(await draft.getAttribute("aria-hidden"), "true");
   assert.equal(await freshEntry.isVisible(), true);
+  await placement.waitFor({ state: "attached" });
+  assert.equal(await original.evaluate(text => getComputedStyle(text).opacity), "1");
   await screenshot(page, "add-condition-at-fit-single-text.png");
   await freshEntry.press("Escape");
   await draft.waitFor({ state: "detached" });
+  await placement.waitFor({ state: "detached" });
 
   const dialog = page.getByRole("dialog", { name: "Edit caption" });
   const entry = dialog.getByRole("textbox", { name: "Caption", exact: true });
@@ -33522,12 +33527,20 @@ test("edit a linked condition at page fit without changing its drawing size", as
       const text = [...document.querySelectorAll("svg.canvas text")].find(node => node.textContent === "H2O, 20 °C");
       return field && text && field.getBoundingClientRect().top > text.getBoundingClientRect().bottom;
     });
+    assert.equal(await changed.evaluate(text => getComputedStyle(text).opacity), "0");
+    const box = await changed.boundingBox();
+    const guide = await placement.boundingBox();
+    near(guide.x, box.x, 1);
+    near(guide.y, box.y, 1);
+    near(guide.width, box.width, 1);
   }
 
   await editOriginal();
   near(await screenSize(entry), 14, 0.05);
   near(await screenSize(entry.locator("span").filter({ hasText: /^2$/ })), 10.5, 0.05);
-  assert.equal(await original.evaluate(text => getComputedStyle(text).opacity), "1");
+  assert.equal(await original.evaluate(text => getComputedStyle(text).opacity), "0");
+  assert.equal(await original.getAttribute("aria-hidden"), "true");
+  await placement.waitFor({ state: "attached" });
   const [fieldBox, textBox] = await Promise.all([entry.boundingBox(), original.boundingBox()]);
   assert.ok(fieldBox.y + fieldBox.height < textBox.y);
   await screenshot(page, "condition-edit-at-fit.png");
@@ -33535,11 +33548,15 @@ test("edit a linked condition at page fit without changing its drawing size", as
   await screenshot(page, "condition-edit-at-fit-below.png");
   await entry.press("Escape");
   await dialog.waitFor({ state: "detached" });
+  await placement.waitFor({ state: "detached" });
+  assert.equal(await original.evaluate(text => getComputedStyle(text).opacity), "1");
   await original.waitFor();
   await editOriginal();
   await change();
   await dialog.getByRole("button", { name: "Apply", exact: true }).click();
   await dialog.waitFor({ state: "detached" });
+  await placement.waitFor({ state: "detached" });
+  assert.equal(await changed.evaluate(text => getComputedStyle(text).opacity), "1");
   await canvas.press("ControlOrMeta+z");
   await original.waitFor();
   await canvas.press("ControlOrMeta+Shift+z");

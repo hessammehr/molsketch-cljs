@@ -1794,6 +1794,10 @@
     {:clipped? (or (some? fit-width) (< width desired-width) (< height desired-height))
      :fit-wrap? (some? fit-width)
      :entry-relocated? (some? clear-entry)
+     :caption-outside-entry? (when caption-ink
+                               (let [[[left top] [right bottom]] (map screen-point caption-ink)]
+                                 (not (and (<= visible-left left right (+ visible-left visible-width))
+                                           (<= visible-top top bottom (+ visible-top visible-height))))))
      :text-style style
      :entry {:left (+ left (- visible-left box-left)) :top (+ top (- visible-top box-top))
              :width width :height height :line-height (str line-height "px")
@@ -2029,10 +2033,13 @@
                                     :text-zoom text-zoom :avoid-ink ink :caption positioned})]
     (assoc layout
            :value value :display-runs display-runs :run-size run-size :style (:text-style layout) :text-zoom text-zoom
-           :editing-caption (when (or (and condition (not existing?))
+           :editing-caption (when (or condition
                                       (and (:clipped? layout)
                                            (not (or enlarged? rotated-caption (:entry-relocated? layout)))))
-                              id))))
+                              id)
+           :condition-placement (when (and condition (not remove?) (not (str/blank? value))
+                                           (:caption-outside-entry? layout))
+                                  caption-ink))))
 
 (defn caption-editor [{:keys [app-state caption-element] :as session}
                       {:keys [runs anchor existing? positioned condition error base id remove?
@@ -3892,6 +3899,11 @@
            (str id-prefix "-canvas") {:editing-label (:editing-label atom-input)
                                       :editing-caption (:editing-caption caption-input)
                                       :preview-bond (:bond existing-bond-preview)}]
+          (when-let [[[left top] [right bottom]] (:condition-placement caption-input)]
+            [:rect {:x left :y top :width (- right left) :height (- bottom top)
+                    :rx (/ 2 zoom) :fill "none" :stroke "#367d80" :stroke-width (/ 1 zoom)
+                    :stroke-dasharray (str (/ 3 zoom) " " (/ 2 zoom))
+                    :pointer-events "none" :aria-hidden true :data-condition-caption-preview true}])
           (when-let [caret (get-in caption-draft [:drag :destination :caret])]
             [caption-drop-caret caret])
           (when (and (= :template (:tool state)) (:template-point state) (nil? (:gesture state)) (nil? preview)
