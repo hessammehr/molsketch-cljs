@@ -26573,6 +26573,99 @@ test("move a steep equilibrium arrow by its shaft and bend it by its handle", as
   }
 });
 
+test("select and drag a thin arrow beside an isolated label at page fit", async t => {
+  const { page, canvas, tools, tool, click, drag, point } = await drawing(t);
+  await tool("Oxygen (O)");
+  await click(425, 356);
+  await tool("Arrow");
+  await page.keyboard.down("Alt");
+  await drag([280, 323], [570, 323]);
+  await page.keyboard.up("Alt");
+  await tool("Select");
+
+  const shaft = canvas.locator('path[fill="none"][stroke-width]');
+  const water = canvas.locator("text").filter({ hasText: /^(OH2|H2O)$/ });
+  await water.waitFor();
+  const geometry = () => shaft.evaluate(path => path.getAttribute("d"));
+  const ends = () => shaft.evaluate(path => [0, path.getTotalLength()].map(distance => {
+    const point = path.getPointAtLength(distance);
+    return [point.x, point.y];
+  }));
+  const label = () => water.evaluate(text => [text.getAttribute("x"), text.getAttribute("y"), text.textContent]);
+  const original = await geometry();
+  const originalEnds = await ends();
+  const waterLabel = await label();
+  await page.mouse.move(...await point([426, 343]));
+  await page.mouse.wheel(0, 1420);
+  await page.waitForFunction(() => document.querySelector("[data-canvas-layer]").getScreenCTM().a < 0.7);
+  const nearShaft = () => shaft.evaluate(path => {
+    const matrix = path.getScreenCTM();
+    const p = path.getPointAtLength(0.51 * path.getTotalLength()).matrixTransform(matrix);
+    const half = Number(path.getAttribute("stroke-width")) * matrix.a / 2;
+    const y = [Math.floor(p.y), Math.ceil(p.y)].find(y => Math.abs(y - p.y) > half + 0.02);
+    if (y === undefined) throw new Error("Sample must sit off the thin shaft");
+    return [Math.round(p.x), y];
+  });
+  await page.mouse.move(...await nearShaft());
+  await page.waitForFunction(() => document.querySelector("svg.canvas").classList.contains("arrow-shaft"));
+  await page.mouse.click(...await nearShaft());
+  await canvas.locator('[data-arrow-handle=":bend"]').waitFor();
+  await click(820, 460);
+
+  const labelBox = await water.boundingBox();
+  await page.mouse.click(labelBox.x + labelBox.width / 2, labelBox.y + labelBox.height / 2);
+  await canvas.locator('[data-arrow-handle=":bend"]').waitFor({ state: "detached" });
+  assert.equal(await geometry(), original);
+  const waitForGeometry = expected => page.waitForFunction(value =>
+    document.querySelector('svg.canvas path[fill="none"][stroke-width]')?.getAttribute("d") === value, expected);
+  const moveShaft = async () => {
+    const [x, y] = await nearShaft();
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 18, y - 12, { steps: 5 });
+    await page.mouse.up();
+    assert.equal(await shaft.count(), 1);
+    assert.deepEqual(await label(), waterLabel);
+    const [from, to] = await ends();
+    assert.ok(from[0] - originalEnds[0][0] > 25);
+    assert.ok(from[1] - originalEnds[0][1] < -16);
+    for (let axis = 0; axis < 2; axis++) near(from[axis] - originalEnds[0][axis], to[axis] - originalEnds[1][axis], 0.002);
+    return geometry();
+  };
+  const movedFromSelection = await moveShaft();
+  await canvas.press("ControlOrMeta+z");
+  await waitForGeometry(original);
+  await click(820, 460);
+  await tool("Arrow");
+  const moved = await moveShaft();
+  assert.equal(moved, movedFromSelection);
+  await canvas.press("ControlOrMeta+z");
+  await waitForGeometry(original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitForGeometry(moved);
+  await screenshot(page, "thin-arrow-near-water.png");
+
+  const pose = async () => {
+    const [from, to] = await ends();
+    const [x, y] = await label();
+    return [to[0] - from[0], to[1] - from[1], from[0] - Number(x), from[1] - Number(y)];
+  };
+  const expectedPose = await pose();
+  const outputs = [];
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    outputs.push(await saveChainFixture(page, tools, "thin-arrow-near-water", format));
+  }
+  for (const file of outputs) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator('input[type="file"]').setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await shaft.waitFor({ state: "attached" });
+    assert.equal(await shaft.count(), 1);
+    await water.waitFor();
+    (await pose()).forEach((value, index) => near(value, expectedPose[index], 0.02));
+  }
+});
+
 test("move a short selected arrow by the visible shaft beside its handle", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   await tool("Ring");

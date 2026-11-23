@@ -200,6 +200,23 @@
     (is (= [:nodes 1] (hit mixed [0 0])))
     (is (= [:objects 9] (hit mixed [20 0]) (hit mixed [40 0])))))
 
+(deftest thin-arrow-picking-uses-ink-when-an-atom-halo-reaches-its-shaft
+  (let [base (assoc m/blank
+                    :nodes {1 {:elem :O :pos [40 12]}}
+                    :objects {2 {:kind :arrow :from [0 0] :to [80 0]}})
+        state (assoc-in (e/create base) [:view :zoom] 0.6)
+        shaft-pixel [40 1.35]
+        beside-bond (-> base
+                        (assoc-in [:nodes 3 :pos] [20 1.35])
+                        (assoc-in [:nodes 4 :pos] [60 1.35])
+                        (m/connect 3 4))
+        with-bond (assoc-in (e/create beside-bond) [:view :zoom] 0.6)]
+    (doseq [tool [:select :lasso :arrow]]
+      (is (= [:objects 2] (e/target (assoc state :tool tool) shaft-pixel)))
+      (is (= [:nodes 1] (e/target (assoc state :tool tool) [40 12])))
+      (is (= [:bonds 5] (e/target (assoc with-bond :tool tool) shaft-pixel))))
+    (is (= [:nodes 1] (e/target (assoc state :tool :bond) shaft-pixel)))))
+
 (deftest a-click-reverses-a-matching-directional-bond-and-a-repeated-sweep-is-idempotent
   (let [base (-> (assoc m/blank :nodes {1 {:pos [0 -10]} 2 {:pos [0 10]}
                                        3 {:pos [26 -10]} 4 {:pos [26 10]}})

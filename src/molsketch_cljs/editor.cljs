@@ -884,12 +884,13 @@
   (for [[id pos box] (label-pick-boxes document) :when (selection/inside-box? box point)]
     [(v/distance point pos) id]))
 
+(defn- glyph-distance [point {[a b] :box :keys [scale pos]}]
+  (let [local (v/scale (v/displacement pos point) (/ 1 scale))]
+    (* scale (selection/box-distance (into a b) local))))
+
 (defn- atom-glyph-hit [document point labels]
   (some (fn [[_ id]]
-          (when (some (fn [{:keys [box scale pos]}]
-                        (let [local (v/scale (v/displacement pos point) (/ 1 scale))]
-                          (selection/inside-box? (apply into box) local)))
-                      (drawing/label-glyphs document id nil))
+          (when (some #(zero? (glyph-distance point %)) (drawing/label-glyphs document id nil))
             id))
         labels))
 
@@ -938,6 +939,17 @@
 
 (defn- visible-bond-at [document point radius]
   (second (visible-bond-hit document point radius)))
+
+(defn- arrow-near-atom [document point atom zoom]
+  (let [[distance arrow] (selection/object-ink-hit document point (/ 1 zoom))]
+    ;; Fit-scale clicks can land just outside a thin shaft. Compete against the
+    ;; actual label, junction and bond ink before falling back to the atom's reach.
+    (when (and arrow (= :arrow (get-in document [:objects arrow :kind]))
+               (< distance (v/distance point (get-in document [:nodes atom :pos])))
+               (every? #(< distance (glyph-distance point %)) (drawing/label-glyphs document atom nil)))
+      (if-let [bond (visible-bond-at document point (+ distance 1e-8))]
+        [:bonds bond]
+        [:objects arrow]))))
 
 (defn pointer-radius [view] (/ 10 (:zoom view)))
 
@@ -990,8 +1002,11 @@
                            (concat (drawing/atom-number-layouts doc)
                                    (drawing/atom-ring-query-layouts doc)))))]
      (or (when label (or (covering-object doc point label) label))
-         (when (curved-arrow-tool? state) (curve-target doc point (:zoom view)))
-         (hit doc point radius (when painted-svg-only? (complement selection/painted-svg-outline)))
+         (let [[kind id :as item] (or (when (curved-arrow-tool? state) (curve-target doc point (:zoom view)))
+                                    (hit doc point radius (when painted-svg-only? (complement selection/painted-svg-outline))))]
+           (or (when (and (= :nodes kind) (or picking? (= :arrow (:tool state))))
+                 (arrow-near-atom doc point id (:zoom view)))
+               item))
          (when picking? (selection/alternative-at doc point (/ radius 2)))))))
 
 (defn- bracket-hit [state point]
@@ -1657,7 +1672,11 @@
                         (when (and (zero? distance) (contains? items item)) item)))
                     (selection/object-hits document point radius #(not (:bracket-members %)))))
             (when-let [id (atom-at document point radius :pick)]
-              (when (items [:nodes id]) [:nodes id]))
+              (when (and (items [:nodes id])
+                         ;; A selected label's extra reach must not pull a shaft drag away.
+                         (or (not (arrow-item? document pressed))
+                             (not= pressed (arrow-near-atom document point id (get-in state [:view :zoom])))))
+                [:nodes id]))
             (when-let [id (selection/bond-at document point (/ radius 5))]
               (when (in-selection? document items [:bonds id]) [:bonds id])))))))
 
